@@ -398,6 +398,27 @@ async fn no_linter_check_of_a_merged_rule_was_lost() {
     }
 }
 
+/// A rule that several tools check hands each tool its own checks only. Ruff given an ESLint rule
+/// name stops with an error, and then none of its checks run.
+#[test]
+fn a_tool_is_never_handed_the_check_of_another_tool() {
+    let rule = rule_with(
+        "SEC-SEVERAL-TOOLS-1",
+        EnforcementKind::Mechanical,
+        false,
+        &["Ruff: S608", "jest: valid-title", "clippy: unwrap_used"],
+    );
+    assert_eq!(rule_selectors_for_tool(&rule, ScanTool::Ruff), ["S608"]);
+    assert_eq!(
+        rule_selectors_for_tool(&rule, ScanTool::Eslint),
+        ["jest/valid-title"]
+    );
+    assert_eq!(
+        rule_selectors_for_tool(&rule, ScanTool::Clippy),
+        ["unwrap_used"]
+    );
+}
+
 /// `group_by_tool`-level proof of the same fix: the rule actually lands in
 /// `by_tool[Semgrep]`, not `ungrouped` — this is what makes `run_scan_tools` actually
 /// attempt (and `ensure_semgrep` provision) Semgrep for it at scan time.

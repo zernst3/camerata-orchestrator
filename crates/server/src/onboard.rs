@@ -3548,8 +3548,7 @@ pub async fn audit_repos_with_llm_controlled(
                             // this id. A rule a REAL checker answers but that didn't produce a
                             // credited verdict for THIS repo (config-gated,
                             // `.camerata/architecture.toml` absent — `ARCH-STRICT-LAYERING-1`,
-                            // `ARCH-API-DTOS-1`, `ARCH-STRICT-LAYERING-1`,
-                            // `ARCH-NO-CROSS-BOUNDARY-IMPORTS-1` today) must NOT silently read
+                            // `ARCH-API-DTOS-1`, `ARCH-NO-CROSS-BOUNDARY-IMPORTS-1` today) must NOT silently read
                             // the same as an ordinary prose-only rule once the semantic phase
                             // records it `ran=true` — queue the honest disclosure now, before
                             // that later recording settles `ran`, so it lands on whichever entry
@@ -6615,7 +6614,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn propose_corpus_rules_proposes_all_35_supabase_rules_for_a_supabase_repo() {
+    async fn propose_corpus_rules_proposes_all_32_supabase_rules_for_a_supabase_repo() {
         // The end-to-end regression guard for the reported bug: given a repo whose stack
         // is unambiguously Supabase, the REAL onboarding path (detect_stack ->
         // domains_for_stack -> propose_corpus_rules against the real corpus) must
@@ -6700,7 +6699,7 @@ mod tests {
                 );
             }
         }
-        // All 35 supabase rules — not just the ones spot-checked above — must be present
+        // All 32 supabase rules — not just the ones spot-checked above — must be present
         // and domain-matched to this repo, so a future corpus addition under
         // supabase/<area>/ that isn't wired into domains_for_stack would still be
         // caught here failing to match.
@@ -6710,8 +6709,8 @@ mod tests {
             .collect();
         assert_eq!(
             supabase_rules.len(),
-            35,
-            "expected all 35 supabase corpus rules in the payload: {:?}",
+            32,
+            "expected all 32 supabase corpus rules in the payload: {:?}",
             supabase_rules.iter().map(|r| &r.id).collect::<Vec<_>>()
         );
         assert!(

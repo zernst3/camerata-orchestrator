@@ -536,15 +536,7 @@ pub(crate) async fn spawn_brownfield_dev_run(
         let selected_integration_rules: Vec<String> = state
             .projects
             .active()
-            .map(|p| {
-                p.ruleset
-                    .selections
-                    .iter()
-                    .filter(|s| s.rule_id.starts_with("INTEGRATION-"))
-                    // A selection is "on" unless it explicitly chose a no-op option.
-                    .map(|s| s.rule_id.clone())
-                    .collect::<Vec<_>>()
-            })
+            .map(|p| p.ruleset.integration_gate_rules())
             .unwrap_or_default();
         let has_contract = uow_data.investigation.crosses_boundary
             && !uow_data.investigation.contract.trim().is_empty();

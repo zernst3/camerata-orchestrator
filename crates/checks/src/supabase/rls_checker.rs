@@ -980,7 +980,7 @@ mod tests {
     }
 
     #[test]
-    fn non_exposed_schema_info_finding_also_carries_the_narrative() {
+    fn wrong_table_reenable_is_narrated_in_a_schema_the_api_does_not_expose_too() {
         let f = files(vec![
             ("supabase/config.toml", "[api]\nschemas = [\"public\"]\n"),
             (
@@ -993,15 +993,18 @@ mod tests {
             ),
         ]);
         let vs = SupabaseRlsChecker.check(&view(&f));
-        let info = vs
+        let finding = vs
             .iter()
             .find(|v| v.object.as_deref() == Some("internal.secrets"))
-            .expect("secrets must still be flagged (informationally — internal isn't exposed)");
-        assert_eq!(info.severity, SEVERITY_INFO);
+            .expect("secrets must still be flagged");
+        // Switched off explicitly and left off: critical in any schema (see
+        // `an_explicit_disable_stays_critical_in_a_schema_the_api_does_not_expose`).
+        assert_eq!(finding.severity, SEVERITY_CRITICAL);
         assert!(
-            info.message.to_lowercase().contains("wrong-table") && info.message.contains("other"),
+            finding.message.to_lowercase().contains("wrong-table")
+                && finding.message.contains("other"),
             "{}",
-            info.message
+            finding.message
         );
     }
 
@@ -1324,8 +1327,10 @@ mod tests {
 
     #[test]
     fn the_same_settings_give_the_same_findings_in_every_format() {
-        // The SQL of every settings test above, with the schemas it lists.
-        for (schemas, sql, served) in [
+        // The SQL of every settings test above, with the schemas it lists. Whether the API serves
+        // the schema decides the first two; ignored policies and an explicit disable are critical
+        // in any schema.
+        for (schemas, sql, critical) in [
             (
                 vec!["public"],
                 "create table internal.audit_log (id uuid primary key);",
@@ -1339,13 +1344,13 @@ mod tests {
             (
                 vec!["public"],
                 "create policy p1 on internal.audit_log for select using (true);",
-                false,
+                true,
             ),
             (
                 vec!["public"],
                 "alter table internal.a disable row level security;\n\
                  alter table internal.b enable row level security;",
-                false,
+                true,
             ),
         ] {
             let mut answers = Vec::new();
@@ -1358,7 +1363,7 @@ mod tests {
                 assert_eq!(
                     vs.iter()
                         .any(|v| v.rule_id == RULE_RLS_ENABLED && v.severity == SEVERITY_CRITICAL),
-                    served,
+                    critical,
                     "{path}: {vs:#?}"
                 );
                 answers.push(

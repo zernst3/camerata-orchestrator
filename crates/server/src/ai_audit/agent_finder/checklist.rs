@@ -405,9 +405,8 @@ const CONTINUATION: &str = "  ";
 
 /// `text` with every line longer than [`MAX_READ_LINE_CHARS`] characters wrapped onto lines of
 /// at most that many: the command line Read cuts a longer line, so a line past the limit is
-/// text the agent was never shown whole (#787). A line within the limit is left as it is, so the
-/// whole checklist of the shipped rules is byte for byte what it was. A long line breaks at a
-/// space, the space giving way to a line break and [`CONTINUATION`]; a word longer than a line
+/// text the agent was never shown whole (#787). A line within the limit is left as it is. A long
+/// line (a few of the shipped directives are) breaks at a space, the space giving way to a line break and [`CONTINUATION`]; a word longer than a line
 /// is split between two characters. Nothing of the text is dropped.
 ///
 /// [`MAX_READ_LINE_CHARS`]: super::room::MAX_READ_LINE_CHARS

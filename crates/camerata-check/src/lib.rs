@@ -904,13 +904,15 @@ mod tests {
         // With an empty `[db].allowed_in`, the handler check and the call check of
         // ARCH-STRICT-LAYERING-1 both fire for the same `db.query(...)` call.
         assert_eq!(report.deterministic_count, 2, "{report:?}");
-        assert!(
-            report
-                .violations
-                .iter()
-                .any(|v| v.rule_id == "ARCH-STRICT-LAYERING-1"),
-            "{report:?}"
-        );
+        for said in ["Handlers must delegate", "call-site facet"] {
+            assert!(
+                report
+                    .violations
+                    .iter()
+                    .any(|v| v.rule_id == "ARCH-STRICT-LAYERING-1" && v.message.contains(said)),
+                "{said}: {report:?}"
+            );
+        }
     }
 
     #[test]

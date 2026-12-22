@@ -1606,21 +1606,22 @@ fn library_copy(edit: impl FnOnce(&Path)) -> tempfile::TempDir {
 
 /// A copy of the bundled rule library with the title of the SQL rule changed: a library that
 /// loads in full and is not the library the run ran with.
-fn changed_library(title: &str) -> tempfile::TempDir {
-    library_copy(|root| {
+/// Returned with the title the bundled library gives the rule.
+fn changed_library(title: &str) -> (tempfile::TempDir, String) {
+    let mut bundled_title = String::new();
+    let library = library_copy(|root| {
         let rule = root.join("universal/sec-no-raw-sql-concat-1.toml");
         let text = std::fs::read_to_string(&rule).unwrap();
-        let old_title = text
-            .lines()
-            .find(|l| l.starts_with("title = "))
-            .unwrap()
-            .to_string();
+        let line = text.lines().find(|l| l.starts_with("title = ")).unwrap();
+        bundled_title = line["title = ".len()..].trim_matches('"').to_string();
         std::fs::write(
             &rule,
-            text.replacen(&old_title, &format!("title = \"{title}\""), 1),
+            text.replacen(line, &format!("title = \"{title}\""), 1),
         )
         .unwrap();
-    })
+    });
+    assert!(bundled_title.len() > 10, "a title: {bundled_title:?}");
+    (library, bundled_title)
 }
 
 /// Every cell of every sheet of every workbook in the package.
@@ -1659,7 +1660,7 @@ fn a_recheck_after_the_rule_library_changed_exports_with_the_runs_own_rules() {
             .unwrap()
             .corpus_version;
         let live_title = "Live library title the run never ran with";
-        let library = changed_library(live_title);
+        let (library, runs_title) = changed_library(live_title);
         let _corpus = camerata_test_env::EnvGuard::set("CAMERATA_CORPUS_PATH", library.path());
         let export = saved.out.path().join("recheck.zip");
         let (result, calls) = recheck(&saved, &export).await;
@@ -1672,9 +1673,7 @@ fn a_recheck_after_the_rule_library_changed_exports_with_the_runs_own_rules() {
             "the live library's title reached the package"
         );
         assert!(
-            cells
-                .iter()
-                .any(|c| c.contains("SQL queries are never built by string concatenation")),
+            cells.iter().any(|c| c.contains(&runs_title)),
             "the run's own title is in the package"
         );
         assert_eq!(
@@ -1690,8 +1689,8 @@ fn a_recheck_after_the_rule_library_changed_exports_with_the_runs_own_rules() {
 }
 
 /// The Python rule the selection test moves, and the finder-named id the engine fits to it by name.
-const MOVED_RULE: &str = "SEC-NO-HARDCODED-SECRETS-1";
-const MOVED_RULE_FINDER_ID: &str = "AI-PYTHON-SETTINGS-FROM-ENV";
+const MOVED_RULE: &str = "PYTHON-EXPLICIT-IMPORTS-1";
+const MOVED_RULE_FINDER_ID: &str = "AI-PYTHON-EXPLICIT-IMPORTS";
 
 /// The rule fit line of a recheck's dry run.
 fn rule_fit_line(plan: &str) -> String {
@@ -1729,7 +1728,7 @@ fn a_recheck_after_the_live_library_moved_a_rule_keeps_the_runs_own_selection() 
             row["rule_id"] = json!(MOVED_RULE_FINDER_ID);
             row["category"] = Value::Null;
             row["line"] = json!(3);
-            row["detail"] = json!("a setting is read from a constant, not the environment");
+            row["detail"] = json!("a star import hides where the names come from");
             rows.push(row);
         });
         let repos = [saved.repo.path().to_path_buf()];
@@ -1744,7 +1743,7 @@ fn a_recheck_after_the_live_library_moved_a_rule_keeps_the_runs_own_selection() 
         // The live library now files the Python rule under `universal/`, so it would be armed on
         // this Rust repository.
         let library = library_copy(|root| {
-            let file = "python-settings-from-env-1.toml";
+            let file = "python-explicit-imports-1.toml";
             std::fs::rename(
                 root.join("python").join(file),
                 root.join("universal").join(file),
