@@ -166,9 +166,8 @@ pub mod ai_reviewer_injection_checker;
 
 /// D3 (the codebase-inspection hardening notes) — lexical (comment-aware)
 /// detection of `SEC-NO-QUERY-GRAMMAR-INJECTION-1`: user-controlled data concatenated or
-/// interpolated into a query/filter GRAMMAR string — PostgREST `.or()`/`.filter()`, a raw SQL
-/// string issued via `.query()`/`.execute()`/`.raw()`, a MongoDB `$where` clause, or an LDAP
-/// `filter:` value — rather than passed as a bound argument. See
+/// interpolated into a query/filter GRAMMAR string — PostgREST `.or()`/`.filter()`, a MongoDB
+/// `$where` clause, or an LDAP `filter:` value — rather than passed as a bound argument. See
 /// `crates/rules/principles/universal/sec-no-query-grammar-injection-1.toml`.
 pub mod query_grammar_injection_checker;
 

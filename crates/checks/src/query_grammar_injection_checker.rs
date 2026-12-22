@@ -1,67 +1,56 @@
 //! `QueryGrammarInjectionChecker`: LEXICAL (comment-aware, not a bare regex) detection of
-//! `SEC-NO-QUERY-GRAMMAR-INJECTION-1` — user-controlled data CONCATENATED or INTERPOLATED
-//! into a query/filter/expression GRAMMAR string, rather than passed as a bound argument. See
-//! the codebase-inspection hardening notes D3 and
-//! `crates/rules/principles/universal/sec-no-query-grammar-injection-1.toml` (P3 already
-//! grounded this rule id with CWE-943/74 + the PostgREST operators docs — this checker emits
-//! under that SAME id rather than inventing a new one, exactly as D1/D2 reuse their own
-//! P3-grounded ids).
+//! `SEC-NO-QUERY-GRAMMAR-INJECTION-1`: user input CONCATENATED or INTERPOLATED into a filter
+//! string that has a grammar of its own, rather than passed as a bound argument. See
+//! `crates/rules/principles/universal/sec-no-query-grammar-injection-1.toml`.
 //!
-//! # Why this is an injection class, not "validate the param" hygiene
-//!
-//! A PostgREST `.or()`/`.filter()` string, a raw SQL query, a MongoDB `$where` clause, and an
-//! LDAP filter string each have their OWN grammar — commas, parentheses, operator keywords —
-//! distinct from ordinary data. Concatenating or interpolating user input into that grammar
-//! lets an attacker inject additional clauses (an extra comma or closing paren reopens the
-//! expression), exactly as string-built SQL does, even when every underlying call is otherwise
-//! fully parameterized. **This is not contained by Row Level Security**: RLS restricts which
-//! ROWS a correctly-formed query can see, but a grammar injection can forge a DIFFERENT query
-//! entirely before RLS is ever evaluated — so "RLS probably contains it" is never a reason to
-//! downgrade or hold this finding for review. Because this checker is deterministic (a floor
-//! detector, not an LLM verdict), its findings never enter the AI calibration/citation-gate
-//! pipeline in the first place (`report_export::is_ai_tier` keys on `confidence.is_some()` or
-//! an `AI-` rule-id prefix, neither of which this checker's output carries) — see the module
-//! doc on `weak_randomness_checker` for the identical D2 precedent, and the scan-path e2e test
-//! in `crates/server/tests/query_grammar_injection_executor_e2e.rs` for the regression proof
-//! that a co-present, CLEAN Row Level Security setup does not move this finding's severity or
-//! bucket.
-//!
-//! # The four grammar families this checker recognizes
+//! # The three grammar families this checker recognizes
 //!
 //! - **PostgREST** `.or(...)` / `.or_(...)` (the Python client's underscore-suffixed form,
 //!   since `or` is a reserved word there) / `.filter(...)` with a SINGLE string argument built
 //!   via template-literal interpolation (`` `id.eq.${x}` ``) or `+` concatenation.
-//! - **Raw SQL** issued via `.query(...)` / `.execute(...)` / `.raw(...)` whose first argument
-//!   is a SQL string (starts with `select`/`insert`/`update`/`delete`) built the same way.
 //! - **MongoDB `$where`**: an object property `$where: <expr>` whose value is interpolated or
 //!   concatenated.
 //! - **LDAP filters**: a `filter:` property passed to a `.search(...)` call whose value looks
 //!   like an LDAP filter (`(attr=value)`) and is interpolated or concatenated.
 //!
-//! # The safe twin — bound arguments are never flagged
+//! SQL text is not among them: the rule gives it to `SEC-NO-RAW-SQL-CONCAT-1`, which has its own
+//! check in the gate.
 //!
-//! `.eq(column, value)` and an `.ilike(column, pattern)` with a bound parameter are never
-//! matched at all (this checker doesn't scan those method names — passing the value as a bound
-//! argument the client library escapes is exactly the correct pattern). A `.filter(column, op,
-//! value)` bound 3-argument form IS scanned (it shares a method name with the string-grammar
-//! form) but is spared because it has MORE THAN ONE top-level argument — see
-//! [`classify_call_args`]. A `.or()`/`.filter()` call whose single string argument is fully
-//! STATIC (no `${...}`, no `+` concatenation) is also spared — a hand-written static filter
-//! expression carries no user input at all.
+//! # Accused, held or quiet ([`origin`])
+//!
+//! An `.or()` built from a string is not a fault by itself: Supabase has no other form for it.
+//! What counts is what stands in the string. User input with nothing in between is a defect.
+//! Constants, numbers, dates, the id of the verified session, escaped text in double quotes and
+//! the output of an LDAP library's escape function can't change the filter and are quiet. For
+//! everything else (a function's parameter, a value that went through a check this checker
+//! can't judge) the rule's answer is "not determined", so the row is held for a person.
+//!
+//! # Severity
+//!
+//! The rule goes by what the added condition reaches. High where the file uses a service key or
+//! the query is part of a sign-in or a token check, and for `$where` and LDAP, which no row
+//! policy limits. Medium otherwise, because Row Level Security may limit the rows and the file
+//! does not say.
+//!
+//! # The safe twin: bound arguments are never flagged
+//!
+//! `.eq(column, value)` and `.ilike(column, pattern)` are never matched at all. A
+//! `.filter(column, op, value)` shares a method name with the string form but is spared because
+//! it has MORE THAN ONE top-level argument. A call whose single string argument is fully STATIC
+//! is spared too.
 //!
 //! # What this deliberately does NOT do
 //!
-//! No string-literal awareness beyond simple quote-toggling, no cross-file identifier
-//! tracking, and no attempt to prove the concatenated/interpolated variable is ACTUALLY
-//! request-derived — ANY non-literal operand flowing into a query grammar string is flagged,
-//! because the defect is the GRAMMAR being built from an expression at all, not the specific
-//! provenance of that expression (a variable that looks internal today can become
-//! request-derived after the next refactor, and the fix — bind, don't concatenate — is the
-//! same either way). This mirrors `weak_randomness_checker`'s documented discipline: a false
-//! negative on multi-line call arguments or cross-file expressions is explicitly preferred over
-//! a false positive from a more aggressive parser.
+//! No cross-file tracking and no call that spans lines: the call itself has to stand on one line.
+//! A missed fault there is preferred over a false one from a more aggressive parser.
 
-use crate::arch_checker::{ArchChecker, ArchViolation, RepoView, ViolationGrade, SEVERITY_HIGH};
+use crate::arch_checker::{
+    ArchChecker, ArchViolation, RepoView, ViolationGrade, SEVERITY_HIGH, SEVERITY_MEDIUM,
+};
+
+mod origin;
+
+use origin::Origin;
 
 pub const RULE_QUERY_GRAMMAR_INJECTION: &str = "SEC-NO-QUERY-GRAMMAR-INJECTION-1";
 
@@ -92,10 +81,19 @@ const SKIP_PATH_FRAGMENTS: &[&str] = &[
 /// `.or_(` is the Python `supabase-py` client's spelling (`or` is a reserved word there).
 const POSTGREST_NEEDLES: &[&str] = &[".or(", ".or_(", ".filter("];
 
-/// Calls that issue a raw query string as their first argument.
-const RAW_QUERY_NEEDLES: &[&str] = &[".query(", ".execute(", ".raw("];
+/// Signs that the file queries with a key that no row policy limits.
+const SERVICE_KEY_MARKS: &[&str] = &[
+    "service_role",
+    "servicerole",
+    "supabase_secret_key",
+    "supabaseadmin",
+    "supabase_admin",
+    "adminclient",
+    "admin_client",
+];
 
-const SQL_KEYWORDS: &[&str] = &["select", "insert", "update", "delete"];
+/// Signs that the query itself is part of a sign-in or a token check.
+const SIGN_IN_MARKS: &[&str] = &["password", "token.", "_token", "secret", "api_key", "otp"];
 
 pub struct QueryGrammarInjectionChecker;
 
@@ -380,9 +378,9 @@ fn find_first_needle<'a>(code: &str, needles: &[&'a str], from: usize) -> Option
     best
 }
 
-/// One detected grammar-injection call site on a single line.
+/// One filter string with values built into it, on a single line.
 struct Hit {
-    /// The API surface named in the message (`".or("`, `".query("`, `"$where"`, `"filter"`).
+    /// The API surface named in the message (`".or("`, `"$where"`, `"filter"`).
     api: &'static str,
     /// The offending expression, verbatim (for the `object` field and the detail text).
     expr: String,
@@ -418,50 +416,6 @@ fn postgrest_violation(code: &str) -> Option<Hit> {
                         return Some(Hit {
                             api: needle,
                             expr: args[0].clone(),
-                            mechanism: mechanism_for(shape),
-                        });
-                    }
-                }
-                search_from = close_idx + 1;
-            }
-            None => search_from = pos + needle.len(),
-        }
-    }
-}
-
-fn starts_with_sql_keyword(expr: &str) -> bool {
-    let trimmed = expr
-        .trim()
-        .trim_start_matches(['`', '\'', '"'])
-        .trim_start();
-    let lower = trimmed.to_ascii_lowercase();
-    SQL_KEYWORDS
-        .iter()
-        .any(|k| lower.starts_with(&format!("{k} ")))
-}
-
-/// A raw SQL string issued via `.query(`/`.execute(`/`.raw(` whose FIRST argument is a SQL
-/// string built via interpolation or concatenation. A parameterized call
-/// (`.query("SELECT ... WHERE id = $1", [id])`) has no `${...}`/`+`-with-a-variable in its
-/// first argument at all, so `classify_expr` reports it `Static` and it is spared.
-fn raw_sql_violation(code: &str) -> Option<Hit> {
-    let mut search_from = 0usize;
-    loop {
-        let (needle, pos) = find_first_needle(code, RAW_QUERY_NEEDLES, search_from)?;
-        let open_idx = pos + needle.len() - 1;
-        match extract_call_inner(code, open_idx) {
-            Some((inner, close_idx)) => {
-                let args = split_top_level_args(&inner);
-                if let Some(first) = args.first() {
-                    let shape = classify_expr(first);
-                    if matches!(
-                        shape,
-                        ExprShape::Interpolated | ExprShape::ConcatenatedWithVariable
-                    ) && starts_with_sql_keyword(first)
-                    {
-                        return Some(Hit {
-                            api: needle,
-                            expr: first.clone(),
                             mechanism: mechanism_for(shape),
                         });
                     }
@@ -531,6 +485,49 @@ fn mongo_where_violation(code: &str) -> Option<Hit> {
     }
 }
 
+/// The parts of a built string that are not literal text, each with the text in front of it.
+fn operands(expr: &str) -> Vec<(String, String)> {
+    let mut out: Vec<(String, String)> = Vec::new();
+    let mut literal = String::new();
+    for segment in split_top_level_plus(expr.trim()) {
+        if !(segment.len() >= 2 && segment.starts_with('`') && segment.ends_with('`')) {
+            if is_literal_segment(&segment) {
+                literal.push_str(segment.trim_matches(['\'', '"', '`']));
+            } else {
+                out.push((segment, std::mem::take(&mut literal)));
+            }
+            continue;
+        }
+        let mut rest = &segment[1..segment.len() - 1];
+        while let Some(open) = rest.find("${") {
+            literal.push_str(&rest[..open]);
+            let inside = &rest[open + 2..];
+            let end = closing_brace(inside).unwrap_or(inside.len());
+            let value = &inside[..end];
+            out.push((value.trim().to_string(), std::mem::take(&mut literal)));
+            rest = inside.get(end + 1..).unwrap_or_default();
+        }
+        literal.push_str(rest);
+    }
+    out
+}
+
+/// Where the `}` stands that closes an interpolation whose inside starts at `s`. Quotes are not
+/// tracked: a regular expression may hold a single one, and reading past the end would hide the
+/// values that follow.
+fn closing_brace(s: &str) -> Option<usize> {
+    let mut depth = 0i32;
+    for (idx, ch) in s.char_indices() {
+        match ch {
+            '{' => depth += 1,
+            '}' if depth == 0 => return Some(idx),
+            '}' => depth -= 1,
+            _ => {}
+        }
+    }
+    None
+}
+
 /// A loose LDAP-filter shape check: a parenthesized `(attr=value)` expression — the LDAP filter
 /// grammar's own delimiter. Checked against the value's literal content with its own quoting
 /// stripped, since interpolation/concatenation is expected inside.
@@ -571,47 +568,91 @@ fn ldap_filter_violation(code: &str) -> Option<Hit> {
 fn message_for(hit: &Hit) -> String {
     let api = hit.api.trim_end_matches('(');
     format!(
-        "`{api}` is built via {mechanism} rather than a bound argument, so user-controlled data \
-         can inject additional clauses into the query/filter GRAMMAR itself — an extra comma or \
-         closing paren reopens the expression to add arbitrary conditions or columns, exactly as \
-         string-concatenated SQL does. This is an injection class (CWE-943/CWE-74), not an \
-         input-validation nicety, and it is NOT contained by Row Level Security: RLS restricts \
-         which rows a correctly-formed query can see, but a grammar injection forges a DIFFERENT \
-         query before RLS is ever evaluated. Rewrite this using the client library's bound-\
-         argument methods (e.g. `.eq(column, value)` chains instead of a string-built `.or()`/\
-         `.filter()`, a parameterized query instead of an interpolated SQL string) or escape the \
-         grammar's reserved characters if a literal string is unavoidable. Offending expression: \
-         `{}`.",
-        hit.expr,
+        "User input goes into the `{api}` filter string via {mechanism} with no check in between, \
+         so whoever sends it can add conditions of their own: in a filter string a comma, a quote \
+         or a parenthesis ends the value and starts the next condition (CWE-943/CWE-74). The \
+         query then returns or matches rows it should not. Row Level Security still limits which \
+         rows a signed-in user can reach, but it does not stop the added condition, and it limits \
+         nothing for a query that runs with a service key. Pass the value separately (e.g. \
+         `.eq(column, value)`), check it first as a UUID, a number or one of a fixed list, or put \
+         it in double quotes with inner quotes and backslashes escaped. Offending expression: \
+         `{expr}`.",
         mechanism = hit.mechanism,
+        expr = hit.expr,
     )
+}
+
+fn held_message_for(hit: &Hit) -> String {
+    let api = hit.api.trim_end_matches('(');
+    format!(
+        "The `{api}` filter string is built via {mechanism}, and this file does not show where \
+         every value in it comes from or whether it was checked. It is correct when the values \
+         can't contain special characters, because they are constants, ids from the verified \
+         session or values checked as a UUID, a number or one of a fixed list. If user input \
+         reaches it unchecked, a comma or a parenthesis in it adds a condition (CWE-943), also \
+         under Row Level Security. Expression: `{expr}`.",
+        mechanism = hit.mechanism,
+        expr = hit.expr,
+    )
+}
+
+/// How serious an added condition is: by what the query can reach.
+fn severity_for(hit: &Hit, lower_content: &str) -> &'static str {
+    let is_postgrest = POSTGREST_NEEDLES.contains(&hit.api);
+    let lower = hit.expr.to_lowercase();
+    let reaches_everything = SERVICE_KEY_MARKS.iter().any(|m| lower_content.contains(m))
+        || SIGN_IN_MARKS.iter().any(|m| lower.contains(m));
+    if !is_postgrest || reaches_everything {
+        SEVERITY_HIGH
+    } else {
+        SEVERITY_MEDIUM
+    }
 }
 
 fn violations_in_file(path: &str, content: &str) -> Vec<ArchViolation> {
     let hash_comments = is_hash_comment_language(path);
-    let lines: Vec<&str> = content.lines().collect();
-    let mut violations = Vec::new();
     let mut in_block_comment = false;
-
-    for (idx, raw_line) in lines.iter().enumerate() {
-        let (code, next_in_block) = strip_comments(raw_line, in_block_comment, hash_comments);
+    let mut code: Vec<String> = Vec::new();
+    for raw_line in content.lines() {
+        let (line, next_in_block) = strip_comments(raw_line, in_block_comment, hash_comments);
         in_block_comment = next_in_block;
+        code.push(line);
+    }
+    let lower_content = code.join("\n").to_lowercase();
 
+    let mut violations = Vec::new();
+    for (idx, line) in code.iter().enumerate() {
         let hits = [
-            postgrest_violation(&code),
-            raw_sql_violation(&code),
-            mongo_where_violation(&code),
-            ldap_filter_violation(&code),
+            postgrest_violation(line),
+            mongo_where_violation(line),
+            ldap_filter_violation(line),
         ];
         for hit in hits.into_iter().flatten() {
+            let is_ldap = hit.api == "filter";
+            // A `.filter()` string with no PostgREST operator may belong to any library.
+            let is_other_filter = hit.api == ".filter(" && !has_postgrest_operator(&hit.expr);
+            let worst = operands(&hit.expr)
+                .iter()
+                .map(|(value, before)| origin::of(path, &code, idx, value, before, is_ldap))
+                .max()
+                .unwrap_or(Origin::Unknown);
+            let grade = match worst {
+                Origin::CannotChangeTheFilter => continue,
+                Origin::UserInput if !is_other_filter => ViolationGrade::Defect,
+                Origin::UserInput | Origin::Unknown => ViolationGrade::Review,
+            };
             violations.push(ArchViolation {
-                grade: ViolationGrade::Defect,
+                grade,
                 rule_id: RULE_QUERY_GRAMMAR_INJECTION.to_string(),
                 file: path.to_string(),
                 line: idx + 1,
                 object: Some(hit.expr.clone()),
-                severity: SEVERITY_HIGH,
-                message: message_for(&hit),
+                severity: severity_for(&hit, &lower_content),
+                message: if grade == ViolationGrade::Defect {
+                    message_for(&hit)
+                } else {
+                    held_message_for(&hit)
+                },
             });
         }
     }
@@ -619,389 +660,17 @@ fn violations_in_file(path: &str, content: &str) -> Vec<ArchViolation> {
     violations
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn view<'a>(files: &'a [(String, String)]) -> RepoView<'a> {
-        RepoView {
-            spec: "test/repo",
-            files,
-            highlight_budget: crate::extract::highlight_budget::HighlightBudget::unhurried(),
-        }
-    }
-
-    fn files(pairs: Vec<(&str, &str)>) -> Vec<(String, String)> {
-        pairs
-            .into_iter()
-            .map(|(p, c)| (p.to_string(), c.to_string()))
-            .collect()
-    }
-
-    fn rule_hits(vs: &[ArchViolation]) -> Vec<&ArchViolation> {
-        vs.iter()
-            .filter(|v| v.rule_id == RULE_QUERY_GRAMMAR_INJECTION)
-            .collect()
-    }
-
-    // ── positives: PostgREST ────────────────────────────────────────────────
-
-    #[test]
-    fn flags_or_with_template_interpolation_as_high() {
-        let f = files(vec![(
-            "src/api/orders.ts",
-            "const { data } = await supabase.from('orders').or(`user_id.eq.${req.query.userId},status.eq.${req.query.status}`);\n",
-        )]);
-        let hits = QueryGrammarInjectionChecker.check(&view(&f));
-        let vs = rule_hits(&hits);
-        assert_eq!(vs.len(), 1, "{vs:#?}");
-        assert_eq!(
-            vs[0].severity, SEVERITY_HIGH,
-            "not medium/needs-review: {vs:#?}"
-        );
-        assert_eq!(vs[0].line, 1);
-        assert!(vs[0].message.contains("Row Level Security"));
-    }
-
-    #[test]
-    fn flags_python_or_underscore_with_concatenation_as_high() {
-        let f = files(vec![(
-            "app/orders.py",
-            "query = query.or_('status.eq.active,user_id.eq.' + user_id)\n",
-        )]);
-        let hits = QueryGrammarInjectionChecker.check(&view(&f));
-        let vs = rule_hits(&hits);
-        assert_eq!(vs.len(), 1, "{vs:#?}");
-        assert_eq!(vs[0].severity, SEVERITY_HIGH);
-    }
-
-    #[test]
-    fn flags_filter_with_single_interpolated_argument_as_high() {
-        let f = files(vec![(
-            "src/api/search.ts",
-            "const rows = await table.filter(`name.ilike.*${term}*`);\n",
-        )]);
-        let hits = QueryGrammarInjectionChecker.check(&view(&f));
-        let vs = rule_hits(&hits);
-        assert_eq!(vs.len(), 1, "{vs:#?}");
-        assert_eq!(vs[0].severity, SEVERITY_HIGH);
-    }
-
-    // ── positives: raw SQL / Mongo / LDAP ──────────────────────────────────
-
-    #[test]
-    fn flags_raw_sql_template_interpolation_as_high() {
-        let f = files(vec![(
-            "src/db/orders.ts",
-            "const rows = await db.query(`SELECT * FROM orders WHERE id = ${orderId}`);\n",
-        )]);
-        let hits = QueryGrammarInjectionChecker.check(&view(&f));
-        let vs = rule_hits(&hits);
-        assert_eq!(vs.len(), 1, "{vs:#?}");
-        assert_eq!(vs[0].severity, SEVERITY_HIGH);
-    }
-
-    #[test]
-    fn flags_raw_sql_concatenation_as_high() {
-        let f = files(vec![(
-            "src/db/orders.ts",
-            "await connection.execute('SELECT * FROM orders WHERE id = ' + orderId);\n",
-        )]);
-        let hits = QueryGrammarInjectionChecker.check(&view(&f));
-        let vs = rule_hits(&hits);
-        assert_eq!(vs.len(), 1, "{vs:#?}");
-        assert_eq!(vs[0].severity, SEVERITY_HIGH);
-    }
-
-    #[test]
-    fn flags_mongo_where_interpolation_as_high() {
-        let f = files(vec![(
-            "src/db/users.js",
-            "db.users.find({ $where: `this.name == '${username}'` });\n",
-        )]);
-        let hits = QueryGrammarInjectionChecker.check(&view(&f));
-        let vs = rule_hits(&hits);
-        assert_eq!(vs.len(), 1, "{vs:#?}");
-        assert_eq!(vs[0].severity, SEVERITY_HIGH);
-    }
-
-    #[test]
-    fn flags_ldap_filter_interpolation_as_high() {
-        let f = files(vec![(
-            "src/directory/lookup.js",
-            "client.search(base, { filter: `(uid=${username})` }, cb);\n",
-        )]);
-        let hits = QueryGrammarInjectionChecker.check(&view(&f));
-        let vs = rule_hits(&hits);
-        assert_eq!(vs.len(), 1, "{vs:#?}");
-        assert_eq!(vs[0].severity, SEVERITY_HIGH);
-    }
-
-    // ── safe twins: bound arguments ─────────────────────────────────────────
-
-    #[test]
-    fn eq_bound_argument_is_never_flagged() {
-        // `.eq(` isn't even a scanned method name — a bound value is always safe.
-        let f = files(vec![(
-            "src/api/orders.ts",
-            "const rows = await table.eq('status', status);\n",
-        )]);
-        assert!(rule_hits(&QueryGrammarInjectionChecker.check(&view(&f))).is_empty());
-    }
-
-    #[test]
-    fn ilike_bound_argument_is_never_flagged() {
-        let f = files(vec![(
-            "src/api/search.ts",
-            "const rows = await table.ilike('name', pattern);\n",
-        )]);
-        assert!(rule_hits(&QueryGrammarInjectionChecker.check(&view(&f))).is_empty());
-    }
-
-    #[test]
-    fn filter_bound_three_argument_form_is_never_flagged() {
-        let f = files(vec![(
-            "src/api/orders.ts",
-            "const rows = await table.filter('status', 'eq', status);\n",
-        )]);
-        assert!(rule_hits(&QueryGrammarInjectionChecker.check(&view(&f))).is_empty());
-    }
-
-    #[test]
-    fn or_with_a_static_string_is_never_flagged() {
-        let f = files(vec![(
-            "src/api/orders.ts",
-            "const rows = await table.or('status.eq.active,status.eq.pending');\n",
-        )]);
-        assert!(rule_hits(&QueryGrammarInjectionChecker.check(&view(&f))).is_empty());
-    }
-
-    #[test]
-    fn or_with_a_static_template_literal_is_never_flagged() {
-        let f = files(vec![(
-            "src/api/orders.ts",
-            "const rows = await table.or(`status.eq.active,status.eq.pending`);\n",
-        )]);
-        assert!(rule_hits(&QueryGrammarInjectionChecker.check(&view(&f))).is_empty());
-    }
-
-    #[test]
-    fn parameterized_sql_with_numbered_placeholder_is_never_flagged() {
-        let f = files(vec![(
-            "src/db/orders.ts",
-            "const rows = await db.query('SELECT * FROM orders WHERE id = $1', [orderId]);\n",
-        )]);
-        assert!(rule_hits(&QueryGrammarInjectionChecker.check(&view(&f))).is_empty());
-    }
-
-    #[test]
-    fn parameterized_sql_via_template_literal_with_no_interpolation_is_never_flagged() {
-        let f = files(vec![(
-            "src/db/orders.ts",
-            "const rows = await db.query(`SELECT * FROM orders WHERE id = $1`, [orderId]);\n",
-        )]);
-        assert!(rule_hits(&QueryGrammarInjectionChecker.check(&view(&f))).is_empty());
-    }
-
-    #[test]
-    fn array_prototype_filter_callback_is_never_flagged() {
-        let f = files(vec![(
-            "src/lib/util.ts",
-            "const active = items.filter(x => x.status === 'active');\n",
-        )]);
-        assert!(rule_hits(&QueryGrammarInjectionChecker.check(&view(&f))).is_empty());
-    }
-
-    #[test]
-    fn array_prototype_find_is_not_scanned_at_all() {
-        let f = files(vec![(
-            "src/lib/util.ts",
-            "const item = items.find(x => x.id === id);\n",
-        )]);
-        assert!(rule_hits(&QueryGrammarInjectionChecker.check(&view(&f))).is_empty());
-    }
-
-    #[test]
-    fn ldap_search_with_a_static_filter_is_never_flagged() {
-        let f = files(vec![(
-            "src/directory/lookup.js",
-            "client.search(base, { filter: '(uid=service-account)' }, cb);\n",
-        )]);
-        assert!(rule_hits(&QueryGrammarInjectionChecker.check(&view(&f))).is_empty());
-    }
-
-    #[test]
-    fn mongo_find_without_where_is_never_flagged() {
-        let f = files(vec![(
-            "src/db/users.js",
-            "db.users.find({ status: `${status}` });\n",
-        )]);
-        assert!(rule_hits(&QueryGrammarInjectionChecker.check(&view(&f))).is_empty());
-    }
-
-    // ── scoping / hygiene ────────────────────────────────────────────────────
-
-    #[test]
-    fn non_matching_extension_is_not_scoped_in() {
-        let f = files(vec![(
-            "README.md",
-            "table.or(`user_id.eq.${req.query.id}`)\n",
-        )]);
-        assert!(!crate::arch_checker::checker_applies(
-            &QueryGrammarInjectionChecker,
-            &f
-        ));
-    }
-
-    #[test]
-    fn vendor_and_build_output_paths_are_skipped() {
-        let f = files(vec![
-            (
-                "node_modules/pkg/index.js",
-                "table.or(`user_id.eq.${req.query.id}`)\n",
-            ),
-            (
-                "apps/ui/dist/bundle.js",
-                "table.or(`user_id.eq.${req.query.id}`)\n",
-            ),
-        ]);
-        assert!(rule_hits(&QueryGrammarInjectionChecker.check(&view(&f))).is_empty());
-    }
-
-    #[test]
-    fn ignores_a_line_comment_occurrence() {
-        let f = files(vec![(
-            "a.ts",
-            "// table.or(`user_id.eq.${req.query.id}`); is banned\nconst x = 1;\n",
-        )]);
-        assert!(rule_hits(&QueryGrammarInjectionChecker.check(&view(&f))).is_empty());
-    }
-
-    #[test]
-    fn ignores_a_block_comment_occurrence() {
-        let f = files(vec![(
-            "a.ts",
-            "/* table.or(`user_id.eq.${req.query.id}`); */\nconst x = 1;\n",
-        )]);
-        assert!(rule_hits(&QueryGrammarInjectionChecker.check(&view(&f))).is_empty());
-    }
-
-    #[test]
-    fn ignores_a_python_hash_comment_occurrence() {
-        let f = files(vec![(
-            "app.py",
-            "# query.or_('status.eq.' + status)\nx = 1\n",
-        )]);
-        assert!(rule_hits(&QueryGrammarInjectionChecker.check(&view(&f))).is_empty());
-    }
-
-    #[test]
-    fn empty_file_does_not_panic() {
-        let f = files(vec![("a.ts", "")]);
-        assert!(rule_hits(&QueryGrammarInjectionChecker.check(&view(&f))).is_empty());
-    }
-
-    #[test]
-    fn unterminated_call_does_not_panic() {
-        let f = files(vec![("a.ts", "table.or(`user_id.eq.${req.query.id}\n")]);
-        assert!(rule_hits(&QueryGrammarInjectionChecker.check(&view(&f))).is_empty());
-    }
-
-    #[test]
-    fn non_ascii_content_does_not_panic() {
-        let f = files(vec![(
-            "a.ts",
-            "// 日本語のコメント\nconst rows = await table.eq('status', status);\n",
-        )]);
-        assert!(rule_hits(&QueryGrammarInjectionChecker.check(&view(&f))).is_empty());
-    }
-
-    #[test]
-    fn empty_or_call_does_not_panic_or_flag() {
-        let f = files(vec![("a.ts", "table.or();\n")]);
-        assert!(rule_hits(&QueryGrammarInjectionChecker.check(&view(&f))).is_empty());
-    }
-
-    // ── mutation-gap tests (the master sequence plan section 2b) ────────
-
-    /// The scan gates each checker on its interest globs: if they stopped matching, the checker
-    /// would silently never run on any repo.
-    #[test]
-    fn the_checker_applies_to_every_language_it_reads() {
-        for path in [
-            "a.ts", "a.tsx", "a.js", "a.jsx", "a.py", "a.go", "a.rb", "a.java", "a.cs",
-        ] {
-            let f = files(vec![(path, "x\n")]);
-            assert!(
-                crate::arch_checker::checker_applies(&QueryGrammarInjectionChecker, &f),
-                "{path}"
-            );
-        }
-        let f = files(vec![("a.md", "x\n")]);
-        assert!(!crate::arch_checker::checker_applies(
-            &QueryGrammarInjectionChecker,
-            &f
-        ));
-    }
-
-    #[test]
-    fn a_static_plus_join_of_literals_is_never_flagged() {
-        let f = files(vec![("a.ts", "table.or('a.eq.1,' + 'b.eq.2');\n")]);
-        assert!(rule_hits(&QueryGrammarInjectionChecker.check(&view(&f))).is_empty());
-    }
-
-    #[test]
-    fn a_template_literal_concatenated_with_a_variable_is_flagged() {
-        // Starts with a backtick but is not one template literal: a `+` chain with a variable.
-        let f = files(vec![("a.ts", "table.or(`user_id.eq.` + userId);\n")]);
-        assert_eq!(
-            rule_hits(&QueryGrammarInjectionChecker.check(&view(&f))).len(),
-            1
-        );
-        // Ends with a backtick but does not start with one.
-        let f = files(vec![("a.ts", "table.or(prefix + `.eq.1`);\n")]);
-        assert_eq!(
-            rule_hits(&QueryGrammarInjectionChecker.check(&view(&f))).len(),
-            1
-        );
-    }
-
-    #[test]
-    fn a_nested_call_in_a_concatenated_argument_does_not_end_the_call_early() {
-        let f = files(vec![("a.ts", "table.or(build(x) + ',status.eq.1');\n")]);
-        assert_eq!(
-            rule_hits(&QueryGrammarInjectionChecker.check(&view(&f))).len(),
-            1
-        );
-    }
-
-    #[test]
-    fn a_bound_filter_whose_first_argument_has_a_nested_call_is_never_flagged() {
-        let f = files(vec![(
-            "a.ts",
-            "table.filter(col(a) + suffix, 'eq', value);\n",
-        )]);
-        assert!(rule_hits(&QueryGrammarInjectionChecker.check(&view(&f))).is_empty());
-    }
-
-    #[test]
-    fn the_earliest_call_on_a_line_is_the_one_reported() {
-        let f = files(vec![("a.ts", "t.filter(`x.${p}`).or(`y.${q}`);\n")]);
-        let hits = QueryGrammarInjectionChecker.check(&view(&f));
-        let vs = rule_hits(&hits);
-        assert_eq!(vs.len(), 1, "{vs:#?}");
-        assert_eq!(vs[0].object.as_deref(), Some("`x.${p}`"));
-    }
-
-    #[test]
-    fn a_mongo_where_value_with_a_nested_call_is_read_whole() {
-        let f = files(vec![(
-            "a.js",
-            "db.users.find({ $where: build(a, b) + userInput });\n",
-        )]);
-        let hits = QueryGrammarInjectionChecker.check(&view(&f));
-        let vs = rule_hits(&hits);
-        assert_eq!(vs.len(), 1, "{vs:#?}");
-        assert_eq!(vs[0].object.as_deref(), Some("build(a, b) + userInput"));
-    }
+/// Whether the string holds a PostgREST condition (`name.ilike.`, `id.eq.`).
+fn has_postgrest_operator(expr: &str) -> bool {
+    [
+        "eq", "neq", "gt", "gte", "lt", "lte", "like", "ilike", "match", "imatch", "in", "is",
+        "fts", "plfts", "phfts", "wfts", "cs", "cd", "ov", "not",
+    ]
+    .iter()
+    .any(|op| expr.contains(&format!(".{op}.")))
 }
+
+#[cfg(test)]
+mod correct_code_tests;
+#[cfg(test)]
+mod tests;
