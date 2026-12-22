@@ -127,3 +127,20 @@ fn a_response_that_is_handed_on_is_followed_or_makes_the_answer_not_whole() {
         "a and more"
     );
 }
+
+#[test]
+fn an_answer_in_a_name_is_whole_until_something_may_change_it() {
+    let gives = |change: &str| {
+        server(&format!(
+            "import express from 'express';\nconst app = express();\n\
+             app.get('/a', (req, res) => {{ const b = {{ a: 1 }}; {change} res.status(200).json(b); }});\n\
+             app.listen(3000);\n"
+        ))
+        .1
+    };
+    assert_eq!(gives(""), "a");
+    assert_eq!(gives("console.log(b);"), "a");
+    assert_eq!(gives("if (req.x) return res.json(b);"), "a", "given twice");
+    assert_eq!(gives("fill(b);"), "a and more");
+    assert_eq!(gives("b.c = 1;"), "a and more");
+}

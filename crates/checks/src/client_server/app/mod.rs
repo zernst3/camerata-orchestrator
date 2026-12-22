@@ -12,6 +12,8 @@
 
 mod clients;
 pub(crate) mod fields;
+mod hooks;
+mod kept;
 pub(crate) mod library;
 pub(crate) mod request;
 pub(crate) mod slot;
@@ -84,10 +86,7 @@ impl Caller {
         match (self.as_data, answer) {
             (false, answer) => fields::read(program, self.at, answer),
             (true, Answer::Parsed) => fields::read(program, self.at, Answer::Data),
-            (true, _) => fields::Read {
-                fields: Fields::not_shown(),
-                returned: None,
-            },
+            (true, _) => fields::Read::not_shown(),
         }
     }
 }
@@ -138,7 +137,10 @@ pub(crate) fn read(program: &Program<'_>, own: impl Fn(FileId) -> bool + Sync) -
         .into_iter()
         .rev()
         .map(|request| {
-            let read = fields::read(program, request.at, request.answer);
+            let read = match request.answer {
+                Some(answer) => fields::read(program, request.at, answer),
+                None => fields::Read::not_shown(),
+            };
             Open {
                 at: request.at,
                 read: read.fields,
@@ -273,10 +275,10 @@ enum Wrapped<'c> {
 }
 
 /// Whether a request waits for the parameter of a function that the repository calls.
-fn wrapped<'c>(
-    program: &Program<'_>,
+fn wrapped<'c, 's>(
+    program: &Program<'s>,
     callers: &'c HashMap<At, Vec<Caller>>,
-    one: &Open<'_>,
+    one: &Open<'s>,
 ) -> Wrapped<'c> {
     if one.through.len() >= MAX_WRAPPERS {
         return Wrapped::No;
@@ -367,7 +369,7 @@ fn called<'s>(
         .filled(program, &reader, function, &caller.arguments);
     seen.extend(reader.into_seen());
     let fill = |slot: slot::Slot<'s>| {
-        request::settled(program, slot.filled(program, function, &caller.arguments))
+        kept::kept(program, slot.filled(program, function, &caller.arguments))
     };
     let (mut read, returned) = match one.returned {
         Some((from, answer)) if from == function => {
@@ -421,10 +423,10 @@ fn read_by_callers(
     read
 }
 
-fn finish(
-    program: &Program<'_>,
+fn finish<'s>(
+    program: &Program<'s>,
     callers: &HashMap<At, Vec<Caller>>,
-    one: Open<'_>,
+    one: Open<'s>,
     side: &mut AppSide,
 ) {
     if side.calls.len() >= MAX_CALLS {
@@ -450,6 +452,7 @@ fn finish(
         }
     }
     let mut query = fields::sent(program, &one.request.query);
+    query.extend(&one.request.client_query);
     if let Some(first) = addresses.first() {
         query.extend(&first.query);
     }

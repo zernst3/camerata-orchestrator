@@ -1,7 +1,7 @@
 use super::{call, map};
 use crate::client_server::fields::Fields;
 
-fn list(fields: &Fields) -> String {
+pub(super) fn list(fields: &Fields) -> String {
     let names: Vec<&str> = fields.names.iter().map(String::as_str).collect();
     let more = if fields.complete { "" } else { " +" };
     format!("{}{more}", names.join(" "))
@@ -170,4 +170,127 @@ fn a_list_of_fields_past_the_limit_says_it_may_hold_more() {
     assert_eq!(call.sent.names.len(), 40);
     assert!(!call.sent.complete);
     assert!(map(&[]).side.calls.is_empty());
+}
+
+#[test]
+fn a_body_that_is_changed_on_the_way_may_hold_more() {
+    let wrapper = |change: &str| {
+        sent(&format!(
+            "import axios from 'axios';\nfunction post(path, data) {{ {change} return axios.post(path, data); }}\n\
+             function add(d) {{ d.orgId = 1; }}\nfunction look(d) {{ return d.a; }}\npost('/a/b', {{ a: 1 }});"
+        ))
+    };
+    for change in [
+        "data.orgId = org();",
+        "Object.assign(data, org());",
+        "add(data);",
+        "elsewhere(data);",
+    ] {
+        assert_eq!(wrapper(change), " +", "{change}");
+    }
+    for change in [
+        "",
+        "look(data);",
+        "console.log(data);",
+        "Object.keys(data);",
+    ] {
+        assert_eq!(wrapper(change), "a", "{change}");
+    }
+    let local = |change: &str| {
+        sent(&format!(
+            "const d = {{ a: 1 }};\n{change}\nfetch('/a/b', {{ method: 'POST', body: JSON.stringify(d) }});"
+        ))
+    };
+    assert_eq!(local("fill(d);"), "a +");
+    assert_eq!(local("console.log(d);"), "a");
+}
+
+#[test]
+fn a_query_that_is_added_to_is_read_with_the_additions() {
+    let query = |change: &str| {
+        list(
+            &call(&format!(
+                "const p = new URLSearchParams({{ page: '1' }});\n{change}\nfetch(`/api/p?${{p}}`);"
+            ))
+            .query,
+        )
+    };
+    assert_eq!(query("p.set('q', q);"), "page q");
+    assert_eq!(query("p.set(name, q);"), "page +");
+    assert_eq!(query("fill(p);"), "page +");
+    assert_eq!(query("p.delete('page');"), "page +");
+    assert_eq!(query("console.log(p);"), "page");
+    assert_eq!(query(""), "page");
+    assert_eq!(
+        list(
+            &call("const p = new URLSearchParams();\np.append('q', q);\nfetch(`/a/b?${p}`);").query
+        ),
+        "q"
+    );
+}
+
+#[test]
+fn a_name_that_holds_two_answers_belongs_to_neither() {
+    let reads = |source: &str| -> Vec<String> {
+        map(&[("a.ts", source)])
+            .side
+            .calls
+            .iter()
+            .map(|c| list(&c.read))
+            .collect()
+    };
+    assert_eq!(
+        reads(
+            "import axios from 'axios';\nasync function f() {\n\
+             let res = await axios.get('/api/user'); setUser(res.data.email);\n\
+             res = await axios.get('/api/plan'); setPlan(res.data.price); }"
+        ),
+        [" +", " +"]
+    );
+    assert_eq!(
+        reads(
+            "async function f() { let r = await fetch('/api/user'); let d = await r.json(); d.email;\n\
+             r = await fetch('/api/plan'); d = await r.json(); d.price; }"
+        ),
+        [" +", " +"]
+    );
+    assert_eq!(
+        reads("async function f() { let d = await (await fetch('/a/b')).json(); d.x; d = local(); d.y; }"),
+        [" +"]
+    );
+    assert_eq!(
+        reads("fetch('/a/b').then((r) => r.json()).then((d) => { d = other; d.x; });"),
+        [" +"]
+    );
+    assert_eq!(
+        reads(
+            "function f() { var d = fetch('/a/b').then((r) => r.json()); var d = local(); d.x; }"
+        ),
+        [" +"]
+    );
+    for first in ["let d;", "let d = null;", "let d = [];"] {
+        assert_eq!(
+            reads(&format!(
+                "async function f() {{ {first} d = await (await fetch('/a/b')).json(); d.x; }}"
+            )),
+            ["x"],
+            "{first}"
+        );
+    }
+}
+
+#[test]
+fn whether_an_object_changes_does_not_depend_on_who_asks_first() {
+    // The body is read at `fetch` and at `wrap`: both see the same uses.
+    for order in ["save(d);\nkeep(d);", "keep(d);\nsave(d);"] {
+        let source = format!(
+            "import axios from 'axios';\nconst save = (b) => axios.post('/a', b);\n\
+             const keep = (b) => {{ b.c = 1; return axios.post('/b', b); }};\nconst d = {{ a: 1 }};\n{order}"
+        );
+        let map = map(&[("a.ts", &source)]);
+        assert_eq!(map.side.calls.len(), 2);
+        for call in &map.side.calls {
+            assert!(!call.sent.complete, "{order}: {call:?}");
+        }
+    }
 }

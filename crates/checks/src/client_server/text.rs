@@ -268,6 +268,15 @@ impl<'p, 's> Reader<'p, 's> {
         capped(all)
     }
 
+    /// `new URLSearchParams(...)`.
+    fn is_query(&self, at: At) -> bool {
+        self.program.module(at.file).is_some_and(|m| {
+            m.tree
+                .child(at.node, "constructor")
+                .is_some_and(|c| m.tree.text(c) == "URLSearchParams")
+        })
+    }
+
     fn named(&self, at: At, left: usize) -> Vec<Text<'s>> {
         let Some(module) = self.program.module(at.file) else {
             return vec![vec![Piece::Open]];
@@ -280,6 +289,10 @@ impl<'p, 's> Reader<'p, 's> {
             }]];
         }
         let read = match self.program.value(at) {
+            // Names may be added to it after it is made.
+            Value::Code(target) if self.is_query(target) => {
+                vec![vec![super::app::fields::query(self.program, at)]]
+            }
             Value::Code(target) if target != at => self.read_in(target, left),
             Value::Param(file, param) => {
                 vec![vec![Piece::Param(ParamRef::new(file, &param))]]
@@ -457,11 +470,7 @@ impl<'p, 's> Reader<'p, 's> {
             node,
         };
         match (class, arguments.as_slice()) {
-            ("URLSearchParams", [first, ..]) => {
-                let (names, all) = super::app::fields::keys(self.program, here(*first));
-                vec![vec![Piece::Query(names.into_iter().collect(), all)]]
-            }
-            ("URLSearchParams", []) => vec![vec![Piece::Query(Vec::new(), false)]],
+            ("URLSearchParams", _) => vec![vec![super::app::fields::query(self.program, at)]],
             ("URL", [path, rest @ ..]) => {
                 let paths = self.read_in(here(*path), left);
                 // Names may still be added through `searchParams`.

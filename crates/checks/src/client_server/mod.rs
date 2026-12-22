@@ -15,6 +15,15 @@
 //!
 //! Every lookup counts its steps ([`limits`]). The limits hold on any input and count work, not
 //! time, so the same code gives the same map on every machine.
+//!
+//! # Public types
+//!
+//! Other parts of the app build on these, so a change to them is a change for their readers too:
+//! [`AppMap`], [`Place`], [`app::AppSide`], [`app::AppCall`], [`app::Typed`],
+//! [`app::WrittenAddress`], [`address::Address`], [`address::Base`], [`address::NotShown`],
+//! [`address::Segment`] and [`fields::Fields`] for the calls. [`server::ServerSide`],
+//! [`server::Service`], [`server::Route`], [`server::Opening`] and the types they hold for the
+//! addresses. Everything else is internal.
 
 pub mod address;
 pub mod app;
@@ -36,6 +45,7 @@ use crate::model_calls::skipped;
 /// A place in the code: the lines of one call or one route.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Place {
+    /// The path from the top of the repository.
     pub file: String,
     /// 1-based, both ends included.
     pub line: u32,
@@ -67,6 +77,7 @@ impl Place {
 /// The app side of one repository, with the files that could not be read for calls.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AppMap {
+    /// The calls and what is known about addresses that are no call the map reads.
     pub side: AppSide,
     /// Files whose calls are not in the map, or not all of them, with the reason.
     pub unread: BTreeMap<String, &'static str>,
