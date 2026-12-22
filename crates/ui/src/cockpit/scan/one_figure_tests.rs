@@ -58,6 +58,8 @@ struct Places {
     pre_flight: RunFigure,
     command_line: String,
     saved_offer_usd: f64,
+    /// The sentence the offer says it in.
+    saved_offer: String,
     resume_plan: String,
 }
 
@@ -196,14 +198,20 @@ async fn places(controls: RunControls, resumed: bool) -> Places {
     }
     let id = store.run_id();
     drop(store);
-    let saved_offer_usd = camerata_server::run_store::list_inspections_in(
+    let listed = camerata_server::run_store::list_inspections_in(
         &camerata_server::run_store::runs_dir(),
         |_| true,
     )
     .into_iter()
     .find(|i| i.id == id)
-    .expect("the saved inspection is listed")
-    .estimate_usd;
+    .expect("the saved inspection is listed");
+    let saved_offer_usd = listed.estimate_usd;
+    let saved_offer =
+        serde_json::from_value::<camerata_ui_core::saved_inspections::SavedInspection>(
+            serde_json::to_value(&listed).expect("the listed row serializes"),
+        )
+        .expect("the app reads the listed row")
+        .summary();
     let resume_plan = camerata_server::run_store::preview_resume(&id)
         .expect("the resume plan")
         .text;
@@ -217,6 +225,7 @@ async fn places(controls: RunControls, resumed: bool) -> Places {
         },
         command_line: plan.text,
         saved_offer_usd,
+        saved_offer,
         resume_plan,
     }
 }
@@ -251,6 +260,18 @@ fn assert_one_new_figure(places: &Places, qualifier: &str) {
             .contains(&format!("{plan_words} ${usd:.2}")),
         "the resume plan reads another figure than {usd:.2}:\n{}",
         places.resume_plan
+    );
+    let words = if qualifier.contains("at least") {
+        "at least"
+    } else {
+        "about"
+    };
+    assert!(
+        places
+            .saved_offer
+            .contains(&format!("finishing it should cost {words} ${usd:.2} more")),
+        "{}",
+        places.saved_offer
     );
 }
 

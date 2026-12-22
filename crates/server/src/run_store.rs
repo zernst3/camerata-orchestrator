@@ -90,6 +90,8 @@ use std::sync::{Arc, Mutex};
 
 use serde::{Deserialize, Serialize};
 
+use camerata_api_types::inspection_estimate::EstimateKind;
+
 use crate::scan_cache::AiScanKey;
 
 /// The layout version of `run.json`. A run written by another version is not resumed.
@@ -2501,8 +2503,15 @@ pub struct InspectionSummary {
     pub origin: RunOrigin,
     /// How many parts of the plan are not done (pending, running, failed).
     pub remaining_parts: usize,
-    /// The expected cost of resuming it, in US dollars; 0 when nothing remains.
+    /// The expected cost of resuming it, in US dollars. For [`EstimateKind::Known`] it is the
+    /// cost. For [`EstimateKind::AtLeast`] it is the priced lower bound of the work left, the
+    /// unpriced part not counted. For [`EstimateKind::NotKnown`] it is 0 and is not a figure. It is
+    /// 0 when nothing unfinished remains.
     pub estimate_usd: f64,
+    /// Whether that figure is known, at least, or not known (#1124, the #576 rule), computed by
+    /// the resume plan's own rule ([`ResumeEstimate::kind`]). The app shows no dollar figure for
+    /// not known, and reads a missing kind as not known.
+    pub estimate_kind: EstimateKind,
     /// Whether "Run what remains" can be offered here: it is interrupted or incomplete (never live
     /// or complete), this place started it, and it was started on this build (never when
     /// [`Self::other_build`]).
@@ -2566,10 +2575,11 @@ pub fn list_inspections_in(
             } else {
                 record.remaining_parts().len()
             };
-            let estimate_usd = if unfinished {
-                journal::estimate_remaining(&dir, &record).usd
+            let (estimate_usd, estimate_kind) = if unfinished {
+                let estimate = journal::estimate_remaining(&dir, &record);
+                (estimate.usd, estimate.kind())
             } else {
-                0.0
+                (0.0, EstimateKind::Known)
             };
             let build_refusal = unfinished
                 .then(|| engine_pin::other_build_refusal(record.pin.as_ref(), &now))
@@ -2583,6 +2593,7 @@ pub fn list_inspections_in(
                 origin: record.origin,
                 remaining_parts,
                 estimate_usd,
+                estimate_kind,
                 resumable_here: unfinished && record.origin == RunOrigin::Cockpit && !other_build,
                 reasons: record.incomplete_reasons.clone(),
                 started_on_build: record.pin.as_ref().and_then(|p| p.build.short_commit()),

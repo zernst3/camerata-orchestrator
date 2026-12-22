@@ -1419,3 +1419,56 @@ fn a_clone_judge_that_ran_is_not_counted_in_full_again() {
         "{whole:?}\n{after:?}"
     );
 }
+
+/// #1124: the saved listing says each run's remaining cost as known, at least, or not known, by
+/// the rule the resume plan prints. The offer on the scan screen then never shows a dollar figure
+/// the plan calls not known. Three runs, one of each kind, in one state folder.
+#[test]
+#[serial_test::serial(process_env)]
+fn the_saved_listing_says_known_at_least_or_not_known_as_the_resume_plan_does() {
+    let (_s, _g) = state_dir();
+
+    // Known: the run's own pre-flight figure prices all the work left.
+    let repo = git_repo();
+    let known = new_run(&repo);
+    known.lock_state().record.estimate_usd = Some(10.0);
+    known.persist().unwrap();
+    store_call(&known, "scan one", PartKind::Scan, failed_call());
+    set_all(&known, PartStatus::Failed, PartStatus::Pending);
+
+    // Not known: nothing prices the work left.
+    let unknown = new_run(&repo);
+    unknown.lock_state().record.estimate_usd = None;
+    unknown.persist().unwrap();
+    store_call(&unknown, "scan one", PartKind::Scan, failed_call());
+    set_all(&unknown, PartStatus::Failed, PartStatus::Pending);
+
+    // At least: a later stage has no figure, the others are priced (the lower bound is 2.60).
+    let mut partial_plan = plan_with_later_stages();
+    partial_plan.later_stages[0].usd = None;
+    partial_plan.later_stages[0].model = UNPRICED.to_string();
+    let (_partial_repo, partial) = agent_run_under(partial_plan, PartStatus::Pending);
+
+    let ids = [
+        known.record().run_id,
+        unknown.record().run_id,
+        partial.record().run_id,
+    ];
+    drop((known, unknown, partial));
+
+    let rows = crate::run_store::list_inspections_in(&crate::run_store::runs_dir(), |_| true);
+    let row = |id: &str| {
+        let found = rows
+            .iter()
+            .find(|r| r.id == id)
+            .unwrap_or_else(|| panic!("the run {id} is listed: {rows:?}"));
+        serde_json::to_value(found).expect("the row serializes")
+    };
+    let (known_row, unknown_row, partial_row) = (row(&ids[0]), row(&ids[1]), row(&ids[2]));
+    assert_eq!(known_row["estimate_kind"], "known", "{known_row}");
+    assert_eq!(unknown_row["estimate_kind"], "not_known", "{unknown_row}");
+    assert_eq!(partial_row["estimate_kind"], "at_least", "{partial_row}");
+    // The partial run's figure is the priced lower bound, not zero.
+    let lower = partial_row["estimate_usd"].as_f64().expect("a figure");
+    assert!((lower - 2.6).abs() < 1e-9, "{partial_row}");
+}

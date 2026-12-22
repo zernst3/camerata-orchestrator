@@ -136,6 +136,9 @@ pub(super) struct PieceReport {
     /// With the rule index on (#787): the rules among [`Self::not_applicable`] answered from the
     /// index line alone (their file never read whole). Empty with the index off.
     pub not_applicable_from_index: Vec<String>,
+    /// With the rule index on: the rules whose text was not given to the agent (their file never
+    /// read whole), whatever their answer. Empty with the index off.
+    pub rules_text_not_given: Vec<String>,
     /// Rules whose answer in this piece stood as "not a problem here".
     pub not_a_problem_here: Vec<String>,
     /// One line for each "not a problem here" answer (rule, place, reason), for the operator's
@@ -867,6 +870,7 @@ pub(super) fn report_of(
         .map(|e| e.rule.clone())
         .collect();
     report.not_applicable_from_index = view.outcome.not_applicable_from_index.clone();
+    report.rules_text_not_given = view.outcome.rules_text_not_given.clone();
     report.not_a_problem_here = view
         .outcome
         .effective

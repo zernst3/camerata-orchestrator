@@ -553,6 +553,20 @@ fresh scan starts a new session; a crash mid-scan just re-runs the scan).
    app; there are no AI rules (the `ai-app` domain) to propose yet. A repo with no such signal
    shows no chip and no line, and a package only named like a library (`openai-notes`) does not
    count. Test files and fixtures count like any other file.
+
+   **AI call map.** Every inspection also builds, with no model call, a map of the model calls
+   in each repo's JavaScript, TypeScript and Python code (which library, provider, operation and
+   model id) and saves it with the inspection. A repo with no **AI app** chip has no map, and the
+   saved inspection says so ("not armed"). The map reads JavaScript, TypeScript and Python only,
+   and states what it does not read: `.vue`, `.svelte` and `.astro` files, Jupyter notebooks
+   (`.ipynb`), source files in other languages (Go, Java, C#, Rust, shell scripts, SQL and so on,
+   by extension), test, vendored and built code and the files the inspection skipped while it
+   walked the repo (too large, not text, past the file limit, excluded, generated, build output,
+   a type the inspection does not read, a name that is not valid text or a symbolic link), each
+   with a file count. **A map with no call listed does
+   not mean the app makes no model call**: a call in one of those files is not in it. An
+   inspection saved before the map existed says "map not built", never "no model calls". The map
+   is kept with the saved inspection; it is not in the client package yet.
    Dependency files the inspection does not inspect (`go.mod`, `Gemfile`, `Pipfile`, `build.sbt`,
    `deno.jsonc` and the .NET project files) are opened only to look for AI libraries: they are not
    inspected, billed or counted. A `go.mod`, the .NET project and solution files (`.csproj`, `.sln`,
