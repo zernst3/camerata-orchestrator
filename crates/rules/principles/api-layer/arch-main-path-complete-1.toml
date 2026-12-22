@@ -1,0 +1,82 @@
+id = "ARCH-MAIN-PATH-COMPLETE-1"
+version = 1
+title = "Every step of a main path of the app leads somewhere and keeps what the person entered"
+domain = "api-layer"
+layer = "universal"
+enforcement = "structured"
+# A main path that ends nowhere or drops what someone entered has no acceptable form: `defect`.
+kind = "defect"
+inspectable = true
+# High when customers can't finish a main action or lose what they entered.
+max_severity = "high"
+default = true
+verification = "grounded"
+qualifies = "Applies to the main paths of an app: signing up, signing in, resetting a password, paying, creating, changing and deleting. The fault is a visible step that does nothing, leads to an address that nothing answers, reports success without storing anything or drops a field. Not a fault: steps marked as unfinished, demos, links to other sites, addresses that a catch-all route or a rewrite answers and fields used only in the browser. When the handler or the routes aren't visible, the answer is \"not determined\". Coverage is by review of the code; there is no mechanical check."
+
+[[sources]]
+url = "https://developer.mozilla.org/en-US/docs/Web/API/Event/preventDefault"
+title = "MDN: preventDefault: the browser doesn't carry out its own action for the event"
+
+[[sources]]
+url = "https://developer.mozilla.org/en-US/docs/Web/API/HTMLFormElement/submit_event"
+title = "MDN: submit event: fired when a form is sent"
+
+[[sources]]
+url = "https://nextjs.org/docs/app/api-reference/file-conventions/not-found"
+title = "Next.js documentation: not-found.js: an address that no route answers shows the page for missing pages"
+
+[[sources]]
+url = "https://reactrouter.com/start/framework/routing"
+title = "React Router documentation: Routing: how an address is matched to a route, with dynamic parts and catch-all routes"
+
+[[sources]]
+url = "https://cwe.mitre.org/data/definitions/1071.html"
+title = "CWE-1071: Empty Code Block"
+
+[decision]
+question = "Can a customer finish each main path of the app from the first press to the saved result?"
+default = "main-paths-work-from-start-to-end"
+why = "Code that was written quickly often looks finished before it is. The button is there, the form says \"Saved\" and nothing was saved. Such a gap shows no error, so the first person to find it is a customer who wanted to sign up or pay."
+
+[[option]]
+id = "main-paths-work-from-start-to-end"
+label = "Each main path works from the first press to the stored result, or is marked as unfinished"
+directive = "The main paths of an app (signing up, signing in, resetting a password, paying and creating, changing or deleting its main records) work from the first press to the stored result. The fault is a step that leads nowhere or loses what the person entered, with both ends in the code: a visible button, link or form that does nothing, because its handler is empty, only writes to the console or holds only a TODO; a link, a `redirect` or a `router.push` to an address of the app that no page, route or file answers; a success message although nothing was sent or stored (`toast.success('Saved')` with no call before it, a timer in place of the call, a handler on the server that answers `{ ok: true }` and does nothing with the values); a field that the person fills in and that the request or the insert leaves out while nothing else uses it. Name both ends. One broken step is one problem, and so are all placeholder links of one menu or footer. It is high when customers can't finish the path or lose what they entered while the app says that it worked, medium when there is a way around it and low for a side path. These are correct and not a fault: a control that is off, behind a flag or marked \"coming soon\"; a demo, a test or sample data; a link to another site, a `mailto:` or a place on the page; `href=\"#\"` with a handler that does the work; an address that is answered through a route group, a language prefix, a base path, a catch-all route, a rewrite, a redirect or a proxy; a handler passed in as a property, also with an empty function as its default; a form that sends itself to its `action` or to a form service, and the button inside it; a field used only in the browser or left out on purpose, such as the repeated password; an answer that is the same on purpose, such as a password reset for an unknown address; data that the app keeps in the browser; a cancel button; sign-in on the pages of a service such as Clerk; a mock that runs only outside the live app. When you can't see the handler, the routes or the other end, the answer is \"not determined\". A call to the app's own API that no route answers belongs to ARCH-APP-SERVER-AGREE-1, a missing column to ARCH-APP-DATABASE-AGREE-1, a message that nobody receives to ARCH-MESSAGE-BOTH-ENDS-1, a save that stops halfway to ARCH-MULTI-WRITE-ATOMIC-1, an ignored failure to ARCH-FAILED-CALL-HANDLED-1, a payment taken and not recorded to ARCH-EXTERNAL-EFFECT-RECORDED-1 and a control that the person has no right to use to PROC-HIDE-DEAD-END-1."
+remediation = """
+Decide first whether the step at <path> is meant to be live. If it isn't finished, take the control
+away or mark it as coming soon today, because a missing button does less harm than one that lies. If
+it is meant to work, connect it: call the server, store the values, wait for the answer and say that
+it worked only after that. Point a link or a redirect to a page that exists. For a field that was
+dropped, add it to the request, to the check on the server and to the insert. If it needs a new
+column, add it as optional first, release the code after that and never fill old records with a
+guess. People may have used the step already. Where the app said "Saved" and stored nothing, their
+data is gone, so look in the logs for who was affected and let a person decide whom to tell. Check
+on the server who may do the action, because the step now changes data for the first time. Verify by
+going through the whole path as a new test customer, with a payment in the provider's test mode, and
+look in the database: every field that was filled in is there. Add a test that runs the path from
+start to end.
+"""
+effort = "medium"
+why = "A customer who starts something can finish it, and what they entered is there afterward."
+
+[[option]]
+id = "a-main-path-ends-nowhere-or-loses-data"
+violates = true
+label = "A step in a main path leads nowhere, or says that it worked and drops what the person entered"
+directive = "A visible control in a main path does nothing, leads to an address that nothing answers or reports success without sending or storing what the person entered."
+why = "Customers press a button and nothing happens, land on a page that doesn't exist or read that something was saved when it wasn't. They lose what they entered, and no error tells you."
+remediation = """
+Decide first whether the step at <path> is meant to be live. If it isn't finished, take the control
+away or mark it as coming soon today, because a missing button does less harm than one that lies. If
+it is meant to work, connect it: call the server, store the values, wait for the answer and say that
+it worked only after that. Point a link or a redirect to a page that exists. For a field that was
+dropped, add it to the request, to the check on the server and to the insert. If it needs a new
+column, add it as optional first, release the code after that and never fill old records with a
+guess. People may have used the step already. Where the app said "Saved" and stored nothing, their
+data is gone, so look in the logs for who was affected and let a person decide whom to tell. Check
+on the server who may do the action, because the step now changes data for the first time. Verify by
+going through the whole path as a new test customer, with a payment in the provider's test mode, and
+look in the database: every field that was filled in is there. Add a test that runs the path from
+start to end.
+"""
+effort = "medium"

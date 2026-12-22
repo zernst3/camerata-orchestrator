@@ -2,8 +2,8 @@
 # "how routes are grouped" to "how sign-in is enforced". The options are separate now, and the rule
 # guards a private page that only a layout or a folder name protects.
 id = "JAVASCRIPT-NEXT-ROUTE-PLACEMENT-1"
-version = 6
-title = "Private App Router pages check the session where the data is read, whatever folder or route group they are in"
+version = 7
+title = "Private App Router pages, routes and actions check the session where the data is read or changed, whatever folder or route group they are in"
 domain = "javascript:next"
 layer = "framework"
 enforcement = "structured"
@@ -13,7 +13,7 @@ kind = "decision_with_floor"
 inspectable = true
 default = true
 verification = "grounded"
-qualifies = "Applies to Next.js apps with the App Router (an `app/` folder with pages). How pages are grouped is a free choice. The fault is a page that shows private data and is protected only by a check in a layout or by the name of its folder. The checks in Server Actions and Route Handlers and the check on the owner of a record belong to ARCH-SERVER-AUTHZ-1 and its sister rules."
+qualifies = "Applies to Next.js apps with the App Router (an `app/` folder with pages). How pages are grouped is a free choice. The fault is a page that shows private data and is protected only by a check in a layout or by the name of its folder, or a Server Action or a Route Handler that only the proxy protects. One of these with no check at all and the check on the owner of a record belong to ARCH-SERVER-AUTHZ-1 and its sister rules."
 
 [[sources]]
 url = "https://nextjs.org/docs/app/guides/authentication"
@@ -32,6 +32,10 @@ url = "https://nextjs.org/docs/app/api-reference/functions/redirect"
 title = "Next.js: redirect (throws an error, so it's called outside the try block)"
 
 [[sources]]
+url = "https://nextjs.org/docs/app/api-reference/file-conventions/proxy"
+title = "Next.js: proxy.js (a changed matcher can remove the coverage without a sign, so check the session inside each Server Function)"
+
+[[sources]]
 url = "https://nextjs.org/docs/app/guides/upgrading/version-16"
 title = "Next.js: Upgrading to version 16 (middleware is renamed to proxy)"
 
@@ -43,10 +47,10 @@ why = "A route group such as (authenticated) gives its pages a shared layout and
 [[option]]
 id = "app-router-pages-live-under-the-gated-route-grou"
 label = "Pages are grouped by who may see them, and private pages check the session themselves or where the data is read"
-directive = "Pages are placed in route groups by who may see them, for example `app/(authenticated)/dashboard/page.tsx` and `app/(public)/pricing/page.tsx`. The names are free. The fault is a page that reads or shows private data and is protected only by a check in a layout or only by the name of its folder. A layout doesn't stop the page below it from running, so its data can reach a visitor who isn't signed in. A page with private data and no check at all is the same fault. Both are high when the page reads data of users. Report a page only here. A Server Action or a Route Handler without a check belongs to the convention on checks on the server, also when the page uses it. These are correct and not a fault: a session check in the page, in a component that shows the private part or in the function that reads the data (a data access layer); a helper such as `verifySession()` or `auth()` whose result stops the page or the query when nobody is signed in; a database that checks each read by itself, such as Supabase with row level security and the user's session; a page whose data comes from an API that checks each request; a check in a layout or in `proxy.ts` (`middleware.ts` before Next.js 16) in addition to one of these; a layout that reads the user to show a name or a menu; a static page with the same content for every signed-in user that `proxy.ts` protects; a page with nothing private on it. When `proxy.ts` is the only check for a page that reads private data on request, Next.js advises a second one near the data: report that as low. When the check may stand in a function that isn't visible, the answer is \"not determined\" and no fault is asserted."
+directive = "Pages are placed in route groups by who may see them, for example `app/(authenticated)/dashboard/page.tsx` and `app/(public)/pricing/page.tsx`. The names are free. The fault is a page that reads or shows private data and is protected only by a check in a layout or only by the name of its folder. A layout doesn't stop the page below it from running, so its data can reach a visitor who isn't signed in. A page with private data and no check at all is the same fault. Both are high when the page reads data of users. Report a page only here. A Server Action or a Route Handler that reads or changes private data and is checked only in `proxy.ts` (`middleware.ts` before Next.js 16) is a fault as well, at medium, because a changed `matcher` or an action used on another page leaves it open. One with no check at all, also because the `matcher` leaves out its path, belongs to ARCH-SERVER-AUTHZ-1. These are correct and not a fault: a session check in the page, in a component that shows the private part or in the function that reads the data (a data access layer); a helper such as `verifySession()` or `auth()` whose result stops the page or the query when nobody is signed in; a database that checks each read by itself, such as Supabase with row level security and the user's session; a page whose data comes from an API that checks each request; a check in a layout or in `proxy.ts` (`middleware.ts` before Next.js 16) in addition to one of these; a layout that reads the user to show a name or a menu; a static page with the same content for every signed-in user that `proxy.ts` protects; a page with nothing private on it. When `proxy.ts` is the only check for a page that reads private data on request, Next.js advises a second one near the data: report that as low. When the check may stand in a function that isn't visible, the answer is \"not determined\" and no fault is asserted."
 remediation = """
-Find what the page at <path> reads and add the check there: in the page before the first read or, better,
-in the function that reads the data, so that every page that calls it is covered. Before you put the
+Find what the page, the route or the action at <path> reads or changes and add the check there: before
+the first read or write or, better, in the function that does it, so that every caller is covered. Before you put the
 check into a shared function, look at its other callers. A scheduled job or a webhook has no session
 and needs its own function without that check, which no page may call. When nobody is signed in,
 redirect to the login page, outside any try block, because `redirect()` works by throwing an error.
@@ -55,8 +59,8 @@ Reading the session makes the page render for each request, so don't put the use
 that all users share. Leave the check in the layout or the proxy until the new one is live. The page
 doesn't have to move to another folder. Check Server Actions and Route Handlers for the same data
 separately, because each can be called without the page. Verify on a test copy: open the page
-signed out, then switch the check in the layout off for a moment and confirm that the page still
-shows nothing private.
+signed out, then switch the check in the layout or the proxy off for a moment and confirm that the
+page still shows nothing private and that the route or the action still refuses the request.
 """
 effort = "medium"
 why = "Groups by who may see a page keep the shared layout and the intent visible in the file tree. The check near the data protects the page wherever its file is."
@@ -70,12 +74,12 @@ why = "A legitimate choice: Next.js offers route groups as a means to organize f
 [[option]]
 id = "private-pages-are-protected-only-by-a-layout-or-folder"
 violates = true
-label = "A private page is protected only by a check in a layout or by the folder it is in"
-directive = "A page in the App Router reads or shows private data, and the only thing between that data and a visitor who isn't signed in is a check in a layout or the name of the route group. Neither the page nor the function that reads the data nor the database checks who is asking. A page with private data and no check at all is the same fault."
-why = "A layout doesn't stop the page below it from running or from being sent to the browser, and it doesn't check again when the user moves between pages. So a visitor who isn't signed in, or whose session has ended, can receive the private data of the page, and nothing shows an error."
+label = "A private page is protected only by a check in a layout or by the folder it is in, or a private route or action only by the proxy"
+directive = "A page in the App Router reads or shows private data, and the only thing between that data and a visitor who isn't signed in is a check in a layout or the name of the route group. Neither the page nor the function that reads the data nor the database checks who is asking. A page with private data and no check at all is the same fault. So is a Route Handler or a Server Action for private data that is checked only in `proxy.ts` or `middleware.ts`."
+why = "A layout doesn't stop the page below it from running or from being sent to the browser, and it doesn't check again when the user moves between pages. So a visitor who isn't signed in, or whose session has ended, can receive the private data of the page, and nothing shows an error. A route or an action that only the proxy protects stands open as soon as the list of paths in the proxy changes or the action is used on another page."
 remediation = """
-Find what the page at <path> reads and add the check there: in the page before the first read or, better,
-in the function that reads the data, so that every page that calls it is covered. Before you put the
+Find what the page, the route or the action at <path> reads or changes and add the check there: before
+the first read or write or, better, in the function that does it, so that every caller is covered. Before you put the
 check into a shared function, look at its other callers. A scheduled job or a webhook has no session
 and needs its own function without that check, which no page may call. When nobody is signed in,
 redirect to the login page, outside any try block, because `redirect()` works by throwing an error.
@@ -84,7 +88,7 @@ Reading the session makes the page render for each request, so don't put the use
 that all users share. Leave the check in the layout or the proxy until the new one is live. The page
 doesn't have to move to another folder. Check Server Actions and Route Handlers for the same data
 separately, because each can be called without the page. Verify on a test copy: open the page
-signed out, then switch the check in the layout off for a moment and confirm that the page still
-shows nothing private.
+signed out, then switch the check in the layout or the proxy off for a moment and confirm that the
+page still shows nothing private and that the route or the action still refuses the request.
 """
 effort = "medium"

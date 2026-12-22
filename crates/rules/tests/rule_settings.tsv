@@ -1,6 +1,19 @@
 rule	kind	offered	min	max	deviation ceiling	options (* default, ! marked fault)
 AGENTIC-NO-TEST-TAMPER-1	default_with_exceptions	yes	-	-	-	*escalate-before-modifying-or-deleting-an-existin !allow-modifying-tests-within-the-same-change-when-justified !no-restriction-on-test-edits
+AI-APP-DELETED-CONTENT-LEAVES-INDEX-1	defect	yes	medium	high	-	*deletes-reach-the-search-index !deleted-content-stays-in-the-index
+AI-APP-ENDPOINT-CALLER-CHECK-1	defect	yes	medium	high	-	*model-endpoints-check-the-caller !a-model-endpoint-checks-no-caller
+AI-APP-FAILURE-HANDLED-1	defect	yes	-	medium	-	*ai-failures-are-shown-and-models-are-fixed !ai-failures-go-unnoticed
+AI-APP-MODEL-OUTPUT-CHECKED-1	defect	yes	high	critical	-	*model-answers-are-checked-before-use !model-answers-are-used-unchecked
+AI-APP-MODEL-USE-BOUNDED-1	defect	yes	-	high	-	*model-use-has-limits !model-use-has-no-limit
 AI-APP-NO-BROWSER-PROVIDER-CALLS-1	defect	yes	high	critical	-	*model-calls-go-through-the-apps-server !browser-calls-the-model-provider
+AI-APP-NO-DANGEROUS-SETTINGS-1	defect	yes	-	high	-	*ai-settings-keep-protection-on !ai-settings-switch-protection-off
+AI-APP-OUTSIDE-TEXT-IS-DATA-1	defect	yes	medium	high	-	*outside-text-is-passed-as-content !outside-text-inside-the-instructions
+AI-APP-PRIVACY-NOTICE-NAMES-AI-1	defect	yes	medium	medium	-	*the-notice-names-ai-recipients !the-notice-does-not-mention-ai
+AI-APP-PROMPT-DATA-MINIMAL-1	defect	yes	medium	high	-	*prompts-carry-only-what-is-needed !prompts-carry-secrets-or-whole-records
+AI-APP-SEARCH-SCOPED-1	defect	yes	high	critical	-	*searches-are-limited-to-the-asker !searches-reach-all-customers
+AI-APP-THREE-RISKS-APART-1	defect	yes	high	critical	-	*the-three-risks-stay-apart !the-three-risks-meet
+AI-APP-TOOLS-ACT-AS-USER-1	defect	yes	high	critical	-	*tools-check-the-users-own-rights !tools-run-with-full-rights
+AI-APP-TOOLS-ASK-FIRST-1	defect	yes	medium	high	-	*risky-tools-wait-for-a-person !risky-tools-run-at-once
 ARCH-API-DTOS-1	decision_with_floor	yes	-	-	-	api-request-and-response-types-are-dtos-never-do endpoints-return-domain-types-directly-in-the-re the-project-uses-a-single-shared-model-type-acro !a-request-body-is-written-into-the-record-unfiltered
 ARCH-API-VERSIONING-1	decision	yes	-	-	-	api-versions-live-in-the-url-prefix-changes-within-a-version-are-additive-only the-api-version-is-selected-by-a-request-header the-api-version-is-selected-by-a-query-parameter clients-pin-to-a-release-date-via-a-version-header-date-pinned-versioning the-api-has-no-version-segment-at-all-and-evolves-in-place the-api-exposes-multiple-representations-of-each
 ARCH-APP-DATABASE-AGREE-1	defect	yes	-	high	-	*queries-match-the-schema !queries-name-what-the-schema-lacks
@@ -8,22 +21,29 @@ ARCH-APP-SERVER-AGREE-1	defect	yes	-	high	-	every-own-api-call-matches-its-route
 ARCH-ATOMIC-UPDATE-1	defect	yes	medium	high	-	*shared-values-change-in-one-step !shared-values-are-read-then-written-separately
 ARCH-BOUNDARY-VALIDATION-1	defect	yes	-	-	-	*validate-every-request-at-the-boundary every-layer-controller-service-repository-re-val !no-validation-step-runs-at-the-controller-bounda
 ARCH-BOUNDED-LIST-READS-1	defect	yes	medium	medium	-	*list-reads-are-bounded-by-a-limit-or-page !list-reads-return-the-whole-collection
+ARCH-CACHE-REFRESH-1	default_with_exceptions	yes	-	medium	-	*a-save-refreshes-what-the-screen-shows !the-screen-keeps-the-old-state
+ARCH-CACHE-SCOPE-1	defect	yes	high	-	-	*the-key-names-the-person-or-the-team !personal-answers-share-one-key
 ARCH-CURRENCY-CONSISTENCY-1	defect	yes	-	-	-	*single-consistent-denomination-end-to-end !assume-uniform-minor-unit-and-single-currency-throughout
 ARCH-CURSOR-PAGINATION-1	decision	yes	-	-	-	list-endpoints-paginate-by-cursor-not-by-offset list-endpoints-paginate-by-offset-page-n-page-size-k list-endpoints-return-the-full-result-set-in-a-s list-endpoints-expose-both-cursor-and-offset-pagination-shapes
 ARCH-DB-CONNECTION-REUSE-1	default_with_exceptions	yes	medium	high	-	*connections-come-from-one-limited-pool !connections-are-opened-per-request
 ARCH-DEAD-CODE-1	defect	yes	-	low	-	*every-source-file-is-reachable !unreachable-files-are-kept
 ARCH-DESTRUCTIVE-MIGRATION-1	default_with_exceptions	yes	medium	high	-	*data-is-kept-or-moved-first !changes-throw-data-away
+ARCH-ERROR-REPORTING-1	default_with_exceptions	yes	-	medium	-	*errors-reach-someone !errors-reach-nobody
 ARCH-EXACT-DECIMALS-1	defect	yes	-	-	-	*monetary-and-quantity-values-use-exact-decimal-types-in-code-never-floats !monetary-and-quantity-values-are-represented-in monetary-values-are-represented-in-code-as-integ !monetary-and-quantity-values-are-represented-as
 ARCH-EXPAND-CONTRACT-1	decision	yes	-	-	-	*expand-then-contract-for-breaking-schema-changes breaking-schema-changes-drop-rename-not-null-add
 ARCH-EXPLICIT-TX-1	default_with_exceptions	yes	-	-	high	*services-own-the-transaction-lifecycle-repositories-receive-the-handle the-transaction-handle-is-held-in-thread-local-o transactions-are-opened-by-framework-level-annot !each-repository-call-opens-and-commits-its-own-s
 ARCH-EXTERNAL-EFFECT-RECORDED-1	defect	yes	medium	high	-	*the-intent-is-saved-before-the-call !the-only-record-comes-after-the-call
+ARCH-EXTERNAL-SERVICE-ONE-PLACE-1	default_with_exceptions	yes	-	low	-	*each-service-is-set-up-in-one-place !the-same-service-is-set-up-in-many-ways
 ARCH-FAILED-CALL-HANDLED-1	defect	yes	-	high	-	*every-failed-call-is-noticed !failed-calls-go-unnoticed
 ARCH-FETCH-THEN-AUTHORIZE-1	defect	yes	-	-	-	*fetch-then-authorize checks-in-business-logic !request-only-authz
+ARCH-FILTER-IN-DATABASE-1	default_with_exceptions	yes	-	high	-	*the-database-filters-and-adds-up !the-code-loads-the-rows-and-works-on-them
 ARCH-HOT-READ-CACHE-1	defect	yes	-	-	-	*hot-reads-sit-behind-a-ttl-cache-with-explicit-write-side-invalidation hot-reads-run-directly-against-the-database-with hot-reads-sit-behind-a-ttl-cache-with-no-write-s hot-reads-sit-behind-a-cache-with-explicit-write !changing-data-is-cached-with-nothing-that-renews-it
 ARCH-IAC-1	defect	yes	-	-	-	*infrastructure-as-code-per-environment-isolation !infrastructure-is-provisioned-manually-through-a !secrets-committed-directly-into-iac-source-files
 ARCH-IDEMPOTENCY-KEYS-1	defect	yes	-	-	-	*non-get-writes-that-trigger-external-side-effects-require-an-idempotency-key !the-api-accepts-retries-without-any-idempotency the-api-deduplicates-requests-by-inspecting-natu !the-api-does-no-server-side-deduplication-at-all
 ARCH-INSTANCE-STATE-1	defect	yes	medium	high	-	*lasting-state-lives-in-a-shared-place !lasting-state-lives-in-one-instance
 ARCH-JOB-SAFE-RERUN-1	defect	yes	medium	high	-	*a-second-run-finds-nothing-left-to-do !a-second-run-repeats-the-work
+ARCH-LOAD-IN-STEPS-1	default_with_exceptions	yes	-	medium	-	*requests-start-together-and-are-shared !requests-wait-for-each-other-or-repeat
+ARCH-MAIN-PATH-COMPLETE-1	defect	yes	-	high	-	*main-paths-work-from-start-to-end !a-main-path-ends-nowhere-or-loses-data
 ARCH-MESSAGE-BOTH-ENDS-1	defect	yes	low	medium	-	*every-name-has-a-sender-and-a-handler !a-name-has-only-one-end
 ARCH-MIDDLEWARE-FIRST-1	default_with_exceptions	yes	-	medium	-	*if-a-cross-cutting-concern-can-be-expressed-as-middleware-it-must-be !cross-cutting-concerns-are-inlined-in-each-handl cross-cutting-concerns-are-extracted-into-helper middleware-is-used-only-for-universally-recogniz
 ARCH-MONOLITH-FIRST-1	decision	yes	-	-	-	monolith-first broker-up-front services-from-start
@@ -40,9 +60,13 @@ ARCH-OBSERVABILITY-LOG-CONSISTENCY-1	defect	yes	-	low	-	*one-logger-for-the-whol
 ARCH-OBSERVABILITY-SILENT-FAILURE-1	defect	yes	-	low	-	*log-or-justify-every-caught-error !allow-silent-discards
 ARCH-ONE-IMPORT-PATH-1	default_with_exceptions	yes	-	low	-	*one-import-home-per-symbol !a-symbol-is-imported-from-both-its-barrel-and-its-defining-file
 ARCH-OPTIONAL-SERVICE-FAILURE-1	default_with_exceptions	yes	low	medium	-	*optional-work-fails-on-its-own !optional-work-can-stop-the-action
+ARCH-OUTBOUND-ADDRESS-CHECKED-1	defect	yes	high	-	-	*an-outside-address-is-checked-before-the-call !the-server-opens-any-address-it-is-given
 ARCH-OUTBOUND-TIMEOUT-1	default_with_exceptions	yes	low	medium	-	*each-outside-call-ends-on-time !outside-calls-can-wait-forever
 ARCH-PARALLEL-INDEPENDENT-1	default_with_exceptions	yes	-	medium	-	*independent-concurrent-calls-in-any-code-path-run-in-parallel-not-sequentially !independent-concurrent-calls-in-any-code-path-ar
+ARCH-PATH-STAYS-IN-FOLDER-1	defect	yes	high	-	-	*the-path-stays-inside-its-folder !a-path-from-outside-reaches-the-disk-unchecked
+ARCH-PAYMENT-MATCHES-ORDER-1	defect	yes	high	-	-	*a-payment-is-tied-to-its-order !any-finished-payment-counts
 ARCH-PAYMENT-RECONCILIATION-1	defect	yes	-	-	-	*webhook-or-scheduled-reconciliation !trust-the-synchronous-response-as-final
+ARCH-PRIVILEGED-FIELD-WRITE-1	defect	yes	high	-	-	*only-the-server-sets-rights-plans-and-owners !a-request-can-set-its-senders-rights
 ARCH-REFUND-AUTHORIZATION-1	defect	yes	-	-	-	*scoped-authorization-and-amount-bound !role-permission-check-only-no-amount-bound
 ARCH-REPO-PER-AGGREGATE-1	decision_with_floor	yes	-	low	-	*one-repository-abstraction-per-aggregate-declared-in-the-domain-layer the-domain-layer-declares-a-single-generic-repos the-domain-layer-declares-one-repository-abstrac the-domain-layer-declares-no-repository-abstract cqrs-read-model-queries-bypass-the-aggregate-rep !the-same-query-stands-in-several-repositories
 ARCH-REPO-RETURNS-DOMAIN-1	default_with_exceptions	yes	-	medium	-	*repositories-return-domain-types-never-persistence-representations !repository-methods-return-the-persistence-librar repository-methods-return-a-thin-wrapper-over-th repository-methods-return-persistence-types-from
@@ -439,9 +463,13 @@ TESTING-MEANINGFUL-ASSERTION-1	defect	yes	-	medium	-	*every-test-asserts-on-real
 TESTING-PYRAMID-1	decision_with_floor	yes	-	low	-	*pyramid-many-unit-fewer-integration-few-e2e !inverted-pyramid-heavy-e2e no-explicit-distribution-policy honeycomb-trophy-more-integration-fewer-unit
 UI-AUTH-TOKEN-STORAGE-1	defect	yes	-	-	-	*httponly-secure-samesite-cookie-only !store-token-in-local-or-session-storage !cookie-set-via-client-side-javascript-no-httponly
 UI-CONSENT-GATED-1	default_with_exceptions	yes	-	-	-	*no-client-side-storage-or-third-party-trackers-without-consent !third-party-analytics-and-tracking-scripts-initi !consent-is-checked-once-at-the-page-or-route-lev !consent-checks-run-inside-a-load-event-handler-t
+UI-DOUBLE-SUBMIT-1	default_with_exceptions	yes	-	medium	-	*a-second-press-creates-nothing-new !every-press-creates-another-record
+UI-ERROR-BOUNDARY-1	default_with_exceptions	yes	-	medium	-	*drawing-errors-are-caught-and-explained !a-drawing-error-blanks-the-app
 UI-IMAGE-COMPONENT-1	decision	yes	-	low	-	*images-render-through-a-single-project-level-component feature-code-renders-images-directly-through-the feature-code-renders-images-as-raw-html-img-elem the-project-provides-a-project-level-image-compo
+UI-OPTIMISTIC-UNDO-1	defect	yes	-	high	-	*a-failed-save-is-undone-or-explained !a-failed-save-leaves-the-change-on-the-screen
 UI-QUERY-LIBRARY-1	decision	yes	-	-	-	all-ui-data-fetches-go-through-a-query-library-never-ad-hoc-fetch-and-store each-component-manages-its-own-fetch-and-store-c data-lives-in-a-global-store-with-imperative-loa the-ui-relies-on-server-side-rendering-for-all-d
 UI-REACT-HOOKS-LINT-1	defect	yes	-	low	-	*hooks-lint-rules-are-enabled !hooks-lint-rules-are-not-enabled
 UI-SHARED-PRIMITIVE-1	defect	yes	-	low	-	*repeated-ui-mechanisms-are-one-shared-component !ui-mechanisms-are-hand-written-per-component
+UI-STALE-RESPONSE-1	defect	yes	-	medium	-	*only-the-latest-answer-is-shown !the-last-answer-to-arrive-wins
 UI-STATE-SHAPE-1	defect	yes	-	low	-	*each-fact-is-stored-once !facts-are-stored-in-several-variables
 UI-UTC-DATES-1	decision_with_floor	yes	-	medium	-	*store-utc-render-local-centralized-formatting display-everything-in-utc feature-code-formats-dates-inline-at-each-call-s feature-code-renders-dates-only-on-the-client-vi !feature-code-calls-the-platform-s-date-formattin !a-plain-date-is-moved-by-a-time-zone !a-moment-is-sent-without-its-zone

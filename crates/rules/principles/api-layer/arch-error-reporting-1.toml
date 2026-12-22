@@ -1,0 +1,106 @@
+id = "ARCH-ERROR-REPORTING-1"
+version = 1
+title = "When the live app fails, someone on the team is told or can look it up later"
+domain = "api-layer"
+layer = "universal"
+enforcement = "structured"
+# A prototype or a tool that nobody else uses needs no reporting, so the correct form has
+# exceptions.
+kind = "default_with_exceptions"
+inspectable = true
+# Nothing breaks because of it, but every other fault stays hidden longer.
+max_severity = "medium"
+default = true
+cwe = ["CWE-778"]
+verification = "grounded"
+qualifies = "Applies to apps that the code or its settings show to be deployed. The fault is that nothing there sends errors to a service, a kept log or an alert; it is one problem for the project. Not a fault: any error service, a log drain or an alarm in the settings, a host that keeps logs for weeks, Django's mails to its admins, a note on where errors arrive, a site that saves nothing, a library and a prototype. A service that is switched on only in the host's dashboard can't be seen in the code, and the finding says so. When nothing shows a deployment, the answer is \"not determined\". Coverage is by review of the code; there is no mechanical check."
+
+[[sources]]
+url = "https://top10.owasp.org/2025/A09_2025-Security_Logging_and_Alerting_Failures/"
+title = "OWASP Top 10:2025: A09 Security Logging and Alerting Failures: errors that leave no log, logs kept only locally and missing alerts"
+
+[[sources]]
+url = "https://cwe.mitre.org/data/definitions/778.html"
+title = "CWE-778: Insufficient Logging"
+
+[[sources]]
+url = "https://nextjs.org/docs/app/api-reference/file-conventions/instrumentation"
+title = "Next.js documentation: instrumentation.js: onRequestError passes server errors to an error service"
+
+[[sources]]
+url = "https://docs.djangoproject.com/en/5.2/howto/error-reporting/"
+title = "Django documentation: How to manage error reporting: with DEBUG off the people in ADMINS get an email for each server error, if email is set up"
+
+[[sources]]
+url = "https://vercel.com/docs/logs/runtime"
+title = "Vercel documentation: Runtime Logs: logs are kept for an hour, a day or a few days, depending on the plan"
+
+[[sources]]
+url = "https://docs.sentry.io/platforms/javascript/guides/nextjs/"
+title = "Sentry documentation: Next.js: errors and crashes are reported automatically"
+
+[[sources]]
+url = "https://docs.sentry.io/product/monitors-and-alerts/alerts/"
+title = "Sentry documentation: Alerts: a message to the team when a new problem appears"
+
+[[sources]]
+url = "https://docs.cloud.google.com/run/docs/error-reporting"
+title = "Google Cloud documentation: Cloud Run: errors with a stack trace appear in Error Reporting with no setup"
+
+[[sources]]
+url = "https://docs.aws.amazon.com/AmazonCloudWatch/latest/logs/Working-with-log-groups-and-streams.html"
+title = "Amazon CloudWatch Logs documentation: Working with log groups and log streams: log data is kept without an end date by default"
+
+[[sources]]
+url = "https://docs.aws.amazon.com/lambda/latest/dg/monitoring-cloudwatchlogs.html"
+title = "AWS Lambda documentation: logs of all function calls go to CloudWatch Logs by default"
+
+[decision]
+question = "When something fails for a customer tonight, how will the team know tomorrow?"
+default = "errors-reach-someone"
+why = "Most customers don't report an error. They try once more and leave. Without a service that collects errors or a log that is kept, the team learns about a broken payment or sign-up from falling sales, days later, and then has nothing to find the cause with."
+
+[[option]]
+id = "errors-reach-someone"
+label = "Errors of the live app go to a service, an alert or a kept log that someone looks at"
+directive = "When an app that customers use fails, the error reaches a person or is kept where it can be looked up weeks later. The fault is an app that is clearly deployed while neither its code nor its settings show a way for that: no error service, no kept log and no alert. `console.error` or `print` on a host that keeps its output for only hours or days, such as Vercel, is no such way, nor is an error library that is never started. Signs of a deployment are a deploy step in the build pipeline, the settings of a host (`vercel.json`, `netlify.toml`, `fly.toml`, `Procfile`) or the app's own public address in the code or the README. Report it once for the project, at the file that starts the server or the page, and say in the finding that a service switched on in the host's dashboard wouldn't show in the code. It is medium when the app takes payments or keeps customers' data and low otherwise. These are correct and not a fault: an error service that the code starts (Sentry, Bugsnag, Datadog, PostHog), also with its key from the environment or in only the browser or the server; `onRequestError` in `instrumentation.ts` or OpenTelemetry that sends errors on; Django with `ADMINS` and email set up; a log drain, a log service or an alarm in the settings; a host that keeps logs for weeks by itself, such as AWS Lambda or Google Cloud Run, or the team's own server that keeps its log files; the app's own table, email or channel for errors; a README or a runbook that says where errors arrive; a site with no sign-in that saves nothing; a library, a command line tool, a course project or a prototype. When nothing shows a deployment, or it stands in another repository, the answer is \"not determined\". A single place that swallows an error belongs to ARCH-OBSERVABILITY-SILENT-FAILURE-1 and a page that goes blank to UI-ERROR-BOUNDARY-1."
+remediation = """
+First check in the host's dashboard whether an error service or a log drain is already on. If so,
+note in the README where errors arrive, and this is done. Otherwise choose one error service and
+start it at <path>, on the server and in the browser. In Next.js use its package or `onRequestError`
+in `instrumentation.ts`. In Python start it before the app is created. Load its key from the
+environment. Before you switch it on, turn off or filter what must not leave your app: passwords,
+login tokens, cookies, payment data, request bodies and what your customers write. Add the service
+to your privacy notice and your list of processors if you have customers whose data can be in it.
+Send only the live app's errors to the team, or keep test and live apart by name. Start with one
+alert that goes to a place that someone reads, such as email or a team channel, for a new error and
+for a sudden rise. Set a limit on the number of events, so that one bad day doesn't use up the plan.
+A failure of the service must not stop the app. Verify it with a test error on the live app that
+only you can trigger: confirm that the message arrives, that it names the place in the code and that
+it holds no personal data. Then remove the test error.
+"""
+effort = "medium"
+why = "The team hears about a failure in minutes and has what it needs to find the cause."
+
+[[option]]
+id = "errors-reach-nobody"
+violates = true
+label = "The app is live, and nothing in its code or settings tells anyone when it fails"
+directive = "The app is deployed, and neither the code nor the settings show an error service, a kept log or an alert."
+why = "Payments, sign-ups or saves can fail for days before anyone on the team knows. By then the host has deleted the log that would have shown why."
+remediation = """
+First check in the host's dashboard whether an error service or a log drain is already on. If so,
+note in the README where errors arrive, and this is done. Otherwise choose one error service and
+start it at <path>, on the server and in the browser. In Next.js use its package or `onRequestError`
+in `instrumentation.ts`. In Python start it before the app is created. Load its key from the
+environment. Before you switch it on, turn off or filter what must not leave your app: passwords,
+login tokens, cookies, payment data, request bodies and what your customers write. Add the service
+to your privacy notice and your list of processors if you have customers whose data can be in it.
+Send only the live app's errors to the team, or keep test and live apart by name. Start with one
+alert that goes to a place that someone reads, such as email or a team channel, for a new error and
+for a sudden rise. Set a limit on the number of events, so that one bad day doesn't use up the plan.
+A failure of the service must not stop the app. Verify it with a test error on the live app that
+only you can trigger: confirm that the message arrives, that it names the place in the code and that
+it holds no personal data. Then remove the test error.
+"""
+effort = "medium"

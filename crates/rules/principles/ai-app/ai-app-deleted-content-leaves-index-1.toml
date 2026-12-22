@@ -1,0 +1,94 @@
+id = "AI-APP-DELETED-CONTENT-LEAVES-INDEX-1"
+version = 1
+title = "Content that is deleted also leaves the AI search"
+domain = "ai-app"
+layer = "universal"
+enforcement = "structured"
+kind = "defect"
+inspectable = true
+cwe = ["CWE-459"]
+# Medium at least, because data that should be gone stays. High when it can still be found and is private.
+min_severity = "medium"
+max_severity = "high"
+default = true
+verification = "grounded"
+qualifies = "Applies to apps that keep a second copy of content for an AI search: passages, embeddings or files in a vector store, in another table or at an AI provider. The problem is a delete that removes the original and leaves that copy with nothing that cleans up later. Coverage is by review of the code; there is no mechanical check."
+
+# Every source was opened on 2026-12-22.
+[[sources]]
+url = "https://genai.owasp.org/llm2026/llm092026-vector-and-embedding-weaknesses/"
+title = "OWASP Top 10 for LLM Applications 2026: LLM09 Vector and Embedding Weaknesses: limit a search to the customer in the query on the server and delete embeddings when the source is deleted"
+
+[[sources]]
+url = "https://cwe.mitre.org/data/definitions/459.html"
+title = "CWE-459: Incomplete Cleanup"
+
+[[sources]]
+url = "https://www.postgresql.org/docs/current/ddl-constraints.html"
+title = "PostgreSQL: Constraints, where ON DELETE CASCADE also removes the rows that refer to a deleted row"
+
+[[sources]]
+url = "https://docs.pinecone.io/guides/data/delete-data"
+title = "Pinecone: Delete records by id, by metadata or by namespace"
+
+[[sources]]
+url = "https://docs.trychroma.com/docs/collections/delete-data"
+title = "Chroma: Delete data by id or by filter"
+
+[[sources]]
+url = "https://developers.openai.com/api/reference/resources/vector_stores/subresources/files/methods/delete"
+title = "OpenAI API: Delete vector store file, which leaves the file itself in place"
+
+[[sources]]
+url = "https://developers.openai.com/api/reference/resources/files/methods/delete"
+title = "OpenAI API: Delete file, which also removes it from all vector stores"
+
+[[sources]]
+url = "https://www.postgresql.org/docs/current/sql-altertable.html"
+title = "PostgreSQL: ALTER TABLE, where a foreign key added as NOT VALID skips the check of existing rows until it is validated"
+
+[[sources]]
+url = "https://supabase.com/docs/guides/ai/automatic-embeddings"
+title = "Supabase: Automatic embeddings, with a vector column beside the content"
+
+[[sources]]
+url = "https://www.legislation.gov.uk/eur/2016/679/article/17"
+title = "GDPR as kept in United Kingdom law, Article 17: right to erasure"
+
+[decision]
+question = "When a user deletes a document, can the AI still answer from it?"
+default = "deletes-reach-the-search-index"
+why = "An AI search works on its own copy of your content. When the original is deleted and the copy stays, the AI still knows it. A customer who deleted a file or an account doesn't expect that, and privacy law often gives them a right to it."
+
+[[option]]
+id = "deletes-reach-the-search-index"
+label = "Deleting content also removes its passages and embeddings from the search index"
+directive = "Deleting content also removes its copy from the AI search. The fault is code that deletes a document, a message, a project or an account whose text the app stored a second time as passages, embeddings or files for a search, when nothing in the code removes that copy. The finding names both places. One kind of content is one problem. Severity is high when the copy can still be found and holds personal data or a customer's private content, and medium otherwise, also when the search joins the live document and so hides a copy that stays for good. These are correct and not a fault: a foreign key with `ON DELETE CASCADE` from the passages to the document; an embedding in a column of the same row; a delete by id, by filter or of the whole namespace or store, directly or through a trigger, an event or a queue; a file deleted at OpenAI itself, which takes it out of all vector stores there; a regular clean-up job, an index built again from the live content or an expiry of the store, also when it takes some days; a trash that removes both later; an index with ids and no text, when the app loads the text from the live record; backups. When the code doesn't show where the copy is stored, whether a foreign key deletes along or whether a job outside the repository cleans up, the answer is \"not determined\" and no fault is asserted. When a row is only marked as deleted, a search in the same database that still shows it belongs to SQL-SOFT-DELETE-PARTIAL-INDEX-1, and a separate index that the search still answers from is reported here. Content of other customers in the search belongs to AI-APP-SEARCH-SCOPED-1."
+remediation = """
+At `<path>`, let the delete reach the search copy and then clean up what older deletes left.
+1. Check that each stored passage names the document it came from. If not, store that for new ones first and fill it in for the old ones.
+2. In the same database, add a foreign key from the passages to the document with `ON DELETE CASCADE` and an index on its column. On PostgreSQL add it as `NOT VALID`: it works for new deletes at once, doesn't stop at old leftovers and locks the tables only for a moment. Run `VALIDATE CONSTRAINT` after step 4.
+3. In a separate vector store, save the wish to delete in the same database transaction as the delete, and let a job carry it out and try again until it worked. A direct call after the delete is lost when it fails. At OpenAI, delete the file itself, which also takes it out of all vector stores. Removing it only from a vector store leaves the file.
+4. For old leftovers, first only list the passages whose document no longer exists and look at a sample. Take a backup. Then remove them in small batches. Leave out documents that are being added right now, for example everything newer than a day.
+5. Remove saved answers and caches made from the content too.
+Verify: store a test document with an invented word, find it in the search and delete it. After the job has run, the search finds nothing and the store holds no passage with that document's id. A second document is still found.
+"""
+effort = "medium"
+why = "What a user deletes is gone from the AI's answers too."
+
+[[option]]
+id = "deleted-content-stays-in-the-index"
+violates = true
+label = "Deleting content leaves its passages or embeddings in the search index"
+directive = "Code deletes the original content and leaves the copy that was stored for the AI search, and nothing removes it later."
+why = "The AI keeps answering from documents that users deleted, and their text stays stored. If it holds personal data, a promise to delete it isn't kept."
+remediation = """
+At `<path>`, let the delete reach the search copy and then clean up what older deletes left.
+1. Check that each stored passage names the document it came from. If not, store that for new ones first and fill it in for the old ones.
+2. In the same database, add a foreign key from the passages to the document with `ON DELETE CASCADE` and an index on its column. On PostgreSQL add it as `NOT VALID`: it works for new deletes at once, doesn't stop at old leftovers and locks the tables only for a moment. Run `VALIDATE CONSTRAINT` after step 4.
+3. In a separate vector store, save the wish to delete in the same database transaction as the delete, and let a job carry it out and try again until it worked. A direct call after the delete is lost when it fails. At OpenAI, delete the file itself, which also takes it out of all vector stores. Removing it only from a vector store leaves the file.
+4. For old leftovers, first only list the passages whose document no longer exists and look at a sample. Take a backup. Then remove them in small batches. Leave out documents that are being added right now, for example everything newer than a day.
+5. Remove saved answers and caches made from the content too.
+Verify: store a test document with an invented word, find it in the search and delete it. After the job has run, the search finds nothing and the store holds no passage with that document's id. A second document is still found.
+"""
+effort = "medium"

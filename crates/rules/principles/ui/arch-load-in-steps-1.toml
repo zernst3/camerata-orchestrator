@@ -1,0 +1,96 @@
+id = "ARCH-LOAD-IN-STEPS-1"
+version = 1
+title = "The parts of a page load their data at the same time, and the same data is asked for once"
+domain = "ui"
+layer = "universal"
+enforcement = "structured"
+# A page may load in steps for a good reason, such as a request that needs the answer before it,
+# so the correct form has exceptions.
+kind = "default_with_exceptions"
+inspectable = true
+# Slow, but nothing is lost or exposed.
+max_severity = "medium"
+default = true
+verification = "grounded"
+applies_to = { paths = ["**/*.js", "**/*.jsx", "**/*.mjs", "**/*.cjs", "**/*.ts", "**/*.tsx", "**/*.mts", "**/*.cts", "**/*.vue", "**/*.svelte", "**/*.astro"] }
+qualifies = "Applies to pages of a web app that load data in more than one place. The fault is a request that waits for another one without needing its answer, or several components of one screen that each send the same request from the browser with nothing that shares the answer. Not a fault: a request that needs the answer before it, a check of the login, of rights or of whether the record exists that comes first, parts that load later on purpose and libraries or frameworks that share the request. When the code doesn't show where a component is drawn or what has already started the request, the answer is \"not determined\". Coverage is by review of the code; there is no mechanical check."
+
+[[sources]]
+url = "https://tanstack.com/query/latest/docs/framework/react/guides/request-waterfalls"
+title = "TanStack Query documentation: Performance and Request Waterfalls: a nested component that starts its request only after its parent's request makes the page wait for both"
+
+[[sources]]
+url = "https://react.dev/reference/react/useEffect"
+title = "React documentation: useEffect: fetching in effects makes it easy to create network waterfalls, and data isn't shared or kept"
+
+[[sources]]
+url = "https://nextjs.org/docs/app/getting-started/fetching-data"
+title = "Next.js documentation: Fetching Data: layouts and pages are rendered in parallel, nested components load in sequence and a request can be started before it is needed"
+
+[[sources]]
+url = "https://nextjs.org/docs/app/api-reference/functions/fetch"
+title = "Next.js documentation: fetch: the same GET request is made once during a server render pass"
+
+[[sources]]
+url = "https://react.dev/reference/react/cache"
+title = "React documentation: cache: components that make the same call during one server request share one result"
+
+[[sources]]
+url = "https://swr.vercel.app/docs/advanced/performance"
+title = "SWR documentation: Performance: components that use the same key send one request"
+
+[[sources]]
+url = "https://reactrouter.com/start/framework/data-loading"
+title = "React Router documentation: Data Loading: the loaders of matched routes run in parallel"
+
+[[sources]]
+url = "https://tanstack.com/query/latest/docs/framework/react/guides/parallel-queries"
+title = "TanStack Query documentation: Parallel Queries: in suspense mode the first query keeps the others in the component from starting, and useSuspenseQueries runs them together"
+
+[decision]
+question = "Does a page start its requests together, or one after another as its parts appear?"
+default = "requests-start-together-and-are-shared"
+why = "Each request takes time on the way to the server and back. When one part of a page waits for another part's answer without needing it, the waiting times add up, and on a phone they add up to seconds. The page can show the same data in the time of its slowest request."
+
+[[option]]
+id = "requests-start-together-and-are-shared"
+label = "The parts of a page start their requests together and share the answers they have in common"
+directive = "A page starts its requests together and asks for the same data once. There are two faults. First, a component waits for its own request before it draws a child (`if (!post) return <Spinner />` above `<Comments postId={id} />`) whose own request needs nothing from that answer, because the id was already in the address. In the Next.js App Router that is an async component that awaits its data and returns an async child that loads its own. Two `useSuspenseQuery` calls in one component do the same. Second, several components on one screen each send the same request from the browser with nothing that shares the answer, such as `fetch('/api/me')` in an effect in the header, the menu and the profile card. Name both components and the request that waits or repeats. One page is one problem, medium when a main page waits through three or more steps or for something slow by nature and low otherwise. These are correct and not a fault: a request that needs a value from the answer before it; a wait for the login, for rights or for whether the record exists (`if (!post) notFound()`), because the child's data mustn't load before that; a layout and a page in the App Router or components side by side that each load their own data; a part that loads later on purpose, such as a tab, a dialog or a slow part inside `<Suspense>`; the same key in TanStack Query, SWR or another library that shares requests; on the server the same `fetch`, a function in `React.cache`, a login check repeated near each read or a quick read by key; `supabase.auth.getSession()` in several browser components; a request that a loader, a prefetch or an earlier call has already started; loaders of nested routes in React Router; data that the parent hands down. When you can't see where the child is drawn or what has already started its request, the answer is \"not determined\". Calls that wait for each other inside one function belong to ARCH-PARALLEL-INDEPENDENT-1 and one query for each item of a list to SQL-DB-NPLUSONE-1."
+remediation = """
+At <path> start the child's request without waiting for the parent's answer. In a browser app, move
+both queries up to the page or its route loader, or draw the child at once and let it show its own
+loading state. In the Next.js App Router, put `<Suspense>` around the slow part so that it doesn't
+hold up the rest, or start both requests in the page and await them together. Replace several
+`useSuspenseQuery` calls in one component with `useSuspenseQueries`. Keep any check of the login, of
+rights or of whether the record exists in front of the data it protects: it has to finish first.
+When several parts need the same data, load it once in a shared place: one query key in TanStack
+Query or SWR, one function wrapped in `React.cache` on the server or a value handed down. Give each
+part its own loading and error state, so that one failed request doesn't take the whole page with
+it. Change one page at a time, the busiest first. Verify in the browser's network panel with a slow
+connection set: the requests start at the same time, each address appears once and the page shows
+the same data as before.
+"""
+effort = "medium"
+why = "The page is ready after its slowest request instead of after the sum of all of them."
+
+[[option]]
+id = "requests-wait-for-each-other-or-repeat"
+violates = true
+label = "Parts of a page wait for each other's requests without needing the answers, or each ask for the same data"
+directive = "A component starts its request only after a component above it has finished one that it doesn't need, or several components on one page send the same request with nothing that shares the answer."
+why = "The page takes as long as all its requests one after another. People on a phone or a weak connection wait for seconds and see parts jump into place, and the server does the same work several times."
+remediation = """
+At <path> start the child's request without waiting for the parent's answer. In a browser app, move
+both queries up to the page or its route loader, or draw the child at once and let it show its own
+loading state. In the Next.js App Router, put `<Suspense>` around the slow part so that it doesn't
+hold up the rest, or start both requests in the page and await them together. Replace several
+`useSuspenseQuery` calls in one component with `useSuspenseQueries`. Keep any check of the login, of
+rights or of whether the record exists in front of the data it protects: it has to finish first.
+When several parts need the same data, load it once in a shared place: one query key in TanStack
+Query or SWR, one function wrapped in `React.cache` on the server or a value handed down. Give each
+part its own loading and error state, so that one failed request doesn't take the whole page with
+it. Change one page at a time, the busiest first. Verify in the browser's network panel with a slow
+connection set: the requests start at the same time, each address appears once and the page shows
+the same data as before.
+"""
+effort = "medium"

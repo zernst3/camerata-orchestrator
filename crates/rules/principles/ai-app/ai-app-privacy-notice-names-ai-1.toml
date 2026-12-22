@@ -1,0 +1,69 @@
+id = "AI-APP-PRIVACY-NOTICE-NAMES-AI-1"
+version = 1
+title = "The privacy notice tells people that their data goes to an AI provider"
+domain = "ai-app"
+layer = "universal"
+enforcement = "structured"
+kind = "defect"
+inspectable = true
+# Always medium: a duty to inform that is easy to repair. No data goes to people who shouldn't have it.
+min_severity = "medium"
+max_severity = "medium"
+default = true
+verification = "grounded"
+qualifies = "Applies when the repository holds both the app's privacy notice and code that sends personal data to an outside AI provider. The problem is a notice that names neither the provider nor AI providers as a kind of recipient. Without a notice in the repository the answer is \"not determined\" and the question goes to the client. This is an observation about code and text and no legal advice. Coverage is by review of the code; there is no mechanical check."
+
+# Every source was opened on 2026-12-22.
+[[sources]]
+url = "https://www.legislation.gov.uk/eur/2016/679/article/13"
+title = "GDPR as kept in United Kingdom law, Article 13(1)(e): the recipients or categories of recipients of the personal data"
+
+[[sources]]
+url = "https://www.legislation.gov.uk/eur/2016/679/article/4"
+title = "GDPR as kept in United Kingdom law, Article 4: who counts as a recipient"
+
+[[sources]]
+url = "https://www.edpb.europa.eu/system/files/documents/2024-10/edpb_opinion_202422_relianceonprocessors-sub-processors_en.pdf"
+title = "European Data Protection Board: Opinion 22/2024, where processors are recipients and people are told about them as specifically and concretely as possible"
+
+[[sources]]
+url = "https://oag.ca.gov/privacy/facts/online-privacy/privacy-policy"
+title = "California Attorney General: privacy policies name the categories of third parties that receive personal information"
+
+[decision]
+question = "Does your privacy notice say that an AI provider gets people's data?"
+default = "the-notice-names-ai-recipients"
+why = "Privacy laws in Europe, the United Kingdom and California ask you to tell people who receives their data, by name or by kind. An AI provider is easy to forget, because the feature was added after the notice was written."
+
+[[option]]
+id = "the-notice-names-ai-recipients"
+label = "The privacy notice names the AI provider or AI providers as a kind of recipient"
+directive = "A privacy notice says that an outside AI provider gets personal data. The fault needs both in the repository: code that sends such data (names, email addresses, messages, documents, recordings or pictures of people) and the text of the notice, which has neither the provider's name nor a kind of recipient that fits it. It is the same fault when the notice says that data isn't shared although the code sends it, and when it names one AI provider and the code uses another one that no wording covers. \"Third parties\" or \"service providers\" with nothing about what they do names no kind. The whole app is one problem, with each provider and the place that sends the data. The finding says that it isn't legal advice and that a lawyer decides. These are correct and not a fault: the provider by name; a named kind, such as \"companies that provide our AI features\" or \"services that process your texts for us\"; a list of providers in the repository that the notice links to; the cloud company the notice names for running the app, when the model runs in its own service, such as Amazon Bedrock; a gateway that the notice names together with the AI providers behind it; data with nothing about a person in it; a model on the app's own machines; a provider that the user connects with their own account. When the repository has no privacy notice or only a link to one kept elsewhere, or the code doesn't show whether the data is about people, the answer is \"not determined\" and no fault is asserted. The note then asks the client whether the notice names the provider the code uses. Consent for tracking belongs to UI-CONSENT-GATED-1 and more data in a prompt than needed to AI-APP-PROMPT-DATA-MINIMAL-1."
+remediation = """
+In the privacy notice at `<path>`, tell people about the AI provider. Have a lawyer read the change before it goes live.
+1. List what the code sends, to which provider and for which feature. Include gateways, speech and picture services.
+2. Add to the notice: who gets the data, what they get, what for and where it is processed. A name is clearer than a kind of company.
+3. Check your contract with the provider: a data processing agreement and what it says on keeping data and on training with it. Write only what the contract says.
+4. Tell existing users about the new recipient, and do that before the data goes there if the feature isn't live yet. If it is live already, ask the lawyer how to tell them and whether customers with their own contracts have to be asked. Keep the old version of the notice with its dates.
+5. Correct the other places that say the same thing: the app store entry, the list of subprocessors, the help pages and other languages.
+Verify: each AI provider in the code is found in the published notice, in every language.
+"""
+effort = "low"
+why = "People can see who gets their data, and business customers get the answer they ask for before they sign."
+
+[[option]]
+id = "the-notice-does-not-mention-ai"
+violates = true
+label = "The app sends personal data to an AI provider that its privacy notice doesn't mention"
+directive = "The code sends personal data to an outside AI provider, and the privacy notice in the repository names neither the provider nor AI providers as recipients."
+why = "Your notice tells people less than what happens to their data. That can lead to a complaint to a regulator, and a business customer who checks your app before signing will find it."
+remediation = """
+In the privacy notice at `<path>`, tell people about the AI provider. Have a lawyer read the change before it goes live.
+1. List what the code sends, to which provider and for which feature. Include gateways, speech and picture services.
+2. Add to the notice: who gets the data, what they get, what for and where it is processed. A name is clearer than a kind of company.
+3. Check your contract with the provider: a data processing agreement and what it says on keeping data and on training with it. Write only what the contract says.
+4. Tell existing users about the new recipient, and do that before the data goes there if the feature isn't live yet. If it is live already, ask the lawyer how to tell them and whether customers with their own contracts have to be asked. Keep the old version of the notice with its dates.
+5. Correct the other places that say the same thing: the app store entry, the list of subprocessors, the help pages and other languages.
+Verify: each AI provider in the code is found in the published notice, in every language.
+"""
+effort = "low"

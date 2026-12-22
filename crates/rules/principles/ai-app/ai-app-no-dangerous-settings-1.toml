@@ -1,0 +1,95 @@
+id = "AI-APP-NO-DANGEROUS-SETTINGS-1"
+version = 1
+title = "Settings for AI agents and models in the repository don't switch off protection or run code nobody checked"
+domain = "ai-app"
+layer = "universal"
+enforcement = "structured"
+kind = "defect"
+inspectable = true
+cwe = ["CWE-829"]
+# No minimum: a tool server without a fixed version is low. High where outsiders can reach an agent without checks or a server runs code from a model file.
+max_severity = "high"
+default = true
+verification = "grounded"
+qualifies = "Applies to files in the repository that set up AI coding agents, their tools and model files: agent settings, scripts and automation that start an agent, lists of tool servers and code that loads a model. The problem is a setting that turns off permission checks, fetches a tool server with no fixed version or lets a model file bring its own code. Sample files without real values are correct. Coverage is by review of the code; there is no mechanical check."
+
+# Every source was opened on 2026-12-22.
+[[sources]]
+url = "https://code.claude.com/docs/en/permission-modes"
+title = "Claude Code: Permission modes, where skipping permission checks is for isolated containers and virtual machines only"
+
+[[sources]]
+url = "https://code.claude.com/docs/en/permissions"
+title = "Claude Code: Configure permissions, where the rule Bash or Bash(*) matches every command"
+
+[[sources]]
+url = "https://code.claude.com/docs/en/mcp"
+title = "Claude Code: MCP, with approval of the servers a project brings and variables in place of keys"
+
+[[sources]]
+url = "https://learn.chatgpt.com/docs/agent-approvals-security"
+title = "Codex: Agent approvals and security, with the settings that turn off the sandbox and approval"
+
+[[sources]]
+url = "https://modelcontextprotocol.io/docs/2026-07-28/tutorials/security/security_best_practices"
+title = "Model Context Protocol: Security best practices, where a local server runs with the rights of the client"
+
+[[sources]]
+url = "https://docs.npmjs.com/cli/v11/commands/npx/"
+title = "npm: npx, which fetches a package that isn't installed and asks first unless --yes is set"
+
+[[sources]]
+url = "https://docs.astral.sh/uv/guides/tools/"
+title = "uv: Using tools, with a version after the name of the tool"
+
+[[sources]]
+url = "https://genai.owasp.org/agentic-applications-2026/asi04-agentic-supply-chain-vulnerabilities/"
+title = "OWASP Top 10 for Agentic Applications 2026: ASI04 Agentic Supply Chain Vulnerabilities"
+
+[[sources]]
+url = "https://genai.owasp.org/llm2026/llm042026-supply-chain/"
+title = "OWASP Top 10 for LLM Applications 2026: LLM04 Supply Chain: a model file can run code when it is loaded and a name can point to different content later"
+
+[[sources]]
+url = "https://cwe.mitre.org/data/definitions/829.html"
+title = "CWE-829: Inclusion of Functionality from Untrusted Control Sphere"
+
+[[sources]]
+url = "https://huggingface.co/docs/transformers/models"
+title = "Hugging Face Transformers: Loading models, with trust_remote_code and a fixed revision"
+
+[decision]
+question = "Do the AI settings in your repository let something run that nobody approved?"
+default = "ai-settings-keep-protection-on"
+why = "These files work for everyone who opens the project, and often in your automatic builds too. A setting that skips the questions or fetches the newest version of a tool lets outside code run on machines that hold your keys."
+
+[[option]]
+id = "ai-settings-keep-protection-on"
+label = "AI settings in the repository keep permission checks on and fix the version of what they fetch"
+directive = "There are three faults in files that set up AI agents and models. First, permission checks switched off for an agent on a developer's machine, a server or automation that holds keys or may write to the repository: `--dangerously-skip-permissions` in a script, `approval_policy = \"never\"` together with `sandbox_mode = \"danger-full-access\"`, `--yolo` for Codex, `permissionMode: 'bypassPermissions'` in the Claude Agent SDK, an allow rule for every command such as `Bash` or `Bash(*)` or the same in another tool. Second, a tool server that an agent starts from a package with no exact version, such as `npx -y some-server`, `some-server@latest` or `uvx some-server` in `.mcp.json`. Third, `trust_remote_code=True` with no `revision` that is a commit, because it runs code from the model's files. One file is one problem for each. Severity is high for the first where outsiders can reach the agent, such as automation started by a stranger's issue, and for the third on a server, medium for the rest of both and low for the second. These are correct and not a fault: an agent without checks in a throwaway container, runner or sandbox that the files show and that holds no key except the one for the model; `approval_policy = \"never\"` with a sandbox that is read-only or limited to the project; `bypassPermissions` in the project's `.claude/settings.json`, which current versions of Claude Code ignore; allow rules for named commands; a server with an exact version, from installed packages, from a local file or at a web address; keys as variables; documentation and samples; a model of the team's own. When a script may run in a container that the files don't show, the answer is \"not determined\" and no fault is asserted. A real key in such a file belongs to SEC-NO-HARDCODED-SECRETS-1 or SEC-NO-VENDOR-TOKEN-1, and `pickle` or `torch.load` with `weights_only=False` on someone else's model to SEC-NO-UNSAFE-DESERIALIZATION-1."
+remediation = """
+In `<path>`, change the setting the finding names. Your live app isn't touched by the first two.
+1. For permission checks that are off: list the commands the agent really needs and allow exactly those. If it has to work without questions, run it in a container or a sandbox that has no keys and no access to live data. In automation, don't let text from strangers start it, and give it a token that can only read.
+2. For a tool server without a version: look up the version your team uses now, look at its source and its publisher and write that exact version into the file. Raise it on purpose later, like any other package.
+3. For a model that brings code: read that code at one commit and set `revision` to the commit. Or use a model that needs no `trust_remote_code`. A `safetensors` file alone doesn't help, because the code comes from other files of the model. Load it in a test first and compare a few results before you switch the server.
+4. If an agent ran without checks on a machine with keys and with text from outside, look at what it did and replace the keys.
+Verify: start the agent in a fresh copy of the project and ask for a harmless command that isn't on the list. It asks or refuses. Start the tool server and check that the version is the one in the file.
+"""
+effort = "low"
+why = "The agent asks before it does something new, and what runs today is what your team looked at."
+
+[[option]]
+id = "ai-settings-switch-protection-off"
+violates = true
+label = "AI settings in the repository switch off permission checks, fetch a tool server without a version or load a model that can run code"
+directive = "A file in the repository lets an agent run without permission checks, starts a tool server with no fixed version or loads a model in a way that runs code from its files."
+why = "Code or commands that nobody approved can run on your developers' machines, in your builds or on your server. Those hold the keys to your live app."
+remediation = """
+In `<path>`, change the setting the finding names. Your live app isn't touched by the first two.
+1. For permission checks that are off: list the commands the agent really needs and allow exactly those. If it has to work without questions, run it in a container or a sandbox that has no keys and no access to live data. In automation, don't let text from strangers start it, and give it a token that can only read.
+2. For a tool server without a version: look up the version your team uses now, look at its source and its publisher and write that exact version into the file. Raise it on purpose later, like any other package.
+3. For a model that brings code: read that code at one commit and set `revision` to the commit. Or use a model that needs no `trust_remote_code`. A `safetensors` file alone doesn't help, because the code comes from other files of the model. Load it in a test first and compare a few results before you switch the server.
+4. If an agent ran without checks on a machine with keys and with text from outside, look at what it did and replace the keys.
+Verify: start the agent in a fresh copy of the project and ask for a harmless command that isn't on the list. It asks or refuses. Start the tool server and check that the version is the one in the file.
+"""
+effort = "low"
