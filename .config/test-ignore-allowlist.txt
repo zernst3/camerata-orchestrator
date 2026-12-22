@@ -47,6 +47,7 @@ crates/llm/src/credentials.rs::production_keyring_store_is_not_the_mock_round_tr
 crates/server/tests/benchmark_supabase_fixture.rs::full_grade_supabase_fixture_scan  # real tokens: runs the real AI scan on the benchmark fixture and grades it
 
 # Outside data
+crates/server/tests/acme_spa_supabase_proof/finder.rs::the_recorded_finder_replies_find_each_planted_defect_and_spare_each_twin  # outside data: needs recorded/finder-replies.json from a live run
 crates/server/tests/firebase_scan_e2e.rs::a_named_open_source_firebase_app_scans_from_disk  # outside data: needs a checkout named by CAMERATA_FIREBASE_SAMPLE
 crates/server/tests/release_gate_acceptance.rs::acceptance_known_leaks_are_flagged_in_the_old_exports  # outside data: reads the sweep exports outside the repository (CAMERATA_SWEEP_EXPORTS)
 crates/server/tests/release_gate_acceptance.rs::acceptance_portal_placeholders_stay_readable_and_the_secrets_check_is_clean  # outside data: reads the sweep exports outside the repository (CAMERATA_SWEEP_EXPORTS)

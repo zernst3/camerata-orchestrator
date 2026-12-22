@@ -1,0 +1,9 @@
+id = "coupons-policy-without-rls"
+issue = 853
+claim = "rls-on-every-exposed-table"
+rule_id = "SUPABASE-RLS-POLICY-DISABLED-1"
+file = "supabase/migrations/20240103000000_coupons.sql"
+marker = "planted: coupons-policy-without-rls"
+expect = "finding"
+found_by = "deterministic"
+why = "A policy is written for public.coupons, but row level security is never turned on, so the policy does nothing."

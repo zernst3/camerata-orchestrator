@@ -1,0 +1,9 @@
+id = "support-tickets-rls-off-in-the-database"
+issue = 853
+claim = "rules-set-in-the-dashboard"
+rule_id = "SUPABASE-RLS-ENABLED-1"
+file = "supabase/schemas/support_tickets.sql"
+marker = "planted: support-tickets-rls-off-in-the-database"
+expect = "finding"
+found_by = "deterministic"
+why = "The migrations turn row level security on for public.support_tickets, but it was turned off later in the Supabase dashboard. The export of the database (supabase/schemas/, folded after the migrations) shows the table without it, so the inspection reports the table at the export's line."

@@ -1,0 +1,9 @@
+id = "weekly-digest-key-from-environment-twin"
+issue = 853
+claim = "no-hardcoded-credentials"
+rule_id = "SEC-NO-HARDCODED-SECRETS-1"
+file = "supabase/functions/weekly-digest/index.ts"
+marker = "planted: weekly-digest-key-from-environment-twin"
+expect = "no finding"
+found_by = "deterministic"
+why = "The weekly digest reads the service role key from the function's environment."
