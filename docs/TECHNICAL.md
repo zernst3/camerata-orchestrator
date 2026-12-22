@@ -6740,6 +6740,33 @@ checked against the file. A place that cannot be checked (no such line, a blank 
 problem needing a decision. A problem cited to a rule with no convention is never thrown out: it
 moves to the next rule it was cited to that has a convention, else to its own `AI-` label.
 
+**Rules that describe a choice (#1706, `choice_rules.rs`).** A rule of kind `decision` or
+`decision_with_floor` is never sent to a model with its default option alone. `Choice::text` gives
+its text on every path (the checklist, the rule index's files, the rule by rule finder, the detail
+step, the second reader and the group review). It says that every accepted way is right, that code
+which needs one of the ways and uses none is reported, that a mix is reported and that harm at a
+place is a problem of its own whichever way the place uses. Then come all options, each with its
+mark: accepted, ALWAYS WRONG, a limit or this project's way. The judge that fits invented findings
+gets a one-line form and the chat gets the same sentences and marks. An option is always wrong when
+the library marks it `violates` or when it is in `UNMARKED_UNSAFE`. An option in
+`NEVER_CALLED_RIGHT` is a problem under a limit only, and its mark says which. Both lists hold
+options of `decision` rules that the library does not mark yet (#1666). A project's own way is an
+option other than the rule's default, because a project keeps the default as its option for every
+rule it adopted. It is the way picked for this inspection (read back from the rule's directive,
+`chosen_with_picks`), else the saved one.
+
+Such a rule has its option counts checked whatever its enforcement tier or family, unless the gate
+answers it. A problem that belongs under no rule it was cited to is refused when it only calls an
+accepted way wrong (`choice_verdict`). Neither its label nor its severity shows that, so all of this
+must hold: the agent wrote `only_another_way: true` on it, listed the place under an accepted way,
+gave it the rule's id as its label and rated it medium or low. When only a part of that holds, the
+problem is held for a person (`needs_review`). A place that no way lists is never refused, and each
+further place of a refused problem is judged alone. A refused problem is marked
+`engine_discard::ACCEPTED_WAY`, kept with the thrown out rows and counted in the ledger. Nothing is
+refused where the project chose a way itself. The rule by rule finder has no option counts in its answers, so there
+the text is the only guard. A test walks the whole library and fails when a choice rule is sent
+without one of its ways.
+
 ### Rows from problems
 
 Each problem becomes a finding (`reply::to_findings`) carrying captures the operator can read (the

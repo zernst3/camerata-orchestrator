@@ -27,7 +27,8 @@ pub struct ChecklistOption {
 pub struct ChecklistRule {
     pub id: String,
     pub title: String,
-    /// The project's chosen option's directive, else the rule's default.
+    /// The project's chosen option's directive, else the rule's default. A rule that describes a
+    /// choice carries every way it accepts ([`crate::choice_rules::text_for_model`]).
     pub directive: String,
     pub min_severity: Option<String>,
     pub max_severity: Option<String>,
@@ -255,7 +256,7 @@ pub fn build(
         out.push(ChecklistRule {
             id: rule.id.clone(),
             title,
-            directive: rule.directive.clone(),
+            directive: crate::choice_rules::text_for_model(corpus_rule, &rule.directive),
             min_severity: corpus_rule.and_then(|r| r.min_severity.clone()),
             max_severity: corpus_rule.and_then(|r| r.max_severity.clone()),
             options,
@@ -420,7 +421,10 @@ macro_rules! checklist_steps {
              (step 1) and write no second problem. If the reason is different, it is a new \
              problem, even at the same place. When you are in doubt whether something is a \
              problem, write it with `sure: unsure`. A problem you add goes into a new problems \
-             file with that rule's id as its `label`.\n\n"
+             file with that rule's id as its `label`. For a rule that describes a choice, a place \
+             that only uses another accepted way is no problem: write none. If you do write one and \
+             see no harm at the place, add `only_another_way: true` to it. Never add it to a \
+             problem that names a harm or a missing safeguard.\n\n"
     };
 }
 

@@ -3270,7 +3270,11 @@ pub async fn audit_repos_with_llm_controlled(
                         build_rule_alternatives(
                             c,
                             semantic.iter().map(|(id, _)| id.as_str()),
-                            chosen_options,
+                            &crate::choice_rules::chosen_with_picks(
+                                chosen_options,
+                                semantic.iter().map(|(id, d)| (id.as_str(), d.as_str())),
+                                c,
+                            ),
                         )
                     })
                     .unwrap_or_default();

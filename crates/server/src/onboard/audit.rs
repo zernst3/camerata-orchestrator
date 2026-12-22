@@ -629,13 +629,19 @@ pub(crate) fn is_ci_tier_rule(id: &str, corpus: Option<&camerata_rules::RuleSet>
 /// exclusion from the three above (gate-armed / CI-tier / governance): those exist because a
 /// deterministic detector or the fixed `[[option]]` shape itself makes offering a wording choice
 /// moot; this one exists because the rule's own semantics say there is no legitimate choice.
+///
+/// #1706: a rule that describes a choice ([`crate::choice_rules::is_choice`]) is eligible whatever
+/// its enforcement tier or family. Those two exclusions assume one fixed behaviour, which such a
+/// rule does not have: left out, it reached the model with its default option alone and an answer
+/// that called another accepted option wrong became a finding.
 pub(crate) fn is_semantic_multi_option_rule(rule: &camerata_rules::Rule) -> bool {
     let id = rule.id.0.as_str();
     rule.options.len() >= 2
-        && !rule.enforcement.is_ci_enforced()
-        && !rule.is_defect_kind()
         && camerata_gateway::lookup_arm(id).is_none()
-        && is_code_auditable_rule(id)
+        && (crate::choice_rules::is_choice(rule)
+            || (!rule.enforcement.is_ci_enforced()
+                && !rule.is_defect_kind()
+                && is_code_auditable_rule(id)))
 }
 
 /// Build the [`crate::ai_audit::RuleAlternatives`] set for every id in `ids` that resolves, in
@@ -674,7 +680,7 @@ pub(crate) fn build_rule_alternatives<'a>(
                 label: o.label.clone(),
                 directive: o.directive.clone(),
                 why: o.why.clone(),
-                violates: o.violates,
+                violates: crate::choice_rules::is_fault(id, &o.id, o.violates),
             })
             .collect();
         let selected_option_id = chosen_options

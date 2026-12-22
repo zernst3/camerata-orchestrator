@@ -1009,6 +1009,12 @@ fresh scan starts a new session; a crash mid-scan just re-runs the scan).
    | **No convention** | No convention has been adopted here; the codebase is inconsistent with no clear majority. Exactly one row per rule, never one per place. | Your conventions |
    | **Not assessed** | The rule was armed but could not be evaluated: a tool failed, no files matched or the model declined. An honesty row, deliberately distinguishable from "we checked and it was clean". | Not checked, as a rule that could not be completed |
 
+   Some rules only describe a choice between equally good ways. Code that uses any one of those ways
+   consistently is never a problem. If the AI reviewer still calls an accepted way wrong, the engine
+   throws that row out and keeps it with the reason "its rule describes a choice, and the place uses
+   one of the ways the rule accepts", so you can put it back. What is still reported: a mix of the
+   ways, a way that is always wrong and a departure from the way your project chose.
+
    A row whose producer never assigned a kind shows as **Unclassified**, and the Start here
    sheet shows that count only when it is non-zero. It is never silently rendered
    as a defect: an unclassified row is a gap in Camerata, and it has to be visible as one.

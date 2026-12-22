@@ -64,6 +64,9 @@ pub struct AuditRule {
     /// `None` = the rule is sent whole files. Read by the audit's candidate prefilter, not by the
     /// router: it changes what a chunk's prompt shows the rule, never which files it is routed.
     pub candidates: Option<Candidates>,
+    /// The ways the rule accepts, for a rule that describes a choice. `None` = the prompt carries
+    /// `directive` as it is.
+    pub choice: Option<crate::choice_rules::Choice>,
 }
 
 impl AuditRule {
@@ -74,6 +77,7 @@ impl AuditRule {
             directive: directive.into(),
             applies_to: None,
             candidates: None,
+            choice: None,
         }
     }
 
@@ -91,9 +95,24 @@ impl AuditRule {
         self
     }
 
-    /// The `(id, directive)` pair the prompt builders take.
+    /// The same rule carrying the ways it accepts.
+    #[must_use]
+    pub fn with_choice(mut self, choice: Option<crate::choice_rules::Choice>) -> Self {
+        self.choice = choice;
+        self
+    }
+
+    /// The rule's text for a model: its directive, or every accepted way of a rule that
+    /// describes a choice.
+    pub fn text_for_model(&self) -> String {
+        self.choice
+            .as_ref()
+            .map_or_else(|| self.directive.clone(), |c| c.text(&self.directive))
+    }
+
+    /// The `(id, text)` pair the prompt builders take.
     pub fn pair(&self) -> (String, String) {
-        (self.id.clone(), self.directive.clone())
+        (self.id.clone(), self.text_for_model())
     }
 }
 
@@ -126,11 +145,12 @@ pub fn audit_rules(
             AuditRule::new(id.clone(), directive.clone())
                 .with_applies_to(rule.and_then(|r| r.applies_to.clone()))
                 .with_candidates(rule.and_then(|r| r.candidates))
+                .with_choice(rule.and_then(crate::choice_rules::Choice::of))
         })
         .collect()
 }
 
-/// `(id, directive)` pairs of `rules`, in order.
+/// `(id, text for a model)` pairs of `rules`, in order.
 pub fn rule_pairs(rules: &[AuditRule]) -> Vec<(String, String)> {
     rules.iter().map(AuditRule::pair).collect()
 }

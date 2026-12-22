@@ -44,6 +44,7 @@ pub mod auto_fire;
 mod chat_finding;
 mod chat_review_context;
 pub mod checkpoint;
+pub mod choice_rules;
 pub mod clarify;
 pub mod clarify_resume;
 pub mod client_delivery;
@@ -3679,10 +3680,12 @@ pub(crate) async fn start_audit_job(
             // Runs on the final row set, so it sees every row the earlier passes added. Its
             // failed parts join the report's before the run is judged complete below.
             if run_ai_review && !ai_review_blocked {
-                let rules: Vec<(String, String)> = selected
-                    .iter()
-                    .map(|r| (r.id.clone(), r.directive.clone()))
-                    .collect();
+                let rules: Vec<(String, String)> = crate::choice_rules::texts_for_model(
+                    selected
+                        .iter()
+                        .map(|r| (r.id.as_str(), r.directive.as_str())),
+                    corpus.as_ref(),
+                );
                 // With the run's own delimiter seed in scope, like the audit above, so a resumed
                 // run asks the group reviewer the same questions and its stored replies match.
                 // Boxed, like the audit: the job's own future stays small enough for the stack
