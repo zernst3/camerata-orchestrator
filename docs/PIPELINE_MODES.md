@@ -10,7 +10,12 @@ well, not to raise them.
 
 - **Heavy check workflows** (on `feat/audit-report-export` and the branches made from it): CI
   (`ci.yml`), UI checks (`ui-checks.yml`), Red first (`red-first.yml`) and Script tests
-  (`script-tests.yml`).
+  (`script-tests.yml`). On `main` there are CI and, since 2026-12-21, Script tests: every
+  `scripts/test-*.sh`, on each pull request to `main` and each push to it, in four jobs (about 16
+  minutes of tests in all on the owner's Mac, so not the 2 minutes measured below for the integration
+  branch's copy). All four jobs share `lane-small` while the lanes are on, so a run holds that lane
+  for the whole of its jobs, one at a time. Agent-built pull requests get no `pull_request` run; the
+  publish job dispatches the workflow on their branch (`docs/AGENT_BUILDS.md`, "Tests").
 - **Agent builds** (`agent-build.yml` on `main`): one job at a time per build, at most
   `AUTOPILOT_MAX_BUILDS` (4) builds the autopilot starts, plus the nightly cache warm (1 job).
 - **Control jobs**: the autopilot pass, the merge gate, agent reviews, statuses and the short jobs

@@ -1,0 +1,149 @@
+name: Script tests
+
+# The shell tests of the repository's own scripts: every scripts/test-*.sh, on every pull request
+# to main and after every merge to main (owner decision 2026-12-21; the integration branch has run
+# them since #1022). Before this file no workflow on main ran them, so a change to a script could
+# break its test unseen.
+#
+# scripts/ci-script-tests.sh finds the tests by the glob scripts/test-*.sh, so a new script test
+# runs here with no edit to this file. It runs every test even after one fails, and fails when any
+# test fails or when the glob finds none.
+#
+# One job would take about 16 minutes on the Mac this was measured on (965 s over 20 tests, a hosted
+# macOS runner is slower), so the tests are split over four jobs by a fixed rule, pinned by
+# scripts/test-script-tests-workflow.sh: the jobs `merge-gate`, `agent-review` and `isolation` each
+# run ONE named test (CI_SCRIPT_TEST_ONLY), and `script-tests` runs every other test
+# (CI_SCRIPT_TEST_SKIP, the same three names). A new test lands in `script-tests` with no edit here;
+# that test runs the real glob against stand-ins and proves each test runs in exactly one job.
+#
+# The isolation test (#1531, scripts/test-agent-build-isolation.sh) needs the real Claude Code of the
+# pin in agent-build.yml. Without it the test FAILS (it never skips on its own; only
+# ISOLATION_STUB_ONLY=1 skips part B, and no job here sets that). The `isolation` job installs
+# exactly that version (scripts/ci-install-pinned-claude.sh refuses a pin that is not one exact
+# version), so a bump of CLAUDE_CODE_VERSION proves itself in the pull request that makes it.
+#
+# Agent-built pull requests have no pull_request run: the workflow token that opens them starts no
+# run, so the publish job (scripts/agent-build-publish.sh) dispatches this workflow on the agent
+# branch. A dispatch always runs.
+#
+# Guard area: the jobs download nothing but the one pinned npm package of the isolation job, run no
+# secret and write nothing to the repository. Every action is pinned to a full commit SHA (the
+# version is the trailing comment: a tag can be moved, a SHA cannot) and the checkouts keep no
+# credentials.
+#
+# macOS runner for the Mac tooling: most of the scripts under test are the owner's Mac tooling
+# (launchd jobs, the disk guard reads free space with the BSD `df -g`), and each test runs them as
+# they run there. A test of a Linux-only CI script stubs that script's Linux tools on PATH, so it
+# runs here too.
+#
+# This workflow is separate from ci.yml and is not one of the jobs `govern` needs, so the gate jobs
+# and their required checks are unchanged. Runner pool (#1569): every job waits in `lane-small`
+# while the repository variable RUNNER_LANES is `on`, and has a group of its own otherwise; pinned
+# by scripts/test-workflow-runner-pool.sh.
+
+on:
+  # Pull requests into main, and the push after each merge. A pull request branch has no push
+  # trigger here (the push list is main only), so a head gets one run.
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  # Run by hand on any branch: Actions tab, Script tests, "Run workflow". The agent-build publish
+  # job dispatches it on each agent branch.
+  workflow_dispatch:
+
+# A new push to a pull request cancels its older run; main keeps every run.
+concurrency:
+  group: script-tests-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+permissions:
+  contents: read
+
+env:
+  # A test still running after this is a hang and is named and stopped by the runner. The two
+  # longest tests take about 5 minutes on the Mac; the default of 300 s is too close to that for a
+  # slower hosted runner.
+  CI_SCRIPT_TEST_TIMEOUT_SECS: "1200"
+
+jobs:
+  # Every test except the three below.
+  script-tests:
+    name: Script tests (scripts/test-*.sh)
+    runs-on: macos-latest
+    concurrency:
+      group: ${{ vars.RUNNER_LANES != 'on' && format('free-{0}-script-tests', github.run_id) || 'lane-small' }}
+      queue: max
+    # Measured on the Mac: about 6.5 minutes for these tests (965 s over all 20 tests, less the
+    # three below). 25 minutes is about 4 times that: room for a slower hosted runner, and a hang
+    # is stopped by the per test limit long before.
+    timeout-minutes: 25
+    env:
+      CI_SCRIPT_TEST_SKIP: "test-agent-merge-gate.sh test-agent-review.sh test-agent-build-isolation.sh"
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - name: Script tests
+        run: ./scripts/ci-gate.sh "Script tests" ./scripts/ci-script-tests.sh
+
+  merge-gate:
+    name: Script test (merge gate)
+    runs-on: macos-latest
+    concurrency:
+      group: ${{ vars.RUNNER_LANES != 'on' && format('free-{0}-merge-gate', github.run_id) || 'lane-small' }}
+      queue: max
+    # Measured on the Mac: 296 s. 25 minutes is about 5 times that.
+    timeout-minutes: 25
+    env:
+      CI_SCRIPT_TEST_ONLY: "test-agent-merge-gate.sh"
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - name: Script test (merge gate)
+        run: ./scripts/ci-gate.sh "Script test (merge gate)" ./scripts/ci-script-tests.sh
+
+  agent-review:
+    name: Script test (agent review)
+    runs-on: macos-latest
+    concurrency:
+      group: ${{ vars.RUNNER_LANES != 'on' && format('free-{0}-agent-review', github.run_id) || 'lane-small' }}
+      queue: max
+    # Measured on the Mac: 279 s. 25 minutes is about 5 times that.
+    timeout-minutes: 25
+    env:
+      CI_SCRIPT_TEST_ONLY: "test-agent-review.sh"
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - name: Script test (agent review)
+        run: ./scripts/ci-gate.sh "Script test (agent review)" ./scripts/ci-script-tests.sh
+
+  # The isolation test with the real Claude Code of the pin (#1531). Linux: part B is a local fake
+  # API and the planted files, no Mac tooling. No secret, no environment, read only token.
+  isolation:
+    name: Script test (isolation, real Claude Code)
+    runs-on: ubuntu-latest
+    concurrency:
+      group: ${{ vars.RUNNER_LANES != 'on' && format('free-{0}-isolation', github.run_id) || 'lane-small' }}
+      queue: max
+    # Measured on the Mac with the pinned Claude Code (2.1.345): 425 s in all, part A 23 s and the
+    # rest part B (a dozen real Claude Code sessions against a local fake API), while other work ran
+    # on the Mac. 30 minutes is about 4 times that, for a hosted runner with 2 cores.
+    timeout-minutes: 30
+    env:
+      CI_SCRIPT_TEST_ONLY: "test-agent-build-isolation.sh"
+      # Below this job's 30 minutes, so a hung test is named, not cut off by the job limit.
+      CI_SCRIPT_TEST_TIMEOUT_SECS: "1500"
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      # The pin is read from agent-build.yml and must be one exact version; the install goes into
+      # a new folder, never globally. Sets CLAUDE_BIN for the next step.
+      - name: Install the pinned Claude Code
+        run: ./scripts/ci-install-pinned-claude.sh .github/workflows/agent-build.yml "$RUNNER_TEMP/claude-code-pinned"
+      - name: Script test (isolation, real Claude Code)
+        run: ./scripts/ci-gate.sh "Script test (isolation)" ./scripts/ci-script-tests.sh
