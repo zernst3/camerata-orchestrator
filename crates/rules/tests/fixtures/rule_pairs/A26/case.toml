@@ -1,0 +1,23 @@
+entry = "A26"
+
+[[says]]
+rule = "SUPABASE-RLS-VIEW-INVOKER-1"
+in = "finder"
+silent = ["that is a real design, but it is one"]
+reported = ["That exception does not hold for `auth.users`", "whatever columns it shows"]
+
+[[app]]
+folder = "view_over_own_table"
+silent_for = ["SUPABASE-RLS-VIEW-INVOKER-1"]
+
+[[app]]
+folder = "invoker_view_over_profiles"
+silent_for = ["SUPABASE-RLS-VIEW-INVOKER-1"]
+
+[[app]]
+folder = "view_over_accounts"
+
+[[app.report]]
+rule = "SUPABASE-AUTH-USERS-EXPOSED-1"
+file = "supabase/migrations/20260901090000_views.sql"
+at = "create view public.member_ids"

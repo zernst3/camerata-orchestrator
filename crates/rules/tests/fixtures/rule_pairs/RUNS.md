@@ -64,6 +64,9 @@ fix, where any finding counts as wrong. ARCH-API-DTOS-1 is off unless a project 
 | a25-3 | A25/index_on_short_list | SQL-DB-INDEX-1<br>SQL-DB-INDEX-2 |  |
 | a25-4 | A25/reason_given | SQL-DB-INDEX-1 |  |
 | a25-5 | A25/short_list | SQL-DB-INDEX-1<br>SQL-DB-INDEX-2 |  |
+| a26-1 | A26/invoker_view_over_profiles | SUPABASE-RLS-VIEW-INVOKER-1 |  |
+| a26-2 | A26/view_over_accounts |  | SUPABASE-AUTH-USERS-EXPOSED-1 at `supabase/migrations/20260901090000_views.sql:2` |
+| a26-3 | A26/view_over_own_table | SUPABASE-RLS-VIEW-INVOKER-1 |  |
 | a28-1 | A28/actor_lost |  | SQL-FK-CASCADE-FINANCIAL-1 at `supabase/migrations/20260901090000_audit.sql:10` |
 | a28-2 | A28/id_kept | SQL-FK-CASCADE-FINANCIAL-1<br>SQL-PRIVILEGED-WRITE-AUDIT-1 |  |
 | a28-3 | A28/id_without_link | SQL-FK-CASCADE-FINANCIAL-1<br>SQL-PRIVILEGED-WRITE-AUDIT-1 |  |
