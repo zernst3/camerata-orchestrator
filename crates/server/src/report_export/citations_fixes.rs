@@ -70,7 +70,7 @@ pub(crate) fn business_impact_for_rule(rule_id: &str) -> Option<&'static str> {
         ),
         // ── Supabase: secrets, storage, exposure, functions ───────────────────────────
         "SUPABASE-KEY-SERVICE-ROLE-CLIENT-1" => Some(
-            "A service-role key shipped to the browser bypasses Row Level Security and grants \
+            "A secret or service-role key shipped to the browser bypasses Row Level Security and grants \
              full read and write access to every table to anyone who opens developer tools.",
         ),
         "SUPABASE-STORAGE-PUBLIC-BUCKET-1" => Some(
