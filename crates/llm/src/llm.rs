@@ -420,7 +420,8 @@ impl LlmRequest {
         self.response_schema.is_some() && crate::model_registry::accepts_structured_output(model)
     }
 
-    /// Ask for `output_config.effort = effort` (API path only; see [`LlmRequest::effort`]).
+    /// Ask for `output_config.effort = effort` (see [`LlmRequest::effort`]). The API sends it;
+    /// the cli backend only for a model in [`crate::model_registry::CLI_EXPLICIT_EFFORT_MODELS`].
     pub fn with_effort(mut self, effort: impl Into<String>) -> Self {
         self.effort = Some(effort.into());
         self
@@ -1131,6 +1132,9 @@ mod part_a_tests;
 mod part_b_tests;
 #[cfg(test)]
 mod part_c_tests;
+// Opus 5.6 and Sonnet 5.6: prices, sizes and the requests they accept (#1613).
+#[cfg(test)]
+mod five_six_tests;
 
 /// The OpenRouter post keeps the typed `reqwest` timeout, so a stalled provider classifies as a
 /// retryable transport failure (reqwest's `Display` omits its source, so flattening to text

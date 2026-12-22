@@ -112,6 +112,10 @@ mod anthropic_key;
 #[path = "clickthrough/model_lock.rs"]
 mod model_lock;
 
+/// #1613 part 1: the 5.6 models are offered and priced, and no default moves.
+#[path = "clickthrough/model_5_6.rs"]
+mod model_5_6;
+
 /// #1007: the Queue table's undo bar says a decision replaced an earlier one.
 #[path = "clickthrough/queue_replaced.rs"]
 mod queue_replaced;

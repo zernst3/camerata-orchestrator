@@ -1196,8 +1196,10 @@ Key design points:
   | `claude-fable-5-2` | 8.00 | 40.00 | 0.20 | 1M | 128K | 12 |
   | `claude-fable-5-1` | 10.00 | 50.00 | 0.25 | 1M | 128K | 15 |
   | `claude-fable-5` | 10.00 | 50.00 | 1.00 (0.1x) | 1M | 128K | 15 |
+  | `claude-opus-5-6` | 4.00 | 20.00 | 0.20 | 1M | 128K | 8 |
   | `claude-opus-5-5` | 4.00 | 20.00 | 0.20 | 1M | 128K | 8 |
   | `claude-opus-5` | 5.00 | 25.00 | 0.50 (0.1x) | 1M | 128K | 10 |
+  | `claude-sonnet-5-6` | 2.00 | 10.00 | 0.10 | 1M | 128K | 3 |
   | `claude-sonnet-5-5` | 2.00 | 10.00 | 0.20 | 1M | 128K | 3 |
   | `claude-sonnet-5` | 2.00 | 10.00 | 0.20 (0.1x) | 1M | 128K | 3 |
   | `claude-haiku-5-5` | 0.10 / 0.50 | 0.50 / 2.50 | 0.01 / 0.05 (0.1x) | 1M | 128K | 1 |
@@ -1232,6 +1234,7 @@ Key design points:
   | Fable 5.2, Fable 5.1, Sonnet 5.5 | rejected (omit it) | rejected | high |
   | Haiku 5.5 | only at effort high or below | accepted | medium (set to `high`) |
   | Opus 5.5 | rejected (omit it) | rejected | medium (set to `high`) |
+  | Opus 5.6, Sonnet 5.6 | rejected (omit it; `between_tools` too) | rejected | medium (set to `high`) |
   | Fable 5 | rejected (omit it) | accepted | high |
   | Opus 5 | only at effort high or below | accepted | high |
   | Sonnet 5 | accepted | accepted | high |
@@ -1245,6 +1248,23 @@ Key design points:
   is kept. An id absent from the catalog gets the stripping but no effort. The first
   time the function removes something a caller sent, it logs one `tracing` warning
   per model and field set.
+
+  **Opus 5.6 and Sonnet 5.6** (#1613 part 1). Offered for every model row; no built-in default
+  names them. Their figures and request shape come from platform.claude.com (pricing, models
+  overview, both model pages and migration guides) and code.claude.com (model configuration), read
+  2026-12-22. On the `cli` backend they need Claude Code 2.1.354 or newer
+  (`CLAUDE_CODE_MIN_VERSIONS`), and they are the only models whose command names its effort:
+  `--effort` with the level the API body of the same request would carry (`cli_effort`), with
+  `CLAUDE_CODE_EFFORT_LEVEL` removed from that call because it outranks the flag. The list is
+  `CLI_EXPLICIT_EFFORT_MODELS`; every other model's command is unchanged and runs at Claude Code's
+  own setting, so a comparison of 5.5 and 5.6 at equal effort has to run on the API. Opus 5.6 needs
+  30 day data retention unless the organization is eligible for zero data retention; a request that
+  does not qualify is answered with HTTP 400. The estimate has no measured output scale for either
+  yet (`output_scale` is 1.0), so its token count for them is the unadjusted one.
+
+  **Schema failures.** A response with `stop_reason: "schema_enforcement_failed"` (new with the
+  5.6 models, on structured output) is treated like a refusal: billed, discarded and listed as a
+  failed pass, never read as an answer (`llm/refusal.rs`, `unusable_stop`).
 
   **Refusals.** A response with `stop_reason: "refusal"` (HTTP 200, no content) is an
   error (`ModelRefusal`, via `refusal_error`), so the pass lands in FAILED PASSES
@@ -3727,8 +3747,9 @@ current defaults.
   backends the key is `camerata_llm::llm::sent_effort(model, stage_effort(stage))`, which runs the
   same two steps every Messages body goes through (`apply_request_effort`, then
   `conform_messages_body`) on an empty body, so it names the conformer's `high` default too. The
-  agentic finder's wire sends no request effort, only that default. The CLI takes no effort from
-  the request: key `cli_default` ("the Claude CLI's default", PO ruling on #584, 2026-12-01).
+  agentic finder's wire sends no request effort, only that default. A CLI command names an effort
+  only for the 5.6 models (`cli_effort`, and the key is that level); every other CLI call has the
+  key `cli_default` ("the Claude CLI's default", PO ruling on #584, 2026-12-01).
   OpenRouter sends none: key `default`. A reply with an empty model id is counted under no effort
   (`call_effort_key`): what its body carried depends on the model. `StageModelRecord.efforts` copies the
   counts (serde default, so an older run loads with none), `add_calls` and `with_later_calls` add
@@ -4168,7 +4189,7 @@ default (`high` on Opus 5.5 and Haiku 5.5) when none is present. The setting rea
 wire only for a model that takes one (`model_registry::accepts_effort`: the 5.x line).
 Both the real-time body
 (`messages_request_body`) and the Message Batches item (`build_batch_item`) take it
-through that one helper; the CLI backend does not send it. The no-code pre-filter
+through that one helper; the CLI backend sends it only for the 5.6 models (`cli_effort`). The no-code pre-filter
 (`fix_prefilter`) and the scan's truncation retry are unchanged on the Haiku path.
 
 **Effort per stage, output caps, streaming and the spend limit's reserve** (retry fixes
@@ -6966,7 +6987,8 @@ All of it is in `server/src/model_lock.rs`:
 
 Prices and request shapes are in the registry table in section 4 (`crates/llm/src/model_registry.rs`).
 Two matter for these settings. Opus 5.5 defaults to `medium` effort, so every call asks for `high`
-explicitly (`EffortPolicy::SetHigh`). Fable 5.2 on the `cli` backend needs Claude Code 2.1.290 or
+explicitly (`EffortPolicy::SetHigh`), as do the 5.6 models. On the `cli` backend the 5.6 models need
+Claude Code 2.1.354 or newer and Fable 5.2 needs 2.1.290 or
 newer (`CLAUDE_CODE_MIN_VERSIONS`); the run checks every model it will call against the installed
 version before any call and refuses with the reason.
 
@@ -8393,7 +8415,7 @@ No client deliverable has a failed portion. The rules, all of them in code:
 | Prompt cache | shared across calls | each call is a separate process with its own fresh cache, so there is no cross call caching discount |
 | Agent finder pieces in flight | 3 | 1 |
 | Group review requests in flight | 8 | 2 |
-| Claude Code version | not applicable | every model the run will call is checked against the installed version before any call (Fable 5.2 needs 2.1.290 or newer) |
+| Claude Code version | not applicable | every model the run will call is checked against the installed version before any call (Fable 5.2 needs 2.1.290 or newer, the 5.6 models 2.1.354) |
 | Session data | none kept | the call keeps no session file (`--no-session-persistence` for the finder); the finder's rooms and traces are in the run folder |
 
 ---

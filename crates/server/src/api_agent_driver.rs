@@ -1345,6 +1345,8 @@ mod agent_turns_tests;
 #[cfg(test)]
 mod built_spy;
 #[cfg(test)]
+mod five_six_tests;
+#[cfg(test)]
 mod greenfield_controls_tests;
 #[cfg(test)]
 mod key_context_tests;

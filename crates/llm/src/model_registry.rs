@@ -43,8 +43,24 @@ pub use camerata_api_types::model_registry::{
 /// required"), so the cli pre-flight ([`crate::claude_version`]) checks this table before any
 /// model call. A model not listed has no known minimum. Add a line when a model ships that needs
 /// a newer Claude Code.
-pub const CLAUDE_CODE_MIN_VERSIONS: &[(&str, (u32, u32, u32))] =
-    &[("claude-fable-5-2", (2, 1, 290))];
+pub const CLAUDE_CODE_MIN_VERSIONS: &[(&str, (u32, u32, u32))] = &[
+    ("claude-fable-5-2", (2, 1, 290)),
+    // code.claude.com, model configuration, read 2026-12-22.
+    ("claude-opus-5-6", (2, 1, 354)),
+    ("claude-sonnet-5-6", (2, 1, 354)),
+];
+
+/// The models whose `claude` command names its effort (`--effort`), so a cli call runs at the
+/// same effort as an API call of the same stage instead of at Claude Code's own default
+/// (`medium` for both). A model not listed gets no `--effort`, as before (#1613).
+pub const CLI_EXPLICIT_EFFORT_MODELS: &[&str] = &["claude-opus-5-6", "claude-sonnet-5-6"];
+
+/// Whether a cli call of `model` names its effort ([`CLI_EXPLICIT_EFFORT_MODELS`]).
+pub fn cli_names_effort(model: &str) -> bool {
+    let model = model.trim();
+    let base = registry_entry_for(model).map_or(model, |e| e.id);
+    CLI_EXPLICIT_EFFORT_MODELS.contains(&base)
+}
 
 /// The minimum Claude Code version for `model` on the cli backend, when one is known.
 pub fn min_claude_code_version(model: &str) -> Option<(u32, u32, u32)> {
@@ -135,6 +151,29 @@ pub const CLAUDE_REGISTRY_MODELS: &[RegistryEntryStatic] = &[
             effort: EffortPolicy::Omit,
         },
     },
+    // Opus 5.6 and Sonnet 5.6: prices, context, output limit and request shape from
+    // platform.claude.com (pricing, models overview, both model pages and migration guides),
+    // read 2026-12-22. Weights are those of the 5.5 sibling, whose list price is the same.
+    RegistryEntryStatic {
+        display: "Opus 5.6",
+        id: "claude-opus-5-6",
+        context: 1_000_000,
+        max_output: 128_000,
+        weight: 8,
+        price_in: 4.0,
+        price_out: 20.0,
+        // 0.05x input.
+        cache_read_price: Some(0.20),
+        long_prompt: None,
+        // No thinking off (disabled, between_tools and budgets are all 400), no forced tool
+        // use, no sampling params. Defaults to `medium` effort, so `high` is asked for.
+        shape: RequestShapeSpec {
+            strict_params: true,
+            disabled_thinking: DisabledThinking::Rejected,
+            no_forced_tool_choice: true,
+            effort: EffortPolicy::SetHigh,
+        },
+    },
     RegistryEntryStatic {
         display: "Opus 5.5",
         id: "claude-opus-5-5",
@@ -172,6 +211,25 @@ pub const CLAUDE_REGISTRY_MODELS: &[RegistryEntryStatic] = &[
             disabled_thinking: DisabledThinking::RejectedAboveHigh,
             no_forced_tool_choice: false,
             effort: EffortPolicy::Omit,
+        },
+    },
+    RegistryEntryStatic {
+        display: "Sonnet 5.6",
+        id: "claude-sonnet-5-6",
+        context: 1_000_000,
+        max_output: 128_000,
+        weight: 3,
+        price_in: 2.0,
+        price_out: 10.0,
+        // 0.05x input, half of Sonnet 5.5's.
+        cache_read_price: Some(0.10),
+        long_prompt: None,
+        // As Opus 5.6. Its default is `medium` where Sonnet 5.5's is `high`.
+        shape: RequestShapeSpec {
+            strict_params: true,
+            disabled_thinking: DisabledThinking::Rejected,
+            no_forced_tool_choice: true,
+            effort: EffortPolicy::SetHigh,
         },
     },
     RegistryEntryStatic {
@@ -1530,8 +1588,8 @@ mod tests {
         let entries = claude_entries();
         assert_eq!(
             entries.len(),
-            9,
-            "expect the 4 tiers plus the 5 newer models"
+            11,
+            "expect the 4 tiers plus the 7 newer models"
         );
         for id in [
             "claude-fable-5-2",

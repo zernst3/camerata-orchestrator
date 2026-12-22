@@ -222,17 +222,18 @@ pub fn mode_key_of(backend: &str) -> &'static str {
 /// `output_config.effort`: the model ran at its own default effort.
 pub const EFFORT_DEFAULT: &str = "default";
 
-/// The key a call through the Claude CLI is counted under in [`StageUsage::efforts`]: the CLI
-/// takes no effort from the request, and the run cannot know the CLI's own setting (PO ruling on
-/// #584, 2026-12-01: the report says "the Claude CLI's default", never a guessed level).
+/// The key a call through the Claude CLI is counted under in [`StageUsage::efforts`] when the
+/// command named no effort: the run cannot know the CLI's own setting (PO ruling on #584,
+/// 2026-12-01: the report says "the Claude CLI's default", never a guessed level).
 pub const EFFORT_CLI_DEFAULT: &str = "cli_default";
 
 /// The key a call of `stage` on `model`, served by `backend`, is counted under in
 /// [`StageUsage::efforts`]: the effort its body carried. An inspection stage asks for a fixed
 /// effort ([`crate::ai_audit::stage_effort`], never chosen per call), and the Anthropic wire
 /// sends it, or the model's own default, by one rule ([`crate::llm::sent_effort`]); the agentic
-/// finder's wire sends no request effort, only that default. The CLI takes no effort from the
-/// request: [`EFFORT_CLI_DEFAULT`]. Every other backend (OpenRouter) sends none:
+/// finder's wire sends no request effort, only that default. The CLI command names an effort
+/// only for the models of [`crate::llm::cli_effort`] (the 5.6 models); for every other it is
+/// [`EFFORT_CLI_DEFAULT`]. Every other backend (OpenRouter) sends none:
 /// [`EFFORT_DEFAULT`].
 pub fn effort_key_of(stage: Stage, model: &str, backend: &str) -> String {
     let sent = match backend {
@@ -240,7 +241,10 @@ pub fn effort_key_of(stage: Stage, model: &str, backend: &str) -> String {
             crate::llm::sent_effort(model, crate::ai_audit::stage_effort(stage))
         }
         AGENTIC_BACKEND => crate::llm::sent_effort(model, None),
-        CLI_BACKEND => return EFFORT_CLI_DEFAULT.to_string(),
+        CLI_BACKEND => {
+            return crate::llm::cli_effort(model, crate::ai_audit::stage_effort(stage))
+                .unwrap_or_else(|| EFFORT_CLI_DEFAULT.to_string())
+        }
         _ => None,
     };
     sent.unwrap_or_else(|| EFFORT_DEFAULT.to_string())

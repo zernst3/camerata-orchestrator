@@ -85,6 +85,12 @@ pub(super) fn build_cli_command(
         .arg(session_id)
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped());
+    if let Some(effort) = cli_effort(model, req.effort.as_deref()) {
+        // The variable outranks `--effort`, so it is cleared for a call that names its level.
+        cmd.arg("--effort")
+            .arg(effort)
+            .env_remove("CLAUDE_CODE_EFFORT_LEVEL");
+    }
     harden_completion(&mut cmd, req);
     // The system prompt REPLACES the Claude Code scaffolding (`--system-prompt-file`, the file
     // form of `--system-prompt`, listed in `claude --help`). `req` is already the redacted copy.
@@ -856,8 +862,8 @@ pub(super) fn cli_result_text(v: &serde_json::Value) -> anyhow::Result<&str> {
     // The CLI's `result` event carries the final `stop_reason` of the run. A model REFUSAL
     // can arrive with `is_error:false` and prose in `result`, which would parse as a clean
     // "no findings" pass; the explicit stop reason is the signal (no text heuristic).
-    if v["stop_reason"].as_str() == Some("refusal") {
-        return Err(anyhow::Error::new(ModelRefusal { billed: None }));
+    if let Some(stop) = unusable_stop(v) {
+        return Err(anyhow::Error::new(ModelRefusal { stop, billed: None }));
     }
     if v["is_error"].as_bool() == Some(true) {
         anyhow::bail!(

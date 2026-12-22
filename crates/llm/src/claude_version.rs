@@ -245,6 +245,19 @@ mod tests {
     }
 
     #[test]
+    fn a_claude_code_older_than_2_1_354_is_refused_for_both_5_6_models() {
+        let old = fake("pre-5-6", "echo '2.1.353 (Claude Code)'");
+        let new = fake("with-5-6", "echo '2.1.354 (Claude Code)'");
+        for model in ["claude-opus-5-6", "claude-sonnet-5-6"] {
+            let err = check_models(old.as_os_str(), &run(&[model])).unwrap_err();
+            assert!(err.contains("2.1.354") && err.contains(model), "{err}");
+            check_models(new.as_os_str(), &run(&[model])).expect("the minimum is accepted");
+        }
+        // The clean twin: a run of 5.5 models is not held up by the older program.
+        check_models(old.as_os_str(), &run(&["claude-opus-5-5"])).expect("5.5 needs nothing");
+    }
+
+    #[test]
     fn the_probe_is_exactly_version_with_no_stdin_and_no_other_argument() {
         let cmd = version_probe(OsStr::new("claude"));
         let args: Vec<_> = cmd.get_args().collect();
