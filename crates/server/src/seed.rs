@@ -656,10 +656,7 @@ impl Seeding {
         };
 
         // The generated sites may be held by the gate in ways the fixture does not list.
-        if !matches!(
-            variant,
-            Variant::Scale | Variant::Scale30k | Variant::Wide
-        ) {
+        if !matches!(variant, Variant::Scale | Variant::Scale30k | Variant::Wide) {
             self.check_expected_held(variant, &last_keys).await?;
         }
         let shell: ReviewShellView = self.fetch("the review shell", "review").await?;

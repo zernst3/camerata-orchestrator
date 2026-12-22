@@ -19,6 +19,9 @@ pub enum CursorKind {
     Site,
     /// A site row that is an outlier, so Space ticks it into the next batch.
     OutlierSite,
+    /// A site row the view no longer shows (a decision took it out of the tab): no key decides or
+    /// edits it, or a key meant for the next row would rewrite it.
+    LeftSite,
 }
 
 /// What a press asks for.
@@ -47,6 +50,9 @@ pub enum TreeCommand {
     OpenCode,
     /// `B` on a node or site: the stacked view of its sub-group.
     OpenStack,
+    /// A key that decides or edits a site, while the cursor's row is out of the view: nothing is
+    /// done and the reviewer is told so.
+    RowLeft,
     /// `E`, `M`, `A` or `U` on a site: the detail pane's forms (spec section 11, "Detail").
     Detail(DetailKey),
 }
@@ -93,6 +99,7 @@ pub fn tree_command(
     if let Some(state) = state {
         return match at {
             CursorKind::None => None,
+            CursorKind::LeftSite => Some(TreeCommand::RowLeft),
             CursorKind::Node => Some(TreeCommand::BatchPrompt(state)),
             CursorKind::Site | CursorKind::OutlierSite => {
                 Some(TreeCommand::Site(PaneCommand::decide(state)))
@@ -104,6 +111,7 @@ pub fn tree_command(
         ("e" | "m" | "a" | "u", CursorKind::Site | CursorKind::OutlierSite) => {
             crate::edits::detail_key(key).map(TreeCommand::Detail)
         }
+        ("e" | "m" | "a" | "u", CursorKind::LeftSite) => Some(TreeCommand::RowLeft),
         ("o", CursorKind::Site | CursorKind::OutlierSite) => Some(TreeCommand::OpenCode),
         ("b", CursorKind::Node | CursorKind::Site | CursorKind::OutlierSite) => {
             Some(TreeCommand::OpenStack)

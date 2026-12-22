@@ -712,6 +712,19 @@ impl Stack {
         Self::open_with(seed, None, prepare, Mount::App)
     }
 
+    /// [`Self::open_app`], with the proxy holding every request whose path ends with `ends_with`
+    /// for `delay` before it reaches the server, as [`Self::open_holding`] does for the review
+    /// lanes.
+    #[allow(dead_code)]
+    pub fn open_app_holding(seed: Seed, ends_with: &str, delay: Duration) -> Self {
+        Self::open_with(
+            seed,
+            Some((ends_with.to_string(), delay)),
+            |_| {},
+            Mount::App,
+        )
+    }
+
     /// The same as [`Self::open`], with the proxy holding every read whose path ends with
     /// `ends_with` for `delay` before it reaches the server. It makes a boot read land late on
     /// purpose, so a test can show that [`Self::open`] still waits for it.
@@ -828,8 +841,8 @@ impl Stack {
 
         let (server_guard, server_port) = match mount {
             Mount::Review | Mount::ReviewStreaming => {
-                let (child, port) =
-                    start_server_process(server_bin, &data, &state_dir, &work, &logs);
+                let port = free_port();
+                let child = start_server_process(server_bin, &data, &state_dir, &work, &logs, port);
                 (Server::Process(child), port)
             }
             Mount::App => {
@@ -1100,6 +1113,58 @@ impl Stack {
             Server::InProcess(server) => server,
             Server::Process(_) => panic!("only a whole-app stack (Stack::open_app) has one"),
         }
+    }
+
+    /// Stop the server the way a crash does and start it again on the same folders and the same
+    /// port: what it did not save is gone.
+    pub fn restart_server(&mut self) {
+        let port = self
+            .server
+            .rsplit(':')
+            .next()
+            .and_then(|p| p.parse().ok())
+            .expect("the server's port");
+        match &mut self._server {
+            Server::Process(old) => {
+                old.0.kill().expect("the server stops");
+                old.0.wait().expect("the server stopped");
+            }
+            Server::InProcess(_) => panic!("only a review stack's server is a process"),
+        }
+        let state_dir = self.data.path().join("state");
+        let (_, server_bin) = binaries();
+        self._server = Server::Process(start_server_process(
+            server_bin,
+            &self.data,
+            &state_dir,
+            &self._work,
+            &self._logs,
+            port,
+        ));
+        wait_until(PATIENCE, || {
+            std::net::TcpStream::connect(("127.0.0.1", port)).is_ok()
+                && reqwest_ok(&format!("{}/api/health", self.server))
+        })
+        .unwrap_or_else(|()| {
+            panic!(
+                "the server did not come up again:\n{}",
+                read_log(self._logs.path(), "server.log")
+            )
+        });
+    }
+
+    /// Another window on the same inspection: a second tab of the same page, with its helpers.
+    /// The stack's own clicks and keys go to the window this one is swapped in for
+    /// (`std::mem::swap(&mut stack.tab, &mut other)`).
+    pub fn second_window(&self) -> Arc<Tab> {
+        let tab = self._browser.new_tab().expect("a second window");
+        tab.set_default_timeout(PATIENCE);
+        tab.navigate_to(&self.page).expect("the page loads");
+        tab.wait_until_navigated().expect("the page loaded");
+        for helpers in [HELPERS_JS, PRESS_JS] {
+            tab.evaluate(helpers, false).expect("the helpers install");
+        }
+        tab
     }
 
     /// Load the page again, as a reviewer who reloads the app would: everything on screen is
@@ -1421,6 +1486,21 @@ impl Stack {
             .unwrap_or_else(|e| panic!("{} is not JSON: {e}", path.display()))
     }
 
+    /// Wait until the server's own file `name` satisfies `ready`: a write the screen has already
+    /// shown reaches the store in requests of its own.
+    #[allow(dead_code)]
+    pub fn wait_for_store(&self, what: &str, name: &str, ready: impl Fn(&Value) -> bool) {
+        wait_until(PATIENCE, || {
+            self.try_store(name).is_some_and(|held| ready(&held))
+        })
+        .unwrap_or_else(|()| {
+            panic!(
+                "timed out waiting for {what}. The {name} store holds: {:?}",
+                self.try_store(name)
+            )
+        });
+    }
+
     /// [`Self::store`], or `None` when the file is missing or not JSON: for a failure message,
     /// which must not panic again while it is being built. Only some binaries use it.
     #[allow(dead_code)]
@@ -1620,7 +1700,8 @@ fn start_server_process(
     state_dir: &Path,
     work: &tempfile::TempDir,
     logs: &tempfile::TempDir,
-) -> (Killed, u16) {
+    server_port: u16,
+) -> Killed {
     let data_dir = data.path().join("seed");
     let tooling = data.path().join("tooling");
     {
@@ -1633,7 +1714,6 @@ fn start_server_process(
         .join()
         .expect("the tooling folder is seeded");
     }
-    let server_port = free_port();
     let server_log = File::create(logs.path().join("server.log")).expect("a log file");
     let server_child = Command::new(server_bin)
         .env("CAMERATA_OFFLINE", "1")
@@ -1650,7 +1730,7 @@ fn start_server_process(
         .stderr(Stdio::from(server_log))
         .spawn()
         .expect("the server starts");
-    (Killed(server_child), server_port)
+    Killed(server_child)
 }
 
 fn reqwest_ok(url: &str) -> bool {

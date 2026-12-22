@@ -33,6 +33,7 @@ use std::rc::Rc;
 use camerata_api_types::review_view::{SiteRow, TreeNodeView, TreeView, SITES_PAGE_SIZE};
 use camerata_ui_core::edits::context_for;
 use camerata_ui_core::edits::replaces::replaced_count_sentence;
+use camerata_ui_core::tree::after_decision;
 use camerata_ui_core::tree::batch::{
     batch_allowed, batch_blocked_reason, batch_heading, batch_plan, decision_request,
     decision_state_for, plan_sentence, stale_summary_note, summary_edit_request, summary_text,
@@ -164,6 +165,10 @@ pub(crate) struct KeptOffer {
 
 /// The two reasons the screen is not just the tree.
 const SKELETON_ROWS: usize = 5;
+
+/// What Export CSV says when the file could not be written.
+const CSV_NOT_SAVED: &str =
+    "The CSV was not saved: the file could not be written. Export again to another place.";
 
 /// How many outliers a group's detail lists as links before it says how many more there are.
 const OUTLIERS_LISTED: usize = 12;
@@ -1025,6 +1030,10 @@ pub(crate) struct DoorRequest(pub Signal<Option<Door>>);
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) struct ShellRefresh(pub Signal<u32>);
 
+/// A screen's count of the reads it has asked for, shared by the tasks that make them: only the
+/// answer to the newest read of a view is shown.
+pub(crate) type SharedReads = Rc<std::cell::RefCell<camerata_ui_core::latest_read::LatestReads>>;
+
 /// The tree lane with its signals and its I/O.
 #[component]
 pub(crate) fn TreeHost(
@@ -1078,13 +1087,23 @@ pub(crate) fn TreeHost(
 
     // The tree: load it, and load it again after every write. What loaded stays when a reload
     // fails.
+    // Only the answer to the newest read of the tree is shown. The pages of sites have several
+    // reads of one group out at once (the next page, a jump), all of them wanted, so they are told
+    // apart by the write they were asked after (`SitesRequest::epoch`) and not by a ticket.
+    let reads = use_hook(SharedReads::default);
     let reload_tree = use_callback({
         let api = api.clone();
         move |()| {
             let api = api.clone();
+            let reads = reads.clone();
+            let ticket = reads.borrow_mut().ask("tree");
             tree_loading.set(true);
             spawn(async move {
-                match api.reads.tree().await {
+                let answer = api.reads.tree().await;
+                if !reads.borrow().is_latest(&ticket) {
+                    return;
+                }
+                match answer {
                     Ok(t) => {
                         // Closed sub-groups whose node changed are read again; the others are
                         // left alone (a decision must not cost a read of every group).
@@ -1360,6 +1379,7 @@ pub(crate) fn TreeHost(
             false
         },
     );
+    let mut saving = use_signal(after_decision::Saving::default);
     let decide_site = use_callback({
         let api = api.clone();
         let review = review.clone();
@@ -1367,12 +1387,21 @@ pub(crate) fn TreeHost(
             if refuses.call((node.clone(), key.clone(), st)) {
                 return;
             }
+            // One decision of a row at a time: a second key pressed before the first is saved is
+            // for the next row, and would replace this one's record.
+            let started = saving.write().begin(&key, st);
+            if let Err(why) = started {
+                if let Some(why) = why {
+                    toast.call((crate::toast::ToastKind::Info, why));
+                }
+                return;
+            }
             let row = state.peek().site(&node, &key).cloned();
             let run = run_id();
             let api = api.clone();
             let review = review.clone();
             spawn(async move {
-                match super::site_detail::post_ruling(
+                let answer = super::site_detail::post_ruling(
                     &*api.writes,
                     row.as_ref(),
                     &key,
@@ -1380,9 +1409,13 @@ pub(crate) fn TreeHost(
                     &reason,
                     &run,
                 )
-                .await
-                {
+                .await;
+                saving.write().done(&key);
+                match answer {
                     Ok((decision, note)) => {
+                        // The row says so now, and leaves a tab it is not under any more, so the
+                        // next key cannot find it while the pages are read again.
+                        state.write().row_decided(&key, &decision);
                         if let (Some(review), Some(row)) = (review.as_ref(), row.as_ref()) {
                             review.decided_rows(&[timing::site_row_ref(row)]);
                         }
@@ -1945,6 +1978,10 @@ pub(crate) fn TreeHost(
                     detail.open(key, &row, &ctx);
                 }
             }
+            TreeCommand::RowLeft => toast.call((
+                crate::toast::ToastKind::Info,
+                after_decision::ROW_LEFT.to_string(),
+            )),
             TreeCommand::OpenCode => open_code.call(()),
             TreeCommand::OpenStack => open_stack.call(()),
             TreeCommand::Site(_) => {}
@@ -2088,7 +2125,10 @@ pub(crate) fn TreeHost(
             camerata_ui_core::tree::csv::review_csv(&idx, &state.peek())
         };
         spawn(async move {
-            let _ = super::scan::save_csv("camerata-review.csv", csv).await;
+            // A cancelled dialog says nothing; a file that could not be written says so.
+            if super::scan::save_text("camerata-review.csv", csv).await == Some(false) {
+                toast.call((crate::toast::ToastKind::Error, CSV_NOT_SAVED.to_string()));
+            }
         });
     });
     use_effect(move || {

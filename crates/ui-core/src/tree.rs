@@ -15,6 +15,7 @@
 //! - [`shell`]: the lane switcher and the progress strip;
 //! - [`export`]: the export-blocked panel's rows.
 
+pub mod after_decision;
 pub mod batch;
 pub mod csv;
 pub mod export;

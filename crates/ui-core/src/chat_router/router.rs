@@ -265,28 +265,44 @@ pub struct Assembled {
     pub dropped: Vec<String>,
 }
 
-/// The most bytes of piece ids the "not included" note names; the rest are counted. The note
-/// is written after the budget check, so it must fit the reserve however many pieces were dropped.
-const NOTE_NAMES_BYTES: usize = 200;
-
-/// The ids joined by commas while they fit `limit` bytes, then "and N more".
-fn named_within(ids: &[String], limit: usize) -> String {
-    let mut out = String::new();
-    for (n, id) in ids.iter().enumerate() {
-        if n > 0 && out.len() + id.len() + 2 > limit {
-            out.push_str(&format!(" and {} more", ids.len() - n));
-            return out;
+/// The note naming the dropped pieces, never longer than `room` tokens (#1538). It names ids in
+/// order while they fit, then counts the rest, so hundreds of dropped pieces cannot push the
+/// prompt past the budget. The reserve keeps `room` at or above the bare note in practice; if even
+/// the bare note does not fit, the note is left out rather than break the budget.
+fn dropped_note(dropped: &[String], room: u64) -> String {
+    const HEAD: &str =
+        "NOTE: these pieces were not included because the chat context budget is full: ";
+    const TAIL: &str = ". Say so if the answer needs them.\n";
+    let note_for = |named: usize| -> String {
+        let mut list = dropped[..named].join(", ");
+        let left = dropped.len() - named;
+        if left > 0 {
+            if !list.is_empty() {
+                list.push_str(", ");
+            }
+            list.push_str(&format!("and {left} more"));
         }
-        if n > 0 {
-            out.push_str(", ");
-        }
-        out.push_str(id);
+        format!("{HEAD}{list}{TAIL}")
+    };
+    if estimate_tokens(&note_for(dropped.len())) <= room {
+        return note_for(dropped.len());
     }
-    out
+    if estimate_tokens(&note_for(0)) > room {
+        return String::new();
+    }
+    // The note grows with the number of ids named, so the largest count that fits is found by
+    // halving: fast even with thousands of dropped pieces.
+    let (mut fits, mut too_big) = (0_usize, dropped.len());
+    while too_big - fits > 1 {
+        let mid = fits + (too_big - fits) / 2;
+        if estimate_tokens(&note_for(mid)) <= room {
+            fits = mid;
+        } else {
+            too_big = mid;
+        }
+    }
+    note_for(fits)
 }
-
-/// Written after a piece that was cut to fit.
-const CUT_MARKER: &str = "[cut here: too long for the budget]";
 
 /// Build the system prompt from the fixed instructions, the directory and fetched pieces, never
 /// over `budget` estimated tokens. A piece that does not fit is dropped and named; a first piece
@@ -304,11 +320,9 @@ pub fn assemble(directory: &str, fixed: &str, pieces: &[FetchedPiece], budget: u
             included.push(p.id().to_string());
             continue;
         }
-        // The cut marker is part of what is written, so its tokens come out of the room: without
-        // that the cut piece overran the budget by the marker's size.
         let room = budget
             .saturating_sub(NOTE_RESERVE_TOKENS)
-            .saturating_sub(used + estimate_tokens(&head) + estimate_tokens(CUT_MARKER) + 1);
+            .saturating_sub(used + estimate_tokens(&head));
         if included.is_empty() && room > 200 {
             let max_bytes = usize::try_from(room * 4)
                 .unwrap_or(usize::MAX)
@@ -317,17 +331,19 @@ pub fn assemble(directory: &str, fixed: &str, pieces: &[FetchedPiece], budget: u
             while !p.text().is_char_boundary(cut) {
                 cut -= 1;
             }
-            system.push_str(&format!("{head}{}\n{CUT_MARKER}\n", &p.text()[..cut]));
+            system.push_str(&format!(
+                "{head}{}\n[cut here: too long for the budget]\n",
+                &p.text()[..cut]
+            ));
             included.push(p.id().to_string());
         } else {
             dropped.push(p.id().to_string());
         }
     }
     if !dropped.is_empty() {
-        system.push_str(&format!(
-            "NOTE: these pieces were not included because the chat context budget is full: {}. \
-             Say so if the answer needs them.\n",
-            named_within(&dropped, NOTE_NAMES_BYTES)
+        system.push_str(&dropped_note(
+            &dropped,
+            budget.saturating_sub(estimate_tokens(&system)),
         ));
     }
     Assembled {

@@ -124,6 +124,16 @@ mod queue_replaced;
 #[path = "clickthrough/review_round2.rs"]
 mod review_round2;
 
+/// #1661 for the one table: 13 repositories and 8,500 findings, the keyboard alone, a refused
+/// write, a restart half way, two windows, double clicks, long text and nothing to show.
+#[path = "clickthrough/one_table_proof.rs"]
+mod one_table_proof;
+
+/// Decision keys pressed one after another under each tab, in both orders: each decides the row
+/// that shows the cursor and no other.
+#[path = "clickthrough/decision_keys.rs"]
+mod decision_keys;
+
 /// #1544: the internal review timer runs in the Tree lane: a row and a group decided there are
 /// read back from the saved draft with their decision time, Undo takes them out, the Queue feeds
 /// the same log, and idle minutes are not counted.
