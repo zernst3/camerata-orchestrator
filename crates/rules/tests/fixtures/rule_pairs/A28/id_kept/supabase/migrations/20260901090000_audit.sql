@@ -8,7 +8,6 @@ create policy "own row" on staff for select to authenticated using ((select auth
 create table audit_log (
   id bigint generated always as identity primary key,
   actor_id uuid references auth.users (id) on delete set null,
-  -- stays when the person's account is deleted
   former_actor_id uuid not null,
   action text not null,
   value_before jsonb,

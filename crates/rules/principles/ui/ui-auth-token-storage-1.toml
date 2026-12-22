@@ -55,7 +55,7 @@ Move the session/auth/refresh token out of localStorage, sessionStorage, Indexed
 set it instead via the server's Set-Cookie response header with HttpOnly, Secure and an explicit SameSite
 attribute. Update client-side request code to rely on the browser's automatic cookie attachment rather than reading
 the token value and attaching it manually (which requires the value to be JS-readable, defeating the point).
-The browser now sends the cookie on its own, also when another site starts the request. So check on every request that changes something that it comes from your own site: verify an anti-forgery token, or accept the request only when its `Sec-Fetch-Site` or `Origin` header names your own site.
+The browser now sends the cookie on its own, also when another site starts the request. So check on every request that changes something that it comes from your own site: verify an anti-forgery token, or accept the request only when its `Sec-Fetch-Site` header is `same-origin` or its `Origin` header is your own address.
 `SameSite=Lax` alone is not that check.
 Verify by attempting to read the cookie's value via document.cookie or any Web Storage API from the browser console
 and confirming it is not present or readable there, while confirming authenticated requests still succeed via the

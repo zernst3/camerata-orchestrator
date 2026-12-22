@@ -86,7 +86,7 @@ the texts as they were found. This table says what the rules say now.
 | A11 | ARCH-CURRENCY-CONSISTENCY-1 accepts one currency that is named once | A second currency anywhere brings the code back for every amount. Yen times 100 stays reported. |
 | A12 | SQL-TIMESTAMPTZ-1 accepts a future event in local time | The column beside it holds the name of the zone, not an offset. A time that has happened stays reported. |
 | A15 | ARCH-MIDDLEWARE-FIRST-1 leaves the event id to the handler | Its list keeps only the stored answer for a repeated `Idempotency-Key`. |
-| A16 | ARCH-SERVICE-DI-1 is silent in a framework that has its own rule | A service that opens its own connection stays reported there, also in Nest. The owner's answer on small apps is not part of it. |
+| A16 | ARCH-SERVICE-DI-1 leaves it to the framework's own rule how a service gets its parts | A service that opens its own connection stays reported there, also in Nest. The owner's answer on small apps is not part of it. |
 | A22 | TESTING-DETERMINISTIC-1 and JAVASCRIPT-TESTING-DETERMINISTIC-1 report shared and remote services | A local service starts from a known state. A temporary folder of the test counts like it. |
 | A28 | SQL-FK-CASCADE-FINANCIAL-1 accepts `set null` on an audit table only with a second value | That value is written with the entry in a column of its own. The fix names what `set null` does to the old entry. |
 | A29 | TESTING-DETERMINISTIC-1 accepts a link to an issue | The example is silent only once every accepted way is sent (#1706). |
