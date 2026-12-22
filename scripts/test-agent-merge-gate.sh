@@ -4,7 +4,8 @@
 # writes are logged, and the workflow runs at the gate branch are made up from a state file the test
 # sets. git is real, against a local bare repository as `origin`, so the squashes, the pushes and the
 # fast-forward are the real thing with no network.
-# Covers: the kill switch, a missing token, another actor and an empty name pattern fail closed; the
+# Covers: a held pull_request run (action_required) beside green dispatched runs still lands, and alone
+# never lands (heldrun, heldalone); the kill switch, a missing token, another actor and an empty name pattern fail closed; the
 # workflow's trigger, concurrency, permissions and checkout; a ready PR lands (gate branch, three
 # dispatches, fast-forward, one commit per PR, closed with a comment, older rounds superseded); every
 # readiness rule refuses (Head line, only at line 3, HEAD MOVED, fable final, verdict, labels,

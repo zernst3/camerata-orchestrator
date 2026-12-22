@@ -97,15 +97,23 @@ decide_round() {
 
 # Whether the tip's tree equals the tree of the commit the agent started from (START_SHA; for a fix
 # round that is the branch head the round started from). Falls back to origin/<BASE> when START_SHA is
-# not a commit here. Returns 0 only when both trees are readable and equal; any read failure returns 1,
-# so an unreadable tree never withholds a real change.
+# empty or not a commit here. A first round (BASE is not this issue's own agent branch) is empty too
+# when the tip's tree equals the tree of the current origin/<BASE>: the base gained the identical
+# change during the run. For a fix round only the branch head counts (origin/<BASE> is that branch).
+# Returns 0 only when both trees are readable and equal; any read failure counts as "not equal", so
+# an unreadable tree never withholds a real change.
+tree_of() { git rev-parse --verify --quiet "${1}^{tree}" 2> /dev/null; }
 no_net_change() { # tip
   local a b ref
+  a="$(tree_of "$1")" || return 1
+  [ -n "$a" ] || return 1
   ref="${START_SHA:-none}"
   git rev-parse --verify --quiet "${ref}^{commit}" > /dev/null 2>&1 || ref="origin/${BASE}"
-  a="$(git rev-parse --verify --quiet "${1}^{tree}")" || return 1
-  b="$(git rev-parse --verify --quiet "${ref}^{tree}")" || return 1
-  [ -n "$a" ] && [ "$a" = "$b" ]
+  b="$(tree_of "$ref")" || b=""
+  if [ -n "$b" ] && [ "$a" = "$b" ]; then return 0; fi
+  if [[ "$ISSUE" =~ ^[0-9]{1,9}$ ]] && [[ "$BASE" =~ ^agent/${ISSUE}-[0-9]{1,20}$ ]]; then return 1; fi
+  b="$(tree_of "origin/${BASE}")" || return 1
+  [ -n "$b" ] && [ "$a" = "$b" ]
 }
 
 if [ "${WITHHELD:-false}" = true ]; then
@@ -130,9 +138,6 @@ elif [ -n "${BUNDLE:-}" ] && [ -s "$BUNDLE" ]; then
   elif ! tip="$(EXPECTED_PROVIDER="${PROVIDER:-anthropic}" EXPECTED_TRAILER="$expected_trailer" "$here/agent-build-check.sh" "$BUNDLE" "origin/${BASE}" "$ISSUE" "$RUN_ID" "${START_SHA:-none}")"; then
     status=1
     add_note "The bundle was refused by the publish check, so nothing was pushed. See the run log."
-  elif ! decide_round; then
-    status=1
-    add_note "The open pull request on ${BASE} could not be read, so nothing was pushed (a fix round never falls back to opening a second pull request). Dispatch the round again."
   elif no_net_change "$tip"; then
     # The agent's commits add up to nothing against the commit it started from (the work was already on
     # the base, or an empty commit): there is nothing to review. Nothing is pushed, no pull request is
@@ -140,6 +145,9 @@ elif [ -n "${BUNDLE:-}" ] && [ -s "$BUNDLE" ]; then
     # the agent exited 0 (a red run would read as a failure; a green one is not a delivered story, and
     # the usage comment below says so in plain words).
     add_note "The run ended with no file changes: the agent's commits leave the same files as the commit it started from, so nothing was published (no branch pushed, no pull request opened, no workflow dispatched). The work may already be on the base."
+  elif ! decide_round; then
+    status=1
+    add_note "The open pull request on ${BASE} could not be read, so nothing was pushed (a fix round never falls back to opening a second pull request). Dispatch the round again."
   else
     # A fix round moves the story's own branch; a first round pushes a new one.
     [ "$fix_round" = no ] || branch="$BASE"

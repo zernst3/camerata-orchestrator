@@ -12,7 +12,9 @@
 #   - the label choice (approve or changes, and the verdicts that must earn no label);
 #   - the masking (an @ never pings) and the publish comments: start, footer, labels, usage comment;
 #   - the usage sum over several agent sessions and over a withheld run's result.json.
-#   - the reviewer's file tools: scoped settings, the workflow flags, and the encoded-key scan.
+#   - the reviewer's file tools: scoped settings, the workflow flags, and the encoded-key scan;
+#   - held runs: a pull_request run held as action_required is left out only when a workflow_dispatch
+#     run of the same file exists at that head (every order, failure, running, cancelled and other-event case).
 # Leaves the temp folder.
 set -eu
 here="$(cd "$(dirname "$0")" && pwd)"
