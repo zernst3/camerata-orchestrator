@@ -9,7 +9,7 @@ use std::collections::BTreeSet;
 
 use camerata_api_types::decisions::{DecisionState, NewDecisionReq, Scope};
 use camerata_api_types::edits::{EditField, NewEditReq};
-use camerata_api_types::review_view::{HoldReason, SiteRow, TreeNodeView};
+use camerata_api_types::review_view::{DecisionView, HoldReason, SiteRow, TreeNodeView};
 
 use crate::triage::{TriageState, UNDO_WINDOW_MS};
 
@@ -63,9 +63,12 @@ pub struct BatchPlan {
     /// rows with no decision of their own yet. The decision covers them (#611), and the sentence
     /// says so, because the reviewer is deciding them with the group.
     pub covers_needing_decision: usize,
-    /// Rows the gate needs a decision on that the reviewer already decided on the row itself: a
-    /// group decision leaves them as they are, as the server does.
+    /// Rows the reviewer decided on the row itself with a record of their own: a group decision
+    /// leaves them as they are and offers to apply the decision to them, as the server does.
     pub decided_alone: Vec<String>,
+    /// Rows decided alone only by a severity edit: left out of the batch and not offered the
+    /// apply.
+    pub excluded_decided_alone: Vec<String>,
     /// A place ruling about one rule only (#333): the site key of the row that heads the place
     /// when that row is one a place decision leaves out (held, needing a decision of its own, or
     /// decided on the row itself). The ruling is then written on that row by name, as a site
@@ -94,6 +97,19 @@ pub fn row_is_covered(row: &SiteRow) -> bool {
 /// the reviewer's own decision.
 pub fn offers_apply(row: &SiteRow, covers: bool) -> bool {
     !row.needs_own_decision || (covers && !is_outlier(row))
+}
+
+/// Whether `decision` is the reviewer's own decision record on the row (not a group's record, not
+/// a merge and not a restore): the record an apply-to-kept replaces. A severity edit has no
+/// record to replace, so the server's offer leaves it out.
+pub(super) fn has_own_record(decision: Option<&DecisionView>) -> bool {
+    decision.is_some_and(|d| {
+        d.inherited_from.is_none()
+            && !matches!(
+                d.state,
+                DecisionState::MergedInto(_) | DecisionState::EngineRestored
+            )
+    })
 }
 
 /// Whether the bar after a group decision offers **Apply to them too** for the rows that kept
@@ -154,6 +170,9 @@ pub enum LeftOutWhy {
     Already,
     /// The reviewer decided it on the row itself; a group decision never changes it.
     KeptOwn,
+    /// The reviewer decided it on the row itself by a severity edit only; a group decision never
+    /// changes it.
+    SeverityEdit,
 }
 
 impl BatchPlan {
@@ -167,6 +186,7 @@ impl BatchPlan {
             .chain(&self.excluded_unticked)
             .chain(&self.already_recorded)
             .chain(&self.decided_alone)
+            .chain(&self.excluded_decided_alone)
             .cloned()
             .collect();
         out.sort();
@@ -209,6 +229,7 @@ pub fn batch_plan(
         ruling_scope: None,
         covers_needing_decision: 0,
         decided_alone: Vec::new(),
+        excluded_decided_alone: Vec::new(),
         by_name: None,
         head_by_name: None,
         seen: rows.iter().map(|r| r.site_key.clone()).collect(),
@@ -225,9 +246,13 @@ pub fn batch_plan(
             plan.excluded_merged.push(row.site_key.clone());
         } else if row.decided_alone && offers_apply(row, covers) {
             // The reviewer decided this row on the row itself: a group decision never changes it,
-            // whatever its severity. The prompt names how many kept their own decision; an
-            // explicit action applies the decision to them afterwards.
-            plan.decided_alone.push(row.site_key.clone());
+            // whatever its severity. A row with a record of its own is named as kept own and
+            // offered the explicit apply; one decided only by a severity edit is left out.
+            if has_own_record(row.decision.as_ref()) {
+                plan.decided_alone.push(row.site_key.clone());
+            } else {
+                plan.excluded_decided_alone.push(row.site_key.clone());
+            }
         } else if row.needs_own_decision && !(covers && row_is_covered(row)) {
             // The gate needs a decision on this row. The server leaves it alone for a rule, an
             // area or a place decision. For a Fix or rule group decision it leaves it as it is
@@ -321,6 +346,16 @@ pub fn plan_sentence(plan: &BatchPlan) -> String {
             thousands(d),
             plural(d, "row", "rows"),
             plural(d, "its", "their")
+        ));
+    }
+    let e = plan.excluded_decided_alone.len();
+    if e > 0 {
+        s.push_str(&format!(
+            " {} {} decided by a severity edit and {} left as {}.",
+            thousands(e),
+            plural(e, "row is", "rows are"),
+            plural(e, "is", "are"),
+            plural(e, "it is", "they are")
         ));
     }
     let n_cov = plan.covers_needing_decision;
@@ -956,11 +991,28 @@ mod tests {
         }
     }
 
+    /// The reviewer's own decision record on a row.
+    fn own_record(n: usize, state: DecisionState) -> DecisionView {
+        DecisionView {
+            replaces: None,
+            id: format!("dec-own-{n}"),
+            state,
+            reason: "my call".to_string(),
+            scope: Scope::Site,
+            inherited_from: None,
+            decided_by: "zach".to_string(),
+            decided_at: "2026-11-03T09:00:00Z".to_string(),
+            needed_me: None,
+            confirmed_by_client: None,
+        }
+    }
+
     /// A critical or unsure row the reviewer decided on the row itself.
     fn decided_on_its_own(n: usize) -> SiteRow {
         let mut r = plain(n);
         r.needs_own_decision = true;
         r.decided_alone = true;
+        r.decision = Some(own_record(n, DecisionState::Ignored));
         r
     }
 
@@ -996,6 +1048,7 @@ mod tests {
     fn every_node_leaves_a_non_critical_row_decided_alone_and_says_so() {
         let mut own = plain(1);
         own.decided_alone = true;
+        own.decision = Some(own_record(1, DecisionState::Ignored));
         assert!(!own.needs_own_decision);
         let rows = vec![plain(0), own.clone()];
         for node in [
@@ -1022,6 +1075,7 @@ mod tests {
         let many = vec![plain(0), own.clone(), {
             let mut o = plain(2);
             o.decided_alone = true;
+            o.decision = Some(own_record(2, DecisionState::Ignored));
             o
         }];
         let plan = batch_plan(
@@ -1039,6 +1093,7 @@ mod tests {
     fn nothing_to_write_names_the_rows_that_kept_their_own_decision() {
         let mut own = plain(1);
         own.decided_alone = true;
+        own.decision = Some(own_record(1, DecisionState::Ignored));
         let plan = batch_plan(
             "sub:X/1",
             &DecisionState::Confirmed,
@@ -1055,7 +1110,7 @@ mod tests {
     }
 
     /// A row decided alone by a severity edit has no decision record of its own; the server says it
-    /// was decided alone, and the plan leaves it as it is.
+    /// was decided alone, leaves it out and does not offer it, so the plan counts none as kept own.
     #[test]
     fn a_critical_row_decided_by_a_severity_edit_is_left_as_it_is() {
         let mut edited = plain(1);
@@ -1069,12 +1124,43 @@ mod tests {
             &rows,
             &BTreeSet::new(),
         );
-        assert_eq!(
-            plan.decided_alone,
-            vec![edited.site_key.clone()],
-            "{plan:?}"
+        assert!(
+            plan.decided_alone.is_empty(),
+            "no record to replace, so no kept-own offer: {plan:?}"
         );
+        assert!(plan.except().contains(&edited.site_key), "{plan:?}");
         assert_eq!(plan.keys.len(), 1);
+        let sentence = plan_sentence(&plan);
+        assert!(!sentence.contains("kept its own decision"), "{sentence}");
+    }
+
+    /// A non-critical row decided only by a severity edit is left out of the batch and not counted
+    /// as kept own: the server's offer leaves it out too, since there is no record to replace.
+    #[test]
+    fn a_row_decided_only_by_a_severity_edit_is_left_out_but_not_counted_as_kept_own() {
+        let mut edited = plain(1);
+        edited.decided_alone = true;
+        assert!(!edited.needs_own_decision);
+        assert!(edited.decision.is_none(), "no record, only the edit");
+        let rows = vec![plain(0), edited.clone()];
+        let plan = batch_plan(
+            "fix:0123456789ab",
+            &DecisionState::Confirmed,
+            &rows,
+            &BTreeSet::new(),
+        );
+        assert_eq!(plan.keys, vec![rows[0].site_key.clone()], "{plan:?}");
+        assert!(
+            plan.decided_alone.is_empty(),
+            "the plan must not count a severity edit as a kept-own record: {plan:?}"
+        );
+        assert!(plan.except().contains(&edited.site_key), "{plan:?}");
+        let sentence = plan_sentence(&plan);
+        assert!(!sentence.contains("kept its own decision"), "{sentence}");
+        assert!(
+            sentence.contains("1 row is decided by a severity edit and is left as it is."),
+            "{sentence}"
+        );
     }
 
     /// The server leaves a critical or unsure outlier out of a Fix or rule group decision whatever
