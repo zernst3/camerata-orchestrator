@@ -298,6 +298,35 @@ fn an_advisory_in_two_rows_counts_once() {
 }
 
 #[test]
+fn a_carried_advisory_is_not_counted_unless_every_row_is_carried() {
+    let carried = |mut f: Finding| {
+        f.status = "carried-baseline".to_string();
+        f
+    };
+    let one = finding("lodash@4.17.0", "4.17.21", "GHSA-1", &[]);
+    let two = finding("lodash@4.17.0", "4.17.5", "GHSA-2", &[]);
+    let rows = [carried(one.clone()), two.clone()];
+    // The upgrade still goes to the highest fixed version of all of them.
+    assert_eq!(facts(&rows).1.as_deref(), Some("4.17.21"));
+    assert_eq!(upgrade(&rows).note(), "This upgrade closes 1 advisory.");
+    let rows = [carried(one), carried(two)];
+    assert_eq!(upgrade(&rows).note(), "This upgrade closes 2 advisories.");
+}
+
+#[test]
+fn what_an_upgrade_closes_and_leaves_open_is_every_advisory_once() {
+    let mut in_web = finding("lodash@4.17.0", "", "GHSA-1", &[]);
+    in_web.path = "web/package-lock.json".to_string();
+    let rows = [
+        finding("lodash@4.17.0", "4.17.21", "GHSA-1", &[]),
+        in_web,
+        finding("lodash@4.17.0", "", "GHSA-2", &[]),
+    ];
+    let u = upgrade(&rows);
+    assert_eq!((u.closes, u.open), (1, 1));
+}
+
+#[test]
 fn the_note_says_how_many_advisories_and_then_the_label_sentence() {
     for (to, want) in [
         ("1.3.0", "This upgrade closes 1 advisory."),

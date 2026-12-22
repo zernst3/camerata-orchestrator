@@ -40,11 +40,31 @@ pub enum VersionChange {
     Unknown,
 }
 
+/// The id of the advisory a dependency row is about: the one key advisories are counted by. A row
+/// that records none is its own advisory, told apart by what it says.
+pub(crate) fn advisory_id(f: &Finding) -> String {
+    f.captures
+        .get(ADVISORY_CAPTURE)
+        .map(|id| id.trim())
+        .filter(|id| !id.is_empty())
+        .unwrap_or(&f.detail)
+        .to_string()
+}
+
+/// THE count of advisories: distinct ids, never rows, so an advisory in two lockfiles counts once.
+/// Every surface that says how many advisories a Fix has reads it.
+pub(crate) fn distinct_advisories<'a>(ids: impl IntoIterator<Item = &'a str>) -> usize {
+    ids.into_iter().collect::<BTreeSet<_>>().len()
+}
+
 /// One advisory row as the producer reads it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct UpgradeRow {
     /// The advisory's id.
     advisory: String,
+    /// Whether the baseline or a waiver carries the row: it is no change still to make, so it is
+    /// in no count of what the upgrade closes.
+    carried: bool,
     step: Step,
 }
 
@@ -103,13 +123,8 @@ impl UpgradeRow {
             },
         };
         Some(UpgradeRow {
-            advisory: f
-                .captures
-                .get(ADVISORY_CAPTURE)
-                .map(|id| id.trim())
-                .filter(|id| !id.is_empty())
-                .unwrap_or(&f.detail)
-                .to_string(),
+            advisory: advisory_id(f),
+            carried: crate::finding_status::is_suppressed(&f.status),
             step,
         })
     }
@@ -148,31 +163,31 @@ pub(crate) struct Upgrade {
     pub moves: Vec<Move>,
     /// `None` when no release fixes any package of the group: nothing is upgraded.
     pub change: Option<VersionChange>,
-    /// The distinct advisories the upgrade closes (not the rows).
+    /// The advisories still to fix that the upgrade closes ([`distinct_advisories`]). With `open`
+    /// it is the number the Fix's Covers cell and its ticket state. When the baseline or a waiver
+    /// carries every row, nothing is still to fix and all of them are counted.
     pub closes: usize,
-    /// The distinct advisories no upgrade closes yet.
+    /// The advisories still to fix that no upgrade closes yet, counted the same way.
     pub open: usize,
 }
 
 impl Upgrade {
     /// The facts of `rows`, the rows of one group. `None` when there are none.
     pub(crate) fn of<'a>(rows: impl IntoIterator<Item = &'a UpgradeRow>) -> Option<Upgrade> {
+        let rows: Vec<&UpgradeRow> = rows.into_iter().collect();
         let mut packages: BTreeMap<&str, Versions> = BTreeMap::new();
-        let (mut fixable, mut unfixed) = (BTreeSet::new(), BTreeSet::new());
-        for row in rows {
+        for row in &rows {
             match &row.step {
                 Step::Own {
                     package,
                     installed,
                     fixed,
                 } => {
-                    fixable.insert(row.advisory.as_str());
                     let v = packages.entry(package).or_default();
                     v.installed.insert(installed);
                     v.fixed.insert(fixed);
                 }
                 Step::Parents(parents) => {
-                    fixable.insert(row.advisory.as_str());
                     for (parent, versions) in parents {
                         let v = packages.entry(parent).or_default();
                         v.installed.extend(versions.iter().map(String::as_str));
@@ -180,7 +195,6 @@ impl Upgrade {
                     }
                 }
                 Step::NoFix { package, installed } => {
-                    unfixed.insert(row.advisory.as_str());
                     packages
                         .entry(package)
                         .or_default()
@@ -192,12 +206,22 @@ impl Upgrade {
         if packages.is_empty() {
             return None;
         }
+        let all_carried = rows.iter().all(|r| r.carried);
+        let counted: Vec<&UpgradeRow> = rows
+            .into_iter()
+            .filter(|r| all_carried || !r.carried)
+            .collect();
+        // An advisory one row can fix is not one that stays open.
+        let fixable = counted
+            .iter()
+            .filter(|r| !matches!(r.step, Step::NoFix { .. }));
+        let closes = distinct_advisories(fixable.map(|r| r.advisory.as_str()));
+        let all = distinct_advisories(counted.iter().map(|r| r.advisory.as_str()));
         let changes: Vec<VersionChange> = packages.values().filter_map(Versions::change).collect();
         Some(Upgrade {
             change: worst(&changes),
-            closes: fixable.len(),
-            // An advisory one row can fix is not one that stays open.
-            open: unfixed.difference(&fixable).count(),
+            closes,
+            open: all - closes,
             moves: packages
                 .into_iter()
                 .map(|(package, v)| Move {
@@ -296,7 +320,8 @@ pub struct UpgradeJson {
     /// Absent when no release fixes the package: there is no upgrade to compare.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub version_change: Option<VersionChange>,
-    /// The distinct advisories the upgrade closes. Zero when no release fixes the package.
+    /// The advisories still to fix that the upgrade closes, each once however many lockfiles hold
+    /// it. Zero when no release fixes the package.
     pub advisories_closed: usize,
 }
 

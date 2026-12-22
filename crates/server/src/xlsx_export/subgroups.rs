@@ -53,6 +53,8 @@ pub(crate) struct SiteFact {
     pub line: usize,
     /// The package of an advisory site: part of the place key.
     pub place_subject: String,
+    /// The advisory of an advisory site ([`crate::dep_upgrade_groups::advisory_id`]), else empty.
+    pub advisory_id: String,
     pub severity: String,
     pub headline: String,
     /// The places the row stands for (an older report's merge counts each).
@@ -340,6 +342,7 @@ fn subgroup_facts_with(
                         &d.package,
                     )
                     .to_string(),
+                    advisory_id: d.advisory_id.clone(),
                     severity: title_case(&d.severity),
                     headline: format!("{}: {}", d.package, d.advisory),
                     count: 1,
@@ -488,6 +491,7 @@ fn subgroup_facts_with(
                 path: r.path.clone(),
                 line: r.line,
                 place_subject: r.place_subject.clone(),
+                advisory_id: String::new(),
                 severity: title_case(&r.severity),
                 headline: r.headline.clone(),
                 count: r.site_count.max(1),
@@ -1045,7 +1049,14 @@ fn fold_fix(
     } else {
         &to_do_all
     };
-    let covers_advisories = if is_dependency { to_do_all.len() } else { 0 };
+    // An advisory in two lockfiles is two rows and one advisory: the number `Upgrade::note` states.
+    let covers_advisories = if is_dependency {
+        crate::dep_upgrade_groups::distinct_advisories(
+            to_do_all.iter().map(|s| s.advisory_id.as_str()),
+        )
+    } else {
+        0
+    };
     let covers_places = if is_dependency {
         distinct_places(&to_do_all)
     } else {

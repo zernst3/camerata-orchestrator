@@ -183,7 +183,7 @@ async fn every_surface_states_the_same_versions_and_sentences() {
     let sealed = report.seal();
     let reviewed = crate::report_export::ReviewedReport::unreviewed(&sealed, &HashMap::new());
 
-    // The workbook's Fix plan: the Fix cell and the What to do cell.
+    // The workbook's Fix plan: the Fix cell, the What to do cell and the Covers cell.
     let (rows, deps) = partition_rows_for(&reviewed, None, &HashMap::new(), false);
     let groups =
         subgroups::in_plan_order(subgroups::fix_facts(&reviewed, &rows, &deps, None, false));
@@ -191,17 +191,28 @@ async fn every_surface_states_the_same_versions_and_sentences() {
     let lay = sheets::Layout::new(&rows, &groups, &sorted, false, true);
     let table = sheets::fix_plan_table(&lay, "");
     let col = |header: &str| table.cols.iter().position(|c| c.header == header).unwrap();
-    let plan: Vec<(String, String)> = table
+    let plan: Vec<(String, String, String)> = table
         .rows
         .iter()
         .map(|r| {
             (
                 cell_text(&r[col(vocabulary::H_FIX)]),
                 cell_text(&r[col(vocabulary::H_WHAT_TO_DO)]),
+                cell_text(&r[col(vocabulary::H_COVERS)]),
             )
         })
         .collect();
     assert_eq!(plan.len(), want().len());
+    // The advisory that sits in two lockfiles counts once in the Covers cell too, so the row
+    // states one number.
+    for (fix, _, covers) in &plan {
+        let expect = if fix == "Upgrade lodash from 3.10.1 to >= 4.17.21" {
+            "One package upgrade, covers 2 advisories in 2 places"
+        } else {
+            "One package upgrade, covers 1 advisory in 1 place"
+        };
+        assert_eq!(covers, expect, "{fix}");
+    }
 
     // The PDF: its data, and its rendered text where typst is installed (CI has it).
     let pdf = crate::report_export::build_report_json(
@@ -229,7 +240,7 @@ async fn every_surface_states_the_same_versions_and_sentences() {
     for (repo, label, note) in want() {
         assert!(
             plan.iter()
-                .any(|(fix, what)| fix == label && what.ends_with(&note)),
+                .any(|(fix, what, _)| fix == label && what.ends_with(&note)),
             "{label}: {plan:#?}"
         );
         let line = format!("{repo}: {label}. {note}");
@@ -280,6 +291,109 @@ async fn every_surface_states_the_same_versions_and_sentences() {
             ]),
             expect,
             "{label} in {repo}"
+        );
+    }
+}
+
+/// The advisories one Fix states on each surface: the review screen, the Fix plan's What to do,
+/// Covers and link cells, the ticket, the PDF's list and the JSON.
+fn stated(report: ScanReport) -> serde_json::Value {
+    let screen = dep_nodes(&report)[0].summary.clone().unwrap();
+    let sealed = report.seal();
+    let reviewed = crate::report_export::ReviewedReport::unreviewed(&sealed, &HashMap::new());
+    let (rows, deps) = partition_rows_for(&reviewed, None, &HashMap::new(), false);
+    let groups =
+        subgroups::in_plan_order(subgroups::fix_facts(&reviewed, &rows, &deps, None, false));
+    let sorted = sheets::sorted_deps(&deps);
+    let lay = sheets::Layout::new(&rows, &groups, &sorted, false, false);
+    let table = sheets::fix_plan_table(&lay, "");
+    assert_eq!(table.rows.len(), 1, "one Fix");
+    let cell = |header: &str| {
+        let at = table.cols.iter().position(|c| c.header == header).unwrap();
+        &table.rows[0][at]
+    };
+    let super::tables::Cell::Link { text: link, .. } = cell(vocabulary::H_GO_TO_PLACES) else {
+        panic!("not a link: {:?}", cell(vocabulary::H_GO_TO_PLACES));
+    };
+    let csv = tickets::tickets_csv(&reviewed, None, &HashMap::new()).unwrap();
+    let ticket = csv::Reader::from_reader(csv.as_slice())
+        .records()
+        .next()
+        .unwrap()
+        .unwrap()[1]
+        .to_string();
+    let pdf = crate::report_export::build_report_json(
+        &reviewed,
+        None,
+        &crate::report_export::ReportOptions::default(),
+    );
+    let fixes = json_fixes(&reviewed, &pdf);
+    let count = |before: &str, text: &str| -> String {
+        let at = text
+            .find(before)
+            .unwrap_or_else(|| panic!("no {before:?} in {text:?}"));
+        let rest = &text[at + before.len()..];
+        rest.split(' ').take(2).collect::<Vec<_>>().join(" ")
+    };
+    let closes = "This upgrade closes ";
+    let trimmed = |s: String| s.trim_end_matches('.').to_string();
+    serde_json::json!({
+        "screen": trimmed(count(closes, &screen)),
+        "what to do": trimmed(count(closes, &cell_text(cell(vocabulary::H_WHAT_TO_DO)))),
+        "covers": count("covers ", &cell_text(cell(vocabulary::H_COVERS))),
+        "link": link,
+        "ticket covers": count("Covers: ", &ticket),
+        "ticket fix": trimmed(count(closes, &ticket)),
+        "pdf": trimmed(count(closes, &pdf.dependency_snapshot.upgrades[0])),
+        "json": format!("{} advisories", fixes[0].1["advisories_closed"]),
+    })
+}
+
+/// Every surface of [`stated`] says `n` advisories.
+fn all_state(n: &str) -> serde_json::Value {
+    let keys = [
+        "screen",
+        "what to do",
+        "covers",
+        "link",
+        "ticket covers",
+        "ticket fix",
+        "pdf",
+        "json",
+    ];
+    keys.iter()
+        .map(|k| (k.to_string(), serde_json::json!(n)))
+        .collect::<serde_json::Map<_, _>>()
+        .into()
+}
+
+#[test]
+fn one_fix_states_one_number_of_advisories_for_two_lockfiles() {
+    let mut lodash = rows();
+    lodash.truncate(3);
+    assert_eq!(stated(settled(lodash)), all_state("2 advisories"));
+}
+
+#[test]
+fn an_advisory_already_carried_or_waived_is_in_no_count_of_the_fix() {
+    for status in ["carried-baseline", "waived-inline"] {
+        let mut lodash = rows();
+        lodash.truncate(3);
+        let mut accepted = advisory(
+            "acme/api",
+            "package-lock.json",
+            "lodash@3.10.1",
+            "4.17.12",
+            "GHSA-9",
+        );
+        accepted.status = status.to_string();
+        lodash.push(accepted);
+        // GHSA-1 is carried in one lockfile only: it is still to fix in the other.
+        lodash[1].status = status.to_string();
+        assert_eq!(
+            stated(settled(lodash)),
+            all_state("2 advisories"),
+            "{status}"
         );
     }
 }

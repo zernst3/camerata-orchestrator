@@ -55,7 +55,7 @@ mod upgrade_versions;
 pub(crate) use override_upgrade::{fix_text as override_fix, OverrideUpgrade};
 pub(crate) use parent_upgrade::{fix_text as parent_upgrade_fix, Chain, ParentUpgrade};
 pub use parent_upgrade::{CHAIN_CAPTURE, PARENT_VERSION_CAPTURE};
-pub(crate) use upgrade_versions::{Upgrade, UpgradeRow};
+pub(crate) use upgrade_versions::{advisory_id, distinct_advisories, Upgrade, UpgradeRow};
 pub use upgrade_versions::{UpgradeJson, VersionChange};
 
 /// The action one dependency row states when it is not the plain package upgrade the dependency

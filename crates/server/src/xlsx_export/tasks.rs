@@ -620,6 +620,7 @@ mod tests {
             path: "src/a.js".to_string(),
             line: 3,
             place_subject: String::new(),
+            advisory_id: String::new(),
             severity: severity.to_string(),
             headline: String::new(),
             count: 1,

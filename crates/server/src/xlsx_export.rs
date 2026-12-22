@@ -561,11 +561,7 @@ fn partition_rows_for(
                 ownership: ownership.tag().to_string(),
                 action,
                 status: f.status.clone(),
-                advisory_id: f
-                    .captures
-                    .get(crate::dep_audit::ADVISORY_CAPTURE)
-                    .cloned()
-                    .unwrap_or_else(|| f.detail.clone()),
+                advisory_id: crate::dep_upgrade_groups::advisory_id(f),
                 parent_upgrade,
                 override_upgrade,
                 upgrade_row: crate::dep_upgrade_groups::UpgradeRow::of(f),

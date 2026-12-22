@@ -4247,8 +4247,9 @@ problem once except All source rows. The full list, with the glossary, is in
 action in one repo, not one lockfile. A direct dependency gets
 "Upgrade <package> from <version> to >= <version>": the lowest version you have installed and the highest fixed version among its
 advisories. The fix lists every advisory that upgrade closes, across every lockfile of the repo, and
-says how many there are: "This upgrade closes 3 advisories.", counting an advisory in two lockfiles
-once. When the upgrade crosses a major version (or, for a 0.x package, a minor one) it adds "Major
+says how many are still to fix: "This upgrade closes 3 advisories.", counting an advisory in two
+lockfiles once and leaving out one the baseline or a waiver carries. **Covers** on the Fix plan and
+in the ticket states the same number. When the upgrade crosses a major version (or, for a 0.x package, a minor one) it adds "Major
 version: check the release notes before upgrading.". When a version cannot be read, or the fix
 upgrades a parent whose fixed release is not looked up, it adds "Version change unknown: check the
 release notes before upgrading.". When an upgrade has neither, it stays within one major version.
