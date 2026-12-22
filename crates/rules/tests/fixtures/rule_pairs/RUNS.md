@@ -129,3 +129,5 @@ fix, where any finding counts as wrong. ARCH-API-DTOS-1 is off unless a project 
 | m3-3 | M3/role_changed_without_a_trace |  | SQL-PRIVILEGED-WRITE-AUDIT-1 at `lib/members.ts:5` |
 | m6-1 | M6/checked_once_and_limited_in_the_database | ARCH-BOUNDARY-VALIDATION-1<br>SQL-INVARIANTS-CONSTRAINTS-1 |  |
 | m6-2 | M6/only_the_database_checks |  | ARCH-BOUNDARY-VALIDATION-1 at `app/api/teams/route.ts:6` |
+| m7-1 | M7/note_in_its_own_table | SUPABASE-REALTIME-PAYLOAD-EXPOSURE-1 |  |
+| m7-2 | M7/note_in_the_watched_table |  | SUPABASE-REALTIME-PAYLOAD-EXPOSURE-1 at `supabase/migrations/20260901090000_documents.sql:5` |

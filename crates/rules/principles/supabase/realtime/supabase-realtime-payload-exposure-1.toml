@@ -1,5 +1,5 @@
 id = "SUPABASE-REALTIME-PAYLOAD-EXPOSURE-1"
-version = 5
+version = 6
 title = "A Postgres Changes or Broadcast payload must not fan out sensitive columns to every channel subscriber by default"
 domain = "supabase:realtime"
 layer = "platform"
@@ -69,17 +69,18 @@ along because the subscription was set up to watch one status column.
 
 The `select` option is chosen by the subscribing client. It keeps payloads small and protects
 nothing, because anyone who may subscribe can open their own subscription without it. A column that
-some subscribers of a row must not see is therefore withheld on the server: a column privilege
-(`revoke select` on the table and `grant select (<columns>)` to the subscribing role), a separate
-table or a Broadcast payload built by the server. The exposure happens at transmission, so filtering
+some subscribers of a row must not see is therefore withheld on the server: a separate table for the sensitive columns, a Broadcast payload built by the server or, last, a column privilege
+(`revoke select` on the table and `grant select (<columns>)` to the subscribing role). The exposure happens at transmission, so filtering
 in the receiving client does not prevent it.
 """
 remediation = """
-Withhold `<column>` on the server: revoke select on `<table>` from the subscribing role and grant
-select on the columns it may see, or move the sensitive columns to another table. Then add a
+Withhold `<column>` on the server. Move `<column>` to a table of its own, with a policy for the people
+who may see it. Or send a Broadcast from the server, with only the fields that every subscriber may see.
+Only where neither fits, use a column privilege: revoke select on `<table>` from the subscribing role and
+grant select on the columns it may see. Then add a
 `select` option to the `postgres_changes` subscription on `<table>`, naming only the columns this
 feature's UI needs (the table's primary key is always included). Queries that read all columns of
-`<table>` with `select('*')` have to name their columns after this change. For a hand-constructed
+`<table>` with `select('*')` have to name their columns after a change of the column privileges. For a hand-constructed
 Broadcast payload, build the payload object from an explicit allowlist of fields rather than the
 full row/entity, excluding `<column>` and any other sensitive field the subscribing clients don't
 need. Verify by subscribing as an authorized-but-not-privileged user without any `select` option and
