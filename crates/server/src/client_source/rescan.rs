@@ -157,8 +157,9 @@ fn ai_covered(report: &ScanReport) -> bool {
 /// a hardcoded secret the floor's patterns missed; the ledger holds that id as a deterministic rule
 /// (the tier is whichever ran first), so judging by the ledger dropped the model's finding from the
 /// delta and the file's problem vanished from the next report. A finding saved before the producer
-/// was recorded falls back to the tier its rule ran under, and an ad hoc `AI-` rule the model
-/// invented is semantic by nature.
+/// was recorded falls back to the tier its rule ran under, and an `AI-` id the ledger does not name
+/// (a name the model invented, or a library rule that only the reviewer judges) is semantic: it is
+/// carried, never lost. The checker's own `AI-` rule is in the ledger of every run it ran in.
 fn is_ai_advisory(finding: &Finding, report: &ScanReport) -> bool {
     if finding.preview {
         return false;

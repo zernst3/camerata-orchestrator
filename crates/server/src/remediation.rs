@@ -956,13 +956,17 @@ fn ai_review_incomplete(report: &ScanReport) -> bool {
 }
 
 /// Whether `rule_id` is judged by the AI review (the semantic tier), so a clean report from a
-/// retest whose AI review did not finish says nothing about it.
+/// retest whose AI review did not finish says nothing about it. The ledger decides for a rule of
+/// the library, also for one whose id starts with `AI-`. An `AI-` id the ledger does not name
+/// counts as judged by the review, so nothing reads as resolved that was not looked at.
 fn is_semantic(report: &ScanReport, rule_id: &str) -> bool {
-    rule_id.starts_with("AI-")
-        || report
-            .ledger
-            .rule(rule_id)
-            .is_some_and(|e| e.tier == RuleTier::Semantic)
+    if crate::rule_fit::names_no_library_rule(rule_id) {
+        return true;
+    }
+    match report.ledger.rule(rule_id) {
+        Some(entry) => entry.tier == RuleTier::Semantic,
+        None => rule_id.starts_with("AI-"),
+    }
 }
 
 /// The retest's verdict on each of `source`'s findings.
@@ -1564,6 +1568,20 @@ mod tests {
         unit.stage = UowStage::AwaitingQa;
         let cover = existing_coverage(&[unit], AFTER_RETEST);
         assert!(cover.contains_key(&coverage_key(&a)));
+    }
+
+    /// A retest that a checker answered clears the checker's rule, also when the rule's id starts
+    /// with `AI-` and the AI review didn't finish. A rule that the ledger doesn't name stays open.
+    #[test]
+    fn library_ai_rule_of_a_checker_is_resolved_without_the_ai_review() {
+        let checked = "AI-APP-NO-BROWSER-PROVIDER-CALLS-1";
+        let mut report = report_with(Vec::new());
+        report
+            .ledger
+            .record_rule("", checked, RuleTier::Deterministic, true, None, 1, 0);
+        assert!(!is_semantic(&report, checked));
+        assert!(is_semantic(&report, "AI-APP-SEARCH-SCOPED-1"));
+        assert!(is_semantic(&report, "AI-RETRY-STORM"));
     }
 
     #[test]

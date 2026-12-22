@@ -529,6 +529,42 @@ fn an_id_the_engine_writes_itself_is_neither_fitted_nor_a_candidate() {
     assert!(RuleCandidateList::of(&report).candidates.is_empty());
 }
 
+/// The list is what the engine knows of the library where the library isn't at hand: every library
+/// rule with an `AI-` id is on it, and nothing else is.
+#[tokio::test]
+async fn the_list_of_ai_ids_is_the_library_s() {
+    let corpus = camerata_rules::load_corpus(&camerata_rules::corpus_path())
+        .await
+        .expect("the shipped library loads");
+    let mut library: Vec<&str> = corpus
+        .iter()
+        .map(|r| r.id_str())
+        .filter(|id| id.starts_with("AI-"))
+        .collect();
+    library.sort_unstable();
+    let mut listed = LIBRARY_AI_IDS.to_vec();
+    listed.sort_unstable();
+    assert_eq!(listed, library);
+    for rule in corpus.iter() {
+        assert!(!names_no_library_rule(rule.id_str()), "{}", rule.id_str());
+        assert_eq!(unmarked_rule_id(rule.id_str()), rule.id_str());
+        // The mark before a library rule comes off, and only the mark.
+        let marked = format!("AI-{}", rule.id_str());
+        assert!(names_no_library_rule(&marked), "{marked}");
+        assert_eq!(unmarked_rule_id(&marked), rule.id_str());
+    }
+}
+
+#[test]
+fn the_mark_comes_off_a_made_up_name_and_the_engine_s_own_id() {
+    assert!(names_no_library_rule("AI-OPEN-QUESTION"));
+    assert!(names_no_library_rule("AI-APP-SEARCH-SCOPED-2"));
+    assert_eq!(unmarked_rule_id("AI-OPEN-QUESTION"), "OPEN-QUESTION");
+    assert_eq!(unmarked_rule_id("AI-RETRY-STORM"), "RETRY-STORM");
+    assert_eq!(unmarked_rule_id("AI-AI-RETRY-STORM"), "RETRY-STORM");
+    assert_eq!(unmarked_rule_id("AI-"), "");
+}
+
 // ── No fit stays separate ──────────────────────────────────────────────────────────────────
 
 /// Done-when 2 and 3: an unmatched id stays exactly where it was and is on the candidate list,

@@ -116,6 +116,10 @@ pub(super) const SECURITY_RULE_TOKENS: &[&str] = &[
     // A cached answer that reaches other people, an address or a file path that a request
     // chooses and a payment that is taken for another order.
     "CACHE-SCOPE", "OUTBOUND-ADDRESS", "PATH-STAYS", "PAYMENT-MATCHES",
+    // The library's rules on AI features that are about who may reach data or run an action, the
+    // provider key, and text from outside that steers the model.
+    "ENDPOINT-CALLER", "MODEL-OUTPUT", "BROWSER-PROVIDER", "DANGEROUS-SETTINGS", "OUTSIDE-TEXT",
+    "SEARCH-SCOPED", "THREE-RISKS", "TOOLS-ACT", "TOOLS-ASK",
     // Explicit "security" naming (CI security-scan rules, security-headers/method-security
     // rules) — a rule that names itself "security" in its own id is Security almost by
     // definition, and this token catches `CICD-*-SECURITY-SCAN-1`,
@@ -207,7 +211,7 @@ pub(crate) fn rule_id_is_security(rule_id: &str) -> bool {
 /// rule is never raised to critical by a verdict and never carries a security escalation reason:
 /// a defect near it is a row of its own rule.
 pub(crate) fn is_convention_rule_row(f: &Finding) -> bool {
-    !f.rule_id.starts_with("AI-") && finding_class(f) == FindingClass::Hygiene
+    !crate::rule_fit::names_no_library_rule(&f.rule_id) && finding_class(f) == FindingClass::Hygiene
 }
 
 /// Rank for `finding_class`: Security strictly outranks Hygiene.
@@ -569,7 +573,7 @@ pub(super) fn mark_discarded_invented_rows(
     for f in findings.iter_mut() {
         // A12 item 2: a row the reviewer put back is never marked again.
         if crate::engine_discard::is_discarded(f)
-            || !f.rule_id.starts_with("AI-")
+            || !crate::rule_fit::names_no_library_rule(&f.rule_id)
             || restored.covers(f)
         {
             continue;
@@ -832,9 +836,9 @@ pub(crate) fn categorize_rule_id(rule_id: &str) -> Option<String> {
 /// The origin tier of a finding, for the semantic merge's primary ordering and its
 /// "both-deterministic-never-merge" guard. Deterministic = produced by the floor / native
 /// checkers / preview tools (exact by construction); AI findings are the model's, split into
-/// `adopted` (mapped to a real corpus rule id) and `invented` (`AI-` prefix). Signal: the AI
-/// pipeline is the only producer that sets `confidence` (calibration) or an `AI-` rule id;
-/// floor/checker/preview findings carry neither.
+/// `adopted` (mapped to a real corpus rule id) and `invented` (an `AI-` id the library has no rule
+/// for). Signal: the AI pipeline is the only producer that sets `confidence` (calibration) or a
+/// made-up rule id; floor/checker/preview findings carry neither.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Origin {
     Deterministic,
@@ -854,7 +858,7 @@ pub(super) fn is_adapter_held_row(f: &Finding) -> bool {
 }
 
 pub(crate) fn finding_origin(f: &Finding) -> Origin {
-    if f.rule_id.starts_with("AI-") {
+    if crate::rule_fit::names_no_library_rule(&f.rule_id) {
         Origin::InventedAi
     } else if is_adapter_held_row(f) {
         // A review-graded row from a deterministic architectural checker carries

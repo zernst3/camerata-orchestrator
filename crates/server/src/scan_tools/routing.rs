@@ -173,7 +173,7 @@ const LINTERS_RUN_BESIDE_THE_REVIEW: &[&str] = &["TESTING-AS-DOCUMENTATION-1"];
 /// report's unfold reads it from the rule id it carried.
 ///
 /// Native ids are the corpus's own: upper-case words ending in a number (`SEC-NO-RAW-SQL-1`)
-/// or the model's `AI-` ids. Everything else is a tool's: the grounded Semgrep and ESLint ids
+/// or an `AI-` id, the model's or the library's: neither is a tool's. Everything else is a tool's: the grounded Semgrep and ESLint ids
 /// the tables know, then the shape of each tool's ids (a Semgrep id has a dot, a Clippy lint
 /// a `clippy::` prefix or underscores, a Ruff code letters then digits, an ESLint rule is
 /// kebab-case, scoped with `/` or `@`).

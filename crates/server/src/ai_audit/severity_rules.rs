@@ -333,7 +333,7 @@ pub(super) fn is_access_control_or_injection_class(f: &Finding) -> bool {
 /// says "an unauthenticated caller gets a 401" is describing its own context, and the word must
 /// not raise it to Critical.
 pub(super) fn floor_may_apply(f: &Finding) -> bool {
-    finding_class(f) == FindingClass::Security || f.rule_id.starts_with("AI-")
+    finding_class(f) == FindingClass::Security || crate::rule_fit::names_no_library_rule(&f.rule_id)
 }
 
 /// Whether `f` is a row the agent finder produced (it carries the `finder-problem` capture).

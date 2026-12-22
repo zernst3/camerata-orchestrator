@@ -183,7 +183,7 @@ fn answer_for(root: &Path, row: &Finding) -> Option<(&'static DefaultRule, Defau
     if crate::engine_discard::is_discarded(row) {
         return None;
     }
-    let id = row.rule_id.trim_start_matches("AI-");
+    let id = crate::rule_fit::unmarked_rule_id(&row.rule_id);
     let rule = RULES.iter().find(|r| r.rule_id == id)?;
     let other_option = matches!(
         (rule.option_id, row.evaluated_option_id.as_deref()),

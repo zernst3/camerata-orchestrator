@@ -1353,7 +1353,7 @@ pub async fn find_repo(
     let mut dropped_no_convention = 0usize;
     if !no_convention.is_empty() {
         for f in &mut rows {
-            let bare = f.rule_id.trim_start_matches("AI-").to_ascii_uppercase();
+            let bare = crate::rule_fit::unmarked_rule_id(&f.rule_id).to_ascii_uppercase();
             // An agent problem is never set aside (it was moved off the rule above).
             if no_convention.contains(&bare)
                 && !f.captures.contains_key(FINDER_PROBLEM_CAPTURE)

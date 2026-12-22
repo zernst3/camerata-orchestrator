@@ -8,6 +8,7 @@ use crate::onboard::MergedLocation;
 mod audit_repo;
 mod deep_routing_regressions;
 mod fix_generation;
+mod library_ai_rules;
 mod merge;
 mod poll_stack_batch;
 mod post_scan_batch;

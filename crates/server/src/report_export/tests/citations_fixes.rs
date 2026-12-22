@@ -2465,3 +2465,47 @@ async fn an_option_id_the_rule_no_longer_has_reads_as_its_default() {
         standard
     );
 }
+
+/// Every library rule whose id starts with `AI-` gives its rows its own title, its own sources,
+/// its own fix and its own severity range, and a checker's row under one isn't filed as a
+/// proposal of the AI pass.
+#[tokio::test]
+async fn library_ai_rules_give_their_rows_title_sources_fix_and_severity_range() {
+    let (corpus, errors) =
+        camerata_rules::load_corpus_lenient(&camerata_rules::corpus_path()).await;
+    assert!(errors.is_empty(), "{errors:?}");
+    let mut seen = 0;
+    for rule in corpus.iter().filter(|r| r.id_str().starts_with("AI-")) {
+        seen += 1;
+        let id = rule.id_str();
+        let mut f = finding(id, "src/chat.ts", 7, "low");
+        f.kind = Some(camerata_api_types::audit::FindingKind::Defect);
+        assert!(!is_ai_tier(&f), "{id}");
+        assert_eq!(title_for_finding(&f, Some(&corpus)), rule.title);
+        assert_eq!(
+            citation_for_finding(&f, Some(&corpus)).kind,
+            "grounded",
+            "{id}"
+        );
+        assert!(!is_uncited_ai_finding(&f, Some(&corpus)), "{id}");
+        assert!(resolve_fix(id, Some(&corpus), &f, None).is_some(), "{id}");
+        let bounded = |rated: &str| {
+            let rated = camerata_rules::severity_bounds::normalize_severity(rated);
+            camerata_rules::severity_bounds::clamp_to_max_severity(rated, Some(rule))
+        };
+        assert_eq!(
+            bounded("critical"),
+            rule.max_severity
+                .clone()
+                .unwrap_or_else(|| "critical".into()),
+            "{id}"
+        );
+    }
+    assert!(seen > 10, "anti-vacuity: {seen}");
+    assert!(is_ai_tier(&finding(
+        "AI-RETRY-STORM",
+        "src/chat.ts",
+        7,
+        "low"
+    )));
+}

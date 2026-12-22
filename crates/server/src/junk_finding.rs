@@ -331,9 +331,9 @@ fn text_parts(text: &str) -> Vec<&str> {
 
 /// Sort what a row's text holds into real junk and wording judgments. `headline`, `snippet` and
 /// `detail` are the row's own fields; the junk tests about evidence apply only to a row the model
-/// INVENTED (rule id prefixed `AI-`), the rest to every row.
+/// INVENTED (an `AI-` id the library has no rule for), the rest to every row.
 pub fn classify_row(rule_id: &str, headline: &str, snippet: &str, detail: &str) -> RowContent {
-    let invented = rule_id.starts_with("AI-");
+    let invented = crate::rule_fit::names_no_library_rule(rule_id);
     let mut out = RowContent::default();
     if invented {
         if is_placeholder_rule_id(rule_id) {
