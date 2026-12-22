@@ -392,6 +392,19 @@ fn an_internal_package_of_a_run_that_did_not_finish_is_refused() {
 }
 
 #[test]
+fn a_package_that_says_its_run_did_not_finish_stays_refused_after_the_run_finished() {
+    // Exported while the run was stopped, then the run was resumed and finished: the package
+    // holds the rows of the stopped run, so its own mark wins over the saved run beside it.
+    let dir = tempfile::tempdir().unwrap();
+    fixture(dir.path());
+    let s = saved("run-a", "2026-12-20T10:00:17Z");
+    let (_, zip) = run_with_package(dir.path(), "one", &s);
+    exported_package(zip.parent().unwrap(), "inspection.zip", &s, true);
+    let out = refusal(run(&[zip], 1));
+    assert!(out.contains("did not finish"), "{out}");
+}
+
+#[test]
 fn a_package_beside_a_saved_run_that_did_not_finish_is_refused() {
     let dir = tempfile::tempdir().unwrap();
     fixture(dir.path());

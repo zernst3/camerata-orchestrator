@@ -23,7 +23,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use camerata::arch_proof::build::built_commits;
-use camerata::arch_proof::cli::{compare, compare_built};
+use camerata::arch_proof::cli::compare_built;
 use camerata::arch_proof::key::load_keys;
 use camerata::arch_proof::{apps_root, fixtures_root, keys_root, DEFAULT_SLACK};
 
@@ -350,9 +350,14 @@ fn the_web_app_and_its_server_played_back_find_every_planted_case_and_name_the_s
             }
         }
 
-        // The two inspections are one run, proven as the command line proves it: both finished,
-        // with this library, on the commits this checkout builds.
-        let joined = format!("{}+{}", app_run.run.display(), twin_run.run.display());
+        // The two inspections are one run, given as the printed compare line gives it (the two
+        // state folders joined with `+`) and proven as the command line proves it: both
+        // finished, with this library, on the commits this checkout builds.
+        let joined = format!(
+            "{}+{}",
+            app_state.path().display(),
+            twin_state.path().display()
+        );
         let built = built_commits(&apps_root()).await.unwrap();
         let compared = compare_built(
             &[joined.into()],

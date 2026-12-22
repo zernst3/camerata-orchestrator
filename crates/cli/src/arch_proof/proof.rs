@@ -170,11 +170,15 @@ impl RunProof {
     }
 
     /// The package's run as the saved inspection beside it records it: its id, its start and
-    /// whether it finished. The package keeps its own commits and rule library.
+    /// whether it finished. The package keeps its own commits and rule library, and its own mark
+    /// of a run that did not finish: a package exported while the run was stopped holds the rows
+    /// of the stopped run, even when the run was resumed and finished since.
     pub fn with_saved_beside(mut self, saved: &RunProof, at: &Path) -> Self {
         self.run_id.clone_from(&saved.run_id);
         self.started.clone_from(&saved.started);
-        self.finished = saved.finished.clone();
+        if !matches!(self.finished, Finished::No(_)) {
+            self.finished = saved.finished.clone();
+        }
         self.saved_beside = Some(at.to_path_buf());
         self
     }
