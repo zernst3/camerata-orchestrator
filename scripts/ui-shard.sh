@@ -196,8 +196,10 @@ cmd_verify() {
   done
   sort "$all" > "${work}/all"
   sort "$ignored" > "${work}/ign"
+  # (FILENAME == ARGV[1], not NR == FNR: with an empty first file NR == FNR holds for the second
+  # file too, and the difference came out empty: the first run of this proof on 0 ignored tests.)
   # expected = all minus ignored (a sorted multiset difference; each line of ign removes one)
-  awk 'NR == FNR { skip[$0]++; next } skip[$0] > 0 { skip[$0]--; next } { print }' "${work}/ign" "${work}/all" | sort > "${work}/expected"
+  awk 'FILENAME == ARGV[1] { skip[$0]++; next } skip[$0] > 0 { skip[$0]--; next } { print }' "${work}/ign" "${work}/all" | sort > "${work}/expected"
   sort "${work}/ran-all" > "${work}/ran"
   sort "${work}/ran-ignored" > "${work}/ranign"
 
@@ -208,9 +210,9 @@ cmd_verify() {
     problems=$((problems + 1))
   fi
   # never run: expected minus ran. run but unexpected or twice: ran minus expected (a multiset).
-  awk 'NR == FNR { c[$0]++; next } c[$0] > 0 { c[$0]--; next } { print }' "${work}/ran" "${work}/expected" > "${work}/never"
-  awk 'NR == FNR { c[$0]++; next } c[$0] > 0 { c[$0]--; next } { print }' "${work}/expected" "${work}/ran" > "${work}/surplus"
-  awk 'NR == FNR { c[$0]++; next } c[$0] > 0 { c[$0]--; next } { print }' "${work}/ign" "${work}/ranign" > "${work}/ignsurplus"
+  awk 'FILENAME == ARGV[1] { c[$0]++; next } c[$0] > 0 { c[$0]--; next } { print }' "${work}/ran" "${work}/expected" > "${work}/never"
+  awk 'FILENAME == ARGV[1] { c[$0]++; next } c[$0] > 0 { c[$0]--; next } { print }' "${work}/expected" "${work}/ran" > "${work}/surplus"
+  awk 'FILENAME == ARGV[1] { c[$0]++; next } c[$0] > 0 { c[$0]--; next } { print }' "${work}/ign" "${work}/ranign" > "${work}/ignsurplus"
   while IFS="$(printf '\t')" read -r b t; do
     [ -n "$b" ] || continue
     echo "MISMATCH in the list but never run: ${b} ${t}"

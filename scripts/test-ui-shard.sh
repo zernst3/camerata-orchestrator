@@ -219,6 +219,18 @@ red "verify: a test run that is not in the list" "run but not in the list: click
 fresh; printf 'clickthrough\tb::four\tignored\n' >> "$T/v/ran-1.txt"
 red "verify: a test reported ignored that is not ignored" "reported ignored but not an ignored test" x "$T/v"
 
+scenario="verify: a list with no ignored test (an empty ignored.txt) is green when all ran, red when one is missing"
+: > "$T/noign"
+rm -rf "$T/ni"; mkdir "$T/ni"
+awk -F'\t' '{print $1 "\t" $2 "\tok"}' "$T/l/all.txt" | awk -F'\t' 'NR % 3 == 1' > "$T/ni/ran-1.txt"
+awk -F'\t' '{print $1 "\t" $2 "\tok"}' "$T/l/all.txt" | awk -F'\t' 'NR % 3 == 2' > "$T/ni/ran-2.txt"
+awk -F'\t' '{print $1 "\t" $2 "\tok"}' "$T/l/all.txt" | awk -F'\t' 'NR % 3 == 0' > "$T/ni/ran-3.txt"
+sh verify "$T/l/all.txt" "$T/noign" 3 "$T/ni"
+[ $? -eq 0 ] || fail "a complete run with no ignored test failed the proof"
+grep -v "a::two" "$T/ni/ran-1.txt" | grep -v "a::two" > "$T/ni/x"; for f in "$T"/ni/ran-*.txt; do grep -v "a::two" "$f" > "$f.n"; mv "$f.n" "$f"; done
+sh verify "$T/l/all.txt" "$T/noign" 3 "$T/ni"
+[ $? -ne 0 ] || fail "a run missing a test passed when there is no ignored test"
+
 scenario="verify: an empty list is refused"
 : > "$T/empty"
 sh verify "$T/empty" "$T/l/ignored.txt" 3 "$T/r"
