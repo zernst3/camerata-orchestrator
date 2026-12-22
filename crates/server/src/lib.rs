@@ -106,7 +106,11 @@ pub use camerata_llm::claude_version;
 /// The failure classes and typed transport failure, re-exported for callers of the server.
 pub use camerata_llm::failure;
 pub mod dev_implement_run;
-pub mod efficiency;
+/// Re-export of the efficiency switches, relocated to `camerata-api-types::efficiency` so the
+/// server's run controls and the cockpit estimate read the same setting through one parser.
+pub mod efficiency {
+    pub use camerata_api_types::efficiency::{EfficiencyConfig, EFFICIENCY_ENV};
+}
 pub mod live_fleet;
 pub mod llm;
 pub mod machine_files;
