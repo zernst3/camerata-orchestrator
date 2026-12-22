@@ -11535,9 +11535,23 @@ on disk, so it can show as changed. The governance update (`apply_local`) also r
 repository's hooks when it switches branch and commits, and does not sign with a program the
 repository's configuration names.
 
-**A network step starts no program of the repository either.** Every fetch, pull and push goes
-through `workspace::git_network_step`: no hook, no sign-in program (`credential.helper`,
-`core.askPass`), no `core.sshCommand` and no push signing that the folder's own configuration names.
+**A network step starts no program of the repository either.** Every fetch, pull and push in a
+folder goes through `workspace::git_network_step`: no hook, no sign-in program
+(`credential.helper`, `core.askPass`), no `core.sshCommand`, no push signing, no
+`core.alternateRefsCommand` and no `gc.recentObjectsHook` that the folder's own configuration names.
+It goes to the address the app gives and to no other: https is the only transport
+(`GIT_ALLOW_PROTOCOL`), a rewrite rule of the folder (`url.<base>.insteadOf`, `pushInsteadOf`) does
+not apply, submodules take no part, `fetch.bundleURI` is left out and a partial clone fetches no
+left-out object during the step (`GIT_NO_LAZY_FETCH`, for a git that knows it). A folder whose own
+configuration holds another `http.*` setting than a size, a time or a header (a proxy, `sslVerify`,
+a certificate) gets no network step: the error names the setting, which belongs in the operator's
+own git configuration. A folder whose `core.worktree` keeps its files in another folder gets neither
+a network step nor a governance write. The folder's own configuration is `.git/config`,
+`config.worktree` and every file they include. `tests/network_steps.rs` proves each case, and plants
+a program under every setting the installed git lists that can name one. Two network steps start
+outside this function, both in a clone the app makes, which has no configuration of the repository:
+the first clone (`clone_or_pull`) and the fetch of one commit (`client_source/remote.rs`
+`fetch_commit_from`, through gitoxide).
 Every git the app starts also leaves out `log.showSignature` and `merge.verifySignatures`, so
 reading a log or merging starts no signature program. The push of the governance branch records
 `origin` as the branch's remote, never the address it pushed to. The folder's log of ref changes
