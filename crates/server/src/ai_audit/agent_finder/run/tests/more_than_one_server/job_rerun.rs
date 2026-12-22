@@ -16,35 +16,57 @@ const RULE: Spec = Spec {
             "a record or a lock for the period that stays after the run",
         ),
         ("mark-after-the-run", "saves that only after the whole run"),
+        (
+            "event-in-one-process",
+            "an event inside one process (Node's `EventEmitter`, a Django signal)",
+        ),
+        (
+            "never-delivered-again",
+            "a queue that by its settings never delivers a started message again (Celery without `acks_late` and without a retry, RabbitMQ with `noAck`)",
+        ),
+        (
+            "one-mail-at-the-end",
+            "a handler of one queue message that sends one email or notice as its last step",
+        ),
         ("same-end", "work that ends the same however often it runs"),
         (
             "provider-key",
             "an idempotency key made from the item (not a random one) and handed to a provider that honors it",
         ),
         (
+            "key-that-expires",
+            "for as long as the provider keeps it (Stripe may remove a key after 24 hours, so a job that can run again a day later needs a mark of its own as well)",
+        ),
+        (
             "one-delivery-queue",
-            "a queue that promises one delivery and is set up for it",
+            "a FIFO queue with a deduplication id whose handler deletes each message after its work and within the queue's own time",
         ),
         (
             "two-right-ways",
-            "a saved mark for each item that the next run checks",
+            "a saved mark or claim for each item that the next run checks",
         ),
         ("lock-while-running", "A lock that is held only while the job runs stops two runs at the same moment and not a second one later."),
         ("workflow-steps", "a workflow tool that saves each finished step"),
         ("team-notice", "a notice to the app's own team that may come twice"),
     ],
     says: &[
+        "work that can really run twice",
         "sends, charges or adds up again",
+        "also a claim that is only given back in a `catch`",
+        "a FIFO queue whose handler you can't see",
         "the answer is \"not determined\" and no fault is asserted",
     ],
     fix: &[
-        "together with the effect",
-        "claim the item in one step",
-        "Give the claim back when the work fails",
+        "save the mark in one transaction with it",
+        "claim the item with the time",
+        "set `sent_at` after the effect",
+        "an old claim, which a later run takes, so the item isn't lost",
+        "a stop at the wrong moment can still send one item twice. That is usually better than never.",
+        "look a charge up at the provider before you repeat it a day later",
         "save the period in one transaction with the work",
-        "Verify by running the job twice in a row and at the same moment",
+        "Verify by running the job twice in a row and at the same moment and by stopping it between the claim and the effect",
     ],
-    sources: &["kubernetes", "celery", "rabbitmq", "bullmq"],
+    sources: &["kubernetes", "celery", "rabbitmq", "bullmq", "stripe", "sqs"],
 };
 
 #[tokio::test]
@@ -100,4 +122,38 @@ async fn an_endpoint_that_is_called_again_is_reported_by_the_older_rule() {
     let text = "export async function POST(request: Request) {\n  await sendInvoice(await request.json());\n  return new Response(null, { status: 204 });\n}\n";
     let path = "src/app/api/invoices/route.ts";
     assert_eq!(RULE.beside(older, path, text, 2).await, older);
+}
+
+/// A FIFO queue drops a message that is sent twice. Whether the work is done twice is settled by
+/// the handler, and that one is not in the code.
+#[tokio::test]
+async fn a_fifo_queue_without_its_handler_is_not_settled() {
+    let mut sender = cases(&RULE.bundles()[0])["one-delivery-queue"][1].clone();
+    sender.retain(|(path, _)| path == "src/send-points.ts");
+    let why = "The handler of the queue is not in the code.";
+    RULE.holds_what_the_code_does_not_settle(sender, 6, why)
+        .await;
+}
+
+/// What was wrong in the first version of the right twins: an item that is claimed and whose
+/// process is stopped before the email was never sent.
+#[test]
+fn a_claim_in_a_right_twin_ends_by_itself() {
+    let mut claims = 0;
+    for bundle in RULE.bundles() {
+        for (name, [_, right]) in cases(&bundle) {
+            for (path, text) in right.iter().filter(|(_, t)| t.contains("claimed_at")) {
+                claims += 1;
+                assert!(
+                    text.contains("interval '15 minutes'") || text.contains("minutes=15"),
+                    "{name}: a claim in {path} never ends"
+                );
+            }
+            assert!(
+                !right.iter().any(|(_, t)| t.contains("= NULL WHERE id")),
+                "{name}: gives a claim back only when the process is still there"
+            );
+        }
+    }
+    assert_eq!(claims, 6, "three twins in two languages");
 }

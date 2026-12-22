@@ -18,15 +18,17 @@ export async function nightlyInvoices() {
   );
   for (const order of rows) {
     const claimed = await db.query(
-      "UPDATE orders SET invoice_sent_at = now() WHERE id = $1 AND invoice_sent_at IS NULL",
+      `UPDATE orders SET invoice_claimed_at = now()
+       WHERE id = $1 AND invoice_sent_at IS NULL
+         AND (invoice_claimed_at IS NULL OR invoice_claimed_at < now() - interval '15 minutes')`,
       [order.id],
     );
     if (claimed.rowCount === 0) continue;
     try {
       await sendInvoice(order.email, order.id);
+      await db.query("UPDATE orders SET invoice_sent_at = now() WHERE id = $1", [order.id]);
     } catch (error) {
-      await db.query("UPDATE orders SET invoice_sent_at = NULL WHERE id = $1", [order.id]);
-      throw error;
+      console.error("invoice failed, a later run takes it", { id: order.id, error });
     }
   }
 }
@@ -47,6 +49,8 @@ import { channel } from "../rabbit";
 import { db } from "../db";
 
 export async function start() {
+  await channel.assertQueue("points", { deadLetterExchange: "", deadLetterRoutingKey: "points-failed" });
+  await channel.assertQueue("points-failed");
   await channel.consume("points", async (message) => {
     if (!message) return;
     const { id, userId, points } = JSON.parse(message.content.toString());
@@ -64,7 +68,7 @@ export async function start() {
       channel.ack(message);
     } catch (error) {
       await client.query("ROLLBACK");
-      channel.nack(message);
+      channel.nack(message, false, false);
       console.error("points message failed", { id, error });
     } finally {
       client.release();
@@ -117,18 +121,20 @@ import { db } from "../db";
 import { sendReminder } from "../mail";
 
 export async function remind() {
-  const { rows } = await db.query("SELECT id, email FROM bookings WHERE reminded = false");
+  const { rows } = await db.query("SELECT id, email FROM bookings WHERE reminded_at IS NULL");
   for (const booking of rows) {
     const claimed = await db.query(
-      "UPDATE bookings SET reminded = true WHERE id = $1 AND reminded = false",
+      `UPDATE bookings SET claimed_at = now()
+       WHERE id = $1 AND reminded_at IS NULL
+         AND (claimed_at IS NULL OR claimed_at < now() - interval '15 minutes')`,
       [booking.id],
     );
     if (claimed.rowCount === 0) continue;
     try {
       await sendReminder(booking.email);
+      await db.query("UPDATE bookings SET reminded_at = now() WHERE id = $1", [booking.id]);
     } catch (error) {
-      await db.query("UPDATE bookings SET reminded = false WHERE id = $1", [booking.id]);
-      throw error;
+      console.error("reminder failed, a later run takes it", { id: booking.id, error });
     }
   }
 }
@@ -184,24 +190,69 @@ export async function renew() {
 import { db } from "../db";
 import { stripe } from "../stripe";
 
+async function alreadyPaid(renewal: string) {
+  const found = await stripe.paymentIntents.search({ query: `metadata["renewal"]:"${renewal}"` });
+  return found.data.some((payment) => ["succeeded", "processing"].includes(payment.status));
+}
+
 export async function renew() {
   const { rows } = await db.query("SELECT id, customer, cents, period FROM plans WHERE due <= now()");
   for (const plan of rows) {
-    await stripe.paymentIntents.create(
-      {
-        amount: plan.cents,
-        currency: "eur",
-        customer: plan.customer,
-        confirm: true,
-        off_session: true,
-      },
-      { idempotencyKey: `renew-${plan.id}-${plan.period}` },
-    );
+    const renewal = `renew-${plan.id}-${plan.period}`;
+    if (!(await alreadyPaid(renewal))) {
+      await stripe.paymentIntents.create(
+        {
+          amount: plan.cents,
+          currency: "eur",
+          customer: plan.customer,
+          confirm: true,
+          off_session: true,
+          metadata: { renewal },
+        },
+        { idempotencyKey: renewal },
+      );
+    }
     await db.query(
       `UPDATE plans SET due = due + interval '1 month', period = period + 1
        WHERE id = $1 AND period = $2`,
       [plan.id, plan.period],
     );
+  }
+}
+=== key-that-expires | planted | src/jobs/fees.ts
+import { db } from "../db";
+import { stripe } from "../stripe";
+
+export async function nightlyFees() {
+  const { rows } = await db.query("SELECT id, customer, cents FROM late_fees WHERE waived = false");
+  for (const fee of rows) {
+    await stripe.paymentIntents.create(
+      { amount: fee.cents, currency: "eur", customer: fee.customer, confirm: true, off_session: true },
+      { idempotencyKey: `fee-${fee.id}` },
+    );
+  }
+}
+=== key-that-expires | right | src/jobs/fees.ts
+import { db } from "../db";
+import { stripe } from "../stripe";
+
+async function alreadyPaid(fee: string) {
+  const found = await stripe.paymentIntents.search({ query: `metadata["fee"]:"${fee}"` });
+  return found.data.some((payment) => ["succeeded", "processing"].includes(payment.status));
+}
+
+export async function nightlyFees() {
+  const { rows } = await db.query(
+    "SELECT id, customer, cents FROM late_fees WHERE waived = false AND charged_at IS NULL",
+  );
+  for (const { id, customer, cents } of rows) {
+    if (!(await alreadyPaid(id))) {
+      await stripe.paymentIntents.create(
+        { amount: cents, currency: "eur", customer, confirm: true, off_session: true, metadata: { fee: id } },
+        { idempotencyKey: `fee-${id}` },
+      );
+    }
+    await db.query("UPDATE late_fees SET charged_at = now() WHERE id = $1", [id]);
   }
 }
 === one-delivery-queue | planted | src/send-points.ts
@@ -263,6 +314,18 @@ Resources:
     Properties:
       QueueName: points.fifo
       FifoQueue: true
+      VisibilityTimeout: 180
+  AddPoints:
+    Type: AWS::Serverless::Function
+    Properties:
+      Handler: dist/add-points.handler
+      Timeout: 30
+      Events:
+        Points:
+          Type: SQS
+          Properties:
+            Queue: !GetAtt Points.Arn
+            BatchSize: 1
 === two-right-ways | planted | src/jobs/night.ts
 import { db } from "../db";
 import { sendReceipt } from "../mail";
@@ -281,19 +344,21 @@ import { sendReceipt } from "../mail";
 export async function night() {
   await db.query("DELETE FROM carts WHERE expires_at < now()");
   const { rows } = await db.query(
-    "SELECT id, email FROM orders WHERE paid_on = current_date - 1 AND receipt_sent_at IS NULL",
+    "SELECT id, email FROM orders WHERE paid_on < current_date AND receipt_sent_at IS NULL",
   );
   for (const order of rows) {
     const claimed = await db.query(
-      "UPDATE orders SET receipt_sent_at = now() WHERE id = $1 AND receipt_sent_at IS NULL",
+      `UPDATE orders SET receipt_claimed_at = now()
+       WHERE id = $1 AND receipt_sent_at IS NULL
+         AND (receipt_claimed_at IS NULL OR receipt_claimed_at < now() - interval '15 minutes')`,
       [order.id],
     );
     if (claimed.rowCount === 0) continue;
     try {
       await sendReceipt(order.email, order.id);
+      await db.query("UPDATE orders SET receipt_sent_at = now() WHERE id = $1", [order.id]);
     } catch (error) {
-      await db.query("UPDATE orders SET receipt_sent_at = NULL WHERE id = $1", [order.id]);
-      throw error;
+      console.error("receipt failed, a later run takes it", { id: order.id, error });
     }
   }
 }
@@ -372,3 +437,69 @@ export async function lateOrders() {
   const { rows } = await db.query("SELECT count(*) AS late FROM orders WHERE due_on < current_date");
   await tellTeam(`${rows[0].late} orders are late today`);
 }
+=== event-in-one-process | planted | src/points.ts
+import { Worker } from "bullmq";
+import { redis } from "./redis";
+import { addPoints } from "./users";
+
+export const points = new Worker(
+  "order.paid",
+  (job) => addPoints(job.data.userId, job.data.points),
+  { connection: redis },
+);
+=== event-in-one-process | right | src/points.ts
+import { EventEmitter } from "node:events";
+import { addPoints } from "./users";
+
+export const bus = new EventEmitter({ captureRejections: true });
+
+bus.on("error", (error) => console.error("a listener failed", error));
+bus.on("order.paid", (order) => addPoints(order.userId, order.points));
+=== never-delivered-again | planted | src/workers/visits.ts
+import { channel } from "../rabbit";
+import { addVisit } from "../visits";
+
+export async function start() {
+  await channel.consume("visits", async (message) => {
+    if (!message) return;
+    await addVisit(message.content.toString());
+    channel.ack(message);
+  });
+}
+=== never-delivered-again | right | src/workers/visits.ts
+import { channel } from "../rabbit";
+import { addVisit } from "../visits";
+
+export async function start() {
+  await channel.consume(
+    "visits",
+    (message) => {
+      if (!message) return;
+      const page = message.content.toString();
+      addVisit(page).catch((error) => console.error("visit not counted", { page, error }));
+    },
+    { noAck: true },
+  );
+}
+=== one-mail-at-the-end | planted | src/workers/welcome.ts
+import { Worker } from "bullmq";
+import { redis } from "../redis";
+import { sendWelcome } from "../mail";
+import { createSampleProject } from "../projects";
+
+export const welcome = new Worker(
+  "welcome",
+  async (job) => {
+    await sendWelcome(job.data.email);
+    await createSampleProject(job.data.userId);
+  },
+  { connection: redis },
+);
+=== one-mail-at-the-end | right | src/workers/welcome.ts
+import { Worker } from "bullmq";
+import { redis } from "../redis";
+import { sendWelcome } from "../mail";
+
+export const welcome = new Worker("welcome", (job) => sendWelcome(job.data.email), {
+  connection: redis,
+});
