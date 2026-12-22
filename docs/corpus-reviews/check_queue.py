@@ -10,8 +10,19 @@ from pathlib import Path
 
 PRINCIPLES = Path(__file__).resolve().parents[2] / "crates/rules/principles"
 VERDICTS = ("CURRENT", "SHIFTED", "UNCERTAIN")
-ENTRY_KEYS = {"rule", "rule_version", "verdict", "reason", "replaced_by", "since", "sources", "not_opened"}
-SOURCE_KEYS = {"title", "address", "version", "read_on"}
+CAUSES = ("source not reached", "sources disagree", "no outside source", "inconclusive")
+SERIOUSNESS = ("high", "medium", "low")
+SUPPORTS = ("yes", "partly", "no")
+# Which verdicts each conditional field belongs to: required there, not allowed elsewhere.
+CONDITIONAL = {
+    "since": ("SHIFTED",),
+    "should_say": ("SHIFTED",),
+    "cause": ("UNCERTAIN",),
+    "seriousness": ("SHIFTED", "UNCERTAIN"),
+    "recommend": ("SHIFTED", "UNCERTAIN"),
+}
+ENTRY_KEYS = {"rule", "rule_version", "verdict", "reason", "sources", "not_opened", *CONDITIONAL}
+SOURCE_KEYS = {"title", "address", "version", "read_on", "publisher", "supports"}
 NOT_OPENED_KEYS = {"address", "why"}
 
 
@@ -39,16 +50,42 @@ def strings(value):
             yield from strings(item)
 
 
-def tables(entry, key, keys, problems):
-    """The tables under `key`, each checked to hold exactly `keys` as non-empty text."""
+def tables(entry, key, required, optional, problems):
+    """The tables under `key`, each checked to hold the `required` fields and no unknown ones."""
     found = entry.get(key, [])
     if not isinstance(found, list) or not all(isinstance(t, dict) for t in found):
         problems.append(f"{key} must be written as [[entry.{key}]]")
         return []
     for table in found:
-        if set(table) != keys or not all(text(v) for v in table.values()):
-            problems.append(f"each [[entry.{key}]] needs exactly {', '.join(sorted(keys))} as text")
+        name = f"[[entry.{key}]]"
+        if absent := required - set(table):
+            problems.append(f"{name} lacks {', '.join(sorted(absent))}")
+        if unknown := set(table) - required - optional:
+            problems.append(f"{name} has an unknown field: {', '.join(sorted(unknown))}")
+        for field, value in table.items():
+            if field != "publisher" and not text(value):
+                problems.append(f"{name}: {field} must be text")
     return found
+
+
+def check_source(source, problems):
+    if not str(source.get("address", "")).startswith("https://"):
+        problems.append("a source address must be a full https:// address")
+    if not is_day(source.get("read_on")):
+        problems.append("read_on must be a real day, YYYY-MM-DD, not in the future")
+    if not isinstance(source.get("publisher"), bool):
+        problems.append("publisher must be true or false, without quotes")
+    if source.get("supports") not in SUPPORTS:
+        problems.append(f"supports must be one of {', '.join(SUPPORTS)}")
+
+
+def check_current(sources, not_opened, problems):
+    if not_opened:
+        problems.append("a page was not opened, so the verdict cannot be CURRENT")
+    if not any(s.get("publisher") is True and s.get("supports") == "yes" for s in sources):
+        problems.append("CURRENT needs a publisher's own page that supports the rule")
+    if any(s.get("supports") == "no" for s in sources):
+        problems.append("a page says no, so the verdict cannot be CURRENT")
 
 
 def check_entry(entry, corpus):
@@ -56,26 +93,36 @@ def check_entry(entry, corpus):
     rule, verdict = entry.get("rule"), entry.get("verdict")
     if unknown := set(entry) - ENTRY_KEYS:
         problems.append(f"unknown field: {', '.join(sorted(unknown))}")
-    if rule not in corpus:
-        problems.append("no such rule in this domain")
-    elif entry.get("rule_version") != corpus[rule]:
-        problems.append(f"rule_version is {entry.get('rule_version')}, the corpus has {corpus[rule]}")
     if verdict not in VERDICTS:
         problems.append(f"verdict must be one of {', '.join(VERDICTS)}")
     if not text(entry.get("reason")):
         problems.append("reason is missing")
-    for key in ("replaced_by", "since"):
-        if (verdict == "SHIFTED") != text(entry.get(key)):
-            problems.append(f"{key} is required for SHIFTED and only allowed there")
-    sources = tables(entry, "sources", SOURCE_KEYS, problems)
-    tables(entry, "not_opened", NOT_OPENED_KEYS, problems)
-    if verdict in ("CURRENT", "SHIFTED") and not sources:
-        problems.append(f"{verdict} needs at least one opened source")
+    for key, verdicts in CONDITIONAL.items():
+        if verdict in verdicts and not text(entry.get(key)):
+            problems.append(f"{verdict} needs {key}")
+        elif verdict not in verdicts and key in entry:
+            problems.append(f"{key} is not used with {verdict}")
+    for key, allowed in (("cause", CAUSES), ("seriousness", SERIOUSNESS)):
+        if key in entry and entry[key] not in allowed:
+            problems.append(f"{key} must be one of {', '.join(allowed)}")
+
+    sources = tables(entry, "sources", SOURCE_KEYS, {"cited"}, problems)
+    not_opened = tables(entry, "not_opened", NOT_OPENED_KEYS, set(), problems)
     for source in sources:
-        if not str(source.get("address", "")).startswith("https://"):
-            problems.append("a source address must be a full https:// address")
-        if not is_day(source.get("read_on")):
-            problems.append("read_on must be a real day, YYYY-MM-DD, not in the future")
+        check_source(source, problems)
+    if verdict == "CURRENT":
+        check_current(sources, not_opened, problems)
+    if verdict == "SHIFTED" and not sources:
+        problems.append("SHIFTED needs at least one opened page")
+
+    if rule not in corpus:
+        problems.append("no such rule in this domain")
+    else:
+        version, cited = corpus[rule]
+        if entry.get("rule_version") != version:
+            problems.append(f"rule_version is {entry.get('rule_version')}, the corpus has {version}")
+        named = {t.get(k) for t in sources + not_opened for k in ("address", "cited")}
+        problems += [f"cited address not in the record: {url}" for url in cited if url not in named]
     if any(c in s for s in strings(entry) for c in "\u2013\u2014"):
         problems.append("contains an em dash or an en dash")
     return problems
@@ -86,7 +133,8 @@ def check_file(path, partial):
     corpus = {}
     for rule_file in sorted((PRINCIPLES / domain).rglob("*.toml")):
         rule = tomllib.loads(rule_file.read_text(encoding="utf-8"))
-        corpus[rule["id"]] = rule["version"]
+        cited = [s["url"].strip() for s in rule.get("sources", [])]
+        corpus[rule["id"]] = (rule["version"], [u for u in cited if u.startswith("http")])
     if not corpus:
         return [f"'{domain}' is not a domain folder in {PRINCIPLES}"], ""
     try:
