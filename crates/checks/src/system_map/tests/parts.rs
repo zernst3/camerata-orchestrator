@@ -209,6 +209,7 @@ fn jobs_come_from_the_schedules_of_the_platforms() {
     let systems: Vec<_> = map
         .parts
         .iter()
+        .filter(|p| p.kind == PartKind::Job)
         .filter_map(|p| p.system.as_deref())
         .collect();
     assert_eq!(
@@ -217,7 +218,12 @@ fn jobs_come_from_the_schedules_of_the_platforms() {
     );
     assert_eq!(
         gaps(&map),
-        ["name_built_at_run_time job Postgres cron @ supabase/migrations/001_cron.sql:2 x1"]
+        [
+            "name_built_at_run_time job Postgres cron @ supabase/migrations/001_cron.sql:2 x1",
+            "action_not_shown - - @ wrangler.toml:3 x1",
+            "framework_not_read endpoint Cloudflare Workers @ wrangler.toml:1 x1",
+            "framework_not_read endpoint GET /api/cron/remind @ vercel.json:3 x1",
+        ]
     );
 }
 
@@ -231,6 +237,7 @@ fn a_damaged_settings_file_is_said() {
     assert_eq!(
         gaps(&map),
         [
+            "framework_not_read endpoint Cloudflare Workers @ b/wrangler.toml:1 x1",
             "file_not_read job - @ a/vercel.json:1 x2",
             "file_not_read bucket - @ supabase/config.toml:1 x1",
         ]
@@ -243,7 +250,15 @@ fn cloudflare_settings_in_json_hold_comments_and_are_read() {
                     \"triggers\": { \"crons\": [\"0 * * * *\",] },\n  \"site\": \"https://a.example\",\n}";
     let map = map_of(&[("wrangler.jsonc", settings), ("b/wrangler.json", "{ \"a\"")]);
     assert_eq!(named(&map, PartKind::Job), ["0 * * * * @ wrangler.jsonc:4"]);
-    assert_eq!(gaps(&map), ["file_not_read job - @ b/wrangler.json:1 x1"]);
+    assert_eq!(
+        gaps(&map),
+        [
+            // The file that `main` names is not in the app.
+            "action_not_shown - - @ wrangler.jsonc:4 x1",
+            "framework_not_read endpoint Cloudflare Workers @ wrangler.jsonc:1 x1",
+            "file_not_read job - @ b/wrangler.json:1 x1",
+        ]
+    );
 }
 
 #[test]

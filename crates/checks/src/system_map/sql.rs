@@ -88,6 +88,7 @@ fn tables(repository: &str, database: &Database, files: &[(String, String)], map
             system: database.system,
             at: CodeSpot::new(&at.file, line(at.line)),
             made: true,
+            told_apart: None,
             seen_in: database.service.clone(),
         });
     }
@@ -110,6 +111,7 @@ fn bucket(name: &str, database: &Database, at: CodeSpot, map: &mut Builder) {
         system: Some(SUPABASE),
         at,
         made: true,
+        told_apart: None,
         seen_in: database.service.clone(),
     });
 }
@@ -247,16 +249,18 @@ pub(super) enum Argument {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-enum Token {
+pub(super) enum Token {
     /// A name or a keyword in lower case, with or without double quotes.
     Word(String),
     Text(String),
     Sign(char),
 }
 
-fn tokens(statement: &str) -> Vec<Token> {
+pub(super) fn tokens(statement: &str) -> Vec<Token> {
     let chars: Vec<char> = statement.chars().collect();
     let mut out = Vec::new();
+    // Texts that never end: each look for the end reads the rest of the statement.
+    let mut unclosed = 0;
     let mut i = 0;
     while let Some(&c) = chars.get(i) {
         match c {
@@ -291,6 +295,21 @@ fn tokens(statement: &str) -> Vec<Token> {
                 out.push(Token::Word(word.to_lowercase()));
             }
             c if c.is_whitespace() => i += 1,
+            // `cron.schedule('a', '0 3 * * *', $$ delete from carts $$)`. The body of a function
+            // or a `do` block stands behind a word and is read with the statement.
+            '$' if unclosed < 20 && matches!(out.last(), Some(Token::Sign(',' | '('))) => {
+                match dollar_quoted(&chars[i..]) {
+                    Some((text, after)) => {
+                        out.push(Token::Text(text));
+                        i += after;
+                    }
+                    None => {
+                        unclosed += 1;
+                        out.push(Token::Sign(c));
+                        i += 1;
+                    }
+                }
+            }
             c => {
                 out.push(Token::Sign(c));
                 i += 1;
@@ -298,6 +317,18 @@ fn tokens(statement: &str) -> Vec<Token> {
         }
     }
     out
+}
+
+/// The text of `$$ ... $$` or `$tag$ ... $tag$` at the start of `chars`, and where it ends.
+fn dollar_quoted(chars: &[char]) -> Option<(String, usize)> {
+    let tag = chars[1..].iter().position(|c| *c == '$')? + 2;
+    let fits = |c: &char| c.is_alphanumeric() || *c == '_';
+    if !chars[1..tag - 1].iter().all(fits) {
+        return None;
+    }
+    let (open, body) = chars.split_at(tag);
+    let end = body.windows(tag).position(|w| w == open)?;
+    Some((body[..end].iter().collect(), end + 2 * tag))
 }
 
 /// Where the tokens go on after `words`, with dots between words left out.

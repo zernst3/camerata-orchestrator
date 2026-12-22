@@ -39,6 +39,7 @@ pub mod self_ref;
 pub mod source_file;
 pub mod symbol_refs;
 mod symbol_search;
+mod system_map;
 
 #[cfg(test)]
 mod binary_types_tests;
@@ -48,6 +49,8 @@ mod compiled_types_tests;
 mod git_reads_tests;
 #[cfg(test)]
 mod system_map_saved_tests;
+#[cfg(test)]
+mod system_map_tests;
 #[cfg(test)]
 mod well_known_docs_tests;
 
@@ -2703,6 +2706,7 @@ pub async fn audit_repos_with_llm_controlled(
     // read the full repo, not just the incrementally-changed files) and run after the standard
     // audit completes. Empty / unused when `deep` is false.
     let mut deep_inputs: Vec<(String, Vec<(String, String)>)> = Vec::new();
+    let mut system_maps = system_map::Maps::default();
     // The FIRST fatal AI-review error across every repo this run touched (a bad model id,
     // an API/CLI transport error, an auth failure, …) — i.e. `audit_repo` returning `Err`
     // because every one of its passes failed. Surfaced on the final report as `ai_error` so
@@ -3114,6 +3118,26 @@ pub async fn audit_repos_with_llm_controlled(
                 // floor off, over the search ceiling or not text it is named, not searched.
                 let (generated, generated_unsearched) =
                     split_generated_by_search(generated, &secret_searched_oversize);
+                // Every file of the app that the map is not given, so it can say so.
+                let left_out: Vec<String> = [
+                    &skipped_oversize,
+                    &skipped_beyond_cap,
+                    &skipped_unreadable,
+                    &skipped_long_line,
+                    &skipped_too_deep,
+                    &too_deep_on_disk,
+                    &not_inspected,
+                    &excluded_by_agreement,
+                    &generated,
+                    &generated_unsearched,
+                    &symlinks,
+                    &names_not_text,
+                ]
+                .into_iter()
+                .flatten()
+                .cloned()
+                .collect();
+                let files = system_maps.read(spec, files, left_out).await;
                 skipped_files_total.record_repo(
                     spec,
                     crate::scan_ledger::RepoSkips {
@@ -4490,6 +4514,7 @@ pub async fn audit_repos_with_llm_controlled(
         n => format!("{first} (and {n} other repositories failed the same way)"),
     });
     report.repos_not_inspected = repos_not_inspected;
+    report.system_map = system_maps.finish(sources.iter().map(|(spec, _)| spec.trim()));
     // Fold the always-on dep-audit coverage notes into the report.  The scan-tools
     // preview notes are merged separately (via `merge_scan_preview` in lib.rs); both
     // sets land in `coverage_notes` so the UI sees them in one place.

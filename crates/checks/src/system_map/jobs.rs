@@ -3,7 +3,7 @@
 
 use camerata_api_types::system_map::{CodeSpot, NotDeterminedReason, PartKind};
 
-use super::build::{Builder, Found, Gap};
+use super::build::{Builder, Does, Found, Gap, Schedule};
 use super::services::Services;
 use super::sql::Argument;
 use crate::extract::resolver::without_jsonc;
@@ -39,12 +39,13 @@ fn vercel(path: &str, text: &str, services: &Services, map: &mut Builder) {
     for cron in crons.into_iter().flatten() {
         if let Some(address) = cron.get("path").and_then(|p| p.as_str()) {
             let line = line_with(text, &format!("\"{address}\""));
-            job(address, "Vercel Cron", path, line, services, map);
+            let does = Does::Address(address.to_string());
+            job(address, "Vercel Cron", path, line, does, services, map);
         } else {
             map.gap(Gap {
                 service: services.of(path),
                 part_kind: Some(PartKind::Job),
-                subject: Some("Vercel Cron"),
+                subject: Some("Vercel Cron".into()),
                 at: Some(CodeSpot::new(path, 1)),
                 ..Gap::new(NotDeterminedReason::NameBuiltAtRunTime)
             });
@@ -67,9 +68,22 @@ fn cloudflare(
         .get("triggers")
         .and_then(|t| t.get("crons"))
         .and_then(|c| c.as_array());
+    // `main` is a path from the settings file on.
+    let folder = path.rsplit_once('/').map_or("", |(folder, _)| folder);
+    let main = settings.get("main").and_then(|m| m.as_str());
+    let main = main.map(|m| CodeSpot::new(format!("{folder}/{m}").trim_start_matches('/'), 1).path);
     for time in crons.into_iter().flatten().filter_map(|c| c.as_str()) {
         let line = line_with(text, time);
-        job(time, "Cloudflare Cron Triggers", path, line, services, map);
+        let does = Does::Worker(main.clone());
+        job(
+            time,
+            "Cloudflare Cron Triggers",
+            path,
+            line,
+            does,
+            services,
+            map,
+        );
     }
 }
 
@@ -81,28 +95,48 @@ pub(super) fn postgres(
     services: &Services,
     map: &mut Builder,
 ) {
-    match arguments.first() {
-        Some(Argument::Text(name)) => job(name, "Postgres cron", path, line, services, map),
+    match arguments {
+        [Argument::Text(name), .., Argument::Text(runs)] => {
+            let does = Does::Sql(runs.clone());
+            job(name, "Postgres cron", path, line, does, services, map);
+        }
+        [Argument::Text(name), ..] => {
+            // What it runs is put together while the migration runs.
+            let does = Does::Sql(String::new());
+            job(name, "Postgres cron", path, line, does, services, map);
+        }
         _ => map.gap(Gap {
             service: services.of(path),
             part_kind: Some(PartKind::Job),
-            subject: Some("Postgres cron"),
+            subject: Some("Postgres cron".into()),
             at: Some(CodeSpot::new(path, line)),
             ..Gap::new(NotDeterminedReason::NameBuiltAtRunTime)
         }),
     }
 }
 
-fn job(name: &str, system: &str, path: &str, line: u32, services: &Services, map: &mut Builder) {
-    map.part(Found {
+fn job(
+    name: &str,
+    system: &str,
+    path: &str,
+    line: u32,
+    does: Does,
+    services: &Services,
+    map: &mut Builder,
+) {
+    let at = CodeSpot::new(path, line);
+    let part = map.part(Found {
         kind: PartKind::Job,
         name,
         home: services.folder_of(path),
         system: Some(system),
-        at: CodeSpot::new(path, line),
+        at: at.clone(),
         made: true,
+        told_apart: None,
         seen_in: services.of(path),
     });
+    map.schedules
+        .extend(part.map(|job| Schedule { job, at, does }));
 }
 
 /// A settings file that is damaged may have named jobs.

@@ -1,11 +1,13 @@
 //! The map as a whole: the sample shop, the order, secrets, languages that are not read and the
 //! limits.
 
-use camerata_api_types::system_map::{MapFault, NotDeterminedReason, PartKind, SystemMap};
+use camerata_api_types::system_map::{
+    MapFault, NotDetermined, NotDeterminedReason, PartKind, SystemMap,
+};
 
 use super::super::build::{Builder, Gap};
 use super::super::limits::{MAX_GAPS, MAX_NAME_CHARS, MAX_PARTS};
-use super::super::system_map;
+use super::super::{join, read_repository, system_map, RepositoryMap};
 use super::{counted, gaps, map_of, named, owned, REPO};
 use crate::arch_checker::RepoView;
 
@@ -126,6 +128,7 @@ fn a_secret_never_enters_the_map() {
     assert_eq!(
         gaps(&map),
         [
+            "no_code_for_target endpoint GET /api/cron @ vercel.json:1 x1",
             "secret_left_out job - @ vercel.json:1 x1",
             "secret_left_out bucket - @ supabase/migrations/1.sql:1 x1",
         ]
@@ -162,7 +165,13 @@ fn a_file_name_that_no_saved_path_may_hold_is_counted_and_stops_nothing() {
         ("a.ts", "import 'resend';"),
     ]);
     assert_eq!(named(&map, PartKind::OutsideService), ["Resend @ a.ts:1"]);
-    assert_eq!(gaps(&map), ["file_not_read - - @ - x1"]);
+    assert_eq!(
+        gaps(&map),
+        [
+            "file_not_read - - @ - x1",
+            "action_not_shown outside_service - @ a.ts:1 x1",
+        ]
+    );
 }
 
 #[test]
@@ -182,7 +191,7 @@ fn more_things_that_are_not_shown_than_the_limit_are_counted_in_one_entry() {
         let subject = format!("s{i}");
         for _ in 0..2 {
             map.gap(Gap {
-                subject: Some(&subject),
+                subject: Some(subject.as_str().into()),
                 ..Gap::new(NotDeterminedReason::FrameworkNotRead)
             });
         }
@@ -224,7 +233,8 @@ fn the_work_grows_with_the_code_and_not_faster_up_to_20_000_files() {
     assert_eq!(large.parts.len(), 10_002);
     // Ten times the files, ten times the steps.
     assert!(many.0 <= few.0 * 10 + 100, "{few:?} {many:?}");
-    assert!(many.0 <= 20_001 * 12, "{many:?}");
+    // Eleven steps a file for the parts and three for the connections.
+    assert!(many.0 <= 20_001 * 15, "{many:?}");
 }
 
 #[test]
@@ -244,4 +254,187 @@ fn hostile_sql_and_settings_end_and_give_no_false_part() {
     ]);
     assert_eq!(named(&map, PartKind::Bucket), Vec::<String>::new());
     assert_eq!(map.services.len(), 1);
+}
+
+/// `pages` pages that each show a part of their own and one they share, call an address and use a
+/// table and a company through a helper.
+fn linked_app(pages: usize) -> Vec<(String, String)> {
+    let mut out = owned(&[
+        (
+            "package.json",
+            r#"{ "dependencies": { "next": "15", "@supabase/supabase-js": "2" } }"#,
+        ),
+        ("app/layout.tsx", "import { Menu } from '../ui/menu';\nexport default function L() { return <Menu />; }"),
+        ("ui/menu.tsx", "export function Menu() { fetch('/api/p0'); return null; }"),
+        (
+            "lib/db.ts",
+            "import { createClient } from '@supabase/supabase-js';\nexport const db = createClient('u', 'k');",
+        ),
+    ]);
+    for i in 0..pages {
+        out.push((
+            format!("app/p{i}/page.tsx"),
+            format!("import {{ Box }} from '../../ui/b{i}';\nexport default function P() {{ return <Box />; }}"),
+        ));
+        out.push((
+            format!("ui/b{i}.tsx"),
+            format!("export function Box() {{ fetch('/api/p{i}'); return null; }}"),
+        ));
+        out.push((
+            format!("app/api/p{i}/route.ts"),
+            format!("import {{ load }} from '../../../lib/m{i}';\nexport async function GET() {{ await load(); }}"),
+        ));
+        out.push((
+            format!("lib/m{i}.ts"),
+            format!("import {{ db }} from './db';\nexport async function load() {{ await db.from('t{i}').select('id'); await fetch('https://c{i}.example'); }}"),
+        ));
+    }
+    out
+}
+
+#[test]
+fn the_work_for_the_connections_grows_with_the_code_and_not_faster_up_to_20_000_files() {
+    let (small, few) = counted(&linked_app(499));
+    let (large, many) = counted(&linked_app(4_990));
+    // Each page calls its own address and the one of the menu. Each address has two uses.
+    assert_eq!(small.links.len(), 499 * 4 - 1);
+    assert_eq!(large.links.len(), 4_990 * 4 - 1);
+    assert_eq!(gaps(&large), [""; 0]);
+    assert!(many.0 <= few.0 * 10 + 1_000, "{few:?} {many:?}");
+    assert!(many.0 <= 20_004 * 40, "{many:?}");
+}
+
+#[test]
+fn connections_are_the_same_bytes_whatever_the_order_of_the_files() {
+    let mut files = linked_app(4);
+    // A table that one file reads through a library that does not name its system.
+    files.push((
+        "app/api/raw/route.ts".into(),
+        "import { Pool } from 'pg';\nconst pool = new Pool();\n\
+         export async function GET() { await pool.query('select * from t1, t9'); }"
+            .into(),
+    ));
+    let bytes = |files: &[(String, String)]| serde_json::to_string(&counted(files).0).unwrap();
+    let first = bytes(&files);
+    for _ in 0..files.len() {
+        files.rotate_left(1);
+        assert_eq!(bytes(&files), first);
+    }
+    files.reverse();
+    assert_eq!(bytes(&files), first);
+}
+
+#[test]
+fn a_part_whose_code_is_not_followed_to_its_end_is_said() {
+    let files = linked_app(6);
+    let repository = [RepoView {
+        spec: REPO,
+        files: &files,
+    }];
+    let (map, _) = crate::system_map::counted(&repository, 10).unwrap();
+    let limit = |n: &&NotDetermined| n.reason == NotDeterminedReason::LimitReached;
+    let cut: Vec<_> = map.not_determined.iter().filter(limit).collect();
+    assert!(!cut.is_empty());
+    assert!(cut.iter().all(|n| n.part.is_some()));
+    // What it did not get to is not said to be used by nobody.
+    let nobody = |n: &&NotDetermined| n.reason == NotDeterminedReason::CallerNotShown;
+    assert_eq!(map.not_determined.iter().find(nobody), None);
+}
+
+#[test]
+fn code_that_multiplies_ends() {
+    // Each function gives back one of two others, 60 deep.
+    let tower: String = (0..60)
+        .map(|i| {
+            format!(
+                "function f{i}(a) {{ if (a) return f{}(a); return f{}(!a); }}\n",
+                i + 1,
+                i + 1
+            )
+        })
+        .collect();
+    let app = format!("{tower}export function GET() {{ f0(1).from('orders').select('id'); f0(2).query('select 1'); }}");
+    // Every function calls every other one.
+    let all: String = (0..150).map(|i| format!("g{i}(); ")).collect();
+    let mesh: String = (0..150)
+        .map(|i| format!("function g{i}() {{ {all} }}\n"))
+        .collect();
+    let mesh = format!("{mesh}export function GET() {{ g0(); fetch('https://a.example'); }}");
+    let tags: String = (0..5_000).map(|i| format!("($a{i}$ ")).collect();
+    let (map, work) = counted(&owned(&[
+        (
+            "package.json",
+            r#"{ "dependencies": { "next": "15", "@supabase/ssr": "1" } }"#,
+        ),
+        ("app/api/a/route.ts", &app),
+        ("app/api/b/route.ts", &mesh),
+        ("db/1.sql", &format!("select cron.schedule {tags}")),
+    ]));
+    assert_eq!(named(&map, PartKind::Endpoint).len(), 2);
+    assert!(work.0 < 200_000, "22,650 calls: {work:?}");
+}
+
+#[test]
+fn repositories_read_one_by_one_give_the_map_of_all_together() {
+    let (one, two) = (linked_app(3), linked_app(2));
+    let view = |spec, files| RepoView { spec, files };
+    let all = system_map(&[view("acme/shop", &one), view("acme/mail", &two)]).unwrap();
+    let mail = read_repository(&view("acme/mail", &two), &[]);
+    let shop = read_repository(&view("acme/shop", &one), &[]);
+    let apart = join(vec![mail, shop]).unwrap();
+    assert_eq!(
+        serde_json::to_string(&apart).unwrap(),
+        serde_json::to_string(&all).unwrap()
+    );
+}
+
+#[test]
+fn a_repository_that_is_not_read_is_said() {
+    let map = join(vec![RepositoryMap::not_read("acme/mail")]).unwrap();
+    assert_eq!(gaps(&map), ["file_not_read - - @ - x1"]);
+    assert_eq!(map.not_determined[0].repository, "acme/mail");
+}
+
+#[test]
+fn files_that_the_inspection_leaves_out_are_said_when_they_may_hold_a_part() {
+    let left: Vec<String> = [
+        "app/api/big/route.ts",
+        "db/huge.sql",
+        "lib\\odd.ts",
+        "prisma/schema.prisma",
+        "web/App.vue",
+        // These hold no part of the app.
+        "README.md",
+        "logo.svg",
+        "node_modules/x/index.js",
+        "tests/a.test.ts",
+    ]
+    .map(String::from)
+    .to_vec();
+    let files = owned(&[
+        ("package.json", r#"{ "dependencies": { "next": "15" } }"#),
+        (
+            "app/page.tsx",
+            "export default function P() { fetch('/api/big'); return null; }",
+        ),
+    ]);
+    let view = RepoView {
+        spec: REPO,
+        files: &files,
+    };
+    let map = join(vec![read_repository(&view, &left)]).unwrap();
+    assert_eq!(
+        gaps(&map),
+        [
+            "action_not_shown endpoint /api/big @ app/api/big/route.ts:1 x1",
+            "language_not_read - Vue @ web/App.vue:1 x1",
+            "file_not_read - - @ app/api/big/route.ts:1 x4",
+        ]
+    );
+    // The address is there by the place of its file, and the page is linked to it.
+    assert_eq!(
+        named(&map, PartKind::Endpoint),
+        ["/api/big @ app/api/big/route.ts:1"]
+    );
+    assert_eq!(map.links.len(), 1);
 }

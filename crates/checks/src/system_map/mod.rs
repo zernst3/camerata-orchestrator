@@ -10,8 +10,11 @@
 //! | Screens | the folders of the Next.js app and pages routers ([`screens`]) |
 //! | Tables | the migrations, through the Supabase timeline ([`sql`]), and Prisma schemas ([`prisma`]) |
 //! | Buckets | `storage.buckets` in SQL and `supabase/config.toml` ([`sql`]) |
-//! | Jobs | Vercel, Cloudflare and Postgres schedules ([`jobs`]) |
-//! | Outside services | the libraries a file imports, through one table ([`outside`]) |
+//! | Jobs | Vercel, Cloudflare and Postgres schedules ([`jobs`]), timers and queue workers in code |
+//! | Outside services | the libraries a file imports and the hosts it calls, through one table ([`outside`]) |
+//! | Addresses | the reader of the servers of #1640 ([`crate::client_server`]) |
+//! | Messages | queues and events that the code sends or handles |
+//! | Connections | the code of each screen, address and job, followed to what it uses ([`links`]) |
 //!
 //! Test code, vendored and built code are not the app's own and are left out.
 //!
@@ -29,11 +32,13 @@ mod build;
 mod databases;
 mod jobs;
 pub mod limits;
+mod links;
 mod outside;
 mod prisma;
 mod screens;
 mod services;
 mod sql;
+mod sql_text;
 mod unread;
 
 #[cfg(test)]
@@ -41,65 +46,95 @@ mod tests;
 
 use std::borrow::Cow;
 
-use camerata_api_types::system_map::{
-    CodeSpot, LookedFor, MapFault, NotDeterminedReason, PartKind, SystemMap,
-};
+use camerata_api_types::system_map::{CodeSpot, MapFault, NotDeterminedReason, SystemMap};
 
-use self::build::{Builder, Gap};
+use self::build::{Builder, Collected, Gap};
 use self::databases::Databases;
-use self::limits::Work;
+use self::limits::{Work, MAX_WALK_STEPS};
+use self::links::Sources;
 use self::services::Services;
 use crate::arch_checker::RepoView;
 
 /// The map of an app: all its repositories together. An error is a defect in the readers and never
 /// something the code of the app can cause.
 pub fn system_map(repositories: &[RepoView<'_>]) -> Result<SystemMap, MapFault> {
-    counted(repositories).map(|(map, _)| map)
+    counted(repositories, MAX_WALK_STEPS).map(|(map, _)| map)
+}
+
+/// What one repository adds to the map. An inspection reads its repositories one after the other
+/// and does not hold the files of all of them, so each is read on its own and [`join`] puts them
+/// together.
+pub struct RepositoryMap(Collected);
+
+impl RepositoryMap {
+    /// A repository of the app that could not be read: the map says so and never leaves it out.
+    pub fn not_read(repository: &str) -> Self {
+        let mut map = Builder::new(repository);
+        map.gap(Gap::new(NotDeterminedReason::FileNotRead));
+        RepositoryMap(map.finish())
+    }
+}
+
+/// Read one repository. `left_out` names the files of it that are not in `repository.files`, such
+/// as one that is too large: each that may hold a part or a connection is said to be not read.
+pub fn read_repository(repository: &RepoView<'_>, left_out: &[String]) -> RepositoryMap {
+    RepositoryMap(read(repository, left_out, MAX_WALK_STEPS))
+}
+
+/// The map of an app from what each of its repositories gave, in any order.
+pub fn join(repositories: Vec<RepositoryMap>) -> Result<SystemMap, MapFault> {
+    joined(repositories.into_iter().map(|r| r.0)).map(|(map, _)| map)
 }
 
 /// [`system_map`] with the steps it took.
-fn counted(repositories: &[RepoView<'_>]) -> Result<(SystemMap, Work), MapFault> {
+fn counted(repositories: &[RepoView<'_>], walk_steps: u64) -> Result<(SystemMap, Work), MapFault> {
+    joined(repositories.iter().map(|r| read(r, &[], walk_steps)))
+}
+
+fn joined(repositories: impl Iterator<Item = Collected>) -> Result<(SystemMap, Work), MapFault> {
     let mut services = Vec::new();
     let mut parts = Vec::new();
     let mut links = Vec::new();
     let mut not_determined = Vec::new();
     let mut work = Work::default();
-    for repository in repositories {
-        let mut map = Builder::new(repository.spec);
-        let files = &*inside(repository.files, &mut map);
-        let of = Services::read(repository.spec, files);
-        of.say_damaged(&mut map);
-        let readable = unread::read(files, &of, &mut map);
-        screens::read(files, &of, &mut map);
-        let databases = Databases::read(files, &of);
-        prisma::read(files, &databases, &mut map);
-        sql::read(repository.spec, files, &databases, &of, &mut map);
-        sql::declared_buckets(files, &of, &databases, &mut map);
-        jobs::read(files, &of, &mut map);
-        outside::read(&readable, &of, &mut map);
-        let found = map.finish();
-        services.extend(of.into_list());
+    for found in repositories {
+        services.extend(found.services);
         parts.extend(found.parts);
         links.extend(found.links);
         not_determined.extend(found.not_determined);
         work.0 = work.0.saturating_add(found.work.0);
     }
     let map = SystemMap::new(services, parts, links, not_determined)?;
-    Ok((map.looking_only_for(looked_for()), work))
+    Ok((map, work))
 }
 
-/// What this module looks for. Server addresses, messages and connections are not among it yet, and
-/// the map says so.
-fn looked_for() -> LookedFor {
-    LookedFor {
-        parts: vec![
-            PartKind::Screen,
-            PartKind::Job,
-            PartKind::Store,
-            PartKind::Bucket,
-            PartKind::OutsideService,
-        ],
-        links: Vec::new(),
+fn read(repository: &RepoView<'_>, left_out: &[String], walk_steps: u64) -> Collected {
+    let mut map = Builder::new(repository.spec);
+    let files = &*inside(repository.files, &mut map);
+    let of = Services::read(repository.spec, files);
+    of.say_damaged(&mut map);
+    unread::left_out(left_out, &of, &mut map);
+    let readable = unread::read(files, &of, &mut map);
+    let screens = screens::read(files, &of, &mut map);
+    let databases = Databases::read(files, &of);
+    let models = prisma::read(files, &databases, &mut map);
+    sql::read(repository.spec, files, &databases, &of, &mut map);
+    sql::declared_buckets(files, &of, &databases, &mut map);
+    jobs::read(files, &of, &mut map);
+    outside::read(&readable, &of, &mut map);
+    let sources = Sources {
+        files,
+        left_out,
+        services: &of,
+        databases: &databases,
+        screens,
+        models,
+        walk_steps,
+    };
+    links::read(&sources, &mut map);
+    Collected {
+        services: of.into_list(),
+        ..map.finish()
     }
 }
 

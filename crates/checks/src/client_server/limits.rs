@@ -41,7 +41,6 @@ impl Work {
         self.0.fetch_add(steps, Ordering::Relaxed) + steps
     }
 
-    #[cfg(test)]
     pub(crate) fn total(&self) -> u64 {
         self.0.load(Ordering::Relaxed)
     }

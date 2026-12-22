@@ -1,15 +1,18 @@
 //! Planted apps for the system map. Every app and name is made up.
 
 mod ids;
+mod jobs;
+mod links;
 mod parts;
 mod services;
+mod stores;
 mod whole;
 
 use camerata_api_types::system_map::{
     NotDetermined, NotDeterminedReason, Part, PartKind, SystemMap,
 };
 
-use super::limits::Work;
+use super::limits::{Work, MAX_WALK_STEPS};
 use crate::arch_checker::RepoView;
 
 pub(super) const REPO: &str = "acme/shop";
@@ -22,7 +25,8 @@ pub(super) fn owned(files: &[(&str, &str)]) -> Vec<(String, String)> {
 }
 
 pub(super) fn counted(files: &[(String, String)]) -> (SystemMap, Work) {
-    super::counted(&[RepoView { spec: REPO, files }]).expect("the map holds together")
+    let repository = [RepoView { spec: REPO, files }];
+    super::counted(&repository, MAX_WALK_STEPS).expect("the map holds together")
 }
 
 pub(super) fn map_of(files: &[(&str, &str)]) -> SystemMap {
@@ -52,4 +56,45 @@ pub(super) fn gaps(map: &SystemMap) -> Vec<String> {
     };
     let found = |n: &&NotDetermined| n.reason != NotDeterminedReason::NotLookedFor;
     map.not_determined.iter().filter(found).map(shown).collect()
+}
+
+/// `from kind to @ path:line certainty` of each link, a screen and an endpoint by their names.
+pub(super) fn linked(map: &SystemMap) -> Vec<String> {
+    let parts = map.parts_by_id();
+    let mut out: Vec<String> = map
+        .links
+        .iter()
+        .map(|l| {
+            let (from, to) = (parts[&l.from], parts[&l.to]);
+            format!(
+                "{} {} {} @ {}:{} {}",
+                from.name, l.kind, to.name, l.at.path, l.at.line, l.certainty
+            )
+        })
+        .collect();
+    out.sort();
+    out
+}
+
+/// [`gaps`] with the kind of connection, what is not read left out.
+pub(super) fn open_ends(map: &SystemMap) -> Vec<String> {
+    let of_link = map
+        .not_determined
+        .iter()
+        .filter(|n| n.reason != NotDeterminedReason::FrameworkNotRead);
+    of_link
+        .map(|n| {
+            let kind = |k: &Option<PartKind>| k.as_ref().map_or("-", |k| k.as_str()).to_string();
+            let at = n.at.as_ref();
+            format!(
+                "{} {} {} {} @ {} x{}",
+                n.reason,
+                n.link_kind.as_ref().map_or("-", |k| k.as_str()),
+                kind(&n.part_kind),
+                n.subject.as_deref().unwrap_or("-"),
+                at.map_or("-".to_string(), |a| format!("{}:{}", a.path, a.line)),
+                n.count
+            )
+        })
+        .collect()
 }

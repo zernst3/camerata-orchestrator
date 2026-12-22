@@ -134,13 +134,9 @@ fn a_place_that_only_uses_an_outside_service_is_not_named_as_a_second_one() {
 }
 
 #[test]
-fn the_map_says_which_kinds_nobody_looked_for() {
+fn the_map_looks_for_every_kind_this_build_knows() {
     let map = counted(&with(&[])).0;
-    let entries = map.not_determined.iter();
-    let kinds: Vec<_> = entries
-        .filter(|n| n.reason == NotDeterminedReason::NotLookedFor)
-        .filter_map(|n| n.part_kind.clone())
-        .collect();
-    assert_eq!(kinds, [PartKind::Endpoint, PartKind::Message]);
-    assert!(map.looked_for.links.is_empty());
+    let is_left_out = |n: &&NotDetermined| n.reason == NotDeterminedReason::NotLookedFor;
+    assert_eq!(map.not_determined.iter().find(is_left_out), None);
+    assert_eq!(map.looked_for.parts, PartKind::KNOWN);
 }

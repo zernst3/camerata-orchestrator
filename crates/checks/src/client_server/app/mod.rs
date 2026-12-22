@@ -56,6 +56,8 @@ pub struct AppCall {
     pub read: Fields,
     /// The library the request is made with.
     pub library: &'static str,
+    /// The call in the program it was read from, for readers that go on from there.
+    pub(crate) at: At,
 }
 
 /// The app side of a repository.
@@ -469,5 +471,6 @@ fn finish<'s>(
         query,
         read: read_by_callers(program, callers, &one),
         library: one.request.library.name(),
+        at: one.at,
     });
 }

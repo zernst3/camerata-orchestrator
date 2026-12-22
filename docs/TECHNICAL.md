@@ -2642,11 +2642,13 @@ findings reads them.
 - **`Link::from`** is always the part whose code makes the connection, so a link's place is in the
   repository of `from`. A job `handles` a message; the message does not point to the job.
 
-### The system map: reading the parts (`checks::system_map`, #1674)
+### The system map: reading it (`checks::system_map`, #1674)
 
-`system_map(&[RepoView])` makes the map from the code alone: no model, no network, no clock. It
-reads the parts below. Connections and server addresses are a later step, and the inspection does
-not call it before they are there.
+`system_map(&[RepoView])` makes the map from the code alone: no model, no network, no clock. An
+inspection calls `read_repository` for each repository right after its files are read and `join`
+when all are done (`server::onboard::system_map`), so it never holds the files of two. The files that
+the inspection leaves out are handed over by path and named as not read. A defect in the reader or
+a repository that can't be read is an entry in the map and never stops the inspection.
 
 | Part | Read from |
 |---|---|
@@ -2654,8 +2656,17 @@ not call it before they are there.
 | Screens | The Next.js app and pages routers |
 | Tables | The migrations of each package, through `supabase::timeline`, and Prisma schemas |
 | Buckets | `insert into storage.buckets` and `supabase/config.toml` |
-| Jobs | `vercel.json`, the Cloudflare settings (`wrangler.toml`, `wrangler.json` or `wrangler.jsonc`) and `cron.schedule` in SQL |
-| Outside services | The libraries a file imports, through the one table in `outside.rs` |
+| Jobs | `vercel.json`, the Cloudflare settings (`wrangler.toml`, `wrangler.json` or `wrangler.jsonc`), `cron.schedule` in SQL, and the timers and queue workers in the code |
+| Outside services | The libraries a file imports and the hosts it calls, through the one table in `outside.rs`. A host that is not in the table is shown by its name. |
+| Server addresses | `client_server::server`, the reader of #1640. There is no second one. |
+| Messages | The queues and events that the code sends or handles |
+
+**Connections** (`links/`). `scan.rs`, `stores.rs` and `tasks.rs` list in one pass over each file what
+its code uses: an address, a table, a bucket, a message or an outside service. `resolve.rs` finds the
+part behind each use, or the reason why there is none. `walk.rs` then follows the code of each
+screen, address and job and links it to every use it reaches. The place of a connection is the line
+of the use, also when that stands in a helper. It is `exact` when the use stands in the part's own
+code and the code names the target there, and `derived` when a helper or a rule stands between.
 
 - **Nothing is silent.** A language, a framework or a file that is not read, a name that is put
   together while the app runs and everything past a limit is one `not_determined` entry with its
@@ -2668,12 +2679,16 @@ not call it before they are there.
   `databases.rs` says which database the tables of a folder live in: migrations, a Prisma schema
   and the Supabase folder of one package are one database, so a table that two of them name is one
   part with both places. ClickHouse beside them is another database.
-- **What nobody looks for yet is said.** `looked_for()` in `mod.rs` lists the kinds this module
-  reads. Add a kind there together with its reader.
-- **Bounded.** 20,000 parts and 5,000 different gaps for one repository (`limits.rs`). Work is
-  counted in steps, and a test holds the steps for 20,000 files.
+- **A use with no part is said, and so is a part's use that nobody reaches.** `no_code_for_target`
+  is only said when all of the server was read; with a framework that is not read beside it the entry
+  is `framework_not_read`. `caller_not_shown` means that no screen, address or job leads to the use.
+- **Bounded.** 20,000 parts, 200,000 connections, 5,000 different gaps and 30 million steps of the
+  walk for one repository (`limits.rs`). Work is counted in steps, and tests hold the steps for
+  20,000 files. A part whose code was not followed to its end is named under `limit_reached`.
 - **To name one more outside service**, add a row to `COMPANIES`. A library that is not in the table
   is not named, because the code does not say that it talks to a company.
+- **To read one more database, queue or timer library**, add a row to the tables in `links/stores.rs`
+  and `links/tasks.rs`, with a planted app in `tests/`.
 
 ### Blockchain client, Anchor program and the general rules line (#855, #856 story 1)
 

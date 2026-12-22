@@ -29,6 +29,55 @@ const NOT_READ: &[(&str, &str)] = &[
     ("astro", "Astro"),
 ];
 
+/// Files that hold parts and are no code: schemas, and the settings by their whole name.
+const HOLDS_PARTS: &[&str] = &["sql", "prisma"];
+const SETTINGS: &[&str] = &[
+    "package.json",
+    "pyproject.toml",
+    "vercel.json",
+    "wrangler.json",
+    "wrangler.jsonc",
+    "wrangler.toml",
+];
+
+fn language_not_read(path: &str) -> Option<&'static str> {
+    let ending = path.rsplit_once('.').map_or("", |(_, e)| e);
+    let known = NOT_READ.iter().find(|(e, _)| *e == ending);
+    known.map(|(_, language)| *language)
+}
+
+/// Count the files that the map was not given. Documents, styles and pictures hold no part.
+pub(super) fn left_out(paths: &[String], services: &Services, map: &mut Builder) {
+    for path in paths {
+        map.work.add(1);
+        if skipped(path) {
+            continue;
+        }
+        let at = CodeSpot::new(path, 1);
+        let gap = |reason| Gap {
+            service: services.of(path),
+            at: at.is_inside().then(|| at.clone()),
+            ..Gap::new(reason)
+        };
+        if let Some(language) = language_not_read(path) {
+            map.gap(Gap {
+                subject: Some(language.into()),
+                ..gap(NotDeterminedReason::LanguageNotRead)
+            });
+            continue;
+        }
+        let name = path.rsplit('/').next().unwrap_or(path);
+        let ending = name.rsplit_once('.').map_or("", |(_, e)| e);
+        if lang_for_path(path).is_some()
+            || HOLDS_PARTS.contains(&ending)
+            || SETTINGS.contains(&name)
+            || path.ends_with("supabase/config.toml")
+        {
+            map.gap(gap(NotDeterminedReason::FileNotRead));
+        }
+    }
+}
+
 /// Count what is not read. Gives the language of each file that is.
 pub(super) fn read<'f>(
     files: &'f [(String, String)],
@@ -48,10 +97,9 @@ pub(super) fn read<'f>(
         };
         match lang_for_path(path) {
             Some(SourceLang::Rust) | None => {
-                let ending = path.rsplit_once('.').map_or("", |(_, e)| e);
-                if let Some((_, language)) = NOT_READ.iter().find(|(e, _)| *e == ending) {
+                if let Some(language) = language_not_read(path) {
                     map.gap(Gap {
-                        subject: Some(language),
+                        subject: Some(language.into()),
                         ..gap(NotDeterminedReason::LanguageNotRead)
                     });
                 }

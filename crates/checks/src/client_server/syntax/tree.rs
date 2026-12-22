@@ -202,6 +202,11 @@ impl<'s> Syntax<'s> {
         self.children(id).find(|c| self.is(*c, kind))
     }
 
+    /// Whether `node` is `of` or lies in it.
+    pub(crate) fn holds(&self, of: NodeId, node: NodeId) -> bool {
+        node.0 >= of.0 && node.0 < self.raw(of).after
+    }
+
     /// Every node of the subtree in document order, `id` first.
     pub(crate) fn subtree(&self, id: NodeId) -> impl Iterator<Item = NodeId> {
         (id.0..self.raw(id).after).map(NodeId)

@@ -2,13 +2,16 @@
 //! enters the map comes through here, so this is the one place where a secret is kept out, a name
 //! is cut to its limit and a second sighting of a part becomes the same part.
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
 use camerata_api_types::system_map::{
-    CodeSpot, Link, NotDetermined, NotDeterminedReason, Part, PartId, PartKey, PartKind, ServiceId,
+    Certainty, CodeSpot, Link, LinkKind, NotDetermined, NotDeterminedReason, Part, PartId, PartKey,
+    PartKind, Service, ServiceId,
 };
 
-use super::limits::{Work, MAX_GAPS, MAX_NAME_CHARS, MAX_PARTS};
+use super::limits::{Work, MAX_GAPS, MAX_LINKS, MAX_NAME_CHARS, MAX_PARTS};
+use super::links::Miss;
 
 /// A part as a reader of the code found it.
 pub(super) struct Found<'a> {
@@ -21,6 +24,8 @@ pub(super) struct Found<'a> {
     pub at: CodeSpot,
     /// Whether the part is made here. A place that only uses it is not kept beside the first.
     pub made: bool,
+    /// The file, for parts whose name alone does not tell two of them apart.
+    pub told_apart: Option<&'a str>,
     /// The service whose code this place is in.
     pub seen_in: Option<ServiceId>,
 }
@@ -30,7 +35,7 @@ type GapKey = (
     Option<ServiceId>,
     NotDeterminedReason,
     Option<PartKind>,
-    Option<String>,
+    Option<LinkKind>,
     Option<PartId>,
     Option<String>,
 );
@@ -43,9 +48,32 @@ struct Kept {
     seen_in: Vec<Option<ServiceId>>,
 }
 
+/// What a schedule runs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum Does {
+    /// It calls this path of the app.
+    Address(String),
+    Sql(String),
+    /// It runs the `scheduled` function of this file.
+    Worker(Option<String>),
+}
+
+/// A job from a settings file or a migration, with what it runs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct Schedule {
+    pub job: PartId,
+    pub at: CodeSpot,
+    pub does: Does,
+}
+
 pub(super) struct Builder {
     repository: String,
     parts: BTreeMap<PartId, Kept>,
+    /// By kind and name, then by the folder it is made in.
+    by_name: BTreeMap<(PartKind, String), BTreeMap<String, Vec<PartId>>>,
+    pub(super) schedules: Vec<Schedule>,
+    /// The outside services that JavaScript and TypeScript import, at the first place.
+    pub(super) imported: BTreeMap<&'static str, CodeSpot>,
     links: Vec<Link>,
     gaps: BTreeMap<GapKey, NotDetermined>,
     /// Parts and gaps past their limits.
@@ -55,10 +83,19 @@ pub(super) struct Builder {
 
 /// What one repository gives to the map.
 pub(super) struct Collected {
+    pub services: Vec<Service>,
     pub parts: Vec<Part>,
     pub links: Vec<Link>,
     pub not_determined: Vec<NotDetermined>,
     pub work: Work,
+}
+
+impl Kept {
+    fn see(&mut self, service: Option<ServiceId>) {
+        if self.seen_in.len() < 2 && !self.seen_in.contains(&service) {
+            self.seen_in.push(service);
+        }
+    }
 }
 
 impl Builder {
@@ -66,6 +103,9 @@ impl Builder {
         Builder {
             repository: repository.to_string(),
             parts: BTreeMap::new(),
+            by_name: BTreeMap::new(),
+            schedules: Vec::new(),
+            imported: BTreeMap::new(),
             links: Vec::new(),
             gaps: BTreeMap::new(),
             over: 0,
@@ -78,7 +118,11 @@ impl Builder {
         self.work.add(1);
         let (name, secret) = clean(found.name);
         // The whole name is only hashed, but a secret in it would still tell two maps apart.
-        let (whole_name, _) = clean_whole(found.name);
+        let (mut whole_name, _) = clean_whole(found.name);
+        if let Some(file) = found.told_apart {
+            whole_name.push('\n');
+            whole_name.push_str(file);
+        }
         let id = PartId::derive(&PartKey {
             kind: &found.kind,
             repository: &self.repository,
@@ -101,9 +145,7 @@ impl Builder {
             if found.at < kept.part.at {
                 kept.part.at = found.at;
             }
-            if kept.seen_in.len() < 2 && !kept.seen_in.contains(&found.seen_in) {
-                kept.seen_in.push(found.seen_in);
-            }
+            kept.see(found.seen_in);
             return Some(id);
         }
         if self.parts.len() >= MAX_PARTS {
@@ -120,6 +162,10 @@ impl Builder {
             at: found.at.clone(),
             also_at: Vec::new(),
         };
+        let by_name = (part.kind.clone(), part.name.clone());
+        let of_name = self.by_name.entry(by_name).or_default();
+        let of_folder = of_name.entry(found.home.to_string()).or_default();
+        of_folder.push(id.clone());
         self.parts.insert(
             id.clone(),
             Kept {
@@ -131,20 +177,98 @@ impl Builder {
         Some(id)
     }
 
+    /// One more use of a part that is there, by code of `service`.
+    pub(super) fn seen(&mut self, part: &PartId, service: Option<ServiceId>) {
+        if let Some(kept) = self.parts.get_mut(part) {
+            kept.see(service);
+        }
+    }
+
+    /// The parts of one kind and name that `fits` takes by their system: the ones made in `folder`,
+    /// or without any the first two of the others.
+    pub(super) fn of_name(
+        &self,
+        kind: &PartKind,
+        name: &str,
+        folder: &str,
+        fits: impl Fn(Option<&str>) -> bool,
+    ) -> Vec<PartId> {
+        let key = (kind.clone(), clean(name).0);
+        let Some(folders) = self.by_name.get(&key) else {
+            return Vec::new();
+        };
+        let system = |id: &PartId| self.parts.get(id).and_then(|k| k.part.system.as_deref());
+        let fit = |id: &&PartId| fits(system(id));
+        let near: Vec<PartId> = folders
+            .get(folder)
+            .into_iter()
+            .flatten()
+            .filter(fit)
+            .take(2)
+            .cloned()
+            .collect();
+        if !near.is_empty() {
+            return near;
+        }
+        let all = folders.values().flatten();
+        all.filter(fit).take(2).cloned().collect()
+    }
+
+    /// Whether a framework of this name is said to be not read already.
+    pub(super) fn names_framework(&self, name: &str, kind: &PartKind) -> bool {
+        self.gaps.values().any(|n| {
+            n.reason == NotDeterminedReason::FrameworkNotRead
+                && n.part_kind.as_ref() == Some(kind)
+                && (n.subject.as_deref()).is_some_and(|s| s.eq_ignore_ascii_case(name))
+        })
+    }
+
+    pub(super) fn kind_of(&self, part: &PartId) -> Option<PartKind> {
+        self.parts.get(part).map(|k| k.part.kind.clone())
+    }
+
+    pub(super) fn name_of(&self, part: &PartId) -> Option<String> {
+        self.parts.get(part).map(|k| k.part.name.clone())
+    }
+
+    /// Connect two parts of the map.
+    pub(super) fn link(
+        &mut self,
+        from: &PartId,
+        to: &PartId,
+        kind: LinkKind,
+        at: CodeSpot,
+        certainty: Certainty,
+    ) {
+        self.work.add(1);
+        if self.links.len() >= MAX_LINKS {
+            self.over = self.over.saturating_add(1);
+            return;
+        }
+        self.links.push(Link {
+            from: from.clone(),
+            to: to.clone(),
+            kind,
+            certainty,
+            at,
+            also_at: Vec::new(),
+        });
+    }
+
     /// Count something the code does not show.
     pub(super) fn gap(&mut self, gap: Gap<'_>) {
         self.work.add(1);
-        let subject = gap.subject.map(|s| clean(s).0);
+        let subject = gap.subject.map(|s| clean(&s).0);
         let key: GapKey = (
             gap.service.clone(),
             gap.reason.clone(),
             gap.part_kind.clone(),
-            None,
-            None,
+            gap.link_kind.clone(),
+            gap.part.clone(),
             subject.clone(),
         );
         if let Some(entry) = self.gaps.get_mut(&key) {
-            entry.count = entry.count.saturating_add(1);
+            entry.count = entry.count.saturating_add(gap.count);
             if gap.at.is_some() && (entry.at.is_none() || gap.at < entry.at) {
                 entry.at = gap.at;
             }
@@ -157,8 +281,11 @@ impl Builder {
         let entry = NotDetermined {
             service: gap.service,
             part_kind: gap.part_kind,
+            link_kind: gap.link_kind,
+            part: gap.part,
             subject,
             at: gap.at,
+            count: gap.count,
             ..NotDetermined::new(&self.repository, gap.reason)
         };
         self.gaps.insert(key, entry);
@@ -188,6 +315,7 @@ impl Builder {
             })
             .collect();
         Collected {
+            services: Vec::new(),
             parts,
             links: self.links,
             not_determined,
@@ -201,8 +329,12 @@ pub(super) struct Gap<'a> {
     pub reason: NotDeterminedReason,
     pub service: Option<ServiceId>,
     pub part_kind: Option<PartKind>,
-    pub subject: Option<&'a str>,
+    pub link_kind: Option<LinkKind>,
+    /// The end that is known.
+    pub part: Option<PartId>,
+    pub subject: Option<Cow<'a, str>>,
     pub at: Option<CodeSpot>,
+    pub count: u32,
 }
 
 impl Gap<'_> {
@@ -211,8 +343,20 @@ impl Gap<'_> {
             reason,
             service: None,
             part_kind: None,
+            link_kind: None,
+            part: None,
             subject: None,
             at: None,
+            count: 1,
+        }
+    }
+
+    /// The gap of an end that is not shown.
+    pub(super) fn of(miss: Miss) -> Self {
+        Gap {
+            part_kind: miss.kind,
+            subject: miss.subject.map(Cow::Owned),
+            ..Gap::new(miss.reason)
         }
     }
 }

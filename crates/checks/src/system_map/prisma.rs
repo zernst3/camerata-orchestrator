@@ -1,12 +1,21 @@
 //! The tables of a Prisma schema: each `model`, under the table name its `@@map` gives.
 
+use std::collections::BTreeMap;
+
 use camerata_api_types::system_map::{CodeSpot, PartKind};
 
 use super::build::{Builder, Found};
 use super::databases::Databases;
 use crate::model_calls::skipped;
 
-pub(super) fn read(files: &[(String, String)], databases: &Databases<'_>, map: &mut Builder) {
+/// Read the tables. Gives the table of each model by the name the client has for it: `prisma.order`
+/// for `model Order`.
+pub(super) fn read(
+    files: &[(String, String)],
+    databases: &Databases<'_>,
+    map: &mut Builder,
+) -> BTreeMap<String, String> {
+    let mut tables = BTreeMap::new();
     for (path, text) in files {
         map.work.add(1);
         if !path.ends_with(".prisma") || skipped(path) {
@@ -21,14 +30,22 @@ pub(super) fn read(files: &[(String, String)], databases: &Databases<'_>, map: &
                 system: database.system,
                 at: CodeSpot::new(path, model.line),
                 made: true,
+                told_apart: None,
                 seen_in: database.service.clone(),
             });
+            let mut letters = model.name.chars();
+            if let Some(first) = letters.next() {
+                let client = first.to_lowercase().chain(letters).collect();
+                tables.insert(client, model.table);
+            }
         }
     }
+    tables
 }
 
 /// One `model` block.
 struct Model {
+    name: String,
     /// The table: the name in `@@map("orders")`, else the model's own.
     table: String,
     line: u32,
@@ -44,8 +61,10 @@ fn models(text: &str) -> Vec<Model> {
             .and_then(|rest| rest.split_whitespace().next())
         {
             open = true;
+            let name = name.trim_end_matches('{').to_string();
             out.push(Model {
-                table: name.trim_end_matches('{').to_string(),
+                table: name.clone(),
+                name,
                 line: u32::try_from(i + 1).unwrap_or(u32::MAX),
             });
         } else if line.starts_with('}') {
