@@ -122,7 +122,7 @@ fn a_different_seed_gives_different_data() {
 fn fixtures_cover_every_state() {
     let unique: BTreeSet<&str> = FIXTURE_IDS.iter().copied().collect();
     assert_eq!(unique.len(), FIXTURE_IDS.len(), "no id is listed twice");
-    assert_eq!(FIXTURE_IDS.len(), 79);
+    assert_eq!(FIXTURE_IDS.len(), 81);
     for id in FIXTURE_IDS {
         assert!(fixture(id).is_some(), "no fixture for {id}");
     }
@@ -626,6 +626,15 @@ fn tree_states_show_what_their_names_promise() {
         panic!()
     };
     assert!(narrow.narrow && narrow.selected_site.is_some());
+
+    for id in ["tree/rule-text", "tree/rule-text-1280"] {
+        let Body::Tree(long) = body(id) else {
+            panic!("{id}")
+        };
+        let rows: Vec<_> = long.pages.values().flat_map(|p| p.rows.iter()).collect();
+        assert!(rows.len() >= 10, "{id} has {} rows", rows.len());
+        assert!(rows.iter().all(|r| r.headline.len() > 200), "{id}");
+    }
 }
 
 #[test]

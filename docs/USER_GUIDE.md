@@ -1395,6 +1395,19 @@ fresh scan starts a new session; a crash mid-scan just re-runs the scan).
    at the reviewer's pace (the median of the last 50 decisions' active time times the findings still undecided);
    before that it shows nothing rather than guess.
 
+   **The timer runs in the Tree lane too.** The Review tab's Tree lane feeds the same timer, with
+   the same rules: its strip shows the same `Review timer ...` text and **Pause** / **Resume**
+   button (Tab reaches it and it takes no key of its own; after it is used the tree gets the
+   keyboard back). Putting the cursor on a group or a site row, or opening a group, starts it;
+   keys and clicks in the lane count as activity. Every decision made in the Tree is recorded the
+   way a Flat view decision is: a single row, and each group decision (Confirm all, Ignore all,
+   False positive all, Tech debt all, a ruling on a place) records each row it wrote, with the
+   decision's time split across them. A merge or a ruling on a row the engine threw out, made in
+   the site detail, is recorded too (putting a thrown-out row back into review is not a
+   decision). Undo takes the rows back out of the record. There is one timer for the inspection:
+   time spent in the Tree and in the Queue adds up in one record, and switching between them
+   neither resets it nor counts anything twice. The Escalations lane does not feed it yet.
+
    **Order of the Queue.** The **Order** select above the table cuts the Queue four ways.
    **Curated** (the default) is severity, then kind, then the cheapest deviations first, grouped by
    rule then file. **By file** groups by file (in path order) then rule, with the rows in line order,
@@ -1678,18 +1691,98 @@ no Task is to do.
 The tree is the main place to work. The left column is the tree and the right column is the detail
 of whatever the cursor is on (a node or a place).
 
-- **Nodes.** The tree has three levels: an **area** (a category such as security), a **rule**, and
-  a **rule group** (the places of one rule that share one cause). A node
-  header has an arrow (Open or Close), a green check when every place under it is decided, its label
-  and a "N flags" tag when the group reviewer flagged it, then a counts line such as
-  `312 sites · 4 esc · 2 outl · 12 new · 298 decided`. The words are: `esc` escalated, `outl`
-  outliers, `new` new since a decision, `stale` stale, `held` held, `decided` decided. The review
-  screens call a place a "site".
-- **Opening a node** loads its sites in pages ("N of M loaded"; **Show next N of M remaining**;
-  "Loading sites"; a failed page shows its reason and **Retry**).
-- **The site table** has these columns: a checkbox (only on an outlier), **Markers**, **Severity**,
-  **Kind**, **File:line**, **Headline**, **Stage 1**, **Stage 2** and **Decision**. At most two
-  markers are shown; the rest fold into `+N` with a tooltip that lists them.
+- **One table.** The Tree lane is one table with one header for the whole table. The area, the
+  rule and the rule group are nested group rows: an arrow (Open or Close), a green
+  check when every place under it is decided, its label, a "N flags" tag when the group reviewer
+  flagged it, and a counts line such as `312 sites · 4 esc · 2 outl · 12 new · 298 decided`. A long
+  title or counts line wraps onto a second line of the row, and the arrow stays on the first. The
+  words are: `esc` escalated, `outl` outliers, `new` new since a decision, `stale` stale, `held`
+  held, `decided` decided. The review screens call a place a "site".
+- **Opening a group** shows its sites in the same table. The first page of every group is read
+  when the lane opens, so every group is there to open; a group with more than one page says
+  "Show next N of M remaining" and "N of M loaded" in its row, and a failed page shows its reason
+  and **Retry**.
+- **The columns** are a checkbox (only on an outlier), **Markers**, **Severity**, **Kind**,
+  **File:line**, **Headline**, **Stage 1**, **Stage 2**, **Decision** and **Ask**. At most two
+  markers are shown; the rest fold into `+N` with a tooltip that lists them. Every column can be
+  dragged wider by the border of its header. The widths are kept for this table across reloads,
+  and **Reset widths** above the table puts every column back to its default (it is off while
+  nothing has been dragged). A cell that is longer than its column shows its full text when you
+  hover it, and words are never broken in the middle. **File:line** is cut from the left when it
+  does not fit, so the end of the path and the line always show; hover it for the full path and the
+  repository. The file name shows whole from a window about 1440 pixels wide (for example
+  `api/src/users13.ts:341`), and more of the path shows the wider the window is. Every chip and
+  button shows whole, and a header is never cut. The other columns have the width their content
+  needs, and **File:line** and **Headline** share the room that is left, so a wider window gives
+  both more. In a window too narrow for all the columns (with the detail beside the table, from
+  1101 up to about 1140 pixels wide) the table
+  scrolls sideways inside its own box; it never runs under the detail and no column is cut off.
+  A column you drag wider takes room from **Headline** and **File:line**, which never get narrower
+  than their header and about 67 pixels: when a drag (or a saved width in a smaller window) leaves
+  them no more room, the table scrolls sideways inside its box instead. **Reset widths** puts the
+  table back to its first size. A headline takes two lines at most and then ends in an ellipsis; hover
+  it for the whole text, or open the row and read it in the detail. The detail beside the table is
+  380 to 520 pixels wide and the table takes the rest of the window, so at least ten rows fit the
+  table at 1280 and at 1440 pixels wide.
+  On a Linux machine without the Inter font, the page uses DejaVu Sans scaled to Inter's size, so
+  the columns, headers and line counts stay the same.
+- **State tabs, chips and search.** Above the table, the tabs **All**, **Unresolved**,
+  **Confirmed**, **Ignored**, **False positive**, **Tech debt**, **Merged** and **Held** show only
+  the rows in that state (a row put back from the engine's thrown-out set is Unresolved until you
+  rule on it). The chips **Escalated**, **Outliers**, **Possible duplicates** and **Possible false
+  positives** narrow the tab further; with two on, a row must carry both. The search box takes
+  words and shows the rows that contain every one of them in their rule, file and line, headline or
+  detail, in any order. "N of M rows shown" says how many of the rows read are shown, and **Clear
+  filters** brings every row back. The keys skip a row the view hides. The tabs, the chips and the
+  search see only the sites that have been read: a group reads its first 500 sites and the rest on
+  **Show next**. Whenever some are not read, a line under the tabs says so ("2,112 sites are not
+  read yet and are not searched") with **Read them**, which reads every page that is left. While
+  the lane is still reading it says "Loaded 12,500 of 30,112 sites", and when a group could not be
+  read it says "N groups could not be read" with **Retry**. A decision on a group or a batch
+  covers every site of the group, including the ones the view hides, and its prompt says "including
+  N the view hides". An outlier you ticked is unticked when a view hides its row. The keys keep working after you click a tab, a chip, **Clear filters**, **Read them** or a group's arrow: click the Confirmed tab, then work down it with the arrows and the letters (C, I, F, T act on the row the cursor is on; when your decision takes that row out of the tab, press Down for the next one first: until then the letters decide nothing and the app says so, and a second letter pressed while a row is still being saved is not saved). Only Enter and Space belong to the button that has the focus. A decision reloads only the groups it changed, and a group you read past its first 500 sites keeps those rows, with the cursor on them.
+- **Order, Export CSV and the palette (#1588).** The **Order** select above the table has two
+  orders. **Category first** (the default) shows the rows under their area, rule and group rows.
+  **Flat** shows every row that has been read in one list with no group rows, in the same order,
+  so a closed group's rows show too, and the arrow keys walk the rows (Left has no group to go to
+  and keeps the row). A cursor on a group when you pick **Flat** goes to that group's first row.
+  The order is saved with the inspection, in the same place the Queue's Order select saved its
+  choice, so it comes back after a reload: the Queue's **Critical first** reads as **Flat** here
+  and its other three orders read as **Category first**. **Export CSV** saves the rows the table
+  shows, in the order it shows them: the state tab, the chips and the search decide the rows, and
+  a closed group's rows are in the file too. The file is `camerata-review.csv`, one line per row,
+  with the repository, the area, the rule and the group, then severity, kind, path, line,
+  headline, Stage 1, Stage 2, decision, the hold reason, the markers and the site key. A cell a
+  spreadsheet would read as a formula is written as text. The command palette (Ctrl+K or Cmd+K)
+  has, while the Tree lane shows, a line for the order the table is not in ("Order the table:
+  Flat") and **Export CSV of the rows shown**.
+- **The row's detail** cites the rule's standard ("Cited standard": the option you chose for the
+  rule, else the rule's title) and, once the cursor rests on the row, shows the code around it
+  (three lines either side, the row's line marked) under the snippet, read at the commit the
+  repository was inspected at. When the code cannot be read the detail shows the snippet alone.
+- **Jumping to another finding.** These are links: "Possible duplicate of RULE at file:line", the
+  other causes at the same place, "Go to carrier", a merged row's "Go to it" (and its Decision cell
+  in the table) and each outlier listed in a group's detail. A jump opens the named finding's group,
+  scrolls it into view, selects it and opens its detail. If the state tab, a chip or the search
+  would hide that finding, the jump switches to the finding's own tab or clears what hides it, so
+  you always land on it. A **Back to RULE at file:line** button then appears above the detail and
+  returns you to the row you left (and puts the view back the way that row needs). It is one step:
+  after you use it the button goes.
+- **Back to a lane.** When a row in the Escalations or the Engine Check lane opens a finding in
+  the Tree, **Back to Escalations** (or **Back to Engine Check**) appears above the lane and
+  returns you to the lane you came from. It is one step as well.
+- **The Queue's columns** (the Flat view) work the same way: every column can be dragged wider,
+  the widths are kept across reloads, **Reset widths** puts them back, and no header is cut off.
+  Double-click a border to reset one column.
+- **What changed (#1137), the merge.** The Tree lane's table is now one table with one header (it
+  was a table for every group), with columns you can drag and reset, group rows whose title, counts and buttons start on the
+  line of the arrow (they wrap onto a second line when the window is narrow), state
+  tabs, chips and a search box, and links that jump (with Back to) from a possible duplicate, a
+  merged row, a "decided with" pointer and a group's outliers. A jump that the view would hide
+  switches the tab or clears the filter. The Escalations lane is still its own table; only the
+  Tree lane is this table so far. Since #1588 the Tree lane's table also has the Queue's flat list
+  (the **Flat** order), **Export CSV** of what it shows, and the Queue pane's cited standard and
+  code around the row.
 - **The node detail** shows the crumb (area > rule > group), the title, the cause, then
   **Summary (model)** or **Summary (edited by you)** with an **Edit** button, then two more texts,
   **Why it matters to the business** and **Why it matters technically**, each with its own **Edit**
@@ -2113,10 +2206,10 @@ the engine, internal only, never in a client export".
 
 ### The Flat view
 
-The **Flat view** is the Queue (§3): the five triage tables (Unresolved, Confirmed, Ignored, Tech
-debt, False positive), the Order select, the progress strip with the review timer, the stacked view,
-the code viewer and the command palette. Its detail pane shows the same fields as the tree's and
-takes the keys in §19.
+The flat list is now the Tree lane's table with **Order** set to **Flat** (§3a, The Tree lane).
+The **Flat view** lane says so and has one button, **Show the flat list**, which sets the order to
+**Flat** and opens the Tree lane. It no longer sends you to the Queue. The Queue (§3) is still on
+the results screen as its own tab while the one table takes over the rest of what it does.
 
 ### The Settings lane
 
@@ -5951,8 +6044,9 @@ example and a diagram, is in the [key to the grouping words](GROUPING_KEY.md).
   unsure row decided with its Fix reads **Reviewed with others like it**, and the PDF says it was shown
   and decided on its own or together with the others of its fix. The wire value of the second is
   still `reviewed_as_pattern:<node>`; it is not a **Pattern** (below).
-- **Review timer**: the internal clock on the Flat view's strip (§3).
-- **Order**: how the Queue is cut (Curated, By file, By rule, Critical first).
+- **Review timer**: the internal clock on the Flat view's strip and the Tree lane's strip (§3).
+- **Order**: how the Queue is cut (Curated, By file, By rule, Critical first), and how the Tree
+  lane's table lays out its rows (Category first or Flat). The two share one saved choice.
 - **Stack** (the stacked view): every row of a rule (Flat view) or of a rule group (tree) as cards with
   code, to decide together.
 - **Code viewer**: the file as it was at the inspected commit.
@@ -6229,9 +6323,13 @@ above. A control not listed has its own heading in the section named for its scr
 | Review screen | Lane tabs and `1` to `5`, progress strip | 3a |
 | Tree lane | Node arrows, counts, flags, Summary **Edit**, two "why" **Edit** buttons | 3a |
 | Tree lane | **Confirm all**, **Ignore all**, **False positive all**, **Tech debt all**, outlier checkboxes, **Apply to them too**, **Keep their own** | 3a |
-| Tree lane | Site table, markers, **Undo**, **Retry** | 3a |
+| Tree lane | The one table (group rows, rows, markers), column drag, **Reset widths**, **Undo**, **Retry** | 3a |
+| Tree lane | State tabs (All, Unresolved, Confirmed, Ignored, False positive, Tech debt, Merged, Held), the four chips, the search box, **Clear filters**, **Read them**, **Retry** on "groups could not be read" | 3a |
+| Tree lane | **Back to** (row), **Back to** (lane: Escalations or Engine Check) | 3a |
+| Tree lane | **Order** (Category first, Flat), **Export CSV**, the palette's "Order the table" and "Export CSV of the rows shown", the detail's "Cited standard" and code around the row | 3a |
+| Flat view lane | **Show the flat list** | 3a |
 | Site detail | Fields' **edit** buttons, **Merge into**, **Add finding**, move to rule group | 3a |
-| Site detail | **Possible duplicate of**, **merge into**, **Also matches**, **Decide alone**, **Carried by**, **Go to carrier** | 3a |
+| Site detail | **Possible duplicate of**, **merge into** and **Go to it**, **Also matches**, **Decide alone**, **Carried by**, **Go to carrier**, the outlier links of a group | 3a |
 | Site detail | **Possible false positive** | 3a, 20 |
 | Site detail | **Reapply**, **Discard**, **record acknowledgement** | 3a |
 | Escalations lane | **Change**, two looks, **Show below the line**, **Hide the candidates**, **Show N more** | 3a |

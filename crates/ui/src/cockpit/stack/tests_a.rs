@@ -502,6 +502,7 @@ impl Respond for Answerer {
 }
 
 async fn serve(status: &'static str) -> MockServer {
+    super::super::pane_context::send_requests_here();
     let server = MockServer::start().await;
     Mock::given(method("POST"))
         .and(path("/api/onboard/finding-context/batch"))
