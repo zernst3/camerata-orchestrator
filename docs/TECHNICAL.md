@@ -14321,10 +14321,29 @@ reached in this order:
    cost of one piece (plus its joints calls). An agent finder run's later stages still open (the
    group review, the fix text of each repository) are priced from the plan's `later_stages` (#891):
    each part's figure less what its stored calls already cost, "projected at API prices by the
-   pre-flight". A part still open whose stored calls already cost its whole figure or more (the
-   pre-flight under-guessed) has work left of a cost no figure knows: it is named after "not
-   priced:" ("group review (its stored calls already cost its whole pre-flight figure, so what is
-   left is not known)"), never priced at $0.00. Their calls owed again are in that figure, so they are not priced
+   pre-flight". Those figures scale by the problems the finder really found against the problems
+   the pre-flight assumed, through the same `cost_checkpoint::scaled_later_stages_usd` function
+   the live cost checkpoint uses (#1104): while the finder is open, the problems found so far are
+   first scaled to the planned pieces, with a piece cut in halves counted as the fraction it is
+   (4.5 of 5), never rounded up to a whole piece. More problems than assumed scales the figure up,
+   never under-counting. While the finder is open and has found no problem yet, the later stages
+   keep the pre-flight assumption: there is no data to scale from yet, and scaling to zero would
+   under-count. Each finished finder piece records its problem count in its stored piece (the
+   finder writes the `StoredPiece` the resume reader parses, so the field has one definition); a
+   piece written before the count was recorded keeps the pre-flight figure standing rather than
+   scaling to zero. The basis words the real count and the projection separately in whole numbers
+   ("9 problems found in 3 of 5 pieces, about 15 expected, against 12 assumed"). The finder counts
+   as finished only when its Scan part is done as well as its stored pieces reaching the plan:
+   stored pieces at or above the plan while the Scan part is still open leave the later stages at
+   the pre-flight assumption and never mark them "not needed". Once the finder has finished and
+   found no problem, a later stage with no stored calls is named after "not priced:" as "group
+   review (not needed: the finder found no problems)", with no dollar figure. A part still open
+   whose stored calls already cost its scaled figure or more has work left of a cost no figure
+   knows: it is named after "not priced:" ("group review (it has already cost more than the scaled
+   figure, so what is left cannot be estimated)"), never priced at $0.00. A part still open whose
+   scaled figure leaves less than a cent with nothing paid on it reads "not priced" with the true
+   reason ("group review (the scaled figure leaves less than a cent, so what is left cannot be
+   estimated)"), never $0.00. Their calls owed again are in that figure, so they are not priced
    twice. The agent finder calls no model for calibration, the alternatives or the detail (the
    finder rates and writes each finding itself), so those parts are not model work for it. A run
    with nothing stored, and a run whose finder and fix stage are done, both read "up to" with the
@@ -14334,10 +14353,18 @@ reached in this order:
    (`an_agent_finder_run_that_stored_nothing_is_priced_in_full_from_its_plan`,
    `a_partly_finished_agent_finder_run_prices_only_the_stages_left`,
    `a_later_stage_with_no_figure_is_named_not_priced`,
-   `a_later_stage_that_already_cost_its_figure_is_named_not_priced_never_free`).
+   `a_later_stage_that_already_cost_its_figure_is_named_not_priced_never_free`,
+   `resume_basis_names_the_real_count_and_the_projection_while_the_finder_is_open`,
+   `a_later_stage_paid_more_than_its_scaled_figure_is_named_not_priced`,
+   `a_finder_open_with_no_problems_found_keeps_the_preflight_later_stage_figure`,
+   `a_finished_finder_with_no_problems_makes_a_later_stage_not_needed`,
+   `resume_scales_fractional_pieces_without_rounding_up`,
+   `a_stored_piece_problem_count_reads_back_through_line_problems`,
+   `a_finder_with_pieces_at_the_plan_while_scan_is_open_is_not_finished`,
+   `a_scaled_later_stage_below_a_cent_with_nothing_paid_is_named_not_priced`).
 
 Work nothing prices (no call stored to average, no pre-flight figure left, a later stage whose model
-has no list price, a later stage whose stored calls already cost its whole figure, or the later
+has no list price, a later stage whose stored calls already cost its scaled figure, or the later
 stages of a plan kept before #891) is named after "not
 priced:", and the figure reads "at least $X", or "not known" when nothing at all is priced. A part
 that has not run is never shown as costing $0.00.
