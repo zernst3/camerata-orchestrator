@@ -147,7 +147,7 @@ fn no_ai_preflight(repos: usize, file_warning: bool, refused: bool) -> Preflight
         total_files: (1..=repos).map(|n| 40 + n).sum(),
         total_lines: (1..=repos).map(|n| 3_000 + 210 * n).sum(),
         warnings: file_warning
-            .then(|| "warning: acme/service-01/seeds/data.js is over the 1 MB file size limit")
+            .then_some("warning: acme/service-01/seeds/data.js is over the 1 MB file size limit")
             .into_iter()
             .map(str::to_string)
             .collect(),
