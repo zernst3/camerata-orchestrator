@@ -124,12 +124,20 @@ fn guard(state: &AppState, id: &str) -> Result<(), Response> {
     Ok(())
 }
 
+#[cfg(test)]
+thread_local! {
+    /// How many reviewed reports this thread has built.
+    pub(crate) static REVIEWS_BUILT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// The latest inspection sealed with the project's restores, and the overlay over it.
 pub(crate) fn review_of(
     state: &AppState,
     id: &str,
     latest: &InspectionEntry,
 ) -> (SealedReport, ReviewedReport) {
+    #[cfg(test)]
+    REVIEWS_BUILT.with(|n| n.set(n.get() + 1));
     let decisions = state.decisions.list(id);
     let restored = restored_keys_of(&state.decisions.active(id));
     let sealed = latest.report.clone().seal_with_restored(&restored);

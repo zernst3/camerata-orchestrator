@@ -212,6 +212,14 @@ async fn decide(state: &AppState, id: &str, req: &NewDecisionReq) -> Response {
         engine_version: env!("CARGO_PKG_VERSION"),
         now: &when,
     };
+    // Building the reviewed report reads every row of the inspection, and a Confirm all in the
+    // Queue sends one request per row. A decision on one row needs it only for the stale decision
+    // waiting on a moved row, so with no moved row it is not built (#1103).
+    if matches!(req.scope, Scope::Site)
+        && super::stale::moved_sites(state, id, &latest).0.is_empty()
+    {
+        return record_one_site(state, id, req, None, ctx);
+    }
     // The reviewed report the screens show: the stale list below and a group decision's holds
     // are both read from it.
     let (_, reviewed) = crate::edits::routes::review_of(state, id, &latest);
@@ -222,34 +230,7 @@ async fn decide(state: &AppState, id: &str, req: &NewDecisionReq) -> Response {
     let recorded = match &req.scope {
         Scope::Site => {
             let pending = stale.get(req.key.trim()).cloned();
-            let sent = req
-                .replaces
-                .as_deref()
-                .map(str::trim)
-                .filter(|r| !r.is_empty());
-            // The screen named the stale decision it showed: it must still be the one waiting,
-            // or the reviewer decided against a screen that is out of date (fail closed).
-            if let Some(sent) = sent {
-                if pending.as_deref() != Some(sent) {
-                    return refusal(
-                        StatusCode::CONFLICT,
-                        REPLACES_CHANGED_CODE,
-                        REPLACES_CHANGED_MESSAGE,
-                    );
-                }
-            }
-            let with_link = NewDecisionReq {
-                replaces: pending,
-                ..req.clone()
-            };
-            state
-                .decisions
-                .record_site(id, &with_link, ctx)
-                .map(|decision| DecisionRecorded {
-                    replaced: usize::from(decision.replaces.is_some()),
-                    decision,
-                    inherited_count: 0,
-                })
+            return record_one_site(state, id, req, pending, ctx);
         }
         Scope::Node(node_id) => {
             // The tree the screens show: the reviewed report's, which holds the rows the reviewer
@@ -410,10 +391,53 @@ async fn decide(state: &AppState, id: &str, req: &NewDecisionReq) -> Response {
                 })
         }
     };
+    answer(recorded)
+}
+
+fn answer(recorded: Result<DecisionRecorded, DecisionStoreError>) -> Response {
     match recorded {
         Ok(done) => (StatusCode::OK, Json(done)).into_response(),
         Err(e) => store_refusal(&e),
     }
+}
+
+/// Record a decision on one row. `pending` is the stale decision waiting on it, when the row moved
+/// since that decision was made: the new record names it as replaced.
+fn record_one_site(
+    state: &AppState,
+    id: &str,
+    req: &NewDecisionReq,
+    pending: Option<String>,
+    ctx: DecisionCtx<'_>,
+) -> Response {
+    let sent = req
+        .replaces
+        .as_deref()
+        .map(str::trim)
+        .filter(|r| !r.is_empty());
+    // The screen named the stale decision it showed: it must still be the one waiting, or the
+    // reviewer decided against a screen that is out of date (fail closed).
+    if sent.is_some() && pending.as_deref() != sent {
+        return refusal(
+            StatusCode::CONFLICT,
+            REPLACES_CHANGED_CODE,
+            REPLACES_CHANGED_MESSAGE,
+        );
+    }
+    let with_link = NewDecisionReq {
+        replaces: pending,
+        ..req.clone()
+    };
+    answer(
+        state
+            .decisions
+            .record_site(id, &with_link, ctx)
+            .map(|decision| DecisionRecorded {
+                replaced: usize::from(decision.replaces.is_some()),
+                decision,
+                inherited_count: 0,
+            }),
+    )
 }
 
 /// Whether a row rated `severity` stops a ruling on the whole place (#333):
