@@ -1,0 +1,446 @@
+# Corpus review, Q1 2027 sweep, issue #1221 part C, second group. Domain: firebase.
+# Proposals only: no rule was changed. The owner decides. Pages were opened on 2026-12-22.
+#
+# Counts: 13 rules. CURRENT 8, SHIFTED 3, UNCERTAIN 2.
+#
+# SHIFTED (3), most serious first; the exact text proposed is in should_say of each entry:
+# - FIREBASE-FUNCTIONS-AUTH-1 [high]
+#   Accept: a function that writes with the Admin SDK and checks only App Check is silent today. In
+#   crates/checks/src/firebase/functions.rs line 460 `verifyToken(` counts the same as `verifyIdToken(` and
+#   `authPolicy` appears nowhere in the checkers, so a protected callable can be reported.
+# - FIREBASE-ADMIN-SDK-CLIENT-1 [low]
+#   Accept: the finding stays right, only the words we put in the publisher's mouth are gone from the page.
+# - FIREBASE-RULES-AUTH-ONLY-1 [low]
+#   Accept: a wording repair. The verdicts of the rule do not change.
+#
+# UNCERTAIN (2), most serious first; the question for the owner is in recommend of each entry:
+# - FIREBASE-RULES-OWNERSHIP-1 [medium]
+#   Question: keep the finding at high although the publisher prints the pattern? Suggested: yes, because
+#   the incoming document is whatever the caller sends and add to the finding "Firebase's own guide shows
+#   this form in one example and the safe form in two others", so a client who copied it is not surprised.
+# - FIREBASE-STORAGE-RULES-OPEN-1 [low]
+#   Question: is the public folder a requirement or our preference? Suggested: keep the finding held as it
+#   is and change the last sentence of the directive to "Outside that folder an unconditional read is a
+#   deliberate choice that the project states, such as a public profile picture."
+#
+# Across this domain:
+# - All 21 cited addresses opened. The current major versions are 16 for the Firebase CLI, 7 for
+# firebase-functions, 14 for the Admin SDK, 13 for the JavaScript SDK and 6 for the rules test library. The
+# calls the rules name are still in the documentation opened today. The one listed as deprecated is
+# `authPolicy`, which no rule names.
+# - CWE: the pages for CWE-284, 269 and 200 say mapping to them is discouraged and the CWE-284 page names
+# reports of broken access control as the usual misuse. Seven rules here print one of them on the finding.
+# CWE-862 (missing authorization) and CWE-863 (incorrect authorization) are the ones the page suggests.
+# - Contradiction between rules: FIREBASE-APP-CHECK-1 says that App Check does not decide what a user may
+# do, FIREBASE-FUNCTIONS-AUTH-1 accepts it as the check of the caller.
+# - Firebase's own examples of a role read from a document (get on the user document) do not say that the
+# field must be locked against its owner. FIREBASE-ADMIN-CLAIMS-1 is right to report it and the finding will
+# surprise a client who copied the example.
+
+[[entry]]
+rule = "FIREBASE-ADMIN-CLAIMS-1"
+rule_version = 3
+verdict = "CURRENT"
+reason = "Both pages confirm the two ways to hold a role, a custom claim or a document read with get() and that claims are set only from a privileged server. That a user who can write their own role document can promote themselves follows from how the rules are evaluated."
+
+[[entry.sources]]
+title = "Basic Security Rules | Firebase Security Rules"
+address = "https://firebase.google.com/docs/rules/basics"
+version = "2026-12-18"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "Control Access with Custom Claims and Security Rules | Firebase Authentication"
+address = "https://firebase.google.com/docs/auth/admin/custom-claims"
+version = "2026-12-18"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry]]
+rule = "FIREBASE-ADMIN-SDK-CLIENT-1"
+rule_version = 3
+verdict = "SHIFTED"
+reason = "The principle is confirmed: the Admin SDK is a server library with full administrator privileges. The sentence that the setup guide \"asks for extremely high security awareness\" is not on the page today: it now warns to avoid exported service account keys and to use Application Default Credentials."
+since = "unknown (setup page updated 2026-12-18)"
+should_say = "In `why` replace \"Firebase's setup guide asks for extremely high security awareness around the service account key.\" with \"Firebase's setup guide warns against exported service account keys and says that a leaked one lets anyone sign tokens for any user of the project.\" In the remediation replace \"rotate the key, then rebuild\" with \"delete the key, use Application Default Credentials instead of a key file where the server allows it, then rebuild\"."
+seriousness = "low"
+recommend = "Accept: the finding stays right, only the words we put in the publisher's mouth are gone from the page."
+
+[[entry.sources]]
+title = "Add the Firebase Admin SDK to your server"
+address = "https://firebase.google.com/docs/admin/setup"
+version = "2026-12-18"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "Learn about and manage API keys for Firebase | Firebase Documentation"
+address = "https://firebase.google.com/docs/projects/api-keys"
+version = "2026-12-18"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry]]
+rule = "FIREBASE-APP-CHECK-1"
+rule_version = 3
+verdict = "CURRENT"
+reason = "The App Check page and the callable functions guide still advise it before launch, enforceAppCheck is still the option name in firebase-functions 7 and low severity fits a control the publisher says prevents \"some, but not all\" abuse. App Check now also covers SQL Connect, AI Logic and, in preview, Authentication, which the directive could name."
+
+[[entry.sources]]
+title = "Firebase App Check"
+address = "https://firebase.google.com/docs/app-check"
+version = "2026-12-18"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "Enable App Check enforcement for Cloud Functions | Firebase App Check"
+address = "https://firebase.google.com/docs/app-check/cloud-functions"
+version = "2026-12-18"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "Call functions from your app | Cloud Functions for Firebase"
+address = "https://firebase.google.com/docs/functions/callable"
+version = "2026-12-18"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "https.CallableOptions interface | Cloud Functions for Firebase"
+address = "https://firebase.google.com/docs/reference/functions/2nd-gen/node/firebase-functions.https.callableoptions"
+version = "2026-11-04"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "Get started using App Check with reCAPTCHA Enterprise in web apps | Firebase App Check"
+address = "https://firebase.google.com/docs/app-check/web/recaptcha-enterprise-provider"
+version = "2026-12-18"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "Get started using App Check in Flutter apps | Firebase App Check"
+address = "https://firebase.google.com/docs/app-check/flutter/default-providers"
+version = "2026-12-18"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry]]
+rule = "FIREBASE-FUNCTIONS-AUTH-1"
+rule_version = 4
+verdict = "SHIFTED"
+reason = "Verifying the ID token and checking request.auth are confirmed. The rule also accepts an App Check token as proof of the caller, but the publisher says App Check attests the app and not the user, so a stranger using the real app passes. The callable option authPolicy, now deprecated, is a real check that the rule does not know."
+since = "unknown (App Check and callable pages updated 2026-12-18)"
+should_say = "In the label replace \"verify a Firebase ID token or App Check token before acting\" with \"verify a Firebase ID token before acting\". In the directive replace \"answering 403 on failure or verifies an App Check token\" with \"answering 403 on failure. An App Check token shows that the request comes from the app and does not identify the user, so it counts only where any user of the app may do the work\". In `qualifies` replace \"calls no authentication helper and is not wrapped by one\" with \"calls no authentication helper, sets no `authPolicy` option and is not wrapped by one\"."
+seriousness = "high"
+recommend = "Accept: a function that writes with the Admin SDK and checks only App Check is silent today. In crates/checks/src/firebase/functions.rs line 460 `verifyToken(` counts the same as `verifyIdToken(` and `authPolicy` appears nowhere in the checkers, so a protected callable can be reported."
+
+[[entry.sources]]
+title = "Verify ID Tokens | Firebase Authentication"
+address = "https://firebase.google.com/docs/auth/admin/verify-id-tokens"
+version = "2026-12-18"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "firebase/functions-samples: authorized-https-endpoint, functions/index.js"
+address = "https://github.com/firebase/functions-samples/blob/main/Node-1st-gen/authorized-https-endpoint/functions/index.js"
+version = "main branch"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "Call functions from your app | Cloud Functions for Firebase"
+address = "https://firebase.google.com/docs/functions/callable"
+version = "2026-12-18"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "Firebase App Check"
+address = "https://firebase.google.com/docs/app-check"
+version = "2026-12-18"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "https.CallableOptions interface | Cloud Functions for Firebase"
+address = "https://firebase.google.com/docs/reference/functions/2nd-gen/node/firebase-functions.https.callableoptions"
+version = "2026-11-04"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry]]
+rule = "FIREBASE-RTDB-RULES-OPEN-1"
+rule_version = 2
+verdict = "CURRENT"
+reason = "The pages confirm that .read and .write cascade, that a shallower rule overrides a deeper one and that a true grant at the root must never be used in production, which supports the critical ceiling."
+
+[[entry.sources]]
+title = "Avoid insecure rules | Firebase Security Rules"
+address = "https://firebase.google.com/docs/rules/insecure-rules"
+version = "2026-12-18"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "Understand Firebase Realtime Database Security Rules"
+address = "https://firebase.google.com/docs/database/security"
+version = "2026-12-18"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "Use conditions in Realtime Database Security Rules | Firebase Realtime Database"
+address = "https://firebase.google.com/docs/database/security/rules-conditions"
+version = "2026-12-18"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry]]
+rule = "FIREBASE-RULES-AUTH-ONLY-1"
+rule_version = 3
+verdict = "SHIFTED"
+reason = "The advice is confirmed on both pages, which list signed in only access as not recommended. One supporting claim is no longer true: the public folder example for Storage has no signed in check on writes, it lets anyone upload a file whose name ends in .txt."
+since = "unknown (Storage rules page updated 2026-12-18)"
+should_say = "In `qualifies` replace \"(Firebase's own Storage example lets any signed in user write to its public folder)\" with \"(shared public folders are a legitimate design, so the client confirms)\"."
+seriousness = "low"
+recommend = "Accept: a wording repair. The verdicts of the rule do not change."
+
+[[entry.sources]]
+title = "Avoid insecure rules | Firebase Security Rules"
+address = "https://firebase.google.com/docs/rules/insecure-rules"
+version = "2026-12-18"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "Basic Security Rules | Firebase Security Rules"
+address = "https://firebase.google.com/docs/rules/basics"
+version = "2026-12-18"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "Use conditions in Firebase Cloud Storage Security Rules | Cloud Storage for Firebase"
+address = "https://firebase.google.com/docs/storage/security/rules-conditions"
+version = "2026-12-18"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry]]
+rule = "FIREBASE-RULES-FIELD-VALIDATION-1"
+rule_version = 3
+verdict = "CURRENT"
+reason = "The page on field access documents hasOnly, hasAll and affectedKeys for exactly this purpose and low severity with a held finding fits a practice the publisher describes but does not require."
+
+[[entry.sources]]
+title = "Control access to specific fields | Firestore | Firebase"
+address = "https://firebase.google.com/docs/firestore/security/rules-fields"
+version = "2026-12-18"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "Basic Security Rules | Firebase Security Rules"
+address = "https://firebase.google.com/docs/rules/basics"
+version = "2026-12-18"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry]]
+rule = "FIREBASE-RULES-OPEN-1"
+rule_version = 4
+verdict = "CURRENT"
+reason = "The page on insecure rules still marks an unconditional grant as never to be used in production and the basics page says the rules are the only safeguard between clients and data. The severity ladder follows from that."
+
+[[entry.sources]]
+title = "Avoid insecure rules | Firebase Security Rules"
+address = "https://firebase.google.com/docs/rules/insecure-rules"
+version = "2026-12-18"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "Get started with Cloud Firestore Security Rules | Firebase"
+address = "https://firebase.google.com/docs/firestore/security/get-started"
+version = "2026-12-18"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "Structuring Cloud Firestore Security Rules | Firebase"
+address = "https://firebase.google.com/docs/firestore/security/rules-structure"
+version = "2026-12-18"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry]]
+rule = "FIREBASE-RULES-OWNERSHIP-1"
+rule_version = 3
+verdict = "UNCERTAIN"
+reason = "The cited basics page shows the safe form, with a comment about preventing a change of ownership. Another page of the same publisher, \"Avoid insecure rules\", shows that form too but also offers `allow write: if request.auth.uid == request.resource.data.author_uid` as a solution, which is the pattern this rule reports as high."
+cause = "sources disagree"
+seriousness = "medium"
+recommend = "Question: keep the finding at high although the publisher prints the pattern? Suggested: yes, because the incoming document is whatever the caller sends and add to the finding \"Firebase's own guide shows this form in one example and the safe form in two others\", so a client who copied it is not surprised."
+
+[[entry.sources]]
+title = "Basic Security Rules | Firebase Security Rules"
+address = "https://firebase.google.com/docs/rules/basics"
+version = "2026-12-18"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "Security Rules language | Firebase Security Rules"
+address = "https://firebase.google.com/docs/rules/rules-language"
+version = "2026-12-18"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "Avoid insecure rules | Firebase Security Rules"
+address = "https://firebase.google.com/docs/rules/insecure-rules"
+version = "2026-12-18"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry]]
+rule = "FIREBASE-RULES-RECURSIVE-WILDCARD-1"
+rule_version = 2
+verdict = "CURRENT"
+reason = "The structure page has the same case as its own example: an always true recursive wildcard beats a stricter rule because access is allowed if any condition is true. The version 1 and version 2 behaviour stated in the rule is also confirmed."
+
+[[entry.sources]]
+title = "Structuring Cloud Firestore Security Rules | Firebase"
+address = "https://firebase.google.com/docs/firestore/security/rules-structure"
+version = "2026-12-18"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "Security Rules language | Firebase Security Rules"
+address = "https://firebase.google.com/docs/rules/rules-language"
+version = "2026-12-18"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "Learn the core syntax of the Firebase Security Rules for Cloud Storage language | Cloud Storage for Firebase"
+address = "https://firebase.google.com/docs/storage/security/core-syntax"
+version = "2026-12-18"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry]]
+rule = "FIREBASE-RULES-TEST-MODE-1"
+rule_version = 2
+verdict = "CURRENT"
+reason = "The template file in the Firebase CLI still writes the 30 day condition with the same warning and the quickstart still offers test mode as open to anyone. The quoted warning comes from the CLI template and not from the console, which the text could say."
+
+[[entry.sources]]
+title = "firebase/firebase-tools: templates/init/firestore/firestore.rules"
+address = "https://github.com/firebase/firebase-tools/blob/master/templates/init/firestore/firestore.rules"
+version = "master branch, firebase-tools 16.0.1"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "Get started with Firestore Standard edition | Firebase"
+address = "https://firebase.google.com/docs/firestore/quickstart"
+version = "2026-12-18"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "Avoid insecure rules | Firebase Security Rules"
+address = "https://firebase.google.com/docs/rules/insecure-rules"
+version = "2026-12-18"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry]]
+rule = "FIREBASE-RULES-TESTS-1"
+rule_version = 3
+verdict = "CURRENT"
+reason = "The unit test page still recommends @firebase/rules-unit-testing with initializeTestEnvironment, assertSucceeds and assertFails and the page on insecure rules ends by asking for tests in the emulator. The library is still published, now at version 6."
+
+[[entry.sources]]
+title = "Build unit tests | Firebase Security Rules"
+address = "https://firebase.google.com/docs/rules/unit-tests"
+version = "2026-12-18"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "Avoid insecure rules | Firebase Security Rules"
+address = "https://firebase.google.com/docs/rules/insecure-rules"
+version = "2026-12-18"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry]]
+rule = "FIREBASE-STORAGE-RULES-OPEN-1"
+rule_version = 4
+verdict = "UNCERTAIN"
+reason = "Owner checks for private files are confirmed. The second half of the rule, that public files sit only under an explicit public folder, is not on either page: both show a public read inside the user folder, such as a profile picture anyone can view, as a recommended pattern."
+cause = "inconclusive"
+seriousness = "low"
+recommend = "Question: is the public folder a requirement or our preference? Suggested: keep the finding held as it is and change the last sentence of the directive to \"Outside that folder an unconditional read is a deliberate choice that the project states, such as a public profile picture.\""
+
+[[entry.sources]]
+title = "Avoid insecure rules | Firebase Security Rules"
+address = "https://firebase.google.com/docs/rules/insecure-rules"
+version = "2026-12-18"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "Use conditions in Firebase Cloud Storage Security Rules | Cloud Storage for Firebase"
+address = "https://firebase.google.com/docs/storage/security/rules-conditions"
+version = "2026-12-18"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
