@@ -1,5 +1,5 @@
 id = "SUPABASE-EXPOSURE-MATVIEW-1"
-version = 5
+version = 6
 title = "A materialized view in an API-exposed schema cannot be row-secured; its exposure is all-or-nothing"
 domain = "supabase:exposure"
 layer = "platform"
@@ -21,7 +21,7 @@ max_severity = "high"
 min_severity = "high"
 default = true
 verification = "grounded"
-qualifies = "Enforced by a statement scan for CREATE MATERIALIZED VIEW targeting an API-exposed schema (public by default, or per SUPABASE-EXPOSURE-SCHEMAS-1's config parse). Postgres materialized views do not support Row Level Security at all. There is no policy mechanism to apply, so any exposed materialized view grants either full access to its contents or none. Conformance holds when materialized views are kept out of exposed schemas (moved to a non-exposed schema and accessed only through a RLS-capable wrapper, e.g. a security_invoker view or a function) or are deliberately, reviewably intended as fully public data."
+qualifies = "Enforced by a statement scan for CREATE MATERIALIZED VIEW targeting an API-exposed schema (public by default, or per SUPABASE-EXPOSURE-SCHEMAS-1's config parse). Postgres materialized views do not support Row Level Security at all. There is no policy mechanism to apply, so any exposed materialized view grants either full access to its contents or none. Conformance holds when the migrations revoke select on the materialized view from public, anon and authenticated (Supabase's own fix for lint 0016), when it is kept out of exposed schemas, or when it is deliberately, reviewably intended as fully public data. A security_invoker view over a materialized view does not conform by itself: it filters no rows, because the materialized view has no Row Level Security for it to apply."
 
 [[sources]]
 url = "https://supabase.com/docs/guides/database/database-advisors?lint=0016_materialized_view_in_api"
@@ -29,45 +29,51 @@ title = "Supabase Database Linter: 0016_materialized_view_in_api (\"Materialized
 linter = "splinter: materialized_view_in_api"
 
 [decision]
-question = "Does any materialized view sit in an API-exposed schema, where Postgres can apply no row-level security to it?"
+question = "Can anon or authenticated select from any materialized view in an API-exposed schema, where Postgres can apply no row-level security to it?"
 default = "flag-exposed-materialized-views"
 why = """
 Row Level Security policies attach to TABLES and (via security_invoker) ordinary VIEWS: Postgres
-provides no equivalent mechanism for MATERIALIZED views, which are physically-stored snapshots
-with no per-row policy hook at all. This is Splinter's materialized_view_in_api lint (0016,
-confirmed against the live database-advisors page): once a materialized view is reachable through
-PostgREST, there is no way to scope which rows a given caller sees. It is either fully open to
-whatever role can query it, or not exposed at all. This differs structurally from
-SUPABASE-RLS-VIEW-INVOKER-1 (ordinary views, which CAN be fixed with security_invoker): a
-materialized view has no equivalent fix short of moving it out of the exposed schema or wrapping
-its data behind a RLS-capable interface.
+provides no equivalent mechanism for MATERIALIZED views, which are physically-stored snapshots with
+no per-row policy hook at all. This is Splinter's materialized_view_in_api lint (0016, confirmed
+against the live database-advisors page): once a materialized view is reachable through PostgREST,
+there is no way to scope which rows a given caller sees. It is either fully open to whatever role
+can query it, or not exposed at all. This differs structurally from SUPABASE-RLS-VIEW-INVOKER-1
+(ordinary views, which CAN be fixed with security_invoker): a materialized view has no equivalent
+fix. Supabase's lint page revokes select on it from public, anon and authenticated, which ends the
+exposure in place; moving it out of the exposed schema does the same.
 
-Because the finding is unconditional given the exposure fact (there is no partial-remediation
-option beyond removing exposure or wrapping the data differently), the report should name the
-specific materialized view and let the reader judge whether its (necessarily all-or-nothing)
-content is appropriate for public access. Often a rollup/aggregate view is genuinely meant to be public, so this ships as a high-severity finding for review, not an automatic critical.
+Because the finding is unconditional given the exposure fact (there is no partial-remediation option
+beyond removing exposure or wrapping the data differently), the report should name the specific
+materialized view and let the reader judge whether its (necessarily all-or-nothing) content is
+appropriate for public access. Often a rollup/aggregate view is genuinely meant to be public, so
+this ships as a high-severity finding for review, not an automatic critical.
 """
 
 [[option]]
 id = "flag-exposed-materialized-views"
-label = "Materialized views stay out of API-exposed schemas unless their full contents are meant to be public"
+label = "The API roles cannot select from a materialized view unless its full contents are meant to be public"
 directive = """
 Row Level Security attaches to tables and, through `security_invoker`, to ordinary views. Postgres
 offers no equivalent for MATERIALIZED views: they are stored snapshots with no per-row policy hook,
 so one reachable through PostgREST is either entirely readable by whatever role can query it or not
-exposed at all. There is no middle setting to configure. Materialized views therefore live in a
-schema that is not listed in `supabase/config.toml`'s `[api] schemas`, and anything the API needs
-from them is read through a thin `security_invoker` view or a SECURITY DEFINER function that applies
-its own row-scoping first. The exception is deliberate: a rollup or aggregate whose every row is
-genuinely meant to be public can stay exposed, as a choice someone made rather than a default.
+exposed at all. There is no middle setting to configure. A materialized view is therefore either
+closed to the API roles with `revoke select on <matview> from public, anon, authenticated;`, the fix
+Supabase documents, or lives in a schema that is not listed in the `supabase/config.jsonc` or
+`supabase/config.toml` file's `[api] schemas`. Anything the API needs from it is read through a
+SECURITY DEFINER function that applies its own row-scoping first. Such a function without a filter
+returns every row to every caller. A `security_invoker` view over it filters no rows, because the
+materialized view has no Row Level Security to apply. The exception is deliberate: a rollup or
+aggregate whose every row is genuinely meant to be public can stay exposed, as a choice someone made
+rather than a default.
 """
 remediation = """
-Move `<matview>` to a schema that is NOT listed in `supabase/config.toml`'s `[api] schemas`, then
-create a thin `security_invoker` view (or a SECURITY DEFINER function with its own row-scoping
-check) in an exposed schema that reads from it, so RLS applies at that layer. If every row in
-`<matview>` is genuinely meant to be public, no change is needed beyond confirming that
-intentionally. Verify by confirming `<matview>` itself is no longer directly reachable through
-the PostgREST API (only the wrapping view/function is).
+Run `revoke select on <matview> from public, anon, authenticated;` in a new migration, or move
+`<matview>` to a schema that is NOT listed in the `supabase/config.jsonc` or `supabase/config.toml`
+file's `[api] schemas`. If the API needs part of the data, serve it through a SECURITY DEFINER
+function that filters by `auth.uid()` itself and pins its `search_path`: a `security_invoker` view
+adds no row filtering here. If every row in `<matview>` is genuinely meant to be public, no change
+is needed beyond confirming that intentionally. Verify by confirming that a request to `<matview>`
+through the API is refused for a visitor and for a signed in user.
 """
 why = "The finding is unconditional given the exposure fact (there is no RLS mechanism a materialized view could adopt), so naming every instance and explaining the structural limitation is the correct, honest framing rather than a probabilistic guess."
 

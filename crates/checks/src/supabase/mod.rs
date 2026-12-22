@@ -11,7 +11,8 @@
 //!   statement text (`CREATE/DROP/RENAME TABLE`, `ALTER ... ROW LEVEL SECURITY`,
 //!   `CREATE/DROP POLICY`, `CREATE [OR REPLACE] FUNCTION`).
 //! - [`timeline`]: the shared migration-timeline replay fold both checkers below build on.
-//! - [`config`]: `supabase/config.toml` `[api].schemas` exposed-schema parse.
+//! - [`config`]: the exposed schemas (`api.schemas`) from the Supabase settings file in force:
+//!   `config.jsonc`, `config.json` or `config.toml`.
 //! - [`rls_checker`]: [`rls_checker::SupabaseRlsChecker`] — the three RLS rule ids.
 //! - [`search_path_checker`]: [`search_path_checker::SupabaseFnSearchPathChecker`] —
 //!   `SUPABASE-FUNC-SEARCH-PATH-1`.
@@ -42,4 +43,5 @@ pub mod search_path_checker;
 pub mod service_role_client_checker;
 pub mod splitter;
 pub mod sql_parse;
+mod table_clients;
 pub mod timeline;

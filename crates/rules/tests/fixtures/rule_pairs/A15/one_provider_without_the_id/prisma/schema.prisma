@@ -1,0 +1,15 @@
+model ProcessedEvent {
+  id        String   @id
+  createdAt DateTime @default(now()) @db.Timestamptz
+}
+
+model Invoice {
+  id         String  @id @default(uuid())
+  providerId String  @unique
+  paid       Boolean @default(false)
+}
+
+model Account {
+  id      String @id @default(uuid())
+  credits Int    @default(0)
+}

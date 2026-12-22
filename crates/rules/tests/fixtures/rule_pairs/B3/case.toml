@@ -1,0 +1,23 @@
+entry = "B3"
+
+[[says]]
+rule = "UI-AUTH-TOKEN-STORAGE-1"
+in = "fix"
+reported = [
+    "The browser now sends the cookie on its own, also when another site starts the request",
+    "check on every request that changes something that it comes from your own site",
+    "`SameSite=Lax` alone is not that check",
+]
+
+[[app]]
+folder = "after_the_fix"
+all_rules = true
+
+[[app]]
+folder = "cookie_alone"
+silent_for = ["UI-AUTH-TOKEN-STORAGE-1"]
+
+[[app.report]]
+rule = "SEC-CSRF-SERVER-RENDERED-FORMS-1"
+file = "src/server.ts"
+at = "app.post(\"/email\", requireSession"

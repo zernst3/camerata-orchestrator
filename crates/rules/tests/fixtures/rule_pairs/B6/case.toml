@@ -1,0 +1,44 @@
+entry = "B6"
+
+[[says]]
+rule = "SQL-DB-INDEX-1"
+in = "finder"
+silent = [
+    "On a table that is in use, a second migration in the same change may add it instead",
+    "CREATE INDEX CONCURRENTLY can't run in a transaction",
+]
+reported = [
+    "When a migration adds a foreign-key column, the same migration adds an index on it",
+    "An index that comes in a later change is a fault",
+]
+
+[[says]]
+rule = "SQL-DB-INDEX-1"
+in = "qualifies"
+silent = ["a second migration in the same change for a table that is in use"]
+reported = ["it fails when any other FK column ships with no index"]
+
+[[says]]
+rule = "SQL-DB-INDEX-1"
+in = "option:fk-indexes-are-declared-in-a-follow-up-migration"
+reported = ["in a later change"]
+
+[[app]]
+folder = "after_the_fix"
+all_rules = true
+
+[[app]]
+folder = "no_second_migration"
+
+[[app.report]]
+rule = "SQL-DB-INDEX-1"
+file = "supabase/migrations/20260915090000_orders_team.sql"
+at = "team_id uuid references teams (id)"
+
+[[app]]
+folder = "index_in_a_later_change"
+
+[[app.report]]
+rule = "SQL-DB-INDEX-1"
+file = "supabase/migrations/20260915090000_orders_team.sql"
+at = "team_id uuid references teams (id)"

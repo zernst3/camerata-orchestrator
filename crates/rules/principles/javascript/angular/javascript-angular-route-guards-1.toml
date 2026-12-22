@@ -1,5 +1,5 @@
 id = "JAVASCRIPT-ANGULAR-ROUTE-GUARDS-1"
-version = 3
+version = 5
 title = "Protected routes are guarded by canActivate guards, not checked in component ngOnInit"
 domain = "javascript:angular"
 layer = "framework"
@@ -20,16 +20,16 @@ title = "Angular API: CanActivateFn"
 [decision]
 question = "Where is access to protected Angular routes checked?"
 default = "protected-routes-are-guarded-by-canactivate-guards"
-why = "A canActivate route guard is evaluated before the route activates, making the authorization decision at the boundary. If the guard denies access, the component is never instantiated, and no setup work (subscriptions, state initialization, data fetching) occurs. If authorization is checked inside ngOnInit or a component method, the component is already loaded, its lifecycle is running, and the user might see a partial view before being redirected. This is an authorization bypass that is invisible: the component is in memory, rendering is underway, and only after initialization does the check run and redirect away. The correct pattern is to attach a guard to the route in the routing configuration, have the guard check permissions, and return true (allow) or false/UrlTree (deny). The component is never instantiated if the guard denies access. The rule is: all protected routes must have a canActivate guard; checking authorization inside a component is forbidden."
+why = "A canActivate route guard is evaluated before the route activates, making the authorization decision at the boundary. If the guard denies access, the component is never instantiated, and no setup work (subscriptions, state initialization, data fetching) occurs. If authorization is checked inside ngOnInit or a component method, the component is already loaded, its lifecycle is running, and the user might see a partial view before being redirected. Protected views and their data requests start before the check has run. The correct pattern is to attach a guard to the route in the routing configuration, have the guard check permissions, and return true (allow) or false/UrlTree (deny). The component is never instantiated if the guard denies access. A guard is code in the browser, and the user of the browser can change it. It controls navigation and never replaces the check on the server, which has to authorize every request behind the route. The rule is: all protected routes must have a canActivate guard, checking authorization inside a component is forbidden and the server authorizes each request on its own."
 
 [[option]]
 id = "protected-routes-are-guarded-by-canactivate-guards"
 label = "Protected routes are guarded by canActivate guards, not checked in component ngOnInit"
-directive = "All routes that require authentication or authorization are protected by a canActivate guard attached to the route configuration in the routing module. The guard checks permissions and returns true (allow navigation) or false / UrlTree (deny and redirect). Components do not check authorization in ngOnInit or component methods; the guard is the sole authorization boundary. A component loaded via a route without a guard cannot assume the user is authenticated or has permission to view it."
+directive = "All routes that require authentication or authorization are protected by a canActivate guard attached to the route configuration in the routing module. The guard checks permissions and returns true (allow navigation) or false / UrlTree (deny and redirect). A component does not protect a page this way, in ngOnInit or in another method. Showing, hiding or disabling a button by permission in a component is fine. The guard only controls navigation in the browser and is never the sole access control: the server authorizes every request behind the route. A component loaded via a route without a guard cannot assume the user is authenticated or has permission to view it."
 remediation = """
-Move the authorization check out of the component's ngOnInit (or other lifecycle hook) and into a canActivate guard attached to the route configuration. Verify by navigating directly to the route's URL as an unauthorized user and confirming navigation is blocked or redirected before the component ever initializes.
+Move the authorization check out of the component's ngOnInit (or other lifecycle hook) and into a canActivate guard attached to the route configuration. Verify by navigating directly to the route's URL as an unauthorized user and confirming navigation is blocked or redirected before the component ever initializes. Then send the requests behind the route to the server as that user and confirm the server refuses them, because a guard in the browser can be bypassed.
 """
-why = "Route guards authorize at the boundary before the component instantiates, preventing partial renders and wasted initialization for unauthorized users."
+why = "Route guards decide before the component instantiates, preventing partial renders and wasted initialization for unauthorized users. They do not protect the data: the server authorizes each request."
 
 [[option]]
 id = "authorization-is-checked-in-component-oninitonaf"

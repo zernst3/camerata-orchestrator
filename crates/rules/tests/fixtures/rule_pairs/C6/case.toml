@@ -1,0 +1,19 @@
+entry = "C6"
+
+[[says]]
+rule = "SQL-INVARIANTS-CONSTRAINTS-1"
+in = "fix"
+silent = ["on a table in use, only after no running version writes an empty value"]
+reported = ["after backfilling any existing NULLs"]
+
+[[app]]
+folder = "filled_first_then_required"
+silent_for = ["SQL-INVARIANTS-CONSTRAINTS-1", "ARCH-EXPAND-CONTRACT-1"]
+
+[[app]]
+folder = "required_only_in_the_form"
+
+[[app.report]]
+rule = "SQL-INVARIANTS-CONSTRAINTS-1"
+file = "supabase/migrations/20260901090000_orders.sql"
+at = "currency text"

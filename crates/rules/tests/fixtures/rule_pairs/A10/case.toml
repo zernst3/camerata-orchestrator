@@ -1,0 +1,51 @@
+entry = "A10"
+
+[[says]]
+rule = "ARCH-EXACT-DECIMALS-1"
+in = "finder"
+silent = [
+    "Showing such a value, saving it back unchanged and comparing two of them as they were read are fine",
+    "as a Number with a fraction or as text",
+    "turning it once into whole minor units with rounding (`Math.round(price * 100)`)",
+]
+reported = [
+    "Adding, multiplying or dividing the fraction and using the result as an amount is the fault",
+    "the column has as many decimals as the currency and the factor fits it",
+    "a column with three decimals times 100 loses a cent",
+    "not REAL or DOUBLE",
+]
+gone = ["but not one that holds a fraction such as 19.99", "never floats"]
+
+[[says]]
+rule = "ARCH-EXACT-DECIMALS-1"
+in = "qualifies"
+silent = ["Reading, showing, comparing or saving back a value"]
+reported = ["it fails when code computes an amount in a float type"]
+gone = ["it fails when float types reach those values"]
+
+[[says]]
+rule = "ARCH-EXACT-DECIMALS-1"
+in = "option:monetary-and-quantity-values-are-represented-in"
+reported = ["computed in code as binary floating-point"]
+
+[[says]]
+rule = "ARCH-EXACT-DECIMALS-1"
+in = "option:monetary-and-quantity-values-are-represented-as"
+reported = ["parse and re-format them at each compute step"]
+
+[[app]]
+folder = "shown_or_turned_into_cents"
+silent_for = ["ARCH-EXACT-DECIMALS-1"]
+
+[[app]]
+folder = "computed_with_fractions"
+
+[[app.report]]
+rule = "ARCH-EXACT-DECIMALS-1"
+file = "lib/cart.ts"
+at = "sum + line.price * line.quantity"
+
+[[app.report]]
+rule = "ARCH-EXACT-DECIMALS-1"
+file = "lib/fuels.ts"
+at = "Math.round(data.price_per_litre * 100)"

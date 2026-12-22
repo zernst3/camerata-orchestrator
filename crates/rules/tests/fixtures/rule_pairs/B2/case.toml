@@ -1,0 +1,44 @@
+entry = "B2"
+
+[[says]]
+rule = "ARCH-BOUNDED-LIST-READS-1"
+in = "finder"
+silent = [
+    "One query for the children of a page counts as bounded when the parent ids come from a limited page, one parent has few children by its nature, such as the items of an order, and the page size times the children of one parent stays far below the platform's own cap on rows (1,000 on Supabase)",
+]
+reported = [
+    "The messages of a conversation or the events of an account are not few, so that read carries a bound of its own",
+    "A filter alone is not a bound when the filtered set can grow",
+    "Beyond that cap the last parents silently lose their children",
+]
+
+[[says]]
+rule = "ARCH-BOUNDED-LIST-READS-1"
+in = "qualifies"
+silent = ["one query for the children of a limited page of parents, where one parent has few children by its nature"]
+reported = ["all messages in one channel", "stays far below the platform's own cap on rows (1,000 on Supabase)"]
+
+[[says]]
+rule = "ARCH-BOUNDED-LIST-READS-1"
+in = "fix"
+reported = ["choose a page small enough that all of them stay far below the platform's cap on rows"]
+
+[[app]]
+folder = "after_the_fix"
+all_rules = true
+
+[[app]]
+folder = "many_per_parent"
+
+[[app.report]]
+rule = "ARCH-BOUNDED-LIST-READS-1"
+file = "lib/conversations.ts"
+at = ".from(\"messages\")"
+
+[[app]]
+folder = "page_of_500"
+
+[[app.report]]
+rule = "ARCH-BOUNDED-LIST-READS-1"
+file = "lib/orders.ts"
+at = ".from(\"order_items\")"

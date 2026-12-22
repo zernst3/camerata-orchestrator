@@ -313,7 +313,7 @@ fn detect_frameworks_and_ai(
     // reliable structural marker independent of any package.json dependency (a repo
     // can point at a Supabase Postgres instance with only the CLI + raw SQL, no JS
     // client at all). Either marker alone is sufficient.
-    if path.contains("supabase/config.toml") {
+    if super::files::is_supabase_settings(path) {
         add("Supabase");
     }
     if path.contains("supabase/migrations/") && file.ends_with(".sql") {

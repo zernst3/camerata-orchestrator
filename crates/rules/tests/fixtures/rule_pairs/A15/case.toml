@@ -1,0 +1,21 @@
+entry = "A15"
+
+[[says]]
+rule = "ARCH-MIDDLEWARE-FIRST-1"
+in = "finder"
+silent = ["Saving the id of a webhook event together with its effect belongs in the handler's own transaction and is no such concern"]
+reported = ["handing out the stored answer for a repeated `Idempotency-Key`"]
+gone = ["idempotency-key lookup"]
+
+[[app]]
+folder = "id_saved_in_each_handler"
+silent_for = ["ARCH-MIDDLEWARE-FIRST-1", "ARCH-WEBHOOK-EVENT-DEDUP-1"]
+
+[[app]]
+folder = "one_provider_without_the_id"
+silent_for = ["ARCH-MIDDLEWARE-FIRST-1"]
+
+[[app.report]]
+rule = "ARCH-WEBHOOK-EVENT-DEDUP-1"
+file = "app/api/webhooks/paylane/route.ts"
+at = "credits: { increment: event.credits }"

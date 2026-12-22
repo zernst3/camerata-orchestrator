@@ -1,5 +1,5 @@
 id = "ARCH-NAMING-ONE-CONCEPT-1"
-version = 6
+version = 7
 title = "A helper that does one thing exists once under one name that says what it does, and two modules do not each carry their own copy of it under different names"
 domain = "universal"
 layer = "universal"
@@ -47,12 +47,12 @@ why = "A helper that exists under two names, in one module or in two, leaves eve
 [[option]]
 id = "one-concept-has-one-name"
 label = "Each helper exists once, under one name that says what it does, and modules do not carry their own copies of it"
-directive = "Give a helper that does one thing a single implementation under a single name that says what it does, and import it wherever it is needed. Do not write a second helper with the same body under a different name, and do not keep two utility modules that each hold their own copy of the same functions. When duplicates already exist, keep one, re-export it from the old location while callers move, and delete the other."
+directive = "Give a helper that does one thing a single implementation under a single name that says what it does, and import it wherever it is needed. Do not write a second helper with the same body under a different name, and do not keep two utility modules that each hold their own copy of the same functions. When duplicates already exist, keep one, move every caller to it in the same change and delete the other. A package with callers outside the repository may keep the old name, marked as deprecated."
 remediation = """
-Keep one implementation, under the name that says what it does. Re-export it from the old location while callers move to it, then delete the other copy. Where the listed bodies already differ, decide which version is correct before merging them. Verify by searching the repository for both names: only one definition should remain, and the project should still build and its tests pass.
+Keep one implementation, under the name that says what it does. Move every caller to it in the same change and delete the other copy, so that nobody can import it from two places. In a package with callers outside the repository, keep the old name there, marked as deprecated. Where the listed bodies already differ, decide which version is correct before merging them. Verify by searching the repository for both names: only one definition should remain, and the project should still build and its tests pass.
 """
 effort = "low"
-why = "Keeping one implementation and re-exporting it during the move is a small, mechanical edit. Afterwards a search for the helper finds one definition, and a fix cannot be applied to one copy and forgotten in the other."
+why = "Keeping one implementation and moving the callers to it is a small, mechanical edit. Afterwards a search for the helper finds one definition, and a fix cannot be applied to one copy and forgotten in the other."
 
 [[option]]
 id = "the-same-helper-exists-under-several-names"

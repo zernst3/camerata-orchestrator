@@ -1,5 +1,5 @@
 id = "ARCH-EXPLICIT-TX-1"
-version = 5
+version = 7
 title = "Services own the transaction lifecycle; repositories receive the handle as a parameter"
 domain = "api-layer"
 layer = "universal"
@@ -26,7 +26,7 @@ why = "Making the transaction handle an explicit parameter makes the unit-of-wor
 [[option]]
 id = "services-own-the-transaction-lifecycle-repositories-receive-the-handle"
 label = "Services own the transaction lifecycle; repositories receive the handle as a parameter"
-directive = "When a unit of work spans multiple repository calls, the service layer opens the transaction, passes the transaction handle to each repository method as an explicit parameter and commits or rolls back the transaction itself. Repositories never open or close transactions; they accept a handle and use it. Implicit or ambient transaction context (thread-local, request-scoped, AOP-injected, framework-magic) is forbidden, because the boundary then becomes invisible at the call site and unreliable under concurrency or async re-entry."
+directive = "When a unit of work spans multiple repository calls, the service layer opens the transaction, passes the transaction handle to each repository method as an explicit parameter and commits or rolls back the transaction itself. Repositories never open or close transactions; they accept a handle and use it. Implicit or ambient transaction context (thread-local, request-scoped, AOP-injected, framework-magic) is not used, because the boundary then becomes invisible at the call site and unreliable under concurrency or async re-entry. A client that can't hold a transaction over two calls, such as the Supabase client, does it in one database function that saves everything that belongs together."
 remediation = """
 Move transaction opening, committing and rollback into the service method that coordinates the multi-repository unit of work, and pass the transaction handle explicitly into each repository call. Remove any repository code that opens or closes its own transaction, or any reliance on ambient/thread-local transaction state. Verify by confirming a failure partway through the unit of work rolls back every repository call within it, not just the one that failed.
 """
@@ -47,5 +47,5 @@ why = "Framework-injected transactions hide the boundary at the call site; subtl
 [[option]]
 id = "each-repository-call-opens-and-commits-its-own-s"
 label = "Per-call short transactions"
-directive = "each repository call opens and commits its own short transaction internally, and the service layer does not coordinate any cross-repository unit of work"
+directive = "each repository call opens and commits its own short transaction internally, and the service layer does not coordinate any cross-repository unit of work. This is about writes that don't belong together. Writes that belong together, such as a payment and the event that reported it, are saved in one transaction."
 why = "Per-call short transactions give no unit-of-work guarantee across related writes; partial failure leaves the database in an inconsistent state with no atomic rollback path."

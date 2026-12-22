@@ -1,0 +1,6 @@
+{
+  "name": "price-page",
+  "private": true,
+  "dependencies": { "next": "^16.0.0", "react": "^19.0.0", "react-dom": "^19.0.0" },
+  "devDependencies": { "eslint": "^9.0.0", "eslint-plugin-react-hooks": "^7.0.0" }
+}

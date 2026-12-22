@@ -1,5 +1,5 @@
 id = "JAVASCRIPT-REACT-EXHAUSTIVE-DEPS-1"
-version = 5
+version = 6
 title = "Effect and memo dependency arrays list every reactive value the body reads"
 domain = "javascript:react"
 layer = "framework"
@@ -16,7 +16,7 @@ enforcement = "mechanical"
 kind = "default_with_exceptions"
 inspectable = true
 default = true
-qualifies = "Enforced by the react-hooks/exhaustive-deps rule from eslint-plugin-react-hooks, which fails the lint step when a useEffect / useCallback / useMemo dependency array omits a reactive value the body references. Conformance holds when the rule is at error severity and a missing dependency fails the build; it fails when the plugin is absent, the rule only warns, or dependencies are suppressed wholesale with a blanket lint-disable."
+qualifies = "Enforced by the react-hooks/exhaustive-deps rule from eslint-plugin-react-hooks, which fails the lint step when a useEffect / useCallback / useMemo dependency array omits a reactive value the body references. Conformance holds when the rule is at error severity and a missing dependency fails the build; it fails when the plugin is absent, the rule only warns, or dependencies are suppressed wholesale with a blanket lint-disable. The plugin must know the functions that useEffectEvent returns (version 7 does, version 5.2.0 does not): an older one asks for them in the array."
 verification = "grounded"
 
 [[sources]]
@@ -28,6 +28,10 @@ linter = "react-hooks: exhaustive-deps"
 url = "https://react.dev/learn/synchronizing-with-effects#step-2-specify-the-effect-dependencies"
 title = "React docs: Synchronizing with Effects: specify the effect dependencies"
 
+[[sources]]
+url = "https://react.dev/reference/react/useEffectEvent"
+title = "React docs: useEffectEvent"
+
 [decision]
 question = "How are dependency arrays for effects and memoized values kept in step with the reactive values their bodies read?"
 default = "effect-and-memo-dependency-arrays-list-every-reactive-value-the-body-reads"
@@ -36,9 +40,9 @@ why = "The dependency array is React's declaration of what the effect (or memoiz
 [[option]]
 id = "effect-and-memo-dependency-arrays-list-every-reactive-value-the-body-reads"
 label = "Effect and memo dependency arrays list every reactive value the body reads"
-directive = "Every useEffect, useCallback and useMemo declares in its dependency array every reactive value (props, state, context and values derived from them) that its body reads. When an effect re-runs too often, the fix keeps the array complete (functional state updaters, useCallback-wrapped functions, moving values out of the effect or splitting it), never trimming a real dependency or blanket-disabling the exhaustive-deps lint."
+directive = "Every useEffect, useCallback and useMemo declares in its dependency array every reactive value (props, state, context and values derived from them) that its body reads. A function returned by useEffectEvent (React 19.2 and later) is never listed. A ref object and a state setter may be left out, because they never change. When an effect re-runs too often, the fix keeps the array complete (functional state updaters, useCallback-wrapped functions, moving values out of the effect, splitting it or moving logic that is really an event into useEffectEvent), never trimming a real dependency or blanket-disabling the exhaustive-deps lint."
 remediation = """
-Add the missing reactive value to the hook's dependency array instead of omitting it or suppressing the exhaustive-deps lint rule, and if the effect re-runs too often as a result, fix that by adjusting the logic (a functional state update, a ref for a value that shouldn't trigger a re-run) rather than shrinking the dependency list. Verify by confirming the exhaustive-deps lint rule passes on this hook with no suppression comment.
+Add the missing reactive value to the hook's dependency array instead of omitting it or suppressing the exhaustive-deps lint rule, and if the effect re-runs too often as a result, fix that by adjusting the logic (a functional state update, a ref for a value that shouldn't trigger a re-run or, from React 19.2 on, useEffectEvent for logic that is really an event) rather than shrinking the dependency list. Do not list a function that useEffectEvent returns, and do not use useEffectEvent only to avoid listing a dependency. Verify by confirming the exhaustive-deps lint rule passes on this hook with no suppression comment.
 """
 effort = "low"
 why = "The dependency array declares what the effect depends on; omitting a value the body reads makes the effect close over a stale copy and operate on outdated data indefinitely, with no error and no obvious cause."

@@ -1,0 +1,24 @@
+entry = "D8"
+
+[[says]]
+rule = "ARCH-HOT-READ-CACHE-1"
+in = "finder"
+silent = ["An app without a cache is fine", "a time limit alone is fine where a short delay is acceptable", "clearing on write alone is fine where every write goes through the app"]
+reported = ["a cache with neither a time limit nor clearing", "A role or a permission is never read from such a cache"]
+gone = ["RBAC and permission resolutions"]
+
+[[app]]
+folder = "no_cache"
+silent_for = ["ARCH-HOT-READ-CACHE-1", "SPIRIT-OPTIMIZE-1"]
+
+[[app]]
+folder = "time_limit_only"
+silent_for = ["ARCH-HOT-READ-CACHE-1"]
+
+[[app]]
+folder = "never_expires"
+
+[[app.report]]
+rule = "ARCH-HOT-READ-CACHE-1"
+file = "lib/categories.ts"
+at = "const cache = new Map<string, Category[]>();"

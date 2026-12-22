@@ -546,10 +546,12 @@ mod tests {
         }
     }
 
-    /// Every `grade:` a checker constructs is `Defect`, outside the Firebase module and one
-    /// allowance: the AI browser rule may also construct `NotAssessed` (a call it cannot place,
-    /// #371), and nothing else. Counts the sites so a refactor that makes the scan see nothing
-    /// fails instead of passing vacuously.
+    /// Every `grade:` a checker constructs is `Defect`, outside the Firebase module and two
+    /// allowances: the AI browser rule may also construct `NotAssessed` (a call it cannot place,
+    /// #371), and the row level security checker one `NotAssessed` and one `Review` (a Supabase
+    /// settings file that cannot be read, so which schemas are exposed is not known, #1638).
+    /// Counts the sites so a refactor that makes the scan see nothing fails instead of passing
+    /// vacuously.
     #[test]
     fn no_pre_existing_checker_constructs_a_non_defect_grade() {
         fn rs_files(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
@@ -569,12 +571,14 @@ mod tests {
         let mut files = Vec::new();
         rs_files(&root, &mut files);
         let (mut defect_sites, mut not_assessed_sites, mut other) = (0usize, 0usize, Vec::new());
+        let mut settings_sites = Vec::new();
         for file in files {
             // This file names the other grades in its own tests and docs.
             if file.ends_with("arch_checker.rs") || file.ends_with("arch_check_runner.rs") {
                 continue;
             }
             let not_assessed_allowed = file.ends_with("ai_app/patterns/browser_provider.rs");
+            let settings_allowed = file.ends_with("supabase/rls_checker.rs");
             let text = std::fs::read_to_string(&file).unwrap_or_default();
             for (i, line) in text.lines().enumerate() {
                 if let Some(rest) = line.trim().strip_prefix("grade: ViolationGrade::") {
@@ -582,6 +586,8 @@ mod tests {
                         defect_sites += 1;
                     } else if not_assessed_allowed && rest.starts_with("NotAssessed") {
                         not_assessed_sites += 1;
+                    } else if settings_allowed {
+                        settings_sites.push(rest.trim_end_matches(',').to_string());
                     } else {
                         other.push(format!("{}:{}", file.display(), i + 1));
                     }
@@ -592,6 +598,12 @@ mod tests {
         assert_eq!(
             not_assessed_sites, 1,
             "the browser rule's one NotAssessed site, seen by the scan"
+        );
+        settings_sites.sort();
+        assert_eq!(
+            settings_sites,
+            ["NotAssessed", "Review"],
+            "the row level security checker's two sites for unreadable settings"
         );
         assert!(
             other.is_empty(),

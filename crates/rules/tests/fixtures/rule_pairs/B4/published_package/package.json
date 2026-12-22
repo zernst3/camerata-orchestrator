@@ -1,0 +1,7 @@
+{
+  "name": "@example/price-tag",
+  "version": "2.1.0",
+  "type": "module",
+  "exports": "./src/index.ts",
+  "files": ["src"]
+}

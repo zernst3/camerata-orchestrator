@@ -1,0 +1,58 @@
+entry = "A1"
+
+[[says]]
+rule = "SUPABASE-REALTIME-AUTHORIZATION-1"
+in = "finder"
+silent = ["Through Postgres Changes the policies of the table decide who receives an added or changed row", "That is fine for a random id or a number"]
+reported = ["a fault when the key itself says something", "They say nothing about Broadcast and Presence"]
+gone = ["locking down one says nothing about"]
+
+[[says]]
+rule = "SUPABASE-REALTIME-PAYLOAD-EXPOSURE-1"
+in = "finder"
+silent = ["That is fine for a random id or a number"]
+reported = ["A deletion is sent to every subscriber with its primary key", "a fault when the key itself says something"]
+
+[[says]]
+rule = "SUPABASE-REALTIME-PAYLOAD-EXPOSURE-1"
+in = "fix"
+silent = ["give the table a random id as its key"]
+reported = ["keep the value in a column of its own"]
+
+[[app]]
+folder = "deletion_shows_a_random_id"
+silent_for = ["SUPABASE-REALTIME-AUTHORIZATION-1", "SUPABASE-REALTIME-PAYLOAD-EXPOSURE-1"]
+
+[[app]]
+folder = "deletion_shows_an_email"
+
+[[app.report]]
+rule = "SUPABASE-REALTIME-PAYLOAD-EXPOSURE-1"
+file = "supabase/migrations/20260901090000_invitations.sql"
+at = "email text primary key"
+
+[[says]]
+rule = "SUPABASE-REALTIME-AUTHORIZATION-1"
+in = "finder"
+silent = ["A channel that carries nothing but Postgres Changes is fine without `private` when every read policy of its table limits the rows"]
+reported = ["With one `.send()`, `.track()` or Broadcast on it the channel has to be private"]
+
+[[app]]
+folder = "public_channel_for_table_changes"
+silent_for = ["SUPABASE-REALTIME-AUTHORIZATION-1"]
+
+[[app]]
+folder = "the_same_channel_also_sends"
+
+[[app.report]]
+rule = "SUPABASE-REALTIME-AUTHORIZATION-1"
+file = "lib/tasks.ts"
+at = "void tasks.send("
+
+[[app]]
+folder = "a_policy_that_limits_nothing"
+
+[[app.report]]
+rule = "SUPABASE-REALTIME-AUTHORIZATION-1"
+file = "lib/tasks.ts"
+at = ".channel(\"tasks\")"

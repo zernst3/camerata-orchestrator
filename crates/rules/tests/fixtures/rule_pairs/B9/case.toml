@@ -1,0 +1,27 @@
+entry = "B9"
+
+[[says]]
+rule = "ARCH-SERVER-CLIENT-PROJECTION-1"
+in = "finder"
+silent = ["The id of a record that the person may see is no secret"]
+reported = ["An id that the page has no use for stays out", "the id of another system, such as a payment customer"]
+gone = ["internal id"]
+
+[[says]]
+rule = "ARCH-SERVER-CLIENT-PROJECTION-1"
+in = "fix"
+silent = ["no id that the page has no use for"]
+reported = ["no hidden column"]
+gone = ["internal id"]
+
+[[app]]
+folder = "the_id_as_the_key"
+silent_for = ["ARCH-SERVER-CLIENT-PROJECTION-1"]
+
+[[app]]
+folder = "the_id_of_the_payment_provider"
+
+[[app.report]]
+rule = "ARCH-SERVER-CLIENT-PROJECTION-1"
+file = "app/members/page.tsx"
+at = "data-customer={row.stripe_customer_id}"

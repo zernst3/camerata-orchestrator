@@ -1,6 +1,6 @@
 id = "ARCH-MIDDLEWARE-FIRST-1"
-version = 5
-title = "If a cross-cutting concern can be expressed as middleware, it must be"
+version = 7
+title = "Every handler that needs a cross-cutting concern applies it, and in the same way"
 domain = "api-layer"
 layer = "universal"
 enforcement = "structured"
@@ -27,30 +27,30 @@ why = "Cross-cutting logic that lives inside individual handlers drifts. Five ha
 
 [[option]]
 id = "if-a-cross-cutting-concern-can-be-expressed-as-middleware-it-must-be"
-label = "If a cross-cutting concern can be expressed as middleware, it must be"
-directive = "Cross-cutting concerns that apply to more than one handler (authentication, authorization gates, request logging, tracing, request ID generation, rate limiting, body size limits, CORS, security headers, error-envelope rendering, idempotency-key lookup, response compression) are implemented as reusable middleware once and attached to the route or router. Inlining the same logic across handlers is forbidden, and so is per-handler helper-function calls that depend on every handler remembering to make the call. New handlers inherit the cross-cutting behavior by virtue of where they are mounted, not by virtue of what each handler's author remembers to write."
+label = "Every handler that needs a cross-cutting concern applies it in the same way, preferably through middleware"
+directive = "A cross-cutting concern that more than one handler needs (authentication, authorization gates, request logging, tracing, request ID generation, rate limiting, body size limits, CORS, security headers, error-envelope rendering, handing out the stored answer for a repeated `Idempotency-Key`, response compression) runs in every handler that needs it and does the same work there. The preferred way is one reusable middleware attached to the route or router, because a new handler inherits it from where it is mounted. A wrapper or a helper that every such handler calls is fine too, and so is the same step written in each of them. The fault is a gap: at least one handler that needs the concern leaves it out or does it differently, and the finding names those handlers. Repetition alone is no finding. Saving the id of a webhook event together with its effect belongs in the handler's own transaction and is no such concern. A handler that has no use for the concern is no gap, such as a health check without request logging. Whether the caller is signed in and holds a role is checked in middleware, or in each handler, where the framework has no middleware for a single route or where it must not be the only check; whether the caller may touch one particular record is checked after that record is loaded. When the missing step is an access check, the authorization rule reports it and this rule says nothing."
 remediation = """
-Extract the cross-cutting logic duplicated across handlers (auth, logging, tracing, rate limiting, CORS or similar) into a single reusable middleware and attach it to the route or router rather than repeating it per handler. Remove the inline or per-handler copies once the middleware is wired in. Verify by confirming the concern now executes for every relevant route from one middleware definition, and a handler no longer implements it inline.
+Add the missing concern to the handlers named in the finding, and do it the way the other handlers do. Where the framework has middleware for the route or router, move the step there and remove the copies, so that a new handler gets it without anybody remembering to add it. Verify by sending a request to each named handler and confirming the concern now runs, for example that each of them answers 429 once the rate limit is reached.
 """
-why = "Cross-cutting logic that lives inside individual handlers drifts."
+why = "A concern that one handler lacks fails exactly there: the sign-in route without the rate limit is the one that gets guessed at. Middleware rules that out for every handler mounted under it."
 
 [[option]]
 id = "cross-cutting-concerns-are-inlined-in-each-handl"
 violates = true
-label = "Inline in each handler"
-directive = "cross-cutting concerns are inlined in each handler that needs them, with no shared middleware layer responsible for any of them"
+label = "Inline in each handler, with a gap"
+directive = "a cross-cutting concern is written out in each handler, and at least one copy is missing or does it differently"
 why = "Inlining is the duplicated-logic failure mode: handlers slowly diverge into subtly different implementations of the same concern, and new handlers omit the logic entirely by accident."
 
 [[option]]
 id = "cross-cutting-concerns-are-extracted-into-helper"
 violates = true
-label = "Helper functions per handler"
-directive = "cross-cutting concerns are extracted into helper functions that each handler explicitly calls at the top of its body, rather than being mounted as middleware"
+label = "Helper function that a handler does not call"
+directive = "a cross-cutting concern lives in a helper function that each handler has to call, and at least one handler that needs it does not call the helper"
 why = "Helper functions require every handler to remember to call them; one new handler that skips the call creates a gap invisible to the type system and to most code review."
 
 [[option]]
 id = "middleware-is-used-only-for-universally-recogniz"
 violates = true
-label = "Middleware for obvious cases only"
-directive = "middleware is used only for universally-recognized cross-cutting cases (CORS, body parsing) and other concerns live inside individual handlers regardless of how many handlers share them"
+label = "Middleware for obvious cases only, with a gap elsewhere"
+directive = "middleware is used only for universally-recognized cross-cutting cases (CORS, body parsing), other shared concerns live inside individual handlers and at least one handler that needs them leaves them out"
 why = "Restricting middleware to only obvious cases leaves the line between 'obvious middleware case' and 'leave it in the handler' arbitrary, drifting per reviewer and accumulating exceptions over time."

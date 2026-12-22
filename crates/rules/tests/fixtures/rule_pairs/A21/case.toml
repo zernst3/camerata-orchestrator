@@ -1,0 +1,75 @@
+entry = "A21"
+
+[[says]]
+rule = "ARCH-OBSERVABILITY-SILENT-FAILURE-1"
+in = "finder"
+silent = [
+    "in browser code it shows the person that the action failed, and logging it as well is advice",
+    "an inline comment that gives the reason for the silence",
+]
+reported = [
+    "enough only where no person waits for the result and never for a write (a save, a delete, a payment, an upload)",
+    "On the server an error answer to the caller is not enough: an unexpected failure is also logged",
+    "holds only a comment that gives no reason",
+]
+gone = ["holds only a comment or", "carries a justifying comment is conforming regardless"]
+
+[[says]]
+rule = "ARCH-OBSERVABILITY-SILENT-FAILURE-1"
+in = "qualifies"
+silent = ["in browser code shows the person that the action failed"]
+reported = ["a comment that gives no reason", "never for a write"]
+gone = ["a comment-only body"]
+
+[[says]]
+rule = "ARCH-OBSERVABILITY-SILENT-FAILURE-1"
+in = "fix"
+silent = ["show the person that the action failed"]
+reported = ["never for a write"]
+
+[[says]]
+rule = "JAVASCRIPT-ASYNC-REJECTION-HANDLED-1"
+in = "finder"
+silent = [
+    "In browser code an error that the user sees is handled, and logging it as well is advice",
+    "A comment that gives the reason is enough only where no user waits for the result",
+]
+reported = [
+    "never for a write (a save, a delete, a payment, an upload)",
+    "On the server an error answer to the caller is not enough: an unexpected failure is also logged",
+]
+gone = ["shows the user an error and reports the error to logging or monitoring"]
+
+[[says]]
+rule = "JAVASCRIPT-ASYNC-REJECTION-HANDLED-1"
+in = "qualifies"
+silent = ["In browser code an error that the user sees is handled"]
+reported = ["never for a write"]
+
+[[says]]
+rule = "JAVASCRIPT-ASYNC-REJECTION-HANDLED-1"
+in = "fix"
+silent = ["In browser code, reporting it to logging or monitoring as well is advice"]
+reported = ["On the server, log an unexpected failure"]
+
+[[app]]
+folder = "shown_or_logged"
+silent_for = ["ARCH-OBSERVABILITY-SILENT-FAILURE-1", "JAVASCRIPT-ASYNC-REJECTION-HANDLED-1"]
+
+[[app]]
+folder = "nobody_is_told"
+
+[[app.report]]
+rule = "JAVASCRIPT-ASYNC-REJECTION-HANDLED-1"
+file = "components/TaskRow.tsx"
+at = "await removeTask(id);"
+
+[[app.report]]
+rule = "ARCH-OBSERVABILITY-SILENT-FAILURE-1"
+file = "app/api/tasks/route.ts"
+at = "} catch {"
+
+[[app.report]]
+rule = "ARCH-OBSERVABILITY-SILENT-FAILURE-1"
+file = "lib/refresh-prices.ts"
+at = "// error"

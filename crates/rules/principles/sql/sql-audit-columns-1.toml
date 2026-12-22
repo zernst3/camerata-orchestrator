@@ -1,5 +1,5 @@
 id = "SQL-AUDIT-COLUMNS-1"
-version = 2
+version = 3
 title = "Three audit-column strategies; pick by table semantics"
 domain = "sql"
 layer = "universal"
@@ -25,9 +25,9 @@ label = "Three audit-column strategies; pick by table semantics"
 directive = """
 Pick one of three audit-column strategies per table, by what produces the rows.
 
-Admin-curated reference tables (categories, roles, system config, lookup tables): created_by UUID + created_on timestamp + modified_by UUID + modified_on timestamp. Multiple admins edit these rows and modified_by is consumed by review tooling.
+Admin-curated reference tables (categories, roles, system config, lookup tables): created_by UUID + created_on timestamptz + modified_by UUID + modified_on timestamptz. Multiple admins edit these rows and modified_by is consumed by review tooling.
 
-User-generated content tables (posts, comments, applications, submissions): created_at timestamp + updated_at timestamp + an author foreign key. The author FK already attributes the row; separate created_by and modified_by would duplicate it.
+User-generated content tables (posts, comments, applications, submissions): created_at timestamptz + updated_at timestamptz + an author foreign key. The author FK already attributes the row; separate created_by and modified_by would duplicate it.
 
 System-managed event or log tables (audit_log, ingest_events, webhook_deliveries): domain-specific timestamps (received_at, processed_at, occurred_at) and no created_by or modified_by. The row's origin is the system, not a user."""
 remediation = """

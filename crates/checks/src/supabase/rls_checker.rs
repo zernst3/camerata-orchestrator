@@ -1,11 +1,12 @@
 //! `SupabaseRlsChecker`: the flagship checker (design memo §3) — replays the
 //! `supabase/migrations/*.sql` (+ `supabase/schemas/*.sql`) timeline and answers the three
-//! RLS rule ids over the FINAL state per table, scoped by `supabase/config.toml`'s exposed
-//! schemas.
+//! RLS rule ids over the FINAL state per table, scoped by the exposed schemas of the Supabase
+//! settings file in force (`supabase/config.toml`, `config.jsonc` or `config.json`).
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
-use super::config::parse_exposed_schemas;
+use super::config::{read_settings, Settings, CONFIG_JSON, CONFIG_JSONC, CONFIG_TOML};
+use super::table_clients::only_the_secret_key_uses;
 use super::timeline::{
     build_timeline, build_timeline_from_globs, find_wrong_table_reenable,
     is_platform_managed_schema, ProtectionEvent, ProtectionKind, TableState,
@@ -22,7 +23,7 @@ pub const RULE_RLS_POLICY_DISABLED: &str = "SUPABASE-RLS-POLICY-DISABLED-1";
 /// never enabled) and never correctly restored — either nobody wrote a matching re-enable at
 /// all, or the migration's own re-enable statement targeted a DIFFERENT object (the D4
 /// wrong-table copy-paste typo). Unlike [`RULE_RLS_ENABLED`], this fires independent of
-/// `supabase/config.toml` exposure scoping: an explicit disable that is never restored is a
+/// exposed-schema scoping: an explicit disable that is never restored is a
 /// security-relevant authoring defect in its own right, not a PostgREST-reachability question
 /// — see the module doc and [`check_disabled_not_restored`] for the full rationale.
 pub const RULE_RLS_DISABLED_NOT_RESTORED: &str = "SUPABASE-RLS-DISABLED-NOT-RESTORED-1";
@@ -34,7 +35,7 @@ const RULE_IDS: &[&str] = &[
     RULE_RLS_DISABLED_NOT_RESTORED,
 ];
 
-/// `supabase/config.toml` is still needed (it drives `exposed_schemas` for the three
+/// The Supabase settings file is still needed (it drives `exposed_schemas` for the three
 /// PostgREST-exposure-scoped rules above), but SQL discovery itself is `**/*.sql` — NOT
 /// scoped to `supabase/`. [`RULE_RLS_DISABLED_NOT_RESTORED`]'s defect (an explicit RLS
 /// disable that is never correctly restored) is general Postgres, not a Supabase/PostgREST
@@ -42,7 +43,7 @@ const RULE_IDS: &[&str] = &[
 /// `search_path_checker.rs` and the cycle-2 queue-hardening notes §W1) — a
 /// hand-rolled `db/migrations/*.sql` layout with no Supabase project at all can still disable
 /// RLS mid-migration and never turn it back on.
-const INTEREST_GLOBS: &[&str] = &["**/*.sql", "supabase/config.toml"];
+const INTEREST_GLOBS: &[&str] = &["**/*.sql", CONFIG_TOML, CONFIG_JSONC, CONFIG_JSON];
 
 /// The honesty caveat every RLS finding carries (design memo §3 step 7 / spec §4): a repo
 /// scan can only prove what the migration HISTORY says, never what the live database
@@ -64,12 +65,18 @@ impl ArchChecker for SupabaseRlsChecker {
     }
 
     fn check(&self, repo: &RepoView<'_>) -> Vec<ArchViolation> {
-        let exposed = exposed_schemas(repo);
+        let settings = read_settings(repo.files);
         let timeline = build_timeline(repo);
 
         let mut violations = Vec::new();
+        violations.extend(settings_not_read(&settings));
         for state in timeline.tables.values() {
-            violations.extend(check_table(state, &exposed, &timeline.events_by_file));
+            violations.extend(check_table(
+                state,
+                &settings,
+                &timeline.events_by_file,
+                repo.files,
+            ));
         }
 
         // RULE_RLS_DISABLED_NOT_RESTORED replays over a SEPARATE, general-SQL timeline
@@ -91,12 +98,23 @@ impl ArchChecker for SupabaseRlsChecker {
     }
 }
 
-fn exposed_schemas(repo: &RepoView<'_>) -> BTreeSet<String> {
-    repo.files
-        .iter()
-        .find(|(path, _)| path == "supabase/config.toml")
-        .map(|(_, content)| parse_exposed_schemas(content))
-        .unwrap_or_else(|| ["public".to_string()].into_iter().collect())
+/// The coverage row for settings that are there and could not be read: which schemas the API
+/// exposes is then unknown, and the report says so instead of assuming the default list.
+fn settings_not_read(settings: &Settings) -> Option<ArchViolation> {
+    let unreadable = settings.unreadable.as_ref()?;
+    Some(ArchViolation {
+        grade: ViolationGrade::NotAssessed,
+        rule_id: RULE_RLS_ENABLED.to_string(),
+        file: unreadable.file.clone(),
+        line: unreadable.line,
+        object: None,
+        severity: SEVERITY_INFO,
+        message: format!(
+            "Supabase settings could not be read: {}. Which schemas the API exposes is therefore not \
+             known, so a table outside the `public` schema could not be judged as reachable or not.",
+            unreadable.reason
+        ),
+    })
 }
 
 /// The buyer-friendly display name for a table: bare name in the (overwhelmingly common)
@@ -235,8 +253,9 @@ fn platform_owned_info_finding(state: &TableState, name: &str) -> ArchViolation 
 
 fn check_table(
     state: &TableState,
-    exposed_schemas: &BTreeSet<String>,
+    settings: &Settings,
     events_by_file: &BTreeMap<String, Vec<ProtectionEvent>>,
+    files: &[(String, String)],
 ) -> Vec<ArchViolation> {
     let mut out = Vec::new();
     let name = display_name(&state.schema, &state.table);
@@ -274,7 +293,7 @@ fn check_table(
         // established anything at.
         out.push(platform_owned_info_finding(state, &name));
     } else if !state.rls_enabled {
-        let exposed = exposed_schemas.contains(&state.schema);
+        let exposed = settings.exposed_schemas.contains(&state.schema);
         if exposed {
             out.push(ArchViolation {
                 grade: ViolationGrade::Defect,
@@ -288,6 +307,24 @@ fn check_table(
                      ships in your frontend — can read and write every row. No evidence of RLS being enabled for \
                      {name} was found anywhere in the migration history (last relevant statement: \
                      {est_file}:{est_line}).{narrative} {HONESTY_CAVEAT}"
+                ),
+            });
+        } else if let Some(unreadable) = &settings.unreadable {
+            // The settings that would answer it did not parse: neither "exposed" nor "not
+            // exposed" is known, so the fact is held for review with that said.
+            out.push(ArchViolation {
+                grade: ViolationGrade::Review,
+                rule_id: RULE_RLS_ENABLED.to_string(),
+                file: est_file.clone(),
+                line: est_line,
+                object: Some(format!("{}.{}", state.schema, state.table)),
+                severity: SEVERITY_CRITICAL,
+                message: format!(
+                    "Your {name} table has no Row Level Security. Whether the API serves the `{}` schema could \
+                     not be confirmed, because `{}` could not be read ({}). If it does, anyone holding your \
+                     public API key may reach every row (last relevant statement: \
+                     {est_file}:{est_line}).{narrative} {HONESTY_CAVEAT}",
+                    state.schema, unreadable.file, unreadable.reason
                 ),
             });
         } else {
@@ -310,16 +347,21 @@ fn check_table(
                 severity: SEVERITY_INFO,
                 message: format!(
                     "Defense-in-depth note: your {name} table has no Row Level Security, but the `{}` schema is \
-                     not listed as API-exposed in supabase/config.toml, so this is not directly reachable through \
+                     not listed as API-exposed in {}, so this is not directly reachable through \
                      PostgREST today. Still worth enabling RLS in case the schema is exposed later (last relevant \
                      statement: {est_file}:{est_line}).{narrative} {HONESTY_CAVEAT}",
-                    state.schema
+                    state.schema,
+                    settings.file.as_deref().unwrap_or(CONFIG_TOML)
                 ),
             });
         }
     }
 
-    if state.rls_enabled && state.policies.is_empty() {
+    // With the secret key alone the closed table is the right state (#1707, A4).
+    if state.rls_enabled
+        && state.policies.is_empty()
+        && !only_the_secret_key_uses(files, &state.table)
+    {
         out.push(ArchViolation {
             grade: ViolationGrade::Defect,
             rule_id: RULE_RLS_NO_POLICY.to_string(),
@@ -370,7 +412,7 @@ fn check_table(
 }
 
 /// `RULE_RLS_DISABLED_NOT_RESTORED`: mint a security-tier finding, independent of
-/// `supabase/config.toml` exposure scoping and independent of any other rule that happens to
+/// exposed-schema scoping and independent of any other rule that happens to
 /// touch the same lines, when a table's replayed end-state is RLS-disabled AND that disabled
 /// state traces to an EXPLICIT `ALTER TABLE ... DISABLE ROW LEVEL SECURITY` statement (not
 /// merely a table that was never touched by RLS at all — `RULE_RLS_ENABLED` already covers
@@ -561,6 +603,28 @@ mod tests {
         assert_eq!(vs.len(), 1, "{vs:#?}");
         assert_eq!(vs[0].rule_id, RULE_RLS_NO_POLICY);
         assert_eq!(vs[0].severity, SEVERITY_MEDIUM);
+    }
+
+    /// The table of a webhook: no policy is right when only the secret key uses it (#1707, A4).
+    #[test]
+    fn a_table_that_only_the_secret_key_uses_needs_no_policy() {
+        let sql = "create table public.processed_events (id text primary key);\n\
+                   alter table public.processed_events enable row level security;";
+        let hook = "const admin = createClient(url, process.env.SUPABASE_SERVICE_ROLE_KEY!);\n\
+                    await admin.from('processed_events').insert({ id });\n";
+        let page = "const db = createBrowserClient(url, key);\n\
+                    await db.from('processed_events').select('id');\n";
+        let migration = ("supabase/migrations/20240101000000_init.sql", sql);
+        let alone = files(vec![migration, ("app/hook/route.ts", hook)]);
+        assert!(SupabaseRlsChecker.check(&view(&alone)).is_empty());
+        let shared = files(vec![
+            migration,
+            ("app/hook/route.ts", hook),
+            ("app/page.tsx", page),
+        ]);
+        let vs = SupabaseRlsChecker.check(&view(&shared));
+        assert_eq!(vs.len(), 1, "{vs:#?}");
+        assert_eq!(vs[0].rule_id, RULE_RLS_NO_POLICY);
     }
 
     #[test]
@@ -1166,5 +1230,165 @@ mod tests {
             .find(|v| v.rule_id == RULE_RLS_POLICY_DISABLED)
             .expect("a non-platform-schema table must keep its existing critical behavior");
         assert_eq!(disabled.severity, SEVERITY_CRITICAL);
+    }
+
+    // ── #1638: the settings live in config.toml, config.jsonc or config.json ─────────────────
+
+    /// The same three settings in each format the Supabase command line reads.
+    fn settings_files(schemas: &[&str]) -> [(&'static str, String); 3] {
+        let list = schemas
+            .iter()
+            .map(|s| format!("\"{s}\""))
+            .collect::<Vec<_>>()
+            .join(", ");
+        [
+            (
+                "supabase/config.toml",
+                format!("[api]\nschemas = [{list}]\n"),
+            ),
+            (
+                "supabase/config.jsonc",
+                format!("{{\n  // served\n  \"api\": {{ \"schemas\": [{list},], }},\n}}\n"),
+            ),
+            (
+                "supabase/config.json",
+                format!("{{\"api\": {{\"schemas\": [{list}]}}}}"),
+            ),
+        ]
+    }
+
+    #[test]
+    fn the_same_settings_give_the_same_findings_in_every_format() {
+        // The SQL of every settings test above, with the schemas it lists.
+        for (schemas, sql, served) in [
+            (
+                vec!["public"],
+                "create table internal.audit_log (id uuid primary key);",
+                false,
+            ),
+            (
+                vec!["public", "app"],
+                "create table app.widgets (id uuid primary key);",
+                true,
+            ),
+            (
+                vec!["public"],
+                "create policy p1 on internal.audit_log for select using (true);",
+                false,
+            ),
+            (
+                vec!["public"],
+                "alter table internal.a disable row level security;\n\
+                 alter table internal.b enable row level security;",
+                false,
+            ),
+        ] {
+            let mut answers = Vec::new();
+            for (path, text) in settings_files(&schemas) {
+                let f = files(vec![
+                    (path, text.as_str()),
+                    ("supabase/migrations/20240101000000_init.sql", sql),
+                ]);
+                let vs = SupabaseRlsChecker.check(&view(&f));
+                assert_eq!(
+                    vs.iter()
+                        .any(|v| v.rule_id == RULE_RLS_ENABLED && v.severity == SEVERITY_CRITICAL),
+                    served,
+                    "{path}: {vs:#?}"
+                );
+                answers.push(
+                    vs.into_iter()
+                        .map(|mut v| {
+                            v.message = v.message.replace(path, "SETTINGS");
+                            v
+                        })
+                        .collect::<Vec<_>>(),
+                );
+            }
+            assert_eq!(
+                answers[0], answers[1],
+                "config.jsonc reads like config.toml"
+            );
+            assert_eq!(answers[0], answers[2], "config.json reads like config.toml");
+        }
+    }
+
+    #[test]
+    fn a_json_settings_file_alone_makes_the_checker_apply() {
+        for (path, _) in settings_files(&["public"]) {
+            let f = files(vec![(path, "")]);
+            assert!(
+                crate::arch_checker::checker_applies(&SupabaseRlsChecker, &f),
+                "{path}"
+            );
+        }
+    }
+
+    #[test]
+    fn settings_that_cannot_be_read_are_said_and_nothing_is_reported_as_fine() {
+        for (path, broken) in [
+            ("supabase/config.toml", "not valid [[[ toml"),
+            ("supabase/config.jsonc", "{ \"api\": "),
+            ("supabase/config.json", "{ \"api\": "),
+        ] {
+            let f = files(vec![
+                (path, broken),
+                (
+                    "supabase/migrations/20240101000000_init.sql",
+                    "create table app.widgets (id uuid primary key);\n\
+                     create table public.profiles (id uuid primary key);",
+                ),
+            ]);
+            let vs = SupabaseRlsChecker.check(&view(&f));
+            let said: Vec<_> = vs
+                .iter()
+                .filter(|v| v.grade == ViolationGrade::NotAssessed)
+                .collect();
+            assert_eq!(said.len(), 1, "{vs:#?}");
+            assert_eq!(said[0].file, path);
+            assert!(
+                said[0]
+                    .message
+                    .starts_with("Supabase settings could not be read: "),
+                "{}",
+                said[0].message
+            );
+            // `public` is served by default, so its table stays an asserted defect.
+            assert!(vs
+                .iter()
+                .any(|v| v.object.as_deref() == Some("public.profiles")
+                    && v.grade == ViolationGrade::Defect
+                    && v.severity == SEVERITY_CRITICAL));
+            // For the other schema the answer is not known: held, never "not reachable".
+            let app = vs
+                .iter()
+                .find(|v| v.object.as_deref() == Some("app.widgets"))
+                .expect("the table is still mentioned");
+            assert_eq!(app.grade, ViolationGrade::Review);
+            assert!(
+                app.message.contains("could not be confirmed"),
+                "{}",
+                app.message
+            );
+            assert!(!app.message.contains("not listed as API-exposed"));
+        }
+    }
+
+    #[test]
+    fn a_json_settings_file_wins_over_the_toml_file() {
+        let f = files(vec![
+            ("supabase/config.toml", "[api]\nschemas = [\"public\"]\n"),
+            (
+                "supabase/config.jsonc",
+                "{\"api\": {\"schemas\": [\"public\", \"app\"]}}",
+            ),
+            (
+                "supabase/migrations/20240101000000_init.sql",
+                "create table app.widgets (id uuid primary key);",
+            ),
+        ]);
+        let vs = SupabaseRlsChecker.check(&view(&f));
+        assert_eq!(vs.len(), 1, "{vs:#?}");
+        assert_eq!(vs[0].severity, SEVERITY_CRITICAL, "{vs:#?}");
     }
 }

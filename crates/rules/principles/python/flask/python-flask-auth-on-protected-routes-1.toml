@@ -1,6 +1,6 @@
 id = "PYTHON-FLASK-AUTH-ON-PROTECTED-ROUTES-1"
-version = 3
-title = "Protected routes declare their authentication requirement explicitly via a decorator or Blueprint before_request hook"
+version = 4
+title = "Protected routes declare their authentication requirement explicitly via a decorator or a before_request hook"
 domain = "python:flask"
 layer = "framework"
 enforcement = "structured"
@@ -12,22 +12,22 @@ verification = "grounded"
 [decision]
 question = "How is authentication enforced on Flask routes that require a logged-in user or valid token?"
 default = "decorator-or-before-request-hook"
-why = "Flask applies no authentication to routes by default. A route that does not explicitly declare its authentication requirement is public. The failure mode is invisible: the route works correctly for authenticated users, and the missing check only surfaces when an attacker or a test calls the route without credentials. Flask-Login's `@login_required` decorator and JWT libraries' `@jwt_required()` decorator make the requirement visible at the route definition. A Blueprint-level `before_request` hook that enforces authentication on all routes in a blueprint eliminates per-route repetition for blueprint members, with explicit `@no_auth_required` opt-outs for public routes in the blueprint. Either pattern makes the authentication state an explicit code artifact reviewable in a PR rather than a runtime assumption."
+why = "Flask applies no authentication to routes by default. A route that does not explicitly declare its authentication requirement is public. The failure mode is invisible: the route works correctly for authenticated users, and the missing check only surfaces when an attacker or a test calls the route without credentials. Flask-Login's `@login_required` decorator and JWT libraries' `@jwt_required()` decorator make the requirement visible at the route definition. A `before_request` hook that enforces authentication eliminates per-route repetition: registered on a Blueprint it runs before the routes of that blueprint, registered on the app it runs before every request, in both cases with explicit opt-outs for public routes. Either pattern makes the authentication state an explicit code artifact reviewable in a PR rather than a runtime assumption."
 
 [[option]]
 id = "decorator-or-before-request-hook"
-label = "@login_required / @jwt_required on each route, or a Blueprint before_request hook"
-directive = "Every route that requires authentication declares it explicitly via `@login_required` (Flask-Login), `@jwt_required()` (Flask-JWT-Extended) or an equivalent auth decorator immediately before the route function. Alternatively, a Blueprint that groups protected routes registers a `before_request` hook that enforces authentication for all routes in the blueprint, with public sub-routes within the blueprint explicitly exempted. A route that lacks an auth decorator and is not registered under a Blueprint with a before_request auth hook is treated as unintentionally public and must be corrected. Authentication checks inside the route body (after business logic begins) are not sufficient."
+label = "@login_required / @jwt_required on each route, or a before_request hook on the Blueprint or app"
+directive = "Every route that requires authentication declares it explicitly via `@login_required` (Flask-Login), `@jwt_required()` (Flask-JWT-Extended) or an equivalent auth decorator immediately before the route function. Alternatively, a `before_request` hook on the app or on the Blueprint that groups the protected routes enforces authentication for all routes it covers, with public routes explicitly exempted. A route that needs a login only some of the time (for example only for POST) may check for it as the first statement of its body, but only when the check returns the refusal from the view (`return login_manager.unauthorized()`) or stops with `abort(401)`. Calling `unauthorized()` without returning it does not count: the redirect to the login page has no effect and the body goes on. A `before_request` hook has to return or abort in the same way. A route that needs authentication and has none of these is treated as unintentionally public and must be corrected. Authentication checks after business logic begins are not sufficient."
 remediation = """
-Add an explicit auth decorator (@login_required, @jwt_required() or equivalent) immediately before the protected route function or move the route into a Blueprint with a before_request hook that enforces authentication for the whole group. Verify by calling the route without valid credentials and confirming it is rejected before the route function's body runs.
+Add an explicit auth decorator (@login_required, @jwt_required() or equivalent) immediately before the protected route function or cover the route with a before_request hook, on its Blueprint or on the app, that enforces authentication. Verify by calling the route without valid credentials and confirming it is rejected before the route function's body runs.
 """
-why = "Explicit decorators or Blueprint hooks make authentication requirements visible at the route definition and reviewable in code, rather than being a runtime assumption."
+why = "Explicit decorators or before_request hooks make authentication requirements visible at the route definition and reviewable in code, rather than being a runtime assumption."
 
 [[option]]
 id = "manual-check-in-route-body"
 violates = true
 label = "check authentication inside the route function body"
-directive = "Route functions check `current_user.is_authenticated` or decode the token manually inside the function body before performing any protected action."
+directive = "Route functions check `current_user.is_authenticated` or decode the token manually inside the function body, although the route always needs a login and a decorator or hook would do."
 why = "Moves the check away from the route declaration, making it easy to miss during review; a forgotten check silently makes the route public."
 
 [[option]]
@@ -40,3 +40,7 @@ why = "The server is the only enforcement point; the frontend's auth state is ad
 [[sources]]
 url = "https://flask-login.readthedocs.io/en/latest/"
 title = "Flask-Login docs: login_required decorator"
+
+[[sources]]
+url = "https://flask.palletsprojects.com/en/stable/api/#flask.Flask.before_request"
+title = "Flask docs: Flask.before_request (runs before each request)"

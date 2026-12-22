@@ -1,5 +1,5 @@
 id = "SUPABASE-FUNC-DYNAMIC-SQL-INJECTION-1"
-version = 7
+version = 8
 title = "A database function must not EXECUTE a dynamically-assembled query string built via non-quoting interpolation (|| concatenation or format()'s %s)"
 domain = "supabase:database-functions"
 # General Postgres, not just Supabase: a plpgsql function that EXECUTEs a dynamically-built query
@@ -36,7 +36,7 @@ candidates = { locator = "sql_routines" }
 min_severity = "high"
 default = true
 verification = "grounded"
-qualifies = "Enforced by a statement-splitter-aware scan over CREATE FUNCTION/PROCEDURE bodies: a dollar-quoted plpgsql body containing an EXECUTE statement whose assembled string uses `||` concatenation with a non-literal operand, or a format() call whose template uses the non-escaping %s placeholder alongside a non-literal argument, is flagged. This is deterministic once a function body is isolated as a whole (the EXECUTE statement and its string-building shape are both facts about the same statement), and the match-set has no known benign counter-example (format()'s own %L/%I escaping placeholders and EXECUTE ... USING's bound-argument form are both excluded by construction), making this a floor-tier candidate on the same statement-splitter infrastructure SUPABASE-FUNC-SEARCH-PATH-1 already depends on. Severity is additionally keyed on a co-present GRANT EXECUTE ... TO anon/public/authenticated in the same scanned SQL corpus, which elevates the finding from High to Critical (an anonymous/public-facing caller can reach the injection directly). Conformance holds when every EXECUTE'd dynamic query is built with format()'s %L/%I or a bound USING argument instead of %s or ||."
+qualifies = "Enforced by a statement-splitter-aware scan over CREATE FUNCTION/PROCEDURE bodies: a dollar-quoted plpgsql body containing an EXECUTE statement whose assembled string uses `||` concatenation with a non-literal operand that no quoting function wraps, or a format() call whose template uses the non-escaping %s placeholder alongside a non-literal argument, is flagged. This is deterministic once a function body is isolated as a whole (the EXECUTE statement and its string-building shape are both facts about the same statement), and the match-set has no known benign counter-example (format()'s own %L/%I escaping placeholders and EXECUTE ... USING's bound-argument form are both excluded by construction), making this a floor-tier candidate on the same statement-splitter infrastructure SUPABASE-FUNC-SEARCH-PATH-1 already depends on. Severity is additionally keyed on a co-present GRANT EXECUTE ... TO anon/public/authenticated in the same scanned SQL corpus, which elevates the finding from High to Critical (an anonymous/public-facing caller can reach the injection directly). Conformance holds when every EXECUTE'd dynamic query is built with format()'s %L/%I or a bound USING argument instead of %s or a bare ||, or with `quote_ident` around names and `quote_literal` or `quote_nullable` around values. The name function around a value is a finding, and so is a table name that the caller chooses freely."
 
 [[sources]]
 url = "https://cwe.mitre.org/data/definitions/89.html"
@@ -86,9 +86,15 @@ directive = """
 Every query string a database function builds and runs through `EXECUTE` is assembled through a
 channel that neutralizes its inputs. `format()`'s `%L` quotes a value as an SQL literal and `%I`
 quotes it as an identifier; `EXECUTE '... $1 ...' USING value` binds the value the way a prepared
-statement's placeholder does. Any of those is safe regardless of what flows into it.
+statement's placeholder does. PostgreSQL's quoting functions do the same inside a concatenation.
 
-`||` concatenation and `format()`'s `%s` are not: `%s` inserts its argument verbatim with no
+Each of them is safe only in its own place. `quote_ident` and `%I` are only for names.
+`quote_literal`, `quote_nullable` and `%L` are only for values. In `' where team = ' || quote_ident(team)`
+the value `team` becomes the column `team`, the condition is true for every row and all of them come
+back. A table name that the caller chooses comes from a fixed list, because quoting doesn't limit
+which table is read.
+
+`||` concatenation without them and `format()`'s `%s` are not safe: `%s` inserts its argument verbatim with no
 escaping, which makes it exactly as exposed as naive concatenation. Once a string has been
 assembled that way, the SQL parser has no distinction left between the code the author wrote and
 the data a caller supplied, so an attacker-controlled value injects arbitrary SQL. Fully static
@@ -98,7 +104,7 @@ remediation = """
 For `<function-name>`, replace the unsafe interpolation with an escaping or bound channel: use
 `format('...%I...', column_name)` to quote an identifier, `format('...%L...', literal_value)` to
 quote a literal value or rewrite the EXECUTE as `EXECUTE '... $1 ...' USING value` to bind the
-value instead of concatenating it into the string. Verify by confirming a payload containing the
+value instead of concatenating it into the string. In a concatenation use `quote_ident` around a name and `quote_literal` around a value. A name function around a value is no fix, and a table name that the caller chooses is compared with a fixed list first. Verify by confirming a payload containing the
 target quoting character (a single quote for %L/USING, a double quote or dot for %I) no longer
 changes which statement actually executes.
 """
@@ -109,5 +115,5 @@ why = "Postgres's own format() function already ships the correct safe primitive
 id = "dynamic-sql-assembled-by-concatenation"
 violates = true
 label = "A function EXECUTEs a dynamic SQL string assembled by concatenation or unescaped interpolation"
-directive = "A function body EXECUTEs a query string built with `||` concatenation of a non-literal operand, or `format()`'s `%s` with a non-literal argument, inserting the value with no escaping."
+directive = "A function body EXECUTEs a query string built with `||` concatenation of a non-literal operand that no quoting function wraps, or `format()`'s `%s` with a non-literal argument, inserting the value with no escaping."
 why = "Rejected: `||` and `%s` insert the value unescaped, so a value reaching a broadly-granted function is a SQL injection reachable from an unauthenticated API request. The safe forms are `format()` `%L`/`%I` or `EXECUTE … USING`."

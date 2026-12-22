@@ -1,0 +1,25 @@
+entry = "B5"
+
+[[says]]
+rule = "ARCH-SINGLE-SOURCE-LOGIC-1"
+in = "fix"
+silent = ["export it from the public entry of that module or move it to a shared one"]
+reported = ["Do not import it from the inside of another module"]
+
+[[says]]
+rule = "ARCH-SHARED-CONSTANT-1"
+in = "fix"
+silent = ["export it from the public entry of that module or move it to a shared one"]
+reported = ["Do not import it from the inside of another module"]
+
+[[app]]
+folder = "after_the_fix"
+all_rules = true
+
+[[app]]
+folder = "inside_of_another_feature"
+
+[[app.report]]
+rule = "ARCH-NO-CROSS-BOUNDARY-IMPORTS-1"
+file = "features/checkout/total.ts"
+at = "../billing/internal/fees"

@@ -1,0 +1,27 @@
+entry = "C7"
+
+[[says]]
+rule = "SUPABASE-RLS-PERMISSIVE-TRUE-1"
+in = "finder"
+silent = ["using ((select auth.uid()) = user_id)"]
+reported = ["means anyone can write"]
+gone = ["using (auth.uid() = user_id)"]
+
+[[says]]
+rule = "SUPABASE-RLS-PERMISSIVE-TRUE-1"
+in = "fix"
+silent = ["using ((select auth.uid()) = user_id)"]
+reported = ["instead of `using (true)`"]
+gone = ["using (auth.uid() = user_id)"]
+
+[[app]]
+folder = "own_rows"
+silent_for = ["SUPABASE-RLS-PERMISSIVE-TRUE-1", "SUPABASE-RLS-INITPLAN-1"]
+
+[[app]]
+folder = "anyone_writes"
+
+[[app.report]]
+rule = "SUPABASE-RLS-PERMISSIVE-TRUE-1"
+file = "supabase/migrations/20260901090000_notes.sql"
+at = "with check (true)"

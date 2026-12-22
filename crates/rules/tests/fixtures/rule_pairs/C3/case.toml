@@ -1,0 +1,25 @@
+entry = "C3"
+
+[[says]]
+rule = "ARCH-TRUNK-SYNC-1"
+in = "fix"
+silent = ["first on trunk"]
+reported = ["confirming that every fix on the release branch is on trunk too"]
+gone = ["single merge commit rather than cherry-picking"]
+
+[[says]]
+rule = "ARCH-TRUNK-SYNC-1"
+in = "finder"
+silent = ["the fix is authored and merged to trunk first", "One sync back to trunk in a single merge commit after the release ships is an accepted way too"]
+
+[[app]]
+folder = "trunk_first"
+silent_for = ["ARCH-TRUNK-SYNC-1"]
+
+[[app]]
+folder = "fix_never_comes_back"
+
+[[app.report]]
+rule = "ARCH-TRUNK-SYNC-1"
+file = "docs/releasing.md"
+at = "The branch is deleted after the release."

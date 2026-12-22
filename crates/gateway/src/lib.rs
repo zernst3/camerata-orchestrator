@@ -44,6 +44,7 @@ use thiserror::Error;
 // server path (native delegate/fan_out in `camerata-server::api_agent_driver`) can call
 // the SAME gated spawn primitives — reusing the gate rather than reimplementing it. The
 // binary now references them via `camerata_gateway::{delegate, fan_out, integration_gate}`.
+mod certificate_file;
 pub mod delegate;
 pub mod fan_out;
 pub mod integration_gate;
@@ -369,7 +370,7 @@ pub static RULE_REGISTRY: &[RuleEntry] = &[
         id: "SEC-NO-SECRET-FILE-1",
         description: "Deny writing a file whose path marks it as secret-bearing (.pem, .p12, \
                       .pfx, .key, .jks, .keystore, id_rsa/dsa/ecdsa/ed25519, real .env files). \
-                      Companion to SEC-NO-SECRET-FILES-1 for the brownfield audit rules.",
+                      A .pem that holds only certificates is allowed. Companion to SEC-NO-SECRET-FILES-1 for the brownfield audit rules.",
         arm: arm_sec_no_secret_file_1,
     },
     RuleEntry {
@@ -1415,7 +1416,9 @@ fn arm_sec_no_vendor_token_1(path: &str, content: &str) -> Result<(), String> {
 
 // ── SEC-NO-SECRET-FILE-1 ─────────────────────────────────────────────────────
 
-fn arm_sec_no_secret_file_1(path: &str, _content: &str) -> Result<(), String> {
+/// Denies a file whose name says that it holds a secret. A `.pem` is accepted when its content
+/// holds only certificates ([`certificate_file::holds_only_certificates`]).
+fn arm_sec_no_secret_file_1(path: &str, content: &str) -> Result<(), String> {
     let name = path.rsplit(['/', '\\']).next().unwrap_or(path);
     let lower = name.to_ascii_lowercase();
 
@@ -1426,7 +1429,9 @@ fn arm_sec_no_secret_file_1(path: &str, _content: &str) -> Result<(), String> {
             && !ENV_TEMPLATE_SUFFIXES.iter().any(|suf| lower.ends_with(suf)));
 
     const KEY_EXTS: &[&str] = &[".pem", ".p12", ".pfx", ".key", ".jks", ".keystore"];
-    let is_key_ext = KEY_EXTS.iter().any(|ext| lower.ends_with(ext));
+    let only_certificates =
+        lower.ends_with(".pem") && certificate_file::holds_only_certificates(content);
+    let is_key_ext = !only_certificates && KEY_EXTS.iter().any(|ext| lower.ends_with(ext));
 
     let is_private_key_file = matches!(
         lower.as_str(),

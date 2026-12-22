@@ -1,5 +1,5 @@
 id = "CICD-PRIVILEGED-DEPLOY-GATE-1"
-version = 5
+version = 6
 title = "A production-impacting job (deploy, prod database migration, infra apply) requires a protected environment with required reviewers, never an unconditional push-triggered run"
 domain = "ci-cd"
 layer = "universal"
@@ -46,13 +46,13 @@ suite, building an artifact) that have no comparable blast radius if something g
 [[option]]
 id = "protected-environment-with-required-reviewers"
 label = "Privileged jobs target a GitHub Environment (or platform equivalent) configured with required reviewers; the platform itself blocks the run until approved"
-directive = "Every job that deploys to production, runs a migration against a production database or applies infrastructure changes to a production target is defined against a named environment in the CI platform (a GitHub Environment or equivalent), and that environment has a required-reviewers protection rule actually configured in the platform's own settings (not merely referenced in the workflow YAML with no protection rule attached). The job's trigger (a tag push, a release-branch push) may still fire automatically per ARCH-TRIGGER-ENV-1's mapping, but the job itself pauses at the environment boundary until a designated reviewer approves that specific run. Non-privileged jobs (linting, test execution, building an artifact, deploying to a dev/preview environment) are explicitly NOT required to carry this gate: scoping it to genuinely privileged actions is what keeps the control affordable to maintain."
+directive = "Every job that deploys to production, runs a migration against a production database or applies infrastructure changes to a production target is defined against a named environment in the CI platform (a GitHub Environment or equivalent), and that environment has a required-reviewers protection rule actually configured in the platform's own settings (not merely referenced in the workflow YAML with no protection rule attached). The job's trigger (a tag push, a release-branch push) may still fire automatically per ARCH-TRIGGER-ENV-1's mapping, but the job itself pauses at the environment boundary until a designated reviewer approves that specific run. A job that a person starts by hand counts as approved only when the environment accepts nothing but a protected main branch that needs a review. A condition inside the workflow file isn't enough, because the branch can change that file. Non-privileged jobs (linting, test execution, building an artifact, deploying to a dev/preview environment) are explicitly NOT required to carry this gate: scoping it to genuinely privileged actions is what keeps the control affordable to maintain."
 remediation = """
 Define (or confirm) a named environment in the CI platform for this privileged job's target (production, or a
 production database/infrastructure target) and configure a required-reviewers protection rule on that environment
 in the platform's own settings, not only in the workflow YAML, which can reference an environment with no
 protection rules actually attached. Reference that environment from the privileged job so the platform itself
-blocks the run pending approval. Verify by triggering the job's normal path (e.g. pushing the tag that maps to
+blocks the run pending approval. On GitHub a private repository has required reviewers only on the Enterprise plan. On Pro and Team, limit the environment to a protected main branch that needs a review and start the job by hand. On Free a private repository has neither, so the release needs another plan or another platform for this step. Verify by triggering the job's normal path (e.g. pushing the tag that maps to
 prod) and confirming the run pauses awaiting a reviewer's approval before any production-impacting step executes,
 rather than running to completion unconditionally.
 """

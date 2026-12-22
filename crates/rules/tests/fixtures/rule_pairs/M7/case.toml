@@ -1,0 +1,26 @@
+entry = "M7"
+
+[[says]]
+rule = "SUPABASE-REALTIME-PAYLOAD-EXPOSURE-1"
+in = "finder"
+silent = ["a separate table for the sensitive columns, a Broadcast payload built by the server or, last, a column privilege"]
+reported = ["The exposure happens at transmission"]
+
+[[says]]
+rule = "SUPABASE-REALTIME-PAYLOAD-EXPOSURE-1"
+in = "fix"
+silent = ["Move `<column>` to a table of its own", "Or send a Broadcast from the server"]
+reported = ["Only where neither fits, use a column privilege", "without any `select` option"]
+gone = ["revoke select on `<table>` from the subscribing role and grant\nselect on the columns it may see, or move"]
+
+[[app]]
+folder = "note_in_its_own_table"
+silent_for = ["SUPABASE-REALTIME-PAYLOAD-EXPOSURE-1"]
+
+[[app]]
+folder = "note_in_the_watched_table"
+
+[[app.report]]
+rule = "SUPABASE-REALTIME-PAYLOAD-EXPOSURE-1"
+file = "supabase/migrations/20260901090000_documents.sql"
+at = "internal_note text"

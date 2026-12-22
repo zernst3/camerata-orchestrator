@@ -1,0 +1,33 @@
+entry = "A3"
+
+[[says]]
+rule = "SUPABASE-STORAGE-DOWNLOAD-OWNERSHIP-1"
+in = "finder"
+silent = ["every read policy that matches the bucket ties the single file to that person"]
+reported = ["one wider policy on the same bucket opens every file", "A policy that isn't in the repository doesn't count as seen"]
+
+[[says]]
+rule = "SUPABASE-STORAGE-DOWNLOAD-OWNERSHIP-1"
+in = "fix"
+silent = ["Or make the call with the session of the person"]
+reported = ["every read policy that matches the bucket"]
+
+[[app]]
+folder = "policy_for_each_file"
+silent_for = ["SUPABASE-STORAGE-DOWNLOAD-OWNERSHIP-1"]
+
+[[app]]
+folder = "a_second_policy_for_the_bucket"
+
+[[app.report]]
+rule = "SUPABASE-STORAGE-DOWNLOAD-OWNERSHIP-1"
+file = "app/api/files/route.ts"
+at = "await supabase.storage.from(\"files\").createSignedUrl("
+
+[[app]]
+folder = "the_server_key"
+
+[[app.report]]
+rule = "SUPABASE-STORAGE-DOWNLOAD-OWNERSHIP-1"
+file = "app/api/files/route.ts"
+at = "await supabaseAdmin.storage.from(\"files\").createSignedUrl("

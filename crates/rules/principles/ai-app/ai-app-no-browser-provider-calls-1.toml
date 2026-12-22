@@ -1,5 +1,5 @@
 id = "AI-APP-NO-BROWSER-PROVIDER-CALLS-1"
-version = 9
+version = 10
 title = "Browser code never calls a model provider with the app's key: no AI SDK client is switched on for the browser or built there with a key, and no browser request to a model API carries an auth header"
 domain = "ai-app"
 layer = "universal"
@@ -30,12 +30,12 @@ url = "https://github.com/google-gemini/deprecated-generative-ai-js/blob/main/sr
 title = "Google AI JavaScript SDK (@google/generative-ai, archived): the GoogleGenerativeAI client takes the API key as its constructor argument, and the package has no browser switch"
 
 [[sources]]
-url = "https://genai.owasp.org/llmrisk/llm022025-sensitive-information-disclosure/"
-title = "OWASP Top 10 for LLM Applications: LLM02:2025 Sensitive Information Disclosure"
+url = "https://genai.owasp.org/llm2026/llm022026-sensitive-information-disclosure/"
+title = "OWASP Top 10 for LLM Applications: LLM02:2026 Sensitive Information Disclosure"
 
 [[sources]]
-url = "https://genai.owasp.org/llmrisk/llm102025-unbounded-consumption/"
-title = "OWASP Top 10 for LLM Applications: LLM10:2025 Unbounded Consumption (Denial of Wallet)"
+url = "https://genai.owasp.org/llm2026/llm062026-unbounded-consumption/"
+title = "OWASP Top 10 for LLM Applications: LLM06:2026 Unbounded Consumption (Denial of Wallet)"
 
 [[sources]]
 url = "https://cwe.mitre.org/data/definitions/522.html"
@@ -48,7 +48,7 @@ why = """
 Every byte of browser code ships to every visitor. A model provider key used from the browser is
 readable by anyone who opens the developer tools, and with it a visitor can spend on the app's
 account, run up usage until the provider cuts the app off or call the model as the app (OWASP
-LLM02 and LLM10). The OpenAI and Anthropic SDKs refuse to run in a browser for exactly this
+LLM02:2026 and LLM06:2026). The OpenAI and Anthropic SDKs refuse to run in a browser for exactly this
 reason and need the dangerouslyAllowBrowser switch to do it, so the switch in client code is the
 code saying it will ship the key. The Gemini SDKs run in a browser with no such switch, so a
 Gemini client built there with a key is the same defect with nothing else in the code saying so.

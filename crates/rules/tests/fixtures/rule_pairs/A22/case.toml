@@ -1,0 +1,47 @@
+entry = "A22"
+
+[[says]]
+rule = "TESTING-DETERMINISTIC-1"
+in = "finder"
+silent = [
+    "A local service that each test starts from a known state, such as a database on the same machine, is fine",
+    "so is a temporary folder that the test makes itself",
+]
+reported = [
+    "using fakes or stubs instead of a shared or remote service",
+    "injecting clocks and random-number generators so tests control time and randomness",
+]
+gone = ["instead of real network, filesystem or external services"]
+
+[[says]]
+rule = "TESTING-DETERMINISTIC-1"
+in = "fix"
+silent = ["with a local one that each test starts from a known state"]
+reported = ["replace a shared or remote service with a fake"]
+gone = ["replace real I/O"]
+
+[[says]]
+rule = "JAVASCRIPT-TESTING-DETERMINISTIC-1"
+in = "finder"
+silent = [
+    "A local database that each test starts from a known state is fine",
+    "so is a temporary folder that the test makes itself",
+]
+reported = ["No unit test calls a shared or remote service", "Math.random() calls in the module under test are replaced"]
+gone = ["no real I/O", "reads from a real database"]
+
+[[app]]
+folder = "local_database"
+silent_for = ["TESTING-DETERMINISTIC-1", "JAVASCRIPT-TESTING-DETERMINISTIC-1"]
+
+[[app]]
+folder = "temporary_folder"
+silent_for = ["TESTING-DETERMINISTIC-1", "JAVASCRIPT-TESTING-DETERMINISTIC-1"]
+
+[[app]]
+folder = "shared_service"
+
+[[app.report]]
+rule = "JAVASCRIPT-TESTING-DETERMINISTIC-1"
+file = "tests/rates.test.ts"
+at = "fetchRate(\"https://rates.example.com/latest\", \"CHF\")"

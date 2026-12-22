@@ -1,5 +1,5 @@
 id = "JAVASCRIPT-REDUX-SERIALIZABLE-STATE-1"
-version = 5
+version = 6
 title = "Only plain serializable values live in the store and in actions"
 domain = "javascript:redux"
 layer = "library"
@@ -21,12 +21,12 @@ title = "Redux Toolkit: Serializability Middleware"
 [decision]
 question = "What kinds of values are held in the Redux store and carried in dispatched actions?"
 default = "only-plain-serializable-values-live-in-the-store"
-why = "Several core Redux capabilities depend on state and actions being plain serializable data: persisting and rehydrating the store, replaying actions, time-travel debugging, and the devtools' ability to show and diff state all serialize the values and assume they survive a round trip. Putting a non-serializable value into the store (a Promise, a function, a class instance, a Date, a Map or Set, DOM nodes) breaks those features quietly: persistence drops or corrupts the value, devtools cannot render it, and replay produces a different state than the original run. The same applies to action payloads, which flow through the same machinery. Storing a Date or a class instance because it is convenient at the call site trades these whole-store capabilities for local convenience; the fix is to keep the serializable projection in the store (an ISO string, a plain object, an id) and reconstruct the rich value at the edge where it is used. Genuinely non-serializable concerns (a Promise mid-flight, an AbortController) belong in middleware or component state, not the store."
+why = "Several core Redux capabilities depend on state and actions being plain serializable data: persisting and rehydrating the store, replaying actions, time-travel debugging, and the devtools' ability to show and diff state all serialize the values and assume they survive a round trip. Putting a non-serializable value into the store (a Promise, a function, a class instance, a Date, a Map or Set, DOM nodes) breaks those features quietly: persistence drops or corrupts the value, devtools cannot render it, and replay produces a different state than the original run. The same applies to an action that reaches a reducer, because it flows through the same machinery. Storing a Date or a class instance because it is convenient at the call site trades these whole-store capabilities for local convenience; the fix is to keep the serializable projection in the store (an ISO string, a plain object, an id) and reconstruct the rich value at the edge where it is used. Genuinely non-serializable concerns (a Promise mid-flight, an AbortController) belong in middleware or component state, not the store."
 
 [[option]]
 id = "only-plain-serializable-values-live-in-the-store"
 label = "Only plain serializable values live in the store and in actions"
-directive = "The state tree and all action payloads contain only plain serializable values: primitives, plain objects and arrays. Promises, functions, class instances, Dates, Maps, Sets and other non-serializable values are not stored; their serializable projection is stored instead (an ISO string for a time, a plain object or id for an entity) and the rich value is reconstructed at the point of use. Non-serializable runtime concerns live in middleware or component state, not the store."
+directive = "The state tree and every action that reaches a reducer contain only plain serializable values: primitives, plain objects and arrays. Promises, functions, class instances, Dates, Maps, Sets and other non-serializable values are not stored; their serializable projection is stored instead (an ISO string for a time, a plain object or id for an entity) and the rich value is reconstructed at the point of use. Non-serializable runtime concerns live in middleware or component state, not the store. An action that a middleware intercepts and stops before the reducers may carry another value. Where a library needs an exception, it is named through ignoredActions, ignoredActionPaths or ignoredPaths and the check stays on."
 remediation = """
 Replace the non-serializable value (a Date, class instance, Map, Set or Promise) stored in state or an action payload with its plain serializable projection (an ISO string for a date, a plain object or array for a class instance or Map). Verify by confirming the state tree can be JSON-serialized and deserialized without losing information, and the Redux Toolkit serializability middleware check passes.
 """
@@ -35,5 +35,5 @@ why = "Persistence, action replay, time-travel debugging, and the devtools all s
 [[option]]
 id = "non-serializable-values-such-as-dates-class-inst"
 label = "Store non-serializable values in state"
-directive = "non-serializable values such as Dates, class instances, Maps or Promises are stored directly in the state tree or action payloads when convenient, rather than keeping only plain serializable projections in the store"
+directive = "non-serializable values such as Dates, class instances, Maps or Promises are stored directly in the state tree or in actions that reach the reducers when convenient, rather than keeping only plain serializable projections in the store"
 why = "Storing non-serializable values such as Dates, class instances, Maps, or Promises directly in the state tree trades local convenience for the loss of whole-store capabilities: persistence drops or corrupts the value, devtools cannot render it, and action replay produces a different state than the original run. The breakage is silent in development and only surfaces when persisting, replaying or inspecting state in the devtools."

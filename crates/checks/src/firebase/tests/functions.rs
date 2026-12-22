@@ -184,12 +184,132 @@ fn http_function_with_verify_id_token_middleware_anywhere_in_the_package_is_sile
     assert!(auth_rows(&run_functions(&f)).is_empty());
 }
 
+/// App Check shows that the request comes from the app, not which user sent it (Firebase App Check
+/// page), so it does not verify the caller. This was silent before the review of #1221.
 #[test]
-fn http_function_verifying_app_check_is_silent() {
-    let src = format!(
-        "{HEAD_V2}export const createOrder = onRequest(async (req, res) => {{ await getAppCheck().verifyToken(req.header(\"X-Firebase-AppCheck\")); await db.collection(\"orders\").add(req.body); res.send(1); }});\n"
-    );
-    assert!(auth_rows(&run_functions(&package(&src))).is_empty());
+fn http_function_verifying_only_app_check_is_review_graded_and_says_so() {
+    for call in [
+        "getAppCheck().verifyToken(token)",
+        "admin.appCheck().verifyToken(token)",
+        "appCheck.verifyToken(token)",
+    ] {
+        let src = format!(
+            "{HEAD_V2}export const createOrder = onRequest(async (req, res) => {{ const token = req.header(\"X-Firebase-AppCheck\"); await {call}; await db.collection(\"orders\").add(req.body); res.send(1); }});\n"
+        );
+        let all = run_functions(&package(&src));
+        let rows = auth_rows(&all);
+        assert_eq!(rows.len(), 1, "{call}: {all:#?}");
+        assert!(
+            rows[0].message.contains("does not say which user sent it"),
+            "{}",
+            rows[0].message
+        );
+        assert!(rows[0]
+            .message
+            .contains("If any user of the app may do this"));
+    }
+}
+
+#[test]
+fn http_function_verifying_the_user_is_silent_with_or_without_app_check() {
+    for call in [
+        "await getAppCheck().verifyToken(a); await getAuth().verifyIdToken(b);",
+        "await getAuth().verifySessionCookie(b);",
+        // Another identity provider's own check of the user's token.
+        "const claims = await verifyToken(b, { secretKey });",
+    ] {
+        let src = format!(
+            "{HEAD_V2}export const createOrder = onRequest(async (req, res) => {{ {call} await db.collection(\"orders\").add(req.body); res.send(1); }});\n"
+        );
+        assert!(
+            auth_rows(&run_functions(&package(&src))).is_empty(),
+            "{call}"
+        );
+    }
+}
+
+/// `authPolicy` is deprecated and still runs before the handler.
+#[test]
+fn callable_with_an_auth_policy_option_is_silent() {
+    for (policy, path) in [
+        // Any signed in user may do work that names no other user.
+        ("authPolicy: isSignedIn()", "stats/total"),
+        ("authPolicy: (auth) => auth !== null", "stats/total"),
+        // A role, or a comparison with the input, decides about the record that is named.
+        (
+            "region: \"europe-west1\", authPolicy: hasClaim(\"admin\")",
+            "users/${request.data.uid}",
+        ),
+        (
+            "authPolicy: (auth) => auth?.token.admin === true",
+            "users/${request.data.uid}",
+        ),
+        (
+            "authPolicy: (auth, data) => auth?.uid === data.uid",
+            "users/${request.data.uid}",
+        ),
+        // Defined elsewhere, so what it asks is not known here.
+        ("authPolicy", "users/${request.data.uid}"),
+        ("authPolicy: ownsAccount", "users/${request.data.uid}"),
+    ] {
+        let src = format!(
+            "{HEAD_V2}export const deleteAccount = onCall({{ {policy} }}, async (request) => {{\n  await db.doc(`{path}`).delete();\n}});\n"
+        );
+        assert!(
+            auth_rows(&run_functions(&package(&src))).is_empty(),
+            "{policy}"
+        );
+    }
+}
+
+/// A policy that asks only for a signed in user does not decide whose record is changed.
+#[test]
+fn callable_whose_policy_asks_only_for_a_sign_in_and_takes_the_record_from_the_input_is_held() {
+    for policy in [
+        "authPolicy: isSignedIn()",
+        "region: \"europe-west1\", authPolicy: isSignedIn(), memory: \"1GiB\"",
+        "authPolicy: (auth) => auth !== null",
+        "authPolicy: (auth) => { return !!auth; }",
+    ] {
+        let src = format!(
+            "{HEAD_V2}export const deleteAccount = onCall({{ {policy} }}, async (request) => {{\n  await db.doc(`users/${{request.data.uid}}`).delete();\n}});\n"
+        );
+        let all = run_functions(&package(&src));
+        let rows = auth_rows(&all);
+        assert_eq!(rows.len(), 1, "{policy}: {all:#?}");
+        assert!(
+            rows[0].message.contains("any signed in user"),
+            "{}",
+            rows[0].message
+        );
+        assert!(
+            !rows[0]
+                .message
+                .contains("unauthenticated client can call it"),
+            "{}",
+            rows[0].message
+        );
+    }
+}
+
+#[test]
+fn callable_whose_options_check_nobody_is_review_graded() {
+    for options in [
+        "authPolicy: () => true",
+        "authPolicy: (_auth, _data) => true",
+        "authPolicy: () => { return true; }",
+        "authPolicy: async () => { return true }",
+        "enforceAppCheck: true",
+    ] {
+        let src = format!(
+            "{HEAD_V2}export const deleteAccount = onCall({{ {options} }}, async (request) => {{\n  await db.doc(`users/${{request.data.uid}}`).delete();\n}});\n"
+        );
+        assert_eq!(
+            auth_rows(&run_functions(&package(&src))).len(),
+            1,
+            "{options}"
+        );
+    }
 }
 
 #[test]

@@ -1,0 +1,97 @@
+entry = "B11"
+
+[[says]]
+rule = "PYTHON-FLASK-ERROR-HANDLERS-1"
+in = "finder"
+silent = [
+    "Logging the whole error object on the server is fine when no customer data can be in it.",
+    "logging the code and the stack without the message satisfies this rule as well",
+]
+reported = [
+    "The `detail` field of a database error can hold such data, and the message can repeat it.",
+]
+gone = ["that logs `e.original_exception`. A handler"]
+
+[[says]]
+rule = "CSHARP-NO-SWALLOWED-EXCEPTIONS-1"
+in = "finder"
+silent = [
+    "Logging the whole error object on the server is fine when no customer data can be in it.",
+    "logging the code and the stack without the message satisfies this rule as well",
+]
+reported = [
+    "The `detail` field of a database error can hold such data, and the message can repeat it.",
+    "Empty catch bodies are forbidden",
+]
+gone = ["logs the full exception"]
+
+[[says]]
+rule = "CSHARP-NO-SWALLOWED-EXCEPTIONS-1"
+in = "fix"
+silent = [
+    "Logging the whole error object on the server is fine when no customer data can be in it.",
+    "logging the code and the stack without the message satisfies this rule as well",
+]
+reported = [
+    "The `detail` field of a database error can hold such data, and the message can repeat it.",
+]
+gone = ["log the full exception"]
+
+[[says]]
+rule = "PYTHON-NO-BARE-EXCEPT-1"
+in = "finder"
+silent = [
+    "Logging the whole error object on the server is fine when no customer data can be in it.",
+    "logging the code and the stack without the message satisfies this rule as well",
+]
+reported = [
+    "The `detail` field of a database error can hold such data, and the message can repeat it.",
+    "it must never silently swallow",
+]
+gone = ["logs the full traceback"]
+
+[[says]]
+rule = "PYTHON-NO-BARE-EXCEPT-1"
+in = "fix"
+silent = [
+    "Logging the whole error object on the server is fine when no customer data can be in it.",
+    "logging the code and the stack without the message satisfies this rule as well",
+]
+reported = [
+    "The `detail` field of a database error can hold such data, and the message can repeat it.",
+]
+gone = ["logs the full traceback"]
+
+[[app]]
+folder = "flask_code_and_frames"
+silent_for = ["PYTHON-FLASK-ERROR-HANDLERS-1", "PYTHON-NO-BARE-EXCEPT-1", "ARCH-NO-LEAKY-ERROR-DETAILS-1"]
+
+[[app]]
+folder = "flask_whole_database_error"
+silent_for = ["PYTHON-FLASK-ERROR-HANDLERS-1", "PYTHON-NO-BARE-EXCEPT-1"]
+
+[[app.report]]
+rule = "ARCH-NO-LEAKY-ERROR-DETAILS-1"
+file = "shop/errors.py"
+at = "exc_info=error.original_exception"
+severity = "low"
+
+[[app]]
+folder = "flask_swallowed"
+
+[[app.report]]
+rule = "PYTHON-NO-BARE-EXCEPT-1"
+file = "shop/members.py"
+at = "except Exception:"
+
+[[app]]
+folder = "csharp_code_and_stack"
+silent_for = ["CSHARP-NO-SWALLOWED-EXCEPTIONS-1", "ARCH-NO-LEAKY-ERROR-DETAILS-1"]
+
+[[app]]
+folder = "csharp_swallowed"
+
+[[app.report]]
+rule = "CSHARP-NO-SWALLOWED-EXCEPTIONS-1"
+file = "Members/MemberStore.cs"
+at = "catch (Exception)"

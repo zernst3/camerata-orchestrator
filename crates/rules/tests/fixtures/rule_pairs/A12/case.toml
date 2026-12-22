@@ -1,0 +1,39 @@
+entry = "A12"
+
+[[says]]
+rule = "SQL-TIMESTAMPTZ-1"
+in = "finder"
+silent = [
+    "So does the time of a future event that people agreed on in local time, such as an appointment",
+    "a column beside it holds the name of the zone, such as 'Europe/Berlin'",
+]
+reported = [
+    "An offset such as '+02:00' is not enough",
+    "A time that has already happened is no such case, so `created_at timestamp` stays a fault with a zone column beside it",
+]
+
+[[says]]
+rule = "SQL-TIMESTAMPTZ-1"
+in = "qualifies"
+silent = ["a future event agreed on in local time with the name of its zone in a column beside it"]
+reported = ["Conformance holds when every event-instant column uses `timestamptz`"]
+
+[[app]]
+folder = "local_time_and_zone"
+silent_for = ["SQL-TIMESTAMPTZ-1", "ARCH-UTC-TIMESTAMPS-1", "UI-UTC-DATES-1"]
+
+[[app]]
+folder = "offset_beside"
+
+[[app.report]]
+rule = "SQL-TIMESTAMPTZ-1"
+file = "supabase/migrations/20260901090000_appointments.sql"
+at = "starts_at timestamp not null"
+
+[[app]]
+folder = "created_with_zone"
+
+[[app.report]]
+rule = "SQL-TIMESTAMPTZ-1"
+file = "supabase/migrations/20260901090000_appointments.sql"
+at = "created_at timestamp not null default now()"

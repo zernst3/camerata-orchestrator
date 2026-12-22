@@ -455,11 +455,130 @@ fn contains_token(hay: &str, needle: &str) -> bool {
     })
 }
 
-/// Server-side verification of a caller: an ID token, a session cookie, an App Check token.
+/// Server-side verification of the user behind a request: an ID token, a session cookie, or a
+/// `verifyToken(` that is not App Check's (another identity provider's check of its own token).
 pub(crate) fn verifies_caller(text: &str) -> bool {
-    ["verifyIdToken(", "verifySessionCookie(", "verifyToken("]
+    ["verifyIdToken(", "verifySessionCookie("]
         .iter()
         .any(|t| text.contains(t))
+        || verify_token_calls(text).any(|app_check| !app_check)
+}
+
+/// Server-side verification of an App Check token. It shows that the request comes from the app
+/// and does not say which user sent it, so it never counts as [`verifies_caller`].
+pub(crate) fn verifies_app_check(text: &str) -> bool {
+    verify_token_calls(text).any(|app_check| app_check)
+}
+
+/// Every `verifyToken(` call in `text`: true when its receiver is App Check
+/// (`getAppCheck().verifyToken(`, `admin.appCheck().verifyToken(`, `appCheck.verifyToken(`).
+fn verify_token_calls(text: &str) -> impl Iterator<Item = bool> + '_ {
+    text.match_indices("verifyToken(").map(|(at, _)| {
+        let mut receiver: Vec<char> = text[..at]
+            .chars()
+            .rev()
+            .take(200)
+            .take_while(|c| is_ident_char(*c) || matches!(c, '.' | '(' | ')' | '?'))
+            .collect();
+        receiver.reverse();
+        let receiver: String = receiver.into_iter().collect();
+        receiver.to_ascii_lowercase().contains("appcheck")
+    })
+}
+
+/// What the `authPolicy` option of a callable asks before the handler runs. Firebase has deprecated
+/// the option and still runs it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum AuthPolicy {
+    /// No such option, or a callback whose whole body is `true`: everyone gets in.
+    Open,
+    /// `isSignedIn()` or a callback that only asks whether `auth` is there: any signed in user
+    /// gets in, so it does not decide whose record the handler may touch.
+    SignedIn,
+    /// A claim, a comparison with the input, or a callback defined elsewhere.
+    Decides,
+}
+
+/// Read the `authPolicy` option out of the text of a callable's options object.
+pub(crate) fn auth_policy(options: Option<&str>) -> AuthPolicy {
+    let options = options.unwrap_or_default();
+    for (at, name) in options.match_indices("authPolicy") {
+        let whole_word = options[..at]
+            .chars()
+            .last()
+            .is_none_or(|c| !is_ident_char(c));
+        let rest = options[at + name.len()..].trim_start();
+        if !whole_word || rest.starts_with(is_ident_char) {
+            continue;
+        }
+        if let Some(value) = rest.strip_prefix(':') {
+            return policy_of(option_value(value));
+        }
+        // Shorthand (`{ authPolicy }`) or a method: defined where this does not look.
+        if rest.starts_with([',', '}', '(']) {
+            return AuthPolicy::Decides;
+        }
+    }
+    AuthPolicy::Open
+}
+
+/// The text of one option's value: up to the comma or bracket that ends it.
+fn option_value(text: &str) -> &str {
+    let mut depth = 0usize;
+    for (i, c) in text.char_indices() {
+        match c {
+            '(' | '[' | '{' => depth += 1,
+            ')' | ']' | '}' if depth == 0 => return &text[..i],
+            ')' | ']' | '}' => depth -= 1,
+            ',' if depth == 0 => return &text[..i],
+            _ => {}
+        }
+    }
+    text
+}
+
+fn policy_of(value: &str) -> AuthPolicy {
+    let value: String = value.chars().filter(|c| !c.is_whitespace()).collect();
+    if value.starts_with("isSignedIn(") {
+        return AuthPolicy::SignedIn;
+    }
+    let Some((params, body)) = value.split_once("=>") else {
+        return AuthPolicy::Decides;
+    };
+    let body = body
+        .strip_prefix("{return")
+        .and_then(|b| b.strip_suffix('}'))
+        .unwrap_or(body)
+        .trim_end_matches(';');
+    if body == "true" {
+        return AuthPolicy::Open;
+    }
+    let auth: String = params
+        .trim_start_matches("async")
+        .trim_start_matches('(')
+        .chars()
+        .take_while(|c| is_ident_char(*c))
+        .collect();
+    if auth.is_empty() {
+        return AuthPolicy::Decides;
+    }
+    let left = [
+        "?.uid",
+        ".uid",
+        "Boolean(",
+        "undefined",
+        "null",
+        "!",
+        "=",
+        ")",
+    ]
+    .iter()
+    .fold(body.replacen(&auth, "", 1), |t, part| t.replace(part, ""));
+    if body.contains(&auth) && left.is_empty() {
+        AuthPolicy::SignedIn
+    } else {
+        AuthPolicy::Decides
+    }
 }
 
 /// Admin SDK receivers a write call can be reached through.

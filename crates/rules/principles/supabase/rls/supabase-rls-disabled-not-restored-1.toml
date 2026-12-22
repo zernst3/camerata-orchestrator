@@ -1,11 +1,11 @@
 id = "SUPABASE-RLS-DISABLED-NOT-RESTORED-1"
-version = 5
+version = 6
 title = "Row Level Security explicitly disabled on a table must be restored, never left off by omission"
 domain = "supabase:rls"
 # General Postgres, not just Supabase: an explicit `ALTER TABLE ... DISABLE ROW LEVEL SECURITY`
 # that is never correctly restored is exploitable against ANY Postgres database reachable by an
 # untrusted role, whether or not the repo also uses Supabase/PostgREST. Without this, a
-# hand-rolled `db/migrations/*.sql` layout (no supabase/ folder, no supabase/config.toml) gets
+# hand-rolled `db/migrations/*.sql` layout (no supabase/ folder, no Supabase settings file) gets
 # only the generic `sql` domain from stack detection, which never matches this rule's
 # folder-derived `supabase:rls` domain — so the rule would never be proposed/armed for it.
 # `extra_domains` is the general mechanism: this rule stays filed under supabase/rls/ (keeping its
@@ -31,7 +31,7 @@ applies_to = { paths = ["**/*.sql", "**/migrations/**", "**/migrate/**", "**/mig
 min_severity = "critical"
 default = true
 verification = "grounded"
-qualifies = "Enforced by the same migration-timeline replay pass as SUPABASE-RLS-ENABLED-1, but over its OWN general-SQL timeline (**/*.sql, not scoped to supabase/migrations|schemas) so it also covers non-Supabase Postgres layouts: once a table's per-statement protection history is known, this rule flags a table whose CURRENT replayed end-state has RLS explicitly disabled (a real `DISABLE ROW LEVEL SECURITY` statement, not merely a table that never had RLS touched at all, which is SUPABASE-RLS-ENABLED-1's concern) and where the disable was never correctly restored: either no matching re-enable exists anywhere in the history, or the next re-enable statement in that migration targeted a DIFFERENT table (a copy-paste typo). Fires independent of supabase/config.toml exposure scoping and independent of any co-located rule's own severity: an explicit disable nobody restored is a security-relevant authoring defect in its own right, not a PostgREST-reachability question. Conformance holds when every table that is ever explicitly disabled is, by the end of the replayed timeline, correctly re-enabled on the SAME table. Carries the same repo-vs-production honesty caveat as SUPABASE-RLS-ENABLED-1: the migration history is what the repository can show, and a dashboard-only change is invisible to it, so live state is confirmed against production rather than asserted from the repo."
+qualifies = "Enforced by the same migration-timeline replay pass as SUPABASE-RLS-ENABLED-1, but over its OWN general-SQL timeline (**/*.sql, not scoped to supabase/migrations|schemas) so it also covers non-Supabase Postgres layouts: once a table's per-statement protection history is known, this rule flags a table whose CURRENT replayed end-state has RLS explicitly disabled (a real `DISABLE ROW LEVEL SECURITY` statement, not merely a table that never had RLS touched at all, which is SUPABASE-RLS-ENABLED-1's concern) and where the disable was never correctly restored: either no matching re-enable exists anywhere in the history, or the next re-enable statement in that migration targeted a DIFFERENT table (a copy-paste typo). Fires independent of supabase/config.jsonc or supabase/config.toml exposure scoping and independent of any co-located rule's own severity: an explicit disable nobody restored is a security-relevant authoring defect in its own right, not a PostgREST-reachability question. Conformance holds when every table that is ever explicitly disabled is, by the end of the replayed timeline, correctly re-enabled on the SAME table. Carries the same repo-vs-production honesty caveat as SUPABASE-RLS-ENABLED-1: the migration history is what the repository can show, and a dashboard-only change is invisible to it, so live state is confirmed against production rather than asserted from the repo."
 
 [[sources]]
 url = "https://www.postgresql.org/docs/current/sql-altertable.html"
@@ -58,7 +58,7 @@ file. Both shapes leave the table just as exposed, but the explicit-disable-not-
 is a stronger, more actionable signal: it names a concrete authoring defect (a missing or
 mistargeted statement) rather than a general absence.
 
-This must fire regardless of `supabase/config.toml`'s exposed-schema scoping, unlike
+This must fire regardless of the `supabase/config.jsonc` or `supabase/config.toml` file's exposed-schema scoping, unlike
 SUPABASE-RLS-ENABLED-1, which downgrades a non-exposed-schema table with no RLS to a
 defense-in-depth note, an EXPLICIT disable that is never restored is evidence of a specific
 authoring mistake independent of whether the schema is currently PostgREST-exposed (exposure

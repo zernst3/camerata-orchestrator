@@ -1,5 +1,5 @@
 id = "ARCH-TYPED-PATH-PARAMS-1"
-version = 2
+version = 3
 title = "Path and query parameters are extracted into typed values at the framework boundary"
 domain = "api-layer"
 layer = "universal"
@@ -25,7 +25,7 @@ why = "A path parameter arrives as text. If each handler parses that text itself
 [[option]]
 id = "typed-extraction"
 label = "extract typed parameters at the boundary"
-directive = "Route path and query parameters are extracted into typed values at the framework boundary (the routing or controller layer), using the framework's typed-extraction mechanism. A parameter that cannot be parsed into its declared type produces a uniform 4xx error response before the handler body runs. Handlers receive already-parsed, typed parameters and never parse raw parameter strings themselves."
+directive = "Route path and query parameters are extracted into typed values at the framework boundary (the routing or controller layer), using the framework's typed-extraction mechanism. A parameter that cannot be parsed into its declared type produces a uniform 4xx error response before the handler body runs. Handlers receive already-parsed, typed parameters and never parse raw parameter strings themselves. An id that is text may stay text when it goes as a bound value into the query. A number or a date is always parsed before it is used."
 remediation = """
 Move parameter parsing for this endpoint into the framework's typed-extraction mechanism at the routing/controller layer, so a parameter that fails to parse produces a uniform 4xx response before the handler body runs. Remove any manual string parsing of path or query parameters inside the handler itself. Verify by sending a malformed parameter value to the endpoint and confirming it is rejected before the handler logic executes, with a consistent error shape.
 """
@@ -39,6 +39,6 @@ why = "Flexible per handler but duplicates the parsing logic across routes and p
 
 [[option]]
 id = "raw-strings-throughout"
-label = "pass raw parameter strings through the app"
-directive = "Path and query parameters are passed as raw strings from the handler into services and parsed wherever the value is eventually consumed."
-why = "Defers the parse failure far from the request boundary, making malformed input surface deep in the application where it is hard to map back to a 4xx response."
+label = "keep a text id as text, parse everything else"
+directive = "An id that is text stays text and goes as a bound value into the query. A number or a date is parsed before it is used."
+why = "A text id has no form that parsing could check, and a bound value can't change the query. An unknown id gives a plain 404. For a number or a date a parse failure would surface deep in the application, where it is hard to map back to a 4xx response."

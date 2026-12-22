@@ -2,7 +2,8 @@
 //! a SQL/plpgsql `FUNCTION` (or `PROCEDURE`) whose body `EXECUTE`s a dynamically-assembled
 //! query string built via NON-QUOTING interpolation — `||` string concatenation, or a
 //! `format()` call using the non-escaping `%s` placeholder — rather than `format()`'s own
-//! escaping placeholders (`%L` quotes a literal, `%I` quotes an identifier) or a bound
+//! escaping placeholders (`%L` quotes a literal, `%I` quotes an identifier), a quoting function
+//! in its own place (`quote_literal` around a value, `quote_ident` around a name) or a bound
 //! `EXECUTE '...' USING ...` argument.
 //!
 //! # Why this is a distinct gap from `SEC-NO-QUERY-GRAMMAR-INJECTION-1`
@@ -801,11 +802,84 @@ fn classify_execute_expr(expr: &str) -> Option<&'static str> {
         }
     }
 
-    let segments = split_top_level_concat(expr);
-    if segments.len() > 1 && segments.iter().any(|s| !is_literal_segment(s)) {
+    let segments = split_top_level_concat(string_of_execute(expr));
+    let unsafe_at = |at: usize| {
+        let before = at.checked_sub(1).map_or("", |before| &segments[before]);
+        !is_literal_segment(&segments[at]) && !is_quoted_in_its_place(&segments[at], before)
+    };
+    if segments.len() > 1 && (0..segments.len()).any(unsafe_at) {
         return Some("string concatenation (`||`)");
     }
     None
+}
+
+/// The string of `EXECUTE string [INTO target] [USING values]`. A bound value is no part of it.
+fn string_of_execute(expr: &str) -> &str {
+    let mut depth = 0i32;
+    let mut quote: Option<char> = None;
+    let mut before = ' ';
+    for (at, c) in expr.char_indices() {
+        match (quote, c) {
+            (Some(open), _) if c == open => quote = None,
+            (Some(_), _) => {}
+            (None, '\'' | '"') => quote = Some(c),
+            (None, '(') => depth += 1,
+            (None, ')') => depth -= 1,
+            (None, _) if depth == 0 && !(before.is_alphanumeric() || before == '_') => {
+                let word = expr[at..]
+                    .split(|c: char| !(c.is_alphanumeric() || c == '_'))
+                    .next()
+                    .unwrap_or_default();
+                if word.eq_ignore_ascii_case("into") || word.eq_ignore_ascii_case("using") {
+                    return &expr[..at];
+                }
+            }
+            _ => {}
+        }
+        before = c;
+    }
+    expr
+}
+
+/// Whether a segment is one call of a quoting function of PostgreSQL in the place it is made for:
+/// `quote_literal` and `quote_nullable` quote a value, `quote_ident` quotes a name. Where a value
+/// belongs, `quote_ident(team)` turns the value `team` into the column `team`.
+fn is_quoted_in_its_place(segment: &str, before: &str) -> bool {
+    let lower = segment.trim().to_ascii_lowercase();
+    let call = lower.strip_prefix("pg_catalog.").unwrap_or(&lower);
+    let Some(open) = call.find('(') else {
+        return false;
+    };
+    let chars: Vec<char> = call.chars().collect();
+    let whole_call = extract_paren_inner(&chars, call[..open].chars().count())
+        .is_some_and(|(inner, _)| inner.len() + 2 == call[open..].chars().count());
+    if !whole_call {
+        return false;
+    }
+    match call[..open].trim_end() {
+        "quote_literal" | "quote_nullable" => true,
+        "quote_ident" => !ends_before_a_value(before),
+        _ => false,
+    }
+}
+
+/// Whether the text ends where a value follows: after a comparison or in the list of `in (`.
+fn ends_before_a_value(text: &str) -> bool {
+    let lower = text
+        .trim()
+        .trim_end_matches('\'')
+        .trim_end()
+        .to_ascii_lowercase();
+    if lower.ends_with(['=', '<', '>', '~']) {
+        return true;
+    }
+    let words: Vec<&str> = lower.split_whitespace().collect();
+    match words.as_slice() {
+        [.., "like" | "ilike" | "between"] | [.., "in", "("] | [.., "in("] => true,
+        [.., "in", list] => list.starts_with('('),
+        [.., "distinct", "from"] => true,
+        _ => false,
+    }
 }
 
 /// Parse a bare (unquoted) identifier starting EXACTLY at `lower[pos]`, requiring a real word
@@ -998,6 +1072,77 @@ mod tests {
         let vs = rule_hits(&violations);
         assert_eq!(vs.len(), 1, "{vs:#?}");
         assert_eq!(vs[0].severity, SEVERITY_HIGH);
+    }
+
+    /// One row for each form: the assembled string and whether it is reported.
+    #[test]
+    fn a_quoting_function_counts_only_in_its_place() {
+        let rows = [
+            ("'select 1 from t where a = ' || quote_literal(p)", false),
+            (
+                "'select 1 from t where a = ' || pg_catalog.quote_literal(p) || ' limit 1' into r",
+                false,
+            ),
+            (
+                "'select 1 from t where a is not distinct from ' || quote_nullable(p) into r",
+                false,
+            ),
+            ("'select 1 from ' || quote_ident(p)", false),
+            (
+                "'select 1 from t order by ' || quote_ident(p) || ' limit 1'",
+                false,
+            ),
+            (
+                "'select 1 from t where ' || quote_ident(p) || ' = $1' using p",
+                false,
+            ),
+            (
+                "'select 1 from t where a like $1' using '%' || p || '%'",
+                false,
+            ),
+            ("'select 1 from t where a = ' || quote_ident(p)", true),
+            (
+                "'select 1 from t where a like ' || quote_ident(p) into r",
+                true,
+            ),
+            (
+                "'select 1 from t where a in (' || quote_ident(p) || ')'",
+                true,
+            ),
+            (
+                "'select 1 from t where a = ' || quote_literal(p) || ' order by ' || p",
+                true,
+            ),
+            (
+                "'select 1 from t where a = ' || public.quote_literal(p)",
+                true,
+            ),
+            (
+                "'select 1 from t where a = ' || lower(quote_literal(p) || p)",
+                true,
+            ),
+            ("'select 1 from t where a = ' || p into r", true),
+            ("'select 1 from t where a = ' || p using p", true),
+        ];
+        for (text, reported) in rows {
+            for body in [
+                format!("begin execute {text}; end;"),
+                format!("declare q text; begin q := {text}; execute q; end;"),
+            ] {
+                // `into` and `using` belong to EXECUTE, not to an assignment
+                if body.contains("q :=") && (text.contains(" into ") || text.contains(" using ")) {
+                    continue;
+                }
+                let f = files(vec![(
+                    "supabase/migrations/0001_fn.sql",
+                    &format!(
+                        "create function public.f(p text) returns void as $$ {body} $$ language plpgsql;\n"
+                    ),
+                )]);
+                let hits = rule_hits(&DynamicSqlExecInjectionChecker.check(&view(&f))).len();
+                assert_eq!(hits == 1, reported, "{body}");
+            }
+        }
     }
 
     #[test]

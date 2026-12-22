@@ -1,5 +1,5 @@
 id = "ARCH-BOUNDARY-VALIDATION-1"
-version = 4
+version = 6
 title = "Validate every request at the boundary; downstream code trusts only validated values"
 domain = "api-layer"
 layer = "universal"
@@ -17,6 +17,10 @@ title = "OWASP Input Validation Cheat Sheet"
 url = "https://lexi-lambda.github.io/blog/2019/11/05/parse-don-t-validate/"
 title = "Alexis King: Parse, Don't Validate"
 
+[[sources]]
+url = "https://learn.microsoft.com/en-us/dotnet/architecture/microservices/microservice-ddd-cqrs-patterns/domain-model-layer-validations"
+title = "Microsoft: Design validations in the domain model layer (a domain entity keeps itself valid)"
+
 [decision]
 question = "Where is incoming request data validated, and what do downstream layers assume about it?"
 default = "validate-every-request-at-the-boundary"
@@ -25,9 +29,9 @@ why = "Centralizing validation at one tier eliminates the defensive re-validatio
 [[option]]
 id = "validate-every-request-at-the-boundary"
 label = "Validate every request at the boundary; downstream code trusts only validated values"
-directive = "All HTTP input (body, query, path, headers) is parsed and validated against a typed schema at the controller layer. Services and repositories never re-validate; they trust the types they receive. Validation produces a typed value (not raw strings or loosely-shaped objects), and fields that fail validation produce a 4xx response with a structured error envelope before any business logic runs."
+directive = "All HTTP input (body, query, path, headers) is parsed and validated against a typed schema at the controller layer. Services and repositories do not repeat those checks; they trust the types they receive. A domain type that enforces its own business rules when it is created or changed is not a repeated check. A limit in the database or on a bucket isn't a repeated check. Where browser code writes straight to the data API of the database, there is no handler that could check first. There the limits of the table (`not null`, `check`) and its policies are the boundary. A table without them stays a finding, and so does a column that the person must not set, such as an approval. Validation produces a typed value (not raw strings or loosely-shaped objects), and fields that fail validation produce a 4xx response with a structured error envelope before any business logic runs. An id in the address that is text needs no schema when it goes only as a bound value into a query. A value that ends up in a file path, an address or a command always needs one. An event whose signature the provider's own library has checked counts as validated, because the library gives it its type as well. Its free fields that a customer can fill do not: `client_reference_id` of a payment link, custom fields and metadata that the server copied from a request unchecked. For such a field the handler looks the record up and compares the amount and the currency. Metadata that the app's own server set on its own checkout session, for its own order and with its own prices, is no input."
 remediation = """
-Add a typed schema validator at the controller layer for this endpoint that checks the request body, query, path and headers before the handler runs, and have it produce a 4xx response with field-level errors on failure. Remove any re-validation of the same input further down in the service or repository layer, since they should trust the typed value they receive. Verify by sending a malformed request to the endpoint and confirming it is rejected at the boundary with a structured error, never reaching the service layer.
+Add a typed schema validator at the controller layer for this endpoint that checks the request body, query, path and headers before the handler runs, and have it produce a 4xx response with field-level errors on failure. Remove any repeat of the same input checks further down in the service or repository layer, since they should trust the typed value they receive, but keep the business rules a domain type enforces on itself. Where browser code writes straight to the data API, put the limits into the table instead (`not null`, `check`). Verify by sending a malformed request to the endpoint and confirming it is rejected at the boundary with a structured error, never reaching the service layer.
 """
 why = "Centralizing validation at one tier eliminates the defensive re-validation that otherwise creeps into every service method."
 

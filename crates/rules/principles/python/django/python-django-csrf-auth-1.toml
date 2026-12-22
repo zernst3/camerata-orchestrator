@@ -1,6 +1,6 @@
 id = "PYTHON-DJANGO-CSRF-AUTH-1"
-version = 2
-title = "Protected views use the login_required decorator or LoginRequiredMixin; CSRF middleware stays enabled globally"
+version = 3
+title = "Protected views require a login through Django's own gates; CSRF middleware stays enabled globally"
 domain = "python:django"
 layer = "framework"
 enforcement = "structured"
@@ -12,16 +12,16 @@ verification = "grounded"
 [decision]
 question = "How are views protected from unauthenticated access and cross-site request forgery?"
 default = "login-required-plus-csrf-middleware"
-why = "Django includes `CsrfViewMiddleware` in the default `MIDDLEWARE` setting; it silently provides CSRF validation for every non-safe HTTP method on every view that uses a session. Removing it from `MIDDLEWARE` drops CSRF protection for the entire application. The `@csrf_exempt` decorator should be reserved for endpoints authenticated by non-cookie mechanisms (HMAC signatures, shared-secret webhooks). Authentication enforcement is orthogonal: Django makes no view require authentication by default, so every view that should be private must declare it explicitly. `@login_required` (function-based) and `LoginRequiredMixin` (class-based) redirect unauthenticated users to the login page; omitting them from a protected view silently makes it public."
+why = "Django includes `CsrfViewMiddleware` in the default `MIDDLEWARE` setting; it silently provides CSRF validation for every non-safe HTTP method on every view that uses a session. Removing it from `MIDDLEWARE` drops CSRF protection for the entire application. The `@csrf_exempt` decorator should be reserved for endpoints authenticated by non-cookie mechanisms (HMAC signatures, shared-secret webhooks). Authentication enforcement is orthogonal: Django makes no view require authentication by default, so a private view needs a gate. `@login_required` (function-based) and `LoginRequiredMixin` (class-based) redirect unauthenticated users to the login page, and `LoginRequiredMiddleware` (Django 5.1+) does the same for every Django view that is not marked `login_not_required`. Django REST Framework marks its own views as exempt from that middleware and gates them with permission classes instead. A private view that no gate covers is silently public."
 
 [[option]]
 id = "login-required-plus-csrf-middleware"
-label = "CsrfViewMiddleware globally; @login_required / LoginRequiredMixin on protected views"
-directive = "`django.middleware.csrf.CsrfViewMiddleware` remains in `MIDDLEWARE` and is not removed or bypassed globally. Views that require authentication use `@login_required` (FBV) or `LoginRequiredMixin` (CBV) explicitly. `@csrf_exempt` is permitted only on views authenticated exclusively by a non-cookie mechanism (HMAC signature, Bearer token with no session cookie) and must carry an inline comment identifying the authentication substitute. Any view that neither declares `@login_required` / `LoginRequiredMixin` nor is explicitly intended to be public must be treated as a missing gate and corrected."
+label = "CsrfViewMiddleware globally; a Django login gate on protected views"
+directive = "`django.middleware.csrf.CsrfViewMiddleware` remains in `MIDDLEWARE` and is not removed or bypassed globally. Views that require authentication are covered by one of Django's gates: `@login_required` (FBV), `LoginRequiredMixin` (CBV), a permission gate such as `@permission_required` or `PermissionRequiredMixin`, or the whole project through `LoginRequiredMiddleware` (Django 5.1+). Django REST Framework views use `permission_classes` that require authentication, on the view or in `DEFAULT_PERMISSION_CLASSES`. `@csrf_exempt` is permitted only on views authenticated exclusively by a non-cookie mechanism (HMAC signature, Bearer token with no session cookie) and must carry an inline comment identifying the authentication substitute. A view that has none of these and is not explicitly intended to be public is a missing gate and is corrected."
 remediation = """
-Add @login_required (function-based view) or LoginRequiredMixin (class-based view) to the protected view, and confirm CsrfViewMiddleware remains in MIDDLEWARE rather than removed or globally bypassed. Reserve @csrf_exempt only for views that authenticate by a mechanism other than session cookies. Verify by requesting the view without an authenticated session and confirming it redirects or rejects, and by submitting a same-origin form without a CSRF token and confirming it is rejected.
+Add @login_required (function-based view) or LoginRequiredMixin (class-based view) to the protected view, turn on LoginRequiredMiddleware for the whole project (Django 5.1+) or, for a Django REST Framework view, set permission_classes to IsAuthenticated. Confirm CsrfViewMiddleware remains in MIDDLEWARE rather than removed or globally bypassed. Reserve @csrf_exempt only for views that authenticate by a mechanism other than session cookies. Verify by requesting the view without an authenticated session and confirming it redirects or rejects, and by submitting a same-origin form without a CSRF token and confirming it is rejected.
 """
-why = "CSRF middleware protects all cookie-session state-changing requests globally; explicit authentication decorators/mixins make the protected vs. public distinction visible in code."
+why = "CSRF middleware protects all cookie-session state-changing requests globally; a declared gate makes the protected vs. public distinction visible in code."
 
 [[option]]
 id = "remove-csrf-middleware"
@@ -39,7 +39,7 @@ why = "The correct pattern for DRF API viewsets; equivalent protection for API e
 [[option]]
 id = "login-required-middleware-django-5-1"
 label = "Django 5.1+ LoginRequiredMiddleware: authentication required by default, opt out per view"
-directive = "Add `django.contrib.auth.middleware.LoginRequiredMiddleware` (Django 5.1+) to `MIDDLEWARE`, which requires an authenticated session for every view by default and redirects anonymous users to the login page, inverting the default from 'public unless decorated' to 'private unless opted out.' Views that should be public are marked explicitly with the `login_not_required` decorator (or its class-based-view equivalent). CsrfViewMiddleware remains enabled globally regardless of which authentication-enforcement approach is used."
+directive = "Add `django.contrib.auth.middleware.LoginRequiredMiddleware` (Django 5.1+) to `MIDDLEWARE`, which requires an authenticated session for every Django view by default and redirects anonymous users to the login page, inverting the default from 'public unless decorated' to 'private unless opted out.' Views that should be public are marked explicitly with the `login_not_required` decorator (or its class-based-view equivalent). Django REST Framework exempts its own views from this middleware, so those still need `IsAuthenticated`, set in `DEFAULT_PERMISSION_CLASSES` or on the view. CsrfViewMiddleware remains enabled globally regardless of which authentication-enforcement approach is used."
 why = "Flips the failure mode: with per-view `@login_required` / `LoginRequiredMixin`, forgetting to decorate a view silently makes it public; with `LoginRequiredMiddleware`, forgetting to mark a view `login_not_required` silently makes it private (a fail-closed default), which is the safer direction for most protected applications. The cost is that every genuinely public view (login page, health check, public marketing pages, webhooks authenticated by other means) must now be explicitly opted out, and existing projects need an audit pass to add `login_not_required` everywhere it's needed before adopting this middleware, so it suits new projects or CBV-mixin-heavy codebases better than a large existing app with many already-public views."
 
 [[sources]]
@@ -49,3 +49,11 @@ title = "Django docs: Cross Site Request Forgery protection (CsrfViewMiddleware,
 [[sources]]
 url = "https://docs.djangoproject.com/en/6.0/topics/auth/default/#limiting-access-to-logged-in-users"
 title = "Django docs: Limiting access to logged-in users (login_required, LoginRequiredMixin)"
+
+[[sources]]
+url = "https://docs.djangoproject.com/en/6.1/ref/middleware/"
+title = "Django docs: Middleware (LoginRequiredMiddleware, login_not_required)"
+
+[[sources]]
+url = "https://github.com/encode/django-rest-framework/blob/main/rest_framework/views.py"
+title = "Django REST Framework source: views.py (APIView is exempt from LoginRequiredMiddleware)"

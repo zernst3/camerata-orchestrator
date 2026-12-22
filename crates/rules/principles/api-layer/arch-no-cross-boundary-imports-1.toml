@@ -1,5 +1,5 @@
 id = "ARCH-NO-CROSS-BOUNDARY-IMPORTS-1"
-version = 5
+version = 7
 title = "No cross-boundary imports: modules import only their declared dependencies"
 domain = "api-layer"
 layer = "universal"
@@ -7,7 +7,7 @@ enforcement = "architectural"
 kind = "defect"
 inspectable = true
 default = true
-qualifies = "Architectural check (AST tier): a static-analysis pass parses the import/use declarations of each module and rejects any import that crosses a declared architectural boundary (a controller importing a repository, a domain module importing an infrastructure module, a feature module importing another feature's internals). This is a structural fact about the module graph, not a text pattern: an import string alone does not say which boundary it crosses; the checker needs the boundary map plus the parsed import list. No LLM is needed. The dependency either is or is not in the allowed set. Conformance holds when the import-boundary AST check runs in CI and a forbidden import fails the build; it fails when any module can import any other with nothing enforcing the layering."
+qualifies = "Architectural check (AST tier): a static-analysis pass parses the import/use declarations of each module and rejects any import that crosses a declared architectural boundary (a controller importing a repository, a domain module importing an infrastructure module, a feature module importing another feature's internals). This is a structural fact about the module graph, not a text pattern: an import string alone does not say which boundary it crosses; the checker needs the boundary map plus the parsed import list. No LLM is needed. The dependency either is or is not in the allowed set. A boundary between layers counts when the project declares it, or when the app has the layer: at least two thirds of the app's database calls go through it, without the calls in scripts, seeds, migrations and tests. A boundary between features counts when the project declares it, or when a folder is marked as private (it is named `internal`, or it has one public entry file that at least two thirds of its importers use). Conformance holds when no import crosses a boundary that counts, and in an app that has no such boundary; it fails when an import crosses one, and the finding names the import. The absence of an import check in CI is advice and never a finding of its own."
 verification = "grounded"
 
 [[sources]]
@@ -26,9 +26,9 @@ why = "Architecture lives or dies by its dependency direction. Once a single for
 [[option]]
 id = "modules-import-only-across-declared-allowed-boundaries"
 label = "No cross-boundary imports: modules import only their declared dependencies"
-directive = "Each architectural layer/feature declares which other modules it may depend on; an AST import-graph check parses every module's imports and rejects any that crosses a forbidden boundary (controller→repository, domain→infrastructure, feature→sibling-internals). The allowed dependency direction is enforced in CI so a forbidden import fails the build, keeping the real module graph aligned with the intended architecture."
+directive = "No import crosses a boundary that the project has. A boundary between layers counts when the project declares it (an import lint, an architecture file or a written rule), or when at least two thirds of the app's database calls go through that layer. The calls in scripts, seeds, migrations and tests don't count. The fault is then an import that goes around the layer or against its direction: a route handler that imports the database client although a data layer exists, a controller that imports a repository although the services stand between them, a lower layer that imports a higher one (a repository importing a controller, a domain module importing infrastructure). A boundary between features counts only when the project declares it or when a folder is marked as private: it is named `internal`, or it has one public entry file that at least two thirds of its importers use. An app without such a layer, where pages and handlers import the database client directly, has no boundary to cross and gets no finding. That no import check runs in CI is advice and never a finding of its own."
 remediation = """
-Remove the forbidden import that crosses a declared module boundary (for example a controller importing a repository directly, or domain importing infrastructure) and route the dependency through the allowed layer instead. Add or confirm the AST import-graph check runs in CI and fails the build on this class of import. Verify by confirming the offending import is gone and the CI import-boundary check passes.
+Remove the import named in the finding and go through the layer or the feature's public entry file instead, as the rest of the app does. Verify by confirming the import is gone and the feature still works. An import check in CI that fails on this kind of import keeps it from coming back, which is our advice and not part of the fix.
 """
 effort = "medium"
 why = "Dependency direction is the architecture; enforcing it by AST keeps the diagram and the code in lockstep, where review alone reliably misses a single forbidden `use` line in a large diff."
@@ -37,5 +37,5 @@ why = "Dependency direction is the architecture; enforcing it by AST keeps the d
 id = "modules-may-import-any-other-module"
 violates = true
 label = "Unrestricted module imports"
-directive = "modules may import any other module freely, with no import-boundary check and no declared dependency direction"
-why = "Nothing stops architectural erosion as the codebase grows: any module can reach into any other, so boundaries exist only by habit. Unrestricted imports remove friction only while the codebase is small."
+directive = "modules import freely across a boundary that the project declares or has"
+why = "Nothing stops architectural erosion as the codebase grows: any module can reach into any other, so boundaries exist only by habit. A small app that never had such a boundary is not meant here."

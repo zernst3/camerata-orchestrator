@@ -1,5 +1,5 @@
 id = "JAVASCRIPT-EXPRESS-VALIDATE-INPUT-1"
-version = 5
+version = 6
 title = "Request input is validated at the boundary before use"
 domain = "javascript:express"
 layer = "framework"
@@ -21,7 +21,7 @@ why = "Everything on the request object that comes from the client (req.body, re
 [[option]]
 id = "request-input-is-validated-at-the-boundary-before-use"
 label = "Request input is validated at the boundary before use"
-directive = "Every route that reads req.body, req.params or req.query validates and parses that input against an explicit schema (zod, joi, express-validator or equivalent) at the boundary, before any business logic runs, and rejects a malformed request with a 400. Handler and downstream code consume the validated, typed result, never the raw request fields. Reaching directly into unvalidated request input and passing it downstream is forbidden."
+directive = "Every route that reads req.body, req.params or req.query validates and parses that input against an explicit schema (zod, joi, express-validator or equivalent) at the boundary, before any business logic runs, and rejects a malformed request with a 400. Handler and downstream code consume the validated, typed result, never the raw request fields. Reaching directly into unvalidated request input and passing it downstream is forbidden. An id in the address that is text needs no schema when it goes only as a bound value into a query. A value that ends up in a file path, an address or a command always needs one. An event whose signature the provider's own library has checked counts as validated, because the library gives it its type as well. Its free fields that a customer can fill do not: `client_reference_id` of a payment link, custom fields and metadata that the server copied from a request unchecked. For such a field the handler looks the record up and compares the amount and the currency. Metadata that the app's own server set on its own checkout session, for its own order and with its own prices, is no input."
 remediation = """
 Add a schema (zod, joi, express-validator or equivalent) that validates req.body/req.params/req.query at the top of the route, before any business logic runs and have it reject a malformed request with a 400. Remove any downstream code that assumes the shape without having validated it. Verify by sending a request with a missing or malformed field and confirming it is rejected at the boundary rather than reaching the handler's business logic.
 """

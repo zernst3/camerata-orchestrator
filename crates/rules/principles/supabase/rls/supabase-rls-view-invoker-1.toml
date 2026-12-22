@@ -1,5 +1,5 @@
 id = "SUPABASE-RLS-VIEW-INVOKER-1"
-version = 5
+version = 6
 title = "A view in an exposed schema must set security_invoker = true so it does not bypass base-table RLS"
 domain = "supabase:rls"
 layer = "platform"
@@ -66,6 +66,8 @@ included, against the actual invoking role, which costs nothing and removes the 
 view is deliberately meant to be a narrower curated surface over a locked-down base table (a
 reviewed read-convenience view excluding sensitive columns) that is a real design, but it is one
 the project states and reviews rather than one that arises from leaving the option off.
+That exception does not hold for `auth.users`: a view on the account table without
+`security_invoker` is reported, whatever columns it shows.
 """
 remediation = """
 Add `ALTER VIEW <view> SET (security_invoker = true);` (or recreate the view with

@@ -1,5 +1,5 @@
 id = "JAVASCRIPT-VUE-SCOPED-STYLES-1"
-version = 4
+version = 5
 title = "Use scoped styles to encapsulate component styling and prevent CSS leaks"
 domain = "javascript:vue"
 layer = "framework"
@@ -10,8 +10,8 @@ default = true
 verification = "grounded"
 
 [[sources]]
-url = "https://vuejs.org/style-guide/rules-essential#component-style-scoping"
-title = "Vue.js Style Guide Priority A: Component-Scoped Styling"
+url = "https://vuejs.org/style-guide/rules-essential#use-component-scoped-styling"
+title = "Vue.js Style Guide Priority A: Use component-scoped styling"
 
 [[sources]]
 url = "https://eslint.vuejs.org/rules/enforce-style-attribute.html"
@@ -21,20 +21,20 @@ linter = "eslint-plugin-vue: vue/enforce-style-attribute"
 [decision]
 question = "How are Vue component styles kept from leaking into other components?"
 default = "use-scoped-styles"
-why = "Vue's scoped styles (a <style scoped> tag) automatically add a unique attribute to component elements and scope CSS rules to that component only. This prevents CSS rules in one component from affecting other components with the same class names. Without scoped styles, CSS is global: if a component defines .button with specific styles and another component elsewhere in the app also defines .button, they conflict. Whichever is loaded last wins. Using a strict naming convention (e.g., BEM) can reduce conflicts, but it is verbose and requires discipline. Scoped styles make this automatic and safe. The only exception is global styles (app-wide resets, typography, theme colors) which live in global stylesheets, not in component <style> tags."
+why = "Vue's scoped styles (a <style scoped> tag) automatically add a unique attribute to component elements and scope CSS rules to that component only. This prevents CSS rules in one component from affecting other components with the same class names. Without scoped styles, CSS is global: if a component defines .button with specific styles and another component elsewhere in the app also defines .button, they conflict. Whichever is loaded last wins. The scoped attribute and CSS modules make the scoping automatic. A strict naming convention such as BEM or a styling library also scopes the styles, and the Vue style guide accepts each of them. Global styles (app-wide resets, typography, theme colors) live in global stylesheets or in the top-level App and layout components."
 
 [[option]]
 id = "use-scoped-styles"
 label = "Use scoped styles"
-directive = "Each component's <style> tag includes the scoped attribute, so CSS rules apply only to that component. Global styles (resets, typography, app theme) are in a separate global stylesheet."
+directive = "Each component's styles apply only to that component: through the scoped attribute, CSS modules, a class convention such as BEM or a library such as a utility framework. Styles of the top-level App component and of layout components may be global. A component library uses a class convention rather than the scoped attribute. Global styles (resets, typography, app theme) are in a separate global stylesheet."
 remediation = """
-Add the scoped attribute to the component's style block so its CSS rules apply only to that component, and move any rule meant to apply globally (resets, typography, theme) into a separate global stylesheet. Verify by confirming a class name reused in another component no longer picks up this component's styles.
+Scope the component's styles (add the scoped attribute to its style block, or use the CSS modules or class convention the project already has), and move any rule meant to apply globally (resets, typography, theme) into a separate global stylesheet. Verify by confirming a class name reused in another component no longer picks up this component's styles.
 """
 why = "Scoped styles prevent CSS leaks and make components more reusable."
 
 [[option]]
 id = "use-global-css"
 violates = true
-label = "Use global CSS for component styles"
-directive = "Component styles are written in global CSS files. CSS classes may conflict if different components use the same class names."
+label = "Component styles without any scoping"
+directive = "Component styles are written as global CSS with plain class names and nothing that scopes them: no scoped attribute, no CSS modules, no class convention and no styling library. CSS classes conflict if different components use the same class names."
 why = "Global CSS for component styles means any two components that define a class with the same name conflict, and whichever is loaded last wins. A strict naming convention like BEM reduces conflicts but requires ongoing discipline; a developer who forgets the convention, or a third-party component that uses a common class name, silently overwrites styles. The failure is invisible until the conflicting component is rendered in the same page context."

@@ -1,0 +1,19 @@
+entry = "M6"
+
+[[says]]
+rule = "ARCH-BOUNDARY-VALIDATION-1"
+in = "finder"
+silent = ["A limit in the database or on a bucket isn't a repeated check."]
+reported = ["is parsed and validated against a typed schema at the controller layer"]
+
+[[app]]
+folder = "checked_once_and_limited_in_the_database"
+silent_for = ["ARCH-BOUNDARY-VALIDATION-1", "SQL-INVARIANTS-CONSTRAINTS-1"]
+
+[[app]]
+folder = "only_the_database_checks"
+
+[[app.report]]
+rule = "ARCH-BOUNDARY-VALIDATION-1"
+file = "app/api/teams/route.ts"
+at = "await request.json()"

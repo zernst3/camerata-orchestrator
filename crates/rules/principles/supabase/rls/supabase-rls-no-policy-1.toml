@@ -1,5 +1,5 @@
 id = "SUPABASE-RLS-NO-POLICY-1"
-version = 5
+version = 6
 title = "A table with Row Level Security enabled but zero policies denies all anon/authenticated access"
 domain = "supabase:rls"
 layer = "platform"
@@ -22,7 +22,7 @@ max_severity = "medium"
 min_severity = "medium"
 default = true
 verification = "grounded"
-qualifies = "Enforced by the same migration-timeline replay pass as SUPABASE-RLS-ENABLED-1: for a table whose replayed end-state has RLS enabled but has zero CREATE POLICY statements anywhere in its history, Postgres denies ALL access to anon/authenticated roles (RLS enabled with no policy is deny-by-default). Conformance holds when every RLS-enabled table has at least one policy; a zero-policy table is either a broken feature or a sign the application reads that table exclusively via the service_role key, which bypasses RLS entirely. Medium severity. This is an availability/architecture smell, not a direct exposure, so it is a lower severity than the missing-RLS and policy-disabled findings."
+qualifies = "Enforced by the same migration-timeline replay pass as SUPABASE-RLS-ENABLED-1: for a table whose replayed end-state has RLS enabled but has zero CREATE POLICY statements anywhere in its history, Postgres denies ALL access to anon/authenticated roles (RLS enabled with no policy is deny-by-default). Conformance holds when every RLS-enabled table has at least one policy, or when every use of the table in the repository goes through a client that is made with the secret key; a zero-policy table is either a broken feature or a sign the application reads that table exclusively via the service_role key, which bypasses RLS entirely. Medium severity. This is an availability/architecture smell, not a direct exposure, so it is a lower severity than the missing-RLS and policy-disabled findings."
 
 [[sources]]
 url = "https://supabase.com/docs/guides/database/postgres/row-level-security"
@@ -61,7 +61,7 @@ constructs that client.
 Every RLS-enabled table therefore carries at least one policy scoping exactly which requests may
 read or write it. Where the table is genuinely only reached through a service_role path, RLS stays
 on with no policy deliberately, and the handler using that client carries the explicit
-authorization check instead.
+authorization check instead. That is no finding when the repository shows that only a client with the secret key uses the table. A policy that refuses everyone (`using (false)`) says the same in plain words. If a browser or session client uses the table too, it stays a finding, because that feature always gets an empty list.
 """
 remediation = """
 Add a `CREATE POLICY` for `<table>` scoping exactly which anon/authenticated requests may read

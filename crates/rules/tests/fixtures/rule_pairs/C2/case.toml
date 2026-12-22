@@ -1,0 +1,20 @@
+entry = "C2"
+
+[[says]]
+rule = "PROC-PERMISSION-CONFIG-1"
+in = "finder"
+silent = ["brings the grants of the roles in one of the ways that PROC-MIGRATION-ROLE-GRANTS-1 accepts: in the same migration, in a later one, in a seed script or in the tool where an admin gives them"]
+reported = ["the fix is a configuration change"]
+gone = ["the migration that adds it has to seed grants"]
+
+[[app]]
+folder = "grants_in_the_seed_script"
+silent_for = ["PROC-PERMISSION-CONFIG-1", "PROC-MIGRATION-ROLE-GRANTS-1"]
+
+[[app]]
+folder = "role_let_in_by_code"
+
+[[app.report]]
+rule = "PROC-PERMISSION-CONFIG-1"
+file = "lib/refunds.ts"
+at = "user.role === \"support\" ||"

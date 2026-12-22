@@ -1,0 +1,19 @@
+entry = "A20"
+
+[[says]]
+rule = "ARCH-NO-LEAKY-ERROR-DETAILS-1"
+in = "finder"
+silent = ["may name the wrong fields with the fixed messages of the app's own input schema"]
+reported = ["The same call on a database row, the settings or the answer of another service stays forbidden", "this address already has an account"]
+
+[[app]]
+folder = "the_fields_of_the_request"
+silent_for = ["ARCH-NO-LEAKY-ERROR-DETAILS-1"]
+
+[[app]]
+folder = "the_fields_of_the_settings"
+
+[[app.report]]
+rule = "ARCH-NO-LEAKY-ERROR-DETAILS-1"
+file = "app/api/orders/route.ts"
+at = "details: parsed.error.flatten()"

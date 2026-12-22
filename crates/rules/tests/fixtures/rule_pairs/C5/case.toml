@@ -1,0 +1,20 @@
+entry = "C5"
+
+[[says]]
+rule = "SQL-AUDIT-COLUMNS-1"
+in = "finder"
+silent = ["created_at timestamptz + updated_at timestamptz"]
+reported = ["created_by UUID + created_on timestamptz + modified_by UUID + modified_on timestamptz"]
+gone = ["created_at timestamp +", "created_on timestamp +"]
+
+[[app]]
+folder = "with_time_zone"
+silent_for = ["SQL-AUDIT-COLUMNS-1", "SQL-TIMESTAMPTZ-1"]
+
+[[app]]
+folder = "without_time_zone"
+
+[[app.report]]
+rule = "SQL-TIMESTAMPTZ-1"
+file = "supabase/migrations/20260901090000_posts.sql"
+at = "created_at timestamp not null"

@@ -1,0 +1,34 @@
+entry = "B4"
+
+[[says]]
+rule = "ARCH-NAMING-ONE-CONCEPT-1"
+in = "finder"
+silent = ["A package with callers outside the repository may keep the old name, marked as deprecated"]
+reported = [
+    "When duplicates already exist, keep one, move every caller to it in the same change and delete the other",
+    "Do not write a second helper with the same body under a different name",
+]
+gone = ["re-export it from the old location while callers move"]
+
+[[says]]
+rule = "ARCH-NAMING-ONE-CONCEPT-1"
+in = "fix"
+silent = ["keep the old name there, marked as deprecated"]
+reported = ["Move every caller to it in the same change and delete the other copy"]
+gone = ["Re-export it from the old location"]
+
+[[app]]
+folder = "after_the_fix"
+all_rules = true
+
+[[app]]
+folder = "published_package"
+silent_for = ["ARCH-NAMING-ONE-CONCEPT-1", "ARCH-ONE-IMPORT-PATH-1"]
+
+[[app]]
+folder = "old_place_left"
+
+[[app.report]]
+rule = "ARCH-ONE-IMPORT-PATH-1"
+file = "lib/index.ts"
+at = "export { formatPrice } from \"./format\";"

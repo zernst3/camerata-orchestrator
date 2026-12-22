@@ -1,0 +1,44 @@
+entry = "A27"
+
+[[says]]
+rule = "SUPABASE-AUTH-SESSION-LIFETIME-1"
+in = "finder"
+silent = ["near Supabase's 3600-second default", "why renewing the token can't do the job"]
+reported = ["\"Not signing in again\" is no such reason", "More than a day (86400 seconds) is always reported"]
+gone = ["why a longer-lived access token is right here"]
+
+[[says]]
+rule = "SUPABASE-AUTH-SESSION-LIFETIME-1"
+in = "fix"
+silent = ["why renewing can't do the job"]
+reported = ["More than a day is never right"]
+
+[[app]]
+folder = "one_hour"
+silent_for = ["SUPABASE-AUTH-SESSION-LIFETIME-1", "ARCH-TOKEN-REFRESH-ROTATION-1"]
+
+[[app]]
+folder = "two_hours_with_a_reason"
+silent_for = ["SUPABASE-AUTH-SESSION-LIFETIME-1", "ARCH-TOKEN-REFRESH-ROTATION-1"]
+
+[[app]]
+folder = "a_week_with_a_comment"
+
+[[app.report]]
+rule = "SUPABASE-AUTH-SESSION-LIFETIME-1"
+file = "supabase/config.toml"
+at = "jwt_expiry = 604800"
+
+[[app]]
+folder = "eight_hours_without_a_reason_that_holds"
+
+[[app.report]]
+rule = "SUPABASE-AUTH-SESSION-LIFETIME-1"
+file = "supabase/config.toml"
+at = "jwt_expiry = 28800"
+
+[[says]]
+rule = "ARCH-TOKEN-REFRESH-ROTATION-1"
+in = "finder"
+silent = ["An access token of Supabase that lives for an hour, its default, is fine", "why renewing the token can't do the job"]
+reported = ["More than a day is not"]

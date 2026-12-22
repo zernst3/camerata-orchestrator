@@ -304,6 +304,38 @@ pub(super) fn setter_calls<'t>(
     Some(calls)
 }
 
+/// The arguments of every `setX(...)` that stands inside a React effect, `setX` being the setter of
+/// a state of the component around it: values that only the browser computes, after the first
+/// render. UI-UTC-DATES-1 reads them, because it accepts a date that is filled in this way.
+pub(crate) fn values_set_in_effects(path: &str, source: &str) -> Vec<tree_sitter::Range> {
+    let Some(tree) = parse_path(path, source) else {
+        return Vec::new();
+    };
+    let hooks = ReactHooks::read(&tree, source);
+    let is_effect = |n: Node<'_>| {
+        n.kind() == "call_expression"
+            && n.child_by_field_name("function")
+                .is_some_and(|f| hooks.is_call_of(f, source, "useEffect"))
+    };
+    let mut out = Vec::new();
+    for component in components(&tree, source, &hooks) {
+        let effects = descendants(component.node)
+            .into_iter()
+            .filter(|n| is_effect(*n));
+        for node in effects.flat_map(descendants) {
+            let sets_state = node.kind() == "call_expression"
+                && node.child_by_field_name("function").is_some_and(|f| {
+                    f.kind() == "identifier"
+                        && component.states.iter().any(|s| s.setter == text(f, source))
+                });
+            if sets_state {
+                out.extend(node.child_by_field_name("arguments").map(|a| a.range()));
+            }
+        }
+    }
+    out
+}
+
 /// The display name of a component in a message.
 pub(super) fn component_label(component: &Component<'_>) -> String {
     if component.name.is_empty() {

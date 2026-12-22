@@ -1,0 +1,118 @@
+# Quarterly review 2027-Q1: fixes for Supabase and Firebase
+
+Areas: `supabase` and `firebase` of `crates/rules/principles/` (story #1221), with #1638. Every source
+below was opened again on the day named.
+
+How the fixes are tested:
+
+- Most of these rules are judged by a model that reads the rule text. No paid model call was made, so
+  for them the tests are checks on the text: `crates/rules/tests/corpus_fixes_supabase_firebase.rs`
+  pins, for each rule of wave 2 (SUPABASE rules and `FIREBASE-FUNCTIONS-AUTH-1`), the words that name the correct code as conforming and the words that
+  still name the unsafe code. Each test was seen failing on the old text first. This shows what the
+  model is told. It does not show what it answers.
+- #1638 and `FIREBASE-FUNCTIONS-AUTH-1` have a check in code. Both were changed failing test first,
+  with planted code that must be found and correct code that must stay silent.
+
+Tests that were changed, because they pinned the old wrong behavior:
+
+- `malformed_toml_falls_back_to_default_without_panicking` (#1638): the story asks for the opposite, a
+  broken settings file must not fall back in silence. Two tests replace it.
+- `no_pre_existing_checker_constructs_a_non_defect_grade` (#1638): names the row level security checker
+  as a second allowed place, with its two sites counted exactly.
+- `http_function_verifying_app_check_is_silent` (`FIREBASE-FUNCTIONS-AUTH-1`): now expects a held
+  finding.
+
+The waves are consecutive commits on this branch, one commit per rule or small family. Waves 2 and 3
+need wave 1 first, because six texts are changed in both. A rule changed twice has one version bump.
+`CORPUS_LOCK.toml` and the generated files are not in these commits. They were remade locally to run
+the gates.
+
+For the session that combines the areas: `crates/server/tests/fixtures/count_surfaces/before.json` has
+to be written again together with the lock, because it holds the fingerprint of the whole rule library.
+Every entry was compared with the same run on the old rules. No count moved. What moved is the
+fingerprint and the citations and fix texts of the changed rules. The sample inspection has one text
+entry less, because a fix text that held a number (401) no longer does.
+
+## Fixed
+
+### Wave 1: the settings file (#1638)
+
+| No. | Rule | Before | After | Source | Opened | Does it change what is reported |
+|---|---|---|---|---|---|---|
+| 1 | SUPABASE-RLS-ENABLED-1 and every check that asks which schemas the API exposes (#1638) | The exposed schemas are read from `supabase/config.toml` only; without that file, or with a broken one, the default list is assumed and nothing is said. | They are read from `config.jsonc`, `config.json` or `config.toml`, a JSON file first as the Supabase command line tool does. Settings that cannot be read are named under "Not checked", and a table outside `public` with no row level security is then held for confirmation. | https://supabase.com/docs/guides/local-development/cli/config-formats<br>https://supabase.com/changelog | 2026-12-22 | 2, a real problem is now reported |
+| 2 | SUPABASE-AUTH-REDIRECT-ALLOWLIST-1 (#1638) | Sent only with `config.toml`. | Sent with all three settings files. The text names both formats, nothing else changed. | https://supabase.com/docs/guides/local-development/cli/config-formats | 2026-12-22 | 2, a real problem is now reported |
+| 3 | SUPABASE-AUTH-SESSION-LIFETIME-1 (#1638, see also wave 3) | Sent only with `config.toml`. | Sent with all three settings files. | https://supabase.com/docs/guides/local-development/cli/config-formats | 2026-12-22 | 2, a real problem is now reported |
+| 4 | SUPABASE-EXPOSURE-SCHEMAS-1 (#1638, see also wave 3) | Sent only with `config.toml`. | Sent with all three settings files. | https://supabase.com/docs/guides/local-development/cli/config-formats | 2026-12-22 | 2, a real problem is now reported |
+| 5 | SUPABASE-AUTH-EDGE-JWT-1, SUPABASE-AUTH-ANON-SIGNIN-1, SUPABASE-AUTH-EMAIL-CONFIRMATION-1, SUPABASE-AUTH-PASSWORD-POLICY-1, SUPABASE-EXPOSURE-MATVIEW-1, SUPABASE-RLS-DISABLED-NOT-RESTORED-1 (#1638) | The text names `supabase/config.toml` as the only settings file. | The text names `supabase/config.jsonc` or `supabase/config.toml`. The model now also sees the first one, because the file walk reads it. | https://supabase.com/docs/guides/local-development/cli/config-formats | 2026-12-22 | 2, a real problem is now reported |
+
+End of wave 1: 10 rules, one commit.
+
+### Wave 2: rules that change what is reported
+
+| No. | Rule | Before | After | Source | Opened | Does it change what is reported |
+|---|---|---|---|---|---|---|
+| 6 | SUPABASE-AUTH-EDGE-JWT-1 | "`verify_jwt = true` default, which rejects any request without a valid JWT before the handler runs." Fix: "verify `auth.uid()` is present" in the handler. | "... rejects a request that carries neither a valid JWT nor a project API key before the handler runs. A publishable key passes this check, so the check alone does not prove who the caller is." The documented `withSupabase({ auth: 'user' })` and `withSupabase({ auth: 'secret' })` count as the handler's own check. `auth: 'none'` and `auth: 'publishable'` do not, and a list of modes "is only as strict as its weakest mode". | https://supabase.com/docs/guides/functions/auth<br>https://supabase.com/docs/guides/functions/auth-headers | 2026-12-22 | 1, correct code is no longer reported (and `auth: 'none'` does not count as a check) |
+| 7 | SUPABASE-STORAGE-OBJECT-POLICY-1 | "scope the operation to the object's owner: `using (bucket_id = '<bucket>' and owner = auth.uid())`" | "For update and delete that is `using (bucket_id = '<bucket>' and owner_id = (select auth.uid()::text))`" and for insert the folder check in `with check`. The older `owner` form is still accepted. | https://supabase.com/docs/guides/storage/security/ownership<br>https://supabase.com/docs/guides/storage/security/access-control | 2026-12-22 | 1, correct code is no longer reported |
+| 8 | SUPABASE-STORAGE-UPLOAD-CONSTRAINTS-1 | "Both default to unset, meaning unlimited size and any MIME type" | "Both default to unset, which leaves only the project wide size limit and accepts any MIME type". Limits in the settings file count, and so does `image/*`. | https://supabase.com/docs/guides/storage/uploads/file-limits<br>https://supabase.com/docs/guides/storage/buckets/creating-buckets<br>https://supabase.com/docs/guides/local-development/cli/config | 2026-12-22 | 1, correct code is no longer reported |
+| 9 | SUPABASE-AUTH-USERS-EXPOSED-1 | "Nothing in an API-exposed schema selects from `auth.users` or grants access to it." | "Nothing in an API-exposed schema reads from `auth.users` with its owner's privileges." and "A view created `with (security_invoker = on)` over `auth.users` is the second fix Supabase recommends and is not a violation, provided that Row Level Security is enabled on `auth.users` and a policy limits each user to their own row". | https://supabase.com/docs/guides/observability/advisors?lint=0002_auth_users_exposed | 2026-12-22 | 1, correct code is no longer reported |
+| 10 | SUPABASE-EXPOSURE-MATVIEW-1 | "anything the API needs from them is read through a thin `security_invoker` view or a SECURITY DEFINER function" | "closed to the API roles with `revoke select on <matview> from public, anon, authenticated;`, the fix Supabase documents" and "A `security_invoker` view over it filters no rows, because the materialized view has no Row Level Security to apply." A SECURITY DEFINER function that serves it "without a filter returns every row to every caller". | https://supabase.com/docs/guides/observability/advisors?lint=0016_materialized_view_in_api | 2026-12-22 | 1, correct code is no longer reported (and the old fix, which protected nothing, is gone) |
+| 11 | SUPABASE-AUTH-ANON-SIGNIN-1 | Only a policy that names `is_anonymous` counts. | "or calling a helper such as `(select private.is_permanent_user())` that reads `is_anonymous` from `auth.users` for the caller. Both forms are correct". The fix adds that a restrictive policy also needs a permissive one. | https://supabase.com/docs/guides/auth/auth-anonymous/access-control | 2026-12-22 | 1, correct code is no longer reported |
+| 12 | FIREBASE-FUNCTIONS-AUTH-1 (check in code) | A callable with the `authPolicy` option is reported. An HTTP function that verifies only an App Check token is silent. | `authPolicy` counts for what it asks: not when its callback is just `true`, and "A policy such as `isSignedIn()` lets in every signed in user, so a function that takes a user's id from the input also compares it with `request.auth.uid`." Such a function stays held. "An App Check token shows that the request comes from the app and does not identify the user, so it counts only where any user of the app may do the work." Such a function is held for confirmation at medium. | https://firebase.google.com/docs/reference/functions/2nd-gen/node/firebase-functions.https.callableoptions<br>https://firebase.google.com/docs/app-check | 2026-12-22 | 1 and 2, a callable with `authPolicy` is no longer reported and an HTTP function with App Check only is |
+| 13 | SUPABASE-AUTH-SERVICE-ROLE-BYPASS-1 | "constructs or receives a service_role-backed Supabase client" | "constructs or receives a Supabase client backed by a secret key (`sb_secret_...`) or by the legacy service_role key, `ctx.supabaseAdmin` from `@supabase/server` included" | https://supabase.com/docs/guides/getting-started/api-keys<br>https://supabase.com/docs/guides/functions/auth | 2026-12-22 | 2, a real problem is now reported |
+| 14 | SUPABASE-AUTH-GETSESSION-SERVER-1 | "(middleware, route handlers, ...)" and "`getClaims()` (verifies the JWT signature locally)" | "(`proxy.ts`, or `middleware.ts` before Next.js 16, route handlers, ...)" and "`getClaims()` (verifies the JWT signature, locally when the project uses asymmetric signing keys and through the Auth server otherwise)" | https://nextjs.org/docs/app/api-reference/file-conventions/proxy<br>https://supabase.com/docs/reference/javascript/auth-getclaims | 2026-12-22 | 2, a real problem is now reported |
+| 15 | SUPABASE-STORAGE-PUBLIC-BUCKET-1 | A bucket is public through SQL or `createBucket`. | "or `public` set to true under `storage.buckets.<name>` in `supabase/config.jsonc` or `supabase/config.toml`" as well. | https://supabase.com/docs/guides/local-development/cli/config<br>https://supabase.com/docs/guides/storage/buckets/fundamentals | 2026-12-22 | 2, a real problem is now reported |
+| 16 | SUPABASE-REALTIME-PAYLOAD-EXPOSURE-1 | "every subscription names the columns it needs through the `select` option" is enough. | "The `select` option is chosen by the subscribing client. It keeps payloads small and protects nothing". "A column that some subscribers of a row must not see is therefore withheld on the server". | https://supabase.com/docs/guides/realtime/postgres-changes<br>https://supabase.com/docs/guides/database/postgres/column-level-security | 2026-12-22 | 2, a real problem is now reported |
+| 17 | SUPABASE-AUTH-MFA-PRIVILEGED-1 | "or the `getAuthenticatorAssuranceLevel()` equivalent in a server-side handler" | "the `aal` claim returned by `getClaims()` or `getAuthenticatorAssuranceLevel(jwt)` called with the token of the request". "The value to compare is its `currentLevel`, not its `nextLevel`, which is `aal2` as soon as a factor is enrolled." Without a token the call reads the stored session and is not a check on a server. | https://supabase.com/docs/reference/javascript/auth-mfa-getauthenticatorassurancelevel<br>https://supabase.com/docs/guides/auth/auth-mfa | 2026-12-22 | 2, a real problem is now reported |
+
+End of wave 2: 12 rules.
+
+### Wave 3: wording and sources
+
+| No. | Rule | Before | After | Source | Opened | Does it change what is reported |
+|---|---|---|---|---|---|---|
+| 18 | SUPABASE-RLS-ENABLED-1 | "so RLS is the only thing standing between an anonymous internet request and the table's rows" | "so grants and RLS are the only things standing between an anonymous internet request and the table's rows". OWASP source moved to the 2025 edition (`https://owasp.org/Top10/2025/A01_2025-Broken_Access_Control/`). | https://supabase.com/docs/guides/api/securing-your-api<br>https://raw.githubusercontent.com/OWASP/Top10/master/2025/docs/en/A01_2025-Broken_Access_Control.md (the same text; top10.owasp.org could not be reached) | 2026-12-22 | 3, nothing changes |
+| 19 | SUPABASE-AUTH-SESSION-LIFETIME-1 | "so a leaked one stops working as soon as the legitimate holder refreshes" and source CWE-613. | "so the reuse of an old one is detected, apart from a short reuse interval, and ends the session". Sources CWE-1463 and CWE-1464, because CWE-613 is deprecated and may not be used for a finding. | https://supabase.com/docs/guides/auth/sessions<br>https://cwe.mitre.org/data/definitions/613.html<br>https://cwe.mitre.org/data/definitions/1463.html<br>https://cwe.mitre.org/data/definitions/1464.html | 2026-12-22 | 3, nothing changes |
+| 20 | SUPABASE-STORAGE-SIGNED-URL-1 | Source CWE-613. | Source CWE-1463 (Insufficient Session Timeout Value). | https://cwe.mitre.org/data/definitions/1463.html | 2026-12-22 | 3, nothing changes |
+| 21 | SUPABASE-FUNC-SEARCH-PATH-1 | "`SET search_path = <trusted schemas>, pg_temp`" is the only form named. | "one of two correct forms: `SET search_path = ''` with every relation written with its schema, as Supabase recommends, or `SET search_path = <trusted schemas>, pg_temp`". The check in code already accepted both, now pinned by a test. | https://supabase.com/docs/guides/database/functions<br>https://www.postgresql.org/docs/current/sql-createfunction.html | 2026-12-22 | 3, nothing changes |
+| 22 | SUPABASE-STORAGE-KEY-SANITIZATION-1 | Two uploads of `invoice.pdf` "silently clobber each other", and a name with `../` "resolves somewhere in the bucket's key-space". | "the second upload is refused or, with `upsert`, replaces the first file", and "unless a Storage policy limits the folder the upload can reach another user's files". | https://supabase.com/docs/guides/storage/uploads/standard-uploads | 2026-12-22 | 3, nothing changes |
+| 23 | SUPABASE-EXPOSURE-SCHEMAS-1 | "Every schema added beyond that default gets an API endpoint for every table, view and function inside it" | "... becomes reachable through the API for each table, view and function on which the API roles hold grants." | https://supabase.com/docs/guides/api/using-custom-schemas | 2026-12-22 | 3, nothing changes |
+| 24 | SUPABASE-AUTH-EMAIL-CONFIRMATION-1 | An attacker may intercept "any later password-reset or invitation flow". | That claim is gone, no source supports it. | https://supabase.com/docs/guides/local-development/cli/config | 2026-12-22 | 3, nothing changes |
+| 25 | FIREBASE-ADMIN-SDK-CLIENT-1 | "Firebase's setup guide asks for extremely high security awareness around the service account key." | "Firebase's setup guide warns against exported service account keys and says that a leaked one lets anyone sign tokens for any user of the project." The fix deletes the key instead of rotating it. | https://firebase.google.com/docs/admin/setup | 2026-12-22 | 3, nothing changes |
+| 26 | FIREBASE-STORAGE-RULES-OPEN-1 | "no rule outside that folder reads or writes on an unconditional or signed in only condition" | "Outside that folder no rule writes on an unconditional or signed in only condition, and such a read is a deliberate choice that the project states". The check already holds such a read for confirmation. | https://firebase.google.com/docs/storage/security/rules-conditions | 2026-12-22 | 3, nothing changes |
+| 27 | FIREBASE-RULES-AUTH-ONLY-1 | "Firebase's own Storage example lets any signed in user write to its public folder" | "shared public folders are a legitimate design, so the client confirms" | https://firebase.google.com/docs/rules/basics | 2026-12-22 | 3, nothing changes |
+
+End of wave 3: 10 rules.
+
+## Choices for the owner (not built)
+
+| No. | Question | Recommendation | Why |
+|---|---|---|---|
+| 1 | SUPABASE-AUTH-REDIRECT-ALLOWLIST-1: is `https://*-<team-slug>.vercel.app/**` or `https://**--<site>.netlify.app/**` a high finding? | Hold a pattern that contains the team or site name for confirmation ("for previews, not for production"). Keep high for a bare `*` and for a whole shared domain. Most urgent of this list. | Supabase prints both patterns in its own guide (https://supabase.com/docs/guides/auth/redirect-urls), so a client who followed it gets a high finding today. It stays a choice because it makes a security rule catch less. |
+| 2 | SUPABASE-AUTH-PASSWORD-POLICY-1: which minimum length, and is a missing character mix a finding? | Keep 8 as the floor for now, drop the finding for a missing character mix and advise 15 where no second factor is required. | Supabase says 8 or more. The OWASP and NIST guidance named in the review asks for 15 without a second factor and no character rules. The settings reference does not list `minimum_password_length` or `password_requirements`. |
+| 3 | SUPABASE-RLS-NO-POLICY-1: is a table that is locked for everyone a finding? | Low, held for confirmation, silent when a server client uses the table. | Supabase rates its lint INFO, and a table used only by the server is correct this way. |
+| 4 | SUPABASE-RLS-POLICY-DISABLED-1 and SUPABASE-RLS-DISABLED-NOT-RESTORED-1: critical everywhere? | Critical in a schema the API exposes, medium elsewhere. | The API does not reach other schemas. |
+| 5 | SUPABASE-RLS-ENABLED-1: critical when the migrations revoke every grant of `anon` and `authenticated`? | Hold it for confirmation at medium in that case. | Without a grant the API cannot read the table. It stays a choice because an always-on check would catch less. |
+| 6 | Is the schema `public` always exposed, even when `api.schemas` leaves it out? | Follow the setting. | Our check adds `public` in every case. A project that removed it gets critical findings for tables the API does not serve. Same reason as above for a choice. |
+| 7 | Severity floors above the publisher's level: SUPABASE-FUNC-SEARCH-PATH-1, SUPABASE-EXPOSURE-MATVIEW-1 (both WARN at Supabase, high here), SUPABASE-AUTH-ANON-SIGNIN-1 (INFO, high here), SUPABASE-STORAGE-UPLOAD-CONSTRAINTS-1, SUPABASE-STORAGE-PUBLIC-BUCKET-1, SUPABASE-STORAGE-KEY-SANITIZATION-1 | Medium floor for all but SUPABASE-FUNC-SEARCH-PATH-1. | A missing bucket limit still has the project wide limit behind it, an avatar bucket is meant to be public, and a repeated file name is refused by default. |
+| 8 | SUPABASE-STORAGE-KEY-SANITIZATION-1: keep CWE-22 (path traversal)? | Remove it here and keep it for files written to a disk. | No Supabase page describes `../` in an object key as traversal. The text no longer claims it. |
+| 9 | SUPABASE-AUTH-SESSION-LIFETIME-1: does the high floor cover a long `jwt_expiry`? | Hold a long expiry for confirmation, high only for rotation switched off. | The rule says the expiry is only held, but its fault text and its floor cover both. |
+| 10 | FIREBASE-RULES-OWNERSHIP-1: keep high although one Firebase example prints the pattern? | Yes, and say so in the finding. | The incoming document is whatever the caller sends, and two other Firebase examples show the safe form. |
+| 11 | SUPABASE-RLS-PERMISSIVE-TRUE-1: report `1 = 1` as well? | Yes, as a new part of the check. | Supabase lint 0024 reports it. |
+| 12 | Read every `.jsonc` file? | No, only `config.jsonc` in a `supabase` folder, as built. | Every file read is billed. |
+
+## Left out
+
+| Rule | Why |
+|---|---|
+| SUPABASE-FUNC-DEFINER-CROSS-TENANT-READ-1 | #1637 changes it. Finding: callable is the default for a function without a revoke, and `current_user` never identifies the caller. |
+| SUPABASE-FUNC-DYNAMIC-SQL-INJECTION-1 | #1637 changes it. Finding: `quote_ident`, `quote_literal` and `quote_nullable` around a concatenated value are correct code. |
+| SUPABASE-FUNC-PRIVILEGED-NO-AUTHZ-1 | #1637 changes it. Findings as for the first line, and the ASVS source is now V8 Authorization (5.0). |
+| SUPABASE-KEY-SERVICE-ROLE-CLIENT-1 | #1636 changes it. Finding: `NEXT_PUBLIC_SUPABASE_SECRET_KEY` is not seen. |
+| SUPABASE-REALTIME-AUTHORIZATION-1 | #1679 changes it. Finding: Supabase already enables row level security on `realtime.messages`, and the statement we ask for fails. |
+| SUPABASE-RLS-INITPLAN-1 | #1666 changes it. |
+| SUPABASE-RLS-PERMISSIVE-TRUE-1 | The second look says current. See the choice about `1 = 1`. |
+| SUPABASE-STORAGE-DOWNLOAD-OWNERSHIP-1 | The second look says current. |
+| SUPABASE-AUTH-PASSWORD-POLICY-1, SUPABASE-RLS-NO-POLICY-1, SUPABASE-RLS-POLICY-DISABLED-1, FIREBASE-RULES-OWNERSHIP-1 | Only choices are open, see above. |
+
+Address that could not be reached from here: `top10.owasp.org` (refused by the network rules), to which
+`owasp.org/Top10/2025/` redirects. The same text was read in the publisher's own repository.

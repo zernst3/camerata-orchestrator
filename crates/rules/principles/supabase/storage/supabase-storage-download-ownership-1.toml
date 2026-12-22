@@ -1,5 +1,5 @@
 id = "SUPABASE-STORAGE-DOWNLOAD-OWNERSHIP-1"
-version = 4
+version = 5
 title = "A handler that signs or downloads a client-supplied object path must verify the caller is entitled to that specific object first"
 domain = "supabase:storage"
 layer = "platform"
@@ -60,19 +60,21 @@ the caller's user id (`where object_path = $1 and owner_id = $2`, not just the p
 `storage.objects` owner check. Signing a URL is functionally granting read access, so the check
 happens before the storage call, not after it.
 
-Two reasons the surrounding policy is not enough on its own. A handler that builds its storage
+Two reasons the surrounding policy is usually not enough on its own. A handler that builds its storage
 client with a service_role key bypasses RLS entirely, so no policy is evaluated on that call at
 all and the handler's own logic is the complete access control. And even on the anon or
 authenticated key, a policy scoped to a bucket or folder still permits signing any object inside
 that scope: the handler is the only place that knows which single object this particular request
 was supposed to reach.
+
+The policy is enough in one case. The client carries the session of the person who asks, and every read policy that matches the bucket ties the single file to that person, such as `owner_id = (select auth.uid()::text)` or a folder with the person's id. PostgreSQL joins policies with OR, so one wider policy on the same bucket opens every file. A policy that isn't in the repository doesn't count as seen.
 """
 remediation = """
 In `<file>`, before calling createSignedUrl/download with the client-supplied object path, add an explicit lookup
 that confirms the requesting user owns (or is a member of the resource that owns) the EXACT object being requested:
 e.g. a query scoped to `WHERE object_path = $1 AND owner_id = $2`, not just `WHERE object_path = $1`. If the
 handler constructs a service_role-backed storage client, treat this check as non-negotiable, since no RLS backstop
-exists on that path at all. Verify by confirming a request that substitutes another user's valid object id/path is
+exists on that path at all. Or make the call with the session of the person, when every read policy that matches the bucket ties the file to that person. Verify by confirming a request that substitutes another user's valid object id/path is
 now rejected rather than returning that user's file.
 """
 effort = "medium"
