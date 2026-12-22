@@ -1,0 +1,73 @@
+#!/usr/bin/env bash
+# Tests scripts/check-clickthrough-nav-seam.sh (#1509): this repository's click-throughs pass, a
+# planted direct use of each guarded selector fails and names its line and the helper to use, and
+# a folder with nothing to check is never a pass.
+#
+#   scripts/test-check-clickthrough-nav-seam.sh
+#
+# Kept to bash 3.2 (macOS).
+set -u
+HERE="$(cd "$(dirname "$0")" && pwd)"
+CHECK="$HERE/check-clickthrough-nav-seam.sh"
+T="$(mktemp -d)"
+trap 'rm -rf "$T"' EXIT
+failures=0
+fail() {
+  echo "FAIL: $1" >&2
+  failures=$((failures + 1))
+}
+
+# This repository's own tests.
+out="$(bash "$CHECK" 2>&1)" || fail "the repository's click-throughs do not pass: $out"
+
+# A tests folder where only support.rs names the selectors.
+mkdir -p "$T/clickthrough/deep"
+support="$T/clickthrough/support.rs"
+planted="$T/clickthrough/deep/planted.rs"
+: > "$support"
+
+# plant <line> <helper named in the failure>: the line passes in support.rs and fails elsewhere.
+plant() {
+  printf '%s\n' "$1" >> "$support"
+  rm -f "$planted"
+  out="$(bash "$CHECK" "$T" 2>&1)" || fail "support.rs may not hold: $1 ($out)"
+  printf '// a test\n%s\n' "$1" > "$planted"
+  if out="$(bash "$CHECK" "$T" 2>&1)"; then
+    fail "a planted direct use passed: $1"
+    return
+  fi
+  case "$out" in
+    *"./clickthrough/deep/planted.rs:2:"*) ;;
+    *) fail "the failure does not name the planted line of: $1 ($out)" ;;
+  esac
+  case "$out" in
+    *"$2"*) ;;
+    *) fail "the failure does not name $2 for: $1 ($out)" ;;
+  esac
+}
+plant "stack.click(\"[data-tour='repo-add']\", \"\");" propose_rules
+plant 'stack.click(".onboard-cta", "Propose rules");' propose_rules
+plant "stack.click(\"[data-tour='run-inspection']\", \"Inspect\");" press_inspect
+plant 'stack.click("[data-tour=\"run-inspection\"]", "Inspect");' press_inspect
+plant 'stack.click("#preflight-start", "Start inspection");' start_and_finish
+plant "stack.js(\"document.querySelector('#preflight-start:not([disabled])')\");" wait_for_start_on
+plant 'stack.click("#review-open", "Review");' open_review
+plant "stack.js(\"document.getElementById('review-open').click()\");" open_review
+plant 'stack.click(".kind-tab", "Queue");' open_queue_tab
+plant "stack.click(\"[data-control='inspection-view-schedule-health']\", \"\");" InspectionPlace::Schedule
+plant '    shows: (".onboard-title", "Inspection"),' support::INSPECTION
+
+# A longer name that only holds a guarded one is another element, and another screen of the
+# Inspection tab (a paused project's) is not a copy of the Inspection screen.
+printf 'stack.click(".kind-tabs, #review-opened, .my-onboard-cta", "");\n    tab: "Inspection",\n' > "$planted"
+out="$(bash "$CHECK" "$T" 2>&1)" || fail "a longer name was taken for a guarded one: $out"
+
+# Nothing to check is a failure, not a pass.
+mkdir "$T/empty"
+bash "$CHECK" "$T/empty" > /dev/null 2>&1 && fail "a folder with no support.rs passed"
+
+if [ "$failures" -ne 0 ]; then
+  echo "test-check-clickthrough-nav-seam: $failures failed" >&2
+  exit 1
+fi
+echo "test-check-clickthrough-nav-seam: ok"

@@ -5,7 +5,7 @@
 //! launchd, so nothing reaches the real LaunchAgents folder or launchd. No model is called.
 
 use super::full_app::INSPECTION;
-use super::support::{js_str, Seed, Stack};
+use super::support::{js_str, InspectionPlace, Seed, Stack};
 
 const NOT_INSTALLED: &str = "Not installed. Scheduled inspections run only while Camerata is open.";
 const INSTALLED: &str = "Installed. Checks every 60 minutes and at login.";
@@ -37,10 +37,7 @@ fn the_scheduler_entry_is_installed_shown_and_removed_only_on_the_owners_clicks(
     let rig = stack.app_server().scheduler.clone();
 
     // Inspection, Schedule health: the row reads Not installed.
-    stack.click(
-        "[data-control='inspection-view-schedule-health']",
-        "Schedule health",
-    );
+    stack.open_inspection(InspectionPlace::Schedule);
     stack.wait_text("[data-control='scheduler-entry-sentence']", NOT_INSTALLED);
     assert_eq!(
         stack.text("[data-control='scheduler-entry-status']"),
@@ -140,10 +137,7 @@ fn a_failed_install_shows_its_sentence_and_leaves_nothing_behind() {
     let rig = stack.app_server().scheduler.clone();
     rig.fail_next_bootstrap("Bootstrap failed: 5: Input/output error");
 
-    stack.click(
-        "[data-control='inspection-view-schedule-health']",
-        "Schedule health",
-    );
+    stack.open_inspection(InspectionPlace::Schedule);
     stack.wait_text("[data-control='scheduler-entry-sentence']", NOT_INSTALLED);
     stack.click(
         "[data-control='scheduler-entry-install']",
@@ -170,9 +164,8 @@ fn an_entry_launchd_let_go_reads_blocked_and_reinstall_registers_it_again() {
     let stack = Stack::open_app(Seed::Base);
     stack.open_project("Acme Portal", &INSPECTION);
     let rig = stack.app_server().scheduler.clone();
-    let health = "[data-control='inspection-view-schedule-health']";
 
-    stack.click(health, "Schedule health");
+    stack.open_inspection(InspectionPlace::Schedule);
     stack.wait_text("[data-control='scheduler-entry-sentence']", NOT_INSTALLED);
     stack.click(
         "[data-control='scheduler-entry-install']",
@@ -186,8 +179,8 @@ fn an_entry_launchd_let_go_reads_blocked_and_reinstall_registers_it_again() {
 
     // launchd lets the job go while the file stays; the view, opened again, asks launchd.
     rig.let_go_outside_camerata();
-    stack.click(health, "Schedule health");
-    stack.click(health, "Schedule health");
+    stack.open_inspection(InspectionPlace::Main);
+    stack.open_inspection(InspectionPlace::Schedule);
     stack.wait_text("[data-control='scheduler-entry-sentence']", NOT_LOADED);
     assert_eq!(
         stack.text("[data-control='scheduler-entry-status']"),

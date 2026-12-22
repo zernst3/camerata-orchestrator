@@ -78,6 +78,9 @@ mod project_import_limits;
 #[path = "clickthrough/import_overwrite_toast.rs"]
 mod import_overwrite_toast;
 
+/// #1509: every place of the Inspection page opens through `Stack::open_inspection`.
+#[path = "clickthrough/inspection_places.rs"]
+mod inspection_places;
 /// #791: Rescan changes with Also read files that import a changed file ticked.
 #[path = "clickthrough/read_importers.rs"]
 mod read_importers;
