@@ -116,7 +116,7 @@ fn rust_files(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
 /// or a different thing than the repo a client sends us. The layer name the architecture config
 /// matches, and the data layer a handler must delegate to (the repository pattern), are not the
 /// code repo. The log line is for the machine's own log, not a client file.
-const REPOSITORY_STAYS: [(&str, &str); 5] = [
+const REPOSITORY_STAYS: [(&str, &str); 7] = [
     ("architecture_config.rs", "\"repositories\","),
     (
         "architecture_config.rs",
@@ -130,6 +130,9 @@ const REPOSITORY_STAYS: [(&str, &str); 5] = [
         "handler_no_db_checker.rs",
         "delegate to a service/repository",
     ),
+    // The names a data layer's file or folder has.
+    ("handler_no_db_checker.rs", "\"repository\","),
+    ("handler_no_db_checker.rs", "\"repositories\","),
     ("repo_path.rs", "repositories can be opened"),
 ];
 
