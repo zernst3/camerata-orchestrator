@@ -172,3 +172,23 @@ fn a_key_the_file_does_not_show_stays_open() {
         assert_open(&client(above, key));
     }
 }
+
+// Options that may carry a key beside the stand-in: the reason is not whole.
+#[test]
+fn a_client_with_an_option_that_may_hold_a_key_is_not_called_correct() {
+    for option in [
+        "defaultHeaders: extra",
+        "defaultQuery: { key: 'acme-prod-4711' }",
+        "fetch: signedFetch",
+        "'default-headers': extra",
+        "adminApiKey: 'acme-prod-4711'",
+    ] {
+        assert_open(&format!(
+            "const c = new OpenAI({{ baseURL: '/api/ai', apiKey: 'unused', {option}, dangerouslyAllowBrowser: true }});\n"
+        ));
+    }
+    let gemini = "import { GoogleGenAI } from '@google/genai';\nconst c = new GoogleGenAI({ apiKey: 'unused', httpOptions: { baseUrl: '/api/gemini', headers: extra } });\n";
+    for row in rows(gemini) {
+        assert!(!row.message.contains("calls this correct"), "{gemini}");
+    }
+}

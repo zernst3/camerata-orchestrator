@@ -438,11 +438,38 @@ fn assignment_target(before: &str) -> Option<String> {
             if prev == Some(':') || next == Some(':') {
                 continue;
             }
+            // `c ? a : x` chooses a value; its target stands further left.
+            let is_choice = chooses(&chars[..i]);
+            if is_choice {
+                continue;
+            }
             let head: String = chars[..i].iter().collect();
             return last_identifier(&head);
         }
     }
     None
+}
+
+/// Whether a `:` after `chars` belongs to a `c ? a : b` and to no key or type.
+fn chooses(chars: &[char]) -> bool {
+    let mut depth = 0i32;
+    for (i, c) in chars.iter().enumerate().rev() {
+        match c {
+            ')' | ']' | '}' => depth += 1,
+            '(' | '[' | '{' if depth == 0 => return false,
+            '(' | '[' | '{' => depth -= 1,
+            '=' | ',' | ';' if depth == 0 => return false,
+            '?' if depth == 0 => {
+                let is_other = matches!(chars.get(i + 1), None | Some('.' | '?'))
+                    || (i > 0 && chars[i - 1] == '?');
+                if !is_other {
+                    return true;
+                }
+            }
+            _ => {}
+        }
+    }
+    false
 }
 
 /// The identifier immediately before the nearest UNMATCHED `(` scanning backward through

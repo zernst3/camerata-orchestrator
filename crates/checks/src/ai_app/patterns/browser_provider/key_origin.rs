@@ -375,8 +375,34 @@ pub(super) fn keyless_client_of_own_server(view: &CodeView<'_>, object: Range<us
         && key_is_a_stand_in
         && !written_later
         && gemini::is_plain_object(view, object.clone())
+        && has_only_known_options(view, object.clone())
         && !carries_auth_header(view, object.clone())
         && !is_app_key(view, &[object], true)
+}
+
+/// Whether every option of a client, `httpOptions` included, is one that holds no key beside the
+/// ones that are read. `object` is one whole literal of plain entries.
+fn has_only_known_options(view: &CodeView<'_>, object: Range<usize>) -> bool {
+    const KNOWN: &[&str] = &[
+        "apiKey",
+        "authToken",
+        "baseURL",
+        "baseUrl",
+        "dangerouslyAllowBrowser",
+        "httpOptions",
+        "maxRetries",
+        "timeout",
+    ];
+    view.code[object]
+        .replace("${", "") // the inside of a template is part of its value
+        .split(['{', '}', ','])
+        .map(str::trim)
+        .filter(|entry| !entry.is_empty())
+        .all(|entry| {
+            entry
+                .split_once(':')
+                .is_some_and(|(name, _)| KNOWN.contains(&name.trim()))
+        })
 }
 
 /// Whether an address is the app's own server or the visitor's own computer: a literal path

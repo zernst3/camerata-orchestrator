@@ -205,3 +205,30 @@ fn a_replacement_that_leaves_the_separators_is_no_check() {
         ),
     ]);
 }
+
+#[test]
+fn input_from_a_loop_a_callback_or_a_second_declaration_is_followed() {
+    assert_high_defects(&[
+        ("a.ts", "let kind = 'a', term = req.query.term;\ndb.or(`title.eq.${term}`);\n"),
+        ("a.ts", "for (const id of req.body.ids) {\n  db.or(`id.eq.${id}`);\n}\n"),
+        ("a.ts", "for (const id of req.body.ids) db.or(`id.eq.${id}`);\n"),
+        ("a.ts", "req.body.ids.map((id) => db.or(`id.eq.${id}`));\n"),
+        ("a.ts", "const ids = req.body.ids;\nconst all = ids.map((id) => {\n  return db.or(`id.eq.${id}`);\n});\n"),
+        ("a.ts", "(req.body.ids || []).forEach(id => db.or(`id.eq.${id}`));\n"),
+        ("a.py", "for term in request.json['terms']:\n    db.or_('title.eq.' + term)\n"),
+    ]);
+    assert_open(&[
+        (
+            "a.ts",
+            "const id = 5;\nitems.map((id) => db.or(`id.eq.${id}`));\n",
+        ),
+        (
+            "a.ts",
+            "const id = 5;\nconst find = (id) => db.or(`id.eq.${id}`);\n",
+        ),
+        (
+            "a.ts",
+            "for (const id of ids) {\n  db.or(`id.eq.${id}`);\n}\n",
+        ),
+    ]);
+}

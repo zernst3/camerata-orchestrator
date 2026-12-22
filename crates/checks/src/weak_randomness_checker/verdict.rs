@@ -207,6 +207,10 @@ pub(super) fn judge(call: &Call<'_>) -> Verdict {
             let before = &l.code[..l.at];
             is_compared(before, &l.code[l.end..]) || (!as_text(l) && is_kept_as_a_date(before))
         });
+        let used_on_the_line = target
+            .as_deref()
+            .is_some_and(|name| find_word(&code[call.at..], name).is_some());
+        let stays_a_date = stays_a_date && !used_on_the_line;
         if is_time && !here.becomes_text && is_kept_as_a_date(before) && stays_a_date {
             return Verdict::Correct(Correct::TimeInUse);
         }

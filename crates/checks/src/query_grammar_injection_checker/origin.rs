@@ -3,6 +3,7 @@
 use super::guard::{checks, is_checked};
 use super::scope::{
     all_bindings, binding_above, bindings_between, bound_value, has_word, indent_of, is_name,
+    NoBinding,
 };
 use super::text::{closing_bracket, code_chars, is_literal, operands, split_top_level, ways};
 
@@ -193,8 +194,18 @@ fn follow_one(place: Place<'_>, idx: usize, value: &str, steps: usize) -> Origin
     let Some(root) = leading_name(value) else {
         return Origin::Unknown;
     };
-    let Some((at, bound)) = binding_above(code, idx, &root) else {
-        return Origin::Unknown;
+    let (at, bound) = match binding_above(code, idx, &root) {
+        Ok(binding) => binding,
+        Err(NoBinding::Taken(Some((at, list)))) => {
+            // A value of a list is as good as the list, but a check of it is not seen here.
+            let origin = follow(place, at, &list, steps - 1);
+            return if origin == Origin::UserInput && !is_checked(code, at, idx, &root) {
+                origin
+            } else {
+                Origin::Unknown
+            };
+        }
+        Err(_) => return Origin::Unknown,
     };
     let origin = bindings_between(code, at, idx, &root)
         .into_iter()
@@ -264,7 +275,7 @@ fn is_verified_id(code: &[String], idx: usize, value: &str) -> bool {
         return false;
     }
     let is_set_by = |line: usize, name: &str, reads: &dyn Fn(usize, &str) -> bool| {
-        binding_above(code, line, name).is_some()
+        binding_above(code, line, name).is_ok()
             && all_bindings(code, name)
                 .iter()
                 .all(|(line, bound)| reads(*line, bound))

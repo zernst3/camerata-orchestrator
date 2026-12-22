@@ -233,3 +233,19 @@ fn a_secure_value_beside_the_weak_one_does_not_help() {
         );
     }
 }
+
+#[test]
+fn a_comparison_or_a_date_beside_the_token_does_not_hide_it() {
+    assert_defects(
+        SEVERITY_MEDIUM,
+        &[
+            ("a.ts", "const resetToken = Math.random() < 0.5 ? 'a' : 'b' + Math.random().toString(36);\n"),
+            ("a.ts", "const resetToken = cached ? cached : Math.random().toString(36);\n"),
+            ("a.ts", "const resetToken = secure ? randomUUID() : Math.random().toString(36);\n"),
+        ],
+    );
+    let content = "const resetTokenAt = Date.now(), resetToken = resetTokenAt;\n";
+    let v = rows("a.ts", content);
+    assert_eq!(v.len(), 1, "{content}");
+    assert!(!v[0].message.contains("calls this correct"), "{content}");
+}

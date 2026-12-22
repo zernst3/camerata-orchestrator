@@ -1,10 +1,24 @@
 //! What sets a name in a file, read line by line.
 
+use super::text::split_top_level;
+
+/// Why no binding above a line sets a name.
+pub(super) enum NoBinding {
+    /// A function or a loop around the line gives the name its value, here with the line and the
+    /// list it runs over, where there is one (`ids.map((id) => ...)`, `for (const id of ids)`).
+    Taken(Option<(usize, String)>),
+    NotFound,
+}
+
 /// The nearest line above that sets `name` where line `idx` can see it, with what it is set to.
-/// `None` where a function around the line takes the name as a parameter.
-pub(super) fn binding_above(code: &[String], idx: usize, name: &str) -> Option<(usize, String)> {
+pub(super) fn binding_above(
+    code: &[String],
+    idx: usize,
+    name: &str,
+) -> Result<(usize, String), NoBinding> {
+    let taken = |at: usize| NoBinding::Taken(list_of(&code[at], name).map(|list| (at, list)));
     if takes(&code[idx], name) {
-        return None;
+        return Err(taken(idx));
     }
     let mut indent = indent_of(&code[idx]);
     for at in (0..idx).rev() {
@@ -15,15 +29,63 @@ pub(super) fn binding_above(code: &[String], idx: usize, name: &str) -> Option<(
         let own = indent_of(line);
         if own <= indent {
             if let Some(bound) = bound_value(line, name) {
-                return Some((at, set_to(code, at, &bound)));
+                return Ok((at, set_to(code, at, &bound)));
             }
-            if own < indent && (takes(line, name) || takes_over_lines(code, at, name)) {
-                return None;
+            if own < indent && takes(line, name) {
+                return Err(taken(at));
+            }
+            if own < indent && takes_over_lines(code, at, name) {
+                return Err(NoBinding::Taken(None));
             }
             indent = own;
         }
     }
-    None
+    Err(NoBinding::NotFound)
+}
+
+/// The list that gives `name` its values one by one in `line`.
+fn list_of(line: &str, name: &str) -> Option<String> {
+    for word in [" of ", " in "] {
+        for (at, _) in line.match_indices(word) {
+            let is_loop = line[..at].contains("for") && line[..at].ends_with(name);
+            if is_loop {
+                let rest = &line[at + word.len()..];
+                let part = |c: char| split_top_level(rest, c).swap_remove(0);
+                let end = part(':').len().min(until_closed(rest).len());
+                return Some(rest[..end].trim().to_string());
+            }
+        }
+    }
+    line.match_indices("=>").find_map(|(at, _)| {
+        let head = &line[..at];
+        let parameters = parameters_before(head);
+        if !has_word(parameters, name) {
+            return None;
+        }
+        let call = head.trim_end().strip_suffix(parameters)?.trim_end();
+        let call = call
+            .trim_end_matches("async")
+            .trim_end()
+            .strip_suffix('(')?;
+        let (list, _) = call.rsplit_once('.')?;
+        let list = list.rsplit(" = ").next().unwrap_or(list).trim_start();
+        let list = list.strip_prefix("return ").unwrap_or(list);
+        Some(list.strip_prefix("await ").unwrap_or(list).to_string())
+    })
+}
+
+/// `text` up to the bracket that closes something opened before it.
+fn until_closed(text: &str) -> &str {
+    let mut depth = 0i32;
+    for (at, c) in super::text::code_chars(text) {
+        match c {
+            '(' | '[' | '{' => depth += 1,
+            ')' | ']' | '}' if depth == 0 => return &text[..at],
+            ')' | ']' | '}' => depth -= 1,
+            _ => {}
+        }
+    }
+    text
 }
 
 /// Whether `line` is the head of a function or a loop that gives `name` a value of its own.
@@ -140,7 +202,23 @@ fn state_input(code: &[String], line: &str, bound: &str) -> String {
 }
 
 /// What `line` sets `name` to: `name = x`, `const { name } = x`, `const [name] = x`, `name += x`.
+/// Of several declarations on a line (`let a = 1, b = x`) only the one of `name` is read.
 pub(super) fn bound_value(line: &str, name: &str) -> Option<String> {
+    let text = line.trim_start();
+    if let Some(rest) = ["const ", "let ", "var "]
+        .iter()
+        .find_map(|kw| text.strip_prefix(kw))
+    {
+        let parts = split_top_level(rest, ',');
+        let own = parts.iter().find_map(|part| bound_in(part, name));
+        if own.is_some() && parts.len() > 1 {
+            return own;
+        }
+    }
+    bound_in(line, name)
+}
+
+fn bound_in(line: &str, name: &str) -> Option<String> {
     let mut from = 0;
     let at = loop {
         let at = from + line[from..].find('=')?;
