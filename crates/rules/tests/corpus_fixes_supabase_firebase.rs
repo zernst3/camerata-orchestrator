@@ -148,3 +148,32 @@ async fn upload_constraints_reads_the_settings_file_and_claims_no_unlimited_size
         &["the bucket's `fileSizeLimit` and `allowedMimeTypes` are unset"],
     );
 }
+
+/// Supabase's lint 0002 recommends two fixes, and the second one reads `auth.users` itself.
+#[tokio::test]
+async fn users_exposed_accepts_the_security_invoker_view_and_still_names_the_leak() {
+    let rule = rule("SUPABASE-AUTH-USERS-EXPOSED-1").await;
+    let text = required(&rule);
+    assert_says(
+        &text,
+        &[
+            "A view created `with (security_invoker = on)` over `auth.users` is the second fix \
+             Supabase recommends and is not a violation",
+            "`grant select on auth.users to authenticated` that this setup needs is then not a \
+             violation either",
+        ],
+    );
+    assert_never_says(
+        &text,
+        &["Nothing in an API-exposed schema selects from `auth.users`"],
+    );
+    // Unsafe: the owner's privileges, no policy, a materialized view.
+    assert_says(
+        &text,
+        &[
+            "Without `security_invoker`, without that policy or in a materialized view, the same \
+           read is a leak.",
+        ],
+    );
+    assert_says(&fault(&rule), &["with its owner's privileges"]);
+}
