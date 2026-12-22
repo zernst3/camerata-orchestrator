@@ -292,7 +292,7 @@ condition with a deadline (`crates/ui/tests/common/wait.rs`; a few story files s
 of their own, with a deadline too): it polls, returns the moment the
 condition holds, and when the deadline passes it fails with `timed out after <deadline> waiting for
 <what>`, followed by what the page said and the liveview log. A wait with no page expression to
-read uses `Stack::wait_on_state` (a store file, the platform's call log); a quiet stretch (a look
+read uses `Stack::wait_on_state` (`Stack::wait_for_store` for a store file, the platform's call log); a quiet stretch (a look
 that must send nothing, a boot read that must not come late) is counted in the page's own animation
 frames with `Stack::wait_frames`, so a loaded machine, which draws fewer frames a second, gets a
 longer stretch rather than a shorter one. A test that needs a different deadline uses
