@@ -1,11 +1,15 @@
 //! The edges an import makes through a NAME the repository itself defines (#1003): a Rust crate
-//! of the repository named in `use other_crate::…`, an npm, pnpm or yarn workspace package named
-//! in `import … from '@acme/money'`, and a `tsconfig.json` `paths` alias the importer's config
-//! inherits through `extends`.
+//! of the repository named in `use other_crate::…` and an npm, pnpm or yarn workspace package
+//! named in `import … from '@acme/money'`.
 //!
 //! Like [`super::module_name_edges`], these edges are read by the re-inspection's importer
 //! search only. [`super::build_import_graph`] is left as it is, so the checkers built on it see
-//! no new edge.
+//! no new edge through a crate or package name.
+//!
+//! A `tsconfig.json` `paths` alias the importer's config inherits through `extends` is not
+//! resolved here: it is the graph's own edge ([`super::TsConfigs::load`] follows `extends`,
+//! #1066), so the checkers see it too. This module only names the configs of an `extends` chain
+//! the search could not read.
 //!
 //! The resolver's one policy holds here too: an edge is added only when the name resolves to
 //! exactly one file of the repository. A crate or package outside the repository, a manifest the
@@ -15,6 +19,7 @@
 use std::collections::HashSet;
 
 use super::cargo_crates::Crates;
+use super::jsonc::strip_jsonc;
 use super::npm_packages::Workspaces;
 use super::ts_extends::ExtendedTsConfigs;
 use super::{resolve_ecma, ResolvedImport, TsConfigs};
@@ -52,11 +57,12 @@ pub struct WorkspaceEdges {
     pub unread: Vec<UnreadManifest>,
 }
 
-/// Every edge an import makes through a crate name, a workspace package name or an alias
-/// inherited through `extends`, as [`super::module_name_edges`] does for an imported module
-/// name. An ECMA specifier the graph already resolves (a relative path, the nearest
-/// `tsconfig.json`'s own alias) is the graph's edge and is not resolved again, so a nearer alias
-/// always wins over a package of the same name, as TypeScript resolves it. Python adds nothing.
+/// Every edge an import makes through a crate name or a workspace package name, as
+/// [`super::module_name_edges`] does for an imported module name, and every `tsconfig.json` the
+/// search could not read. An ECMA specifier the graph already resolves (a relative path, an
+/// alias of the nearest `tsconfig.json`, its own or inherited through `extends`) is the graph's
+/// edge and is not resolved again, so a nearer alias always wins over a package of the same
+/// name, as TypeScript resolves it. Python adds nothing.
 pub fn workspace_name_edges(files: &[(String, String)]) -> WorkspaceEdges {
     let path_set: HashSet<&str> = files.iter().map(|(p, _)| p.as_str()).collect();
     let crates = Crates::load(files, &path_set);
@@ -64,10 +70,9 @@ pub fn workspace_name_edges(files: &[(String, String)]) -> WorkspaceEdges {
     let tsconfigs = TsConfigs::load(files);
     let extended = ExtendedTsConfigs::new(files);
     // Each file is parsed again here, so a language with nothing to resolve through is skipped:
-    // no crate, or no workspace and no `extends`.
-    let any_extends = tsconfigs.entries.iter().any(|(_, c)| c.extends.is_some());
+    // no crate, or no workspace. An alias inherited through `extends` is the graph's own edge.
     let follow_rust = !crates.is_empty();
-    let follow_ecma = !workspaces.is_empty() || any_extends;
+    let follow_ecma = !workspaces.is_empty();
     let mut out = Vec::new();
     for (path, content) in files {
         let Some(lang) = extract::lang_for_path(path) else {
@@ -101,10 +106,7 @@ pub fn workspace_name_edges(files: &[(String, String)]) -> WorkspaceEdges {
                     if resolve_ecma(path, spec, &path_set, &tsconfigs).is_some() {
                         continue;
                     }
-                    let to_file = extended
-                        .resolve(path, spec, &tsconfigs, &path_set)
-                        .or_else(|| workspaces.resolve(path, spec, &path_set));
-                    if let Some(to_file) = to_file {
+                    if let Some(to_file) = workspaces.resolve(path, spec, &path_set) {
                         push(to_file, &imp);
                     }
                 }
@@ -123,89 +125,21 @@ pub fn workspace_name_edges(files: &[(String, String)]) -> WorkspaceEdges {
     WorkspaceEdges { edges: out, unread }
 }
 
-/// Why a `package.json` or `tsconfig.json` that `serde_json` rejects could not be read:
-/// [`COMMENTS_NOT_READ`] when the file would parse without its comments and trailing commas
-/// (JSONC, which `tsc --init` writes), else [`DOES_NOT_PARSE`]. Only names the reason: the file
-/// is still not read (reading JSONC is a follow-up, as the checks' graph shares the loader).
+/// Why a `package.json` that `serde_json` rejects could not be read: [`COMMENTS_NOT_READ`] when
+/// the file would parse without its `//` and `/* */` comments and trailing commas (JSONC), else
+/// [`DOES_NOT_PARSE`]. Only names the reason: a `package.json` with comments is still not read
+/// (npm does not read one either). A `tsconfig.json` does not come here: it is read as JSONC
+/// ([`super::parse_tsconfig`], #1066), so one that is not read is [`DOES_NOT_PARSE`], whatever
+/// its comments.
 pub(super) fn json_unread_reason(text: &str) -> &'static str {
     let plain_json = serde_json::from_str::<serde_json::Value>(text).is_ok();
-    if !plain_json && serde_json::from_str::<serde_json::Value>(&without_jsonc(text)).is_ok() {
+    let without_comments = strip_jsonc(text)
+        .and_then(|stripped| serde_json::from_str::<serde_json::Value>(&stripped).ok());
+    if !plain_json && without_comments.is_some() {
         COMMENTS_NOT_READ
     } else {
         DOES_NOT_PARSE
     }
-}
-
-/// `text` without its `//` and `/* */` comments and the commas that close a list or an object,
-/// strings left as written.
-fn without_jsonc(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    let mut chars = text.chars().peekable();
-    while let Some(c) = chars.next() {
-        match c {
-            '"' => {
-                out.push(c);
-                while let Some(s) = chars.next() {
-                    out.push(s);
-                    match s {
-                        '\\' => out.extend(chars.next()),
-                        '"' => break,
-                        _ => {}
-                    }
-                }
-            }
-            '/' if chars.peek() == Some(&'/') => {
-                for s in chars.by_ref() {
-                    if s == '\n' {
-                        out.push('\n');
-                        break;
-                    }
-                }
-            }
-            '/' if chars.peek() == Some(&'*') => {
-                chars.next();
-                let mut prev = ' ';
-                for s in chars.by_ref() {
-                    if prev == '*' && s == '/' {
-                        break;
-                    }
-                    prev = s;
-                }
-                out.push(' ');
-            }
-            _ => out.push(c),
-        }
-    }
-    // A comma whose next non-blank character closes a list or an object is dropped. The
-    // comments are gone, so the only text left to skip is strings.
-    let mut cleaned = String::with_capacity(out.len());
-    let mut in_string = false;
-    let mut escaped = false;
-    let chars: Vec<char> = out.chars().collect();
-    for (i, &c) in chars.iter().enumerate() {
-        if in_string {
-            cleaned.push(c);
-            match (escaped, c) {
-                (true, _) => escaped = false,
-                (false, '\\') => escaped = true,
-                (false, '"') => in_string = false,
-                _ => {}
-            }
-            continue;
-        }
-        if c == '"' {
-            in_string = true;
-        }
-        let closes = c == ','
-            && chars[i + 1..]
-                .iter()
-                .find(|n| !n.is_whitespace())
-                .is_some_and(|n| *n == '}' || *n == ']');
-        if !closes {
-            cleaned.push(c);
-        }
-    }
-    cleaned
 }
 
 #[cfg(test)]

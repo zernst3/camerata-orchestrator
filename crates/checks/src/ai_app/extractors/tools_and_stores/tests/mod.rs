@@ -29,6 +29,7 @@ pub(super) fn inventory(files: &[(&str, &str)]) -> ModelCallInventory {
     let repo = RepoView {
         spec: "acme/acme-shop",
         files: &owned,
+        highlight_budget: crate::extract::highlight_budget::HighlightBudget::unhurried(),
     };
     model_call_inventory(&repo, AiAppDomain::Armed).expect("armed gives a map")
 }

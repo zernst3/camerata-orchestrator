@@ -11,47 +11,54 @@
 //! links the move) showed a stale decision on the screen that the route did not know, so every
 //! press on that row was refused and the row could never be decided.
 //!
-//! Now every reader takes the links from [`moved_sites`] and the tree and records from the
-//! reviewed report ([`crate::edits::routes::review_of`]), and runs [`apply_to`] over them, so
+//! Now every reader takes the links from [`moved_between`] and the tree and records from the
+//! reviewed report ([`crate::kept_review::review`]), and runs [`apply_to`] over them, so
 //! what a press sends is what the route checks it against.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use camerata_api_types::review_view::MovedFromView;
 
 use super::{apply_to, AppliedDecisions};
-use crate::inspections::InspectionEntry;
 use crate::report_export::ReviewedReport;
 use crate::review_tree::KeyLink;
 use crate::AppState;
 
-/// The sites that moved between each earlier run a live decision or a live edit was made on and
-/// `latest` (the inspection served): the key links the stale standing reads, and where each moved
-/// site was. The one place the links are built. An old key is linked once, from the first run
-/// (by id) that links it.
-pub(crate) fn moved_sites(
-    state: &AppState,
-    id: &str,
-    latest: &InspectionEntry,
-) -> (Vec<KeyLink>, HashMap<String, MovedFromView>) {
+/// The earlier runs, by id, that a live decision or a live edit was made on.
+pub(crate) fn earlier_runs(state: &AppState, id: &str, latest: &str) -> Vec<String> {
     let mut runs: Vec<String> = state
         .decisions
         .active(id)
         .into_iter()
         .map(|d| d.run_id)
         .chain(state.edits.active(id).into_iter().map(|e| e.run_id))
-        .filter(|r| !r.is_empty() && *r != latest.id)
+        .filter(|r| !r.is_empty() && *r != latest)
         .collect();
     runs.sort();
     runs.dedup();
+    runs
+}
+
+/// The sites that moved between each of `runs` (the [`earlier_runs`]) and `latest` (the inspection
+/// served, by id): the key links the stale standing reads, and where each moved site was. The one
+/// place the links are built. An old key is linked once, from the first run (by id) that links it.
+pub(crate) fn moved_between(
+    state: &AppState,
+    id: &str,
+    latest: &str,
+    runs: &[String],
+) -> (Vec<KeyLink>, HashMap<String, MovedFromView>) {
     let mut links: Vec<KeyLink> = Vec::new();
     let mut moved: HashMap<String, MovedFromView> = HashMap::new();
     if runs.is_empty() {
         return (links, moved);
     }
-    let entries = state.inspections.list(id);
+    let Some(latest) = state.inspections.get(id, latest) else {
+        return (links, moved);
+    };
+    let mut linked: HashSet<String> = HashSet::new();
     for run in runs {
-        let Some(prev) = entries.iter().find(|e| e.id == run) else {
+        let Some(prev) = state.inspections.get(id, run) else {
             continue;
         };
         let old_lines: HashMap<&str, usize> = prev
@@ -63,7 +70,7 @@ pub(crate) fn moved_sites(
         for link in
             crate::review_tree::match_runs(&prev.report.findings, &latest.report.findings).moved
         {
-            if links.iter().any(|l| l.old_key == link.old_key) {
+            if !linked.insert(link.old_key.clone()) {
                 continue;
             }
             moved
@@ -78,36 +85,25 @@ pub(crate) fn moved_sites(
     (links, moved)
 }
 
-/// What the decisions say about each site of `shown`, the reviewed report of the inspection
-/// `latest` ([`crate::edits::routes::review_of`]): its own decision, a group decision it is new
-/// since, and the stale decision waiting on it. The same [`apply_to`] over the same tree, records
-/// and links the review screens compose their rows from.
-pub(crate) fn standings(
-    state: &AppState,
-    id: &str,
-    latest: &InspectionEntry,
-    shown: &ReviewedReport,
-) -> AppliedDecisions {
+/// What the decisions say about each site of `shown`, the reviewed report of an inspection
+/// ([`crate::kept_review::review`]), with the moved links of that inspection ([`moved_between`]):
+/// its own decision, a group decision it is new since, and the stale decision waiting on it. The
+/// same [`apply_to`] over the same tree, records and links the review screens compose their rows
+/// from.
+pub(crate) fn standings_over(shown: &ReviewedReport, links: &[KeyLink]) -> AppliedDecisions {
     let report = shown.report().as_scan_report();
     let Some(tree) = report.tree.as_ref() else {
         return AppliedDecisions::default();
     };
-    let (links, _) = moved_sites(state, id, latest);
-    apply_to(tree, shown.records(), &links)
+    apply_to(tree, shown.records(), links)
 }
 
-/// The stale decision waiting on each moved row of `latest`, by the row's key: the id of the
-/// earlier record the screen shows beside it. Every route that writes a site decision links
-/// through it (`post_decisions` and the merge route), so none retires a stale decision silently,
-/// and a press that names what its row showed is never refused for a disagreement between two
-/// lists.
-pub(crate) fn pending_stale(
-    state: &AppState,
-    id: &str,
-    latest: &InspectionEntry,
-    shown: &ReviewedReport,
-) -> BTreeMap<String, String> {
-    standings(state, id, latest, shown)
+/// The stale decision waiting on each moved row, by the row's key: the id of the earlier record
+/// the screen shows beside it. Every route that writes a site decision links through it
+/// (`post_decisions` and the merge route), so none retires a stale decision silently, and a press
+/// that names what its row showed is never refused for a disagreement between two lists.
+pub(crate) fn pending_stale(standings: AppliedDecisions) -> BTreeMap<String, String> {
+    standings
         .sites
         .into_iter()
         .filter_map(|s| s.stale.map(|d| (s.key, d.decision_id)))

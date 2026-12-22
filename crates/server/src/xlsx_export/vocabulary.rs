@@ -352,6 +352,8 @@ pub const H_SAME_CHANGE_IN: &str = "Same change in";
 /// The Fix plan column that names the other fixes a fix shares a place with.
 pub const H_SHARES_PLACES_WITH: &str = "Shares places with";
 pub const H_SEVERITY_NOTE: &str = "Why the severity changed";
+/// The Dependencies column that says whether a package ships to production.
+pub const H_DEPENDENCY_SCOPE: &str = "Dependency scope";
 pub const H_WHAT_WE_CHECKED: &str = "What we checked";
 pub const H_WHAT_YOUR_CODE_DOES: &str = "What your code does";
 pub const H_HOW_CONSISTENTLY: &str = "How consistently";
@@ -388,6 +390,13 @@ pub const H_PLACES_COVERED: &str = "Places covered";
 pub const H_INHERITED_FROM: &str = "Inherited from";
 pub const H_REASON_RECORDED: &str = "Reason recorded";
 pub const H_REVOKED: &str = "Revoked";
+pub const H_RULING_SCOPE: &str = "Ruling scope";
+pub const H_CARRIER: &str = "Carrier";
+
+/// What a closing ruling's scope reads in the workbook: only the rule it names.
+pub const RULING_SCOPE_THIS_RULE: &str = "This rule";
+/// What a closing ruling's scope reads in the workbook: nothing is wrong at the place.
+pub const RULING_SCOPE_WHOLE_PLACE: &str = "Whole place";
 pub const H_GROUP: &str = "Group";
 pub const H_WITHIN: &str = "Within";
 pub const H_UNDER: &str = "Under";
@@ -664,6 +673,17 @@ pub fn fix_covers(is_dependency: bool, advisories: usize, places: usize) -> Stri
     } else {
         format!("One change, covers {places}")
     }
+}
+
+/// One dependency upgrade as the PDF prints it (#1609): "acme/api: Upgrade lodash from 3.10.1 to
+/// >= 4.17.21. This upgrade closes 2 advisories." with no repository for a one-repo project.
+pub fn upgrade_line(repo: &str, label: &str, note: &str) -> String {
+    let repo = if repo.is_empty() {
+        String::new()
+    } else {
+        format!("{repo}: ")
+    };
+    format!("{repo}{label}. {note}")
 }
 
 /// Why a Fix waits for a decision, or the one sentence that stands in when no reason is recorded.
@@ -1665,7 +1685,7 @@ pub const GLOSSARY_ENTRIES: &[GlossaryEntry] = &[
     e(
         "Why the severity changed",
         "Why the severity is not the one the problem was first rated at.",
-        "All problems",
+        "All problems; Dependencies",
     ),
     e(
         "What we checked",
@@ -1725,6 +1745,11 @@ pub const GLOSSARY_ENTRIES: &[GlossaryEntry] = &[
     e(
         "Advisory",
         "The published description of the vulnerability.",
+        "Dependencies",
+    ),
+    e(
+        "Dependency scope",
+        "Whether a package ships to production (Production), is used only to build, test or lint (Development) or cannot be told (Unknown).",
         "Dependencies",
     ),
     e(
@@ -1834,6 +1859,16 @@ pub const GLOSSARY_ENTRIES: &[GlossaryEntry] = &[
     e(
         "Revoked",
         "Yes when the decision was later undone. It stays in the record.",
+        "Reviewer decisions",
+    ),
+    e(
+        "Ruling scope",
+        "What a decision that rules a problem out or ignores it was about: This rule (only the rule it names, so other rules at the place stay open) or Whole place (nothing is wrong at the place, for any rule). Blank on any other decision and on one written before this column was filled.",
+        "Reviewer decisions",
+    ),
+    e(
+        "Carrier",
+        "A decision on a place that rules the place out or ignores it: the Row id of the row that headed the place when the decision was made. Blank on any other decision.",
         "Reviewer decisions",
     ),
     e(
@@ -2459,6 +2494,7 @@ mod tests {
             crate::onboard::files::not_inspected_in_a_list(),
             crate::scan_ledger::SkipReason::NotInspectedVersionsOnly.label(),
             crate::scan_ledger::SkipReason::Symlink.label(),
+            crate::scan_ledger::SkipReason::Submodule.label(),
             crate::scan_ledger::SkipReason::NameNotText.label(),
             crate::scan_ledger::SkipReason::TooDeeplyNested.label(),
             crate::scan_ledger::SkipReason::SmartContract.label(),

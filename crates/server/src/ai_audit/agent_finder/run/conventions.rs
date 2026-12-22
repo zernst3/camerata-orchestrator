@@ -32,6 +32,10 @@ pub(super) struct ConventionResult {
     pub records: Vec<RuleConvention>,
     /// The defect problem of a rule whose majority option is marked `violates`.
     pub violates: Vec<Finding>,
+    /// Rules (uppercase ids) that describe a choice this project did not make itself (#1706), so
+    /// no use of an accepted way breaks them. The rule's default is no evidence that anyone
+    /// chose: a project keeps the default as its option for every rule it adopted.
+    pub open_choices: HashSet<String>,
     /// Operator-only remarks (a listed place that could not be checked).
     pub notes: Vec<String>,
 }
@@ -150,6 +154,17 @@ pub(super) fn conventions_from_answers(
                     cited_by_rule.insert(a.rule.to_ascii_uppercase());
                 }
             }
+        }
+    }
+    for alt in alternatives {
+        let default = corpus
+            .get_by_id(&alt.rule_id)
+            .and_then(|r| r.default_option.as_deref());
+        let own_choice = alt.selected_option_id.as_deref().filter(|id| {
+            Some(*id) != default && alt.options.iter().any(|o| o.id == *id && !o.violates)
+        });
+        if crate::choice_rules::is_choice_kind(alt.kind) && own_choice.is_none() {
+            result.open_choices.insert(alt.rule_id.to_ascii_uppercase());
         }
     }
     let mut effective_selected: Vec<AuditRule> = selected.to_vec();

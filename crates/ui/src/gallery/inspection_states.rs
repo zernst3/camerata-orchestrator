@@ -23,6 +23,7 @@ struct PageProps {
 fn agent_figure() -> EstimateBlock {
     let view = agent_estimate_view(
         &[AgentRepoFigure {
+            clone_judge_usd: None,
             repo: "acme/hearth".to_string(),
             pieces: 3,
             joints_calls: 1,
@@ -33,10 +34,13 @@ fn agent_figure() -> EstimateBlock {
             less_certain: true,
             default_prices: false,
             group_review_usd: Some(0.42),
+            rule_fit_usd: Some(0.18),
+            duplicate_check_usd: Some(0.07),
             fix_usd: Some(0.61),
         }],
         &[],
         "Claude Opus 5.5",
+        "Claude Haiku 5.5",
     );
     let AgentEstimateView::Figure(text) = view else {
         unreachable!("one figure was given");
@@ -54,6 +58,10 @@ fn engine_figure() -> EstimateBlock {
         repo_lines: Vec::new(),
         scope_line: camerata_ui_core::scan::inspection_run::engine_scope_line(true),
         basis_line: camerata_ui_core::scan::inspection_run::engine_basis_line("batch"),
+        fix_model_line: camerata_ui_core::scan::inspection_run::fix_model_line(
+            "Claude Haiku 5.5",
+            true,
+        ),
         deep_on: false,
         finder_backend: (ProjectFinder::Engine, ProjectBackend::Api),
     }

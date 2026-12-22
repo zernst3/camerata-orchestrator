@@ -82,6 +82,41 @@ pub fn partition_eslint_selectors(
     (runnable, unresolvable)
 }
 
+const ESLINT_UNRESOLVABLE_PREFIX: &str = "Could not preview the eslint rule `";
+const ESLINT_UNRESOLVABLE_PACKAGE: &str = "`: its plugin package `";
+
+/// The coverage note for one eslint selector withheld because its plugin package is missing
+/// (see [`partition_eslint_selectors`]). The one producer of the note:
+/// [`eslint_unresolvable_selector`] reads the selector back from it, so the two cannot drift.
+///
+/// The note is partial: eslint still ran every OTHER selected rule. The ledger reconciliation
+/// therefore applies it only to a rule whose own selectors it names (#1099, PR 1150 review), so a
+/// rule whose plugin loaded is never read as not run because another rule's plugin is missing.
+pub fn eslint_unresolvable_note(selector: &str, package: &str) -> CoverageNote {
+    CoverageNote {
+        tool_failed: false,
+        repo: None,
+        tool: ScanTool::Eslint.name().to_string(),
+        message: format!(
+            "{ESLINT_UNRESOLVABLE_PREFIX}{selector}{ESLINT_UNRESOLVABLE_PACKAGE}{package}` is not \
+             installed in Camerata's eslint workspace, so eslint cannot resolve the rule. Every \
+             OTHER selected eslint rule was still previewed. It enforces once wired into CI."
+        ),
+    }
+}
+
+/// The selector an [`eslint_unresolvable_note`] is about, or `None` for any other note (a note
+/// about the whole eslint run, such as eslint failing or parsing no file).
+pub fn eslint_unresolvable_selector(note: &CoverageNote) -> Option<&str> {
+    if note.tool != ScanTool::Eslint.name() {
+        return None;
+    }
+    note.message
+        .strip_prefix(ESLINT_UNRESOLVABLE_PREFIX)?
+        .split_once(ESLINT_UNRESOLVABLE_PACKAGE)
+        .map(|(selector, _)| selector)
+}
+
 /// The exact `--format` value Camerata passes to eslint: one of eslint's own
 /// BUILT-IN formatter names, shipped inside the `eslint` package.
 ///
@@ -173,6 +208,9 @@ pub fn eslint_args_ignoring_links(
         // source, so the baseline cannot reach the output (see also
         // [`keep_selected_eslint_findings`], which enforces the same on what is parsed).
         "--quiet".to_string(),
+        // An `eslint-disable` comment in the client's code hides nothing from an inspection; it is
+        // counted and named instead ([`crate::client_suppressions`]).
+        "--no-inline-config".to_string(),
     ];
     for sel in runnable_selectors {
         args.push("--rule".to_string());

@@ -1278,6 +1278,9 @@ pub(in crate::cockpit) fn FindingsTable(
                             refresh.0 += 1;
                             "The gate is being read again: try again in a moment."
                         }
+                        _ if read == Some(GateRead::NoProject) => {
+                            "Open the project first, then try again."
+                        }
                         _ => "Wait for the export panel to load, then try again.",
                     };
                     crate::toast::push_toast(

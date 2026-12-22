@@ -10,6 +10,7 @@
 //! this panel only says so first.
 
 use super::*;
+use camerata_ui_core::scan::inspection_run::{EstimateKind, RunFigure};
 
 /// The html id of the panel, of its Start button and of its Back button.
 pub(in crate::cockpit) const PREFLIGHT_ID: &str = "inspection-preflight";
@@ -94,6 +95,8 @@ pub(in crate::cockpit) struct PlanView {
     pub total_lines: usize,
     #[serde(default)]
     pub projected_usd: Option<f64>,
+    #[serde(default)]
+    pub projected_kind: EstimateKind,
     /// The limit the pre-flight suggests, which its own check accepts (#1202). `None` from a
     /// server that did not send one: the panel says so and does not guess a figure.
     #[serde(default)]
@@ -291,7 +294,10 @@ pub(in crate::cockpit) fn PreflightPanel(
                         }
                         li {
                             match plan.projected_usd {
-                                Some(usd) => rsx! { "Projected cost: about ${usd:.2} (projected, API prices)" },
+                                Some(usd) => {
+                                    let figure = RunFigure { usd, kind: plan.projected_kind }.words();
+                                    rsx! { "Projected cost: {figure} (projected, API prices)" }
+                                }
                                 None => rsx! { "Projected cost: not available (a model has no list price)" },
                             }
                         }

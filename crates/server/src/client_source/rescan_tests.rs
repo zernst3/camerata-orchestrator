@@ -16,10 +16,10 @@ use crate::inspections::InspectionKind;
 use crate::test_git::{commit_all, git, write_file};
 use crate::{start_audit_job, AuditJobOptions, AuditReq};
 
-const STABLE_MARKER: &str = "UNIQUE-STABLE-BODY-7731";
+pub(super) const STABLE_MARKER: &str = "UNIQUE-STABLE-BODY-7731";
 const CHANGED_MARKER_OLD: &str = "UNIQUE-CHANGED-BODY-OLD-4402";
 const CHANGED_MARKER_NEW: &str = "UNIQUE-CHANGED-BODY-NEW-9158";
-const RULE: &str = "ARCH-CURRENCY-CONSISTENCY-1";
+pub(super) const RULE: &str = "ARCH-CURRENCY-CONSISTENCY-1";
 
 /// The line the fake model flags in the stable file. The marker is NOT on it: later passes show
 /// the model a finding's own line, and the marker must reach the model only if the whole file
@@ -38,18 +38,18 @@ fn changed_ts(marker: &str) -> String {
     )
 }
 
-struct Rig {
-    fx: Fx,
+pub(super) struct Rig {
+    pub(super) fx: Fx,
     tools: TempDir,
     _guards: Vec<EnvGuard>,
 }
 
 impl Rig {
-    fn prompts(&self) -> String {
+    pub(super) fn prompts(&self) -> String {
         std::fs::read_to_string(self.tools.path().join("prompts.log")).unwrap_or_default()
     }
 
-    fn forget_prompts(&self) {
+    pub(super) fn forget_prompts(&self) {
         let _ = std::fs::remove_file(self.tools.path().join("prompts.log"));
     }
 }
@@ -78,7 +78,7 @@ fn install_model(dir: &Path) {
 
 /// A project of one repo with two TypeScript files committed, the rule selected, and a fake
 /// `claude` on PATH. The first (full) inspection has NOT run yet.
-fn rig() -> Rig {
+pub(super) fn rig() -> Rig {
     let tools = TempDir::new().unwrap();
     install_model(tools.path());
     let path = format!(
@@ -130,7 +130,7 @@ async fn scan_request(fx: &Fx) -> AuditReq {
 }
 
 /// Wait for a job to finish; returns its final status.
-async fn wait_for_job(fx: &Fx, job_id: &str) -> String {
+pub(super) async fn wait_for_job(fx: &Fx, job_id: &str) -> String {
     for _ in 0..1_200 {
         if let Some(job) = fx.state.jobs.get(job_id) {
             if job.status != "running" {
@@ -143,7 +143,7 @@ async fn wait_for_job(fx: &Fx, job_id: &str) -> String {
 }
 
 /// Run the first, full inspection through the same job path the scan button uses.
-async fn first_inspection(rig: &Rig) -> crate::inspections::InspectionEntry {
+pub(super) async fn first_inspection(rig: &Rig) -> crate::inspections::InspectionEntry {
     let job = start_audit_job(
         &rig.fx.state,
         scan_request(&rig.fx).await,

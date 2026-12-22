@@ -237,6 +237,7 @@ impl PieceAgent for ByPiece {
 mod activity;
 mod checklist_outcomes;
 mod checkpoint;
+mod choice_rules;
 mod contract;
 mod convention_model;
 mod conventions;

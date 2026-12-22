@@ -9,7 +9,7 @@ use tree_sitter::Node;
 use super::ecma::{unwrap, FactoryBinding, Imports};
 use super::ecma_writes::{record_member_writes, MemberWrite};
 use super::resolve::{self, MAX_CONSTANT_HOPS};
-use super::table::{self, ModelArg, Sdk, SdkLang};
+use super::table::{self, Sdk, SdkLang};
 use super::Recognized;
 use crate::ai_app::inventory::{Fact, ModelId, Operation, Scope, ANONYMOUS};
 use crate::extract::ecma_walk::{
@@ -83,6 +83,13 @@ impl<'t> Names<'t> {
         names
     }
 
+    /// The name a module-level constant aliases, when its value is a plain identifier
+    /// (`const Aws = AnthropicAws`).
+    pub(super) fn alias_of(&self, name: &str, source: &str) -> Option<String> {
+        let value = unwrap(*self.consts.get(name)?);
+        (value.kind() == "identifier").then(|| text(value, source).to_string())
+    }
+
     /// Whether the file writes into `base` (as it is visible at the write) at `keys`, a prefix of
     /// them or a key inside them.
     fn written_into(&self, base: &str, keys: &[&str], source: &str) -> bool {
@@ -109,10 +116,11 @@ pub(super) struct Resolution {
     pub(super) visible: bool,
 }
 
-/// The model id of a call whose model sits at `spec` in `args`.
+/// The model id of a call whose model sits at `position` in `args`, under one of `keys`.
 pub(super) fn model_of_call(
     args: Option<Node<'_>>,
-    spec: ModelArg,
+    keys: &[&str],
+    position: Option<usize>,
     sdk: &Sdk,
     names: &Names<'_>,
     factories: &HashMap<String, FactoryBinding>,
@@ -125,11 +133,11 @@ pub(super) fn model_of_call(
     };
     let Some(arg) = args
         .map(named_children)
-        .and_then(|a| a.into_iter().nth(spec.position.unwrap_or(0)))
+        .and_then(|a| a.into_iter().nth(position.unwrap_or(0)))
     else {
         return absent;
     };
-    match option(unwrap(arg), spec.keys, names, source) {
+    match option(unwrap(arg), keys, names, source) {
         Lookup::Absent => absent,
         Lookup::Hidden => Resolution {
             model: Some(resolve::request_built_elsewhere()),
@@ -244,19 +252,23 @@ enum KeyName {
 
 fn key_name(key: Node<'_>, source: &str) -> KeyName {
     if key.kind() != "computed_property_name" {
-        return KeyName::Is(unquote(text(key, source)).to_string());
+        return KeyName::Is(crate::extract::ecma::unescape_js(unquote(text(
+            key, source,
+        ))));
     }
     match named_children(key).into_iter().next().map(unwrap) {
-        Some(inner) if inner.kind() == "string" => {
-            KeyName::Is(string_content(inner, source).to_string())
-        }
+        Some(inner) if inner.kind() == "string" => KeyName::Is(crate::extract::ecma::unescape_js(
+            string_content(inner, source),
+        )),
         Some(inner)
             if inner.kind() == "template_string"
                 && !named_children(inner)
                     .iter()
                     .any(|c| c.kind() == "template_substitution") =>
         {
-            KeyName::Is(string_content(inner, source).to_string())
+            KeyName::Is(crate::extract::ecma::unescape_js(string_content(
+                inner, source,
+            )))
         }
         Some(inner) if inner.kind() == "number" => KeyName::Is(text(inner, source).to_string()),
         _ => KeyName::Computed,
@@ -340,15 +352,15 @@ pub(super) fn has_option(construction: Node<'_>, keys: &[&str], source: &str) ->
         .is_some_and(|arg| arg.kind() == "object" && keys.iter().any(|k| has_key(arg, k, source)))
 }
 
-/// The index of the first of a call's first three arguments that is an options object with a
-/// `model` key, `None` when none is (#998).
-pub(super) fn model_key_position(call: Node<'_>, source: &str) -> Option<usize> {
+/// The index of the first of a call's first three arguments that is an options object with one
+/// of `keys`, `None` when none is (#998, #1065).
+pub(super) fn model_key_position(call: Node<'_>, keys: &[&str], source: &str) -> Option<usize> {
     let args = call.child_by_field_name("arguments")?;
     named_children(args)
         .into_iter()
         .take(3)
         .map(unwrap)
-        .position(|arg| arg.kind() == "object" && has_key(arg, "model", source))
+        .position(|arg| arg.kind() == "object" && keys.iter().any(|k| has_key(arg, k, source)))
 }
 
 /// The Vercel AI SDK's model value: a provider function call (`openai("id")`,
@@ -393,18 +405,31 @@ fn ai_sdk_model_hops(
                 return (resolve::computed(), unknown());
             };
             let callee_text: String = text(callee, ctx.source).split_whitespace().collect();
-            let base = callee_text.split('.').next().unwrap_or_default();
-            let provider = provider_function(base, ctx, factories);
+            let loaded = loaded_maker(callee, ctx.source);
+            let base = match &loaded {
+                Some((_, maker)) => maker.as_str(),
+                None => callee_text.split('.').next().unwrap_or_default(),
+            };
+            let provider = match &loaded {
+                Some((module, _)) => module_provider(module),
+                None => provider_function(base, ctx, factories),
+            };
             let first_arg = value
                 .child_by_field_name("arguments")
                 .and_then(|a| named_children(a).into_iter().next());
             match (provider, first_arg) {
                 (Some(provider), Some(arg)) => (ctx.value(arg, hops), provider),
                 (Some(provider), None) => (resolve::no_model_named(), provider),
-                (None, _) => match outside_module(base, value, ctx) {
-                    Some(module) => resolve::outside_model_value(base, &module),
-                    None => (resolve::computed(), unknown()),
-                },
+                (None, _) => {
+                    let outside = match &loaded {
+                        Some((module, _)) => unlisted_module(module.clone()),
+                        None => outside_module(base, value, ctx),
+                    };
+                    match outside {
+                        Some(module) => resolve::outside_model_value(base, &module),
+                        None => (resolve::computed(), unknown()),
+                    }
+                }
             }
         }
         _ => (ctx.value(value, hops), unknown()),
@@ -419,19 +444,35 @@ fn provider_function(
     factories: &HashMap<String, FactoryBinding>,
 ) -> Option<Fact<String>> {
     if let Some(binding) = factories.get(name) {
-        return Some(if binding.base_url {
+        let FactoryBinding::Factory { sdk, base_url } = binding else {
+            return Some(resolve::provider_factory_not_determined());
+        };
+        return Some(if *base_url {
             resolve::own_base_url()
         } else {
-            binding
-                .sdk
-                .provider
-                .map(resolve::provider)
-                .unwrap_or_default()
+            sdk.provider.map(resolve::provider).unwrap_or_default()
         });
     }
-    let module = ctx.names.imported.get(name)?;
+    module_provider(ctx.names.imported.get(name)?)
+}
+
+/// The module and first exported name of a model value's maker loaded inline
+/// (`require("@ai-sdk/openai").openai(...)`, #1106).
+fn loaded_maker(callee: Node<'_>, source: &str) -> Option<(String, String)> {
+    let mut node = unwrap(callee);
+    let mut maker = String::new();
+    while node.kind() == "member_expression" {
+        maker = text(node.child_by_field_name("property")?, source).to_string();
+        node = unwrap(node.child_by_field_name("object")?);
+    }
+    let module = super::ecma::required_module(node, source)?;
+    (!maker.is_empty()).then_some((module, maker))
+}
+
+/// The provider of a module whose exports are Vercel AI SDK provider functions.
+fn module_provider(module: &str) -> Option<Fact<String>> {
     table::sdks_for(SdkLang::Ecma)
-        .filter(|sdk| sdk.modules.contains(&module.as_str()))
+        .filter(|sdk| sdk.modules.contains(&module))
         .find(|sdk| !sdk.provider_functions.is_empty())
         .and_then(|sdk| sdk.provider)
         .map(resolve::provider)
@@ -458,6 +499,11 @@ fn outside_module(name: &str, at: Node<'_>, ctx: &Ctx<'_, '_>) -> Option<String>
             ctx.names.imported.get(maker)?.clone()
         }
     };
+    unlisted_module(module)
+}
+
+/// `module` when no table row lists it.
+fn unlisted_module(module: String) -> Option<String> {
     let listed = table::sdks_for(SdkLang::Ecma).any(|sdk| sdk.modules.contains(&module.as_str()));
     (!listed).then_some(module)
 }
@@ -840,5 +886,26 @@ fn segment(function: Node<'_>, source: &str) -> String {
             Scope::callback_segment(callee, first_string)
         }
         _ => ANONYMOUS.to_string(),
+    }
+}
+
+/// The model id a request body names under `model` (#723's plain HTTP calls): an object literal
+/// or a same-file constant object, read by the same rules as an SDK call's options. `None` when
+/// the body names no `model` key.
+pub(super) fn model_in_body(body: Node<'_>, names: &Names<'_>, source: &str) -> Option<ModelId> {
+    let ctx = Ctx { names, source };
+    match option(unwrap(body), &["model"], names, source) {
+        Lookup::Absent => None,
+        Lookup::Hidden => Some(resolve::request_built_elsewhere()),
+        Lookup::Written(path) => Some(resolve::reassigned(&path)),
+        Lookup::ComputedKey => Some(resolve::computed_key()),
+        Lookup::MaybeComputedKey => Some(resolve::computed_key_may_be_model()),
+        Lookup::Found { value, via } => {
+            let model = ctx.value(value, 0);
+            Some(match via {
+                Some(name) => resolve::through_constant(&name, model),
+                None => model,
+            })
+        }
     }
 }

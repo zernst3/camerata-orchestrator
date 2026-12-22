@@ -48,6 +48,7 @@ fn problem_for(n: u32, label: &str) -> Problem {
         label: label.into(),
         business: String::new(),
         unsure_why: String::new(),
+        only_another_way: false,
         places: Vec::new(),
     }
 }

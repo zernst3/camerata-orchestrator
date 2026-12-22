@@ -32,8 +32,8 @@ pub use project_context::*;
 pub(crate) use project_limits::*;
 pub use projects::*;
 pub(crate) use review_routes::{
-    load_review_corpus, load_review_corpus_strict, load_review_corpus_strict_for_remediation,
-    review_routes,
+    load_review_corpus_strict, load_review_corpus_strict_for_remediation,
+    review_corpus_with_problem, review_routes, CorpusProblem,
 };
 pub(crate) use rewrite_advisory_route::rewrite_advisory_routes;
 pub use runs::*;

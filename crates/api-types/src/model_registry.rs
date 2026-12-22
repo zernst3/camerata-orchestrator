@@ -209,6 +209,14 @@ pub struct RegistryResp {
     /// fresh install / CLI-only setup that has never attempted the fetch.
     #[serde(default)]
     pub anthropic_fetched: bool,
+    /// The fix stage's model for the active project, resolved on the server with the same
+    /// resolver and `fix_on_haiku` setting the run reads
+    /// (`camerata_api_types::project::resolved_fix_model_for_project`). The cockpit estimate
+    /// names and prices only this reported model and never reads the setting itself. Absent
+    /// from an older server: the screen then shows no fix-stage price and says the model is
+    /// unknown (fail closed). Additive.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fix_model: Option<String>,
 }
 
 /// Response for `POST /api/models/registry/refresh`.

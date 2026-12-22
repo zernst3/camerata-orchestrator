@@ -114,6 +114,7 @@ fn meter(applies_to_routing: bool) -> UsageMeter {
         clone_judge_model: None,
         consensus: false,
         checkpoint: Default::default(),
+        batch_highlight_budget: Default::default(),
     })
 }
 
@@ -695,6 +696,7 @@ async fn run_routed_batch_default_off(
         clone_judge_model: None,
         consensus: false,
         checkpoint: Default::default(),
+        batch_highlight_budget: Default::default(),
     });
     let rules = three_group_rules();
     let plan = plan_routes(&rules, &files(), applies_to_routing);

@@ -10,6 +10,7 @@ use std::path::Path;
 use super::*;
 use crate::arch_check_runner::{add_named_files, collect_interest_files, NativeArchCheckRunner};
 use crate::arch_checker::ViolationGrade;
+use crate::extract::highlight_budget::HighlightBudget;
 use camerata_core::{CheckRunner, Role, RuleId};
 
 /// A browser fetch to a model host with an auth header, in a file whose path alone says nothing
@@ -70,6 +71,7 @@ fn rows(files: &[(String, String)]) -> Vec<(ViolationGrade, String, usize)> {
         .check(&RepoView {
             spec: "acme/acme-kiosk",
             files,
+            highlight_budget: crate::extract::highlight_budget::HighlightBudget::unhurried(),
         })
         .into_iter()
         .map(|v| (v.grade, v.file, v.line))
@@ -218,7 +220,8 @@ async fn the_write_time_gate_bounces_a_call_in_a_vite_app() {
         rule_subset: vec![RuleId(RULE_BROWSER_PROVIDER_CALLS.to_string())],
         allowed_paths: vec![],
     };
-    let outcome = NativeArchCheckRunner::new()
+    // The gate's own 250 ms is not this test's subject (#1009): read within an unhurried budget.
+    let outcome = NativeArchCheckRunner::with_budget(HighlightBudget::unhurried())
         .check(&role, dir.path())
         .await
         .expect("the gate runs");

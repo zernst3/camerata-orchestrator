@@ -186,13 +186,22 @@ ai({ model: \"acme-default\" });\n\
 }
 
 /// A capitalised name of a listed Python module is a class (#872), not a function: calling it
-/// with a `model` keyword is not an unlisted function.
+/// with a `model` keyword is an unlisted class construction entry (#1065), not an unlisted
+/// function.
 #[test]
 fn a_capitalised_python_name_is_a_class_not_an_unlisted_function() {
     let src = "from google.genai import AcmeFuture\n\
 def go():\n    \
 AcmeFuture(model=\"acme-class\")\n";
-    none("app/go.py", src);
+    let site = one("app/go.py", src);
+    assert_eq!(site.model, literal("acme-class"));
+    let reason = operation_reason(&site);
+    assert!(reason.contains("the class `AcmeFuture`"), "{reason}");
+    assert!(
+        reason.contains("not in the table of SDK constructors"),
+        "{reason}"
+    );
+    assert!(!reason.contains("SDK functions"), "{reason}");
 }
 
 // ── Review round 1 of PR 1034 ───────────────────────────────────────────────────────────────

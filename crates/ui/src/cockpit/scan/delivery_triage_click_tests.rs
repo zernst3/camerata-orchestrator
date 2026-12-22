@@ -22,6 +22,75 @@ static DRAFT: std::sync::Mutex<Value> = std::sync::Mutex::new(Value::Null);
 /// another one listed on the same project.
 static REPOS: std::sync::Mutex<Vec<&'static str>> = std::sync::Mutex::new(Vec::new());
 
+/// Every request the stub saw, in arrival order, with when it arrived (#1183 part 1: diagnostics).
+/// A failed "one request" assertion then says which request came and when, instead of only that
+/// the list was wrong. It records only: it never answers, never changes what a test asserts.
+static SEEN: std::sync::Mutex<Vec<(std::time::Instant, String, String)>> =
+    std::sync::Mutex::new(Vec::new());
+
+/// When the screen was mounted (the zero of the times in the dump).
+static MOUNTED_AT: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
+
+/// A matcher that notes the request and never matches, so the real mocks mounted after it still
+/// answer. Mounted first, it sees every request, whichever mock answers it.
+struct Recorder;
+
+impl wiremock::Match for Recorder {
+    fn matches(&self, request: &wiremock::Request) -> bool {
+        SEEN.lock().expect("seen").push((
+            std::time::Instant::now(),
+            request.method.to_string(),
+            request.url.path().to_string(),
+        ));
+        false
+    }
+}
+
+/// Start recording on `server`. Call before any other mock is mounted.
+async fn record(server: &MockServer) {
+    SEEN.lock().expect("seen").clear();
+    *MOUNTED_AT.lock().expect("mounted") = None;
+    Mock::given(Recorder)
+        .respond_with(ResponseTemplate::new(404))
+        .mount(server)
+        .await;
+}
+
+/// The screen is being mounted now: the times in the dump count from here.
+fn mark_mounted() {
+    *MOUNTED_AT.lock().expect("mounted") = Some(std::time::Instant::now());
+}
+
+/// One line per request seen: milliseconds since mount, method and path.
+fn dump_requests(
+    seen: &[(std::time::Instant, String, String)],
+    mounted: Option<std::time::Instant>,
+) -> String {
+    let Some(zero) = mounted else {
+        return "the screen was never mounted".to_string();
+    };
+    if seen.is_empty() {
+        return "no request was seen".to_string();
+    }
+    seen.iter()
+        .map(|(at, method, path)| {
+            let ms = at.saturating_duration_since(zero).as_millis();
+            format!("  +{ms:>5} ms  {method} {path}")
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// The requests seen so far, as [`dump_requests`] prints them, for an assertion's message.
+fn requests_seen() -> String {
+    let seen = SEEN.lock().expect("seen").clone();
+    let mounted = *MOUNTED_AT.lock().expect("mounted");
+    format!(
+        "requests seen, from mount:\n{}",
+        dump_requests(&seen, mounted)
+    )
+}
+
 fn scan() -> Value {
     let mut repos = REPOS.lock().expect("repos").clone();
     if repos.is_empty() {
@@ -92,6 +161,7 @@ async fn stub() -> MockServer {
 /// so a mock mounted after it for another repository's body is matched only when this one
 /// does not apply.
 async fn stub_draft(server: &MockServer) {
+    record(server).await;
     Mock::given(method("GET"))
         .and(path("/api/onboard/draft"))
         .respond_with(draft_get)
@@ -116,6 +186,7 @@ async fn stub_on(server: &MockServer) {
 }
 
 async fn process_and_read(server: &MockServer) -> (String, Vec<String>) {
+    mark_mounted();
     let mut page = Mounted::mount(screen);
     page.until("the Process button", |h| h.contains("Process ignored"))
         .await;
@@ -146,7 +217,12 @@ async fn ignore_on_a_client_engagement_shows_the_notice_and_sends_one_request() 
     let (html, sent) = process_and_read(&server).await;
     assert!(html.contains(&escaped(NOTICE)), "{html}");
     assert!(!html.contains("needs GitHub Issues write"), "{html}");
-    assert_eq!(sent, vec!["/api/onboard/ignore".to_string()]);
+    assert_eq!(
+        sent,
+        vec!["/api/onboard/ignore".to_string()],
+        "{}",
+        requests_seen()
+    );
 }
 
 #[tokio::test(flavor = "current_thread")]
@@ -158,7 +234,12 @@ async fn tech_debt_on_a_client_engagement_shows_the_notice_and_sends_one_request
     let (html, sent) = process_and_read(&server).await;
     assert!(html.contains(&escaped(NOTICE)), "{html}");
     assert!(!html.contains("needs GitHub Issues write"), "{html}");
-    assert_eq!(sent, vec!["/api/onboard/ticket".to_string()]);
+    assert_eq!(
+        sent,
+        vec!["/api/onboard/ticket".to_string()],
+        "{}",
+        requests_seen()
+    );
 }
 
 /// Review round 1 (#814): an internal project lists the client's repository next to its own.
@@ -184,6 +265,7 @@ async fn a_refused_repository_does_not_hide_a_real_failure_on_another_repository
         .mount(&server)
         .await;
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
+    mark_mounted();
     let mut page = Mounted::mount(screen);
     page.until("the Process button", |h| h.contains("Process ignored"))
         .await;
@@ -208,6 +290,37 @@ async fn a_refused_repository_does_not_hide_a_real_failure_on_another_repository
     sent.sort();
     assert_eq!(
         sent,
-        vec!["acme/client-api".to_string(), "me/own-api".to_string()]
+        vec!["acme/client-api".to_string(), "me/own-api".to_string()],
+        "{}",
+        requests_seen()
     );
+}
+
+/// The dump names every request with its time since mount, in order, and says so when there is
+/// nothing to show.
+#[test]
+fn the_request_dump_lists_each_request_with_its_time_since_mount() {
+    let zero = std::time::Instant::now();
+    let at = |ms: u64| zero + std::time::Duration::from_millis(ms);
+    let seen = vec![
+        (at(12), "GET".to_string(), "/api/onboard/draft".to_string()),
+        (
+            at(171),
+            "POST".to_string(),
+            "/api/onboard/finding-context/batch".to_string(),
+        ),
+        (
+            at(480),
+            "POST".to_string(),
+            "/api/onboard/ignore".to_string(),
+        ),
+    ];
+    let dump = dump_requests(&seen, Some(zero));
+    let lines: Vec<&str> = dump.lines().collect();
+    assert_eq!(lines.len(), 3, "{dump}");
+    assert!(lines[0].contains("+   12 ms") && lines[0].ends_with("GET /api/onboard/draft"));
+    assert!(lines[1].contains("+  171 ms") && lines[1].ends_with("finding-context/batch"));
+    assert!(lines[2].contains("+  480 ms") && lines[2].ends_with("POST /api/onboard/ignore"));
+    assert_eq!(dump_requests(&[], Some(zero)), "no request was seen");
+    assert_eq!(dump_requests(&seen, None), "the screen was never mounted");
 }

@@ -28,6 +28,11 @@
 #
 # Usage: scripts/cargo-disk-guard.sh [--dry-run] [--throttle]
 #
+# Output and a closed pipe: every line goes to stdout. When the reader closes the pipe early
+# (`cargo-disk-guard.sh --dry-run | head -1`, or `| grep -q`), the guard stops at the next line it
+# cannot write, before its next step. It exits 1, or is killed by SIGPIPE (status 141) when the
+# parent leaves SIGPIPE at its default. Nothing is removed after a line that could not be written.
+#
 # macOS privacy (TCC): a launchd job cannot read your Documents folder unless the executable it runs
 # (/bin/bash here) has Full Disk Access. Without it every scheduled run logs "Operation not
 # permitted" and does nothing. The weekly cargo-sweep job had the same silent failure. Either grant
@@ -88,7 +93,16 @@ if ! mkdir "$LOCK" 2>/dev/null; then
 fi
 trap 'rmdir "$LOCK" 2>/dev/null; [ "$DRY_RUN" = 1 ] || touch "$STAMP"' EXIT
 
-log() { echo "$(date '+%Y-%m-%d %H:%M:%S') cargo-disk-guard: $*"; }
+# Every line the guard prints goes through here. A failed write means the reader has gone (a closed
+# pipe, as in `--dry-run | head -1` or `| grep -q`), so the guard stops at once, before its next step.
+# This does not rely on SIGPIPE: a parent that ignores SIGPIPE gets EPIPE instead, and without this
+# check the guard would run on with nobody reading (#1096). The line is written before each removal,
+# so a removal never starts after its line could not be written.
+log() {
+    if ! echo "$(date '+%Y-%m-%d %H:%M:%S') cargo-disk-guard: $*"; then
+        exit 1
+    fi
+}
 
 free_gib() {
     # df -g reports 1 GiB blocks; column 4 is "Available".

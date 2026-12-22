@@ -277,3 +277,20 @@ async fn a_tool_with_no_build_for_this_machine_is_a_disclosed_note_not_a_stop() 
         note.message
     );
 }
+
+/// A scan tool reads the repository's files and settings, so it is handed no credential.
+#[test]
+fn a_scan_tool_is_started_without_a_credential() {
+    let cmd = super::invoke::tool_process(std::path::Path::new("."), "cargo", &["clippy"]);
+    for name in [
+        "ANTHROPIC_API_KEY",
+        "OPENROUTER_API_KEY",
+        "CAMERATA_GITHUB_TOKEN",
+    ] {
+        let removed = cmd
+            .as_std()
+            .get_envs()
+            .any(|(k, v)| k == name && v.is_none());
+        assert!(removed, "the tool is handed {name}");
+    }
+}

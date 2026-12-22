@@ -1,0 +1,9 @@
+{
+  "name": "acme-root",
+  "version": "1.0.0",
+  "private": true,
+  "devDependencies": {
+    "chalk": "4.1.2",
+    "ms": "2.0.0"
+  }
+}

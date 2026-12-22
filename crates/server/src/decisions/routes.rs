@@ -23,7 +23,7 @@ use super::{
     MigrationOutcome, NewDecisionReq, PostDecisionsReq, RevokeReq, RevokeResp, Scope, MIGRATED_BY,
     MIGRATED_DATED_BY, REPLACES_CHANGED_CODE, REPLACES_CHANGED_MESSAGE,
 };
-use crate::served_inspection::{served, writable, InspectionQuery};
+use crate::served_inspection::{served_name, writable, InspectionQuery};
 use crate::AppState;
 
 fn now() -> String {
@@ -100,26 +100,23 @@ pub(crate) async fn get_decisions(
         return corrupt_response();
     }
     // What the decisions say about the sites of the inspection served (the latest without an id).
-    let shown = match served(&state, &id, q.id()) {
-        Ok(shown) => shown.map(|s| s.entry),
+    let shown = match served_name(&state, &id, q.id()) {
+        Ok(shown) => shown,
         Err(r) => return r,
     };
     let decisions = state.decisions.list(&id);
     // The stale standing the review screens show (#1012): one source for every reader.
-    let standings = match shown {
-        Some(shown) => {
-            let (_, reviewed) = crate::edits::routes::review_of(&state, &id, &shown);
-            super::stale::standings(&state, &id, &shown, &reviewed).sites
-        }
-        None => Vec::new(),
-    };
+    let standings = shown
+        .and_then(|shown| crate::kept_review::review(&state, &id, &shown.id))
+        .map(|review| review.standings().sites)
+        .unwrap_or_default();
     Json(DecisionsResp {
         decisions,
         standings,
         migrated_from_draft: state.decisions.migrated_from_draft_at(&id).is_some(),
         latest_run_id: state
             .inspections
-            .latest(&id)
+            .named(&id, None)
             .map(|e| e.id)
             .unwrap_or_default(),
     })
@@ -149,18 +146,14 @@ pub(crate) async fn post_decisions(
 }
 
 async fn decide(state: &AppState, id: &str, req: &NewDecisionReq) -> Response {
-    let Some(latest) = state.inspections.latest(id) else {
+    let Some(latest) = state.inspections.named(id, None) else {
         return no_inspection();
     };
     // Putting back a finding is only for a finding the engine threw out: there must be a row
     // under that key in the inspection's thrown-out list (A12 item 2).
     if req.state == DecisionState::EngineRestored {
         let thrown_out = matches!(req.scope, Scope::Site)
-            && latest
-                .report
-                .discarded
-                .iter()
-                .any(|f| f.site_key == req.key.trim());
+            && state.inspections.latest_threw_out(id, req.key.trim());
         if !thrown_out {
             return refusal(
                 StatusCode::CONFLICT,
@@ -181,9 +174,10 @@ async fn decide(state: &AppState, id: &str, req: &NewDecisionReq) -> Response {
         )
     {
         let key = req.key.trim();
-        let thrown_out = latest.report.discarded.iter().any(|f| f.site_key == key);
-        let active = state.decisions.active(id);
-        if thrown_out && !camerata_api_types::decisions::restored_keys(&active).contains(key) {
+        if state.inspections.latest_threw_out(id, key)
+            && !camerata_api_types::decisions::restored_keys(&state.decisions.active(id))
+                .contains(key)
+        {
             return refusal(
                 StatusCode::CONFLICT,
                 "thrown_out_decision",
@@ -212,16 +206,13 @@ async fn decide(state: &AppState, id: &str, req: &NewDecisionReq) -> Response {
         engine_version: env!("CARGO_PKG_VERSION"),
         now: &when,
     };
-    // The reviewed report the screens show: the stale list below and a group decision's holds
-    // are both read from it.
-    let (_, reviewed) = crate::edits::routes::review_of(state, id, &latest);
-    // The stale decisions waiting on moved rows of the latest run (#798), from the one source the
-    // screens read (#1012). A new decision on such a row replaces the stale one and says so in its
-    // record; it never retires it silently.
-    let stale = super::stale::pending_stale(state, id, &latest, &reviewed);
     let recorded = match &req.scope {
         Scope::Site => {
-            let pending = stale.get(req.key.trim()).cloned();
+            // The stale decision waiting on a moved row of the latest run (#798), by the rule the
+            // screens read (#1012). A new decision on such a row replaces the stale one and says
+            // so in its record; it never retires it silently.
+            let pending =
+                crate::kept_review::stale_waiting_on(state, id, &latest.id, req.key.trim());
             let sent = req
                 .replaces
                 .as_deref()
@@ -252,6 +243,13 @@ async fn decide(state: &AppState, id: &str, req: &NewDecisionReq) -> Response {
                 })
         }
         Scope::Node(node_id) => {
+            // The reviewed report the screens show: the group's rows, its holds and the stale
+            // decisions its rows replace are all read from it.
+            let Some(review) = crate::kept_review::review(state, id, &latest.id) else {
+                return no_inspection();
+            };
+            let reviewed = review.reviewed();
+            let stale = super::stale::pending_stale(review.standings());
             // The tree the screens show: the reviewed report's, which holds the rows the reviewer
             // added and the splits made. The sealed tree lacks both, so a place with an added
             // finding had no member to write (#1215).
@@ -315,24 +313,21 @@ async fn decide(state: &AppState, id: &str, req: &NewDecisionReq) -> Response {
             let mut with_held = req.clone();
             // The rule corpus the review screens and the gate read, so a row critical only at
             // export is left out of the group decision as the gate would hold it.
-            let corpus = match crate::routes::load_review_corpus_strict(
-                state,
-                id,
-                latest.report.run_id.as_deref(),
-            )
-            .await
-            {
-                Ok(corpus) => corpus,
-                Err(message) => {
-                    return refusal(
-                        StatusCode::SERVICE_UNAVAILABLE,
-                        "corpus_unavailable",
-                        message,
-                    )
-                }
-            };
+            let corpus =
+                match crate::routes::load_review_corpus_strict(state, id, latest.run_id.as_deref())
+                    .await
+                {
+                    Ok(corpus) => corpus,
+                    Err(message) => {
+                        return refusal(
+                            StatusCode::SERVICE_UNAVAILABLE,
+                            "corpus_unavailable",
+                            message,
+                        )
+                    }
+                };
             let keep =
-                crate::release_gate::holds::kept_out_for_node(&reviewed, node_id, Some(&corpus));
+                crate::release_gate::holds::kept_out_for_node(reviewed, node_id, Some(&corpus));
             with_held.except.extend(
                 members
                     .iter()
@@ -396,7 +391,7 @@ async fn decide(state: &AppState, id: &str, req: &NewDecisionReq) -> Response {
                 .map(String::as_str)
                 .collect();
             if let Some(refused) =
-                place_ruling_refusal(&reviewed, node_id, head.as_deref(), &written, &with_held)
+                place_ruling_refusal(reviewed, node_id, head.as_deref(), &written, &with_held)
             {
                 return refused;
             }
@@ -735,7 +730,10 @@ pub(crate) async fn apply_to_kept(
              applied to a rule decided on its own. Decide that rule by name.",
         );
     }
-    let (_, reviewed) = crate::edits::routes::review_of(&state, &id, &latest);
+    let Some(review) = crate::kept_review::review(&state, &id, &latest.id) else {
+        return no_inspection();
+    };
+    let reviewed = review.reviewed();
     let corpus = match crate::routes::load_review_corpus_strict(
         &state,
         &id,
@@ -753,7 +751,7 @@ pub(crate) async fn apply_to_kept(
         }
     };
     let mut allowed =
-        crate::release_gate::holds::kept_out_for_node(&reviewed, &node_id, Some(&corpus)).kept_own;
+        crate::release_gate::holds::kept_out_for_node(reviewed, &node_id, Some(&corpus)).kept_own;
     // A decision made on a Fix before it was split by repository covers every repository. The
     // explicit action acts on what the reviewer sees, so it names the per-repository Fix and
     // changes only that repository's rows (#611).
@@ -913,8 +911,8 @@ pub(crate) async fn get_standards(
     if state.decisions.is_corrupt(&id) {
         return corrupt_response();
     }
-    let shown = match served(&state, &id, q.id()) {
-        Ok(Some(shown)) => shown.entry,
+    let shown = match served_name(&state, &id, q.id()) {
+        Ok(Some(shown)) => shown,
         Ok(None) => return no_inspection(),
         Err(r) => return r,
     };

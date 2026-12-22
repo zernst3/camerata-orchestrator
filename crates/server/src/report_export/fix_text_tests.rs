@@ -1045,7 +1045,8 @@ const EXPECTED_CORPUS_TEXTS: usize = 538;
 /// 31 since #856: `onboard/redact/tests.rs` holds one (a model-written `fix_specific` quoting a line).
 /// 32 since #595: `ai_audit/fix_stage_merged_tests.rs` holds one (a saved fix covering only the
 /// survivor's rule).
-const EXPECTED_FIXTURE_TEXTS: usize = 32;
+/// 33 since #1579: `body_limit_tests.rs` holds one (500 characters, to weigh a heavy finding).
+const EXPECTED_FIXTURE_TEXTS: usize = 33;
 
 /// Safety net: every fix text the repo ships (the rule library's remediation texts, the fixtures'
 /// model-written fix texts, plus every row of `backtick_cases`) goes through round 0 and the

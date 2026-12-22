@@ -13,7 +13,10 @@
 //! 1. **The file's directive.** `"use server"` is server code and `"use client"` is browser code,
 //!    wherever the file sits.
 //! 2. **A queue worker.** A file that starts a BullMQ worker (`new Worker(...)` with `bullmq`
-//!    imported) runs as a worker. A Node worker thread is not a queue worker.
+//!    imported) runs as a worker. A Node worker thread is not a queue worker. A file that names
+//!    both but that the highlighter cannot read within the run's highlight budget (#1023) is
+//!    decided by a server path only: a browser path, or none, leaves it not determined, with
+//!    that reason, since a worker misread as browser code would make its calls Defects.
 //! 3. **Server paths.** A Supabase or Netlify function folder is an edge function. `pages/api/`,
 //!    `app/api/`, a route handler file (`route.ts` under `app/`), any `server/` folder, a top-level
 //!    `api/` folder and a `*.server.*` file are server code.
@@ -57,6 +60,7 @@ use std::collections::{BTreeMap, HashMap};
 use super::JS_TS_GLOBS;
 use crate::ai_app::inventory::{Fact, Reason, Runtime};
 use crate::arch_checker::matches_any_glob;
+use crate::extract::highlight_budget::HighlightBudget;
 use crate::extract::paths::is_test_path;
 use crate::extract::resolver::build_import_graph;
 
@@ -89,23 +93,37 @@ pub const PYTHON_IN_BROWSER: &str = "the file imports Pyodide, PyScript or Bryth
 pub const PYTHON_UNREADABLE: &str = "the file could not be read within the highlighter's limits \
      (time, line length and nesting depth), so whether it runs as a worker is not determined";
 
+/// Why a JavaScript or TypeScript file that may start a queue worker, and that the highlighter
+/// could not read, is not decided by a browser path (#1023).
+pub const JS_WORKER_UNREADABLE: &str = "the file names BullMQ's Worker but could not be read \
+     within the highlighter's limits (time, line length and nesting depth), so whether it runs \
+     as a queue worker is not determined";
+
 /// The runtime the file's path and leading directive show, before imports are followed, for a
 /// file in a package with no app router that is not a single-page app.
-pub fn path_runtime(path: &str, content: &str) -> Fact<Runtime> {
-    path_runtime_in(path, content, &Package::plain(""))
+pub fn path_runtime(path: &str, content: &str, budget: &HighlightBudget) -> Fact<Runtime> {
+    path_runtime_in(path, content, &Package::plain(""), budget)
 }
 
 /// [`path_runtime`] for a file of `package`: an app router there means `src/components/` is
 /// not browser code by its path, and a single-page app makes all of `src/` browser code.
-pub fn path_runtime_in(path: &str, content: &str, package: &Package) -> Fact<Runtime> {
+pub fn path_runtime_in(
+    path: &str,
+    content: &str,
+    package: &Package,
+    budget: &HighlightBudget,
+) -> Fact<Runtime> {
     match leading_directive(content) {
         Some("use server") => return Fact::determined(Runtime::Server),
         Some("use client") => return Fact::determined(Runtime::Browser),
         _ => {}
     }
-    if worker::starts_js_queue_worker(path, content) {
+    // `None`: it may start a worker but could not be read; only a server path decides it then.
+    let worker = worker::starts_js_queue_worker(path, content, budget);
+    if worker == Some(true) {
         return Fact::determined(Runtime::Worker);
     }
+    let unread_worker = worker.is_none();
     let lower = path.to_ascii_lowercase();
     let mut dirs: Vec<&str> = lower.split('/').collect();
     let file = dirs.pop().unwrap_or_default();
@@ -130,6 +148,9 @@ pub fn path_runtime_in(path: &str, content: &str, package: &Package) -> Fact<Run
     let browser = dirs.contains(&"pages")
         || (!open_by_path && components)
         || (!open_by_path && package.single_page_app && package.in_src(path));
+    if unread_worker {
+        return because(JS_WORKER_UNREADABLE);
+    }
     if browser {
         return Fact::determined(Runtime::Browser);
     }
@@ -143,8 +164,8 @@ pub fn path_runtime_in(path: &str, content: &str, package: &Package) -> Fact<Run
 }
 
 /// The runtime of a Python file: a worker when it defines a queue task, otherwise server code.
-pub fn python_runtime(path: &str, content: &str) -> Fact<Runtime> {
-    match worker::python_signals(path, content) {
+pub fn python_runtime(path: &str, content: &str, budget: &HighlightBudget) -> Fact<Runtime> {
+    match worker::python_signals(path, content, budget) {
         None => because(PYTHON_UNREADABLE),
         Some(signals) if signals.in_browser => because(PYTHON_IN_BROWSER),
         Some(signals) if signals.queue_task => Fact::determined(Runtime::Worker),
@@ -158,9 +179,10 @@ pub struct RepoRuntimes {
 }
 
 impl RepoRuntimes {
-    /// Decide every JavaScript, TypeScript and Python file in `files`. The import graph is built
-    /// only when a JavaScript or TypeScript file is left open by its path and directive.
-    pub fn new(files: &[(String, String)]) -> Self {
+    /// Decide every JavaScript, TypeScript and Python file in `files`, reading each within
+    /// `budget`. The import graph is built only when a JavaScript or TypeScript file is left open
+    /// by its path and directive.
+    pub fn new(files: &[(String, String)], budget: &HighlightBudget) -> Self {
         let sources: Vec<(String, String)> = files
             .iter()
             .filter(|(path, _)| matches_any_glob(JS_TS_GLOBS, path))
@@ -171,7 +193,10 @@ impl RepoRuntimes {
             .iter()
             .map(|(path, content)| {
                 let package = packages.of(path);
-                (path.clone(), path_runtime_in(path, content, package))
+                (
+                    path.clone(),
+                    path_runtime_in(path, content, package, budget),
+                )
             })
             .collect();
         if runtimes.values().any(|r| !r.is_determined()) {
@@ -179,7 +204,7 @@ impl RepoRuntimes {
         }
         for (path, content) in files {
             if is_python(path) {
-                runtimes.insert(path.clone(), python_runtime(path, content));
+                runtimes.insert(path.clone(), python_runtime(path, content, budget));
             }
         }
         RepoRuntimes { runtimes }

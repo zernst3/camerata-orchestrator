@@ -374,6 +374,8 @@ impl InspectArgs {
             finder_model: self.finder.model.clone(),
             finder_force_pieces: self.finder.force_pieces,
             checkpoint: camerata_server::cost_checkpoint::CheckpointSettings::default(),
+            // No project on the command line: the setting's default (#1023).
+            batch_highlight_budget: Default::default(),
         })
     }
 }
@@ -1384,6 +1386,13 @@ async fn run_inspect_pipeline_as(
                 .stored_usd_for_limit(controls.max_cost_usd)
                 .map_err(InspectError::Failed)?
         };
+        // The batch gate counts the estimate the run saved, as the app's resume does; a batch
+        // resume under a limit with none it can read is refused before any call (#926).
+        if !rerun {
+            controls.estimate_hint_usd = store
+                .resume_batch_hint(controls.max_cost_usd, batch)
+                .map_err(InspectError::Failed)?;
+        }
         // The group reviewer stays on the model the run started with, whatever the default is now.
         let notice = store
             .hold_group_review_model(&mut controls, args.group_review_model.as_deref())
@@ -1572,6 +1581,8 @@ async fn run_inspect_pipeline_as(
                 &audit_model,
             ),
             group_review_model: controls.group_review_model_for(),
+            rule_fit_model: controls.rule_fit_model_for(),
+            duplicate_check_model: controls.dup_check_model_for(),
             model: audit_model,
             repos: &facts,
             incremental: incremental_prior.is_some(),

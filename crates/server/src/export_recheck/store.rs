@@ -8,11 +8,12 @@
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
 use super::FoundHold;
+use crate::stamped::{Stamp, Stamped};
 
 /// One recorded hold.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -46,11 +47,12 @@ struct ProjectFile {
     holds: BTreeMap<String, HoldRecord>,
 }
 
-/// File-backed holds, one file per project. `Clone` is a shallow handle.
+/// File-backed holds, one file per project. `Clone` is a shallow handle. The holds sit behind a
+/// [`Stamped`] lock, so the kept review ([`crate::kept_review`]) sees every change to them.
 #[derive(Clone, Default)]
 pub struct RecheckHoldStore {
     dir: Option<Arc<PathBuf>>,
-    mem: Arc<Mutex<BTreeMap<String, BTreeMap<String, HoldRecord>>>>,
+    mem: Arc<Stamped<BTreeMap<String, BTreeMap<String, HoldRecord>>>>,
 }
 
 impl RecheckHoldStore {
@@ -93,7 +95,7 @@ impl RecheckHoldStore {
         }
         Self {
             dir: Some(Arc::new(dir)),
-            mem: Arc::new(Mutex::new(mem)),
+            mem: Arc::new(Stamped::new(mem)),
         }
     }
 
@@ -106,17 +108,18 @@ impl RecheckHoldStore {
 
     /// Forget the in-memory holds of `project` (deletion of the project's data).
     pub fn forget_project(&self, project: &str) {
-        if let Ok(mut mem) = self.mem.lock() {
-            mem.remove(project);
-        }
+        self.mem.lock().remove(project);
+    }
+
+    /// The stamp of the last change to any project's holds. A re-check that finds what was already
+    /// recorded changes nothing and keeps it.
+    pub(crate) fn stamp(&self) -> Stamp {
+        self.mem.stamp()
     }
 
     /// The recorded holds of `project`, by site key.
     pub fn get(&self, project: &str) -> BTreeMap<String, HoldRecord> {
-        self.mem
-            .lock()
-            .map(|m| m.get(project).cloned().unwrap_or_default())
-            .unwrap_or_default()
+        self.mem.lock().get(project).cloned().unwrap_or_default()
     }
 
     /// Make the recorded holds of `project` exactly `found`: a hold the store already had keeps
@@ -129,10 +132,7 @@ impl RecheckHoldStore {
         found: &[FoundHold],
         now: &str,
     ) -> Result<SyncOutcome, String> {
-        let mut mem = self
-            .mem
-            .lock()
-            .map_err(|_| "the re-check holds store is unavailable".to_string())?;
+        let mut mem = self.mem.lock();
         let old = mem.get(project).cloned().unwrap_or_default();
         let mut next: BTreeMap<String, HoldRecord> = BTreeMap::new();
         let mut newly_held = Vec::new();

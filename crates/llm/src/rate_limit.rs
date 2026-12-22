@@ -162,90 +162,104 @@ impl Default for ProviderRateLimiter {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::time::Instant;
+
+    /// Whether `fut` completes on its first poll. The clock is paused, so a zero-length deadline
+    /// never lets time pass: a future that has to wait for a token or a timer is not ready, and
+    /// no wall time is measured.
+    async fn ready_now<F: std::future::Future>(fut: F) -> bool {
+        tokio::time::timeout(Duration::ZERO, fut).await.is_ok()
+    }
 
     // ── unlimited provider ────────────────────────────────────────────────────────
 
     /// An unlisted provider must return immediately (no blocking, no panic).
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn unlimited_provider_returns_immediately() {
         let limiter = ProviderRateLimiter::new();
-        let t = Instant::now();
-        limiter.acquire("anthropic").await;
-        limiter.acquire("claude").await;
-        limiter.acquire("unknown-provider").await;
-        // All three should complete in under 50 ms (well below any timeout).
-        assert!(
-            t.elapsed() < Duration::from_millis(50),
-            "unlimited providers must not block"
-        );
+        for provider in ["anthropic", "claude", "unknown-provider"] {
+            assert!(
+                ready_now(limiter.acquire(provider)).await,
+                "{provider}: an unlimited provider must not block"
+            );
+        }
     }
 
     // ── keying / case-insensitivity ───────────────────────────────────────────────
 
     /// Provider keys are normalised to lowercase, so "OpenRouter" and "openrouter" hit
     /// the same bucket.
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn provider_keying_is_case_insensitive() {
-        // 2-RPM bucket so 2 calls are instant and the 3rd would block (we never issue it).
+        // 2-RPM bucket: two calls under two spellings drain it, so a third call of any
+        // spelling must park. A lookup that missed the bucket would never park.
         let limiter = ProviderRateLimiter::with_limits(&[("openrouter", 2)]);
-        let t = Instant::now();
-        limiter.acquire("OpenRouter").await;
-        limiter.acquire("OPENROUTER").await;
-        // Both drained the same 2-token bucket; both must complete without waiting.
         assert!(
-            t.elapsed() < Duration::from_millis(50),
-            "both case variants must hit the same 2-token bucket and both return instantly"
+            ready_now(limiter.acquire("OpenRouter")).await,
+            "the first call is within the cap"
+        );
+        assert!(
+            ready_now(limiter.acquire("OPENROUTER")).await,
+            "the second call, another spelling, is within the same cap"
+        );
+        assert!(
+            !ready_now(limiter.acquire("openrouter")).await,
+            "the third call must park: both spellings drained the same bucket"
         );
     }
 
     // ── cap enforcement + wait behaviour ─────────────────────────────────────────
 
-    /// A rate-limited provider with cap=2 admits the first 2 requests immediately.
-    /// The 3rd must park (bucket exhausted). We verify this by racing the 3rd acquire
-    /// against a 30 ms timeout: if the acquire completes before the timeout the bucket
-    /// wasn't exhausted, which is a failure.
-    #[tokio::test]
+    /// A rate-limited provider with cap=2 admits the first 2 requests at once. The 3rd parks
+    /// until the first refill token, 30 s later (60 s / 2). The clock is paused, so the test
+    /// decides when time passes: nothing is released before the refill, and it is released at it.
+    #[tokio::test(start_paused = true)]
     async fn rate_limited_provider_parks_after_cap_exhausted() {
-        // 2-token bucket (interval = 30 s — way longer than the test timeout).
         let limiter = ProviderRateLimiter::with_limits(&[("testprovider", 2)]);
-
-        // First two must complete immediately.
-        let t = Instant::now();
-        limiter.acquire("testprovider").await;
-        limiter.acquire("testprovider").await;
         assert!(
-            t.elapsed() < Duration::from_millis(50),
-            "first two (within cap) must return immediately"
+            ready_now(limiter.acquire("testprovider")).await,
+            "the first call is within the cap"
+        );
+        assert!(
+            ready_now(limiter.acquire("testprovider")).await,
+            "the second call is within the cap"
         );
 
-        // Third acquire should block — race it against a 30 ms deadline.
+        let started = tokio::time::Instant::now();
         let limiter2 = limiter.clone();
-        let handle = tokio::spawn(async move {
+        let third = tokio::spawn(async move {
             limiter2.acquire("testprovider").await;
+            tokio::time::Instant::now()
         });
-        let result = tokio::time::timeout(Duration::from_millis(30), handle).await;
-        // Expect timeout (Err), meaning the acquire correctly parked.
+        // 29 s in, no refill has come yet: the third call is still parked.
+        tokio::time::sleep(Duration::from_secs(29)).await;
         assert!(
-            result.is_err(),
-            "3rd acquire must park (bucket exhausted) — it must NOT return within 30 ms"
+            !third.is_finished(),
+            "the third call must park while the bucket is empty"
+        );
+        // A watchdog on the paused clock: a call that is never released fails here, not by hanging.
+        let released = tokio::time::timeout(Duration::from_secs(60), third)
+            .await
+            .expect("the third call is released by a refill within a minute")
+            .expect("the task did not panic");
+        assert!(
+            released.duration_since(started) >= Duration::from_secs(30),
+            "released after {:?}, before the first refill token",
+            released.duration_since(started)
         );
     }
 
     // ── with_limits: rpm=0 treated as unlimited ───────────────────────────────────
 
     /// `rpm = 0` in a custom limit map is treated as unlimited (no bucket entry).
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn zero_rpm_is_unlimited() {
         let limiter = ProviderRateLimiter::with_limits(&[("myprovider", 0)]);
-        let t = Instant::now();
         for _ in 0..5 {
-            limiter.acquire("myprovider").await;
+            assert!(
+                ready_now(limiter.acquire("myprovider")).await,
+                "rpm=0 must be treated as unlimited"
+            );
         }
-        assert!(
-            t.elapsed() < Duration::from_millis(50),
-            "rpm=0 must be treated as unlimited"
-        );
     }
 
     // ── construction outside a tokio runtime ─────────────────────────────────────

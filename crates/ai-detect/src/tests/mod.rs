@@ -3,6 +3,7 @@
 
 mod ecosystems;
 mod edge;
+mod providers;
 mod tables;
 
 use crate::{ai_signals, AiSignal, AiSignalKind};

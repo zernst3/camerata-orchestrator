@@ -91,14 +91,14 @@ impl<'a> ReviewComposer<'a> {
     /// nodes only when `node_id` is one itself (a decision on a category or a rule never reaches a
     /// row the engine threw out).
     pub(crate) fn members_under(&self, node_id: &str) -> Option<Vec<&'a str>> {
-        let start = *self.node_at.get(node_id)?;
+        let start = *self.index.node_at.get(node_id)?;
         let from_thrown_out = is_thrown_out_id(node_id);
         let mut out: Vec<&str> = Vec::new();
         let mut stack = vec![start];
         while let Some(i) = stack.pop() {
             let node = self.node_ref(i);
             out.extend(node.members.iter().map(String::as_str));
-            if let Some(kids) = self.children.get(node.id.as_str()) {
+            if let Some(kids) = self.index.children.get(node.id.as_str()) {
                 stack.extend(
                     kids.iter()
                         .copied()
@@ -124,7 +124,7 @@ impl<'a> ReviewComposer<'a> {
                 ..NodeCountsView::default()
             };
             for key in &node.members {
-                let standing = self.standings.get(key);
+                let standing = self.index.standings.get(key);
                 if let Some(c) = self.candidate(key) {
                     if c.escalated {
                         t.escalated += 1;
@@ -132,18 +132,14 @@ impl<'a> ReviewComposer<'a> {
                         t.below_the_line += 1;
                     }
                 }
-                let marked_outlier = self.outliers.contains(key.as_str())
+                let marked_outlier = self.index.outliers.contains(key.as_str())
                     || self
                         .row(key)
                         .is_some_and(|f| f.review.outlier_reason.is_some());
                 t.outliers += usize::from(marked_outlier);
                 t.new_since_decision +=
                     usize::from(standing.is_some_and(|s| s.new_since_decision.is_some()));
-                let stale_edit = self.edits_by_key.get(key.as_str()).is_some_and(|edits| {
-                    edits
-                        .iter()
-                        .any(|e| self.stale_edits.contains_key(e.id.as_str()))
-                });
+                let stale_edit = self.edits_of(key).any(|e| self.stale_edit(&e.id).is_some());
                 t.stale += usize::from(standing.is_some_and(|s| s.stale.is_some()) || stale_edit);
                 t.held += usize::from(self.hold_of(key).is_some());
                 t.decided += usize::from(standing.is_some_and(|s| s.decision.is_some()));
@@ -174,6 +170,7 @@ impl<'a> ReviewComposer<'a> {
                 sum.0.decided += tally.0.decided;
                 sum.0.unplaced += tally.0.unplaced;
                 at = self
+                    .index
                     .node_at
                     .get(node_id)
                     .and_then(|i| self.node_ref(*i).parent.as_deref());
@@ -236,18 +233,14 @@ impl<'a> ReviewComposer<'a> {
 
     /// The reviewer's latest summary edit of `node` (spec U4), applied or stale, beside the node.
     fn node_edit_of(&self, node: &TreeNode, field: EditField) -> Option<EditView> {
-        let edit = self
-            .edits_by_key
-            .get(node.id.as_str())?
-            .iter()
-            .rfind(|e| e.field == field)?;
+        let edit = self.edits_of(&node.id).rfind(|e| e.field == field)?;
         let shown = match field {
             EditField::WhyBusiness => node.why_business.clone(),
             EditField::WhyTechnical => node.why_technical.clone(),
             _ => node.summary.clone(),
         }
         .unwrap_or_default();
-        let stale = self.stale_edits.get(edit.id.as_str());
+        let stale = self.stale_edit(&edit.id);
         Some(EditView {
             id: edit.id.clone(),
             field: edit.field,

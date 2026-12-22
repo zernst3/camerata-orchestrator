@@ -14,10 +14,11 @@
 //! - `POST /api/projects/:id/repos/:repo/source/delete-preview`
 //! - `POST /api/projects/:id/repos/:repo/source/delete`  body `{ confirm, include_uncommitted }`
 //! - `GET  /api/projects/:id/source/records/:record/text`
-//! - `GET  /api/projects/:id/repos/:repo/source/remote`
+//! - `POST /api/projects/:id/repos/:repo/source/remote`
 //! - `POST /api/projects/:id/repos/:repo/source/refetch`  body `{ target }`
 //! - `POST /api/projects/:id/repos/:repo/rescan-changes`
 
+use camerata_api_types::rescan::{RescanRules, CHANGED_RULES_WITH_FINDINGS, NOTHING_CHANGED};
 use camerata_ui_core::readiness::{scan_block_text, ScanBlock};
 use camerata_ui_core::source::{
     confirm_enabled, delta_header_with_importers, refetch_options, RefetchChoice, SourceView,
@@ -148,8 +149,16 @@ pub struct RefetchDone {
 pub enum RescanStarted {
     /// Nothing differs from the inspection; no job was started.
     NothingChanged,
-    /// A delta job is running; `header` is the scan surface's wording for it.
-    Job { job_id: String, header: String },
+    /// The code is the same but the rules are not, or could not be compared (#1635); no job was
+    /// started.
+    RulesDiffer(RescanRules),
+    /// A delta job is running; `header` is the scan surface's wording for it and `rules` the
+    /// server's sentence about the rules, when they changed too.
+    Job {
+        job_id: String,
+        header: String,
+        rules: Option<String>,
+    },
 }
 
 // ── BFF calls ─────────────────────────────────────────────────────────────────
@@ -261,7 +270,7 @@ pub async fn fetch_record_text(project_id: &str, record_id: &str) -> Option<Stri
 /// Ask the remote for its default branch and head (for the re-fetch dialog).
 pub async fn probe_remote(project_id: &str, repo: &str) -> Result<RemoteProbe, ApiError> {
     let body =
-        call(reqwest::Client::new().get(repo_url(project_id, repo, "source/remote"))).await?;
+        call(reqwest::Client::new().post(repo_url(project_id, repo, "source/remote"))).await?;
     if !is_ok(&body) {
         return Err(ApiError::from_body(&body, "GitHub could not be reached."));
     }
@@ -324,6 +333,10 @@ pub async fn refetch_source(
 /// The `data-control` mark of the **Rescan changes** button, for the click tests.
 pub const CTRL_RESCAN_CHANGES: &str = "rescan-changes";
 
+/// The `data-control` mark of **Run a full inspection** under a rescan's answer about the rules
+/// (#1635).
+pub const CTRL_RUN_FULL_INSPECTION: &str = "run-full-inspection";
+
 /// The `code` a refusal on a rule library that did not load in full carries (#816).
 pub const RULE_LIBRARY_REFUSAL_CODE: &str = "rule_library_not_loaded";
 
@@ -373,6 +386,18 @@ async fn rescan_request(
     {
         return Ok(RescanStarted::NothingChanged);
     }
+    // #1635: an answer about the rules that does not read is an error, never passed over.
+    let rules: Option<RescanRules> = body
+        .get("rules")
+        .filter(|r| !r.is_null())
+        .map(|r| serde_json::from_value(r.clone()).map_err(|_| ApiError::unreadable()))
+        .transpose()?;
+    let rules = match rules {
+        Some(rules) if body.get("job_id").is_none_or(|j| j.is_null()) => {
+            return Ok(RescanStarted::RulesDiffer(rules));
+        }
+        rules => rules.map(|r| r.message),
+    };
     let job_id = body
         .get("job_id")
         .and_then(|j| j.as_str())
@@ -398,7 +423,11 @@ async fn rescan_request(
             .unwrap_or(0),
         importers,
     );
-    Ok(RescanStarted::Job { job_id, header })
+    Ok(RescanStarted::Job {
+        job_id,
+        header,
+        rules,
+    })
 }
 
 // ── Clipboard and file helpers ────────────────────────────────────────────────
@@ -1087,16 +1116,24 @@ pub fn RescanChangesButton(project_id: String, repo: String) -> Element {
     // The refusal of the last press when the rule library did not load in full (#816): the same
     // sentence and the same Show as the pre-flight, inline (a toast cannot hold a link).
     let mut refused = use_signal(|| Option::<ApiError>::None);
+    // The last press's answer when only the rules changed (#1635), inline for the same reason.
+    let mut rules_answer = use_signal(|| Option::<RescanRules>::None);
     rsx! {
-        button {
-            class: "btn-run",
-            "data-control": CTRL_RESCAN_CHANGES,
-            disabled: busy(),
-            title: "Retest only the files that changed since the inspection",
-            onclick: move |_| {
+        RescanControls {
+            busy: busy(),
+            read_importers: read_importers(),
+            refused: refused(),
+            rules: rules_answer(),
+            on_read_importers: move |_| read_importers.toggle(),
+            on_rescan: move |_| {
+                // A second press that lands before the button is drawn as busy starts nothing.
+                if busy() {
+                    return;
+                }
                 let (pid, rp) = (project_id.clone(), repo.clone());
                 busy.set(true);
                 refused.set(None);
+                rules_answer.set(None);
                 spawn(async move {
                     // The rescan starts an audit job (model work): hold the Bombe while it starts.
                     // The job itself is polled by the scan screen, which holds its own guard.
@@ -1105,13 +1142,17 @@ pub fn RescanChangesButton(project_id: String, repo: String) -> Element {
                         Ok(RescanStarted::NothingChanged) => push_toast(
                             toasts,
                             ToastKind::Info,
-                            "Nothing changed since the inspected commit.",
+                            NOTHING_CHANGED,
                         ),
-                        Ok(RescanStarted::Job { job_id, header }) => {
+                        Ok(RescanStarted::RulesDiffer(rules)) => rules_answer.set(Some(rules)),
+                        Ok(RescanStarted::Job { job_id, header, rules }) => {
                             if let Some(mut job) = job {
                                 job.set(Some(job_id));
                             }
                             push_toast(toasts, ToastKind::Info, header);
+                            if let Some(rules) = rules {
+                                push_toast(toasts, ToastKind::Info, rules);
+                            }
                             go_to(nav, CockpitView::Onboard);
                         }
                         Err(e) if e.code == RULE_LIBRARY_REFUSAL_CODE => refused.set(Some(e)),
@@ -1120,24 +1161,80 @@ pub fn RescanChangesButton(project_id: String, repo: String) -> Element {
                     busy.set(false);
                 });
             },
-            if busy() { "Starting\u{2026}" } else { "Rescan changes" }
+        }
+    }
+}
+
+/// What **Rescan changes** draws, from props alone: the button, the box beside it and the last
+/// press's answer under them.
+#[component]
+pub fn RescanControls(
+    busy: bool,
+    read_importers: bool,
+    refused: Option<ApiError>,
+    rules: Option<RescanRules>,
+    on_read_importers: EventHandler<()>,
+    on_rescan: EventHandler<()>,
+) -> Element {
+    rsx! {
+        button {
+            class: "btn-run",
+            "data-control": CTRL_RESCAN_CHANGES,
+            disabled: busy,
+            title: "Retest only the files that changed since the inspection",
+            onclick: move |_| on_rescan.call(()),
+            if busy { "Starting\u{2026}" } else { "Rescan changes" }
         }
         label { class: "audit-thorough-toggle rescan-read-importers", title: READ_IMPORTERS_HELP,
             input {
                 r#type: "checkbox",
                 "data-control": CTRL_READ_IMPORTERS,
-                checked: read_importers(),
-                disabled: busy(),
+                checked: read_importers,
+                disabled: busy,
                 "aria-description": READ_IMPORTERS_HELP,
-                onclick: move |_| read_importers.toggle(),
+                onclick: move |_| on_read_importers.call(()),
             }
             span { "{READ_IMPORTERS_LABEL}" }
         }
-        if let Some(e) = refused() {
+        if let Some(e) = refused {
             crate::cockpit::RuleLibraryRefusalNote {
                 id: "rescan-rule-library-refusal",
                 message: e.message,
                 rule_file: e.rule_file,
+            }
+        }
+        if let Some(rules) = rules {
+            RescanRulesNote { id: "rescan-rules-answer", rules }
+        }
+    }
+}
+
+/// A rescan's answer when the code is the same and the rules are not, or could not be compared
+/// (#1635), under the button that asked: the server's sentence, the changed rules that have
+/// findings and **Run a full inspection**, which opens the Inspection tab and starts nothing.
+/// `id` is the element's id, so the Workspace card and a unit's retest keep their own.
+#[component]
+pub fn RescanRulesNote(id: String, rules: RescanRules) -> Element {
+    let nav = try_consume_context::<Signal<CockpitView>>();
+    rsx! {
+        div { id: "{id}", class: "rescan-rules-answer", role: "status",
+            p { class: "preflight-refusal-text", "{rules.message}" }
+            if !rules.with_findings.is_empty() {
+                p { class: "section-hint", "{CHANGED_RULES_WITH_FINDINGS}" }
+                ul { class: "rescan-rules-list",
+                    for rule in rules.with_findings.iter() {
+                        li { key: "{rule.rule_id}", "{rule.line()}" }
+                    }
+                }
+                if let Some(more) = rules.more_line() {
+                    p { class: "section-hint", "{more}" }
+                }
+            }
+            button {
+                class: "btn-secondary",
+                "data-control": CTRL_RUN_FULL_INSPECTION,
+                onclick: move |_| go_to(nav, CockpitView::Onboard),
+                "Run a full inspection"
             }
         }
     }
@@ -1198,6 +1295,7 @@ fn NotReadRowView(index: usize, row: camerata_ui_core::readiness::NotReadRow) ->
                 id: "{NOT_READ_ROW_ID_PREFIX}{index}",
                 class: "btn-edit-sm not-read-row-toggle",
                 r#type: "button",
+                title: "{row.line}",
                 "aria-expanded": "{expanded}",
                 onclick: move |_| open.toggle(),
                 if expanded {
@@ -1279,10 +1377,17 @@ pub fn OverLimitNotice(
                 p { class: "not-inspected-versions-paths", "{versions_paths}" }
             }
             if !block.not_read_rows.is_empty() {
-                div { class: "not-read-groups",
+                // Dozens of rows on a many-repo scan: collapsed by default, the open body scrolls.
+                details { class: "not-read-groups",
+                    summary { class: "not-read-summary",
+                        span { class: "not-read-title", "Files not read" }
+                        span { class: "not-read-count", "{block.not_read_rows.len()}" }
+                    }
                     p { class: "not-read-note", "{camerata_ui_core::readiness::NOT_READ_ROWS_NOTE}" }
-                    for (i , row) in block.not_read_rows.iter().enumerate() {
-                        NotReadRowView { key: "{row.line}", index: i, row: row.clone() }
+                    div { class: "not-read-rows-body",
+                        for (i , row) in block.not_read_rows.iter().enumerate() {
+                            NotReadRowView { key: "{row.line}", index: i, row: row.clone() }
+                        }
                     }
                 }
             }
@@ -1888,6 +1993,7 @@ mod tests {
                 job_id: "job-9".to_string(),
                 header: "Delta retest of changes since 3f2a9c1 (14 commits, 6 files changed)"
                     .to_string(),
+                rules: None,
             }
         );
 
@@ -1908,7 +2014,7 @@ mod tests {
     #[serial_test::serial(process_env)]
     async fn probe_remote_reads_branch_and_head_and_the_error_code() {
         let (_server, _env) = mounted(
-            "GET",
+            "POST",
             "/api/projects/p1/repos/acme%2Fapp/source/remote",
             200,
             serde_json::json!({ "ok": true, "default_branch": "main", "head_sha": "9b7e21c0000", "head_date": null }),
@@ -1919,7 +2025,7 @@ mod tests {
         assert_eq!(found.head_sha, "9b7e21c0000");
 
         let (_server, _env) = mounted(
-            "GET",
+            "POST",
             "/api/projects/p1/repos/acme%2Fapp/source/remote",
             409,
             serde_json::json!({ "ok": false, "code": "no_token", "message": "No GitHub token is set." }),
