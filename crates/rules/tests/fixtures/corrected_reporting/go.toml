@@ -96,3 +96,11 @@ correct_text = "The tests of a package live in its directory in files that end i
 unsafe = "tests/store_test.go for the unit tests of package store"
 unsafe_text = "The tests of a package live in its directory"
 gone = ["Every Go source file foo.go has", "matches the source file name", "enforced by the go tool itself", "Required by the go tool"]
+
+[[case]]
+rule = "GO-TESTING-HELPER-T-HELPER-1"
+correct = "func TestAbs(t *testing.T) { t.Run(\"zero\", func(t *testing.T) { t.Error(\"...\") }) }"
+correct_text = "Any function, other than a Test function or a closure given to t.Run, that accepts *testing.T (or testing.TB)"
+unsafe = "func assertUser(t *testing.T, got, want User) { if got != want { t.Fatal(\"...\") } }"
+unsafe_text = "calls t.Helper() as its first line"
+gone = ["*testing.TB"]
