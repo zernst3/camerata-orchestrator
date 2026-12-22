@@ -1,24 +1,24 @@
 id = "PYTHON-TESTING-FILE-NAMING-1"
-version = 4
-title = "Test files follow test_*.py naming so pytest auto-discovers them"
+version = 5
+title = "Test files follow the naming pattern their test runner collects (test_*.py for pytest)"
 domain = "python:testing"
 layer = "language"
 enforcement = "architectural"
 kind = "decision"
 inspectable = true
 default = true
-qualifies = "Deterministically checkable, but no off-the-shelf linter rule enforces it: pytest's default discovery globs test_*.py (or *_test.py) and collects test_-prefixed functions and Test-prefixed classes, but a misnamed file is SILENTLY SKIPPED rather than failing the build, and flake8-pytest-style (Ruff PT rules) has no rule for test-file naming (confirmed: astral-sh/ruff#8145, #8796). Enforcing it as a hard gate needs a custom CI check: a glob over the test tree asserting every test file matches the naming pattern, or a pytest --collect-only count compared against the file count. Conformance holds when such a check runs in CI and a misnamed (therefore uncollected) test file fails the build; it fails when discovery silently skips misnamed files with no gate catching them."
+qualifies = "Deterministically checkable, but no off-the-shelf linter rule enforces it: pytest's default discovery globs test_*.py (or *_test.py) and collects test-prefixed functions and Test-prefixed classes, but a misnamed file is SILENTLY SKIPPED rather than failing the build, and flake8-pytest-style (Ruff PT rules) has no rule for test-file naming (confirmed: astral-sh/ruff#8145, #8796). Enforcing it as a hard gate needs a custom CI check: a glob over the test tree asserting every test file matches the naming pattern, or a pytest --collect-only count compared against the file count. Conformance holds when such a check runs in CI and a misnamed (therefore uncollected) test file fails the build; it fails when discovery silently skips misnamed files with no gate catching them."
 verification = "grounded"
 
 [decision]
 question = "What naming convention must test files and test functions follow?"
 default = "test-prefix-convention"
-why = "pytest's test-collection algorithm relies on naming conventions: it searches for files matching test_*.py or *_test.py, then within those files collects functions prefixed test_ and classes prefixed Test (without __init__). This convention is baked into pytest's defaults and is therefore the industry standard for Python projects using pytest. Deviating from it forces custom python_files / python_functions configuration in pyproject.toml, creates friction for new contributors, and risks tests being silently skipped when the config drift is overlooked. The test_<subject>.py pattern (prefix form) is the overwhelmingly dominant convention because it groups test files alphabetically near the files they cover when sorted."
+why = "pytest's test-collection algorithm relies on naming conventions: it searches for files matching test_*.py or *_test.py, then within those files collects functions whose name starts with test and classes prefixed Test (without __init__). This convention is baked into pytest's defaults and is therefore the industry standard for Python projects using pytest. Django's own test runner is wider: it collects every file under the working directory whose name matches test*.py. Deviating from it forces custom python_files / python_functions configuration in pyproject.toml, creates friction for new contributors, and risks tests being silently skipped when the config drift is overlooked. The test_<subject>.py pattern (prefix form) is the overwhelmingly dominant convention because it groups test files alphabetically near the files they cover when sorted."
 
 [[option]]
 id = "test-prefix-convention"
 label = "test_*.py files, test_ functions, Test classes"
-directive = "Every test file is named test_<subject>.py (e.g. test_user_service.py). Every test function is named test_<behavior>() (e.g. test_create_user_returns_id). Every test class is named Test<Subject> and contains no __init__ method. The *_test.py suffix form is acceptable but should be chosen consistently within the project. No custom python_files or python_functions settings are required."
+directive = "Every test file that pytest is to collect is named test_<subject>.py (e.g. test_user_service.py). A project that runs its tests with Django's own runner (`manage.py test`) may use any file name that matches that runner's pattern, `test*.py`. Every test function is named test_<behavior>() (e.g. test_create_user_returns_id). Every test class is named Test<Subject> and contains no __init__ method. The *_test.py suffix form is acceptable but should be chosen consistently within the project. No custom python_files or python_functions settings are required."
 remediation = """
 Rename the test file to the test_ prefix followed by the subject name (e.g. test_user_service.py), its test functions to the test_ prefix followed by the behavior described, and its test classes to a Test prefix followed by the subject name, with no __init__ method, so pytest default discovery picks them up without custom configuration. Verify by running pytest with no custom python_files/python_functions settings and confirming it discovers and runs the renamed tests.
 """
@@ -34,3 +34,7 @@ why = "Requires every contributor to understand the custom configuration; risks 
 [[sources]]
 url = "https://docs.pytest.org/en/stable/explanation/goodpractices.html"
 title = "pytest: Good Integration Practices (Conventions for Python test discovery)"
+
+[[sources]]
+url = "https://docs.djangoproject.com/en/6.1/topics/testing/overview/"
+title = "Django docs: Writing and running tests (the default file pattern is test*.py)"

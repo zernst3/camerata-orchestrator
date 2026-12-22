@@ -1,5 +1,5 @@
 id = "ARCH-TRIGGER-ENV-1"
-version = 2
+version = 3
 title = "Trigger→environment mapping with immutable prod tags"
 domain = "ci-cd"
 layer = "universal"
@@ -25,9 +25,9 @@ why = "Direct mapping reduces human error; immutable tags make a release always 
 [[option]]
 id = "git-ref-environment-immutable-prod-tags"
 label = "git-ref → environment, immutable prod tags"
-directive = "Map git refs to environments (push to main → dev; release branch → staging; semver tag → prod). Tags are immutable, never moved. Hotfixes branch from the broken tag."
+directive = "Map git refs to environments (push to main → dev; release branch → staging; semver tag → prod). Tags are immutable, never moved. A hotfix is made on main first and then cherry-picked to the release branch, which gets a new tag."
 remediation = """
-Set up the deploy pipeline so a push to the trunk branch deploys to dev, a push to a release branch deploys to staging, and pushing a semver tag on a release branch deploys to prod, with tags treated as immutable and never moved or reused. Route any hotfix from the broken tag itself, not from trunk. Verify by confirming a tag push triggers the prod workflow and that re-pushing or force-moving an existing tag is rejected or blocked by branch/tag protection.
+Set up the deploy pipeline so a push to the trunk branch deploys to dev, a push to a release branch deploys to staging, and pushing a semver tag on a release branch deploys to prod, with tags treated as immutable and never moved or reused. Make any hotfix on main first, cherry-pick it to the release branch and tag that branch again, so the next release cannot lose the fix. Verify by confirming a tag push triggers the prod workflow and that re-pushing or force-moving an existing tag is rejected or blocked by branch/tag protection.
 """
 why = "Direct ref-to-env mapping reduces human error, and immutable tags make a release always resolve to the same SHA for auditability and rollback."
 
@@ -42,3 +42,7 @@ id = "trunk-based-with-feature-flags"
 label = "trunk-based with feature flags"
 directive = "the project runs trunk-based with no release branches or per-environment ref mapping; environment-specific behavior is controlled entirely by feature flags at runtime"
 why = "Trunk-based with flags moves the safety surface entirely into the flag layer; any flag-system outage or misconfiguration becomes a release-control failure."
+
+[[sources]]
+url = "https://learn.microsoft.com/en-us/devops/develop/how-microsoft-develops-devops"
+title = "Microsoft: How Microsoft develops with DevOps (release hotfixes start in main and are cherry-picked)"
