@@ -17,21 +17,24 @@ fn ownership(check: &str) -> &'static str {
 fn an_incoming_owner_beside_another_check_of_the_caller_is_held() {
     for check in [
         "request.auth.token.admin == true".to_string(),
-        "request.auth.token.role == 'editor'".to_string(),
-        "request.auth.token.role in ['editor', 'admin']".to_string(),
+        "request.auth.token.role == 'moderator'".to_string(),
+        "request.auth.token.role in ['staff', 'admin']".to_string(),
         "resource.data.roles[request.auth.uid] == 'editor'".to_string(),
-        "request.auth.token.email == 'boss@example.com'".to_string(),
+        "resource.data.members[request.auth.uid] != null".to_string(),
+        "request.auth.token.email == 'boss@example.com' && request.auth.token.email_verified"
+            .to_string(),
         format!("get({USERS}).data.role == 'admin'"),
     ] {
         assert_eq!(ownership(&check), "held", "{check}");
     }
     for check in [
-        // Any registered user, or a list of the few.
+        // Any registered user, or a claim that does not show who has it.
         format!("exists({USERS})"),
-        "resource.data.members[request.auth.uid] != null".to_string(),
+        "request.auth.token.role == 'editor'".to_string(),
+        "request.auth.token.email == 'boss@example.com'".to_string(),
         "request.auth.token.email.matches('.*@example[.]com')".to_string(),
     ] {
-        assert_eq!(ownership(&check), "review", "{check}");
+        assert_eq!(ownership(&check), "high", "{check}");
     }
 }
 
@@ -115,7 +118,7 @@ fn a_role_that_its_holder_can_not_raise_is_held() {
 }
 
 #[test]
-fn a_limit_on_the_role_that_is_written_another_way_is_for_a_reviewer() {
+fn a_limit_on_the_role_that_is_written_another_way_is_held() {
     for limit in [
         "request.resource.data.get('role', 'user') == 'user'",
         "request.resource.data['role'] == resource.data['role']",
@@ -123,7 +126,7 @@ fn a_limit_on_the_role_that_is_written_another_way_is_for_a_reviewer() {
         "request.resource.data.role != 'admin'",
     ] {
         let writer = format!("allow write: if request.auth.uid == id && {limit};");
-        assert_eq!(admin(&writer, "role"), "review", "{limit}");
+        assert_eq!(admin(&writer, "role"), "held", "{limit}");
     }
 }
 
@@ -151,12 +154,18 @@ fn a_role_that_its_holder_can_raise_still_fires() {
 }
 
 #[test]
-fn a_plan_is_not_a_role_and_a_team_is_not_an_admin_value() {
+fn a_field_that_a_grant_reads_is_a_right_and_a_team_is_not_an_admin_value() {
     let own = "allow write: if request.auth.uid == id;";
-    for field in ["plan", "credits", "banned"] {
-        assert_eq!(admin(own, field), "held", "{field}");
-    }
-    for field in ["role", "isAdmin", "orgId", "status", "planAdmin"] {
+    for field in [
+        "plan",
+        "credits",
+        "banned",
+        "role",
+        "isAdmin",
+        "orgId",
+        "status",
+        "planAdmin",
+    ] {
         assert_eq!(admin(own, field), "high", "{field}");
     }
     let body = format!(

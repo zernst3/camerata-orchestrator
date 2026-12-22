@@ -10,6 +10,7 @@ use std::collections::BTreeSet;
 
 use chrono::NaiveDate;
 
+use super::caller_limits::{owner_or_nobody, touches};
 use super::grants::{
     changes_data, covers, creates, finding, join_words, long_date, overlap, reads, severity_rank,
     short_phrase, verbs, write_verbs, Grant, Site,
@@ -99,14 +100,19 @@ pub(crate) fn facts(site: &Site<'_>, breadth: Breadth) -> Facts {
     Facts { write, read }
 }
 
-/// A Storage upload by signed-in users that can't replace or delete a stored file. The Storage rule
-/// calls it correct, so it is held.
-fn only_uploads(site: &Site<'_>, breadth: Breadth) -> bool {
+/// A Storage upload by signed-in users that can't replace or delete a stored file, here or through
+/// another rule. The Storage rule calls it correct, so it is held.
+fn only_uploads(site: &Site<'_>, all: &[Site<'_>], breadth: Breadth) -> bool {
     let methods = &site.allow.methods;
     breadth == Breadth::AuthOnly
         && site.file.service == Service::Storage
         && creates(methods)
         && !changes_data(methods)
+        && all
+            .iter()
+            .filter(|s| s.file.path == site.file.path && touches(s, &site.block.effective_path))
+            .filter(|s| changes_data(&s.allow.methods))
+            .all(owner_or_nobody)
 }
 
 /// The strongest write-side severity among `sites` that share this site's block, or sit in an
@@ -129,7 +135,7 @@ fn covering_write_rank(site: &Site<'_>, all: &[Site<'_>], breadth: Breadth) -> u
                     })
                 ) && covers(&s.block.effective_path, &site.block.effective_path, v2))
         })
-        .filter(|s| !only_uploads(s, breadth))
+        .filter(|s| !only_uploads(s, all, breadth))
         .filter_map(|s| facts(s, breadth).write)
         .map(|(severity, _)| severity_rank(severity))
         .max()
@@ -249,7 +255,7 @@ fn breadth_rule(
             continue;
         }
         let mut f = facts(site, breadth);
-        let uploads = only_uploads(site, breadth);
+        let uploads = only_uploads(site, sites, breadth);
         if uploads {
             f.write = Some((SEVERITY_MEDIUM, ViolationGrade::Review));
         }
@@ -439,18 +445,9 @@ pub(crate) fn recursive_wildcard(
             continue;
         }
         // The grade and severity are those of the broad grant itself.
-        let Some((severity, mut grade)) = broad_grade(a, breadth) else {
+        let Some((severity, grade)) = broad_grade(a, breadth) else {
             continue;
         };
-        // Without a word on the caller, a narrower rule may be meant for people who are not signed
-        // in, and then it gives more.
-        let may_widen = breadth == Grant::AuthOnly
-            && narrower
-                .iter()
-                .all(|n| n.grant == Grant::Other && !n.cond.references("request.auth"));
-        if may_widen {
-            grade = ViolationGrade::Review;
-        }
         narrower.sort_by_key(|n| n.allow.line);
         narrower.dedup_by_key(|n| n.allow.line);
         let lines: Vec<String> = narrower.iter().map(|n| n.allow.line.to_string()).collect();
@@ -467,7 +464,7 @@ pub(crate) fn recursive_wildcard(
             _ => "to anyone until the scaffold expires,",
         };
         let what = short_phrase(&a.allow.methods);
-        let mut body = format!(
+        let body = format!(
             "{} grants {what} {who} on `{}`. Because access is granted when ANY matching rule allows it, this grant makes the narrower rule{plural} at line{plural} {} ({}) ineffective: a request they would deny is allowed by line {}.",
             a.whereabouts(a.allow.line),
             a.display_path(),
@@ -475,9 +472,6 @@ pub(crate) fn recursive_wildcard(
             join_words(&path_words, "and"),
             a.allow.line
         );
-        if may_widen {
-            body.push_str(" The narrower rules say nothing about the caller, so they may be meant to give more than this line, such as published documents to everyone. If so, they are correct.");
-        }
         owned.insert((a.file.path.clone(), a.allow.line));
         out.push(finding(
             RULE_RECURSIVE_WILDCARD,
