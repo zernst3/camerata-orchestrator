@@ -66,6 +66,23 @@ End of wave 1: 10 rules, one commit.
 
 End of wave 2: 12 rules.
 
+### Wave 3: wording and sources
+
+| No. | Rule | Before | After | Source | Opened | Does it change what is reported |
+|---|---|---|---|---|---|---|
+| 18 | SUPABASE-RLS-ENABLED-1 | "so RLS is the only thing standing between an anonymous internet request and the table's rows" | "so grants and RLS are the only things standing between an anonymous internet request and the table's rows". OWASP source moved to the 2025 edition (`https://owasp.org/Top10/2025/A01_2025-Broken_Access_Control/`). | https://supabase.com/docs/guides/api/securing-your-api<br>https://raw.githubusercontent.com/OWASP/Top10/master/2025/docs/en/A01_2025-Broken_Access_Control.md (the same text; top10.owasp.org could not be reached) | 2026-12-22 | 3, nothing changes |
+| 19 | SUPABASE-AUTH-SESSION-LIFETIME-1 | "so a leaked one stops working as soon as the legitimate holder refreshes" and source CWE-613. | "so the reuse of an old one is detected, apart from a short reuse interval, and ends the session". Sources CWE-1463 and CWE-1464, because CWE-613 is deprecated and may not be used for a finding. | https://supabase.com/docs/guides/auth/sessions<br>https://cwe.mitre.org/data/definitions/613.html<br>https://cwe.mitre.org/data/definitions/1463.html<br>https://cwe.mitre.org/data/definitions/1464.html | 2026-12-22 | 3, nothing changes |
+| 20 | SUPABASE-STORAGE-SIGNED-URL-1 | Source CWE-613. | Source CWE-1463 (Insufficient Session Timeout Value). | https://cwe.mitre.org/data/definitions/1463.html | 2026-12-22 | 3, nothing changes |
+| 21 | SUPABASE-FUNC-SEARCH-PATH-1 | "`SET search_path = <trusted schemas>, pg_temp`" is the only form named. | "one of two correct forms: `SET search_path = ''` with every relation written with its schema, as Supabase recommends, or `SET search_path = <trusted schemas>, pg_temp`". The check in code already accepted both, now pinned by a test. | https://supabase.com/docs/guides/database/functions<br>https://www.postgresql.org/docs/current/sql-createfunction.html | 2026-12-22 | 3, nothing changes |
+| 22 | SUPABASE-STORAGE-KEY-SANITIZATION-1 | Two uploads of `invoice.pdf` "silently clobber each other", and a name with `../` "resolves somewhere in the bucket's key-space". | "the second upload is refused or, with `upsert`, replaces the first file", and "unless a Storage policy limits the folder the upload can reach another user's files". | https://supabase.com/docs/guides/storage/uploads/standard-uploads | 2026-12-22 | 3, nothing changes |
+| 23 | SUPABASE-EXPOSURE-SCHEMAS-1 | "Every schema added beyond that default gets an API endpoint for every table, view and function inside it" | "... becomes reachable through the API for each table, view and function on which the API roles hold grants." | https://supabase.com/docs/guides/api/using-custom-schemas | 2026-12-22 | 3, nothing changes |
+| 24 | SUPABASE-AUTH-EMAIL-CONFIRMATION-1 | An attacker may intercept "any later password-reset or invitation flow". | That claim is gone, no source supports it. | https://supabase.com/docs/guides/local-development/cli/config | 2026-12-22 | 3, nothing changes |
+| 25 | FIREBASE-ADMIN-SDK-CLIENT-1 | "Firebase's setup guide asks for extremely high security awareness around the service account key." | "Firebase's setup guide warns against exported service account keys and says that a leaked one lets anyone sign tokens for any user of the project." The fix deletes the key instead of rotating it. | https://firebase.google.com/docs/admin/setup | 2026-12-22 | 3, nothing changes |
+| 26 | FIREBASE-STORAGE-RULES-OPEN-1 | "no rule outside that folder reads or writes on an unconditional or signed in only condition" | "Outside that folder no rule writes on an unconditional or signed in only condition, and such a read is a deliberate choice that the project states". The check already holds such a read for confirmation. | https://firebase.google.com/docs/storage/security/rules-conditions | 2026-12-22 | 3, nothing changes |
+| 27 | FIREBASE-RULES-AUTH-ONLY-1 | "Firebase's own Storage example lets any signed in user write to its public folder" | "shared public folders are a legitimate design, so the client confirms" | https://firebase.google.com/docs/rules/basics | 2026-12-22 | 3, nothing changes |
+
+End of wave 3: 10 rules.
+
 ## Choices for the owner (not built)
 
 | No. | Question | Recommendation | Why |
