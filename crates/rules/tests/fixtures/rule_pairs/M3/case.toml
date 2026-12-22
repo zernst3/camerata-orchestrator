@@ -1,0 +1,27 @@
+entry = "M3"
+
+[[says]]
+rule = "SQL-PRIVILEGED-WRITE-AUDIT-1"
+in = "fix"
+silent = ["When the app has only a client that can't hold a transaction over two calls, such as the Supabase client, that transaction is a database function that only the server calls.", "An app that opens the transaction in its own code needs no such function."]
+reported = ["from `public`, `anon` and `authenticated`", "set its `search_path`", "confirm that a call with the public key is refused"]
+
+[[app]]
+folder = "function_only_the_server_calls"
+silent_for = ["SQL-PRIVILEGED-WRITE-AUDIT-1", "SUPABASE-FUNC-PRIVILEGED-NO-AUTHZ-1", "ARCH-WEBHOOK-EVENT-DEDUP-1"]
+
+[[app]]
+folder = "function_everybody_calls"
+
+[[app.report]]
+rule = "SUPABASE-FUNC-PRIVILEGED-NO-AUTHZ-1"
+file = "supabase/migrations/20260901090000_audit.sql"
+at = "create function public.change_role"
+
+[[app]]
+folder = "role_changed_without_a_trace"
+
+[[app.report]]
+rule = "SQL-PRIVILEGED-WRITE-AUDIT-1"
+file = "lib/members.ts"
+at = ".update({ role })"

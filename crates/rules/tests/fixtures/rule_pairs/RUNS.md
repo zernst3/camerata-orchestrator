@@ -101,3 +101,8 @@ fix, where any finding counts as wrong. ARCH-API-DTOS-1 is off unless a project 
 | b11-3 | B11/flask_code_and_frames | PYTHON-FLASK-ERROR-HANDLERS-1<br>PYTHON-NO-BARE-EXCEPT-1<br>ARCH-NO-LEAKY-ERROR-DETAILS-1 |  |
 | b11-4 | B11/flask_swallowed |  | PYTHON-NO-BARE-EXCEPT-1 at `shop/members.py:10` |
 | b11-5 | B11/flask_whole_database_error | PYTHON-FLASK-ERROR-HANDLERS-1<br>PYTHON-NO-BARE-EXCEPT-1 | low ARCH-NO-LEAKY-ERROR-DETAILS-1 at `shop/errors.py:16` |
+| m3-1 | M3/function_everybody_calls |  | SUPABASE-FUNC-PRIVILEGED-NO-AUTHZ-1 at `supabase/migrations/20260901090000_audit.sql:13` |
+| m3-2 | M3/function_only_the_server_calls | SQL-PRIVILEGED-WRITE-AUDIT-1<br>SUPABASE-FUNC-PRIVILEGED-NO-AUTHZ-1<br>ARCH-WEBHOOK-EVENT-DEDUP-1 |  |
+| m3-3 | M3/role_changed_without_a_trace |  | SQL-PRIVILEGED-WRITE-AUDIT-1 at `lib/members.ts:5` |
+| m6-1 | M6/checked_once_and_limited_in_the_database | ARCH-BOUNDARY-VALIDATION-1<br>SQL-INVARIANTS-CONSTRAINTS-1 |  |
+| m6-2 | M6/only_the_database_checks |  | ARCH-BOUNDARY-VALIDATION-1 at `app/api/teams/route.ts:6` |

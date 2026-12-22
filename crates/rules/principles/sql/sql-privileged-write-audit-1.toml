@@ -1,5 +1,5 @@
 id = "SQL-PRIVILEGED-WRITE-AUDIT-1"
-version = 4
+version = 5
 title = "A privileged write (a role grant, a permission change, a financial adjustment, an admin override) leaves an append-only audit-log entry, not just the mutated row"
 domain = "sql"
 layer = "universal"
@@ -61,7 +61,7 @@ In the same transaction as `<privileged action>`, insert a row into an append-on
 before and after the change and a timestamp. Do not rely on a best-effort write from application code outside the
 transaction: perform the insert as part of the same database transaction (a trigger, or an explicit statement
 inside the same SECURITY DEFINER function) so the audit entry cannot be silently skipped by a failure or a future
-code path that forgets it. Verify by performing the privileged action and confirming a corresponding audit-log row
+code path that forgets it. When the app has only a client that can't hold a transaction over two calls, such as the Supabase client, that transaction is a database function that only the server calls. PostgreSQL lets every role call a new function, so without the next step anyone could run it. Take the right to call it from `public`, `anon` and `authenticated` and set its `search_path`. Then grant it to the server's own role, such as `service_role`, and confirm that a call with the public key is refused. An app that opens the transaction in its own code needs no such function. Verify by performing the privileged action and confirming a corresponding audit-log row
 exists capturing the prior state, even after the underlying row is changed again or deleted.
 """
 effort = "medium"
