@@ -23,19 +23,39 @@ struct Fix {
     gone: &'static [&'static str],
 }
 
-const FIXES: &[Fix] = &[Fix {
-    rule: "PYTHON-FASTAPI-PYDANTIC-MODELS-1",
-    silent: &["either as the return type annotation of the function or as `response_model`"],
-    reported: &[
-        "ORM objects and raw dicts are never accepted as request bodies",
-        "with neither a return type annotation nor a `response_model`",
-    ],
-    gone: &[
-        "every endpoint that returns data declares a `response_model` Pydantic schema",
-        "directly with no response_model\"",
-        "https://fastapi.tiangolo.com/tutorial/request-body/",
-    ],
-}];
+const FIXES: &[Fix] = &[
+    Fix {
+        rule: "PYTHON-FASTAPI-PYDANTIC-MODELS-1",
+        silent: &[
+            "either as the return type annotation of the function or as `response_model`",
+        ],
+        reported: &[
+            "ORM objects and raw dicts are never accepted as request bodies",
+            "with neither a return type annotation nor a `response_model`",
+        ],
+        gone: &[
+            "every endpoint that returns data declares a `response_model` Pydantic schema",
+            "directly with no response_model\"",
+            "https://fastapi.tiangolo.com/tutorial/request-body/",
+        ],
+    },
+    Fix {
+        rule: "PYTHON-DJANGO-CSRF-AUTH-1",
+        silent: &[
+            "through `LoginRequiredMiddleware` (Django 5.1+)",
+            "`permission_classes` that require authentication",
+        ],
+        reported: &[
+            "A view that has none of these and is not explicitly intended to be public is a missing gate",
+            "is not removed or bypassed globally",
+            "exempts its own views from this middleware",
+        ],
+        gone: &[
+            "Any view that neither declares `@login_required` / `LoginRequiredMixin` nor is explicitly intended to be public",
+            "so every view that should be private must declare it explicitly",
+        ],
+    },
+];
 
 /// Everything of `rule` that an inspection hands to the model.
 fn judged_text(rule: &Rule) -> String {
