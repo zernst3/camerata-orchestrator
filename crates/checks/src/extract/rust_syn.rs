@@ -729,7 +729,7 @@ fn tokens_require_test(tokens: proc_macro2::TokenStream, negated: bool) -> bool 
     false
 }
 
-fn is_test_only(attrs: &[syn::Attribute]) -> bool {
+pub(crate) fn is_test_only(attrs: &[syn::Attribute]) -> bool {
     attrs.iter().any(is_test_attribute)
 }
 
