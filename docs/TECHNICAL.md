@@ -5791,6 +5791,28 @@ rendered-text check is proved end to end on a real compiled PDF in the normal te
 its text and refused. It needs typst, which every CI test job installs, and fails naming typst
 where typst is missing (`camerata_test_env::require_typst`); it is never ignored or skipped.
 
+**Each file is swept once (#1715).** The gate reads a package twice: before the PDF is compiled
+(`held_refusal`, around a stand-in PDF) and over the archive that ships (`release`). Between the two
+only the PDF and the manifest that states its hash change. Each pass still builds and reads its own
+archive and runs all the checks; what the second pass does not repeat is a sweep of bytes that were
+already swept. The package keeps, for the export it belongs to and nowhere else, what the five
+sweeps found in each file (`release_gate/sweeps.rs`: secrets, text style, operator-only names,
+operator paths and the run's key values). An answer is kept for the SHA-256 of the exact bytes, the
+file's name, the sweep and what the sweep held the file against (the operator's folders, the run's
+key values), so a file, a folder list or a key value record that changed after the first pass has no
+answer and is swept. The whole list of problems is kept, a file that could not be read included, so
+the sweeps stay fail closed. The PDF is never kept. `camerata release-gate` starts with nothing
+kept. Inside a pass the workbook is parsed once for the checks that read it
+(`archive::WorkbookReadOnce`, by the hash of its bytes) and the PDF's text is extracted once. The
+secrets check reads a JSON file as given, with zero-width characters stripped and with split keys
+closed up: the second and third search now read only the strings that differ (`only_changed`). The
+judge is a test: `a_bad_package_is_refused_as_the_gate_before_refused_it` holds the gate to the old
+path, every sweep over every file on every pass, on a set of bad packages, spoiled before the first
+pass and between the two. `an_export_sweeps_each_file_once_and_reads_the_workbook_once_a_pass` bounds
+the work by a count. An export of 8,500 decided findings in 13 repositories took 151 s before and 44 s
+after on the same machine, and the two packages are the same byte for byte except for the engine
+commit they state.
+
 **What is in the product package** (`build_product_zip` in `crates/server/src/lib.rs`, the expected
 set in `release_gate/consistency.rs` `dataset_set_problems`; the gate refuses a missing promised
 file and an unexpected one). `<stem>` is `camerata-inspection-{repo}-{sha}`.

@@ -116,6 +116,40 @@ fn map_json_strings(value: &mut Value, f: &dyn Fn(&str) -> String) {
     }
 }
 
+/// `after` (a copy of `before` with its strings mapped) with every part that is the same in both
+/// left out as `null`, each remaining string at the place it had. An object whose KEYS changed is
+/// kept whole: every path below it reads differently.
+fn only_changed(before: &Value, after: Value) -> Value {
+    match (before, after) {
+        (Value::String(b), Value::String(a)) if *b != a => Value::String(a),
+        (Value::Array(b), Value::Array(a)) => {
+            let items: Vec<Value> = b.iter().zip(a).map(|(b, a)| only_changed(b, a)).collect();
+            if items.iter().all(Value::is_null) {
+                Value::Null
+            } else {
+                Value::Array(items)
+            }
+        }
+        (Value::Object(b), Value::Object(a)) => {
+            if !b.keys().eq(a.keys()) {
+                return Value::Object(a);
+            }
+            let fields: serde_json::Map<String, Value> = b
+                .values()
+                .zip(a)
+                .map(|(b, (key, a))| (key, only_changed(b, a)))
+                .filter(|(_, item)| !item.is_null())
+                .collect();
+            if fields.is_empty() {
+                Value::Null
+            } else {
+                Value::Object(fields)
+            }
+        }
+        _ => Value::Null,
+    }
+}
+
 /// The characters a key is made of.
 fn is_key_char(c: char) -> bool {
     c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '+' | '/' | '=')
@@ -156,6 +190,10 @@ pub fn json_problems(file: &str, value: &Value) -> Vec<Problem> {
     });
     let mut closed = stripped.clone();
     map_json_strings(&mut closed, &close_split_key_spaces);
+    // Most strings read the same all three ways. What is the same is searched once: the same text
+    // at the same place gives the same hits, and a hit is reported once ([`only_changed`]).
+    let closed = only_changed(&stripped, closed);
+    let stripped = only_changed(value, stripped);
     let mut seen: HashSet<(String, String, String)> = HashSet::new();
     let mut problems = Vec::new();
     for (doc, is_closed) in [(value, false), (&stripped, false), (&closed, true)] {
@@ -585,4 +623,103 @@ pub fn pdf_text_problems(file: &str, text: &str) -> Vec<Problem> {
         }
     }
     problems
+}
+
+/// [`json_problems`] as it was before #1715, all three copies searched whole: the judge the tests
+/// hold it to.
+#[cfg(test)]
+pub(super) fn json_problems_searching_every_copy(file: &str, value: &Value) -> Vec<Problem> {
+    let mut stripped = value.clone();
+    map_json_strings(&mut stripped, &|s| {
+        crate::report_export::strip_zero_width(s).into_owned()
+    });
+    let mut closed = stripped.clone();
+    map_json_strings(&mut closed, &close_split_key_spaces);
+    let mut seen: HashSet<(String, String, String)> = HashSet::new();
+    let mut problems = Vec::new();
+    for (doc, is_closed) in [(value, false), (&stripped, false), (&closed, true)] {
+        for hit in camerata_secrets::find_secret_hits_in_json(doc) {
+            if is_closed && !hit.shape.is_vendor_shaped() {
+                continue;
+            }
+            let evidence = hit.form.split_whitespace().collect::<Vec<_>>().join(" ");
+            if !seen.insert((
+                hit.path.clone(),
+                hit.shape.label().to_string(),
+                evidence.clone(),
+            )) {
+                continue;
+            }
+            problems.push(Problem::new(
+                file,
+                hit.path,
+                present_message(hit.shape, hit.twin.as_ref()),
+                Some(evidence),
+            ));
+        }
+    }
+    problems
+}
+
+#[cfg(test)]
+mod copy_tests {
+    use super::*;
+    use camerata_secrets::{fixtures::planted, SecretShape};
+    use serde_json::json;
+
+    fn strings_in(value: &Value) -> usize {
+        match value {
+            Value::String(_) => 1,
+            Value::Array(items) => items.iter().map(strings_in).sum(),
+            Value::Object(map) => map.values().map(strings_in).sum(),
+            _ => 0,
+        }
+    }
+
+    /// Of a large document only the strings that read differently are searched again, at the
+    /// place they had.
+    #[test]
+    fn only_the_strings_that_read_differently_are_searched_again() {
+        let mut rows: Vec<Value> = (0..2_000)
+            .map(|i| json!({ "title": format!("row {i}"), "places": ["a", "b"], "line": i }))
+            .collect();
+        rows[1_500]["places"][1] = json!("held b\u{200b}ack");
+        let before = json!({ "findings": rows });
+        let mut after = before.clone();
+        map_json_strings(&mut after, &|s| {
+            crate::report_export::strip_zero_width(s).into_owned()
+        });
+        let left = only_changed(&before, after);
+        assert_eq!(strings_in(&left), 1);
+        assert_eq!(left["findings"][1_500]["places"][1], "held back");
+        assert_eq!(only_changed(&before, before.clone()), Value::Null);
+    }
+
+    /// The same problems, in the same order, as the search of all three copies whole.
+    #[test]
+    fn a_hidden_key_is_found_where_the_search_of_every_copy_finds_it() {
+        let key = planted(SecretShape::StripeLiveSecretKey).value;
+        let (head, tail) = key.split_at(14);
+        let hidden = format!("{head}\u{200b}{tail}");
+        let (head, tail) = key.split_at(16);
+        let split = format!("{head} {tail}");
+        let both = format!("{}\u{200b}{} {tail}", &head[..12], &head[12..]);
+        let mut under_a_key = serde_json::Map::new();
+        under_a_key.insert(hidden.clone(), json!([key, "plain", { "deep": split }]));
+        under_a_key.insert("ze\u{200b}ro".to_string(), json!({ "deep": key }));
+        let mut found = 0;
+        for doc in [
+            json!("plain"),
+            json!(split),
+            json!({ "a": key, "b": [hidden, split, both, { "c": hidden }], "d": "the Supabase X1y2Z3 key" }),
+            json!([null, 7, { "a": [["x"], [split]] }, key]),
+            Value::Object(under_a_key),
+            json!({ (split.clone()): { "x": key, "y": hidden }, "y": "sk_live_ in prose" }),
+        ] {
+            let judge = json_problems_searching_every_copy("f.json", &doc);
+            assert_eq!(json_problems("f.json", &doc), judge);
+            found += judge.len();
+        }
+        assert!(found >= 12, "the documents hold hidden keys: {found}");
+    }
 }
