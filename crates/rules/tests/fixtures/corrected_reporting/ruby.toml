@@ -22,3 +22,11 @@ unsafe = "User.where(\"name = '#{params[:name]}'\")"
 unsafe_text = "String interpolation (`\"#{variable}\"`) and string concatenation (`'col = ' + value`) inside any SQL fragment are forbidden"
 not_a_fault = "sanitize-sql-for-conditions"
 gone = ["where('status = ? AND role = :role'", "Rubocop-Rails rule", "manually sanitize"]
+
+[[case]]
+rule = "RUBY-TESTING-DESCRIBE-NAMING-1"
+correct = "RSpec.describe \"Users\", type: :request do"
+correct_text = "Request, system, feature, routing and view specs have no class under test and take a string"
+unsafe = "RSpec.describe 'User' do in spec/models/user_spec.rb"
+unsafe_text = "In unit specs the top-level describe takes the class constant (not a string like 'User')"
+gone = ["never a string like 'User'", "mechanically enforce all four"]

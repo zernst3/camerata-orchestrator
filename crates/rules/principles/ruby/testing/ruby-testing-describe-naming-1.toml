@@ -1,24 +1,24 @@
 id = "RUBY-TESTING-DESCRIBE-NAMING-1"
-version = 4
-title = "describe uses the class constant; nested describe uses #method or .method; context starts with when/with/without"
+version = 5
+title = "describe uses the class constant in unit specs; nested describe uses #method or .method; context starts with when/with/without"
 domain = "ruby:testing"
 layer = "language"
 enforcement = "mechanical"
 kind = "defect"
 inspectable = true
 default = true
-qualifies = "Enforced by rubocop-rspec cops RSpec/DescribeClass (top-level describe must be a constant), RSpec/DescribeMethod (#/. prefix on method name), RSpec/ContextWording (context prefix list), and RSpec/ExampleWording (no 'should'/'will' in it blocks). Conformance holds when all four cops report no offenses."
+qualifies = "Enforced by rubocop-rspec cops RSpec/DescribeClass (top-level describe must be a constant, except in request, system, feature, routing and view specs), RSpec/DescribeMethod (#/. prefix on a method name given as second argument of the top-level describe, a nested describe is not checked), RSpec/ContextWording (context prefix list), and RSpec/ExampleWording (no 'should'/'will' in it blocks). Conformance holds when all four cops report no offenses."
 verification = "grounded"
 
 [decision]
 question = "How should describe, context, and it blocks be named in RSpec?"
 default = "class-and-method-naming"
-why = "RSpec generates human-readable failure messages by concatenating the describe, context and it strings: 'User#authenticate when the password is correct returns the token'. This sentence only makes grammatical sense if the describe block names the class (User), the nested describe names the method with the Ruby-doc prefix (#authenticate for instance methods, .find for class methods), and the context block starts with a conditional phrase (when/with/without). Using # and . mirrors Ruby's own documentation conventions (ri User#authenticate) and makes the spec tree a literate index of the API surface. Contexts starting with 'logged in' instead of 'when logged in' produce ambiguous output. it blocks that begin with 'should return' add a word ('should') that belongs to the expectation style already expressed by expect().to, not to the description string. The rubocop-rspec cops RSpec/DescribeClass, RSpec/DescribeMethod, RSpec/ContextWording, and RSpec/ExampleWording mechanically enforce all four conventions."
+why = "RSpec generates human-readable failure messages by concatenating the describe, context and it strings: 'User#authenticate when the password is correct returns the token'. This sentence only makes grammatical sense if the describe block names the class (User), the nested describe names the method with the Ruby-doc prefix (#authenticate for instance methods, .find for class methods), and the context block starts with a conditional phrase (when/with/without). Using # and . mirrors Ruby's own documentation conventions (ri User#authenticate) and makes the spec tree a literate index of the API surface. Contexts starting with 'logged in' instead of 'when logged in' produce ambiguous output. it blocks that begin with 'should return' add a word ('should') that belongs to the expectation style already expressed by expect().to, not to the description string. The rubocop-rspec cops RSpec/DescribeClass, RSpec/DescribeMethod, RSpec/ContextWording, and RSpec/ExampleWording enforce these conventions, except the prefix on a nested describe, which is left to review."
 
 [[option]]
 id = "class-and-method-naming"
 label = "describe ClassName; nested describe '#method'/.method; context 'when ...'; it 'returns ...'"
-directive = "Top-level describe takes the class constant (never a string like 'User'): describe User do. Nested describe blocks that zoom in on a method use '#method_name' for instance methods or '.method_name' for class methods: describe '#authenticate' do. Context blocks explain the precondition and start with 'when', 'with' or 'without': context 'when the password is correct' do. The it block description states the outcome in present tense without leading 'should' or 'will': it 'returns a signed JWT' do. Use is_expected.to rather than expect(subject).to in one-liner examples. Keep it descriptions under 40 characters; if longer, extract a context."
+directive = "In unit specs the top-level describe takes the class constant (not a string like 'User'): describe User do. Request, system, feature, routing and view specs have no class under test and take a string: RSpec.describe 'Users', type: :request do. Nested describe blocks that zoom in on a method use '#method_name' for instance methods or '.method_name' for class methods: describe '#authenticate' do. Context blocks explain the precondition and start with 'when', 'with' or 'without': context 'when the password is correct' do. The it block description states the outcome in present tense without leading 'should' or 'will': it 'returns a signed JWT' do. Use is_expected.to rather than expect(subject).to in one-liner examples. Keep it descriptions under 40 characters; if longer, extract a context."
 remediation = """
 Rename the top-level describe to the class constant (describe User, not describe 'User'), nested describes for methods to '#method_name' (instance) or '.method_name' (class), and context blocks to start with when/with/without. Verify by confirming the spec file's describe/context blocks follow this naming and the RSpec/Rubocop naming cop passes.
 """
@@ -29,7 +29,7 @@ why = "Produces readable failure messages, mirrors Ruby docs conventions, and is
 id = "freeform-strings"
 violates = true
 label = "Use arbitrary strings for all describe/context/it blocks"
-directive = "Describe blocks take any string; no convention on # vs . prefix or context wording."
+directive = "In unit specs describe blocks take any string; no convention on # vs . prefix or context wording."
 why = "Freeform describe strings produce failure output that names neither the method nor the condition under test, so a failing example in CI gives no indication of what broke without opening the file. rubocop-rspec's naming cops cannot check the suite either, so the inconsistency spreads unchecked."
 
 [[sources]]
