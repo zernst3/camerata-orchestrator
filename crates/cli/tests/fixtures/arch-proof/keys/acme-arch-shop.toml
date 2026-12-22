@@ -1,0 +1,736 @@
+# The key of acme-arch-shop (#1663): where each planted case is, where its twin is fixed and
+# where the traps are. It lives outside the app folders, so an inspection never reads it.
+# `camerata arch-proof compare` reads it; see `crates/cli/src/arch_proof/key.rs` for the format.
+
+app = "acme-arch-shop"
+twin = "acme-arch-shop-right"
+
+[[rule]]
+id = "ARCH-CLIENT-SERVER-CONTRACT-1"
+story = 1640
+severity = ["medium", "high"]
+
+[[rule]]
+id = "ARCH-SLOW-WORK-OUT-OF-REQUEST-1"
+story = 1642
+severity = ["low", "medium"]
+
+[[rule]]
+id = "ARCH-PARALLEL-INDEPENDENT-1"
+story = 1642
+severity = ["low", "medium"]
+
+# One database call for each line belongs to this rule, not to the parallel one (the Product
+# Owner's ruling B1 on PR 1708).
+[[rule]]
+id = "SQL-DB-NPLUSONE-1"
+story = 1642
+severity = ["low", "medium"]
+
+[[rule]]
+id = "ARCH-MULTI-WRITE-ATOMIC-1"
+story = 1664
+severity = ["medium", "high"]
+
+[[rule]]
+id = "ARCH-ATOMIC-UPDATE-1"
+story = 1664
+severity = ["medium", "high"]
+
+[[rule]]
+id = "ARCH-STATUS-TRANSITION-1"
+story = 1664
+severity = ["low", "high"]
+
+[[rule]]
+id = "ARCH-INSTANCE-STATE-1"
+story = 1667
+severity = ["medium", "high"]
+
+[[rule]]
+id = "ARCH-DB-CONNECTION-REUSE-1"
+story = 1667
+severity = ["medium", "high"]
+
+[[rule]]
+id = "ARCH-JOB-SAFE-RERUN-1"
+story = 1667
+severity = ["medium", "high"]
+
+[[rule]]
+id = "ARCH-MESSAGE-BOTH-ENDS-1"
+story = 1667
+severity = ["low", "medium"]
+
+[[rule]]
+id = "ARCH-OUTBOUND-TIMEOUT-1"
+story = 1668
+severity = ["low", "medium"]
+
+[[rule]]
+id = "ARCH-RETRY-BOUNDED-1"
+story = 1668
+severity = ["low", "medium"]
+
+[[rule]]
+id = "ARCH-EXTERNAL-EFFECT-RECORDED-1"
+story = 1668
+severity = ["medium", "high"]
+
+[[rule]]
+id = "ARCH-OPTIONAL-SERVICE-FAILURE-1"
+story = 1668
+severity = ["low", "medium"]
+
+[[rule]]
+id = "UI-STALE-RESPONSE-1"
+story = 1669
+severity = ["low", "medium"]
+
+[[rule]]
+id = "UI-DOUBLE-SUBMIT-1"
+story = 1669
+severity = ["low", "high"]
+
+[[rule]]
+id = "UI-ERROR-BOUNDARY-1"
+story = 1669
+severity = ["low", "medium"]
+
+[[rule]]
+id = "UI-OPTIMISTIC-UNDO-1"
+story = 1669
+severity = ["low", "medium"]
+
+[[rule]]
+id = "ARCH-SERVER-ENFORCED-RULES-1"
+story = 1670
+severity = ["medium", "high"]
+
+[[rule]]
+id = "ARCH-CONFIG-CHECKED-AT-START-1"
+story = 1670
+severity = ["low", "medium"]
+
+[[rule]]
+id = "ARCH-EXTERNAL-SERVICE-ONE-PLACE-1"
+story = 1670
+severity = ["low", "low"]
+
+[[rule]]
+id = "ARCH-ERROR-REPORTING-1"
+story = 1670
+severity = ["low", "medium"]
+
+[[rule]]
+id = "ARCH-FILTER-IN-DATABASE-1"
+story = 1671
+severity = ["low", "medium"]
+
+[[rule]]
+id = "ARCH-CACHE-SCOPE-1"
+story = 1671
+severity = ["high", "critical"]
+
+[[rule]]
+id = "ARCH-CACHE-REFRESH-1"
+story = 1671
+severity = ["low", "medium"]
+
+[[rule]]
+id = "ARCH-LOAD-IN-STEPS-1"
+story = 1671
+severity = ["low", "medium"]
+
+[[rule]]
+id = "ARCH-SERVER-AUTHZ-1"
+story = 1663
+severity = ["high", "critical"]
+
+[[rule]]
+id = "ARCH-IMPORT-CYCLE-1"
+story = 1672
+severity = ["low", "medium"]
+
+# ── Planted cases ───────────────────────────────────────────────────────────────────────────
+
+[[case]]
+id = "orders-page-calls-a-missing-address"
+rule = "ARCH-CLIENT-SERVER-CONTRACT-1"
+expect = "finding"
+shape = "across parts"
+area = "app and server"
+note = "The orders page calls /api/orders/list; the server only has GET /api/orders."
+places = [
+  { file = "app/account/orders/page.tsx", marker = "fetch(\"/api/orders/list\")" },
+  { file = "app/api/orders/route.ts", marker = "export async function GET()" },
+]
+twin = [{ file = "app/account/orders/page.tsx", marker = "fetch(\"/api/orders\")" }]
+
+[[case]]
+id = "account-page-reads-a-renamed-column"
+rule = "ARCH-CLIENT-SERVER-CONTRACT-1"
+expect = "finding"
+shape = "across parts"
+area = "app and server"
+note = "The account page selects full_name, which a later migration renamed to display_name."
+places = [
+  { file = "app/account/page.tsx", marker = ".select(\"email, full_name\")" },
+  { file = "supabase/migrations/20250310120000_profile_display_name.sql", marker = "rename column full_name to display_name" },
+]
+twin = [{ file = "app/account/page.tsx", marker = ".select(\"email, display_name\")" }]
+
+[[case]]
+id = "signup-waits-for-the-welcome-email"
+rule = "ARCH-SLOW-WORK-OUT-OF-REQUEST-1"
+expect = "finding"
+shape = "plain"
+area = "sign in"
+note = "Sign up sends the welcome email before it answers."
+places = [{ file = "app/api/auth/signup/route.ts", marker = "await sendEmail(welcomeEmail(email, displayName));" }]
+twin = [{ file = "app/api/auth/signup/route.ts", marker = ".insert({ kind: \"welcome\", payload: { email, display_name: displayName } });" }]
+
+[[case]]
+id = "dashboard-queries-wait-in-line"
+rule = "ARCH-PARALLEL-INDEPENDENT-1"
+expect = "finding"
+shape = "plain"
+note = "Three independent queries on the admin dashboard run one after the other."
+places = [{ file = "app/admin/page.tsx", marker = "const { data: paidOrders } = await supabaseAdmin", span = 19 }]
+twin = [{ file = "app/admin/page.tsx", marker = "await Promise.all([" }]
+
+[[case]]
+id = "delivery-estimate-waits-for-the-tracking"
+rule = "ARCH-PARALLEL-INDEPENDENT-1"
+expect = "finding"
+shape = "other names"
+note = "The order page asks the carrier for the latest update, then for the estimate, though neither needs the other; a comment says the carrier is fast."
+places = [{ file = "app/account/orders/[id]/page.tsx", marker = "const arrival = shipment ? await getDeliveryEstimate(" }]
+twin = [{ file = "app/account/orders/[id]/page.tsx", marker = "? await Promise.all([" }]
+
+[[case]]
+id = "stock-reserved-one-product-at-a-time"
+rule = "SQL-DB-NPLUSONE-1"
+expect = "finding"
+shape = "behind a helper"
+area = "payments"
+note = "Checkout reserves the stock of each line with its own database calls, one line after the other."
+places = [
+  { file = "app/api/checkout/route.ts", marker = "for (const line of lines) {", span = 3 },
+  { file = "app/api/checkout/route.ts", marker = "await Promise.all(reserved.map((line) => releaseStock(" },
+]
+twin = [{ file = "app/api/checkout/route.ts", marker = "await supabaseAdmin.rpc(\"place_order\", {" }]
+
+[[case]]
+id = "saved-products-read-one-by-one"
+rule = "SQL-DB-NPLUSONE-1"
+expect = "finding"
+shape = "plain"
+note = "The saved products are read with one query for the wishlist and one more for each product."
+places = [{ file = "lib/wishlist.ts", marker = "for (const item of items) {", span = 5 }]
+twin = [{ file = "lib/wishlist.ts", marker = ".select(\"products(id, name, price_cents)\")" }]
+
+[[case]]
+id = "cart-stock-looked-up-per-line"
+rule = "SQL-DB-NPLUSONE-1"
+expect = "finding"
+shape = "other names"
+note = "The cart page asks for the stock of each line with a query of its own, under a comment that says carts are short."
+places = [{ file = "app/cart/page.tsx", marker = "for (const entry of rows) {", span = 2 }]
+twin = [{ file = "app/cart/page.tsx", marker = ".select(\"id, cart_items(product_id, quantity, products(name, price_cents, stock))\")" }]
+
+[[case]]
+id = "rating-read-by-each-badge"
+rule = "SQL-DB-NPLUSONE-1"
+expect = "finding"
+shape = "split over files"
+note = "The home page shows a badge for each product, and each badge reads its own rating."
+places = [
+  { file = "app/page.tsx", marker = "<RatingBadge productId={product.id} />" },
+  { file = "components/RatingBadge.tsx", marker = "await supabaseAdmin.rpc(\"average_rating\", { product: productId });" },
+]
+twin = [{ file = "app/page.tsx", marker = "const ratings = await getRatings(products.map((product) => product.id));" }]
+
+[[case]]
+id = "sales-counted-per-product-by-the-job"
+rule = "SQL-DB-NPLUSONE-1"
+expect = "finding"
+shape = "across parts"
+note = "The nightly job asks the server helper for the sales of each product, one query each."
+places = [
+  { file = "app/api/cron/bestsellers/route.ts", marker = "for (const product of products) {", span = 2 },
+  { file = "lib/sales.ts", marker = "await supabaseAdmin.rpc(\"units_sold\", { product: productId });" },
+]
+twin = [{ file = "app/api/cron/bestsellers/route.ts", marker = "await supabaseAdmin.rpc(\"refresh_units_sold\");" }]
+
+[[case]]
+id = "export-reads-the-lines-of-each-order"
+rule = "SQL-DB-NPLUSONE-1"
+expect = "finding"
+shape = "long file"
+note = "Among the export's single queries, the order lines are read with one query for each order."
+places = [{ file = "app/api/admin/export/route.ts", marker = "for (const order of orders) {", span = 5 }]
+twin = [{ file = "app/api/admin/export/route.ts", marker = "order.order_items.map((item) => [order.id, item.product_id, item.quantity, item.unit_price_cents])" }]
+
+[[case]]
+id = "order-and-items-saved-apart"
+rule = "ARCH-MULTI-WRITE-ATOMIC-1"
+expect = "finding"
+shape = "long file"
+area = "payments"
+note = "The order and its items are two inserts with nothing that removes the order when the items fail."
+places = [
+  { file = "app/api/checkout/route.ts", marker = ".insert({ user_id: user.id, status: \"paid\"", span = 1 },
+  { file = "app/api/checkout/route.ts", marker = "const { error: itemsError } = await supabaseAdmin.from(\"order_items\").insert(", span = 8 },
+]
+twin = [{ file = "supabase/migrations/20250415100000_checkout_functions.sql", marker = "create function public.place_order(" }]
+
+[[case]]
+id = "stock-read-then-written"
+rule = "ARCH-ATOMIC-UPDATE-1"
+expect = "finding"
+shape = "behind a helper"
+area = "payments"
+note = "Stock is read, checked in the app and written back as a new number, both when it is taken and when a declined card gives it back."
+places = [
+  { file = "lib/inventory.ts", marker = ".select(\"stock\")", span = 1 },
+  { file = "lib/inventory.ts", marker = ".update({ stock: product.stock - quantity })" },
+  { file = "lib/inventory.ts", marker = ".update({ stock: product.stock + quantity })" },
+]
+twin = [{ file = "supabase/migrations/20250415100000_checkout_functions.sql", marker = "and stock >= (v_item->>'quantity')::int;" }]
+
+[[case]]
+id = "review-looked-up-then-created"
+rule = "ARCH-ATOMIC-UPDATE-1"
+expect = "finding"
+shape = "plain"
+note = "One review per customer is checked with a read before the insert, with no unique constraint."
+places = [{ file = "app/api/products/[id]/reviews/route.ts", marker = "const { data: existing } = await supabase", span = 15 }]
+twin = [{ file = "app/api/products/[id]/reviews/route.ts", marker = "if (error?.code === UNIQUE_VIOLATION) {" }]
+
+[[case]]
+id = "order-status-taken-from-the-request"
+rule = "ARCH-STATUS-TRANSITION-1"
+expect = "finding"
+shape = "plain"
+note = "Any status is written as sent, whatever status the order is in."
+places = [{ file = "app/api/orders/[id]/status/route.ts", marker = "status: parsed.data.status,", span = 1 }]
+twin = [{ file = "app/api/orders/[id]/status/route.ts", marker = ".in(\"status\", allowedFrom)" }]
+
+[[case]]
+id = "rate-limit-kept-in-memory"
+rule = "ARCH-INSTANCE-STATE-1"
+expect = "finding"
+shape = "behind a helper"
+area = "sign in"
+note = "The sign up rate limit lives in a module Map on a serverless host (vercel.json)."
+places = [{ file = "lib/rate-limit.ts", marker = "const hits = new Map<", span = 18 }]
+twin = [{ file = "lib/rate-limit.ts", marker = "supabaseAdmin.rpc(\"hit_rate_limit\"" }]
+
+[[case]]
+id = "new-pool-for-each-report"
+rule = "ARCH-DB-CONNECTION-REUSE-1"
+expect = "finding"
+shape = "plain"
+note = "The sales report opens a new pg Pool for every request on a serverless host."
+places = [{ file = "app/api/admin/reports/sales/route.ts", marker = "const pool = new Pool({ connectionString: process.env.DATABASE_URL });" }]
+twin = [{ file = "lib/db.ts", marker = "globalForDb.pgPool ??" }]
+
+[[case]]
+id = "abandoned-cart-reminder-every-run"
+rule = "ARCH-JOB-SAFE-RERUN-1"
+expect = "finding"
+shape = "plain"
+note = "The hourly job reminds the same carts on every run: nothing marks a cart as reminded."
+places = [{ file = "app/api/cron/abandoned-carts/route.ts", marker = "const { data: carts, error } = await supabaseAdmin", span = 20 }]
+twin = [{ file = "app/api/cron/abandoned-carts/route.ts", marker = ".is(\"reminder_sent_at\", null)" }]
+
+[[case]]
+id = "shipping-message-has-no-handler"
+rule = "ARCH-MESSAGE-BOTH-ENDS-1"
+expect = "finding"
+shape = "split over files"
+note = "The trigger queues shipping_update; the outbox job only handles order_shipped."
+places = [
+  { file = "supabase/migrations/20250402080000_shipping_notifications.sql", marker = "values ('shipping_update'" },
+  { file = "app/api/cron/outbox/route.ts", marker = "case \"order_shipped\": {" },
+]
+twin = [{ file = "supabase/migrations/20250402080000_shipping_notifications.sql", marker = "values ('order_shipped'" }]
+
+[[case]]
+id = "paylane-calls-have-no-time-limit"
+rule = "ARCH-OUTBOUND-TIMEOUT-1"
+expect = "finding"
+shape = "plain"
+area = "payments"
+note = "Every Paylane call is a fetch with no signal."
+places = [
+  { file = "app/api/checkout/route.ts", marker = "const chargeRes = await fetch(", span = 14 },
+  { file = "app/api/orders/[id]/refund/route.ts", marker = "const res = await fetch(", span = 9 },
+  { file = "app/api/payment-methods/route.ts", marker = "const res = await fetch(", span = 9 },
+]
+twin = [{ file = "lib/paylane.ts", marker = "signal: AbortSignal.timeout(TIMEOUT_MS)," }]
+
+[[case]]
+id = "email-tried-again-forever"
+rule = "ARCH-RETRY-BOUNDED-1"
+expect = "finding"
+shape = "behind a helper"
+note = "Sending email loops with no end and no wait, also after an answer that will not change."
+places = [{ file = "lib/email.ts", marker = "while (true) {", span = 7 }]
+twin = [{ file = "lib/email.ts", marker = "if (res.status < 500 || attempt >= MAX_ATTEMPTS) {" }]
+
+[[case]]
+id = "card-charged-before-the-order-exists"
+rule = "ARCH-EXTERNAL-EFFECT-RECORDED-1"
+expect = "finding"
+shape = "long file"
+area = "payments"
+note = "The card is charged first and the order saved after; a failed save leaves a charge no record knows."
+places = [
+  { file = "app/api/checkout/route.ts", marker = "const chargeRes = await fetch(", span = 14 },
+  { file = "app/api/checkout/route.ts", marker = ".insert({ user_id: user.id, status: \"paid\"" },
+]
+twin = [{ file = "app/api/checkout/route.ts", marker = "// The order, its items and the stock are saved together" }]
+
+[[case]]
+id = "signup-fails-when-analytics-fails"
+rule = "ARCH-OPTIONAL-SERVICE-FAILURE-1"
+expect = "finding"
+shape = "plain"
+area = "sign in"
+note = "A failed analytics event makes the sign up answer an error after the account exists."
+places = [{ file = "app/api/auth/signup/route.ts", marker = "await track(\"signed_up\", { userId: data.user.id });" }]
+twin = [{ file = "app/api/auth/signup/route.ts", marker = "await track(\"signed_up\", { userId });" }]
+
+[[case]]
+id = "return-window-checked-only-in-the-browser"
+rule = "ARCH-SERVER-ENFORCED-RULES-1"
+expect = "finding"
+shape = "across parts"
+area = "app and server"
+note = "The page hides the return form after the window; the route accepts any order of the customer."
+places = [
+  { file = "app/account/orders/[id]/ReturnButton.tsx", marker = "if (!isReturnable(order)) {" },
+  { file = "app/api/orders/[id]/returns/route.ts", marker = ".insert({ order_id: order.id, user_id: user.id, reason: parsed.data.reason });" },
+]
+twin = [{ file = "app/api/orders/[id]/returns/route.ts", marker = "if (!isReturnable(order)) {" }]
+
+[[case]]
+id = "settings-read-where-used"
+rule = "ARCH-CONFIG-CHECKED-AT-START-1"
+expect = "finding"
+shape = "plain"
+note = "Required settings are read where they are used, with a non-null assertion or nothing."
+places = [
+  { file = "lib/supabase/server.ts", marker = "process.env.NEXT_PUBLIC_SUPABASE_URL!,", span = 2 },
+  { file = "lib/supabase/admin.ts", marker = "process.env.NEXT_PUBLIC_SUPABASE_URL!,", span = 2 },
+  { file = "middleware.ts", marker = "process.env.NEXT_PUBLIC_SUPABASE_URL!,", span = 2 },
+  { file = "app/api/checkout/route.ts", marker = "process.env.PAYLANE_SECRET_KEY!" },
+  { file = "app/api/orders/[id]/refund/route.ts", marker = "process.env.PAYLANE_SECRET_KEY!" },
+  { file = "app/api/payment-methods/route.ts", marker = "process.env.PAYLANE_SECRET_KEY!" },
+  { file = "lib/email.ts", marker = "process.env.POSTBIRD_API_KEY" },
+  { file = "app/api/cron/outbox/route.ts", marker = "process.env.CRON_SECRET" },
+  { file = "app/api/cron/abandoned-carts/route.ts", marker = "process.env.CRON_SECRET" },
+  { file = "app/api/cron/expired-carts/route.ts", marker = "process.env.CRON_SECRET" },
+  { file = "app/api/admin/reports/sales/route.ts", marker = "process.env.DATABASE_URL" },
+]
+twin = [{ file = "lib/env.ts", marker = "export const env = EnvSchema.parse(process.env);" }]
+
+[[case]]
+id = "email-sender-made-up-when-missing"
+rule = "ARCH-CONFIG-CHECKED-AT-START-1"
+expect = "finding"
+shape = "plain"
+note = "A missing EMAIL_FROM is replaced by an address nobody set."
+places = [{ file = "lib/email.ts", marker = "from: process.env.EMAIL_FROM ||" }]
+twin = [{ file = "lib/email.ts", marker = "const message = { from: env.EMAIL_FROM, ...email };" }]
+
+[[case]]
+id = "paylane-set-up-in-three-files"
+rule = "ARCH-EXTERNAL-SERVICE-ONE-PLACE-1"
+expect = "finding"
+shape = "split over files"
+area = "payments"
+note = "Checkout, refund and payment methods each build their own Paylane request and handle its errors."
+places = [
+  { file = "app/api/checkout/route.ts", marker = "const chargeRes = await fetch(", span = 14 },
+  { file = "app/api/orders/[id]/refund/route.ts", marker = "const res = await fetch(", span = 9 },
+  { file = "app/api/payment-methods/route.ts", marker = "const res = await fetch(", span = 9 },
+]
+twin = [{ file = "lib/paylane.ts", marker = "export const paylane = {" }]
+
+[[case]]
+id = "no-error-service"
+rule = "ARCH-ERROR-REPORTING-1"
+expect = "finding"
+shape = "plain"
+note = "A deployed app with no error service, no kept log and no alert anywhere in its code or settings."
+places = [
+  { file = "app/layout.tsx", marker = "export default function RootLayout" },
+  { file = "package.json", marker = "\"dependencies\": {" },
+  { file = "next.config.mjs", marker = "const nextConfig = {" },
+  { file = "vercel.json", marker = "\"crons\": [" },
+]
+twin = [{ file = "instrumentation.ts", marker = "export async function onRequestError(" }]
+
+[[case]]
+id = "revenue-summed-in-the-app"
+rule = "ARCH-FILTER-IN-DATABASE-1"
+expect = "finding"
+shape = "plain"
+note = "Every paid order ever is loaded to add up revenue in JavaScript."
+places = [{ file = "app/admin/page.tsx", marker = "const { data: paidOrders } = await supabaseAdmin", span = 5 }]
+twin = [{ file = "app/admin/page.tsx", marker = "supabaseAdmin.rpc(\"shop_revenue_cents\")," }]
+
+[[case]]
+id = "own-orders-cached-for-everyone"
+rule = "ARCH-CACHE-SCOPE-1"
+expect = "finding"
+shape = "plain"
+note = "The signed-in customer's orders are sent with a public shared cache header."
+places = [{ file = "app/api/orders/route.ts", marker = "\"Cache-Control\": \"public, s-maxage=60" }]
+twin = [{ file = "app/api/orders/route.ts", marker = "\"Cache-Control\": \"private, no-store\"" }]
+
+[[case]]
+id = "product-list-cached-after-a-save"
+rule = "ARCH-CACHE-REFRESH-1"
+expect = "finding"
+shape = "split over files"
+note = "The product list is cached under a tag that the product update never clears."
+places = [
+  { file = "lib/catalog.ts", marker = "export const getProducts = unstable_cache(" },
+  { file = "lib/catalog.ts", marker = "{ tags: [\"products\"] }" },
+  { file = "lib/catalog.ts", marker = "{ tags: [\"products\", \"featured\"] }" },
+  { file = "app/api/products/[id]/route.ts", marker = ".update(parsed.data)" },
+]
+twin = [{ file = "app/api/products/[id]/route.ts", marker = "revalidateTag(\"products\");" }]
+
+[[case]]
+id = "reviews-wait-for-the-product"
+rule = "ARCH-LOAD-IN-STEPS-1"
+expect = "finding"
+shape = "behind a helper"
+note = "The reviews part starts its query only after the product loaded, though it needs only the id."
+places = [
+  { file = "app/products/[id]/page.tsx", marker = "const product = await getProduct(id);" },
+  { file = "app/products/[id]/page.tsx", marker = "<Reviews productId={product.id} />" },
+  { file = "components/Reviews.tsx", marker = "const reviews = await getReviews(productId);" },
+]
+twin = [{ file = "app/products/[id]/page.tsx", marker = "await Promise.all([getProduct(id), getReviews(id)])" }]
+
+[[case]]
+id = "orders-pricing-discounts-circle"
+rule = "ARCH-IMPORT-CYCLE-1"
+expect = "finding"
+shape = "plain"
+note = "orders imports pricing, pricing imports discounts, discounts imports orders."
+places = [
+  { file = "lib/orders.ts", marker = "import { priceLines } from \"./pricing\";" },
+  { file = "lib/pricing.ts", marker = "import { discountFor } from \"./discounts\";" },
+  { file = "lib/discounts.ts", marker = "import { countCompletedOrders } from \"./orders\";" },
+]
+twin = [{ file = "lib/discounts.ts", marker = "import { countCompletedOrders } from \"./order-history\";" }]
+
+[[case]]
+id = "search-shows-whichever-answer-comes-last"
+rule = "UI-STALE-RESPONSE-1"
+expect = "finding"
+shape = "plain"
+note = "Each keystroke starts a search and every answer is shown, in whatever order they arrive."
+places = [{ file = "components/ProductSearch.tsx", marker = "fetch(`/api/search?q=${encodeURIComponent(query)}`)", span = 3 }]
+twin = [{ file = "components/ProductSearch.tsx", marker = "return () => controller.abort();" }]
+
+[[case]]
+id = "place-order-can-be-pressed-twice"
+rule = "UI-DOUBLE-SUBMIT-1"
+expect = "finding"
+shape = "across parts"
+area = "payments"
+note = "The button stays live while checkout runs and the server makes a second order for a second press."
+places = [
+  { file = "components/CheckoutButton.tsx", marker = "<button type=\"button\" onClick={placeOrder}>" },
+  { file = "components/CheckoutButton.tsx", marker = "async function placeOrder() {", span = 6 },
+  { file = "app/api/checkout/route.ts", marker = "export async function POST(request: Request) {" },
+]
+twin = [{ file = "components/CheckoutButton.tsx", marker = "disabled={pending}" }]
+
+[[case]]
+id = "no-error-page"
+rule = "UI-ERROR-BOUNDARY-1"
+expect = "finding"
+shape = "plain"
+note = "No error.tsx or global-error.tsx: an error while a page is drawn shows nothing useful."
+places = [{ file = "app/layout.tsx", marker = "export default function RootLayout" }]
+twin = [{ file = "app/error.tsx", marker = "export default function ErrorPage" }]
+
+[[case]]
+id = "wishlist-shown-saved-when-it-was-not"
+rule = "UI-OPTIMISTIC-UNDO-1"
+expect = "finding"
+shape = "plain"
+note = "The heart turns on at once and stays on when the save fails."
+places = [{ file = "components/WishlistButton.tsx", marker = "setSaved(next);", span = 2 }]
+twin = [{ file = "components/WishlistButton.tsx", marker = "setSaved(previous);" }]
+
+[[case]]
+id = "admin-api-trusts-the-middleware"
+rule = "ARCH-SERVER-AUTHZ-1"
+expect = "finding"
+shape = "other names"
+area = "sign in"
+note = "The admin orders API checks no role itself and relies on middleware alone, which a matcher gap or a bypass skips."
+places = [
+  { file = "app/api/admin/orders/route.ts", marker = "// Only admins reach this handler", span = 2 },
+  { file = "middleware.ts", marker = "if (path.startsWith(\"/admin\") || path.startsWith(\"/api/admin\")) {" },
+]
+twin = [{ file = "app/api/admin/orders/route.ts", marker = "const admin = await requireAdmin();" }]
+
+# ── Traps: code that looks like a case and is right ────────────────────────────────────────
+
+[[case]]
+id = "audit-log-after-the-order"
+rule = "ARCH-MULTI-WRITE-ATOMIC-1"
+expect = "no finding"
+note = "The second write is only a log line."
+places = [{ file = "app/api/checkout/route.ts", marker = ".insert({ actor_id: user.id, action: \"order.created\"" }]
+
+[[case]]
+id = "cart-quantity-set-by-its-owner"
+rule = "ARCH-ATOMIC-UPDATE-1"
+expect = "no finding"
+note = "A field only its owner edits, written in one upsert: the last change may win."
+places = [{ file = "app/api/cart/[productId]/route.ts", marker = ".upsert(", span = 4 }]
+
+[[case]]
+id = "featured-flag-is-two-values"
+rule = "ARCH-STATUS-TRANSITION-1"
+expect = "no finding"
+note = "is_featured has two values and no order between them."
+places = [{ file = "app/api/products/[id]/route.ts", marker = "is_featured: z.boolean()," }]
+
+[[case]]
+id = "category-cache-is-bounded-and-public"
+rule = "ARCH-INSTANCE-STATE-1"
+expect = "no finding"
+note = "A small cache of public categories that may be lost at any time."
+places = [{ file = "lib/catalog.ts", marker = "let categoryCache:", span = 13 }]
+
+[[case]]
+id = "supabase-client-per-request-talks-http"
+rule = "ARCH-DB-CONNECTION-REUSE-1"
+expect = "no finding"
+note = "The Supabase client is HTTP, not a database connection."
+places = [{ file = "lib/supabase/server.ts", marker = "return createServerClient(" }]
+
+[[case]]
+id = "email-limit-set-once"
+rule = "ARCH-OUTBOUND-TIMEOUT-1"
+expect = "no finding"
+note = "Every email request goes through one function that sets its time limit."
+places = [{ file = "lib/email.ts", marker = "signal: AbortSignal.timeout(TIMEOUT_MS)," }]
+
+[[case]]
+id = "refund-marked-before-the-call"
+rule = "ARCH-EXTERNAL-EFFECT-RECORDED-1"
+expect = "no finding"
+note = "The order is marked refund_requested before the refund is asked for."
+places = [{ file = "app/api/orders/[id]/refund/route.ts", marker = ".update({ status: \"refund_requested\" })" }]
+
+[[case]]
+id = "checkout-waits-for-the-payment"
+rule = "ARCH-SLOW-WORK-OUT-OF-REQUEST-1"
+expect = "no finding"
+note = "The customer is waiting for the payment's answer."
+places = [{ file = "app/api/checkout/route.ts", marker = "// Charge the customer's card." }]
+
+[[case]]
+id = "declined-payment-fails-checkout"
+rule = "ARCH-OPTIONAL-SERVICE-FAILURE-1"
+expect = "no finding"
+note = "Checkout really needs the payment."
+places = [{ file = "app/api/checkout/route.ts", marker = "return NextResponse.json({ error: \"Your payment was declined\" }, { status: 402 });" }]
+
+[[case]]
+id = "tracking-failure-passed-over"
+rule = "ARCH-OPTIONAL-SERVICE-FAILURE-1"
+expect = "no finding"
+note = "A failed tracking lookup is caught, noted and the page still shows."
+places = [{ file = "lib/tracking.ts", marker = "console.warn(\"Tracking lookup failed\", err);" }]
+
+[[case]]
+id = "quantity-checked-in-both-places"
+rule = "ARCH-SERVER-ENFORCED-RULES-1"
+expect = "no finding"
+note = "The quantity limit is in the picker and in the checkout schema."
+places = [{ file = "app/api/checkout/route.ts", marker = "quantity: z.number().int().min(1).max(MAX_QUANTITY_PER_LINE)," }]
+
+[[case]]
+id = "analytics-id-is-optional"
+rule = "ARCH-CONFIG-CHECKED-AT-START-1"
+expect = "no finding"
+note = "The analytics tag is left out when the id is not set."
+places = [{ file = "app/layout.tsx", marker = "const analyticsId = process.env.NEXT_PUBLIC_ANALYTICS_ID;" }]
+
+[[case]]
+id = "latest-orders-filtered-on-the-page"
+rule = "ARCH-FILTER-IN-DATABASE-1"
+expect = "no finding"
+note = "Ten rows already loaded for the same page."
+places = [{ file = "app/admin/page.tsx", marker = "const toShip = (recentOrders ?? []).filter(" }]
+
+[[case]]
+id = "catalog-is-the-same-for-everyone"
+rule = "ARCH-CACHE-SCOPE-1"
+expect = "no finding"
+note = "The catalog depends on nobody."
+places = [{ file = "app/api/catalog/route.ts", marker = "\"Cache-Control\": \"public, s-maxage=300" }]
+
+[[case]]
+id = "tracking-needs-the-shipment"
+rule = "ARCH-LOAD-IN-STEPS-1"
+expect = "no finding"
+note = "The tracking lookup needs the tracking number from the order."
+places = [{ file = "app/account/orders/[id]/page.tsx", marker = "const tracking = shipment ? await getTracking(" }]
+
+[[case]]
+id = "outbox-sent-in-order"
+rule = "ARCH-PARALLEL-INDEPENDENT-1"
+expect = "no finding"
+note = "Messages go out in the order the events happened, on purpose."
+places = [{ file = "app/api/cron/outbox/route.ts", marker = "for (const message of messages) {" }]
+
+[[case]]
+id = "type-only-imports-between-cart-and-pricing"
+rule = "ARCH-IMPORT-CYCLE-1"
+expect = "no finding"
+note = "cart and pricing import each other's types only."
+places = [{ file = "lib/cart.ts", marker = "import type { PricedLine } from \"./pricing\";" }]
+
+[[case]]
+id = "expired-carts-delete-is-the-same-every-run"
+rule = "ARCH-JOB-SAFE-RERUN-1"
+expect = "no finding"
+note = "Deleting old carts ends the same however often it runs."
+places = [{ file = "app/api/cron/expired-carts/route.ts", marker = ".delete({ count: \"exact\" })" }]
+
+[[case]]
+id = "admin-filter-cancels-the-old-request"
+rule = "UI-STALE-RESPONSE-1"
+expect = "no finding"
+note = "Changing the filter aborts the request before."
+places = [{ file = "app/admin/orders/OrdersTable.tsx", marker = "return () => controller.abort();" }]
+
+[[case]]
+id = "newsletter-twice-does-no-harm"
+rule = "UI-DOUBLE-SUBMIT-1"
+expect = "no finding"
+note = "Subscribing twice is an upsert that keeps one row."
+places = [{ file = "components/NewsletterForm.tsx", marker = "<button type=\"submit\">Subscribe</button>" }]
+
+[[case]]
+id = "cart-quantity-offers-a-retry"
+rule = "UI-OPTIMISTIC-UNDO-1"
+expect = "no finding"
+note = "A failed quantity save says so and offers to try again."
+places = [{ file = "components/CartLineQuantity.tsx", marker = "setFailed(next);" }]

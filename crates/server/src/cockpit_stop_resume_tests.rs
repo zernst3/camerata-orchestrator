@@ -386,10 +386,10 @@ fn pieces_of(seen: &[String], key: &str) -> usize {
     seen.iter().filter(|s| s.as_str() == key).count()
 }
 
-/// A spend-limit stop of an app inspection: the pre-flight projection (three pieces at about $3.87
-/// and the joints, about $13.10) is under the $14 approved, so the first piece runs; it costs $6,
-/// and the cost checkpoint pauses the run before the second piece (spent $6, two pieces left,
-/// projected over the $14 approved). The pause keeps the export
+/// A spend-limit stop of an app inspection: the pre-flight projection (three pieces at about
+/// $3.87, the joints, the rule fit judge and the duplicate check, about $14.11) is under the $15
+/// approved, so the first piece runs; it costs $6, and the cost checkpoint pauses the run before
+/// the second piece (spent $6, two pieces left, projected over the $15 approved). The pause keeps the export
 /// locked and the plan says what remains. A resume at a raised limit that is still under the
 /// projection pauses again before any new piece, as the command line does. A resume at a limit
 /// that covers it runs only the two unfinished pieces and the joints, and the lock lifts.
@@ -403,8 +403,8 @@ fn an_app_inspection_paused_by_its_spend_limit_resumes_at_a_raised_limit_and_run
         }
         let rig = rig();
 
-        // ── The inspection, at a $14 limit: paused before the second piece ──────────────────
-        let job = rig.start(Some(14.0)).await;
+        // ── The inspection, at a $15 limit: paused before the second piece ──────────────────
+        let job = rig.start(Some(15.0)).await;
         assert_eq!(job.status, "done", "{:?}", job.message);
         assert_eq!(
             rig.agent.seen(),
@@ -434,7 +434,7 @@ fn an_app_inspection_paused_by_its_spend_limit_resumes_at_a_raised_limit_and_run
         // ── The plan: what remains and its projected cost, with no refusal ──────────────────
         let plan = rig.plan(&run_id).await;
         assert!(plan["refusal"].is_null(), "{plan}");
-        assert_eq!(plan["saved_limit_usd"], 14.0, "{plan}");
+        assert_eq!(plan["saved_limit_usd"], 15.0, "{plan}");
         let remaining = plan["estimate"]["remaining"]
             .as_array()
             .cloned()
@@ -450,7 +450,7 @@ fn an_app_inspection_paused_by_its_spend_limit_resumes_at_a_raised_limit_and_run
 
         // ── A raised limit under the projection ($18): paused again, no new piece ────────────
         let job = rig
-            .resume(&run_id, Some(16.5))
+            .resume(&run_id, Some(17.5))
             .await
             .unwrap_or_else(|(s, why)| {
                 panic!("a raised limit on a paused run is accepted: {s} {why}")

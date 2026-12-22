@@ -154,6 +154,8 @@ fn report(
         recommendations_by_repo: Vec::new(),
         conventions: Vec::new(),
         patterns_across_services: Default::default(),
+        system_map: None,
+        architecture_review: None,
         volume_by_repo: Default::default(),
         repos: vec!["acme/webhooks".to_string()],
         stacks: Vec::new(),
@@ -179,6 +181,7 @@ fn report(
         recommendations: HashMap::new(),
         failed_passes,
         ledger,
+        ai_call_map: Default::default(),
     }
 }
 
@@ -204,6 +207,7 @@ async fn export_text(regeneration_down: bool) -> (String, Vec<camerata_server::o
         fix_model: None,
         clone_judge_model: None,
         consensus: false,
+        batch_highlight_budget: Default::default(),
     });
     let (findings, _proposed, _recs, failed_passes, stage_samples) = ai_audit::audit_repo(
         &stub,

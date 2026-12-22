@@ -29,6 +29,7 @@
 //! alike, from the same rule set the pin's digest was computed over.
 
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use camerata_rules::{Rule, RuleSet};
 use serde::{Deserialize, Serialize};
@@ -237,6 +238,46 @@ pub fn encode(rules: &RuleSet) -> (String, Vec<u8>) {
     // A RuleSet is plain strings, numbers and lists: serializing it cannot fail.
     let bytes = serde_json::to_vec(&out).unwrap_or_default();
     (digest, bytes)
+}
+
+/// How many verified snapshots [`decode_shared`] holds: the inspections an operator moves between
+/// ran on one or two libraries.
+const VERIFIED_HELD: usize = 4;
+
+/// One verified snapshot: the pin and the exact bytes it was verified from, and its rules.
+struct Verified {
+    pinned: String,
+    bytes: Arc<Vec<u8>>,
+    rules: Arc<RuleSet>,
+}
+
+/// [`decode`], with the answer for the same bytes under the same pin given again without reading
+/// them a second time (#1172: one review read decoded the whole library twice). Every byte is
+/// compared, so bytes that changed on disk since are read and refused as [`decode`] would; a
+/// refusal is never held.
+pub(crate) fn decode_shared(
+    bytes: &Arc<Vec<u8>>,
+    pinned: &str,
+) -> Result<Arc<RuleSet>, RefusalKind> {
+    static VERIFIED: Mutex<Vec<Verified>> = Mutex::new(Vec::new());
+    let held = || VERIFIED.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some(v) = held()
+        .iter()
+        .find(|v| v.pinned == pinned && v.bytes == *bytes)
+    {
+        return Ok(v.rules.clone());
+    }
+    let rules = Arc::new(decode(bytes, pinned)?);
+    let mut held = held();
+    if held.len() >= VERIFIED_HELD {
+        held.remove(0);
+    }
+    held.push(Verified {
+        pinned: pinned.to_string(),
+        bytes: bytes.clone(),
+        rules: rules.clone(),
+    });
+    Ok(rules)
 }
 
 /// Read a snapshot back and verify it against `pinned`, the rule digest the run recorded. See

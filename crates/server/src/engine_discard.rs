@@ -33,7 +33,8 @@
 //! 6. A setting the project's own version turns on by default, reported as missing
 //!    ([`VERSION_DEFAULT`]), or one whose version could not be determined
 //!    ([`VERSION_NOT_DETERMINED`]); see [`crate::version_defaults`].
-//! 7. The seal's safety net: a row that reached the seal as one of the above (a carried row from
+//! 7. A problem that calls an accepted way of a choice rule wrong ([`ACCEPTED_WAY`]).
+//! 8. The seal's safety net: a row that reached the seal as one of the above (a carried row from
 //!    an older run, say) is moved aside the same way.
 
 use crate::onboard::Finding;
@@ -58,6 +59,9 @@ pub const RULE_NOT_APPLICABLE: &str = "its rule was judged not applicable to thi
 /// The row's rule has no established convention here; one informational row stands for it.
 pub const NO_CONVENTION: &str =
     "its rule has no established convention here, so one informational row stands for it";
+/// The row reports the use of a way its rule accepts, and the rule describes a choice (#1706).
+pub const ACCEPTED_WAY: &str =
+    "its rule describes a choice, and the place uses one of the ways the rule accepts";
 /// A stack exception for the row's rule applies to this repository's stack and path.
 pub const STACK_EXCEPTION: &str =
     "a stack exception for its rule applies to this repository's stack and path";

@@ -25,6 +25,9 @@
 //!   - pub (`pubspec.lock`): `direct main` is production. `direct dev` reflects only the root
 //!     pubspec (the lockfile has no tree), so it is unknown. A transitive package is production
 //!     when the lockfile has no `direct dev` entry at all;
+//!   - pnpm (`pnpm-lock.yaml`), Bun (`bun.lock`), Poetry (`poetry.lock`) and Pipenv
+//!     (`Pipfile.lock`): the shapes seen in lockfiles the tools wrote, each stated in its own
+//!     module (`pnpm`, `bun` and `python`). Any other shape is unknown (#1346);
 //!   - any other lockfile, or a file that cannot be read: unknown.
 //! * **severity**: a development-only advisory is lowered one level, never below low. The
 //!   severity the advisory had is kept on the row (`dep_severity_original`) and stated beside the
@@ -35,9 +38,10 @@
 //!   be exploited, and a row whose severity is only a placeholder because the source gave none.
 //! * **install scripts are checked, or nothing is lowered**: a development-only advisory is
 //!   lowered only where the lockfile lets us confirm the package runs no install script. That is
-//!   an npm lockfile of version 2 or 3 (`hasInstallScript`). An npm version 1 lockfile, Yarn,
-//!   Cargo (`build.rs` is the equivalent) and pub (a build hook such as `hook/build.dart`) record
-//!   none of it. They cannot confirm it, so the row keeps full severity and says why.
+//!   an npm lockfile of version 2 or 3 and a Bun lockfile of version 2 (`hasInstallScript`). An
+//!   npm version 1 lockfile, a Bun version 1 lockfile, Yarn, pnpm, Cargo (`build.rs` is the
+//!   equivalent), pub (a build hook such as `hook/build.dart`), Poetry and Pipenv record none of
+//!   it. They cannot confirm it, so the row keeps full severity and says why.
 //!
 //! The pass reads the inspected folder (a scan, or a recheck of a saved run) and nothing else: no
 //! model, no network. It is repeatable: the original severity is the base every time, so a second
@@ -51,6 +55,11 @@ use std::path::{Component, Path, PathBuf};
 use crate::dep_audit::{ADVISORY_CAPTURE, DEP_AUDIT_RULE_ID, SEVERITY_UNKNOWN_NOTE};
 use crate::dep_upgrade_groups::{read_inside, workspace_manifests, yarn_reach};
 use crate::onboard::Finding;
+
+mod bun;
+mod graph;
+mod pnpm;
+mod python;
 
 /// The row capture that stores the scope: `production`, `development` or `unknown`.
 pub const SCOPE_CAPTURE: &str = "dep_scope";
@@ -78,7 +87,8 @@ pub enum Scope {
 }
 
 impl Scope {
-    fn word(self) -> &'static str {
+    /// The scope's word as stored and exported: `production`, `development` or `unknown`.
+    pub(crate) fn word(self) -> &'static str {
         match self {
             Scope::Production => "production",
             Scope::Development => "development",
@@ -104,6 +114,15 @@ impl Scope {
             _ => Scope::Development,
         }
     }
+}
+
+/// The scope stored on `f` as the `dep_scope` capture. A missing, empty or unrecognized value is
+/// `unknown`: the exported column never infers a scope from the detail text.
+pub(crate) fn scope_of_capture(f: &Finding) -> Scope {
+    f.captures
+        .get(SCOPE_CAPTURE)
+        .and_then(|s| Scope::from_word(s))
+        .unwrap_or(Scope::Unknown)
 }
 
 /// What a lockfile and its manifest say about one package.
@@ -697,6 +716,17 @@ fn read_index(repo_root: &Path, lock_rel: &str, too_deep: &mut Vec<String>) -> O
             cargo_index(&lock, &manifests).or_else(|| Some(Index::default()))
         }
         "pubspec.lock" => Some(pub_index(&lock?)),
+        // A lockfile whose shape is not one the tool was seen to write proves nothing.
+        "pnpm-lock.yaml" => Some(pnpm::index(&lock?).unwrap_or_default()),
+        "bun.lock" => Some(bun::index(&lock?).unwrap_or_default()),
+        "poetry.lock" => {
+            let lock = lock?;
+            if !camerata_ai_detect::toml_guard::within_limit(&lock) {
+                too_deep.push(lock_rel.to_string());
+            }
+            Some(python::poetry_index(&lock).unwrap_or_default())
+        }
+        "Pipfile.lock" => Some(python::pipenv_index(&lock?).unwrap_or_default()),
         _ => None,
     }
 }

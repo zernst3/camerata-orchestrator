@@ -1,5 +1,5 @@
 id = "SUPABASE-REALTIME-AUTHORIZATION-1"
-version = 4
+version = 5
 title = "Every private Realtime channel has an RLS policy on realtime.messages; public-access is an explicit, reviewed choice, never the silent default"
 domain = "supabase:realtime"
 layer = "platform"
@@ -13,11 +13,11 @@ inspectable = true
 min_severity = "high"
 default = true
 verification = "grounded"
-qualifies = "Enforced by a scan mirroring SUPABASE-RLS-NO-POLICY-1's shape, retargeted at the `realtime.messages` table: does the migration timeline enable RLS on `realtime.messages` and declare at least one CREATE POLICY against it, AND does client code instantiating a channel set `config: { private: true }` for channels carrying anything beyond public broadcast data. Conformance holds when every channel the client marks (or should mark) private has a corresponding realtime.messages policy scoping who may join/broadcast/receive on that topic; it fails when a channel subscribes to or broadcasts non-public data with `private` unset (defaulting to public, no authorization check at all) or set but with no matching RLS policy, which Realtime's own authorization model treats as equivalent to no access being granted."
+qualifies = "Enforced by a scan mirroring SUPABASE-RLS-NO-POLICY-1's shape, retargeted at the `realtime.messages` table: does the migration timeline declare at least one CREATE POLICY on `realtime.messages`, AND does client code instantiating a channel set `config: { private: true }` for channels carrying anything beyond public broadcast data. Conformance holds when every channel the client marks (or should mark) private has a corresponding realtime.messages policy scoping who may join/broadcast/receive on that topic; it fails when a channel subscribes to or broadcasts non-public data with `private` unset (defaulting to public, no authorization check at all) or set but with no matching RLS policy, which Realtime's own authorization model treats as equivalent to no access being granted. Row level security is already on for `realtime.messages` in every project, so migrations that never turn it on are not a fault. A migration that holds `ALTER TABLE realtime.messages ENABLE ROW LEVEL SECURITY` is worth a line in the finding: the statement fails, so the policies after it may never have been made."
 
 [[sources]]
 url = "https://supabase.com/docs/guides/realtime/authorization"
-title = "Supabase docs: Realtime Authorization: 'Realtime uses the messages table in your database's realtime schema to generate access policies for your clients when they connect to a Channel topic'; private channels require `private: true` client-side and disabling 'Allow public access' in Realtime Settings; authorization is validated at connection time against the realtime.messages RLS policies"
+title = "Supabase docs: Realtime Authorization: 'Realtime uses the messages table in your database's realtime schema to generate access policies for your clients when they connect to a Channel topic'; private channels require `private: true` client-side and disabling 'Allow public access' in Realtime Settings; authorization is validated at connection time against the realtime.messages RLS policies; 'Row Level Security is already enabled on realtime.messages', and a statement that enables it fails and aborts the migration"
 
 [[sources]]
 url = "https://owasp.org/Top10/2021/A01_2021-Broken_Access_Control/index.html"
@@ -38,8 +38,8 @@ guesses) the topic name can join it, with authorization validated 'when the user
 realtime.messages policies that exist, so the absence of ANY policy is equivalent to the absence of ANY check.
 
 This rule mirrors SUPABASE-RLS-NO-POLICY-1's shape exactly (RLS enabled but zero policies means the table is
-unreachable until at least one policy exists) applied to the Realtime-specific target: RLS enabled on
-`realtime.messages` with a policy scoping who may access which topic, plus the client-side `private: true` flag that
+unreachable until at least one policy exists) applied to the Realtime-specific target: a policy on
+`realtime.messages`, where Supabase has RLS on already, scoping who may access which topic, plus the client-side `private: true` flag that
 actually routes the channel through that enforcement in the first place. Both halves have to be present: a
 private flag with no matching policy, or a policy with the channel still left public, both leave the real-world
 access check absent.
@@ -57,9 +57,10 @@ is configured with both halves in place:
 - the channel is instantiated with `config: { private: true }`, and 'Allow public access' is
   disabled in the project's Realtime Settings, which is what routes the channel through
   authorization at all; and
-- `realtime.messages` has RLS enabled with at least one `CREATE POLICY` scoping who may join,
-  broadcast to or receive from that topic, typically keyed off a claim or a join against the
-  application's own membership or ownership table.
+- `realtime.messages` has at least one `CREATE POLICY` scoping who may join, broadcast to or
+  receive from that topic, typically keyed off a claim or a join against the application's own
+  membership or ownership table. Row level security is already on for that table, so no migration
+  turns it on.
 
 Either half alone leaves the check absent. A channel with no `private` flag is public: anyone who
 reaches the Realtime endpoint and knows or guesses the topic name joins it. A private channel with
@@ -70,7 +71,8 @@ remediation = """
 For `<topic>`, set `config: { private: true }` on the channel and disable 'Allow public access' in your project's
 Realtime Settings. Add a CREATE POLICY on `realtime.messages` scoping which authenticated users may join, broadcast
 to or receive from this topic (typically keyed off a claim or a join against your application's own membership/
-ownership table). Verify by connecting to the channel as a user who should NOT have access and confirming the
+ownership table). Don't add `ALTER TABLE realtime.messages ENABLE ROW LEVEL SECURITY` to a migration. It fails
+and stops the migration, so the policies after it are not made either. Verify by connecting to the channel as a user who should NOT have access and confirming the
 connection is rejected, not merely that the client UI happens not to display anything.
 """
 effort = "medium"

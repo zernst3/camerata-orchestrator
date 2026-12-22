@@ -79,17 +79,22 @@ fn every_travelling_limit_comes_in_with_the_import_and_every_budget_stays_behind
     // Import it with the real button; the file picker answers with the export.
     stack.script_platform(&json!({ "files": [file] }));
     stack.click("[data-test='import-project']", "Import project (JSON)");
-    stack.wait_text(".toast-msg", "Limits brought in: Agents at once 4 runs");
+    stack.wait_toast("Limits brought in: Agents at once 4 runs");
+    // What the toast said, from the page's record of it: the toast itself leaves after a few
+    // seconds (#775). The page's own text is checked too for what must not be there.
+    let said = stack.toasts().join("\n");
     let page = stack.page_text();
-    assert!(page.contains("Loop guard 2 passes"), "{page}");
-    assert!(
-        !page.contains("Per-unit budget 11"),
-        "no budget is brought in: {page}"
-    );
-    assert!(
-        !page.contains("Not imported"),
-        "the export carried no budget to leave out: {page}"
-    );
+    assert!(said.contains("Loop guard 2 passes"), "{said}");
+    for shown in [&said, &page] {
+        assert!(
+            !shown.contains("Per-unit budget 11"),
+            "no budget is brought in: {shown}"
+        );
+        assert!(
+            !shown.contains("Not imported"),
+            "the export carried no budget to leave out: {shown}"
+        );
+    }
 
     // The imported project is open; its Limits show what travelled.
     stack.wait_for_screen(&INSPECTION);
@@ -157,10 +162,7 @@ fn the_export_carries_no_effort_and_an_older_file_with_effort_leaves_this_machin
     stack.script_platform(&json!({ "files": [file] }));
     stack.click("[data-test='import-project']", "Import project (JSON)");
     stack.click("[data-test='import-overwrite']", "Overwrite");
-    stack.wait_text(
-        ".toast-msg",
-        "Effort settings were not brought in: this machine's effort settings apply.",
-    );
+    stack.wait_toast("Effort settings were not brought in: this machine's effort settings apply.");
 
     stack.wait_for_screen(&INSPECTION);
     stack.open_screen(&LIMITS_ON_SETTINGS);

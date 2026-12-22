@@ -90,8 +90,15 @@ fn main() {
     }
     // Auto-load the gitignored .env at the repo root (and any parent), so the
     // GitHub token etc. are inherited by the spawned BFF without exporting them.
-    // Run from the repo dir (`cargo run -p camerata-ui`) so `.env` is found.
-    let _ = dotenvy::dotenv();
+    // Run from the repo dir (`cargo run -p camerata-ui`) so `.env` is found. It sets the
+    // documented names only.
+    let from_file = dotenvy::dotenv_iter().into_iter().flatten();
+    let (allowed, left_out) =
+        camerata_api_types::env_file::documented_part(from_file.map_while(Result::ok));
+    let _ = dotenvy::from_read(allowed.as_bytes());
+    if let Some(message) = camerata_api_types::env_file::left_out_message(left_out) {
+        eprintln!("{message}");
+    }
     // Set the OS window title, install a native menu bar, and inject a
     // clipboard-shim script.  See the individual items and `app_menu_bar` for
     // rationale.  The decision note is at

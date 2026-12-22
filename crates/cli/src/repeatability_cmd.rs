@@ -440,8 +440,10 @@ pub async fn run_repeatability_with(
             calibration_model,
             &audit_model,
         ),
-        // The measurement runs the scan and stage 1 only, not the group reviewer.
+        // The measurement runs the scan and stage 1 only, not the later stages.
         group_review_model: String::new(),
+        rule_fit_model: String::new(),
+        duplicate_check_model: String::new(),
         model: audit_model,
         repos: &facts,
         incremental: false,
@@ -495,6 +497,7 @@ pub async fn run_repeatability_with(
         finder_model: None,
         finder_force_pieces: None,
         checkpoint: Default::default(),
+        batch_highlight_budget: Default::default(),
     };
     let ids: Vec<&str> = selected.iter().map(|r| r.id.as_str()).collect();
     let models = camerata_server::cost_cap::models_the_run_will_use(

@@ -383,6 +383,45 @@ async fn a_call_asks_about_at_most_twenty_pairs() {
     assert!(llm.calls() >= 2);
 }
 
+/// One call for each file that holds a candidate pair, even when the pairs are spread thin over
+/// many files: the run estimate prices one call per assumed problem for this reason.
+#[test]
+fn pairs_spread_over_many_files_make_one_call_per_file() {
+    const FILES: usize = 12;
+    let mut r = crate::release_gate::test_scan_report();
+    r.findings = (0..FILES)
+        .flat_map(|i| {
+            let path = format!("src/f{i}.rs");
+            let base = (i + 1) * 10;
+            [
+                row(&format!("SEC-A{i}-1"), &path, base, "the first write-up"),
+                row(
+                    &format!("SEC-B{i}-1"),
+                    &path,
+                    base + 2,
+                    "the second write-up",
+                ),
+            ]
+        })
+        .collect();
+    r.assign_site_keys();
+    let candidates = DupIndex::candidates(r.tree.as_ref(), &r.findings);
+    assert_eq!(candidates.len(), FILES, "one pair a file");
+    let rows: HashMap<&str, &Finding> = r
+        .findings
+        .iter()
+        .map(|f| (f.site_key.as_str(), f))
+        .collect();
+    let calls = plan_calls("claude-sonnet-5-5", &candidates, &rows);
+    assert_eq!(
+        calls.len(),
+        FILES,
+        "one call per file, not one call for all {FILES} pairs"
+    );
+    assert!(candidates.len() <= MAX_PAIRS_PER_CALL);
+    assert!(calls.len() > candidates.len().div_ceil(MAX_PAIRS_PER_CALL));
+}
+
 /// A spend-limit stop inside the check is a note, never a stopped run: the shared runner records a
 /// not-run stage when the limit refuses a call, and none of that may reach the report's record.
 fn assert_limit_stop_leaves_the_run_whole(

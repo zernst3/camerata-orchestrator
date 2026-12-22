@@ -239,6 +239,7 @@ fn rule_text(rule: CloneRule, corpus: Option<&camerata_rules::RuleSet>) -> Strin
         .find(|o| o.id == findings::default_option_id(rule))
         .map(|o| o.directive.clone())
         .unwrap_or_default();
+    let directive = crate::choice_rules::text_for_model(Some(r), &directive);
     format!("{directive}\nScope: {}", r.summary)
 }
 

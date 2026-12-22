@@ -385,6 +385,15 @@ pub async fn execute_pr_resolve_run(
     }
 
     match crate::workspace::commit_all(&dir, &commit_msg).await {
+        // An agent that changed nothing resolved nothing (#1628): never AwaitingQa.
+        Ok(out) if out == crate::workspace::NOTHING_TO_COMMIT => {
+            fail(
+                &runs,
+                &uow,
+                crate::dev_implement_run::CHANGED_NOTHING.to_string(),
+            );
+            return;
+        }
         Ok(out) => {
             event(&runs, "allow", format!("Committed the resolution. {out}"));
         }

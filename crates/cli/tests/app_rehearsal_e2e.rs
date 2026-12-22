@@ -594,6 +594,11 @@ async fn set_up(app: &AppState, rig: &Rig) -> (String, Value) {
     (pid, req)
 }
 
+/// What a whole run costs in these tests, in spend limits. Over one, so the limit pauses the run.
+/// Well under what a single part may cost, which is four times its own estimate: a part over that
+/// ceiling stops and is split on every resume, and the run never ends.
+const RUN_COST_IN_LIMITS: f64 = 2.0;
+
 /// Every step of the inspection, through the routes. Returns the exported package and where it
 /// differs from the command line's beyond [`NORMALIZED`].
 async fn drive(
@@ -630,10 +635,12 @@ async fn drive(
     );
     // The scripts charge far less than the API prices the projection is made at, so under that
     // limit they would never be stopped. This rig charges every reply a multiple of its base price,
-    // picked so the whole run's spend comes to about three times the limit: the projection made
+    // picked so the whole run's spend comes to about twice the limit: the projection made
     // from the first pieces then goes over the approved amount, as a run whose spend outruns its
     // estimate does. No figure of money is in the export, so the parity check is not touched.
-    let price = ((3.0 * limit) / cli.spent_usd).ceil().max(1.0) as u64;
+    let price = ((RUN_COST_IN_LIMITS * limit) / cli.spent_usd)
+        .ceil()
+        .max(1.0) as u64;
     spend.set_price(price);
     eprintln!(
         "[app-rehearsal:{}] plan: projected ${projected:.2}; started under ${limit:.2}; replies \
@@ -1104,7 +1111,7 @@ fn a_resume_through_the_routes_after_a_credit_row_in_a_batch_sends_the_row_again
 // ---------------------------------------------------------------------------------------------
 
 /// Start an inspection under the least limit the app starts under, with the scripts charged so
-/// the whole run costs about three times that limit, and let the spend limit pause it. Returns
+/// the whole run costs about twice that limit, and let the spend limit pause it. Returns
 /// the run's id, its limit and what the paused run counted.
 async fn start_and_pause_at_the_limit(
     app: &AppState,
@@ -1119,8 +1126,11 @@ async fn start_and_pause_at_the_limit(
         .expect("the plan projects the cost");
     let limit = (projected * 100.0).ceil() / 100.0;
     req["max_cost_usd"] = json!(limit);
-    rig.spend
-        .set_price(((3.0 * limit) / base_spend_usd).ceil().max(1.0) as u64);
+    rig.spend.set_price(
+        ((RUN_COST_IN_LIMITS * limit) / base_spend_usd)
+            .ceil()
+            .max(1.0) as u64,
+    );
     let started = ok_json(app, "POST", "/api/onboard/audit/start", req).await;
     let job = started["job_id"].as_str().unwrap().to_string();
     let a = report_of(&finish_job(app, &job, deadline).await, "the start");

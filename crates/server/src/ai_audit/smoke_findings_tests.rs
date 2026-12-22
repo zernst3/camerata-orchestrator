@@ -258,6 +258,7 @@ async fn a_cut_off_reply_is_not_retried_when_the_switch_is_off() {
         clone_judge_model: None,
         consensus: false,
         checkpoint: Default::default(),
+        batch_highlight_budget: Default::default(),
     });
     let files = files();
     let (recs, unfinished) = recommend_alternatives(

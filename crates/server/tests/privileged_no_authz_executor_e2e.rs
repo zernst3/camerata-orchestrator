@@ -219,7 +219,7 @@ async fn deterministic_scan_finds_the_planted_privileged_no_authz_function() {
 /// The scan-path proof: proves the checker's output reaches the CURATED finding set through the
 /// real report pipeline — not just the checker's own unit tests, and not just `report.findings`
 /// (the raw scan output the sibling test above already covers) — at High, with a grounded
-/// citation (CWE-862 + OWASP ASVS V4 + the Supabase SECURITY DEFINER docs).
+/// citation (CWE-862 + OWASP ASVS V8 + the Supabase SECURITY DEFINER docs).
 #[tokio::test]
 async fn privileged_no_authz_finding_reaches_curated_findings_high_and_grounded() {
     let repo_spec = "e2e/privileged-no-authz-fixture".to_string();
@@ -264,7 +264,7 @@ async fn privileged_no_authz_finding_reaches_curated_findings_high_and_grounded(
     );
 
     // ═══ STEP 3: the finding survives as a CURATED finding — High, right file:line, grounded ═══
-    // citation (CWE-862 + OWASP ASVS V4 + the Supabase docs — the SAME corpus rule this
+    // citation (CWE-862 + OWASP ASVS V8 + the Supabase docs — the SAME corpus rule this
     // hardening cycle grounded — not a bare "preview, not corpus-documented" label).
     let group = json
         .curated_findings
@@ -308,7 +308,7 @@ async fn privileged_no_authz_finding_reaches_curated_findings_high_and_grounded(
             .citation
             .sources
             .iter()
-            .any(|s| s.url.contains("owasp.org")),
+            .any(|s| s.url.contains("0x17-V8-Authorization")),
         "expected an OWASP ASVS citation: {:?}",
         group.citation.sources
     );

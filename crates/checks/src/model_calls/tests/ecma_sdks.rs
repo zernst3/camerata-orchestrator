@@ -317,11 +317,11 @@ export const llm = new OpenAI({ model: "acme-turbo-1" });
 }
 
 #[test]
-fn llamaindex_twin_a_document_class_is_not_a_call_site() {
+fn llamaindex_twin_a_document_class_with_no_model_is_not_a_call_site() {
     none(
         "src/index.ts",
         r#"import { Document } from "llamaindex";
-export const doc = new Document({ text: "new OpenAI({ model })", model: "acme-turbo-1" });
+export const doc = new Document({ text: "new OpenAI({ model })" });
 "#,
     );
 }

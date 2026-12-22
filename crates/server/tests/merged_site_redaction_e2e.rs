@@ -101,6 +101,8 @@ fn report(findings: Vec<Finding>, ledger: ScanLedger) -> ScanReport {
         recommendations_by_repo: Vec::new(),
         conventions: Vec::new(),
         patterns_across_services: Default::default(),
+        system_map: None,
+        architecture_review: None,
         volume_by_repo: Default::default(),
         repos: vec!["acme/shop".to_string()],
         stacks: Vec::new(),
@@ -126,6 +128,7 @@ fn report(findings: Vec<Finding>, ledger: ScanLedger) -> ScanReport {
         recommendations: HashMap::new(),
         failed_passes: Vec::new(),
         ledger,
+        ai_call_map: Default::default(),
     }
 }
 
@@ -157,6 +160,7 @@ async fn surfaces(terse_output: bool, p: &Planted) -> (Vec<(String, String)>, Ve
         fix_model: None,
         clone_judge_model: None,
         consensus: false,
+        batch_highlight_budget: Default::default(),
     });
     let (findings, _proposed, _recs, failed_passes, stage_samples) = ai_audit::audit_repo(
         &stub,

@@ -95,7 +95,6 @@ impl UsageMeter {
         let total_eq = st.pieces_total as f64 - half(st.halves_total);
         let done_eq = st.pieces_done as f64 - half(st.halves_done);
         let planned_eq = (plan.pieces as f64).max(total_eq);
-        let planned = planned_eq.ceil() as usize;
         // While the finder runs: every piece planned and not done. At a stage boundary the
         // finder is over for the repository: a piece that did not finish is not run again in
         // this attempt, but the pieces of repositories not begun yet still are.
@@ -121,8 +120,8 @@ impl UsageMeter {
             later_spent_usd: later_spent.unwrap_or(0.0),
             assumed_problems: plan.assumed_problems,
             problems_found: st.problems_found,
-            pieces_done: done_eq.ceil() as usize,
-            pieces_planned: planned,
+            pieces_done: done_eq,
+            pieces_planned: planned_eq,
         });
         CostCheckpoint {
             approved_usd: cap,

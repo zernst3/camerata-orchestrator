@@ -109,8 +109,12 @@ impl Shared<'_> {
 
 /// The recorded conversation of a finished piece: what a resume replays.
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
-pub(super) struct StoredPiece {
+pub(crate) struct StoredPiece {
     pub runs: Vec<AgentRun>,
+    /// How many problems the finished piece found. `None` on a line written before the count was
+    /// recorded, so a resume knows the count is not known rather than zero.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub problems: Option<usize>,
 }
 
 /// What one piece produced.
@@ -132,6 +136,9 @@ pub(super) struct PieceReport {
     /// With the rule index on (#787): the rules among [`Self::not_applicable`] answered from the
     /// index line alone (their file never read whole). Empty with the index off.
     pub not_applicable_from_index: Vec<String>,
+    /// With the rule index on: the rules whose text was not given to the agent (their file never
+    /// read whole), whatever their answer. Empty with the index off.
+    pub rules_text_not_given: Vec<String>,
     /// Rules whose answer in this piece stood as "not a problem here".
     pub not_a_problem_here: Vec<String>,
     /// One line for each "not a problem here" answer (rule, place, reason), for the operator's
@@ -820,6 +827,17 @@ pub(super) fn report_of(
             piece.key, n.rule, n.reason
         ));
     }
+    // With the rule index on (#787): rule text the agent asked for and did not get is reported,
+    // never passed over in silence.
+    if !view.outcome.rule_files_not_given.is_empty() {
+        report.notes.push(format!(
+            "{}: the agent asked for rule text it did not get: {}. A rule file this part does not \
+             have is a rule that is not on its checklist; no answer that needs a rule's text was \
+             accepted without a whole read of its file.",
+            piece.key,
+            view.outcome.rule_files_not_given.join(", ")
+        ));
+    }
     for file in rewritten_problem_files(&runs) {
         report.notes.push(format!(
             "{}: a later step wrote {file} again; the problems only the earlier version held were kept",
@@ -863,6 +881,7 @@ pub(super) fn report_of(
         .map(|e| e.rule.clone())
         .collect();
     report.not_applicable_from_index = view.outcome.not_applicable_from_index.clone();
+    report.rules_text_not_given = view.outcome.rules_text_not_given.clone();
     report.not_a_problem_here = view
         .outcome
         .effective

@@ -37,12 +37,14 @@ pub mod guard;
 pub mod handlers;
 pub mod ops;
 pub mod outside_runs;
+pub(crate) mod own_filters;
 pub mod purge;
 pub mod read;
 pub mod records;
 pub mod refetch;
 pub mod remote;
 pub mod rescan;
+mod rescan_rules;
 pub mod resolution;
 pub mod run_sessions;
 pub mod status;
@@ -68,6 +70,8 @@ mod list_lock_race_tests;
 mod list_reread_tests;
 #[cfg(test)]
 mod outside_runs_tests;
+#[cfg(all(test, unix))]
+mod own_filters_tests;
 #[cfg(test)]
 mod read_tests;
 #[cfg(test)]
@@ -82,6 +86,8 @@ mod rescan_diff_tests;
 mod rescan_hidden_index_tests;
 #[cfg(test)]
 mod rescan_importers_tests;
+#[cfg(test)]
+mod rescan_rules_tests;
 #[cfg(test)]
 mod rescan_tests;
 #[cfg(test)]
