@@ -1,17 +1,21 @@
 # shop/rates.py
-from shop import bank
+import httpx
 
 
 def in_euro(amount):
-    return amount * bank.fetch_rate("USD")
+    reply = httpx.get("https://rates.example.com/usd", timeout=5)
+    return amount * reply.json()["rate"]
 
 
 # tests/test_rates.py
-from unittest.mock import patch
+from unittest.mock import create_autospec
+
+import httpx
 
 from shop.rates import in_euro
 
 
-def test_in_euro():
-    with patch("shop.bank.fetch_rate", autospec=True, return_value=2):
-        assert in_euro(10) == 20
+def test_in_euro(monkeypatch):
+    fake = create_autospec(httpx.get, return_value=httpx.Response(200, json={"rate": 2}))
+    monkeypatch.setattr("httpx.get", fake)
+    assert in_euro(10) == 20

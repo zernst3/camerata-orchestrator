@@ -10,6 +10,8 @@ class Order(models.Model):
 from django.http import JsonResponse
 from django.views.decorators.http import require_POST
 
+from orders.models import Order
+
 
 @require_POST
 def cancel(request, order_id):

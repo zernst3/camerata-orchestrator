@@ -12,6 +12,9 @@ class Order(models.Model):
 
 
 # orders/services.py
+from orders.models import Order
+
+
 def cancel_order(order_id):
     order = Order.objects.get(pk=order_id)
     order.cancel()
@@ -22,6 +25,8 @@ def cancel_order(order_id):
 # orders/views.py
 from django.http import JsonResponse
 from django.views.decorators.http import require_POST
+
+from orders.services import cancel_order
 
 
 @require_POST

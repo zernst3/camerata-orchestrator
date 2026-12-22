@@ -17,6 +17,8 @@ def test_a_new_order_is_open(order):
 # tests/test_payments.py
 from django.test import TestCase
 
+from orders.models import Order
+
 
 class PaymentTests(TestCase):
     def setUp(self):

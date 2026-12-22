@@ -7,6 +7,8 @@
 //!
 //! A case with more than one file writes each path as a comment. A `.txt` case is the list of the
 //! project's files, because its rule judges where a file stands and what it is called.
+//! `shared.requirements.txt` is the `requirements.txt` of every Python case, because two rules depend on
+//! the version of Django.
 
 use camerata_rules::{corpus_path, load_corpus, Rule};
 use std::path::PathBuf;
@@ -37,8 +39,8 @@ const CASES: &[Case] = &[
         rule: "PYTHON-TESTING-MOCK-BOUNDARIES-1",
         name: "mock_boundaries",
         ext: "py",
-        allowed: "return amount * bank.fetch_rate(\"USD\")",
-        fault: "from shop.bank import fetch_rate",
+        allowed: "reply = httpx.get(",
+        fault: "from httpx import get",
         named: "patch `mymodule.helper`, not `lib.helper`",
     },
     Case {
@@ -109,8 +111,8 @@ const CASES: &[Case] = &[
         rule: "TESTING-DETERMINISTIC-1",
         name: "quarantine",
         ext: "py",
-        allowed: "owner: search team, fix by 2027-01-31",
-        fault: "# fails now and then",
+        allowed: "owner=\"search team\", fix_by=\"2027-01-31\"",
+        fault: "@pytest.mark.quarantine\n",
         named: "with no owner and no date for the fix",
     },
     Case {
@@ -183,7 +185,7 @@ async fn each_unsafe_case_has_a_fault_its_rule_names_and_the_correct_case_does_n
 
 #[test]
 fn every_file_belongs_to_a_case() {
-    let mut wanted = Vec::new();
+    let mut wanted = vec!["shared.requirements.txt".to_string()];
     for case in CASES {
         wanted.push(format!("{}_right.{}", case.name, case.ext));
         wanted.push(format!("{}_unsafe.{}", case.name, case.ext));
@@ -199,4 +201,22 @@ fn every_file_belongs_to_a_case() {
     wanted.sort();
     found.sort();
     assert_eq!(found, wanted);
+}
+
+/// The code has to show why a case is correct. A comment may only name the file that comes next, so
+/// that a model never takes the answer from a sentence no code holds.
+#[test]
+fn a_comment_in_a_case_only_names_a_file() {
+    for entry in std::fs::read_dir(folder()).expect("the folder") {
+        let file = entry.expect("an entry").file_name().into_string().unwrap();
+        for line in read(&file).lines() {
+            let line = format!(" {}", line.trim());
+            for sign in [" // ", " # ", " -- ", " /*", " {/*", " <!--"] {
+                if let Some((_, comment)) = line.split_once(sign) {
+                    let names_a_file = comment.contains('.') && !comment.contains(' ');
+                    assert!(names_a_file, "{file}: `{}`", line.trim());
+                }
+            }
+        }
+    }
 }

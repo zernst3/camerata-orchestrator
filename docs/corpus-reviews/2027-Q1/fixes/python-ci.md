@@ -45,7 +45,9 @@ PYTHON-SERVICE-LAYER-1 and PYTHON-TYPE-HINTS-1.
 
 Each of the 16 rules that change what is reported has one correct and one unsafe case in
 `crates/rules/tests/fixtures/corpus_fix_python_ci/`. A case with more than one file writes each path as a
-comment. A `.txt` case is the list of the project's files. `corpus_fix_python_ci.rs` and
+comment. Any other comment is left out, so the code itself has to show why a case is correct. Put
+`shared.requirements.txt` beside a Python case as `requirements.txt`: two rules depend on the version of
+Django. A `.txt` case is the list of the project's files. `corpus_fix_python_ci.rs` and
 `python_ci_2027_q1_code_cases.rs` hold that every unsafe case has a fault its rule names and that its
 correct twin does not. **No model has judged them yet.**
 
