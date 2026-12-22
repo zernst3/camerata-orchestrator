@@ -452,6 +452,21 @@ fn confirm_all_is_kept_and_stored_when_the_decision_store_answers_late() {
     stack.assert_no_model_calls();
 }
 
+/// #1394: the active project's read lands late (here 8 seconds, as on the loaded test container),
+/// so the results screen draws before the app knows the project's id. The release gate must still
+/// be read for the project once the id is known, so that Confirm all (off until the gate has
+/// answered) comes on and works.
+#[test]
+fn confirm_all_works_when_the_active_project_read_lands_late() {
+    let stack = open_queue_of(Stack::open_app_holding_first(
+        QUEUE_CONTROLS,
+        "projects/active",
+        std::time::Duration::from_secs(8),
+    ));
+    confirm_all(&stack);
+    stack.assert_no_model_calls();
+}
+
 /// Press **Confirm all** on the API-1 header, once the release gate has answered (the button is
 /// off until then), and wait for its three rows to be in Confirmed.
 fn confirm_all(stack: &Stack) {
