@@ -222,6 +222,19 @@ const FIXES: &[Fix] = &[
             "(available since Django 3.1)",
         ],
     },
+    Fix {
+        rule: "PYTHON-DJANGO-ORM-PARAMETERIZED-1",
+        silent: &[
+            "for `.extra()` (B610, S610) and `RawSQL` (B611, S611)",
+        ],
+        reported: &[
+            "never interpolated into the SQL string",
+        ],
+        gone: &[
+            "Enforced by Bandit (B608), Semgrep, or Ruff (S608) scanning",
+            "title = \"Ruff S608: hardcoded-sql-expression\"",
+        ],
+    },
 ];
 
 /// Everything of `rule` that an inspection hands to the model.
