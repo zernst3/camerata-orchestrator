@@ -13499,7 +13499,10 @@ backend setting decides only for the project-less chat (`chat_llm_for(None)`). T
 step-models route (`step: "chat"`, `ReviewModelStep::Chat`) by the **Chat model** row of the
 inspection settings (`Stage::Chat`) or by a pick in the chat box while the project is open
 (`persist_chat_choice` with the project id). `resolve_chat_model_for_project` resolves: the request's
-model, the project's role, the app-level `chat_model`, `DEFAULT_MODEL`.
+model, the project's role, the app-level `chat_model`, `DEFAULT_MODEL`. A project that chose the
+router stores the word `router` (`ROUTER_CHOICE`): it is no model to the server, it keeps
+`initial_picker_value` off the app-level model and the Chat model row offers it as its own option
+beside "(not set)".
 
 **The chat router (#1136).** The chat no longer sends whole docs. `camerata_ui_core::chat_router` is the
 headless core: `Registry` (sources registered once, each with pieces: an id, a one-line description,
