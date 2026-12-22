@@ -49,7 +49,7 @@ use camerata_server::llm::{LlmPort, LlmRequest, LlmResponse};
 use camerata_server::onboard::RuleOptionView;
 
 /// The reclassified rule. Its discard option is located from the corpus text at runtime (by
-/// the `Rejected:` prose token), never hardcoded, so this test tracks the rule rather than a
+/// its `violates` mark), never hardcoded, so this test tracks the rule rather than a
 /// snapshot of it.
 const RULE_ID: &str = "ARCH-OBSERVABILITY-SILENT-FAILURE-1";
 
@@ -182,7 +182,7 @@ async fn silent_failure_rule_is_ci_tier_so_a_normal_scan_never_offers_it_as_a_ch
     );
 }
 
-/// req_w15: fed a codebase that matches the option its own author marked `Rejected:`,
+/// req_w15: fed a codebase that matches the option its own author marked as the fault,
 /// `ARCH-OBSERVABILITY-SILENT-FAILURE-1` REPORTS that as a defect and leaves the project's
 /// directive alone — it is never recorded as "the convention this codebase chose".
 ///
@@ -209,21 +209,12 @@ async fn req_w15_silent_failure_reports_its_discard_option_instead_of_recording_
         return;
     };
 
-    // The option the rule's own author marked `Rejected:`, located from the corpus text.
+    // (1) The flag itself: the option that describes discarding a caught error with zero action
+    // is the one the rule's own author marked as the fault this rule exists to report (CWE-390),
+    // not an alternative a project may adopt. Located from the corpus.
     let discard = rule
-        .options
-        .iter()
-        .find(|o| o.why.trim_start().starts_with("Rejected:"))
-        .expect("the rule must still carry exactly one `Rejected:` option");
-
-    // (1) The flag itself.
-    assert!(
-        discard.violates,
-        "the `Rejected:` option ({}) must be marked `violates` — it describes discarding a \
-         caught error with zero action, which is the fault this rule exists to report (CWE-390), \
-         not an alternative a project may adopt",
-        discard.id
-    );
+        .only_marked_option()
+        .expect("the rule must still carry exactly one option marked `violates`");
 
     let correct = rule
         .options
@@ -289,7 +280,7 @@ async fn req_w15_silent_failure_reports_its_discard_option_instead_of_recording_
         .find(|f| f.rule_id.eq_ignore_ascii_case(RULE_ID))
         .unwrap_or_else(|| {
             panic!(
-                "a codebase matching the `Rejected:` option must produce a finding, not silence \
+                "a codebase matching the marked option must produce a finding, not silence \
                  — got {} findings: {:?}",
                 findings.len(),
                 findings.iter().map(|f| &f.rule_id).collect::<Vec<_>>()
@@ -317,7 +308,7 @@ async fn req_w15_silent_failure_reports_its_discard_option_instead_of_recording_
         .collect();
     assert!(
         observed.is_empty(),
-        "a codebase matching the `Rejected:` option must NOT be reported as having adopted a \
+        "a codebase matching the marked option must NOT be reported as having adopted a \
          convention — that is the exact defect this reclassification fixes: {observed:?}"
     );
 }

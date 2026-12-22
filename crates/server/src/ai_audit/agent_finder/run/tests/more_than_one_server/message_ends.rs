@@ -32,7 +32,7 @@ const RULE: Spec = Spec {
     fix: &[
         "Ask first which side is out of date",
         "write the name once as a shared constant",
-        "Verify by sending the message once",
+        "Verify on a test copy: send the message once and confirm that it is handled exactly once",
     ],
     sources: &["nodejs.org", "rabbitmq"],
 };

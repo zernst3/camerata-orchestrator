@@ -698,6 +698,10 @@ async fn no_policy_rule_of_the_library_leads_a_rule_with_a_source() {
     }
 }
 
+fn one_line(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
 /// The unsafe fix the PO named: a check of who is asking stays in front, and only what comes after
 /// it runs together. The case where three reads follow the check is reported at the reads.
 #[tokio::test]
@@ -719,8 +723,9 @@ async fn the_fix_keeps_the_check_of_the_caller_in_front() {
     for option in &library.get_by_id(PARALLEL).unwrap().options {
         let fix = option.remediation.as_deref().unwrap();
         assert!(
-            fix.contains("Whatever has to be true before the next step runs comes first")
-                && fix.contains("Run together only what comes after it"),
+            one_line(fix).contains(
+                "Whatever has to be true before the next step runs stays in front: a check of the caller"
+            ),
             "{fix}"
         );
     }
@@ -983,7 +988,7 @@ async fn a_saved_choice_whose_meaning_changed_is_said_on_the_run() {
     assert!(
         removed[0].contains(PARALLEL)
             && removed[0].contains("no longer has")
-            && removed[0].contains("\"Calls that do not depend on each other run together\""),
+            && removed[0].contains("\"Calls that do not depend on each other and that someone waits for run together\""),
         "{removed:?}"
     );
     let problem_now = notes(SEQUENTIAL);

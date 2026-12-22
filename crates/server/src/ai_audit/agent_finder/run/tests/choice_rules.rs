@@ -567,15 +567,15 @@ async fn a_way_picked_for_this_inspection_only_is_not_forgotten() {
 /// A way with a limit is never called right, so nothing about it is refused.
 #[tokio::test]
 async fn a_claim_about_a_way_with_a_limit_is_held() {
-    let id = "ARCH-UTC-TIMESTAMPS-1";
+    let id = "RUST-SQLX-CONNECTION-POOL-SIZED-1";
     let mut set = camerata_rules::RuleSet::default();
     let mut r = camerata_rules::bare_rule(id, "universal");
     r.enforcement = EnforcementKind::Prose;
     r.options = vec![
-        option("domain-timestamps-are-anchored-to-utc", false),
-        option("the-domain-holds-timestamps-as-naive-timezone-le", false),
+        option("one-shared-pool", false),
+        option("create-connection-per-query", false),
     ];
-    r.default_option = Some("domain-timestamps-are-anchored-to-utc".into());
+    r.default_option = Some("one-shared-pool".into());
     r.kind = Some(RuleKind::Decision);
     set.push(r);
     let agent = ScriptedAgent::new(full_script(
@@ -583,12 +583,9 @@ async fn a_claim_about_a_way_with_a_limit_is_held() {
         vec![only_a_way(labeled(wrong_at(5, "medium"), id))],
         vec![],
         vec![json!({"rule": id, "answer": "problems", "problems": [1],
-                    "options": [{"id": "the-domain-holds-timestamps-as-naive-timezone-le", "count": 6, "places": [place(5)]}]})],
+                    "options": [{"id": "create-connection-per-query", "count": 6, "places": [place(5)]}]})],
     ));
-    let rules = vec![AuditRule::new(
-        id,
-        "Draw images the domain-timestamps-are-anchored-to-utc way.",
-    )];
+    let rules = vec![AuditRule::new(id, "Draw images the one-shared-pool way.")];
     let r = run_with(&agent, &repo_files(), &rules, &set, &options()).await;
     let (kept, refused) = split(&r);
     assert_eq!(refused, 0);

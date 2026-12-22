@@ -126,14 +126,14 @@ app.post('/join', async (req, res) => {
   await onJoin(member);
   res.status(201).json({ id: member.id });
 });
-//// app/dashboard/page.js | parallel | planted | a page | const user = await getUser(id);
+//// app/dashboard/page.js | parallel | planted | A page or a request handler that somebody waits for | const user = await getUser(id);
 export default async function Page({ params: { id } }) {
   const user = await getUser(id);
   const news = await getNews();
   const weather = await getWeather();
   return <Dashboard user={user} news={news} weather={weather} />;
 }
-//// app/dashboard-together/page.js | parallel | clean | a page | const [user, news, weather] = await Promise.all([getUser(id), getNews(), getWeather()]);
+//// app/dashboard-together/page.js | parallel | clean | A page or a request handler that somebody waits for | const [user, news, weather] = await Promise.all([getUser(id), getNews(), getWeather()]);
 export default async function Page({ params: { id } }) {
   const [user, news, weather] = await Promise.all([getUser(id), getNews(), getWeather()]);
   return <Dashboard user={user} news={news} weather={weather} />;
@@ -174,7 +174,7 @@ app.post('/notes', async (req, res) => {
   await db.note.create({ data: { file: 'notes/today.txt' } });
   res.json({ ok: true });
 });
-//// server/totals.js | parallel | planted | two or more calls | const bookings = await calendar.countToday();
+//// server/totals.js | parallel | planted | two or more such calls | const bookings = await calendar.countToday();
 app.get('/totals', async (req, res) => {
   const bookings = await calendar.countToday();
   const messages = await inbox.countUnread();
@@ -186,7 +186,7 @@ app.get('/totals', async (req, res) => {
   const messagesCall = inbox.countUnread();
   res.json({ bookings: await bookingsCall, messages: await messagesCall });
 });
-//// server/prices_limited.js | parallel | clean | with a limit on how many run at once | const limit = pLimit(5);
+//// server/prices_limited.js | parallel | clean | calls an outside service for each item in line | const limit = pLimit(5);
 app.get('/prices', async (req, res) => {
   const limit = pLimit(5);
   const prices = await Promise.all(SHOPS.map((shop) => limit(() => fetchPrice(shop))));
@@ -300,7 +300,7 @@ app.get('/start', async (req, res) => {
   const [user, news] = await Promise.all([await getUser(req.userId), await getNews()]);
   res.json({ user, news });
 });
-//// server/overview_after.js | parallel | clean | waits for all of them | const [invoices, customers, products] = await Promise.all([
+//// server/overview_after.js | parallel | clean | Promise.all in JavaScript | const [invoices, customers, products] = await Promise.all([
 app.get('/overview', async (req, res) => {
   await requireUser();
   const [invoices, customers, products] = await Promise.all([

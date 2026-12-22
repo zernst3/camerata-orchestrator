@@ -10,7 +10,7 @@ const RULE: Spec = Spec {
     samples: "call_retries",
     settled_by: &[
         ("without-an-end", "goes on without an end"),
-        ("at-once", "tries again at once"),
+        ("at-once", "tries again and again with no wait"),
         ("answer-that-stays", "repeats a request after an answer that will never change, such as 400, 401, 403 or 404"),
         ("library-set-to-forever", "A plain `@retry` of Tenacity is such code: it tries forever without a wait."),
         ("same-wait", "a small number of tries with a wait, also one that stays the same"),
