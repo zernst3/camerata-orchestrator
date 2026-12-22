@@ -11,7 +11,7 @@ use super::python_writes::{
     declared_global, has_parameter, record_member_writes, record_writes, MemberWrite,
 };
 use super::resolve::{self, MAX_CONSTANT_HOPS};
-use super::table::{ModelArg, LANGCHAIN_PROVIDER_KEYS};
+use super::table::LANGCHAIN_PROVIDER_KEYS;
 use super::Recognized;
 use crate::ai_app::inventory::{Fact, ModelId, Operation, Scope, ANONYMOUS};
 use crate::extract::ecma_walk::{descendants, named_children, text};
@@ -109,7 +109,9 @@ pub(super) fn unwrap(mut node: Node<'_>) -> Node<'_> {
 pub(super) fn assigned_key(call: Node<'_>, source: &str) -> Option<String> {
     let mut value = call;
     let mut parent = value.parent()?;
-    while matches!(parent.kind(), "await" | "parenthesized_expression") {
+    while matches!(parent.kind(), "await" | "parenthesized_expression")
+        || result_branch(parent, value)
+    {
         value = parent;
         parent = value.parent()?;
     }
@@ -127,6 +129,75 @@ pub(super) fn assigned_key(call: Node<'_>, source: &str) -> Option<String> {
         "as_pattern" => parent
             .child_by_field_name("alias")
             .map(|a| text(a, source).split_whitespace().collect()),
+        _ => None,
+    }
+}
+
+/// Whether `value` is one of the result branches of a conditional expression or a boolean
+/// operator (`and`, `or`), which an assignment can take as its value.
+fn result_branch(parent: Node<'_>, value: Node<'_>) -> bool {
+    let is_field = |field: &str| {
+        parent
+            .child_by_field_name(field)
+            .is_some_and(|f| f.id() == value.id())
+    };
+    match parent.kind() {
+        "conditional_expression" => {
+            let children: Vec<Node<'_>> = named_children(parent)
+                .into_iter()
+                .filter(|c| c.kind() != "comment")
+                .collect();
+            children.first().is_some_and(|c| c.id() == value.id())
+                || children.last().is_some_and(|c| c.id() == value.id())
+        }
+        "boolean_operator" => is_field("left") || is_field("right"),
+        _ => false,
+    }
+}
+
+/// The branch of each conditional expression or boolean operator that `node` is not, along the
+/// walk from the call to the name it is stored in.
+pub(super) fn conditional_siblings<'t>(node: Node<'t>) -> Vec<Node<'t>> {
+    let mut siblings = Vec::new();
+    let mut value = node;
+    let mut parent = value.parent();
+    while let Some(p) = parent {
+        if result_branch(p, value) {
+            if let Some(sibling) = result_sibling(p, value) {
+                siblings.push(sibling);
+            }
+        } else if !matches!(p.kind(), "await" | "parenthesized_expression") {
+            break;
+        }
+        value = p;
+        parent = value.parent();
+    }
+    siblings
+}
+
+/// The other result branch of a conditional expression or a boolean operator.
+fn result_sibling<'t>(parent: Node<'t>, value: Node<'t>) -> Option<Node<'t>> {
+    let is = |field: &str| {
+        parent
+            .child_by_field_name(field)
+            .is_some_and(|f| f.id() == value.id())
+    };
+    match parent.kind() {
+        "conditional_expression" => {
+            let children: Vec<Node<'_>> = named_children(parent)
+                .into_iter()
+                .filter(|c| c.kind() != "comment")
+                .collect();
+            if children.first().is_some_and(|c| c.id() == value.id()) {
+                children.last().copied()
+            } else if children.last().is_some_and(|c| c.id() == value.id()) {
+                children.first().copied()
+            } else {
+                None
+            }
+        }
+        "boolean_operator" if is("left") => parent.child_by_field_name("right"),
+        "boolean_operator" if is("right") => parent.child_by_field_name("left"),
         _ => None,
     }
 }
@@ -156,15 +227,16 @@ pub(super) struct Resolution {
     pub(super) visible: bool,
 }
 
-/// The model id of `call`, whose model sits at `spec`.
+/// The model id of `call`, whose model sits at `position` under one of `keys`.
 pub(super) fn model_of_call(
     call: Node<'_>,
-    spec: ModelArg,
+    keys: &[&str],
+    position: Option<usize>,
     names: &Names<'_>,
     source: &str,
 ) -> Resolution {
     let ctx = Ctx { names, source };
-    for key in spec.keys {
+    for key in keys {
         if let Some(value) = keyword(call, key, source) {
             return Resolution {
                 model: Some(ctx.value(value, 0)),
@@ -176,7 +248,7 @@ pub(super) fn model_of_call(
         .child_by_field_name("arguments")
         .map(named_children)
         .unwrap_or_default();
-    if let Some(position) = spec.position {
+    if let Some(position) = position {
         let positional = args.iter().filter(|a| {
             !matches!(
                 a.kind(),
@@ -676,5 +748,58 @@ fn segment(function: Node<'_>, source: &str) -> String {
             Scope::callback_segment(callee, first_string.as_deref())
         }
         _ => ANONYMOUS.to_string(),
+    }
+}
+
+/// The model id a request body names under `"model"` (#723's plain HTTP calls): a dict literal
+/// or a module-level name written once to one, read by the same rules as an SDK call's values.
+/// `None` when the body names no `"model"` key; not determined when the body is built some other
+/// way.
+pub(super) fn model_in_body(body: Node<'_>, names: &Names<'_>, source: &str) -> Option<ModelId> {
+    let ctx = Ctx { names, source };
+    let body = unwrap(body);
+    let (dict, path) = match body.kind() {
+        "dictionary" => (body, None),
+        "identifier" => {
+            let name = text(body, source);
+            let shadowed = parameter_owner(body, name, source).is_some()
+                || assigned_locally(body, name, source);
+            match names.assigned.get(name).map(Vec::as_slice) {
+                Some([only]) if !shadowed && unwrap(*only).kind() == "dictionary" => {
+                    if names.written_into(name, &["model"], source) {
+                        return Some(resolve::reassigned(&format!("{name}[\"model\"]")));
+                    }
+                    (unwrap(*only), Some(format!("{name}[\"model\"]")))
+                }
+                _ => return Some(resolve::request_built_elsewhere()),
+            }
+        }
+        _ => return Some(resolve::request_built_elsewhere()),
+    };
+    let model = match dict_value(dict, "model", source) {
+        DictEntry::Found(value) => ctx.value(value, 0),
+        DictEntry::Replaced => resolve::overridden_by_spread("the request body", "model"),
+        DictEntry::ComputedKey => resolve::computed_key(),
+        DictEntry::Missing
+            if named_children(dict)
+                .iter()
+                .any(|m| m.kind() == "dictionary_splat") =>
+        {
+            resolve::request_built_elsewhere()
+        }
+        DictEntry::Missing => return None,
+    };
+    Some(match path {
+        Some(path) => resolve::through_constant(&path, model),
+        None => model,
+    })
+}
+
+impl Names<'_> {
+    /// How many times the file writes the module-level name `name` (anywhere at module scope and
+    /// through `global` in a function). The plain HTTP reader (#723) leaves the provider of a URL
+    /// held in a name written more than once not determined.
+    pub(super) fn writes_of(&self, name: &str) -> usize {
+        self.assigned.get(name).map_or(0, Vec::len)
     }
 }

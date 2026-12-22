@@ -369,6 +369,8 @@ fn sample_report(all_findings: Vec<Finding>) -> ScanReport {
  recommendations_by_repo: Vec::new(),
  conventions: Vec::new(),
  patterns_across_services: Default::default(),
+ system_map: None,
+ architecture_review: None,
  volume_by_repo: Default::default(),
         repos: vec![PORTAL.to_string(), EDGE.to_string()],
         stacks: Vec::new(),
@@ -451,6 +453,7 @@ fn sample_report(all_findings: Vec<Finding>) -> ScanReport {
         recommendations: std::collections::HashMap::new(),
         failed_passes: Vec::new(),
         ledger: camerata_server::scan_ledger::ScanLedger::new(),
+        ai_call_map: Default::default(),
     }
 }
 

@@ -270,7 +270,13 @@ impl CliPieceAgent {
         // The sink keeps the stdout stream of each attempt: the call keeps no session file.
         let sink = SessionSink::with_stream_capture();
         // The command line transport never uses an API key: the keyless command line constructor.
-        let llm = Llm::from_env().with_session_sink(sink.clone());
+        let mut llm = Llm::from_env().with_session_sink(sink.clone());
+        // Each content event of the call's stream moves the run's activity clock as it arrives
+        // (#984): one turn that writes for minutes is the model at work, not a stall. The
+        // records read below (`noting_progress`) cover the tool results between turns.
+        if let Some(ActivityClock(meter)) = &self.clock {
+            llm = llm.with_turn_progress(meter.turn_progress());
+        }
         let request = LlmRequest::new(format!("{prompt}\n\n{LAYOUT_NOTE}"))
             .with_model(self.model.clone())
             .with_repo_read(&resolved)
@@ -1060,7 +1066,7 @@ pub(crate) fn parse_session_in(
 /// One Read as trace events. The Read tool cuts a line over the character limit, so a line of
 /// `long_lines` that the read returned was not shown whole: the read is split around it, and the
 /// line is covered by no event.
-fn split_read(
+pub(crate) fn split_read(
     path: String,
     first_line: usize,
     line_count: usize,

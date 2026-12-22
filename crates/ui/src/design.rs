@@ -1261,11 +1261,7 @@ fn MockupPanel(uow_id: String) -> Element {
                     }
                     div { class: "mockup-right",
                         if let Some(html) = mockup_html() {
-                            iframe {
-                                class: "mockup-iframe",
-                                srcdoc: "{html}",
-                                title: "Mockup preview",
-                            }
+                            MockupPreview { html }
                         } else {
                             div { class: "mockup-placeholder",
                                 p { class: "ws-hint", "Preview will appear here after generation." }
@@ -1278,11 +1274,77 @@ fn MockupPanel(uow_id: String) -> Element {
     }
 }
 
+/// The page a model wrote, drawn as a picture of the screen it describes. The empty `sandbox` lets
+/// it do nothing else: no script, no form, no window, and it does not count as the app's own page.
+/// It is a fixed attribute, so the frame has it before it has the page.
+#[component]
+fn MockupPreview(html: String) -> Element {
+    rsx! {
+        iframe {
+            class: "mockup-iframe",
+            "sandbox": "",
+            srcdoc: "{html}",
+            title: "Mockup preview",
+        }
+    }
+}
+
 // ── Tests ─────────────────────────────────────────────────────────────────────
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_mockup_preview_is_a_frame_that_may_do_nothing() {
+        fn harness() -> Element {
+            rsx! { MockupPreview { html: "<p>made up</p>".to_string() } }
+        }
+        let mut vdom = VirtualDom::new(harness);
+        vdom.rebuild_in_place();
+        let html = dioxus_ssr::render(&vdom);
+        assert!(html.contains("sandbox=\"\""), "{html}");
+        assert!(html.contains("srcdoc="), "{html}");
+        assert!(!html.contains("allow-"), "{html}");
+    }
+
+    /// Every frame of the app is sandboxed and none is given back the app's own origin.
+    #[test]
+    fn no_frame_in_the_app_is_without_a_sandbox() {
+        fn sources(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+            for entry in std::fs::read_dir(dir).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    sources(&path, out);
+                } else if path.extension().is_some_and(|e| e == "rs") {
+                    out.push(path);
+                }
+            }
+        }
+        let mut files = Vec::new();
+        sources(
+            &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src"),
+            &mut files,
+        );
+        let mut frames = 0;
+        for file in files {
+            let text = std::fs::read_to_string(&file).unwrap();
+            for (at, _) in text.match_indices(concat!("ifr", "ame {")) {
+                // The end of a longer name, such as the stylesheet's `.mockup-` rule, is no frame.
+                if !text[..at].ends_with(char::is_whitespace) {
+                    continue;
+                }
+                frames += 1;
+                let body = &text[at..at + text[at..].find('}').unwrap()];
+                assert!(
+                    body.contains("\"sandbox\": ") && !body.contains("allow-same-origin"),
+                    "{}: {body}",
+                    file.display()
+                );
+            }
+        }
+        assert!(frames > 0, "the preview frame was not found");
+    }
 
     #[test]
     fn allowed_children_drives_add_child_type_from_schema() {

@@ -329,10 +329,15 @@ pub(crate) async fn revert_worktree(worktree_dir: &str, base_commit: Option<&str
 /// the human's `directive` injected into the grounding, so the agent continues from where it
 /// stopped. Marks the checkpoint resumed so it can't be consumed twice. Returns the new run id +
 /// mode, or an error when the checkpoint was already resumed.
+///
+/// The resumed run is compared with the paused run's own base (#1628). Only an `Approve` of the
+/// test-change guard's own pause accepts the test changes it listed; an `Amend` asks for something
+/// else, so what is left of them is looked at again.
 pub(crate) async fn resume_governed_run(
     state: &AppState,
     checkpoint: &crate::checkpoint::Checkpoint,
     directive: &str,
+    action: crate::escalation::EscalationAction,
 ) -> Result<(String, &'static str), &'static str> {
     // Guard: a checkpoint resumes at most once.
     if state
@@ -436,6 +441,14 @@ pub(crate) async fn resume_governed_run(
         None,  // resume uses the checkpoint's single model, not a tier map
         false, // resume runs the full gates (no skip_layer2)
         extra_grounding,
+        // A checkpoint from before the base was recorded holds none: compared from HEAD.
+        (!checkpoint.base_commit.trim().is_empty()).then(|| {
+            crate::dev_implement_run::ResumedFrom {
+                base_commit: checkpoint.base_commit.clone(),
+                test_changes_approved: checkpoint.pause_reason == "test-tamper"
+                    && action == crate::escalation::EscalationAction::Approve,
+            }
+        }),
     )
     .await;
     Ok((run_id, mode))
@@ -465,6 +478,8 @@ pub(crate) async fn spawn_brownfield_dev_run(
     // Extra context appended to the project grounding. `None` for a fresh run; for a RESUME this is
     // the human's directive (approve / amend / reject) so the re-spawned agent knows the decision.
     extra_grounding: Option<String>,
+    // `None` for a fresh run; for a RESUME the paused run's first base and what was approved.
+    resumed: Option<crate::dev_implement_run::ResumedFrom>,
 ) {
     let store = state.runs.clone();
     let uow_store = state.uow.clone();
@@ -582,7 +597,7 @@ pub(crate) async fn spawn_brownfield_dev_run(
                 )
                 .await
                 {
-                    let base = workspace::git_command(Some(&wt_dir), workspace::GitEnv::Isolated)
+                    let head = workspace::git_command(Some(&wt_dir), workspace::GitEnv::Isolated)
                         .args(["rev-parse", "HEAD"])
                         .output()
                         .await
@@ -590,6 +605,12 @@ pub(crate) async fn spawn_brownfield_dev_run(
                         .filter(|o| o.status.success())
                         .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
                         .unwrap_or_default();
+                    // The checkpoint holds the first base of the run's own repository only. The
+                    // agent writes to no other (its write jail), so HEAD is right for the rest.
+                    let base = resumed
+                        .as_ref()
+                        .filter(|_| scope.repo == repo)
+                        .map_or(head, |r| r.base_commit.clone());
                     worktrees.push(crate::dev_implement_run::RepoWorktree {
                         repo: scope.repo.clone(),
                         branch: scope_branch,
@@ -686,6 +707,7 @@ pub(crate) async fn spawn_brownfield_dev_run(
             impl_projects,
             impl_project_id,
             impl_governance_log,
+            resumed,
         )
         .await;
         runs_for_clear.clear_abort(&rid_for_clear);
@@ -873,6 +895,7 @@ pub(crate) async fn start_governed_run(
                     tier_map,
                     skip_layer2,
                     extra_grounding,
+                    None,
                 )
                 .await;
             }

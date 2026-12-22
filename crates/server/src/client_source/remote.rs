@@ -186,7 +186,7 @@ async fn run_blocking<T: Send + 'static>(
     let _guard = StopOnDrop(Arc::clone(&stop));
     tokio::task::spawn_blocking(move || step(&stop))
         .await
-        .map_err(|e| format!("the git step stopped: {e}"))?
+        .map_err(|e| format!("the git step stopped: {}", crate::crash_text::of_join(&e)))?
 }
 
 /// The pre-flight line when the step against `url` still needs the system git and it is not

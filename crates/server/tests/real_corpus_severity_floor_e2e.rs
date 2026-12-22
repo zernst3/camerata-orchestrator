@@ -86,6 +86,8 @@ fn report_with(findings: Vec<Finding>, audited_rule_ids: Vec<&str>) -> ScanRepor
         recommendations_by_repo: Vec::new(),
         conventions: Vec::new(),
         patterns_across_services: Default::default(),
+        system_map: None,
+        architecture_review: None,
         volume_by_repo: Default::default(),
         repos: vec!["owner/repo".to_string()],
         stacks: Vec::new(),
@@ -140,6 +142,7 @@ fn report_with(findings: Vec<Finding>, audited_rule_ids: Vec<&str>) -> ScanRepor
         recommendations: HashMap::new(),
         failed_passes: Vec::new(),
         ledger: camerata_server::scan_ledger::ScanLedger::new(),
+        ai_call_map: Default::default(),
     }
 }
 

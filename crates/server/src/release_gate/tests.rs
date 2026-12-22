@@ -43,6 +43,8 @@ pub(crate) fn scan_report() -> ScanReport {
         recommendations_by_repo: Vec::new(),
         conventions: Vec::new(),
         patterns_across_services: Default::default(),
+        system_map: None,
+        architecture_review: None,
         volume_by_repo: Default::default(),
         repos: vec!["acme/portal".to_string()],
         stacks: Vec::new(),
@@ -97,6 +99,7 @@ pub(crate) fn scan_report() -> ScanReport {
         recommendations: HashMap::new(),
         failed_passes: Vec::new(),
         ledger: crate::scan_ledger::ScanLedger::new(),
+        ai_call_map: Default::default(),
     }
 }
 

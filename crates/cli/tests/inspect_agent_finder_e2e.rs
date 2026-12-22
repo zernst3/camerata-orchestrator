@@ -10,6 +10,8 @@
 //!   written marked incomplete, which the release gate refuses.
 //! * The settings that cannot go together are refused before the agent or the model is called.
 
+mod checklist_text;
+
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -26,6 +28,7 @@ use camerata_server::ai_audit::agent_finder::{
     ScriptedAgent, TurnUsage,
 };
 use camerata_server::llm::{LlmPort, LlmRequest, LlmResponse, ProjectBackend};
+use checklist_text::whole_checklist;
 use serde_json::{json, Value};
 
 /// The scripted model for the stages that stay under the agent finder (group review, fix).
@@ -109,14 +112,10 @@ impl Reviewer {
                 count: *n,
             })
             .collect();
-        let checklist = room
-            .read("_camerata/checklist.md", 1, 100_000)
-            .map(|r| r.text)
-            .unwrap_or_default();
+        let checklist = whole_checklist(room);
         let first = counts.first().map(|(p, _)| p.clone()).unwrap_or_default();
         let ids: Vec<String> = checklist
             .lines()
-            .filter_map(|l| l.split_once('\t').map(|(_, rest)| rest))
             .filter_map(|l| l.strip_prefix("## "))
             .filter_map(|l| l.split_once(": ").map(|(id, _)| id.to_string()))
             .collect();
@@ -129,7 +128,6 @@ impl Reviewer {
         let citations: Vec<Value> = cited.iter().map(|r| json!({"n": 1, "rule": r})).collect();
         let answers: Vec<Value> = checklist
             .lines()
-            .filter_map(|l| l.split_once('\t').map(|(_, rest)| rest))
             .filter_map(|l| l.strip_prefix("## "))
             .filter_map(|l| l.split_once(": ").map(|(id, _)| id.to_string()))
             .map(|id| {

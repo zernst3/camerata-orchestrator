@@ -635,13 +635,19 @@ pub(crate) fn is_ci_tier_rule(id: &str, corpus: Option<&camerata_rules::RuleSet>
 /// exclusion from the three above (gate-armed / CI-tier / governance): those exist because a
 /// deterministic detector or the fixed `[[option]]` shape itself makes offering a wording choice
 /// moot; this one exists because the rule's own semantics say there is no legitimate choice.
+///
+/// #1706: a rule that describes a choice ([`crate::choice_rules::is_choice`]) is eligible whatever
+/// its enforcement tier or family. Those two exclusions assume one fixed behaviour, which such a
+/// rule does not have: left out, it reached the model with its default option alone and an answer
+/// that called another accepted option wrong became a finding.
 pub(crate) fn is_semantic_multi_option_rule(rule: &camerata_rules::Rule) -> bool {
     let id = rule.id.0.as_str();
     rule.options.len() >= 2
-        && !rule.enforcement.is_ci_enforced()
-        && !rule.is_defect_kind()
         && camerata_gateway::lookup_arm(id).is_none()
-        && is_code_auditable_rule(id)
+        && (crate::choice_rules::is_choice(rule)
+            || (!rule.enforcement.is_ci_enforced()
+                && !rule.is_defect_kind()
+                && is_code_auditable_rule(id)))
 }
 
 /// Build the [`crate::ai_audit::RuleAlternatives`] set for every id in `ids` that resolves, in
@@ -680,7 +686,7 @@ pub(crate) fn build_rule_alternatives<'a>(
                 label: o.label.clone(),
                 directive: o.directive.clone(),
                 why: o.why.clone(),
-                violates: o.violates,
+                violates: crate::choice_rules::is_fault(id, &o.id, o.violates),
             })
             .collect();
         let selected_option_id = chosen_options
@@ -699,61 +705,36 @@ pub(crate) fn build_rule_alternatives<'a>(
     out
 }
 
-/// What a client repository held that a first inspection does not honour.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub(crate) struct ClientSuppressions {
-    /// Inline `camerata:allow` waiver comments.
-    pub waivers: usize,
-    /// Entries of `.camerata/baseline.json`.
-    pub baseline_entries: usize,
-}
-
-impl ClientSuppressions {
-    /// Waivers plus baseline entries: the one number the package prints.
-    pub(crate) fn total(self) -> usize {
-        self.waivers + self.baseline_entries
-    }
-}
-
 /// A first inspection of a client repository. The baseline file and the waiver comments in that
 /// repository were written by someone else, so nothing in them closes a problem here: every row
 /// stays open (`active`) and the waivers and baseline entries are only counted, for the package
 /// to print. A baseline is honoured only on a re-inspection, and only one Cantus wrote; the
 /// engine puts no mark on a baseline it wrote (`suppression::baseline_entry` stamps the same
 /// fields a person's file has), so no baseline is honoured today. A waiver without a reason is
-/// not reported as a problem of its own: no waiver is read as one.
+/// not reported as a problem of its own: no waiver is read as one. The same holds for the tools'
+/// own comments and settings files ([`crate::client_suppressions`]): the tools were started so
+/// that they do not obey them, and they are counted and named with the rest.
 pub(crate) fn open_every_row_on_first_inspection(
     findings: &mut [Finding],
+    repo: &str,
     files: &[(String, String)],
-) -> ClientSuppressions {
-    use crate::suppression::{parse_inline_waivers, Baseline};
-    let waivers: usize = files
-        .iter()
-        .map(|(path, content)| parse_inline_waivers(path, content).len())
-        .sum();
-    let baseline_entries = files
-        .iter()
-        .find(|(p, _)| p == ".camerata/baseline.json")
-        .and_then(|(_, c)| serde_json::from_str::<Baseline>(c).ok())
-        .map_or(0, |b| b.entries.len());
+) -> Vec<crate::client_suppressions::SuppressionPlace> {
     for f in findings.iter_mut() {
         f.status = crate::finding_status::ACTIVE.to_string();
     }
-    ClientSuppressions {
-        waivers,
-        baseline_entries,
-    }
+    crate::client_suppressions::find(repo, files)
 }
 
-/// The first inspection of one repository: [`open_every_row_on_first_inspection`], and the count
-/// of what it found written to the scan ledger, which the package prints.
+/// The first inspection of one repository: [`open_every_row_on_first_inspection`], and what it
+/// found written to the scan ledger, which the package counts and names.
 pub(crate) fn record_first_inspection(
     findings: &mut [Finding],
+    repo: &str,
     files: &[(String, String)],
     ledger: &mut crate::scan_ledger::ScanLedger,
 ) {
-    let found = open_every_row_on_first_inspection(findings, files);
-    ledger.add_client_suppressions(found.total());
+    let found = open_every_row_on_first_inspection(findings, repo, files);
+    ledger.record_client_suppressions(repo, found);
 }
 
 /// Classify a repo's findings against its suppressions (inline `camerata:allow` waivers
@@ -990,10 +971,19 @@ mod classify_tests {
         // only pass when the function itself reopens them.
         rows[0].status = crate::finding_status::CARRIED_BASELINE.to_string();
         rows[1].status = crate::finding_status::WAIVED_INLINE.to_string();
-        let found = open_every_row_on_first_inspection(&mut rows, &files);
-        assert_eq!(found.waivers, 1, "anti-vacuity: the waiver was parsed");
-        assert_eq!(found.baseline_entries, 1);
-        assert_eq!(found.total(), 2);
+        let found = open_every_row_on_first_inspection(&mut rows, "o/r", &files);
+        let entries = |kind| -> usize {
+            let of_kind = found.iter().filter(|p| p.kind == kind);
+            of_kind.map(|p| p.entries).sum()
+        };
+        use crate::client_suppressions::SuppressionKind;
+        assert_eq!(
+            entries(SuppressionKind::Waiver),
+            1,
+            "anti-vacuity: the waiver was parsed"
+        );
+        assert_eq!(entries(SuppressionKind::Baseline), 1);
+        assert_eq!(found.len(), 2);
         assert!(
             rows.iter().all(|r| r.status == "active"),
             "no client file closes a row on a first inspection: {rows:?}"
@@ -1010,8 +1000,131 @@ mod classify_tests {
         let mut rows = vec![finding("R-TWO", "a.rs", 2, &[])];
         let mut ledger = crate::scan_ledger::ScanLedger::new();
         assert_eq!(ledger.client_suppressions_found(), 0);
-        record_first_inspection(&mut rows, &files, &mut ledger);
+        record_first_inspection(&mut rows, "o/r", &files, &mut ledger);
         assert_eq!(ledger.client_suppressions_found(), 1);
+        let named: Vec<String> = ledger
+            .client_suppression_places()
+            .map(|p| p.named(false))
+            .collect();
+        assert_eq!(named, ["a.rs line 1 (camerata:allow)"]);
+    }
+
+    fn tools_ran_on(ledger: &mut crate::scan_ledger::ScanLedger, repo: &str, tools: &[&str]) {
+        let ran = tools.iter().map(|tool| crate::scan_ledger::PreviewToolRan {
+            repo: repo.to_string(),
+            tool: (*tool).to_string(),
+        });
+        ledger.record_preview_tools_ran(ran.collect());
+    }
+
+    fn audited(ledger: &mut crate::scan_ledger::ScanLedger, repo: &str) {
+        ledger.record_audited_dependency_files(vec![crate::scan_ledger::AuditedDependencyFile {
+            repo: repo.to_string(),
+            path: "package-lock.json".to_string(),
+            vendored: false,
+        }]);
+    }
+
+    /// "This inspection did not honour them" is only true of a check that ran on that repository.
+    #[test]
+    fn only_the_exceptions_of_checks_that_ran_are_counted() {
+        let files = |of: &[(&str, &str)]| -> Vec<(String, String)> {
+            of.iter()
+                .map(|(p, t)| ((*p).to_string(), (*t).to_string()))
+                .collect()
+        };
+        let held = files(&[
+            (
+                "a.rs",
+                "#![allow(clippy::all)]\n// camerata:allow R-ONE -- known\n",
+            ),
+            ("clippy.toml", ""),
+            ("a.py", "import os  # noqa\nrun(x)  # nosemgrep\n"),
+            (".semgrepignore", "src/\n"),
+            ("a.ts", "// eslint-disable-next-line\n"),
+            ("osv-scanner.toml", ""),
+        ]);
+        let mut ledger = crate::scan_ledger::ScanLedger::new();
+        for repo in ["o/api", "o/web"] {
+            record_first_inspection(&mut Vec::new(), repo, &held, &mut ledger);
+        }
+        let named = |ledger: &crate::scan_ledger::ScanLedger| -> Vec<String> {
+            ledger
+                .client_suppression_places()
+                .map(|p| p.named(true))
+                .collect()
+        };
+        // No tool ran: only the inspection's own waivers were overruled.
+        assert_eq!(ledger.client_suppressions_found(), 2);
+        assert_eq!(
+            named(&ledger),
+            [
+                "o/api: a.rs line 2 (camerata:allow)",
+                "o/web: a.rs line 2 (camerata:allow)"
+            ]
+        );
+        for (tool, more) in [("ruff", 1), ("semgrep", 2), ("eslint", 1), ("clippy", 2)] {
+            tools_ran_on(&mut ledger, "o/api", &[tool]);
+            assert_eq!(ledger.client_suppressions_found(), 2 + more, "{tool}");
+            assert_eq!(named(&ledger).len(), 2 + more, "{tool}");
+        }
+        audited(&mut ledger, "o/web");
+        assert_eq!(ledger.client_suppressions_found(), 5);
+        assert_eq!(
+            named(&ledger).last().unwrap(),
+            "o/web: osv-scanner.toml (tool settings file)"
+        );
+    }
+
+    /// A part done again replaces its own record and leaves the other repositories alone.
+    #[test]
+    fn a_repository_looked_at_again_is_not_counted_twice() {
+        let of = |text: &str| vec![("a.rs".to_string(), text.to_string())];
+        let mut ledger = crate::scan_ledger::ScanLedger::new();
+        let two = "// camerata:allow R-ONE -- a\nx();\n// camerata:allow R-TWO -- b\n";
+        record_first_inspection(&mut Vec::new(), "o/api", &of(two), &mut ledger);
+        record_first_inspection(&mut Vec::new(), "o/web", &of(two), &mut ledger);
+        record_first_inspection(&mut Vec::new(), "o/api", &of(two), &mut ledger);
+        assert_eq!(ledger.client_suppressions_found(), 4);
+        assert_eq!(ledger.client_suppression_places_found(), 4);
+        record_first_inspection(&mut Vec::new(), "o/api", &of("x();\n"), &mut ledger);
+        assert_eq!(ledger.client_suppressions_found(), 2);
+        assert!(ledger
+            .client_suppression_places()
+            .all(|p| p.repo == "o/web"));
+    }
+
+    /// A tool's own comment and a file that steers a tool are counted and named too, over all the
+    /// repositories of the inspection.
+    #[test]
+    fn the_ledger_counts_the_tools_own_comments_and_files_too() {
+        let of = |path: &str, text: &str| vec![(path.to_string(), text.to_string())];
+        let mut ledger = crate::scan_ledger::ScanLedger::new();
+        for (repo, files) in [
+            (
+                "o/api",
+                of("app.py", "import os\nx = eval(y)  # noqa: S307\n"),
+            ),
+            (
+                "o/web",
+                of("osv-scanner.toml", "[[IgnoredVulns]]\nid = \"X\"\n"),
+            ),
+        ] {
+            record_first_inspection(&mut Vec::new(), repo, &files, &mut ledger);
+        }
+        tools_ran_on(&mut ledger, "o/api", &["ruff"]);
+        audited(&mut ledger, "o/web");
+        assert_eq!(ledger.client_suppressions_found(), 2);
+        let places: Vec<_> = ledger.client_suppression_places().collect();
+        assert_eq!(places.len(), 2);
+        assert!(
+            places[0].named(true).starts_with("o/api: app.py line 2 ("),
+            "{places:?}"
+        );
+        assert!(
+            places[1].named(true).starts_with("o/web: osv-scanner.toml"),
+            "{places:?}"
+        );
     }
 }
 

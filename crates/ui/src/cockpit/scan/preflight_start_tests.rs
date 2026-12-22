@@ -27,6 +27,7 @@ fn plan(start_refusal: Option<&str>) -> Value {
             }],
             "total_files": 10, "total_lines": 1234, "total_bytes": 4000,
             "projected_usd": 4.2,
+            "projected_kind": "known",
             "full_scan": {
                 "lines": 1100, "rate": 1.71, "from_flag": false, "point": 1.88,
                 "low": 1.3, "high": 4.06, "limit": 2.82

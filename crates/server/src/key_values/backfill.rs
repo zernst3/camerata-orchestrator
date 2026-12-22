@@ -647,7 +647,16 @@ async fn read_repo(
             ));
         }
         // Paths only, never contents: the file the list now leaves out is named, not opened.
-        if let Some(refusal) = excluded_then.refusal(&repo_name, &extracted.excluded_by_agreement) {
+        // A submodule that was not fetched is no file the inspection read, and one saved before
+        // submodules were named doesn't list it. One fetched then and not now shows as fewer
+        // files read ([`WalkReach`]).
+        let excluded_now: Vec<String> = extracted
+            .excluded_by_agreement
+            .iter()
+            .filter(|path| !extracted.excluded_submodules.contains(*path))
+            .cloned()
+            .collect();
+        if let Some(refusal) = excluded_then.refusal(&repo_name, &excluded_now) {
             return Err(refusal);
         }
         let mut part = part;

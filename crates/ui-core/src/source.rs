@@ -200,10 +200,14 @@ pub fn offers_delete(state: &CardState) -> bool {
     )
 }
 
-/// Whether the card offers "Rescan changes" (the delta retest): source on disk, newer than the
-/// inspection, with the inspected commit still in the clone.
+/// Whether the card offers "Rescan changes" (the delta retest): source on disk with the inspected
+/// commit still in the clone, so it can be compared with the inspection. Offered at the inspected
+/// commit too: the code is the same there, but the rules may have changed since (#1635).
 pub fn offers_rescan_changes(state: &CardState) -> bool {
-    matches!(state, CardState::Newer { .. })
+    matches!(
+        state,
+        CardState::AtInspected { .. } | CardState::Newer { .. }
+    )
 }
 
 /// Whether the card offers "Re-fetch source": the source was deleted, or was never here.
@@ -537,11 +541,14 @@ mod tests {
             assert!(offers_delete(s), "{s:?}");
             assert!(!offers_refetch(s), "{s:?}");
         }
-        assert!(offers_rescan_changes(&newer));
-        for s in [&at, &unreachable, &bare, &deleted, &missing] {
+        // #1635: at the inspected commit the code is the same, but the rules may not be.
+        for s in [&at, &newer] {
+            assert!(offers_rescan_changes(s), "{s:?}");
+        }
+        for s in [&unreachable, &bare, &deleted, &missing] {
             assert!(
                 !offers_rescan_changes(s),
-                "only a newer clone is rescanned: {s:?}"
+                "only a clone that can be compared with the inspection is rescanned: {s:?}"
             );
         }
         assert!(offers_refetch(&deleted));

@@ -34,6 +34,27 @@ fn build(req: &LlmRequest) -> tokio::process::Command {
         .cmd
 }
 
+/// Whatever a call reads, it names the only built-in tools its session has.
+#[test]
+fn the_tools_of_the_call_are_a_closed_list_in_every_shape() {
+    let several = LlmRequest::new("hi").with_repo_read_dirs([ROOM, "/tmp/second"].map(Into::into));
+    for (what, req, tools) in [
+        ("no repository", LlmRequest::new("hi"), ""),
+        ("a repository", read_only(), "Read,Glob,Grep,LS"),
+        ("two repositories", several, "Read,Glob,Grep,LS"),
+        ("a clean room", room_call(), "Read,Glob,Grep,LS,Write,Edit"),
+    ] {
+        let args = args_of(&build(&req));
+        let named: Vec<&String> = args
+            .iter()
+            .zip(args.iter().skip(1))
+            .filter(|(flag, _)| *flag == "--tools")
+            .map(|(_, value)| value)
+            .collect();
+        assert_eq!(named, [tools], "{what}: {args:?}");
+    }
+}
+
 #[test]
 fn without_the_option_the_argument_list_is_what_it_always_was() {
     let args = args_of(&build(&read_only()));
@@ -55,6 +76,8 @@ fn without_the_option_the_argument_list_is_what_it_always_was() {
         "dontAsk",
         "--allowedTools",
         "Read Glob Grep LS",
+        "--tools",
+        "Read,Glob,Grep,LS",
         "--add-dir",
         ROOM,
     ]

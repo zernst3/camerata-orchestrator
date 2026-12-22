@@ -44,9 +44,11 @@ mod wo8_tests;
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
+
+use crate::stamped::{Stamp, Stamped, StampedGuard};
 
 pub use apply::{
     apply_decisions, apply_to, effective_dispositions, read_key_links, wire_dispositions,
@@ -151,7 +153,7 @@ struct ProjectDecisions {
 pub struct DecisionStore {
     /// `None` = in-memory only (tests, no resolvable data dir).
     dir: Option<Arc<PathBuf>>,
-    mem: Arc<Mutex<BTreeMap<String, ProjectDecisions>>>,
+    mem: Arc<Stamped<BTreeMap<String, ProjectDecisions>>>,
     /// File stems (see [`crate::inspections::file_stem`]) of project files that did not parse
     /// when the store opened. The file was moved aside; the project's decisions are UNKNOWN, not
     /// empty, so every read and write for it is refused until the file is restored and the app
@@ -206,7 +208,7 @@ impl DecisionStore {
         }
         Self {
             dir: Some(Arc::new(dir)),
-            mem: Arc::new(Mutex::new(mem)),
+            mem: Arc::new(Stamped::new(mem)),
             corrupt: Arc::new(corrupt),
         }
     }
@@ -222,10 +224,13 @@ impl DecisionStore {
         })
     }
 
-    fn lock(&self) -> std::sync::MutexGuard<'_, BTreeMap<String, ProjectDecisions>> {
-        self.mem
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    fn lock(&self) -> StampedGuard<'_, BTreeMap<String, ProjectDecisions>> {
+        self.mem.lock()
+    }
+
+    /// The stamp of the store's last change, for the kept review ([`crate::kept_review`]).
+    pub(crate) fn stamp(&self) -> Stamp {
+        self.mem.stamp()
     }
 
     /// Every record of a project (revoked ones too), in the order they were written.

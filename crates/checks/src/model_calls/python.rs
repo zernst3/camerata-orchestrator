@@ -15,7 +15,7 @@ use super::resolve;
 use super::scoped::{Scoped, EVERYWHERE};
 use super::table::{self, Client, Sdk, SdkLang, Shape};
 use super::Recognized;
-use crate::ai_app::inventory::{Fact, Reason};
+use crate::ai_app::inventory::{Fact, Operation, Reason};
 use crate::extract::ecma_walk::{descendants, named_children, text};
 
 /// Every model call in one Python file.
@@ -159,7 +159,8 @@ fn compact(text: &str) -> String {
 enum Base<'t> {
     /// A name: an import, a client variable, `self`, anything.
     Name(String),
-    /// An inline call: `OpenAI().chat...`.
+    /// Anything else: an inline call (`OpenAI().chat...`), a subscript (`clients[name].chat...`),
+    /// a fallback.
     Inline(Node<'t>),
 }
 
@@ -258,8 +259,17 @@ impl<'s, 't> File<'s, 't> {
         let Some(held) = self.held_of(call) else {
             return;
         };
+        let other_branch = values::conditional_siblings(call)
+            .into_iter()
+            .any(|sibling| {
+                let sibling = values::unwrap(sibling);
+                sibling.kind() != "none" && self.held_of(sibling).is_none()
+            });
         let visible = visible_range(call, &key, self.source);
-        self.clients.insert(key, visible, held);
+        self.clients.insert(key.clone(), visible.clone(), held);
+        if other_branch {
+            self.clients.insert(key, visible, Held::Unknown);
+        }
     }
 
     /// What a call of an imported name makes: a listed client; a name from one of the table's
@@ -392,15 +402,16 @@ impl<'s, 't> File<'s, 't> {
         let receiver = match &base {
             Base::Name(name) => name.clone(),
             Base::Inline(inline) => {
-                if inline.kind() != "call" {
-                    return None;
-                }
-                let held: Vec<Held> = match self.held_of(*inline) {
-                    Some(h) => vec![h],
-                    None => self.returned(*inline, 0),
+                let held: Vec<Held> = match inline.kind() {
+                    "call" => match self.held_of(*inline) {
+                        Some(h) => vec![h],
+                        None => self.returned(*inline, 0),
+                    },
+                    _ => Vec::new(),
                 };
-                // A call whose result the file does not settle (a same-file function that returns
-                // something else) is read by the call's shape, as when it is stored first.
+                // A receiver the file does not settle (a same-file function that returns
+                // something else, a subscript, a fallback) is read by the call's shape, as when
+                // it is stored first (#1061).
                 if held.is_empty() {
                     return self.by_shape(call, &segments);
                 }
@@ -444,11 +455,15 @@ impl<'s, 't> File<'s, 't> {
             if is_sdk_path(path) {
                 return self
                     .module_unlisted_method(call, path, &segments)
+                    .or_else(|| self.unlisted_constructor(call, path, &segments))
                     .or_else(|| self.unlisted_function(call, path, &segments));
             }
             // An import above a listed module (`import google.genai` binds `google`): the whole
             // path decides (#1025, review round 1 of PR 1034).
-            if let Some(found) = self.unlisted_function(call, path, &segments) {
+            if let Some(found) = self
+                .unlisted_constructor(call, path, &segments)
+                .or_else(|| self.unlisted_function(call, path, &segments))
+            {
                 return Some(found);
             }
         }
@@ -493,43 +508,75 @@ impl<'s, 't> File<'s, 't> {
         Some(site)
     }
 
-    /// A function the table does not list, imported from a listed SDK module or a module inside
-    /// it (`from google.genai import x`, `genai.x(...)`), when the call passes the keyword
-    /// `model` (#1025). It is an entry with the operation not determined, as an unlisted method
-    /// on a client is (#998). It is decided by the whole path the call names: the function must
-    /// follow a module the file shows is one, that is the import itself or the module it comes
-    /// from (`f(...)`, `genai.f(...)`), a module a row lists (`import google.genai`, then
-    /// `google.genai.f(...)`) or a module imported whole (`import mistralai.acme`, then
-    /// `mistralai.acme.f(...)`). A method of something a module exports
-    /// (`mistralai.chat.complete(...)`) is not a function of it. A name that starts with a
-    /// capital is a class of the module, read as #872 says, not a function.
-    fn unlisted_function(
-        &self,
-        call: Node<'t>,
-        import: &str,
-        segments: &[String],
-    ) -> Option<Recognized> {
+    /// The module and name an unlisted call names, when it follows a module the file shows is
+    /// one: the import itself or the module it comes from (`f(...)`, `genai.f(...)`), a module a
+    /// row lists (`import google.genai`, then `google.genai.f(...)`) or a module imported whole
+    /// (`import mistralai.acme`, then `mistralai.acme.f(...)`). A method of something a module
+    /// exports (`mistralai.chat.complete(...)`) is not one (#1025, #1065).
+    fn unlisted_target(&self, import: &str, segments: &[String]) -> Option<(String, String)> {
         let mut path = import.to_string();
         for segment in segments {
             path.push('.');
             path.push_str(segment);
         }
         let (module, name) = path.rsplit_once('.')?;
-        // The function itself (`f(...)`, `module.f(...)`), not a method of something the module
-        // exports (`mistralai.chat.complete(...)`).
         let shown_module =
             segments.len() <= 1 || is_listed_module(module) || self.imports.imports_whole(module);
         if !shown_module {
             return None;
         }
+        Some((module.to_string(), name.to_string()))
+    }
+
+    /// A function the table does not list, imported from a listed SDK module or a module inside
+    /// it (`from google.genai import x`, `genai.x(...)`), when the call passes the keyword
+    /// `model` (#1025). It is an entry with the operation not determined, as an unlisted method
+    /// on a client is (#998). A name that starts with a capital is a class, read as #872 says,
+    /// not a function.
+    fn unlisted_function(
+        &self,
+        call: Node<'t>,
+        import: &str,
+        segments: &[String],
+    ) -> Option<Recognized> {
+        let (module, name) = self.unlisted_target(import, segments)?;
         if name.starts_with(|c: char| c.is_ascii_uppercase())
             || !values::has_keyword(call, "model", self.source)
         {
             return None;
         }
-        let sdk = sdk_rows(module).into_iter().next()?;
+        let sdk = sdk_rows(&module).into_iter().next()?;
         let mut site = self.bound(call, sdk, &table::UNLISTED_PYTHON, None);
-        site.operation = resolve::unlisted_function(name, module);
+        site.operation = resolve::unlisted_function(&name, &module);
+        Some(site)
+    }
+
+    /// A class the table does not list, imported from a listed SDK module or a module inside it
+    /// (`from langchain_openai import ChatAcmeNext`), when the call passes one of the model keys
+    /// its row's listed constructors read (#1065). It is an entry with the operation and the
+    /// provider not determined, beside the #872 storing of the class.
+    fn unlisted_constructor(
+        &self,
+        call: Node<'t>,
+        import: &str,
+        segments: &[String],
+    ) -> Option<Recognized> {
+        let (module, name) = self.unlisted_target(import, segments)?;
+        if !name.starts_with(|c: char| c.is_ascii_uppercase()) {
+            return None;
+        }
+        let sdk = sdk_rows(&module).into_iter().next()?;
+        let keys = table::unlisted_class_model_keys(sdk);
+        if !keys
+            .iter()
+            .any(|key| values::has_keyword(call, key, self.source))
+        {
+            return None;
+        }
+        let operation = resolve::unlisted_constructor(&name, &module);
+        let provider = resolve::unlisted_constructor_provider(&name, &module);
+        let mut site = self.bound_with(call, sdk, &keys, None, operation, Some(provider));
+        site.library = module;
         Some(site)
     }
 
@@ -549,7 +596,28 @@ impl<'s, 't> File<'s, 't> {
         shape: &'static Shape,
         provider: Option<Fact<String>>,
     ) -> Recognized {
-        let resolved = values::model_of_call(call, shape.model, &self.names, self.source);
+        self.bound_with(
+            call,
+            sdk,
+            shape.model.keys,
+            shape.model.position,
+            resolve::operation(shape),
+            provider,
+        )
+    }
+
+    /// A recognized call of `sdk` whose model sits at `position` under one of `keys`, with
+    /// `operation` as the call's kind.
+    fn bound_with(
+        &self,
+        call: Node<'t>,
+        sdk: &'static Sdk,
+        keys: &[&str],
+        position: Option<usize>,
+        operation: Fact<Operation>,
+        provider: Option<Fact<String>>,
+    ) -> Recognized {
+        let resolved = values::model_of_call(call, keys, position, &self.names, self.source);
         let provider = provider.unwrap_or_else(|| match sdk.provider {
             Some(p) => resolve::provider(p),
             None => values::named_provider(call, resolved.model.as_ref(), self.source),
@@ -560,7 +628,7 @@ impl<'s, 't> File<'s, 't> {
             self.source,
             sdk.modules[0],
             provider,
-            resolve::operation(shape),
+            operation,
             model,
         )
     }
@@ -572,7 +640,13 @@ impl<'s, 't> File<'s, 't> {
             let found = table::methods_named(SdkLang::Python, &segments[start..].join("."));
             (!found.is_empty()).then_some(found)
         })?;
-        let resolved = values::model_of_call(call, matches[0].1.model, &self.names, self.source);
+        let resolved = values::model_of_call(
+            call,
+            matches[0].1.model.keys,
+            matches[0].1.model.position,
+            &self.names,
+            self.source,
+        );
         if !resolved.visible {
             return None;
         }
@@ -682,4 +756,16 @@ fn visible_range(node: Node<'_>, key: &str, source: &str) -> std::ops::Range<usi
         return n.byte_range();
     }
     EVERYWHERE
+}
+
+impl Imports {
+    /// The imports among `nodes`, read the way [`calls`] reads them. The plain HTTP reader (#723)
+    /// uses it to tell an SDK construction and an HTTP client import.
+    pub(super) fn of_nodes(nodes: &[Node<'_>], source: &str) -> Self {
+        let mut imports = Imports::default();
+        for node in nodes {
+            imports.add(*node, source);
+        }
+        imports
+    }
 }

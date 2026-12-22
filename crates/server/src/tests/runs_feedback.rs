@@ -2766,9 +2766,14 @@ async fn resumed_run_without_live_refuses_and_freezes_provenance_without_advanci
         project_id: None,
     });
 
-    let (run_id, _mode) = resume_governed_run(&state, &ckpt, "Approved: proceed.")
-        .await
-        .expect("resume call returns Ok even when it refuses to continue");
+    let (run_id, _mode) = resume_governed_run(
+        &state,
+        &ckpt,
+        "Approved: proceed.",
+        crate::escalation::EscalationAction::Approve,
+    )
+    .await
+    .expect("resume call returns Ok even when it refuses to continue");
 
     // The resumed run REFUSES without a live agent: it is terminal and Failed (never a
     // fabricated success).

@@ -110,7 +110,8 @@ governance.
 namespaces an MCP tool as `mcp__<server-key>__<tool>`. The config server key is
 `camerata` and the gateway registers the tool `gated_write`, yielding
 `mcp__camerata__gated_write` — the constant `camerata_agent::GATED_WRITE_TOOL`.
-The driver passes `--allowedTools "<readonly builtins> mcp__camerata__gated_write"`
+The driver passes `--tools "Read,Glob,Grep,LS"` (the only built-ins the session has),
+`--allowedTools "<readonly builtins> mcp__camerata__gated_write"`
 and `--disallowedTools "Bash Write Edit MultiEdit NotebookEdit"` with
 `--strict-mcp-config`, so the agent's ONLY write path is the governed tool.
 

@@ -42,9 +42,12 @@ pub fn build_report(
         recommendations_by_repo: Vec::new(),
         conventions: Vec::new(),
         patterns_across_services: Default::default(),
+        system_map: None,
+        architecture_review: None,
         volume_by_repo: Default::default(),
         failed_passes: Vec::new(),
         ledger: crate::scan_ledger::ScanLedger::new(),
+        ai_call_map: Default::default(),
     }
 }
 

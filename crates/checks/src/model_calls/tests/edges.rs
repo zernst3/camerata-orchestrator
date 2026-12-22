@@ -260,7 +260,13 @@ fn the_registry_shape_finds_the_same_call_sites_as_the_entry_point() {
     ];
     let via_registry = build_map(&repo, &extractors).unwrap();
     let via_entry = model_call_inventory(&repo, AiAppDomain::Armed).unwrap().map;
-    assert_eq!(via_registry, via_entry);
+    // The entry point also states what the map does not read (#1132); the registry alone does not.
+    assert_eq!(
+        via_registry.coverage(),
+        &crate::ai_app::inventory::Coverage::NotStated
+    );
+    let stated = via_registry.with_coverage(crate::model_calls::coverage::coverage_of(&repo));
+    assert_eq!(stated, via_entry);
     assert_eq!(via_entry.call_sites().len(), 1);
 }
 

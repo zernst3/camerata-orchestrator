@@ -100,6 +100,17 @@ enum Command {
         #[arg(long)]
         assignee: String,
     },
+    /// Inspect again only what changed since a project's last inspection, via the BFF (POST
+    /// /api/projects/:id/repos/:repo/rescan-changes): the app's Rescan changes. Says when nothing
+    /// changed and when only the rules did, and then starts nothing.
+    RescanChanges {
+        /// The project's id.
+        #[arg(long)]
+        project: String,
+        /// The repository, as "owner/name".
+        #[arg(long)]
+        repo: String,
+    },
     /// Start a governed run for a story via the BFF (POST /api/stories/:id/run).
     StartRun {
         /// The canonical story id to run, e.g. "owner/repo#123" (as listed by `stories`).
@@ -457,6 +468,15 @@ enum Command {
     ReleaseGate {
         /// The product-export zip to audit.
         zip: PathBuf,
+    },
+
+    /// The proof apps of the architecture rules (#1663): `build` makes each app a git
+    /// repository of its own and prints the inspect command for it; `compare` takes finished
+    /// inspections of them against their keys, rule by rule, and exits 0 only when every rule
+    /// passes the bar. No model, no network. See `camerata::arch_proof`'s module doc comment.
+    ArchProof {
+        #[command(subcommand)]
+        command: camerata::arch_proof::cli::ArchProofCommand,
     },
 
     /// Write a demo review project (a fixture run, a reviewer's decisions, edits, Engine Check
@@ -822,12 +842,20 @@ fn fix_model_help() -> String {
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
+    camerata_server::crash_text::keep_off_the_console();
     // Record the operator's redaction switch BEFORE the .env loader runs: the .env is resolved
     // against the working directory, which may be a client repository, and must not be able to
     // send that repo's code to a model unredacted.
     camerata_server::feature_flags::pin_operator_redaction_setting();
-    // Auto-load the gitignored .env (so the live commands pick up the token).
-    let _ = dotenvy::dotenv();
+    // Auto-load the gitignored .env (so the live commands pick up the token). It may be a client's
+    // file, so it sets the documented names only.
+    let from_file = dotenvy::dotenv_iter().into_iter().flatten();
+    let (allowed, left_out) =
+        camerata_api_types::env_file::documented_part(from_file.map_while(Result::ok));
+    let _ = dotenvy::from_read(allowed.as_bytes());
+    if let Some(message) = camerata_api_types::env_file::left_out_message(left_out) {
+        eprintln!("{message}");
+    }
     if let Some(warning) = camerata_server::feature_flags::redaction_disabled_warning() {
         eprintln!("{warning}");
     }
@@ -962,6 +990,10 @@ async fn main() -> anyhow::Result<()> {
         } => {
             let client = make_client(bff_url);
             print_result(camerata::http_cmd::handle_assign(&client, work_item, assignee).await)
+        }
+        Command::RescanChanges { project, repo } => {
+            let client = make_client(bff_url);
+            print_result(camerata::http_cmd::handle_rescan_changes(&client, &project, &repo).await)
         }
         Command::StartRun {
             story_id,
@@ -1128,6 +1160,9 @@ async fn main() -> anyhow::Result<()> {
             run_integrity_gate_cmd(IntegrityGateArgs { ledger, profile })
         }
         Command::ReleaseGate { zip } => run_release_gate_cmd(&ReleaseGateArgs { zip }),
+        Command::ArchProof { command } => {
+            std::process::exit(camerata::arch_proof::cli::run(command).await);
+        }
         Command::SeedReview {
             fixture,
             data_dir,
@@ -1916,6 +1951,25 @@ mod cli_parse_tests {
 
     /// The global `--bff-url` flag must parse regardless of which subcommand it
     /// precedes (clap `global = true` semantics).
+    /// #1635: the app's **Rescan changes** from the command line.
+    #[test]
+    fn rescan_changes_parses_with_its_project_and_repository() {
+        let cli = Cli::try_parse_from([
+            "camerata",
+            "rescan-changes",
+            "--project",
+            "p1",
+            "--repo",
+            "acme/app",
+        ])
+        .expect("the subcommand parses");
+        assert!(cli.bff_url.is_none());
+        assert!(
+            Cli::try_parse_from(["camerata", "rescan-changes", "--project", "p1"]).is_err(),
+            "the repository is required"
+        );
+    }
+
     #[test]
     fn global_bff_url_flag_parses_before_the_subcommand() {
         let cli = Cli::try_parse_from([

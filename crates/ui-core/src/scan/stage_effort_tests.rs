@@ -19,6 +19,8 @@ fn models() -> RunModels<'static> {
         scan: priced("claude-sonnet-5-5", 3.0, 15.0),
         calibration: priced("claude-sonnet-5-5", 3.0, 15.0),
         group_review: Some(priced("claude-sonnet-5-5", 3.0, 15.0)),
+        rule_fit: Some(priced("claude-sonnet-5-5", 3.0, 15.0)),
+        duplicate_check: Some(priced("claude-sonnet-5-5", 3.0, 15.0)),
         fix: Some(priced("claude-haiku-5-5", 1.0, 5.0)),
         clone_judge: None,
     }
@@ -55,7 +57,7 @@ fn dollars_of(d: &RunStageDollars, stage: InspectionStage) -> f64 {
         InspectionStage::Calibration => d.calibration,
         InspectionStage::GroupReview => d.group_review,
         InspectionStage::FixGeneration => d.fix,
-        InspectionStage::RuleFit => unreachable!("not priced"),
+        InspectionStage::RuleFit => d.rule_fit,
     }
 }
 
@@ -69,7 +71,7 @@ fn with(stage: InspectionStage, effort: &'static str) -> RunEfforts {
         InspectionStage::Calibration => e.calibration = effort,
         InspectionStage::GroupReview => e.group_review = effort,
         InspectionStage::FixGeneration => e.fix = effort,
-        InspectionStage::RuleFit => unreachable!("not priced"),
+        InspectionStage::RuleFit => e.rule_fit = effort,
     }
     e
 }
@@ -124,6 +126,7 @@ fn a_higher_effort_raises_the_estimate_for_that_stage_only() {
         }
         assert_eq!(up.deep, base.deep);
         assert_eq!(up.clone_judge, base.clone_judge);
+        assert_eq!(up.duplicate_check, base.duplicate_check);
         assert!(up.total() > base.total());
     }
 }
@@ -204,12 +207,50 @@ fn the_raised_stages_are_named_in_the_settings_words() {
     assert_eq!(e.raised(), ["Calibration at high", "Fix writing at medium"]);
 }
 
+/// The fix model resolution the server reports for the estimate follows the same `fix_on_haiku`
+/// setting and resolver the run uses: on, it is Haiku; off, the calibration model, else the scan
+/// model; an explicit fix model wins either way, and a blank explicit setting counts as unset.
+#[test]
+fn fix_model_follows_the_fix_on_haiku_setting() {
+    use camerata_api_types::efficiency::EfficiencyConfig;
+    use camerata_api_types::project::FIX_STAGE_HAIKU_MODEL;
+
+    use super::stage_effort::fix_model_for_estimate;
+
+    let on = EfficiencyConfig::from_env_value(None).unwrap().fix_on_haiku;
+    let off = EfficiencyConfig::from_env_value(Some("fix_on_haiku=off"))
+        .unwrap()
+        .fix_on_haiku;
+    assert!(on, "the measure is on by default");
+    assert!(!off, "the setting turns it off");
+
+    let scan = Some("claude-sonnet-5-5");
+    let calibration = Some("claude-opus-5-5");
+    assert_eq!(
+        fix_model_for_estimate(None, on, scan, calibration),
+        Some(FIX_STAGE_HAIKU_MODEL)
+    );
+    assert_eq!(
+        fix_model_for_estimate(None, off, scan, calibration),
+        calibration
+    );
+    assert_eq!(fix_model_for_estimate(None, off, scan, None), scan);
+    assert_eq!(
+        fix_model_for_estimate(Some("claude-sonnet-5-5"), on, scan, calibration),
+        scan
+    );
+    assert_eq!(
+        fix_model_for_estimate(Some("  "), off, scan, calibration),
+        calibration
+    );
+}
+
 /// #891 with #866: the Agent finder's later stages are the run estimate's own group review and fix
 /// figures, at API prices and at each stage's effort; a stage with no priced model is `None`.
 #[test]
 fn the_agent_finders_later_stages_are_the_run_estimates_own_at_their_effort() {
-    let (gr, fix) =
-        agent_later_stages(&repo(), "parallel", &models(), flags(RunEfforts::default()));
+    let base = agent_later_stages(&repo(), "parallel", &models(), flags(RunEfforts::default()));
+    let (gr, fix) = (base.group_review, base.fix);
     let mut no_detail = flags(RunEfforts::default());
     no_detail.terse_output = false;
     let d = estimate_run_stage_dollars(&repo(), "parallel", &models(), no_detail);
@@ -217,19 +258,85 @@ fn the_agent_finders_later_stages_are_the_run_estimates_own_at_their_effort() {
     assert_eq!(fix, Some(d.fix));
     assert!(gr.unwrap() > 0.0 && fix.unwrap() > 0.0);
 
-    let (gr_up, fix_same) = agent_later_stages(
+    let up = agent_later_stages(
         &repo(),
         "parallel",
         &models(),
         flags(with(InspectionStage::GroupReview, "high")),
     );
+    let (gr_up, fix_same) = (up.group_review, up.fix);
     assert!(gr_up.unwrap() > gr.unwrap());
     assert_eq!(fix_same, fix);
 
     let mut unpriced = models();
     unpriced.group_review = None;
-    let (none, fix_still) =
-        agent_later_stages(&repo(), "parallel", &unpriced, flags(RunEfforts::default()));
+    let left = agent_later_stages(&repo(), "parallel", &unpriced, flags(RunEfforts::default()));
+    let (none, fix_still) = (left.group_review, left.fix);
     assert_eq!(none, None, "never free");
     assert_eq!(fix_still, fix);
+}
+
+/// The rule fit judge and the duplicate check are priced from the assumed problems, at their
+/// own models, and leave the figure when their model is unpriced.
+#[test]
+fn the_rule_fit_judge_and_the_duplicate_check_are_priced_from_the_assumed_problems() {
+    let base =
+        estimate_run_stage_dollars(&repo(), "parallel", &models(), flags(RunEfforts::default()));
+    assert!(base.rule_fit > 0.0 && base.duplicate_check > 0.0);
+    let bigger = RunRepoInput {
+        files: 240,
+        ..repo()
+    };
+    let more =
+        estimate_run_stage_dollars(&bigger, "parallel", &models(), flags(RunEfforts::default()));
+    assert!(
+        more.rule_fit > base.rule_fit,
+        "{} vs {}",
+        more.rule_fit,
+        base.rule_fit
+    );
+    assert!(
+        more.duplicate_check > base.duplicate_check,
+        "{} vs {}",
+        more.duplicate_check,
+        base.duplicate_check
+    );
+    let mut unpriced = models();
+    unpriced.rule_fit = None;
+    unpriced.duplicate_check = None;
+    let none =
+        estimate_run_stage_dollars(&repo(), "parallel", &unpriced, flags(RunEfforts::default()));
+    assert_eq!((none.rule_fit, none.duplicate_check), (0.0, 0.0));
+    assert!(none.total() < base.total());
+}
+
+/// The duplicate check sends at least one call for every file holding a candidate pair, so the
+/// estimate prices one call per assumed problem, each at the size its clip limits allow (13,000
+/// input and 2,000 output tokens), never one call per twenty problems. The problems here are
+/// spread over the 120 files of the repo.
+#[test]
+fn the_duplicate_check_prices_one_call_per_assumed_problem_sized_from_the_clip_limits() {
+    let m = models();
+    let dup = m.duplicate_check.unwrap();
+    let problems = estimated_sites(&repo(), "parallel", ProjectBackend::Api);
+    assert!(problems > DUPLICATE_CHECK_PAIRS_PER_CALL, "{problems}");
+    let d = estimate_run_stage_dollars(&repo(), "parallel", &m, flags(RunEfforts::default()));
+    let want = problems as f64
+        * (DUPLICATE_CHECK_INPUT_TOKENS_PER_CALL * dup.price_in
+            + DUPLICATE_CHECK_OUTPUT_TOKENS_PER_CALL * dup.price_out)
+        / 1_000_000.0;
+    assert!(
+        (d.duplicate_check - want).abs() < 1e-9,
+        "{} vs {want} for {problems} assumed problems",
+        d.duplicate_check
+    );
+    assert_eq!(
+        DUPLICATE_CHECK_INPUT_TOKENS_PER_CALL, 13_000.0,
+        "one full call's input from the clip limits"
+    );
+    let old = problems.div_ceil(DUPLICATE_CHECK_PAIRS_PER_CALL) as f64
+        * (DUPLICATE_CHECK_INPUT_TOKENS_PER_CALL * dup.price_in
+            + DUPLICATE_CHECK_OUTPUT_TOKENS_PER_CALL * dup.price_out)
+        / 1_000_000.0;
+    assert!(d.duplicate_check > old, "never the old under-count");
 }

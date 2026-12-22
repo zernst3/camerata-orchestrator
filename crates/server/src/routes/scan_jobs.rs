@@ -1019,6 +1019,15 @@ pub async fn merge_scan_preview(
                     &repo_files,
                     Some(dir),
                 );
+                // Every note names the repository it is about before it joins the report (PR 1150
+                // review). A note that names no repository is about the whole scan and reads for
+                // every repository, so an unstamped "semgrep failed" here would read as semgrep
+                // failing on every repository, and a repository where it ran would lose its
+                // credit and gain a failed part. `run_scan_tools` stamps the notes it returns;
+                // this stamps every note at the point it joins the report, whoever built it.
+                for note in &mut notes {
+                    note.repo.get_or_insert_with(|| spec.clone());
+                }
                 report.coverage_notes.append(&mut notes);
             }
         }
@@ -1110,8 +1119,8 @@ pub(crate) fn join_repo_previews(
 ///
 /// Three outcomes, decided per rule id:
 ///
-/// 1. **The tool ran for the repo**: it was invoked (`tools_attempted`) and either found
-///    something or no hard-failure `CoverageNote` names it. The entry is corrected to
+/// 1. **The tool ran for the repo**: it was invoked (`tools_attempted`) and no `CoverageNote`
+///    names it for the repo (#1099). The entry is corrected to
 ///    `ran = true` with the REAL emitted count (from `report.findings`, post-dedup, via
 ///    [`finding_grounds_to`]), never the hardcoded `0` the pre-pass loop guessed. A genuinely
 ///    clean pass (tool ran, zero findings) is still honestly `verified_clean()` here. A finding
@@ -1137,12 +1146,19 @@ pub(crate) fn join_repo_previews(
 ///    as outcome 2 — the pass-level outcome is what's authoritative here, not the absence of a
 ///    per-finding failure note.
 ///
-/// A tool that was invoked, failed for SOME repos and produced real findings for others is
-/// treated as outcome 1 (a nonzero `emitted` count wins): the honest statement in that case
-/// is "ran, N findings", not "did not run", and the per-repo failure is still visible in
-/// `report.coverage_notes` either way (this function never removes a `CoverageNote`). The
-/// count wins only for an invoked tool: an outage-stopped attempt (#849), where no tool
-/// started, reads "did not run" for every rule, whatever findings carry its id (#888).
+/// The decision is per (rule, repo): a tool that failed or was withheld on one repo says nothing
+/// about the rule on another, and the failure is still visible in `report.coverage_notes` either
+/// way (this function never removes a `CoverageNote`). That holds because every tool note names
+/// its repo: [`merge_scan_preview`] stamps each note with the repo it merges before the note joins
+/// the report (as `run_scan_tools` does for the notes it returns). A note that names no repo is
+/// about the whole scan and reads for every repo, the safe side for a note nothing can place; the
+/// preview pass never stores a tool note that way. A note about one eslint selector applies only
+/// to the rule whose selectors name it ([`note_is_about_rule`]). A tool's note for the repo (or
+/// for the whole scan) beats every finding under the rule's id (#1099): "invoked" is counted before any tool
+/// runs, so a withheld, failed or unable tool is invoked too, and a finding another check filed
+/// under the id is no evidence it ran. The rule then reads "did not run", with its findings kept
+/// and counted on the row. An outage-stopped attempt (#849), where no tool started, reads "did not
+/// run" for every rule, whatever findings carry its id (#888).
 /// Which external tool backs `rule_id`'s detector, for [`reconcile_external_tool_ledger`]'s
 /// per-rule disclosure text. Reuses `scan_tools::tool_for_rule` verbatim (the SAME function
 /// `group_by_tool`/`run_scan_tools` use to decide which tool actually drives a rule at scan
@@ -1222,6 +1238,25 @@ fn push_disclosure_once(
     }
 }
 
+/// Whether a tool's `note` is about the rule whose selectors are `rule_selectors`. A note about
+/// one eslint selector ([`crate::scan_tools::eslint_unresolvable_note`]: its plugin package is
+/// missing, and eslint still ran every other selected rule) is about a rule only when the rule's
+/// own selectors name it (PR 1150 review): a rule whose plugin loaded ran, and its findings came
+/// from eslint, never "from another check". Every other note is about the whole run of the tool,
+/// so it is about every rule of it. With no selectors to compare (`None`), the note applies.
+fn note_is_about_rule(
+    note: &crate::onboard::CoverageNote,
+    rule_selectors: Option<&[String]>,
+) -> bool {
+    match (
+        crate::scan_tools::eslint_unresolvable_selector(note),
+        rule_selectors,
+    ) {
+        (Some(selector), Some(own)) => own.iter().any(|s| s == selector),
+        _ => true,
+    }
+}
+
 pub(crate) fn reconcile_external_tool_ledger(
     report: &mut crate::onboard::ScanReport,
     tools_attempted: &impl ToolsAttempted,
@@ -1260,11 +1295,41 @@ fn reconcile_tool_ledger_after(
         let tool_name = external_tool_name_for_ledger_rule(&rule_id, corpus);
         let pass_label = pass_label_for_tool(tool_name);
 
-        // #888: a finding under the rule's id credits the rule as run only when its tool was
-        // invoked. A finding that reached the report another way (a deterministic row under the
-        // same id, or an attempt the outage stop ended before any tool started) is kept, and
-        // its count stays on the row, but the row falls through to "did not run" below.
-        if emitted > 0 && tools_attempted.invoked(&repo, tool_name) {
+        // The rule's own tool selectors, so a note about one selector (an eslint rule whose plugin
+        // package is missing) applies only to the rule it names. `None` when the corpus has no
+        // record of the rule: such a note then applies, the safe side of not knowing.
+        let rule_selectors = corpus
+            .and_then(|c| c.get_by_id(&rule_id))
+            .map(crate::scan_tools::rule_tool_selectors);
+
+        // A note for this tool that names this repo, or names no repo at all (a note about the
+        // whole scan). "unrouted" is a ROUTING gap (a selected rule with no tool to drive it),
+        // never a tool-execution failure.
+        let failure = report
+            .coverage_notes
+            .iter()
+            .filter(|n| n.tool != "unrouted" && n.tool == tool_name)
+            .filter(|n| note_is_about_rule(n, rule_selectors.as_deref()))
+            .find(|n| match n.repo.as_deref() {
+                Some(note_repo) => repo.is_empty() || note_repo == repo,
+                None => true,
+            })
+            .map(|n| {
+                (
+                    n.message.clone(),
+                    n.tool_failed,
+                    crate::scan_tools::is_client_tooling_skip(n),
+                )
+            });
+
+        // #888, #1099: a finding under the rule's id credits the rule as run only when its tool
+        // was invoked AND has no note for this repository. "Attempted" is counted before any tool
+        // runs, so a tool the client lock withheld, one that was started and failed and one that
+        // could not run are all attempted: only the tool's own note says it did not run. A finding
+        // that reached the report another way (a deterministic row under the same id, or an
+        // attempt the outage stop ended before any tool started) is kept, and its count stays on
+        // the row, but the row falls through to "did not run" below.
+        if emitted > 0 && failure.is_none() && tools_attempted.invoked(&repo, tool_name) {
             report
                 .ledger
                 .correct_rule_after_external_pass(&repo, rule_id, true, None, emitted);
@@ -1287,24 +1352,6 @@ fn reconcile_tool_ledger_after(
                 .clone()
                 .unwrap_or_else(|| format!("{pass_label} did not run: {reason}"))
         };
-
-        // A note for this tool that names this repo, or names no repo at all. "unrouted" is a
-        // ROUTING gap (a selected rule with no tool to drive it), never a tool-execution failure.
-        let failure = report
-            .coverage_notes
-            .iter()
-            .filter(|n| n.tool != "unrouted" && n.tool == tool_name)
-            .find(|n| match n.repo.as_deref() {
-                Some(note_repo) => repo.is_empty() || note_repo == repo,
-                None => true,
-            })
-            .map(|n| {
-                (
-                    n.message.clone(),
-                    n.tool_failed,
-                    crate::scan_tools::is_client_tooling_skip(n),
-                )
-            });
 
         if let Some((reason, invoked_and_failed, withheld)) = failure {
             report.ledger.correct_rule_after_external_pass(
@@ -1509,6 +1556,36 @@ fn reconcile_tool_ledger_after(
             emitted,
         );
     }
+    record_tools_that_ran(report, corpus);
+}
+
+/// Write down which external tool ran on which repository, read off the rows the reconciliation has
+/// just corrected: a tool ran where at least one of its rules did.
+fn record_tools_that_ran(
+    report: &mut crate::onboard::ScanReport,
+    corpus: Option<&camerata_rules::RuleSet>,
+) {
+    let mut ran: std::collections::BTreeSet<(String, &'static str)> =
+        std::collections::BTreeSet::new();
+    for rule in report.ledger.rules() {
+        if rule.tier != crate::scan_ledger::RuleTier::ExternalTool || !rule.ran {
+            continue;
+        }
+        let tool = external_tool_name_for_ledger_rule(&rule.rule_id, corpus);
+        if rule.repo.is_empty() {
+            ran.extend(report.repos.iter().map(|repo| (repo.clone(), tool)));
+        } else {
+            ran.insert((rule.repo.clone(), tool));
+        }
+    }
+    let ran = ran
+        .into_iter()
+        .map(|(repo, tool)| crate::scan_ledger::PreviewToolRan {
+            repo,
+            tool: tool.to_string(),
+        })
+        .collect();
+    report.ledger.record_preview_tools_ran(ran);
 }
 
 /// Whether finding `f` is evidence that the corpus rule `rule_id` was evaluated — either `f`
@@ -1947,6 +2024,38 @@ pub(crate) async fn run_resume_start(
         .into_response()
 }
 
+/// The query of `POST /api/inspections/:id/restart` (#927): the spend limit to start the
+/// inspection again under, as the operator typed it in **Start again on this build**'s field.
+/// Absent, the limit the inspection was saved with stands; blank, there is no limit (as a blank
+/// spend limit on the scan screen); otherwise it must be a positive dollar amount.
+#[derive(Debug, Default, serde::Deserialize)]
+pub(crate) struct RestartQuery {
+    #[serde(default)]
+    pub(crate) max_cost_usd: Option<String>,
+}
+
+impl RestartQuery {
+    /// The limit to start again under: `Ok(None)` keeps the saved one, `Ok(Some(None))` is no
+    /// limit, `Ok(Some(Some(usd)))` is the new limit. `Err` is the refusal for a value that is not
+    /// a positive dollar amount (zero, negative, not a number, not finite): nothing starts.
+    pub(crate) fn limit(&self) -> Result<Option<Option<f64>>, String> {
+        let Some(text) = self.max_cost_usd.as_deref() else {
+            return Ok(None);
+        };
+        let text = text.trim();
+        if text.is_empty() {
+            return Ok(Some(None));
+        }
+        match text.parse::<f64>() {
+            Ok(usd) if usd.is_finite() && usd > 0.0 => Ok(Some(Some(usd))),
+            _ => Err(format!(
+                "The spend limit \"{text}\" is not a positive dollar amount. Enter a number such \
+                 as 25, or leave it blank for no limit. Nothing was started."
+            )),
+        }
+    }
+}
+
 /// `POST /api/inspections/:id/restart`: start the saved cockpit inspection `id` again, from
 /// scratch, on this build ("Start again on this build", offered for an inspection another build
 /// started). The same job the scan button starts, with the request the inspection was saved with,
@@ -1954,10 +2063,13 @@ pub(crate) async fn run_resume_start(
 /// journal, and the project's incremental cache is not read (its replies may come from the other
 /// build). Refused, with no job, for a run of another project or one not started from the app. It
 /// makes the spend checks of a fresh start (#634): the job fails with Start's sentence when a
-/// client inspection's saved request has no spend limit or its limit is under the projection.
+/// client inspection has no spend limit or its limit is under the projection. `max_cost_usd`
+/// ([`RestartQuery`], #927) starts it under a new limit, which those checks then hold it to; a
+/// value that is not a positive dollar amount is refused with 400 and no job.
 pub(crate) async fn run_restart_start(
     State(state): State<AppState>,
     Path(id): Path<String>,
+    axum::extract::Query(query): axum::extract::Query<RestartQuery>,
 ) -> impl IntoResponse {
     let record = match crate::run_store::read_record(&id) {
         Ok(r) => r,
@@ -1999,6 +2111,18 @@ pub(crate) async fn run_restart_start(
                 .into_response()
         }
     };
+    // The limit typed in "Start again on this build" replaces the saved one (#927).
+    match query.limit() {
+        Ok(Some(limit)) => req.max_cost_usd = limit,
+        Ok(None) => {}
+        Err(why) => {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(serde_json::json!({ "error": why })),
+            )
+                .into_response()
+        }
+    }
     // From scratch: no baseline from the incremental cache, whichever build left it.
     req.incremental = false;
     let job_id = start_audit_job(

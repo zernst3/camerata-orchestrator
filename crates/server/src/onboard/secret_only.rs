@@ -260,7 +260,8 @@ pub fn settle_join(
             SecretOnlyResult::default(),
             spent_before,
             Some(format!(
-                "the secret search over build output, vendored code and lockfiles stopped before it finished ({e}); these files were not searched in this repo"
+                "the secret search over build output, vendored code and lockfiles stopped before it finished ({}); these files were not searched in this repo",
+                crate::crash_text::of_join(&e)
             )),
         ),
     }

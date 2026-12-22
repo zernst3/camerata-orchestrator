@@ -20,6 +20,7 @@ pub(super) const REPO: &str = "acme/chain-donations";
 /// Run git in `dir` with no user or system configuration and a fixed identity and date.
 pub(super) fn git(dir: &Path, args: &[&str]) -> String {
     let out = std::process::Command::new("git")
+        .args(crate::test_git::DETERMINISTIC_GIT)
         .args(args)
         .current_dir(dir)
         .env("GIT_CONFIG_GLOBAL", "/dev/null")

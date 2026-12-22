@@ -30,7 +30,8 @@
 //!    informational row now stands for ([`NO_CONVENTION`]).
 //! 5. A stack exception for the row's rule that applies to the repository's stack and path
 //!    ([`STACK_EXCEPTION`]).
-//! 6. The seal's safety net: a row that reached the seal as one of the above (a carried row from
+//! 6. A problem that calls an accepted way of a choice rule wrong ([`ACCEPTED_WAY`]).
+//! 7. The seal's safety net: a row that reached the seal as one of the above (a carried row from
 //!    an older run, say) is moved aside the same way.
 
 use crate::onboard::Finding;
@@ -55,6 +56,9 @@ pub const RULE_NOT_APPLICABLE: &str = "its rule was judged not applicable to thi
 /// The row's rule has no established convention here; one informational row stands for it.
 pub const NO_CONVENTION: &str =
     "its rule has no established convention here, so one informational row stands for it";
+/// The row reports the use of a way its rule accepts, and the rule describes a choice (#1706).
+pub const ACCEPTED_WAY: &str =
+    "its rule describes a choice, and the place uses one of the ways the rule accepts";
 /// A stack exception for the row's rule applies to this repository's stack and path.
 pub const STACK_EXCEPTION: &str =
     "a stack exception for its rule applies to this repository's stack and path";
