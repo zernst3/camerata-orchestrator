@@ -6742,7 +6742,7 @@ textarea.uow-decision-input { resize: vertical; min-height: 60px; }
 
 .wi-set-parent { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line-soft); display: flex; flex-direction: column; gap: 6px; }
 .wi-set-parent-h { font-size: 12px; font-weight: 700; color: var(--ink); margin: 0; }
-.wi-set-parent-row { display: flex; gap: 8px; align-items: center; }
+.wi-set-parent-row { display: flex; gap: 8px; align-items: flex-start; }
 .wi-set-parent-row .govdev-parent-id-input { flex: 1; min-width: 0; }
 
 .govdev-parent-id-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }

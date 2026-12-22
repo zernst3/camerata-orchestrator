@@ -3256,8 +3256,8 @@ Once a work item is a Unit of Work, the UoW surface keeps it in step with the bo
 - **Assign to me.** When a GitHub token is configured, the header shows an **Assign to me** button. It
   resolves the GitHub login (once, via `GET /api/me`, cached server side), adds the operator as an assignee on
   the source issue, and updates the displayed assignee on success. The button hides when there is no
-  token (no identity to assign) and shows that the issue is already assigned to the operator once the operator is on the issue. A failure
-  toasts rather than silently doing nothing.
+  token (no identity to assign) and shows that the issue is already assigned to the operator once the operator is on the issue. A delivery
+  refusal on a client engagement shows the notice under the button; any other failure toasts rather than silently doing nothing.
 - **Update notification + Pull latest.** A **quiet background poll (~60s)** checks whether any of this
   project's UoW issues changed on the board (it is a passive check: it never runs an agent and never
   spams toasts; a failed poll is silent and keeps the prior state). When an issue's last-updated time
@@ -3671,7 +3671,7 @@ code to the client's repository from any control.
 - **Issue writes on the client's repository:** commenting on an issue (**Post comment** in Intake
   and in Investigation), assigning it, setting its parent and publishing a unit or a design as
   issues. A clarifying question you post stays in Camerata and is not written back to the tracker.
-- **Create App** when the open project is a client engagement, or when the project list cannot be read. Otherwise Create App makes an internal project named after the new app and never adds the new repository to a project you already have.
+- **Create App** on the Projects home when the open project is a client engagement, or when the project list cannot be read. Otherwise Create App makes an internal project named after the new app and never adds the new repository to a project you already have. It writes the app into a folder of its own in your workspace and refuses when that folder already holds files, so earlier work is never written over. After an attempt that failed part way, move the folder away or pick another name. When the server says why it could not create the app, that reason is shown. The button reads **Creating…** and cannot be pressed again until the answer is in.
 
 **It is decided by the repository.** Camerata sends to a repository only when one of your own
 projects lists it and no client engagement lists it. A repository that any client engagement lists

@@ -13549,7 +13549,7 @@ write-back in `routes/runs.rs` uses the first; a refusal there is logged with th
 question stays in the local record. `camerata worktracker-live` loads the project store and stops
 with the notice before it builds a provider when the repository is refused.
 
-`create_app` makes a brand new repository the operator owns. It refuses early (before any request, scaffold or project) on a client engagement and when the project store cannot be read. It then creates the app's own project (`create_own_project`), internal, listing the new repository, before the repository is created or pushed, so the push passes the repository check. It never adds the repository to the project that was active, and the new project becomes the active one. If creating or pushing fails the project is removed again and the operator is put back in the project that was active, so none lists a repository that may not be there and no project change goes unnoticed. The repository was created by that same call, so it cannot be a client's.
+`create_app` makes a brand new repository the operator owns. The route refuses before `choose_strategy` with the `409` refusal body on a client engagement and when the project store cannot be read, before any request, scaffold or project. A refusal raised later by the pusher in `scaffold_and_register` comes back as the same `409` refusal body. It then creates the app's own project (`create_own_project`), internal, listing the new repository, before the repository is created or pushed, so the push passes the repository check. It never adds the repository to the project that was active, and the new project becomes the active one. If creating or pushing fails the project is removed again and the operator is put back in the project that was active, so none lists a repository that may not be there and no project change goes unnoticed. The repository was created by that same call, so it cannot be a client's.
 
 An issue id that goes into a tracker URL is digits only: the GitHub provider's URL builders (`GithubProvider::issue_url`, `labels_url`, `comments_url`) and `ProviderHandle` refuse any other id (a `/`, a `..`, a `?`) before a request is built, and `camerata worktracker-live` reads `CAMERATA_GITHUB_ISSUE` as a number before its guard.
 
@@ -13576,14 +13576,24 @@ section (`DeliveryNotice` in `crates/ui/src/delivery_notice.rs`) and send nothin
 Ship in Repository Workspace, Push & open PR, Push branch, Open PR, Ship all and Comment link in
 Governed Development (#785). From #814 the same holds for Add rules to repo(s), Emit rules locally,
 Open governance PR, triage Process, Post PR comment and the two work item comments in Intake and
-Investigation. The other controls a client engagement refuses (the CI story buttons, issue assign,
-set parent, Create App and the publish of a unit or a design) still send nothing but show the
-sentence another way, not under the control; #1097 tracks moving them. Each control wraps its
-button and the notice in one `.delivery-control`, holds the notice in a signal set from
-`delivery_notice::Delivery::Refused` (which tells a refusal from a failure, so a refusal never reads
-as a missing token permission) and clears it on the next click; a toast is left only for other failures. Like Open PR, Comment link
-stays enabled on a client engagement, where no pull request can open, so its click explains
-itself.
+Investigation. From #1281 the same holds for the three CI story buttons (mechanical, architectural
+and VCS-metadata), and from #1097 for Issue assign in the Governed Development header, Set parent in
+the work item detail, Create App on the Projects home, publishing a unit (**Push to board & link** in
+story authoring) and publishing a design (**Publish all** on a design node). A `from_scratch` answer
+to Create App created nothing, so the control toasts the server's reason instead of claiming a
+creation. Each control wraps its button and the notice in one `.delivery-control`, holds the notice
+in a signal set from `delivery_notice::Delivery::Refused` (which tells a refusal from a failure, so
+a refusal never reads as a missing token permission) and clears it on the next click; a toast is
+left only for other failures and for a Create App `from_scratch` reason (the CI story panel keeps
+its message line for a filed story and for any other failure). Like Open PR, Comment link stays
+enabled on a client engagement, where no pull request can open, so its click explains itself.
+
+Create App writes its templates only into a folder that does not exist or is empty
+(`create_app::refuse_a_folder_that_holds_files`, before the scaffold), so a second Create App of one
+name cannot write over the first. A scaffold left by an attempt that failed later is refused too.
+The control toasts the server's `message` for a failed answer, is disabled while its request is out
+and, since the Projects home has no cockpit view, hands the notice's link an `on_link` that opens the
+home's own Docs tab.
 
 Apply, Open governance PR and Emit rules locally answer per repository, so a client repository
 listed on an internal project is refused inside one result rather than for the whole request.
@@ -13596,11 +13606,13 @@ turned into an error by it; triage Process still reports a real failure on anoth
 (the "failed (needs GitHub Issues write)" warning) beside the notice. Tests: the server route
 tests assert the mark for Apply, Open governance PR and Emit rules locally with a push. One
 real-component click test per control (`cockpit/rules/tests/delivery_click.rs`,
-`cockpit/scan/delivery_triage_click_tests.rs`, `cockpit/uow/tests/delivery_click_tests.rs` and
-`delivery_comment_click_tests.rs`) clicks it against a refusing stub and asserts through
-`click_support::assert_notice_under`: the sentence appears once (not also in a toast) inside the
-notice that follows the clicked control; the link button sits in that notice; a click on the link
-asks for the Docs section and sends nothing. The browser click-through
+`cockpit/scan/delivery_triage_click_tests.rs`, `cockpit/uow/tests/delivery_click_tests.rs`,
+`delivery_comment_click_tests.rs`, `ci_story_click_tests.rs`, `delivery_assign_click_tests.rs`,
+`cockpit/projects_home_delivery_click_tests.rs` and `delivery_publish_click_tests.rs`, plus the
+design publish tests in `crates/ui/src/design.rs`) clicks it against a refusing stub and asserts
+through `click_support::assert_notice_under`: the sentence appears once (not also in a toast) inside
+the notice that follows the clicked control; the link button sits in that notice; a click on the
+link asks for the Docs section and sends nothing. The browser click-through
 (`crates/ui/tests/clickthrough/client_delivery.rs`) does the same for Emit rules locally with Push
 ticked against the real server and checks the clone keeps its commit and branch.
 
