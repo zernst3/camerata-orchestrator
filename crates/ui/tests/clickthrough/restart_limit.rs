@@ -5,7 +5,7 @@
 //! is sent), then types $40, clicks **Start again on this build** and checks the request and the
 //! new run the server saved under the new limit. Run it with `scripts/clickthrough.sh`.
 
-use camerata_server::run_store::{ModelsRecord, NewRun, RunOrigin, RunStore};
+use camerata_server::run_store::{ModelsRecord, NewRun, RunOrigin, RunStatus, RunStore};
 
 use crate::support::{Screen, Seed, SeededProject, Stack};
 
@@ -184,6 +184,17 @@ fn start_again_on_this_build_takes_a_new_spend_limit() {
         camerata_server::run_store::read_record(&old).unwrap().args["max_cost_usd"],
         serde_json::json!(5.0),
         "the inspection it started from keeps its own limit"
+    );
+    // The job runs on with the recorded judgments. Count the model calls once it has ended: read
+    // while it runs, the meter can hold a turn the harness had not counted yet.
+    poll(
+        "the new run to end",
+        || {
+            camerata_server::run_store::read_record(&new_run.run_id)
+                .ok()
+                .filter(|r| r.status != RunStatus::Running)
+        },
+        saved_runs,
     );
     stack.assert_no_model_calls();
 }
