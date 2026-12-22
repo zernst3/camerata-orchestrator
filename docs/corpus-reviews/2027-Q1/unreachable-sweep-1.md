@@ -1,6 +1,6 @@
 # Sources not reachable from here: sweep 1
 
-Read on 2026-12-22. 98 addresses on 56 hosts were refused by the network settings of the session. They are cited by the rules named behind each address. A rule can still be CURRENT when another opened page settled it: the queue files show which pages were used.
+Read on 2026-12-22. 122 addresses on 65 hosts were refused by the network settings of the session. They are cited by the rules named behind each address. A rule can still be CURRENT when another opened page settled it: the queue files show which pages were used.
 
 ## Hosts to allow
 
@@ -10,10 +10,12 @@ arxiv.org
 blog.cleancoder.com
 cbea.ms
 cheatsheetseries.owasp.org
+codeql.github.com
 commitlint.js.org
 continuousdelivery.com
 datatracker.ietf.org
 deepmind.google
+devblogs.microsoft.com
 developer.mozilla.org
 developer.paypal.com
 developers.google.com
@@ -29,8 +31,10 @@ eslint.org
 expressjs.com
 fastapi.tiangolo.com
 flask.palletsprojects.com
+git-scm.com
 github.com
 google.aip.dev
+google.github.io
 guides.rubyonrails.org
 handlebarsjs.com
 jinja.palletsprojects.com
@@ -40,15 +44,20 @@ martinfowler.com
 mozilla.github.io
 nvd.nist.gov
 nvie.com
+osv.dev
 owasp.org
 postgrest.org
 pugjs.org
 react.dev
 research.google
 s2.q4cdn.com
+securitylab.github.com
+semgrep.dev
+slsa.dev
 sre.google
 supabase.com
 testing.googleblog.com
+trunkbaseddevelopment.com
 www.amazon.com
 www.cisa.gov
 www.cognitect.com
@@ -84,6 +93,7 @@ www.wiley.com
 
 ### cheatsheetseries.owasp.org
 
+- https://cheatsheetseries.owasp.org/cheatsheets/CI_CD_Security_Cheat_Sheet.html: CICD-LEAST-PRIVILEGE-TOKEN-1 CICD-PRIVILEGED-DEPLOY-GATE-1
 - https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html: SEC-CSRF-SERVER-RENDERED-FORMS-1
 - https://cheatsheetseries.owasp.org/cheatsheets/Cross_Site_Scripting_Prevention_Cheat_Sheet.html: SEC-NO-UNSAFE-HTML-SINK-1
 - https://cheatsheetseries.owasp.org/cheatsheets/Cryptographic_Storage_Cheat_Sheet.html: SEC-NO-WEAK-TOKEN-RANDOMNESS-1
@@ -95,10 +105,14 @@ www.wiley.com
 - https://cheatsheetseries.owasp.org/cheatsheets/OS_Command_Injection_Defense_Cheat_Sheet.html: SEC-NO-COMMAND-INJECTION-1
 - https://cheatsheetseries.owasp.org/cheatsheets/REST_Security_Cheat_Sheet.html: ARCH-WEBHOOK-SIGNATURE-VERIFICATION-1 SEC-NO-PERMISSIVE-CORS-CREDENTIALS-1
 - https://cheatsheetseries.owasp.org/cheatsheets/SQL_Injection_Prevention_Cheat_Sheet.html: SEC-NO-RAW-SQL-CONCAT-1
-- https://cheatsheetseries.owasp.org/cheatsheets/Secrets_Management_Cheat_Sheet.html: SEC-NO-HARDCODED-SECRETS-1 SEC-NO-SECRET-FILE-1
+- https://cheatsheetseries.owasp.org/cheatsheets/Secrets_Management_Cheat_Sheet.html: CICD-SECRETS-VIA-SECRETS-STORE-1 SEC-NO-HARDCODED-SECRETS-1 SEC-NO-SECRET-FILE-1
 - https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html: ARCH-NO-STORE-SENSITIVE-RESPONSES-1
 - https://cheatsheetseries.owasp.org/cheatsheets/Transport_Layer_Security_Cheat_Sheet.html: SEC-NO-DISABLED-TLS-1
 - https://cheatsheetseries.owasp.org/cheatsheets/Unvalidated_Redirects_and_Forwards_Cheat_Sheet.html: SEC-NO-OPEN-REDIRECT-1
+
+### codeql.github.com
+
+- https://codeql.github.com/: CICD-CODEQL-SECURITY-SCAN-1
 
 ### commitlint.js.org
 
@@ -115,6 +129,10 @@ www.wiley.com
 ### deepmind.google
 
 - https://deepmind.google/discover/blog/specification-gaming-the-flip-side-of-ai-ingenuity/: AGENTIC-NO-TEST-TAMPER-1
+
+### devblogs.microsoft.com
+
+- https://devblogs.microsoft.com/devops/release-flow-how-we-do-branching-on-the-vsts-team/: ARCH-TRIGGER-ENV-1
 
 ### developer.mozilla.org
 
@@ -136,6 +154,10 @@ www.wiley.com
 ### docs.github.com
 
 - https://docs.github.com/en/actions/learn-github-actions/contexts#github-context: PROCESS-BRANCH-NAMING-1
+- https://docs.github.com/en/actions/security-guides/automatic-token-authentication#permissions-for-the-github_token: CICD-LEAST-PRIVILEGE-TOKEN-1
+- https://docs.github.com/en/actions/security-guides/security-hardening-for-github-actions#using-third-party-actions: CICD-PIN-THIRD-PARTY-ACTIONS-1
+- https://docs.github.com/en/actions/security-guides/using-secrets-in-github-actions#storing-secrets: CICD-NO-SECRET-LOGGING-1
+- https://docs.github.com/en/actions/using-workflows/events-that-trigger-workflows#pull_request_target: CICD-NO-SECRETS-ON-FORK-PR-1
 
 ### docs.python.org
 
@@ -184,15 +206,28 @@ www.wiley.com
 
 - https://flask.palletsprojects.com/en/stable/templating/: SEC-NO-UNSAFE-HTML-SINK-1
 
+### git-scm.com
+
+- https://git-scm.com/docs/gitworkflows: ARCH-TRUNK-SYNC-1
+
 ### github.com
 
+- https://github.com/github/codeql-cli-binaries/blob/main/LICENSE.md: CICD-CODEQL-SECURITY-SCAN-1
+- https://github.com/google/osv-scanner: CICD-DEPENDENCY-AUDIT-1
 - https://github.com/handlebars-lang/handlebars.js/blob/master/spec/basic.js: SEC-NO-UNSAFE-HTML-SINK-1
 - https://github.com/mde/ejs/blob/main/README.md: SEC-NO-UNSAFE-HTML-SINK-1
 - https://github.com/microsoft/api-guidelines/blob/master/Guidelines.md: ARCH-API-VERSIONING-1
+- https://github.com/ossf/scorecard/blob/main/docs/checks.md#token-permissions: CICD-LEAST-PRIVILEGE-TOKEN-1
+- https://github.com/zizmorcore/zizmor: CICD-PIN-THIRD-PARTY-ACTIONS-1
 
 ### google.aip.dev
 
 - https://google.aip.dev/158: ARCH-CURSOR-PAGINATION-1
+
+### google.github.io
+
+- https://google.github.io/osv-scanner/: CICD-DEPENDENCY-AUDIT-1
+- https://google.github.io/osv-scanner/usage/: CICD-DEPENDENCY-AUDIT-1
 
 ### guides.rubyonrails.org
 
@@ -217,6 +252,7 @@ www.wiley.com
 
 ### martinfowler.com
 
+- https://martinfowler.com/articles/feature-toggles.html: PROC-FEATURE-FLAGS-1
 - https://martinfowler.com/articles/injection.html: ARCH-SERVICE-DI-1
 - https://martinfowler.com/bliki/LocalDTO.html: ARCH-API-DTOS-1
 - https://martinfowler.com/eaaCatalog/: ARCH-STRICT-LAYERING-1
@@ -237,6 +273,10 @@ www.wiley.com
 ### nvie.com
 
 - https://nvie.com/posts/a-successful-git-branching-model/: PROCESS-BRANCH-NAMING-1
+
+### osv.dev
+
+- https://osv.dev/: CICD-DEPENDENCY-AUDIT-1
 
 ### owasp.org
 
@@ -267,6 +307,22 @@ www.wiley.com
 
 - https://s2.q4cdn.com/299287126/files/doc_financials/annual/2015-Letter-to-Shareholders.PDF: ORCH-ONE-WAY-DOOR-1
 
+### securitylab.github.com
+
+- https://securitylab.github.com/resources/github-actions-building-blocks/: CICD-PIN-THIRD-PARTY-ACTIONS-1
+- https://securitylab.github.com/resources/github-actions-preventing-pwn-requests/: CICD-NO-SECRETS-ON-FORK-PR-1
+
+### semgrep.dev
+
+- https://semgrep.dev/: CICD-SEMGREP-SECURITY-SCAN-1
+- https://semgrep.dev/docs/getting-started/: CICD-SEMGREP-SECURITY-SCAN-1
+- https://semgrep.dev/docs/semgrep-pro-vs-oss: CICD-SEMGREP-SECURITY-SCAN-1
+- https://semgrep.dev/pricing/: CICD-SEMGREP-SECURITY-SCAN-1
+
+### slsa.dev
+
+- https://slsa.dev/spec/v1.0/provenance: CICD-BUILD-PROVENANCE-1
+
 ### sre.google
 
 - https://sre.google/sre-book/monitoring-distributed-systems/: ORCH-OUTPUT-DIGEST-1 ORCH-TIERED-ESCALATION-1
@@ -280,6 +336,10 @@ www.wiley.com
 ### testing.googleblog.com
 
 - https://testing.googleblog.com/2020/08/code-coverage-best-practices.html: ORCH-NEW-PATH-TESTS-1
+
+### trunkbaseddevelopment.com
+
+- https://trunkbaseddevelopment.com/feature-flags/: PROC-FEATURE-FLAGS-1
 
 ### www.amazon.com
 

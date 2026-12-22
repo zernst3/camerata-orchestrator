@@ -1,0 +1,691 @@
+# Corpus review Q1 2027: ci-cd. Sweep 1, read on 2026-12-22. Proposals only: no rule was changed.
+#
+# COUNTS: 14 rules. CURRENT 4, SHIFTED 4, UNCERTAIN 6
+# (of the UNCERTAIN: 5 need a decision and 1 only wait for a source not reachable from here).
+# CURRENT rules with a side remark: 4.
+#
+# ===== SHIFTED (4) =====
+#
+# CICD-CODEQL-SECURITY-SCAN-1 (v3)
+#   GitHub no longer sells one Advanced Security licence for this. Private repositories need the
+#   product GitHub Code Security, which is also open to the Team plan. CodeQL can now read
+#   C/C++, C#, Java and Rust without a build, so "must extract/compile" is out of date.
+#   Replaced by: GitHub Code Security as the paid product for private repositories, separate
+#   from GitHub Secret Protection. Build mode none for several compiled languages.
+#   Since: unknown, read in the current pages
+#   Proposed change, decision.why:
+#     - running it on private code requires GitHub Advanced Security, which is paid per active
+#     - committer.
+#     + running it on private code requires GitHub Code Security (Team or Enterprise plan),
+#     + which is paid per active committer.
+#   Proposed change, option public, directive:
+#     - requires GitHub Advanced Security (a paid, per-active-committer license; see the paid
+#     - option)
+#     + requires GitHub Code Security (a paid, per-active-committer license; see the paid
+#     + option)
+#   Proposed change, option public, directive:
+#     - (it must extract/compile the codebase before querying)
+#     + (it must extract the codebase first, for several compiled languages without a build)
+#   Proposed change, option private, label:
+#     - CodeQL via GitHub Advanced Security for a private repo (paid, per-committer)
+#     + CodeQL via GitHub Code Security for a private repo (paid, per-committer)
+#
+# CICD-NO-SECRETS-ON-FORK-PR-1 (v6)
+#   The danger is unchanged, but GitHub has changed the ground. It now blocks
+#   pull_request_target by default in public repositories and actions/checkout refuses a fork's
+#   head unless allow-unsafe-pr-checkout is set. The rule knows neither. It also tells teams to
+#   read artifacts in workflow_run without the warning that they are untrusted.
+#   Replaced by: The same ban plus the default event policy, the checkout protection and the
+#   rule that artifacts from a fork are untrusted data.
+#   Since: unknown, read in the current pages
+#   Proposed addition, option default, directive, last sentence:
+#     + The second job treats that artifact as untrusted data and never executes it. The input
+#     + allow-unsafe-pr-checkout stays unset and the default policy that blocks
+#     + pull_request_target in public repositories stays on.
+#   Proposed change, decision.why:
+#     - runs in the BASE repository's context, with its full secrets and a write-scoped token
+#     + runs with the workflow from the default branch and with the base repository's secrets
+#     + and token
+#   Also: A scan should also look for allow-unsafe-pr-checkout: true, for git fetch and gh pr
+#   checkout of the fork and for issue_comment workflows. The checkout protection does not cover
+#   those.
+#
+# CICD-PIN-THIRD-PARTY-ACTIONS-1 (v5)
+#   GitHub now names a workflow lockfile (.github/workflows/actions.lock) as the strongest
+#   protection. It "supersedes SHA pinning for repositories that adopt it" and covers the
+#   dependencies of actions as well. Such a workflow keeps a tag in its uses line, which this
+#   rule reports as a fault.
+#   Replaced by: A workflow dependency lockfile. A full commit SHA in the workflow file remains
+#   the answer where no lockfile is used and for calls to reusable workflows.
+#   Since: unknown, read in the current pages (lockfile format v0.0.3)
+#   Proposed change, title:
+#     - Third-party CI actions are pinned to a full commit SHA, never a mutable tag or branch
+#     + Third-party CI actions are fixed to an exact commit, by a workflow lockfile or a full
+#     + commit SHA, never by a mutable tag or branch alone
+#   Proposed addition, option default, directive, first sentence:
+#     + A repository with .github/workflows/actions.lock that lists the workflow and its actions
+#     + meets this rule, even when the uses line shows a tag.
+#   Proposed change, sources, title of the GitHub entry:
+#     - 'you can increase the security of your workflows by specifying a full-length commit SHA
+#     - rather than a tag' when referencing a third-party action
+#     + (pin actions to a full-length commit SHA or use a workflow lockfile)
+#   Also: A client who already uses the lockfile gets a false defect today. The quotation in the
+#   source title is not on the current page.
+#
+# CICD-SECRETS-VIA-SECRETS-STORE-1 (v5)
+#   For credentials in code the rule stands. For cloud access GitHub now advises OpenID Connect,
+#   which lets a team "stop storing these credentials as long-lived secrets". The rule asks to
+#   store "a cloud deployment identity" in the secrets store.
+#   Replaced by: Short-lived tokens through OpenID Connect for cloud providers. The secrets
+#   store for everything else.
+#   Since: unknown, read in the current pages
+#   Proposed change, option default, directive:
+#     - (an API key, a cloud deployment identity, a database password, a signing key)
+#     + (an API key, a database password, a signing key)
+#   Proposed addition, option default, directive, second sentence:
+#     + Access to a cloud provider that supports OpenID Connect uses short-lived tokens and no
+#     + stored credential.
+#   Also: The third option marks repository secrets without an environment as a fault. That is
+#   GitHub's normal setup and a job sees such a secret only when the workflow names it, so many
+#   clean clients would be reported.
+#
+# ===== UNCERTAIN: a decision for the owner (5) =====
+#
+# ARCH-TRIGGER-ENV-1 (v2)
+#   Fixed release tags are still sound: Git's manual advises against moving a published tag and
+#   GitHub now offers releases whose tag cannot change. The hotfix step is not supported:
+#   Microsoft's description of the same release flow says a fix "always starts by making the
+#   change in main first".
+#   Question: Drop "hotfixes branch from the broken tag"? The cited article is by the same
+#   company and describes the same process, but it could not be opened.
+#   Proposed change, option, directive:
+#     - Hotfixes branch from the broken tag.
+#     + A hotfix is made on the main branch first and then cherry-picked to the release branch.
+#     + If main has moved on, it starts from the broken tag and is merged back at once.
+#
+# ARCH-TRUNK-SYNC-1 (v4)
+#   The rule admits that its default is project policy. Current guidance goes other ways:
+#   Microsoft's release branches "never merge back" to main and get cherry-picks from it, while
+#   Git's own workflow fixes the oldest branch first and merges upwards.
+#   Question: Make "fix trunk first, then cherry-pick" the default? It is the only option that
+#   an opened company guide describes in full.
+#
+# CICD-DEPENDENCY-AUDIT-1 (v4)
+#   Scanning dependencies is still the consensus. The sample workflow breaks two rules of this
+#   corpus: it uses actions/checkout@v4 by tag and sets no permissions. "A weekly schedule is
+#   the standard cadence" has no source. Microsoft's guide says to scan continuously and GitHub
+#   alerts when a new advisory appears.
+#   Question: Fix the sample first? A client who copies it fails CICD-PIN-THIRD-PARTY-ACTIONS-1
+#   and CICD-LEAST-PRIVILEGE-TOKEN-1 on the day we deliver it.
+#   Proposed change, option weekly, directive:
+#     - A weekly schedule is the standard cadence for dependency scanning: low noise, actionable
+#     - findings, no per-PR friction.
+#     + A weekly schedule is one common cadence: low noise and no per-PR friction. A check on
+#     + each pull request also stops new vulnerable packages before they are merged.
+#   Proposed change, option weekly, sample workflow:
+#     - uses: actions/checkout@v4
+#     + uses: actions/checkout@<full commit SHA> # <version>
+#   Proposed addition, each sample workflow, top level:
+#     + permissions: { contents: read }
+#   Also: The command "osv-scanner -r ." could not be checked against the current version,
+#   because the site and the repository are not reachable from here.
+#
+# CICD-PRIVILEGED-DEPLOY-GATE-1 (v5)
+#   GitHub still documents required reviewers for a protected environment. On the Free, Pro and
+#   Team plans they work only in public repositories, so a private project there cannot follow
+#   this rule as written. ORCH-ENV-GATED-QUALITY-1 calls a manual approval step a bottleneck to
+#   be avoided.
+#   Question: Accept other controls (protected tags and branches with review, automated gates)
+#   where the plan has no reviewers? And which of the two rules applies to the step into
+#   production?
+#   Proposed change, kind:
+#     - defect
+#     + default_with_exceptions
+#   Proposed addition, qualifies:
+#     + Required reviewers in private repositories need GitHub Enterprise. By default an
+#     + administrator can bypass the rule, so check that setting too.
+#   Also: Azure's guide to safe deployment relies on staged rollout with health checks and names
+#   approval gates as one tool. It does not call their absence a defect.
+#
+# PROC-AUTO-MERGE-1 (v4)
+#   GitHub's page shows auto-merge for one named dependency and patch updates. The rule extends
+#   this to every tight change by a bot. For its own coding agent GitHub requires that a human
+#   reviews and merges each pull request.
+#   Question: Limit the default to dependency updates and keep human review for code written by
+#   an agent?
+#   Proposed change, decision.why:
+#     - Tight bot PRs don't need human judgment; conventions + CI cover the safety surface.
+#     + Small dependency updates by a known bot can merge without a human when all checks pass.
+#     + Code written by an agent still gets a human review.
+#
+# ===== UNCERTAIN: source not reachable from here (1) =====
+#
+# CICD-SEMGREP-SECURITY-SCAN-1 (v4)
+#   Source not reachable from here for prices, plans and the licence of the rules. The PyPI page
+#   of the vendor confirms LGPL-2.1 for the tool, analysis within one function or file and more
+#   than 20,000 paid rules. It names over 2,000 community rules and not "roughly 3,000".
+#   Proposed change, option Community Edition, directive:
+#     - (the registry ships roughly 3,000 community rules across languages)
+#     + (the registry ships over 2,000 community rules across languages)
+#   Also: The same page says that a registry configuration such as p/ci sends rule metrics to
+#   the vendor unless --metrics=off is set. For client code this belongs in the rule text and in
+#   our own scans.
+#
+# ===== REMARKS ON CURRENT RULES: overclaims, severities, contradictions (4) =====
+#
+# CICD-BUILD-PROVENANCE-1 (v5)
+#   The rule does not say that on the Free, Pro and Team plans GitHub offers attestations only
+#   for public repositories. A client with a private repository on those plans cannot follow it
+#   that way. Whether SLSA v1.0 is still the latest version could not be checked. MITRE
+#   discourages CWE-345 for findings.
+#   Proposed addition, qualifies:
+#     + GitHub artifact attestations in private repositories need GitHub Enterprise Cloud.
+#
+# CICD-LEAST-PRIVILEGE-TOKEN-1 (v6)
+#   New repositories in a personal account now start with read access only. A missing
+#   permissions block is then harmless and the code does not show it. The finding should say
+#   "depends on a repository setting" and not state a write token as a fact.
+#
+# CICD-NO-SECRET-LOGGING-1 (v5)
+#   The quotation in the source title is not on the current page in that form. Remove the
+#   quotation marks.
+#   Proposed change, sources, title of the GitHub entry:
+#     - 'GitHub automatically redacts secrets printed to the log, but... avoid printing secrets
+#     - directly, [which] can be disabled if a secret is transformed in some way'
+#     + (automatic redaction is not guaranteed when a secret is transformed)
+#
+# PROC-FEATURE-FLAGS-1 (v5)
+#   Microsoft's page counts it as a main benefit that a flag changes without a new deployment.
+#   An environment variable usually needs a restart or a deployment, so it is the weaker form of
+#   the two that the title treats as equal.
+#
+
+[[entry]]
+rule = "ARCH-TRIGGER-ENV-1"
+rule_version = 2
+verdict = "UNCERTAIN"
+reason = "Fixed release tags are still sound: Git's manual advises against moving a published tag and GitHub now offers releases whose tag cannot change. The hotfix step is not supported: Microsoft's description of the same release flow says a fix \"always starts by making the change in main first\"."
+
+[[entry.sources]]
+title = "Microsoft Learn: How Microsoft develops with DevOps"
+address = "https://learn.microsoft.com/en-us/devops/develop/how-microsoft-develops-devops"
+version = "2026-09-04"
+read_on = "2026-12-22"
+
+[[entry.sources]]
+title = "GitHub Docs: Immutable releases"
+address = "https://docs.github.com/en/code-security/concepts/supply-chain-security/immutable-releases"
+version = "undated"
+read_on = "2026-12-22"
+
+[[entry.sources]]
+title = "Git documentation: git-tag, section On Re-tagging (read from the git-doc package)"
+address = "https://archive.ubuntu.com/ubuntu/pool/main/g/git/git-doc_2.43.0-1ubuntu7.5_all.deb"
+version = "2.43.0"
+read_on = "2026-12-22"
+
+[[entry.not_opened]]
+address = "https://devblogs.microsoft.com/devops/release-flow-how-we-do-branching-on-the-vsts-team/"
+why = "host not allowed by the session's network settings"
+
+[[entry]]
+rule = "ARCH-TRUNK-SYNC-1"
+rule_version = 4
+verdict = "UNCERTAIN"
+reason = "The rule admits that its default is project policy. Current guidance goes other ways: Microsoft's release branches \"never merge back\" to main and get cherry-picks from it, while Git's own workflow fixes the oldest branch first and merges upwards."
+
+[[entry.sources]]
+title = "Microsoft Learn: How Microsoft develops with DevOps"
+address = "https://learn.microsoft.com/en-us/devops/develop/how-microsoft-develops-devops"
+version = "2026-09-04"
+read_on = "2026-12-22"
+
+[[entry.sources]]
+title = "Microsoft Learn: Git branching guidance"
+address = "https://learn.microsoft.com/en-us/azure/devops/repos/git/git-branching-guidance?view=azure-devops"
+version = "2026-05-07"
+read_on = "2026-12-22"
+
+[[entry.sources]]
+title = "Git documentation: gitworkflows, section Merge upwards (read from the git-doc package)"
+address = "https://archive.ubuntu.com/ubuntu/pool/main/g/git/git-doc_2.43.0-1ubuntu7.5_all.deb"
+version = "2.43.0"
+read_on = "2026-12-22"
+
+[[entry.not_opened]]
+address = "https://git-scm.com/docs/gitworkflows"
+why = "host not allowed by the session's network settings"
+
+[[entry]]
+rule = "CICD-BUILD-PROVENANCE-1"
+rule_version = 5
+verdict = "CURRENT"
+reason = "GitHub still documents signed attestations that link an artifact to its source and workflow and says they bring no benefit unless a consumer verifies them, as the rule does."
+
+[[entry.sources]]
+title = "GitHub Docs: Artifact attestations"
+address = "https://docs.github.com/en/actions/concepts/security/artifact-attestations"
+version = "undated"
+read_on = "2026-12-22"
+
+[[entry.sources]]
+title = "GitHub Docs: Using artifact attestations to establish provenance for builds"
+address = "https://docs.github.com/en/actions/how-tos/secure-your-work/use-artifact-attestations/use-artifact-attestations"
+version = "undated"
+read_on = "2026-12-22"
+
+[[entry.sources]]
+title = "GitHub Docs: Using artifact attestations and reusable workflows to achieve SLSA v1 Build Level 3"
+address = "https://docs.github.com/en/actions/how-tos/secure-your-work/use-artifact-attestations/increase-security-rating"
+version = "undated"
+read_on = "2026-12-22"
+
+[[entry.not_opened]]
+address = "https://slsa.dev/spec/v1.0/provenance"
+why = "host not allowed by the session's network settings"
+
+[[entry]]
+rule = "CICD-CODEQL-SECURITY-SCAN-1"
+rule_version = 3
+verdict = "SHIFTED"
+reason = "GitHub no longer sells one Advanced Security licence for this. Private repositories need the product GitHub Code Security, which is also open to the Team plan. CodeQL can now read C/C++, C#, Java and Rust without a build, so \"must extract/compile\" is out of date."
+replaced_by = "GitHub Code Security as the paid product for private repositories, separate from GitHub Secret Protection. Build mode none for several compiled languages."
+since = "unknown, read in the current pages"
+
+[[entry.sources]]
+title = "GitHub Docs: About GitHub Advanced Security"
+address = "https://docs.github.com/en/get-started/learning-about-github/about-github-advanced-security"
+version = "undated"
+read_on = "2026-12-22"
+
+[[entry.sources]]
+title = "GitHub Docs: Code scanning with CodeQL"
+address = "https://docs.github.com/en/code-security/concepts/code-scanning/codeql/codeql-code-scanning"
+version = "undated"
+read_on = "2026-12-22"
+
+[[entry.sources]]
+title = "GitHub Docs: CodeQL code scanning for compiled languages"
+address = "https://docs.github.com/en/code-security/how-tos/find-and-fix-code-vulnerabilities/manage-your-configuration/codeql-for-compiled-languages"
+version = "undated"
+read_on = "2026-12-22"
+
+[[entry.sources]]
+title = "GitHub Docs: CodeQL CLI"
+address = "https://docs.github.com/en/code-security/concepts/code-scanning/codeql/codeql-cli"
+version = "undated"
+read_on = "2026-12-22"
+
+[[entry.sources]]
+title = "GitHub Docs: GitHub Advanced Security license billing"
+address = "https://docs.github.com/en/billing/concepts/product-billing/github-advanced-security"
+version = "undated"
+read_on = "2026-12-22"
+
+[[entry.not_opened]]
+address = "https://codeql.github.com/"
+why = "host not allowed by the session's network settings"
+
+[[entry.not_opened]]
+address = "https://github.com/github/codeql-cli-binaries/blob/main/LICENSE.md"
+why = "host not allowed by the session's network settings"
+
+[[entry]]
+rule = "CICD-DEPENDENCY-AUDIT-1"
+rule_version = 4
+verdict = "UNCERTAIN"
+reason = "Scanning dependencies is still the consensus. The sample workflow breaks two rules of this corpus: it uses actions/checkout@v4 by tag and sets no permissions. \"A weekly schedule is the standard cadence\" has no source. Microsoft's guide says to scan continuously and GitHub alerts when a new advisory appears."
+
+[[entry.sources]]
+title = "Microsoft Learn: Architecture strategies for securing a development lifecycle - Microsoft Azure Well-Architected Framework"
+address = "https://learn.microsoft.com/en-us/azure/well-architected/security/secure-development-lifecycle"
+version = "2026-11-06"
+read_on = "2026-12-22"
+
+[[entry.sources]]
+title = "GitHub Docs: Dependency review"
+address = "https://docs.github.com/en/code-security/concepts/supply-chain-security/dependency-review"
+version = "undated"
+read_on = "2026-12-22"
+
+[[entry.sources]]
+title = "GitHub Docs: Dependabot alerts"
+address = "https://docs.github.com/en/code-security/concepts/supply-chain-security/dependabot-alerts"
+version = "undated"
+read_on = "2026-12-22"
+
+[[entry.sources]]
+title = "GitHub Docs: Secure use reference"
+address = "https://docs.github.com/en/actions/reference/security/secure-use"
+version = "undated"
+read_on = "2026-12-22"
+
+[[entry.not_opened]]
+address = "https://google.github.io/osv-scanner/"
+why = "host not allowed by the session's network settings"
+
+[[entry.not_opened]]
+address = "https://github.com/google/osv-scanner"
+why = "host not allowed by the session's network settings"
+
+[[entry.not_opened]]
+address = "https://osv.dev/"
+why = "host not allowed by the session's network settings"
+
+[[entry.not_opened]]
+address = "https://google.github.io/osv-scanner/usage/"
+why = "host not allowed by the session's network settings"
+
+[[entry]]
+rule = "CICD-LEAST-PRIVILEGE-TOKEN-1"
+rule_version = 6
+verdict = "CURRENT"
+reason = "GitHub still advises read access to the contents only as the default and more rights for single jobs. The workflow syntax page still accepts an empty permissions block."
+
+[[entry.sources]]
+title = "GitHub Docs: Secure use reference"
+address = "https://docs.github.com/en/actions/reference/security/secure-use"
+version = "undated"
+read_on = "2026-12-22"
+
+[[entry.sources]]
+title = "GitHub Docs: Use GITHUB_TOKEN for authentication in workflows"
+address = "https://docs.github.com/en/actions/tutorials/authenticate-with-github_token"
+version = "undated"
+read_on = "2026-12-22"
+
+[[entry.sources]]
+title = "GitHub Docs: Managing GitHub Actions settings for a repository"
+address = "https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/enabling-features-for-your-repository/managing-github-actions-settings-for-a-repository"
+version = "undated"
+read_on = "2026-12-22"
+
+[[entry.sources]]
+title = "GitHub Docs: Workflow syntax for GitHub Actions"
+address = "https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax"
+version = "undated"
+read_on = "2026-12-22"
+
+[[entry.not_opened]]
+address = "https://docs.github.com/en/actions/security-guides/automatic-token-authentication#permissions-for-the-github_token"
+why = "host not allowed by the session's network settings"
+
+[[entry.not_opened]]
+address = "https://cheatsheetseries.owasp.org/cheatsheets/CI_CD_Security_Cheat_Sheet.html"
+why = "host not allowed by the session's network settings"
+
+[[entry.not_opened]]
+address = "https://github.com/ossf/scorecard/blob/main/docs/checks.md#token-permissions"
+why = "host not allowed by the session's network settings"
+
+[[entry]]
+rule = "CICD-NO-SECRET-LOGGING-1"
+rule_version = 5
+verdict = "CURRENT"
+reason = "GitHub still says automatic redaction is not guaranteed and that a value derived from a secret must be registered as a secret too."
+
+[[entry.sources]]
+title = "GitHub Docs: Secure use reference"
+address = "https://docs.github.com/en/actions/reference/security/secure-use"
+version = "undated"
+read_on = "2026-12-22"
+
+[[entry.sources]]
+title = "GitHub Docs: Using secrets in GitHub Actions"
+address = "https://docs.github.com/en/actions/how-tos/write-workflows/choose-what-workflows-do/use-secrets"
+version = "undated"
+read_on = "2026-12-22"
+
+[[entry.sources]]
+title = "GitHub Docs: Secrets reference"
+address = "https://docs.github.com/en/actions/reference/security/secrets"
+version = "undated"
+read_on = "2026-12-22"
+
+[[entry.sources]]
+title = "MITRE CWE-532: Insertion of Sensitive Information into Log File"
+address = "https://cwe.mitre.org/data/definitions/532.html"
+version = "CWE 5.1"
+read_on = "2026-12-22"
+
+[[entry.not_opened]]
+address = "https://docs.github.com/en/actions/security-guides/using-secrets-in-github-actions#storing-secrets"
+why = "host not allowed by the session's network settings"
+
+[[entry]]
+rule = "CICD-NO-SECRETS-ON-FORK-PR-1"
+rule_version = 6
+verdict = "SHIFTED"
+reason = "The danger is unchanged, but GitHub has changed the ground. It now blocks pull_request_target by default in public repositories and actions/checkout refuses a fork's head unless allow-unsafe-pr-checkout is set. The rule knows neither. It also tells teams to read artifacts in workflow_run without the warning that they are untrusted."
+replaced_by = "The same ban plus the default event policy, the checkout protection and the rule that artifacts from a fork are untrusted data."
+since = "unknown, read in the current pages"
+
+[[entry.sources]]
+title = "GitHub Docs: Securely using pull_request_target"
+address = "https://docs.github.com/en/actions/reference/security/securely-using-pull_request_target"
+version = "undated"
+read_on = "2026-12-22"
+
+[[entry.sources]]
+title = "GitHub Docs: Secure use reference"
+address = "https://docs.github.com/en/actions/reference/security/secure-use"
+version = "undated"
+read_on = "2026-12-22"
+
+[[entry.sources]]
+title = "GitHub Docs: About Actions policies"
+address = "https://docs.github.com/en/actions/concepts/about-actions-policies"
+version = "undated"
+read_on = "2026-12-22"
+
+[[entry.sources]]
+title = "GitHub Docs: Events that trigger workflows"
+address = "https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows"
+version = "undated"
+read_on = "2026-12-22"
+
+[[entry.not_opened]]
+address = "https://securitylab.github.com/resources/github-actions-preventing-pwn-requests/"
+why = "host not allowed by the session's network settings"
+
+[[entry.not_opened]]
+address = "https://docs.github.com/en/actions/using-workflows/events-that-trigger-workflows#pull_request_target"
+why = "host not allowed by the session's network settings"
+
+[[entry]]
+rule = "CICD-PIN-THIRD-PARTY-ACTIONS-1"
+rule_version = 5
+verdict = "SHIFTED"
+reason = "GitHub now names a workflow lockfile (.github/workflows/actions.lock) as the strongest protection. It \"supersedes SHA pinning for repositories that adopt it\" and covers the dependencies of actions as well. Such a workflow keeps a tag in its uses line, which this rule reports as a fault."
+replaced_by = "A workflow dependency lockfile. A full commit SHA in the workflow file remains the answer where no lockfile is used and for calls to reusable workflows."
+since = "unknown, read in the current pages (lockfile format v0.0.3)"
+
+[[entry.sources]]
+title = "GitHub Docs: Secure use reference"
+address = "https://docs.github.com/en/actions/reference/security/secure-use"
+version = "undated"
+read_on = "2026-12-22"
+
+[[entry.sources]]
+title = "GitHub Docs: Workflow dependency lockfiles"
+address = "https://docs.github.com/en/actions/concepts/security/workflow-dependency-lockfiles"
+version = "undated"
+read_on = "2026-12-22"
+
+[[entry.sources]]
+title = "GitHub Docs: Managing GitHub Actions settings for a repository"
+address = "https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/enabling-features-for-your-repository/managing-github-actions-settings-for-a-repository"
+version = "undated"
+read_on = "2026-12-22"
+
+[[entry.sources]]
+title = "GitHub Docs: Immutable releases"
+address = "https://docs.github.com/en/code-security/concepts/supply-chain-security/immutable-releases"
+version = "undated"
+read_on = "2026-12-22"
+
+[[entry.sources]]
+title = "MITRE CWE-829: Inclusion of Functionality from Untrusted Control Sphere"
+address = "https://cwe.mitre.org/data/definitions/829.html"
+version = "CWE 5.1"
+read_on = "2026-12-22"
+
+[[entry.not_opened]]
+address = "https://docs.github.com/en/actions/security-guides/security-hardening-for-github-actions#using-third-party-actions"
+why = "host not allowed by the session's network settings"
+
+[[entry.not_opened]]
+address = "https://github.com/zizmorcore/zizmor"
+why = "host not allowed by the session's network settings"
+
+[[entry.not_opened]]
+address = "https://securitylab.github.com/resources/github-actions-building-blocks/"
+why = "host not allowed by the session's network settings"
+
+[[entry]]
+rule = "CICD-PRIVILEGED-DEPLOY-GATE-1"
+rule_version = 5
+verdict = "UNCERTAIN"
+reason = "GitHub still documents required reviewers for a protected environment. On the Free, Pro and Team plans they work only in public repositories, so a private project there cannot follow this rule as written. ORCH-ENV-GATED-QUALITY-1 calls a manual approval step a bottleneck to be avoided."
+
+[[entry.sources]]
+title = "GitHub Docs: Deployments and environments"
+address = "https://docs.github.com/en/actions/reference/workflows-and-actions/deployments-and-environments"
+version = "undated"
+read_on = "2026-12-22"
+
+[[entry.sources]]
+title = "GitHub Docs: Managing environments for deployment"
+address = "https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/manage-environments"
+version = "undated"
+read_on = "2026-12-22"
+
+[[entry.sources]]
+title = "Microsoft Learn: Pipeline deployment approvals"
+address = "https://learn.microsoft.com/en-us/azure/devops/pipelines/process/approvals?view=azure-devops"
+version = "2026-12-03"
+read_on = "2026-12-22"
+
+[[entry.sources]]
+title = "Microsoft Learn: Architecture strategies for safe deployment practices - Microsoft Azure Well-Architected Framework"
+address = "https://learn.microsoft.com/en-us/azure/well-architected/operational-excellence/safe-deployments"
+version = "2026-12-18"
+read_on = "2026-12-22"
+
+[[entry.not_opened]]
+address = "https://cheatsheetseries.owasp.org/cheatsheets/CI_CD_Security_Cheat_Sheet.html"
+why = "host not allowed by the session's network settings"
+
+[[entry]]
+rule = "CICD-SECRETS-VIA-SECRETS-STORE-1"
+rule_version = 5
+verdict = "SHIFTED"
+reason = "For credentials in code the rule stands. For cloud access GitHub now advises OpenID Connect, which lets a team \"stop storing these credentials as long-lived secrets\". The rule asks to store \"a cloud deployment identity\" in the secrets store."
+replaced_by = "Short-lived tokens through OpenID Connect for cloud providers. The secrets store for everything else."
+since = "unknown, read in the current pages"
+
+[[entry.sources]]
+title = "GitHub Docs: Secure use reference"
+address = "https://docs.github.com/en/actions/reference/security/secure-use"
+version = "undated"
+read_on = "2026-12-22"
+
+[[entry.sources]]
+title = "GitHub Docs: OpenID Connect"
+address = "https://docs.github.com/en/actions/concepts/security/openid-connect"
+version = "undated"
+read_on = "2026-12-22"
+
+[[entry.sources]]
+title = "GitHub Docs: Using secrets in GitHub Actions"
+address = "https://docs.github.com/en/actions/how-tos/write-workflows/choose-what-workflows-do/use-secrets"
+version = "undated"
+read_on = "2026-12-22"
+
+[[entry.sources]]
+title = "MITRE CWE-798: Use of Hard-coded Credentials"
+address = "https://cwe.mitre.org/data/definitions/798.html"
+version = "CWE 5.1"
+read_on = "2026-12-22"
+
+[[entry.sources]]
+title = "Microsoft Learn: Best practices for protecting secrets"
+address = "https://learn.microsoft.com/en-us/azure/security/fundamentals/secrets-best-practices"
+version = "2026-12-18"
+read_on = "2026-12-22"
+
+[[entry.not_opened]]
+address = "https://cheatsheetseries.owasp.org/cheatsheets/Secrets_Management_Cheat_Sheet.html"
+why = "host not allowed by the session's network settings"
+
+[[entry]]
+rule = "CICD-SEMGREP-SECURITY-SCAN-1"
+rule_version = 4
+verdict = "UNCERTAIN"
+reason = "Source not reachable from here for prices, plans and the licence of the rules. The PyPI page of the vendor confirms LGPL-2.1 for the tool, analysis within one function or file and more than 20,000 paid rules. It names over 2,000 community rules and not \"roughly 3,000\"."
+
+[[entry.sources]]
+title = "PyPI: semgrep 1.190.0 project page (README and licence field)"
+address = "https://pypi.org/pypi/semgrep/json"
+version = "1.190.0, 2026-12-17"
+read_on = "2026-12-22"
+
+[[entry.not_opened]]
+address = "https://semgrep.dev/"
+why = "host not allowed by the session's network settings"
+
+[[entry.not_opened]]
+address = "https://semgrep.dev/docs/getting-started/"
+why = "host not allowed by the session's network settings"
+
+[[entry.not_opened]]
+address = "https://semgrep.dev/pricing/"
+why = "host not allowed by the session's network settings"
+
+[[entry.not_opened]]
+address = "https://semgrep.dev/docs/semgrep-pro-vs-oss"
+why = "host not allowed by the session's network settings"
+
+[[entry]]
+rule = "PROC-AUTO-MERGE-1"
+rule_version = 4
+verdict = "UNCERTAIN"
+reason = "GitHub's page shows auto-merge for one named dependency and patch updates. The rule extends this to every tight change by a bot. For its own coding agent GitHub requires that a human reviews and merges each pull request."
+
+[[entry.sources]]
+title = "GitHub Docs: Automating Dependabot with GitHub Actions"
+address = "https://docs.github.com/en/code-security/tutorials/secure-your-dependencies/automate-dependabot-with-actions"
+version = "undated"
+read_on = "2026-12-22"
+
+[[entry.sources]]
+title = "GitHub Docs: Risks and mitigations for GitHub Copilot cloud agent"
+address = "https://docs.github.com/en/copilot/concepts/security-governance-and-network-settings/risks-and-mitigations"
+version = "undated"
+read_on = "2026-12-22"
+
+[[entry]]
+rule = "PROC-FEATURE-FLAGS-1"
+rule_version = 5
+verdict = "CURRENT"
+reason = "Microsoft still recommends feature flags together with short-lived branches and says long-running feature branches are to be avoided by means of flags."
+
+[[entry.sources]]
+title = "Microsoft Learn: Progressive experimentation with feature flags"
+address = "https://learn.microsoft.com/en-us/devops/operate/progressive-experimentation-feature-flags"
+version = "2026-09-04"
+read_on = "2026-12-22"
+
+[[entry.sources]]
+title = "Microsoft Learn: How Microsoft develops with DevOps"
+address = "https://learn.microsoft.com/en-us/devops/develop/how-microsoft-develops-devops"
+version = "2026-09-04"
+read_on = "2026-12-22"
+
+[[entry.not_opened]]
+address = "https://martinfowler.com/articles/feature-toggles.html"
+why = "host not allowed by the session's network settings"
+
+[[entry.not_opened]]
+address = "https://trunkbaseddevelopment.com/feature-flags/"
+why = "host not allowed by the session's network settings"
