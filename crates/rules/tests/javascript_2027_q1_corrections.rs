@@ -8,7 +8,7 @@
 //! in `crates/server/src/version_defaults/tests.rs`, the React hooks plugin in
 //! `crates/server/src/scan_tools/tests_run.rs`.
 
-use camerata_rules::{corpus_path, load_corpus, Rule, RuleSet};
+use camerata_rules::{corpus_path, load_corpus, Rule, RuleOption, RuleSet};
 
 struct Correction {
     rule: &'static str,
@@ -26,162 +26,171 @@ const CORRECTIONS: &[Correction] = &[
     Correction {
         rule: "JAVASCRIPT-REACT-EXHAUSTIVE-DEPS-1",
         good: "effect-and-memo-dependency-arrays-list-every-reactive-value-the-body-reads",
-        correct_case:
-            "A function returned by useEffectEvent (React 19.2 and later) is never listed.",
+        correct_case: "a function returned by useEffectEvent (React 19.2 and later), which is never listed",
         fault: "dependency-arrays-are-trimmed-to-control-when-ef",
-        unsafe_case: "omitting values the body reads",
+        unsafe_case: "leave out values that the code reads and that can change",
         gone: "moving values out of the effect or splitting it)",
     },
     Correction {
         rule: "JAVASCRIPT-REACT-RULES-OF-HOOKS-1",
         good: "hooks-are-called-only-at-the-top-level-of-components-or-other-hooks",
-        correct_case:
-            "it may be called inside conditionals and loops, but not inside a try/catch block",
+        correct_case: "the `use` API (React 19 and later) in a condition or a loop, though not inside try or catch",
         fault: "hooks-may-be-called-conditionally-or-inside-loop",
-        unsafe_case: "hooks may be called conditionally or inside loops",
-        gone: "nested functions or after an early return",
+        unsafe_case: "inside a condition, a loop or a nested function or after an early return",
+        gone: "Hooks are never called inside conditionals, loops, nested functions or after an early return.",
     },
     Correction {
         rule: "JAVASCRIPT-TYPESCRIPT-STRICT-MODE-1",
         good: "the-compiler-runs-in-strict-mode",
-        correct_case:
-            "From TypeScript 6.0 strict is on by default, so a tsconfig without the line is not at fault",
+        correct_case: "From TypeScript 6.0 strict is the default, so a missing line is fine",
         fault: "the-compiler-runs-with-strict-mode-off-or-with-i",
-        unsafe_case: "\"strict\": false, or no strict line before TypeScript 6.0",
+        unsafe_case: "`\"strict\": false`, or no strict line anywhere before TypeScript 6.0",
         gone: "tsconfig sets \"strict\": true at the root, enabling",
     },
     Correction {
         rule: "JAVASCRIPT-NEXT-DUAL-API-1",
         good: "two-sanctioned-api-helpers-client-vs-server-only",
-        correct_case:
-            "A data library such as SWR or React Query whose fetcher is that helper is not at fault",
+        correct_case: "a fetcher passed to SWR or React Query",
         fault: "api-calls-are-made-via-raw-fetch-at-each-call-si",
-        unsafe_case: "API calls are made via raw fetch at each call site",
+        unsafe_case: "each build the login header, the base address or the handling of an expired login themselves",
         gone: "automatic request memoization and caching",
     },
     Correction {
         rule: "TESTING-DETERMINISTIC-1",
-        good: "tests-are-deterministic-clocks-timers-and-randoms-are-controlled",
-        correct_case:
-            "Waiting for an asynchronous result with waitFor or a findBy query, as Testing Library \
-                       documents it, is not at fault.",
-        fault: "tests-use-real-timers-and-may-include-live-network-calls",
-        unsafe_case: "on the real clock with fixed sleeps",
+        good: "always-deterministic-no-flaky",
+        correct_case: "a wait for a result with a time limit, such as `findBy`, `waitFor` or `expect(...).toBeVisible()`",
+        fault: "tests-depend-on-something-they-do-not-control",
+        unsafe_case: "a guessed wait or a live service, and the test controls none of it",
         gone: "waitFor helpers",
     },
     Correction {
         rule: "JAVASCRIPT-NO-VAR-1",
         good: "bindings-are-declared-with-const-or-let-var-is-forbidden",
-        correct_case: "The one exception is a var inside declare global in TypeScript",
+        correct_case: "an ambient `declare var` in TypeScript (inside `declare global` or in a declaration file)",
         fault: "var-remains-permitted-alongside-const-and-let-le",
-        unsafe_case: "var remains permitted alongside const and let",
+        unsafe_case: "var stands beside const and let in the app's own code",
         gone: "on any var declaration. Conformance",
     },
     Correction {
         rule: "JAVASCRIPT-ANGULAR-ONPUSH-CHANGE-DETECTION-1",
         good: "components-use-onpush-change-detection-by-default",
-        correct_case:
-            "From Angular 22 OnPush is the default, so a component without the line is not at fault.",
-        fault: "components-use-default-change-detection-for-simpli",
-        unsafe_case: "components set Angular's Eager change detection strategy",
+        correct_case: "from Angular 22 without a line because it is the default",
+        fault: "onpush-component-changes-a-value-angular-does-not-notice",
+        unsafe_case: "sets a plain field its template shows in a `subscribe` callback",
         gone: "All new components set changeDetection",
-    },
-    Correction {
-        rule: "JAVASCRIPT-ANGULAR-STANDALONE-COMPONENTS-1",
-        good: "components-are-standalone-with-explicit-dependenc",
-        correct_case: "From Angular 19 a component is standalone by default and needs no line.",
-        fault: "all-components-are-declared-in-ngmodules-with-tran",
-        unsafe_case: "are declared in NgModules",
-        gone: "Components use standalone: true",
     },
     Correction {
         rule: "JAVASCRIPT-ANGULAR-SUBSCRIPTION-CLEANUP-1",
         good: "subscriptions-are-cleaned-up-with-takeuntildestroy",
-        correct_case: "A subscription that is handled manually is not at fault when ngOnDestroy (or \
-                       DestroyRef.onDestroy) unsubscribes from it.",
+        correct_case: "unsubscribe() in ngOnDestroy or in DestroyRef.onDestroy",
         fault: "manual-subscribe-calls-are-tracked-and-unsubscrib",
-        unsafe_case: "nothing ends them when the component is destroyed",
+        unsafe_case: "subscribes to a stream that goes on after it is destroyed, and nothing ends the subscription",
         gone: "as the predominant pattern",
     },
     Correction {
         rule: "JAVASCRIPT-VUE-PROPS-DOWN-EVENTS-UP-1",
         good: "props-down-events-up",
-        correct_case: "so a child that assigns to its model is not at fault",
+        correct_case: "v-model and defineModel (Vue 3.4 and later), also when the child assigns to its model",
         fault: "direct-method-calls-and-shared-state",
-        unsafe_case: "Parent and child components share and mutate the same state object.",
+        unsafe_case: "A child assigns to a prop or changes fields of an object it got as a prop",
         gone: "Direct parent-to-child method calls (via template refs, .value.$refs, etc.)",
     },
     Correction {
         rule: "JAVASCRIPT-VUE-COMPUTED-OVER-METHODS-1",
         good: "computed-for-derived-state",
-        correct_case: "one per item of a nested v-for",
+        correct_case: "a method that takes an argument, such as one per row of a list",
         fault: "methods-for-derived-state",
-        unsafe_case:
-            "Derived values that a computed property could hold are computed using methods.",
+        unsafe_case: "A method without arguments that the template calls derives its result from a list that grows with the data",
         gone: "not for deriving state",
     },
     Correction {
         rule: "JAVASCRIPT-VUE-SCOPED-STYLES-1",
         good: "use-scoped-styles",
-        correct_case: "through the scoped attribute, CSS modules, a class convention such as BEM",
+        correct_case: "the scoped attribute; CSS modules; class names of their own, such as BEM",
         fault: "use-global-css",
-        unsafe_case: "nothing that scopes them",
+        unsafe_case: "has a style block with neither scoped nor module",
         gone: "<style> tag includes the scoped attribute",
     },
     Correction {
         rule: "JAVASCRIPT-ANGULAR-ROUTE-GUARDS-1",
         good: "protected-routes-are-guarded-by-canactivate-guards",
-        correct_case: "the server authorizes every request behind the route",
+        correct_case: "A guard only controls navigation in the browser and doesn't protect the data. A missing check on the server belongs to ARCH-SERVER-AUTHZ-1",
         fault: "authorization-is-checked-in-component-oninitonaf",
-        unsafe_case: "authorization checks are performed inside component lifecycle hooks",
+        unsafe_case: "reads the user or the role in its constructor, in ngOnInit or in another method and redirects",
         gone: "the guard is the sole authorization boundary",
     },
     Correction {
         rule: "JAVASCRIPT-ANGULAR-AVOID-LOGIC-IN-TEMPLATES-1",
         good: "templates-are-simple-and-logic-free",
-        correct_case: "short expressions, such as one comparison or one ternary",
-        fault: "templates-contain-complex-logic-ternary-operators",
-        unsafe_case: "method calls with side effects",
+        correct_case: "a condition of several parts; a nested ternary",
+        fault: "template-expression-sends-requests-or-changes-data",
+        unsafe_case: "calls a method that sends a request",
         gone: "*ngIf on single boolean conditions",
     },
     Correction {
         rule: "JAVASCRIPT-REDUX-SERIALIZABLE-STATE-1",
         good: "only-plain-serializable-values-live-in-the-store",
-        correct_case:
-            "An action that a middleware intercepts and stops before the reducers may carry \
-                       another value.",
+        correct_case: "actions that a middleware takes before they reach a reducer, such as thunks",
         fault: "non-serializable-values-such-as-dates-class-inst",
-        unsafe_case: "are stored directly in the state tree",
+        unsafe_case: "because it is saved and restored or comes from the server, holds a Date, a Map, a Set",
         gone: "all action payloads contain only",
     },
     Correction {
         rule: "JAVASCRIPT-ANGULAR-DI-CONSTRUCTOR-OR-INJECT-1",
         good: "inject-function-as-default",
-        correct_case: "A provider factory (useFactory, or the factory option of @Service from Angular 22) may \
-                       call 'new'",
+        correct_case: "`new` in a provider factory (`useFactory`, the `factory` of an InjectionToken or of @Service)",
         fault: "services-are-manually-instantiated-with-new-where",
-        unsafe_case: "services are instantiated manually using the 'new' keyword",
+        unsafe_case: "creates a service that Angular manages (a class with @Injectable or @Service, or one listed in `providers`) with `new`",
         gone: "with providedIn: 'root' (or the appropriate provider)",
     },
-    Correction {
-        rule: "JAVASCRIPT-ANGULAR-TYPED-HTTPCLIENT-1",
-        good: "http-requests-are-made-through-typed-services",
-        correct_case: "as Observables or, for reads, as an httpResource",
-        fault: "components-call-httpclient-directly-for-data-fetc",
-        unsafe_case: "components inject HttpClient and make HTTP requests directly",
-        gone: "expose Observables of typed domain objects",
-    },
-    // Offered by hand only and of the kind `decision`: it reports nothing today. The text is held all
-    // the same, because it said that a check in the middleware alone is enough.
+    // A check in the middleware or in a layout alone is not enough.
     Correction {
         rule: "JAVASCRIPT-NEXT-ROUTE-PLACEMENT-1",
         good: "app-router-pages-live-under-the-gated-route-grou",
-        correct_case: "by a session and permission check in the data access layer or in the page's \
-                       server component. A proxy.ts (middleware.ts before Next.js 16) that matches \
-                       the route patterns may redirect early and never replaces that check.",
-        fault: "pages-live-anywhere-under-app-that-is-convenient",
-        unsafe_case: "treated as the mechanism that keeps a page from rendering unauthenticated",
+        correct_case: "a check in a layout or in `proxy.ts` (`middleware.ts` before Next.js 16) in addition to one of these",
+        fault: "private-pages-are-protected-only-by-a-layout-or-folder",
+        unsafe_case: "the only thing between that data and a visitor who isn't signed in is a check in a layout or the name of the route group",
         gone: "via middleware.ts matching the relevant route patterns, and/or",
+    },
+];
+
+/// A rule whose ways are all right. It reports none of them.
+struct Choice {
+    rule: &'static str,
+    /// The options, and what the directive of each says about its way.
+    ways: &'static [(&'static str, &'static str)],
+    /// What the rule said and no page of the publisher supports.
+    gone: &'static str,
+}
+
+const CHOICES: &[Choice] = &[
+    Choice {
+        rule: "JAVASCRIPT-ANGULAR-STANDALONE-COMPONENTS-1",
+        ways: &[
+            (
+                "components-are-standalone-with-explicit-dependenc",
+                "from Angular 19 without a line, before that with `standalone: true`",
+            ),
+            (
+                "all-components-are-declared-in-ngmodules-with-tran",
+                "This is a supported choice and no fault",
+            ),
+        ],
+        gone: "Components use standalone: true",
+    },
+    Choice {
+        rule: "JAVASCRIPT-ANGULAR-TYPED-HTTPCLIENT-1",
+        ways: &[
+            (
+                "http-requests-are-made-through-typed-services",
+                "results given as an observable, a promise or a signal",
+            ),
+            (
+                "components-call-httpclient-directly-for-data-fetc",
+                "Angular allows this and it is no fault",
+            ),
+        ],
+        gone: "expose Observables of typed domain objects",
     },
 ];
 
@@ -189,27 +198,33 @@ async fn corpus() -> RuleSet {
     load_corpus(&corpus_path()).await.expect("the corpus loads")
 }
 
-/// The directive of one option of `rule`.
-fn directive<'a>(rule: &'a Rule, option: &str) -> &'a str {
+fn option<'a>(rule: &'a Rule, id: &str) -> &'a RuleOption {
     rule.options
         .iter()
-        .find(|o| o.id == option)
-        .unwrap_or_else(|| panic!("{:?} has no option {option}", rule.id))
-        .directive
-        .as_str()
+        .find(|o| o.id == id)
+        .unwrap_or_else(|| panic!("{:?} has no option {id}", rule.id))
+}
+
+/// The texts wrap their lines, so a phrase is looked for with one space between two words.
+fn one_line(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 /// Every text of `rule` a model or a client reads.
 fn all_text(rule: &Rule) -> String {
-    let mut text = format!("{:?}", rule.qualifies());
+    let mut text = format!("{} ", rule.qualifies().unwrap_or_default());
     text.push_str(rule.decision_why.as_deref().unwrap_or_default());
     for option in &rule.options {
+        text.push(' ');
         text.push_str(&option.label);
+        text.push(' ');
         text.push_str(&option.directive);
+        text.push(' ');
         text.push_str(&option.why);
-        text.push_str(&format!("{:?}", option.remediation));
+        text.push(' ');
+        text.push_str(option.remediation.as_deref().unwrap_or_default());
     }
-    text
+    one_line(&text)
 }
 
 #[tokio::test]
@@ -217,7 +232,9 @@ async fn the_correct_case_is_named_as_conforming() {
     let set = corpus().await;
     for c in CORRECTIONS {
         let rule = set.get_by_id(c.rule).expect(c.rule);
-        let text = directive(rule, c.good);
+        let good = option(rule, c.good);
+        assert!(!good.violates, "{}: {}", c.rule, c.good);
+        let text = one_line(&good.directive);
         assert!(
             text.contains(c.correct_case),
             "{}: {} is not in: {text}",
@@ -232,7 +249,9 @@ async fn the_unsafe_case_is_still_named_as_the_fault() {
     let set = corpus().await;
     for c in CORRECTIONS {
         let rule = set.get_by_id(c.rule).expect(c.rule);
-        let text = directive(rule, c.fault);
+        let fault = option(rule, c.fault);
+        assert!(fault.violates, "{}: {}", c.rule, c.fault);
+        let text = one_line(&fault.directive);
         assert!(
             text.contains(c.unsafe_case),
             "{}: {} is not in: {text}",
@@ -243,15 +262,29 @@ async fn the_unsafe_case_is_still_named_as_the_fault() {
 }
 
 #[tokio::test]
+async fn a_choice_calls_each_of_its_ways_right() {
+    let set = corpus().await;
+    for c in CHOICES {
+        let rule = set.get_by_id(c.rule).expect(c.rule);
+        for (id, words) in c.ways {
+            let text = one_line(&option(rule, id).directive);
+            assert!(
+                text.contains(words),
+                "{}: {words} is not in: {text}",
+                c.rule
+            );
+        }
+        assert!(rule.options.iter().all(|o| !o.violates), "{}", c.rule);
+    }
+}
+
+#[tokio::test]
 async fn the_wrong_sentence_is_gone() {
     let set = corpus().await;
-    for c in CORRECTIONS {
-        let rule = set.get_by_id(c.rule).expect(c.rule);
-        assert!(
-            !all_text(rule).contains(c.gone),
-            "{} still says: {}",
-            c.rule,
-            c.gone
-        );
+    let corrections = CORRECTIONS.iter().map(|c| (c.rule, c.gone));
+    let choices = CHOICES.iter().map(|c| (c.rule, c.gone));
+    for (id, gone) in corrections.chain(choices) {
+        let rule = set.get_by_id(id).expect(id);
+        assert!(!all_text(rule).contains(gone), "{id} still says: {gone}");
     }
 }

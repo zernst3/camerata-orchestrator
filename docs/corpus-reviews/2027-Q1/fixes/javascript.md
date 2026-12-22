@@ -116,21 +116,26 @@ for these five when the project chose the other option.
 | JAVASCRIPT-REACT-EXHAUSTIVE-DEPS-1 | `exhaustive_deps_right.tsx` | silent | `exhaustive_deps_unsafe.tsx` | reported: the effect reads `roomId` and the array is empty |
 | JAVASCRIPT-REACT-RULES-OF-HOOKS-1 | `rules_of_hooks_right.tsx` | silent | `rules_of_hooks_unsafe.tsx` | reported: `use` is called in a try block |
 | JAVASCRIPT-TYPESCRIPT-STRICT-MODE-1 | `strict_mode_right.tsconfig.json` | silent | `strict_mode_unsafe.tsconfig.json` | reported: `"strict": false` |
-| JAVASCRIPT-NEXT-DUAL-API-1 | `next_dual_api_right.tsx` | silent | `next_dual_api_unsafe.tsx` | reported: the fetcher of SWR is a raw `fetch` |
+| JAVASCRIPT-NEXT-DUAL-API-1 | `next_dual_api_right.tsx` | silent | `next_dual_api_other.tsx` | silent under the corrected text of December 2026 |
+| JAVASCRIPT-NEXT-DUAL-API-1 | `repeated_login_header_right.tsx` | silent | `repeated_login_header_unsafe.tsx` | reported: three components each build the login header |
 | JAVASCRIPT-TESTING-DETERMINISTIC-1 | `testing_deterministic_right.tsx` | silent | `testing_deterministic_unsafe.tsx` | reported: a sleep of 500 ms on the real clock |
 | JAVASCRIPT-NO-VAR-1 | `no_var_right.ts` | silent | `no_var_unsafe.ts` | reported: a `var` outside `declare global` |
 | JAVASCRIPT-VUE-SCOPED-STYLES-1 | `vue_scoped_styles_right.vue` | silent | `vue_scoped_styles_unsafe.vue` | reported: a style block that nothing scopes |
 | JAVASCRIPT-VUE-COMPUTED-OVER-METHODS-1 | `vue_computed_right.vue` | silent | `vue_computed_unsafe.vue` | reported: a method without an argument derives a total |
 | JAVASCRIPT-VUE-PROPS-DOWN-EVENTS-UP-1 | `vue_props_down_right.vue` | silent | `vue_props_down_unsafe.vue` | reported: a child changes an object it got as a prop |
 | JAVASCRIPT-ANGULAR-SUBSCRIPTION-CLEANUP-1 | `angular_subscription_right.ts` | silent | `angular_subscription_unsafe.ts` | reported: nothing ends the subscription |
-| JAVASCRIPT-ANGULAR-ONPUSH-CHANGE-DETECTION-1 | `angular_onpush_right.ts` | silent | `angular_onpush_unsafe.ts` | reported: `ChangeDetectionStrategy.Eager` |
-| JAVASCRIPT-ANGULAR-STANDALONE-COMPONENTS-1 | `angular_standalone_right.ts` | silent | `angular_standalone_unsafe.ts` | reported: the component is declared in an NgModule |
-| JAVASCRIPT-ANGULAR-AVOID-LOGIC-IN-TEMPLATES-1 | `angular_template_logic_right.ts` | silent | `angular_template_logic_unsafe.ts` | reported: chained conditions and nested ternaries in the template |
-| JAVASCRIPT-REDUX-SERIALIZABLE-STATE-1 | `redux_serializable_right.ts` | silent | `redux_serializable_unsafe.ts` | reported: a `Date` in the state, with the check switched off |
+| JAVASCRIPT-ANGULAR-ONPUSH-CHANGE-DETECTION-1 | `angular_onpush_right.ts` | silent | `angular_onpush_other.ts` | silent under the corrected text of December 2026 |
+| JAVASCRIPT-ANGULAR-ONPUSH-CHANGE-DETECTION-1 | `angular_onpush_unnoticed_right.ts` | silent | `angular_onpush_unnoticed_unsafe.ts` | reported: plain fields are set in `subscribe`, so the screen stays old |
+| JAVASCRIPT-ANGULAR-STANDALONE-COMPONENTS-1 | `angular_standalone_right.ts` | silent | `angular_standalone_other.ts` | silent under the corrected text of December 2026 |
+| JAVASCRIPT-ANGULAR-AVOID-LOGIC-IN-TEMPLATES-1 | `angular_template_logic_right.ts` | silent | `angular_template_logic_other.ts` | silent under the corrected text of December 2026 |
+| JAVASCRIPT-ANGULAR-AVOID-LOGIC-IN-TEMPLATES-1 | `angular_template_request_right.ts` | silent | `angular_template_request_unsafe.ts` | reported: the template starts a new request on every check |
+| JAVASCRIPT-REDUX-SERIALIZABLE-STATE-1 | `redux_serializable_right.ts` | silent | `redux_serializable_other.ts` | silent under the corrected text of December 2026 |
+| JAVASCRIPT-REDUX-SERIALIZABLE-STATE-1 | `redux_saved_date_right.ts` | silent | `redux_saved_date_unsafe.ts` | reported: a saved `Date` comes back as text |
 | JAVASCRIPT-ANGULAR-ROUTE-GUARDS-1 | `angular_route_guard_right.ts` | silent | `angular_route_guard_unsafe.ts` | reported: the check stands in `ngOnInit` and the route has no guard |
 | JAVASCRIPT-ANGULAR-ROUTE-GUARDS-1 | `angular_route_guard_server_right.ts` | silent | `angular_route_guard_server_unsafe.ts` | reported: the route has a guard and the server gives the invoices to anyone |
-| JAVASCRIPT-ANGULAR-DI-CONSTRUCTOR-OR-INJECT-1 | `angular_di_right.ts` | silent | `angular_di_unsafe.ts` | reported: `new` on a service in a component |
-| JAVASCRIPT-ANGULAR-TYPED-HTTPCLIENT-1 | `angular_http_right.ts` | silent | `angular_http_unsafe.ts` | reported: the component injects `HttpClient` |
+| JAVASCRIPT-ANGULAR-DI-CONSTRUCTOR-OR-INJECT-1 | `angular_di_right.ts` | silent | `angular_di_other.ts` | silent under the corrected text of December 2026 |
+| JAVASCRIPT-ANGULAR-DI-CONSTRUCTOR-OR-INJECT-1 | `angular_second_cart_right.ts` | silent | `angular_second_cart_unsafe.ts` | reported: `new Cart()` beside the shared cart |
+| JAVASCRIPT-ANGULAR-TYPED-HTTPCLIENT-1 | `angular_http_right.ts` | silent | `angular_http_other.ts` | silent under the corrected text of December 2026 |
 
 ### The counts a client reads
 

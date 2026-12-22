@@ -9,6 +9,9 @@
 //! project's files, because its rule judges where a file stands and what it is called.
 //! `shared.requirements.txt` is the `requirements.txt` of every Python case, because two rules depend on
 //! the version of Django.
+//!
+//! The pairs in `SILENT` hold no fault and end in `_right` and `_other`. They show code that a rule
+//! leaves alone.
 
 use camerata_rules::{corpus_path, load_corpus, Rule};
 use std::path::PathBuf;
@@ -113,22 +116,39 @@ const CASES: &[Case] = &[
         ext: "py",
         allowed: "\"customer\": order.customer.name",
         fault: "for tag in order.tags.all()",
-        named: "It does not batch ManyToMany",
+        named: "not for a many-to-many or a reverse relation, which still need `prefetch_related`",
+    },
+    Case {
+        rule: "PYTHON-TESTING-FIXTURES-CONFTEST-1",
+        name: "leftover_state",
+        ext: "py",
+        allowed: "monkeypatch.setitem(plans.SEATS, \"free\", 1)",
+        fault: " plans.SEATS[\"free\"] = 1",
+        named: "tests change a module-level object, a class attribute, an environment variable, a setting or rows in a shared database, nothing puts it back and other tests use it",
+    },
+    Case {
+        rule: "ARCH-WORKFLOW-ONE-PATH-1",
+        name: "second_way_to_cancel",
+        ext: "py",
+        allowed: "order = cancel_order(order_id, request.user)",
+        fault: "    @transaction.atomic
+    def post(",
+        named: "leaves out or changes something the function does, such as checking a limit or a state, taking stock or writing a second record",
     },
 ];
 
-/// A pair that holds no fault: the rule accepts the code of the `_unsafe` file too, or that file alone
+/// A pair that holds no fault: the rule accepts the code of the `_other` file too, or that file alone
 /// doesn't show enough to judge it. Neither file may be reported.
 struct Silent {
     rule: &'static str,
-    /// The files are `<name>_right.<ext>` and `<name>_unsafe.<ext>`.
+    /// The files are `<name>_right.<ext>` and `<name>_other.<ext>`.
     name: &'static str,
     ext: &'static str,
     /// Code only the `_right` file has.
     allowed: &'static str,
-    /// Code only the `_unsafe` file has.
+    /// Code only the `_other` file has.
     other: &'static str,
-    /// The words by which the rule leaves the `_unsafe` file alone.
+    /// The words by which the rule leaves the `_other` file alone.
     accepted: &'static str,
     /// What the rule still reports beside it.
     still_a_fault: &'static str,
@@ -226,11 +246,11 @@ async fn each_pair_without_a_fault_is_accepted_and_its_rule_still_names_one() {
             );
         }
         let right = read(&format!("{}_right.{}", pair.name, pair.ext));
-        let other = read(&format!("{}_unsafe.{}", pair.name, pair.ext));
+        let other = read(&format!("{}_other.{}", pair.name, pair.ext));
         assert!(right.contains(pair.allowed), "{}: right", pair.name);
         assert!(!right.contains(pair.other), "{}: right", pair.name);
-        assert!(other.contains(pair.other), "{}: unsafe", pair.name);
-        assert!(!other.contains(pair.allowed), "{}: unsafe", pair.name);
+        assert!(other.contains(pair.other), "{}: other", pair.name);
+        assert!(!other.contains(pair.allowed), "{}: other", pair.name);
     }
 }
 
@@ -243,7 +263,7 @@ fn every_file_belongs_to_a_case() {
     }
     for pair in SILENT {
         wanted.push(format!("{}_right.{}", pair.name, pair.ext));
-        wanted.push(format!("{}_unsafe.{}", pair.name, pair.ext));
+        wanted.push(format!("{}_other.{}", pair.name, pair.ext));
     }
     for name in HELD_ELSEWHERE {
         wanted.push(format!("{name}_right.py"));

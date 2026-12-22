@@ -27,7 +27,7 @@ use camerata_rules::{
     corpus_files_with_unknown_fields, corpus_rules_with_qualifies_misplaced_into_sources,
     decision_kind_rule_count, decision_kind_rules_with_rejected_prose,
     decision_kind_rules_with_violates_flag, load_corpus,
-    options_with_rejected_prose_but_no_violates_flag, RuleKind, RuleSet, DEFAULT_CORPUS_PATH,
+    options_with_rejected_prose_but_no_violates_flag, RuleSet, DEFAULT_CORPUS_PATH,
 };
 
 /// Load the real shipped corpus, or `None` when it is not checked out — mirrors the

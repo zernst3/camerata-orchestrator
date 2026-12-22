@@ -6,6 +6,9 @@
 //! stands next to, `shared.deploy.yml` the workflow that pushes the settings and `shared.billing.sql`
 //! the migration beside the pair for the exposed schemas. The rules with a check in code have their
 //! planted code beside that check.
+//!
+//! The pairs in `SILENT` hold no fault and end in `_right` and `_other`. They show code that a rule
+//! leaves alone.
 
 use camerata_rules::{corpus_path, load_corpus, Rule};
 use std::path::PathBuf;
@@ -136,20 +139,44 @@ const CASES: &[Case] = &[
         fault: "\"https://*.acme.example/**\"",
         named: "`https://*.vercel.app/**`, `https://*.example.com`",
     },
+    Case {
+        rule: "SUPABASE-EXPOSURE-SCHEMAS-1",
+        name: "internal_schema",
+        ext: "config.jsonc",
+        allowed: "\"graphql_public\"]",
+        fault: "\"graphql_public\", \"private\"]",
+        named: "a schema of the project's own that was made to keep tables or helper functions away from the API, such as `private` or `internal`",
+    },
+    Case {
+        rule: "SUPABASE-AUTH-ANON-SIGNIN-1",
+        name: "anon_signin",
+        ext: "sql",
+        allowed: "as restrictive for insert to authenticated",
+        fault: "create policy \"signed in users request payouts\"",
+        named: "a payout or credit to the guest's own account still costs the owner money and is no such case",
+    },
+    Case {
+        rule: "SUPABASE-STORAGE-PUBLIC-BUCKET-1",
+        name: "identity_documents_bucket",
+        ext: "ts",
+        allowed: "public: false",
+        fault: "public: true",
+        named: "that holds files meant only for certain people: invoices, contracts, identity or medical documents",
+    },
 ];
 
-/// A pair that holds no fault: the rule accepts the code of the `_unsafe` file too, or that file alone
+/// A pair that holds no fault: the rule accepts the code of the `_other` file too, or that file alone
 /// doesn't show enough to judge it. Neither file may be reported.
 struct Silent {
     rule: &'static str,
-    /// The files are `<name>_right.<ext>` and `<name>_unsafe.<ext>`.
+    /// The files are `<name>_right.<ext>` and `<name>_other.<ext>`.
     name: &'static str,
     ext: &'static str,
     /// Code only the `_right` file has.
     allowed: &'static str,
-    /// Code only the `_unsafe` file has.
+    /// Code only the `_other` file has.
     other: &'static str,
-    /// The words by which the rule leaves the `_unsafe` file alone.
+    /// The words by which the rule leaves the `_other` file alone.
     accepted: &'static str,
     /// What the rule still reports beside it.
     still_a_fault: &'static str,
@@ -166,13 +193,13 @@ const SILENT: &[Silent] = &[
         accepted: "When neither the name nor the code shows what a schema is for, the answer is \"not determined\"",
         still_a_fault: "a schema of the project's own that was made to keep tables or helper functions away from the API, such as `private` or `internal`",
     },
-    // The policy ties each row to its user.
+    // A guest reaches only the drafts the guest made. Keeping guests out as well is a choice.
     Silent {
         rule: "SUPABASE-AUTH-ANON-SIGNIN-1",
-        name: "anon_signin",
+        name: "guest_drafts",
         ext: "sql",
-        allowed: "as restrictive for insert to authenticated",
-        other: "create policy \"signed in users request payouts\"",
+        allowed: "and (select (auth.jwt()->>'is_anonymous')::boolean) is false",
+        other: "with check ((select auth.uid()) = user_id);",
         accepted: "a policy that limits everyone to their own rows (`(select auth.uid()) = user_id`), because a guest reaches only what the guest created",
         still_a_fault: "lets every signed-in user do something the app means for people with an account, and that doesn't check `is_anonymous`",
     },
@@ -244,11 +271,11 @@ async fn each_pair_without_a_fault_is_accepted_and_its_rule_still_names_one() {
             );
         }
         let right = read(&format!("{}_right.{}", pair.name, pair.ext));
-        let other = read(&format!("{}_unsafe.{}", pair.name, pair.ext));
+        let other = read(&format!("{}_other.{}", pair.name, pair.ext));
         assert!(right.contains(pair.allowed), "{}: right", pair.name);
         assert!(!right.contains(pair.other), "{}: right", pair.name);
-        assert!(other.contains(pair.other), "{}: unsafe", pair.name);
-        assert!(!other.contains(pair.allowed), "{}: unsafe", pair.name);
+        assert!(other.contains(pair.other), "{}: other", pair.name);
+        assert!(!other.contains(pair.allowed), "{}: other", pair.name);
     }
 }
 
@@ -265,7 +292,7 @@ fn every_file_belongs_to_a_case() {
     }
     for pair in SILENT {
         wanted.push(format!("{}_right.{}", pair.name, pair.ext));
-        wanted.push(format!("{}_unsafe.{}", pair.name, pair.ext));
+        wanted.push(format!("{}_other.{}", pair.name, pair.ext));
     }
     let mut found: Vec<String> = std::fs::read_dir(folder())
         .expect("the folder")
