@@ -18,3 +18,7 @@ because = "No AddSingleton<AppDbContext> call appears"
 [[reported]]
 code = "transient context, OrderService and StockService save one order together"
 because = "although services in one request share work through it"
+
+[[reported]]
+code = "var db = factory.CreateDbContext(); return await db.Orders.ToListAsync(); // never disposed"
+because = "IDbContextFactory<T> creates contexts that the calling code disposes"

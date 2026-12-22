@@ -5,7 +5,7 @@ gone = [
 
 [[silent]]
 code = "services.AddDbContext<AppDbContext>(o => o.UseNpgsql(container.GetConnectionString())); // a throwaway test database"
-because = "the production database engine where possible"
+because = "a throwaway one on the same engine as production where possible"
 
 [[reported]]
 code = "services.AddDbContext<AppDbContext>(o => o.UseInMemoryDatabase(\"test\"));"
@@ -14,3 +14,7 @@ because = "not the EF Core in-memory provider"
 [[reported]]
 code = "Process.Start(\"dotnet\", \"run\"); await http.GetAsync(\"http://localhost:5000/orders\");"
 because = "Tests start the application with 'dotnet run'"
+
+[[reported]]
+code = "factory test: o.UseNpgsql(\"connection string of the live database\")"
+because = "never the production database itself"

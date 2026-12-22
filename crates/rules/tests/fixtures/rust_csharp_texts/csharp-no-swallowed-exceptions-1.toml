@@ -15,3 +15,7 @@ because = "Empty catch bodies are forbidden"
 [[reported]]
 code = "catch (SqlException) { // ignore }"
 because = "the catch body is empty or only contains a comment"
+
+[[reported]]
+code = "try { await http.GetAsync(url); } catch (OperationCanceledException) { } // a timeout, nobody asked to cancel"
+because = "except for an OperationCanceledException after a requested cancellation"

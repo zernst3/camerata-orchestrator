@@ -14,3 +14,7 @@ because = "unless the context sets NoTracking as its default"
 [[reported]]
 code = "return View(await db.Orders.ToListAsync()); // tracked, only read"
 because = "Queries that return entity instances only for reading have no AsNoTracking call"
+
+[[reported]]
+code = "the context sets NoTracking; var o = await db.Orders.FirstAsync(); o.Paid = true; await db.SaveChangesAsync(); // nothing is saved"
+because = "Where the context sets NoTracking as its default, write paths call AsTracking()"

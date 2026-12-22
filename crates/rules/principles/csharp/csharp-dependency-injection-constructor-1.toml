@@ -43,7 +43,7 @@ why = "Outside the Blazor component model, this hides dependencies (invisible un
 id = "service-locator"
 violates = true
 label = "use a service locator or manual resolution from IServiceProvider"
-directive = "A class that could take a dependency in its constructor resolves it from IServiceProvider.GetRequiredService<T>() in a method or constructor. Not part of this option: Program.cs, registration factories and code that creates its own scope with IServiceScopeFactory."
+directive = "A class that could take a dependency in its constructor resolves it from IServiceProvider.GetRequiredService<T>() in a method or constructor. Not part of this option: Program.cs, registration factories and code that creates its own scope with IServiceScopeFactory because it runs outside a request or outlives it."
 why = "Obscures dependencies, makes testing harder (must mock IServiceProvider) and is generally considered an anti-pattern in dependency-injection frameworks."
 
 

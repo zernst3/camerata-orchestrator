@@ -22,3 +22,7 @@ because = "IDisposable objects that never leave the method are created and then 
 [[reported]]
 code = "var reader = new StreamReader(path); return reader.ReadToEnd();"
 because = "IDisposable resources are declared with the `using` keyword"
+
+[[reported]]
+code = "Stream Open() { var s = File.OpenRead(p); CheckHeader(s); return s; } // CheckHeader throws, s stays open"
+because = "it disposes the object itself only when it fails before the handover"

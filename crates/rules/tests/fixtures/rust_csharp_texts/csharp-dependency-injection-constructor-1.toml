@@ -19,3 +19,7 @@ because = "A class that could take a dependency in its constructor resolves it f
 [[reported]]
 code = "public class OrderService { [Inject] public IPayments Payments { get; set; } }"
 because = "annotated with [Inject] or [Service] rather than passed via the constructor"
+
+[[reported]]
+code = "controller action: using var s = _scopes.CreateScope(); s.ServiceProvider.GetRequiredService<IPayments>().Pay();"
+because = "in a hosted service or in work that outlives the request"

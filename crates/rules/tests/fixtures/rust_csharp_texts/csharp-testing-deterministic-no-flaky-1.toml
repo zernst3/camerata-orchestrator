@@ -18,3 +18,7 @@ because = "sleep for a fixed duration to ensure side effects have occurred"
 [[reported]]
 code = "static readonly Cart Shared = new(); // every test adds items"
 because = "reused by all unit tests in the file while the tests change their state"
+
+[[reported]]
+code = "decimal Price() { var now = TimeProvider.System.GetUtcNow(); ... } // called inside, not injected"
+because = "inject TimeProvider (part of .NET 8 and later) and pass a FakeTimeProvider in tests"

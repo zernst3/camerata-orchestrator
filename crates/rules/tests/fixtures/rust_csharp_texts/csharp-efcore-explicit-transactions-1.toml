@@ -14,3 +14,11 @@ because = "the whole block runs inside context.Database.CreateExecutionStrategy(
 [[reported]]
 code = "await db.SaveChangesAsync(); child.ParentId = parent.Id; await db.SaveChangesAsync();"
 because = "without an explicit transaction, a shared DbTransaction or a TransactionScope around them"
+
+[[reported]]
+code = "using var scope = new TransactionScope(); await db.SaveChangesAsync(); await db.SaveChangesAsync(); scope.Complete();"
+because = "With async calls the scope needs TransactionScopeAsyncFlowOption.Enabled"
+
+[[reported]]
+code = "await strategy.ExecuteAsync(async () => { await db.SaveChangesAsync(); await db.SaveChangesAsync(); }); // no transaction inside"
+because = "without an explicit transaction, a shared DbTransaction or a TransactionScope around them"
