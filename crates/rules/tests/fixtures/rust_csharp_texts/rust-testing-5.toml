@@ -1,0 +1,12 @@
+rule = "RUST-TESTING-5"
+gone = [
+    "only idiomatic",
+]
+
+[[silent]]
+code = "#[double] use crate::mailer::Mailer; // mockall_double, MockMailer under cfg(test)"
+because = "A mock library that swaps a concrete type or module only under cfg(test), such as mockall_double, is fine too"
+
+[[reported]]
+code = "fn remind() { let api = MailApi::new(PROD_URL); api.send(...) } // its unit test sends a real mail"
+because = "Production code depends on traits, not concrete types, for any dependency that must be replaced in tests"
