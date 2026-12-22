@@ -198,9 +198,10 @@ fn twin_admin_sdk_in_a_tool_config_file_is_silent() {
     assert!(admin(&f).is_empty(), "{:#?}", admin(&f));
 }
 
-/// The exempt folder is the package's TOP-LEVEL folder: `src/server/` is inside the bundle.
+/// `src/server/` may be inside the bundle, but its name speaks for server code, which the rule's
+/// text calls correct: held, not asserted.
 #[test]
-fn admin_sdk_in_a_server_named_folder_under_src_is_still_high() {
+fn admin_sdk_in_a_server_named_folder_under_src_is_held() {
     let f = files(&[
         ("package.json", VITE_APP),
         (
@@ -210,7 +211,8 @@ fn admin_sdk_in_a_server_named_folder_under_src_is_still_high() {
     ]);
     let all = admin(&f);
     assert_eq!(all.len(), 1, "{all:#?}");
-    assert_eq!(all[0].grade, ViolationGrade::Defect);
+    assert_eq!(all[0].grade, ViolationGrade::Review);
+    assert_eq!(all[0].severity, SEVERITY_HIGH);
 }
 
 /// A file outside `src/` in a manifest with no server runtime might still be a script the
@@ -390,7 +392,7 @@ fn rules_tests(f: &[(String, String)]) -> Vec<ArchViolation> {
 }
 
 const RULES: &str =
-    "rules_version = '2';\nservice cloud.firestore { match /databases/{d}/documents { } }\n";
+    "rules_version = '2';\nservice cloud.firestore { match /databases/{d}/documents { match /a/{x} { allow read; } } }\n";
 
 #[test]
 fn rules_files_without_the_testing_library_is_one_low_row() {

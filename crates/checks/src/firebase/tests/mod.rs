@@ -13,6 +13,7 @@ mod recursive_wildcard;
 mod rtdb;
 mod rule_text_edges;
 mod rule_text_grants;
+mod rule_text_project;
 mod storage;
 mod test_mode;
 
