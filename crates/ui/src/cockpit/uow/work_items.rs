@@ -725,26 +725,38 @@ pub(in crate::cockpit) async fn fetch_me_login() -> Option<String> {
 }
 
 /// Assign `assignee` (a login) to a work item's source issue (`POST /api/workitems/assign`).
-/// Returns the full [`AssignResult`] (updated assignee logins + `updated_at`) on success,
-/// `None` on any failure (the caller toasts). The UI passes the current user's login for
-/// "assign to me", and uses `updated_at` to re-baseline the change-poll last-seen value so
-/// the assign itself does not flag the item CHANGED on the next poll.
+/// Returns the full [`AssignResult`] (updated assignee logins + `updated_at`) on success, a
+/// delivery refusal with the notice to show under the control on a client engagement (#1282)
+/// or a failure for any other reason (the caller toasts). The UI passes the current user's
+/// login for "assign to me", and uses `updated_at` to re-baseline the change-poll last-seen
+/// value so the assign itself does not flag the item CHANGED on the next poll.
 pub(in crate::cockpit) async fn assign_work_item(
     work_item_id: &str,
     assignee: &str,
-) -> Option<AssignResult> {
-    let res = reqwest::Client::new()
-        .post(format!("{}/api/workitems/assign", crate::bff_base()))
-        .json(&serde_json::json!({ "work_item_id": work_item_id, "assignee": assignee }))
-        .send()
-        .await
-        .ok()?;
-    let parsed = res.json::<AssignResult>().await.ok()?;
-    if parsed.ok {
-        Some(parsed)
-    } else {
-        None
+) -> crate::delivery_notice::Delivery<AssignResult> {
+    use crate::delivery_notice::Delivery;
+    let answer: Option<serde_json::Value> = async {
+        reqwest::Client::new()
+            .post(format!("{}/api/workitems/assign", crate::bff_base()))
+            .json(&serde_json::json!({ "work_item_id": work_item_id, "assignee": assignee }))
+            .send()
+            .await
+            .ok()?
+            .json()
+            .await
+            .ok()
     }
+    .await;
+    let Some(v) = answer else {
+        return Delivery::Failed;
+    };
+    Delivery::from_answer(&v, |v| {
+        if v.get("ok").and_then(|b| b.as_bool()).unwrap_or(false) {
+            serde_json::from_value::<AssignResult>(v.clone()).ok()
+        } else {
+            None
+        }
+    })
 }
 
 /// Background "has anything changed?" probe (`POST /api/workitems/updated-check`). Takes

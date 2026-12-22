@@ -156,14 +156,15 @@ async fn assign_work_item_posts_login_and_returns_updated_assignees() {
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
     let out = super::assign_work_item("github:o/r#20", "octocat").await;
 
-    let result = out.expect("assign result");
+    let result = out.done().expect("assign result");
     assert_eq!(result.assignees, vec!["octocat".to_string()]);
     assert_eq!(result.updated_at, "2026-07-06T08:00:00Z");
 }
 
 #[tokio::test]
 #[serial_test::serial(process_env)]
-async fn assign_work_item_returns_none_when_not_ok() {
+async fn assign_work_item_fails_when_not_ok() {
+    use crate::delivery_notice::Delivery;
     use wiremock::matchers::{method, path};
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
@@ -180,8 +181,36 @@ async fn assign_work_item_returns_none_when_not_ok() {
     let out = super::assign_work_item("github:o/r#20", "octocat").await;
 
     assert!(
-        out.is_none(),
-        "ok:false must map to None so the caller toasts"
+        matches!(out, Delivery::Failed),
+        "ok:false must map to Failed so the caller toasts"
+    );
+}
+
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn assign_work_item_reads_a_delivery_refusal_as_refused() {
+    use crate::delivery_notice::{Delivery, NOTICE};
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/api/workitems/assign"))
+        .respond_with(ResponseTemplate::new(409).set_body_json(serde_json::json!({
+            "ok": false,
+            "refused": "client_delivery",
+            "message": NOTICE,
+            "error": NOTICE,
+        })))
+        .mount(&server)
+        .await;
+
+    let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
+    let out = super::assign_work_item("github:o/r#20", "octocat").await;
+
+    assert!(
+        matches!(out, Delivery::Refused(ref notice) if notice == NOTICE),
+        "a client-delivery refusal carries the server's notice"
     );
 }
 
