@@ -1,0 +1,16 @@
+rule = "CSHARP-ASPNETCORE-CORS-EXPLICIT-1"
+gone = [
+    "a misconfiguration is a startup error",
+]
+
+[[silent]]
+code = "policy.WithOrigins(config.GetSection(\"Cors:Origins\").Get<string[]>()!).AllowCredentials()"
+because = "the allowed origins list is read from configuration"
+
+[[reported]]
+code = "policy.SetIsOriginAllowed(_ => true).AllowCredentials()"
+because = "SetIsOriginAllowed(_ => true) together with AllowCredentials() is forbidden"
+
+[[reported]]
+code = "policy.AllowAnyOrigin().AllowCredentials()"
+because = "AllowAnyOrigin() or SetIsOriginAllowed"

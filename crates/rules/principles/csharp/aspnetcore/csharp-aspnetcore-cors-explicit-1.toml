@@ -1,5 +1,5 @@
 id = "CSHARP-ASPNETCORE-CORS-EXPLICIT-1"
-version = 3
+version = 4
 title = "CORS policy is declared explicitly with named origins; wildcard origin is forbidden on non-public APIs"
 domain = "csharp:aspnetcore"
 layer = "framework"
@@ -12,23 +12,23 @@ verification = "grounded"
 [decision]
 question = "How is the CORS policy defined, and where do the allowed origins come from?"
 default = "explicit-named-origins"
-why = "ASP.NET Core does not add CORS headers by default; without UseCors and a matching policy, cross-origin requests from browsers are blocked. The temptation when first enabling CORS is to use AllowAnyOrigin(), which sets Access-Control-Allow-Origin: * on every response. For a public read-only API that serves unauthenticated content, this is correct. For an API that uses cookies, sessions, or tokens (any API that distinguishes one user from another), AllowAnyOrigin() combined with AllowCredentials() is both a specification violation (browsers reject this combination) and a security signal: any page on any domain can make credentialed cross-origin requests to the API, which defeats the browser's same-origin policy protection against CSRF-equivalent attacks. Naming origins explicitly, by reading the allowed list from configuration, means the policy is environment-specific (dev allows localhost, production allows the production domain), the policy is auditable in one place, and a misconfiguration is a startup error rather than a silent policy gap. Named policies (AddCors with a policy name, UseCors with the same name) also allow different endpoints to carry different CORS rules, which a single anonymous AllowAnyOrigin policy cannot express."
+why = "ASP.NET Core does not add CORS headers by default; without UseCors and a matching policy, cross-origin requests from browsers are blocked. The temptation when first enabling CORS is to use AllowAnyOrigin(), which sets Access-Control-Allow-Origin: * on every response. For a public read-only API that serves unauthenticated content, this is correct. For an API that uses cookies, sessions, or tokens (any API that distinguishes one user from another), AllowAnyOrigin() combined with AllowCredentials() is an insecure configuration for which ASP.NET Core returns an invalid CORS response. Getting around that check with SetIsOriginAllowed(_ => true) and AllowCredentials() works in the browser and is worse: any page on any domain can then make credentialed requests to the API and read the answers. Naming origins explicitly, by reading the allowed list from configuration, means the policy is environment-specific (dev allows localhost, production allows the production domain), the policy is auditable in one place, and a missing origin shows up as a blocked request in the browser and not as open access. Named policies (AddCors with a policy name, UseCors with the same name) also allow different endpoints to carry different CORS rules, which a single anonymous AllowAnyOrigin policy cannot express."
 
 [[option]]
 id = "explicit-named-origins"
 label = "Named CORS policy with explicit allowed origins read from configuration"
-directive = "CORS is configured via builder.Services.AddCors(options => options.AddPolicy('PolicyName', policy => policy.WithOrigins(...).AllowAnyMethod().AllowAnyHeader())); the allowed origins list is read from configuration, not hardcoded. UseCors('PolicyName') is called in the middleware pipeline in the canonical position (after UseRouting, before UseAuthentication). AllowAnyOrigin() is forbidden on any endpoint that uses authentication cookies or credential headers; if it is used on a public anonymous endpoint, a comment justifying it is required. AllowAnyOrigin().AllowCredentials() is forbidden unconditionally."
+directive = "CORS is configured via builder.Services.AddCors(options => options.AddPolicy('PolicyName', policy => policy.WithOrigins(...).AllowAnyMethod().AllowAnyHeader())); the allowed origins list is read from configuration, not hardcoded. UseCors('PolicyName') is called in the middleware pipeline in the canonical position (after UseRouting, before UseAuthentication). AllowAnyOrigin() is forbidden on any endpoint that uses authentication cookies or credential headers; if it is used on a public anonymous endpoint, a comment justifying it is required. AllowAnyOrigin() or SetIsOriginAllowed(_ => true) together with AllowCredentials() is forbidden unconditionally."
 remediation = """
-Replace the CORS policy with a named policy that lists explicit allowed origins read from configuration, rather than AllowAnyOrigin or no policy at all. Call UseCors with that named policy in the middleware pipeline before authorization. Verify by sending a cross-origin request from an origin not in the configured list and confirming the browser blocks it.
+Replace the CORS policy with a named policy that lists explicit allowed origins read from configuration, rather than AllowAnyOrigin or SetIsOriginAllowed(_ => true). Call UseCors with that named policy in the middleware pipeline before authorization. Verify by sending a cross-origin request from an origin not in the configured list and confirming the browser blocks it.
 """
 why = "Explicit named origins are environment-configurable, auditable and correct for authenticated APIs; they prevent the silent AllowAnyOrigin + AllowCredentials security hole."
 
 [[option]]
 id = "allow-any-origin"
 violates = true
-label = "AllowAnyOrigin CORS policy applied globally"
-directive = "CORS is configured via policy.AllowAnyOrigin().AllowAnyMethod().AllowAnyHeader() and applied globally. Any browser origin may make cross-origin requests to any endpoint."
-why = "Access-Control-Allow-Origin: * is returned on every response, so any page on any domain can read this API's responses from a visitor's browser. On endpoints that authenticate with cookies or credential headers the browser rejects the combination outright and the API simply breaks; where it does not, the same-origin protection that stops a hostile page from reading a logged-in user's data is gone. Only a fully public, unauthenticated API whose every response is safe for anyone to read can use this."
+label = "CORS policy that lets every origin in, applied globally"
+directive = "CORS is configured via policy.AllowAnyOrigin(), or via SetIsOriginAllowed(_ => true) with AllowCredentials(), and applied globally. Any browser origin may make cross-origin requests to any endpoint."
+why = "Every origin is let in, so any page on any domain can read this API's responses from a visitor's browser. AllowAnyOrigin() with AllowCredentials() gives an invalid CORS response, so sign-in by cookie breaks. SetIsOriginAllowed(_ => true) with AllowCredentials() works for every origin, so a hostile page can read the data of a user who is signed in. Only a fully public, unauthenticated API whose every response is safe for anyone to read can use this."
 
 [[option]]
 id = "no-cors-configured"
