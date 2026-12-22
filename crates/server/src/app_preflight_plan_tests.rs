@@ -150,8 +150,8 @@ fn a_fresh_app_inspection_runs_under_the_preflight_checkpoint_plan() {
 }
 
 /// What the plan changes in a run: a fresh app inspection whose limit is under the pre-flight
-/// projection (three pieces at about $3.87 and the joints, about $13.10, against $5) pauses before
-/// its first piece, as the same run on the command line does. Started the way a rescan starts it,
+/// projection (three pieces at about $3.87, the joints and two checks, about $14.11, against $5)
+/// pauses before its first piece, as the same run on the command line does. Started as a rescan is,
 /// with no start spend checks, so the run's own checkpoint is what stops it. Before #635 the app's
 /// run projected nothing before its first piece, so the first piece ran and was paid for.
 #[test]
