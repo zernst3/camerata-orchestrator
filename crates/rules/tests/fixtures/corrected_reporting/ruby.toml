@@ -5,3 +5,11 @@ correct_text = "A missing line alone is not a finding."
 unsafe = "class ApplicationController < ActionController::Base; skip_forgery_protection; end, with a session cookie login"
 unsafe_text = "Exempting an entire application or ApplicationController from CSRF verification is forbidden"
 gone = ["ApplicationController includes `protect_from_forgery", "by removing `protect_from_forgery`", "in ApplicationController by default", "still includes protect_from_forgery"]
+
+[[case]]
+rule = "RUBY-RAILS-STRONG-PARAMS-1"
+correct = "params.expect(post: [:title, :body]) and User.authenticate_by(params.permit(:email_address, :password))"
+correct_text = "The older form still conforms and so does `params.permit(...)` for a form without a root key."
+unsafe = "User.create(params[:user])"
+unsafe_text = "Passing `params`, `params[:model]` or any unfiltered slice to `.new`, `.create` or `.update` is forbidden."
+gone = ["update_attributes", "calls `.require(:resource_name).permit(", "calls `.require(...)` and `.permit(...)`"]
