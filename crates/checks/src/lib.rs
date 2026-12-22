@@ -240,6 +240,10 @@ pub mod needless_complexity_checker;
 /// `crates/rules/principles/testing/testing-meaningful-assertion-1.toml`.
 pub mod test_assertion_checker;
 
+/// Whether a linter's row agrees with the text of the rule it stands for: a fault, correct code,
+/// or a place only a reader can judge. The scan asks it for each ESLint, Ruff and SQL row.
+pub mod text_fit;
+
 /// The Layer-2 (Governed Development write-time gate) executor for [`arch_checker`]'s
 /// checker registry — "Plug point B" in
 /// `docs/design/2026-07-26_architectural-executor-feasibility.md` §2.3. Composed into

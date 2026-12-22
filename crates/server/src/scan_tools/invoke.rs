@@ -611,6 +611,8 @@ pub(super) async fn run_one_tool<'r>(
         .flat_map(|rule| rule_selectors_for_tool(rule, tool))
         .collect();
 
+    // How many bindings the codebase declares with `const`, known once eslint has read it.
+    let mut const_declarations: Option<usize> = None;
     match tool {
         ScanTool::Semgrep => {
             // Test isolation (see `DISABLE_SEMGREP_ENV_VAR`'s doc comment): fail exactly as
@@ -817,7 +819,12 @@ pub(super) async fn run_one_tool<'r>(
                             ),
                         });
                     }
-                    Ok((keep_selected_eslint_findings(fs, &runnable), gaps))
+                    let rows = keep_selected_eslint_findings(fs, &runnable);
+                    if rows.iter().any(|f| f.rule_id == "prefer-const") {
+                        const_declarations =
+                            Some(count_const_declarations(&eslint_file_paths(&stdout)));
+                    }
+                    Ok((rows, gaps))
                 }
                 Err(e) => Err(tool_output_error(
                     ScanTool::Eslint,
@@ -842,6 +849,12 @@ pub(super) async fn run_one_tool<'r>(
         // the absolute path it needs to judge whether the file is even inside the repo.
         for f in &mut findings {
             f.path = repo_relative_path(dir, &f.path);
+        }
+        // Last, because it reads each file under its repository path: what the rule texts call
+        // correct makes no row, what they leave open is held for a reviewer.
+        let mut findings = fit_rows_to_rule_texts(dir, findings);
+        if let Some(count) = const_declarations {
+            findings = keep_const_rows_of_a_mixed_codebase(findings, count);
         }
         (findings, gaps)
     })
