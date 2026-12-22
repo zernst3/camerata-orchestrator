@@ -11,6 +11,10 @@ pub(crate) struct JobStatusResponse {
     pub(crate) job: crate::jobs::JobState,
     pub(crate) idle_ms: Option<u128>,
     pub(crate) cancel_requested: bool,
+    /// A wait the provider asked for, while one runs (#948): the live view shows it in place of
+    /// the stall warning. Absent when the job is not waiting on the provider.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) provider_wait: Option<crate::jobs::ProviderWait>,
 }
 
 pub(crate) async fn onboard_audit_job(
@@ -25,10 +29,14 @@ pub(crate) async fn onboard_audit_job(
         Some(job) => {
             let idle_ms = state.jobs.idle_ms(&id, now_ms);
             let cancel_requested = state.jobs.is_cancel_requested(&id);
+            let provider_wait = state
+                .jobs
+                .provider_wait(&id, tokio::time::Instant::now(), now_ms);
             Json(Some(JobStatusResponse {
                 job,
                 idle_ms,
                 cancel_requested,
+                provider_wait,
             }))
             .into_response()
         }

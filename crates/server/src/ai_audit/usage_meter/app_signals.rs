@@ -71,6 +71,38 @@ impl UsageMeter {
         }
     }
 
+    /// A finder call is waiting out a rate limit or an overload the provider answered with
+    /// (#948): the job counts it as activity and its liveness label says "paused: rate limited",
+    /// as a stage waiting on a batch does ([`crate::jobs::JobStore::note_paused`]). No-op when
+    /// the meter follows no job.
+    pub fn note_paused(&self) {
+        let link = self.job_link().clone();
+        if let Some(link) = link {
+            link.jobs.note_paused(&link.id);
+        }
+    }
+
+    /// A finder call starts waiting out a rate limit or an overload until `until` (#948): the job
+    /// counts it as activity ([`Self::note_paused`]) and its poll serves the wait, so the live view
+    /// says the scan is waiting on the provider and when it retries. The wait shows until the
+    /// returned guard is dropped. `None` when the meter follows no job.
+    pub fn provider_wait_started(
+        &self,
+        until: tokio::time::Instant,
+        reason: crate::jobs::ProviderWaitReason,
+    ) -> Option<crate::jobs::ProviderWaitGuard> {
+        let link = self.job_link().clone()?;
+        link.jobs.note_paused(&link.id);
+        Some(link.jobs.provider_wait_started(&link.id, until, reason))
+    }
+
+    /// The watcher a model client tells while a turn streams (#984): each content event moves
+    /// the activity clock of the job this meter follows ([`Self::note_activity`]).
+    pub fn turn_progress(self: &std::sync::Arc<Self>) -> camerata_llm::TurnProgress {
+        let meter = std::sync::Arc::clone(self);
+        camerata_llm::TurnProgress::new(move || meter.note_activity())
+    }
+
     /// After a recorded call: the job hears the run moved and what the run has spent in all.
     pub(super) fn tell_job_after_call(&self) {
         let link = self.job_link().clone();
