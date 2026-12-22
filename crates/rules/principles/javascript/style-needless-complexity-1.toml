@@ -1,5 +1,5 @@
 id = "STYLE-NEEDLESS-COMPLEXITY-1"
-version = 3
+version = 4
 title = "Code says what it means directly: a conditional is not negated just to swap its branches, and a component prop that every caller supplies is not declared optional"
 domain = "javascript"
 layer = "language"
@@ -36,7 +36,7 @@ title = "Design: the W29 detector layer, Wave D, STYLE-NEEDLESS-COMPLEXITY-1"
 [decision]
 question = "Does the code state its conditions and its component props in the most direct form?"
 default = "conditions-and-props-say-what-they-mean"
-why = "A conditional that negates its test only to put the branches in a different order makes every reader undo the negation to see which branch runs when the condition holds, and it is the easiest place to read a branch backwards during a change. An optional prop that every caller supplies makes the component handle a missing value that never arrives: the fallback code and the `undefined` in the prop's type are kept for nothing, and they hide the fact that the prop is required from the next person who renders the component."
+why = "A conditional that negates its test only to put the branches in a different order makes every reader undo the negation to see which branch runs when the condition holds, and it is the easiest place to read a branch backwards during a change. An optional prop that every caller supplies makes the component handle a missing value that never arrives: the fallback code and the `undefined` in the prop's type are kept for nothing, and they hide the fact that the prop is required from the next person who renders the component. ESLint documents the first shape. The second is this library's own recommendation: the TypeScript handbook explains optional properties and does not judge them."
 
 [[option]]
 id = "conditions-and-props-say-what-they-mean"
