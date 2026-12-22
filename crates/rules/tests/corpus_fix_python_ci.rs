@@ -55,6 +55,19 @@ const FIXES: &[Fix] = &[
             "so every view that should be private must declare it explicitly",
         ],
     },
+    Fix {
+        rule: "PYTHON-DJANGO-SELECT-RELATED-1",
+        silent: &[
+            "`.fetch_mode(models.FETCH_PEERS)` on the queryset or its manager also meets this",
+        ],
+        reported: &[
+            "It does not batch ManyToMany or reverse ForeignKey managers, which still need `prefetch_related`",
+            "without any of these is the antipattern",
+        ],
+        gone: &[
+            "without a corresponding `select_related` or `prefetch_related` is the antipattern",
+        ],
+    },
 ];
 
 /// Everything of `rule` that an inspection hands to the model.
