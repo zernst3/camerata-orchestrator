@@ -3288,6 +3288,9 @@ html, body {
 .ws-repo-source.mismatch { color: var(--warning-color); }
 .ws-repo-source-summary { font-size: 12px; color: var(--ink-faint); margin: 0 0 10px; }
 .ws-source-actions { margin-bottom: 10px; }
+.rescan-rules-answer { flex: 1 0 100%; font-size: 13px; margin: 8px 0; }
+.rescan-rules-answer p { margin: 0 0 6px; }
+.rescan-rules-list { margin: 0 0 8px; padding-left: 18px; }
 .ws-danger { margin-top: 14px; border-top: 1px dashed var(--line); padding-top: 10px; }
 .ws-danger-summary { font-size: 12px; color: var(--ink-faint); cursor: pointer; }
 .ws-danger-text { font-size: 12px; color: var(--ink-faint); margin: 8px 0; }

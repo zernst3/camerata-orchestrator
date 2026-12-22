@@ -2890,9 +2890,19 @@ machine**. Findings, the review screen and every export stay; only the code goes
 **What the card tells the operator.** Next to the repo name the card says where the code stands:
 
 - *Source at `3f2a9c1` (the inspected commit)*: the code on disk is exactly what was inspected.
+  **Rescan changes** is offered here too, because the rules can change when the code has not. With
+  neither changed it says "Nothing changed since the inspected commit." When rules the inspection
+  ran with were corrected since, it says "The code hasn't changed since the last inspection, but
+  3 rules have. Run a full inspection to use them." and lists the changed rules that have findings
+  in that inspection, with how many. When the record of the rules it ran with can't be read, it
+  says they can't be compared and why. **Run a full inspection** opens the **Inspection** tab.
+  Nothing starts by itself and the saved inspection stays as it is. A changed rule the inspection
+  did not use is not mentioned, and neither is a new version number or review date on the same text.
 - *Source at `9b7e21c`, 14 commits newer than the inspection (`3f2a9c1`)*: the operator has moved on. The
   primary button is **Rescan changes**, which inspects only what changed since the inspection and
   keeps the findings for everything else. **Full re-inspection** runs the whole scan again.
+  When rules changed since the inspection too, the rescan says how many and reads every file
+  again, because no finding made under an old rule is kept.
   Beside it, **Also read files that import a changed file** (off by default) widens the rescan
   by one step: each file that did not change but imports a changed file directly is read too.
   The search follows Rust, TypeScript, JavaScript and Python imports inside one crate or
@@ -2917,7 +2927,8 @@ machine**. Findings, the review screen and every export stay; only the code goes
   hold, and the PDF cover says how many of the files re-audited were read for that reason.
   Past the **Importer files** limit (Settings, This project, Limits) the rescan does not start and
   says so. A unit's own **Rescan changes for** a repository (the Fix verification) never offers
-  the box.
+  the box. `camerata rescan-changes --project <ID> --repo <OWNER/NAME>` asks the running app for
+  the same rescan from the command line and prints the same answer.
 - *the inspected commit is not in this clone (history was rewritten)*: only **Full re-inspection**
   is offered, and the finding code views for that inspection are unavailable.
 - *Source deleted on 24 Oct 2026*: the code is gone. The card says what was removed ("2,729 files,

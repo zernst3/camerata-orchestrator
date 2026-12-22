@@ -7904,7 +7904,7 @@ RUN, FAILED PASSES, then BATCH RUNNER NOTES when there are any; `--verbose` adds
 | `camerata schedule pause <PROJECT>` / `resume <PROJECT>` | Pause needs no check. Resume runs the same key check as a save and prints "Resumed." and the summary. Both refuse for no schedule or an unreadable file. | 0 done, 1 refused |
 | `camerata schedule history <PROJECT>` | Print one project's schedule history (#493, section 6w): one row per slot, newest first, with the slot, trigger, claimed at (UTC), outcome, reason and released on (the local date). Reads `<data dir>/camerata/schedule-history/<PROJECT>.jsonl` and changes nothing. A project with no history prints "No slot has come due yet." A line cut off part way (wherever it sits) or an unreadable line is skipped and named on stderr. No model, no network. Operator only. | 0 printed, 1 the file could not be read |
 | `camerata corpus check\|confirm <DOMAIN> <YYYY-MM-DD>\|lock\|check-sources` | The rule corpus bookkeeping: staleness watermark (`check` also prints the framework due soon report, #921), the lock of rule versions and content hashes (refuses a rule changed without a `version` bump), the cited source check. | `check`: 0 printed, 1 the watermark file or the framework registry could not be read |
-| `camerata stories`, `run`, `uows`, `assign`, `start-run`, `events`, `recent-events`, `feedback` | Thin HTTP adapters over the running BFF's `/api/*` routes. | |
+| `camerata stories`, `run`, `uows`, `assign`, `rescan-changes`, `start-run`, `events`, `recent-events`, `feedback` | Thin HTTP adapters over the running BFF's `/api/*` routes. | |
 | `camerata acceptance`, `gate-probe`, `eval` | In process checks of the gate and the deterministic floor. No model, no network. | |
 | `camerata live-demo`, `build-demo`, `po-demo`, `worktracker-demo`, `maintenance-demo`, `deploy-demo`, `worktracker-live`, `projects-live` | The demo and live harness commands. | |
 
@@ -10201,7 +10201,7 @@ record: an operator who cloned the repo back by hand has source.
 | `GET /api/projects/:id/source/records`, `.../records/:record_id/text` | Records as JSON, and the plain-text proof ("Save record as .txt"). |
 | `GET /api/projects/:id/repos/:repo/source/remote` | The remote's default branch and head for the re-fetch dialog (gitoxide; what `git ls-remote --symref` gave). |
 | `POST /api/projects/:id/repos/:repo/source/refetch` | Body `{ target: { kind: "latest" } or { kind: "commit", sha } }`. Full-history clone through gitoxide (never a depth limit), `origin` rewritten to the tokenless URL, the reflog and every failure message token-redacted. |
-| `POST /api/projects/:id/repos/:repo/rescan-changes` | The delta retest: `git diff` since the inspected commit builds a synthetic prior manifest so only changed files reach the model; AI findings for unchanged files carry forward. Returns an ordinary audit job id. |
+| `POST /api/projects/:id/repos/:repo/rescan-changes` | The delta retest: `git diff` since the inspected commit builds a synthetic prior manifest so only changed files reach the model; AI findings for unchanged files carry forward. Returns an ordinary audit job id, or no job when nothing changed (`nothing_changed`) or only the rules did (`rules`, #1635). |
 
 `POST /api/onboard/scan`, `/audit/start`, `/apply`, `/apply/preflight`, `/arm`,
 `/open-pr`, `POST /api/projects/:id/rescan-alternatives` and `POST /api/projects/:id/emit-local` pass
@@ -11075,6 +11075,41 @@ itself calls `workspace::resolve_repo_dir`, so every module of `camerata-server`
 included, can name it, and Rust privacy cannot hide an item from one sibling module. It can become a
 compiler rule only once the exporters live in their own crate; the item moved to #279 (its
 visibility step).
+
+### Rescan changes when only the rules changed (#1635)
+
+The rescan compares code, so an inspection whose rules were corrected since used to answer "Nothing
+changed" while its findings rested on the old text. `client_source/rescan_rules.rs` (`compare`) now
+runs before that answer. It reads the rules the inspection ran with from the inspection's own
+record (`export_rules::rules_for_export`, verified against the run's pinned digest) and compares
+them with the library as it is now, rule by rule, on `Rule::content_hash`, which leaves out `version`
+and `last_reviewed`. A rule the library no longer holds has changed.
+
+- **Which rules count.** `provenance.audited_rule_ids` plus every rule a finding names
+  (`rule_fit::grouping_rule_id`, `also_matches`, `flagged_by`), since the checks that always run
+  report under rules nobody selected. Any other changed rule is no news. An id the record does not
+  hold (a made up name, a tool's own rule) is skipped.
+- **The answer** is `camerata_api_types::rescan::RescanRules`: `compared`, `changed`,
+  `with_findings` (`rule_id`, `title` as the inspection read it and `findings`) and `message`, which
+  every screen shows word for word.
+
+| Code | Rules | Outcome |
+|---|---|---|
+| same | same | `NothingChanged`: `{ ok, nothing_changed: true }`, as before |
+| same | changed | `RulesDiffer`: `{ ok, nothing_changed: false, rules }`, no job |
+| same | record unreadable | `RulesDiffer` with `compared: false` and the reason in `message`, no job |
+| changed | same | `Started`, as before, with `rules: null` |
+| changed | changed or unreadable | `Started`, as before, with `rules`. The engine's rule fingerprint covers each selected rule's content, so it carries nothing forward and reads every file |
+
+Nothing is written to the inspection's findings. `source_ui::RescanRulesNote` shows the answer under
+the button on the Workspace card and on a unit's retest, with **Run a full inspection**, which only
+opens the Inspection tab. The card offers **Rescan changes** at the inspected commit too
+(`camerata_ui_core::source::offers_rescan_changes`). `camerata rescan-changes` prints the same words
+(`camerata_client::Client::rescan_changes`). Rules newly selected or dropped in the project's settings
+are not compared: a full inspection uses them.
+
+Tests: `client_source/rescan_rules_tests.rs`, `cockpit/remediation/rescan_rules_click_tests.rs` and the
+click-through `crates/ui/tests/clickthrough_rescan_rules.rs`.
 
 ### Re-inspection: where lines and files went between two commits (#427)
 

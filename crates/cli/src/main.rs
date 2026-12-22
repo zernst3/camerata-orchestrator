@@ -100,6 +100,17 @@ enum Command {
         #[arg(long)]
         assignee: String,
     },
+    /// Inspect again only what changed since a project's last inspection, via the BFF (POST
+    /// /api/projects/:id/repos/:repo/rescan-changes): the app's Rescan changes. Says when nothing
+    /// changed and when only the rules did, and then starts nothing.
+    RescanChanges {
+        /// The project's id.
+        #[arg(long)]
+        project: String,
+        /// The repository, as "owner/name".
+        #[arg(long)]
+        repo: String,
+    },
     /// Start a governed run for a story via the BFF (POST /api/stories/:id/run).
     StartRun {
         /// The canonical story id to run, e.g. "owner/repo#123" (as listed by `stories`).
@@ -955,6 +966,10 @@ async fn main() -> anyhow::Result<()> {
         } => {
             let client = make_client(bff_url);
             print_result(camerata::http_cmd::handle_assign(&client, work_item, assignee).await)
+        }
+        Command::RescanChanges { project, repo } => {
+            let client = make_client(bff_url);
+            print_result(camerata::http_cmd::handle_rescan_changes(&client, &project, &repo).await)
         }
         Command::StartRun {
             story_id,
@@ -1907,6 +1922,25 @@ mod cli_parse_tests {
 
     /// The global `--bff-url` flag must parse regardless of which subcommand it
     /// precedes (clap `global = true` semantics).
+    /// #1635: the app's **Rescan changes** from the command line.
+    #[test]
+    fn rescan_changes_parses_with_its_project_and_repository() {
+        let cli = Cli::try_parse_from([
+            "camerata",
+            "rescan-changes",
+            "--project",
+            "p1",
+            "--repo",
+            "acme/app",
+        ])
+        .expect("the subcommand parses");
+        assert!(cli.bff_url.is_none());
+        assert!(
+            Cli::try_parse_from(["camerata", "rescan-changes", "--project", "p1"]).is_err(),
+            "the repository is required"
+        );
+    }
+
     #[test]
     fn global_bff_url_flag_parses_before_the_subcommand() {
         let cli = Cli::try_parse_from([
