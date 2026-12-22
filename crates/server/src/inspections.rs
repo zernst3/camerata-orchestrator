@@ -16,7 +16,7 @@
 //! One entry per completed inspection run, newest last, one FILE PER PROJECT
 //! (`<data_dir>/camerata/inspections/<project_id>.json`) so a large report never rewrites
 //! another project's file. V1 reads only the latest entry; V2's inspection-history view browses
-//! the list. The store keeps an in-memory mirror (`Arc<Mutex<_>>`, same pattern as
+//! the list. The store keeps an in-memory mirror (behind a lock, same pattern as
 //! `ProjectStore`) and writes through atomically (temp file, then rename) while holding the lock,
 //! so a crash mid-write leaves either the old file or the new one, never half of each.
 //!
@@ -42,6 +42,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::llm::ModelSession;
 use crate::onboard::{AuditedRef, Finding, ScanReport};
+use crate::stamped::{Stamp, Stamped, StampedGuard};
 
 /// On-disk schema version of one project's inspection file.
 const FILE_VERSION: u32 = 1;
@@ -179,10 +180,21 @@ pub struct InspectionStore {
     /// `None` = in-memory only (tests, no resolvable data dir).
     dir: Option<Arc<PathBuf>>,
     /// project id -> entries, oldest first.
-    mem: Arc<Mutex<BTreeMap<String, Vec<InspectionEntry>>>>,
+    mem: Arc<Stamped<BTreeMap<String, Vec<InspectionEntry>>>>,
     /// Rule snapshots kept by an in-memory store (digest -> file bytes). A file-backed store keeps
     /// them on disk instead ([`rule_snapshots`]).
     snapshots: Arc<Mutex<BTreeMap<String, Arc<Vec<u8>>>>>,
+}
+
+/// One entry by name: what a route needs to know which inspection it serves.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct NamedEntry {
+    /// The entry's id ([`InspectionEntry::id`]).
+    pub id: String,
+    /// The run its report came from.
+    pub run_id: Option<String>,
+    /// Whether a later entry of the project exists.
+    pub earlier: bool,
 }
 
 /// Give every finding its stable site key ([`camerata_api_types::site_key`]). Ordinals are
@@ -277,7 +289,7 @@ impl InspectionStore {
         }
         Self {
             dir: Some(Arc::new(dir)),
-            mem: Arc::new(Mutex::new(mem)),
+            mem: Arc::new(Stamped::new(mem)),
             snapshots: Arc::default(),
         }
     }
@@ -302,10 +314,13 @@ impl InspectionStore {
             .map(|d| d.join(format!("{}.json", file_stem(project_id))))
     }
 
-    fn lock(&self) -> std::sync::MutexGuard<'_, BTreeMap<String, Vec<InspectionEntry>>> {
-        self.mem
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    fn lock(&self) -> StampedGuard<'_, BTreeMap<String, Vec<InspectionEntry>>> {
+        self.mem.lock()
+    }
+
+    /// The stamp of the store's last change, for the kept review ([`crate::kept_review`]).
+    pub(crate) fn stamp(&self) -> Stamp {
+        self.mem.stamp()
     }
 
     /// Append a new entry for `entry.project_id`, assigning its unique id. Returns the stored
@@ -388,6 +403,34 @@ impl InspectionStore {
             .get(project_id)
             .and_then(|l| l.iter().find(|e| e.id == entry_id))
             .cloned()
+    }
+
+    /// The entry of `project_id` with the id `entry_id`, or its latest without one, by name alone:
+    /// no report is cloned, so a read that is already composed costs none
+    /// ([`crate::kept_review`]).
+    pub(crate) fn named(&self, project_id: &str, entry_id: Option<&str>) -> Option<NamedEntry> {
+        let guard = self.lock();
+        let list = guard.get(project_id)?;
+        let latest = list.last()?;
+        let entry = match entry_id {
+            None => latest,
+            Some(id) if id == latest.id => latest,
+            Some(id) => list.iter().find(|e| e.id == id)?,
+        };
+        Some(NamedEntry {
+            id: entry.id.clone(),
+            run_id: entry.report.run_id.clone(),
+            earlier: entry.id != latest.id,
+        })
+    }
+
+    /// Whether the engine threw out the finding with the site key `key` in the latest entry of
+    /// `project_id`. No report is cloned: a decision asks it once a row (#1103).
+    pub(crate) fn latest_threw_out(&self, project_id: &str, key: &str) -> bool {
+        self.lock()
+            .get(project_id)
+            .and_then(|l| l.last())
+            .is_some_and(|e| e.report.discarded.iter().any(|f| f.site_key == key))
     }
 
     /// Whether any entry of `project_id` audited `repo` (case-insensitive). Answered under the

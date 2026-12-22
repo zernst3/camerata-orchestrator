@@ -7660,10 +7660,11 @@ on a row with a stale decision waiting:
   retires a stale one silently.
 - One stale list (#1012). The review screens (the row's `stale_decision` and the shell's counts),
   the standings of `GET /decisions` and `pending_stale` all read it from
-  `crates/server/src/decisions/stale.rs`: the links from `moved_sites` (the runs of the live
-  decisions and the live edits; `with_composer_using` in `review_routes.rs` passes the same links
-  to the composer), the tree and records from the reviewed report (`review_of`), and `apply_to`
-  over them (`standings`). The routes used to build their links from the decisions' runs alone, so
+  `crates/server/src/decisions/stale.rs`: the links from `moved_between` (the runs of the live
+  decisions and the live edits, `earlier_runs`; the kept review holds them once and passes the same
+  links to the composer), the tree and records from the reviewed report, and `apply_to` over them
+  (`standings_over`). A site decision asks the same rule of its one row (`stale_waiting_on` in
+  `kept_review.rs`, #1103). The routes used to build their links from the decisions' runs alone, so
   a run history where the two differed (a decision with no run of its own and an edit on a run
   that links the move) showed a stale decision on the screen that the route did not know: every
   press sent it as `replaces` and was refused as `replaces_changed`, and the row could never be
@@ -7702,6 +7703,56 @@ Confirm all 3 on a rule header, two rows replace one, the undo bar says so),
 `a_place_ruling_that_replaces_a_stale_decision_says_so_in_the_bar` in
 `crates/ui/src/cockpit/queue/ruling_tests.rs` (the Escalations lane's place ruling) and the
 click-through `a_fresh_decision_on_a_moved_row_names_the_one_it_replaces_and_moves_nothing`.
+
+### The kept review: one build for every read (#1172)
+
+`crates/server/src/kept_review.rs` keeps the review of an inspection in memory between requests: the
+sealed report with its line marked, the reviewed report over it, the index of its rows
+(`ReviewIndex`), the reviewer's edits and verdicts, the moved links and the rules. The shell, the
+tree, the sites, the queue, the Engine Check lane, the settings, the export gate list, `GET
+/decisions`, `GET /edits`, the reviewed report and the write routes all read `kept_review::review`.
+The rows, counts and holds of a view are still composed for each request. Before, each of those
+reads sealed the saved report again.
+
+A cache here must never show an old decision, so nothing asks a write path to say what it changed.
+Every read asks whether the kept review still stands on what the stores hold now (`Key`):
+
+| Part of the key | What it answers for |
+| --- | --- |
+| the stamp of the inspection store | an import, a rerun, an amended or replaced report, a package record |
+| the stamp of the decision store | a decision, its undo, a group decision and its apply, a merge, a restore, a ruling on a standard, the client's acknowledgement |
+| the stamp of the edit store | an edit, its discard, a split, a node summary, an added finding |
+| the stamp of the Engine Check store and the bytes of its file | a verdict, the rows drawn for a second look, a file damaged on disk |
+| the project's review settings and models, by value | the escalation line, the sample size, a stage's model |
+| the digest of the rules the inspection ran with and what is wrong with them | a rule snapshot damaged on disk and its repair |
+
+A stamp (`crates/server/src/stamped.rs`) is new whenever a store is opened for change: the store's
+map can only be changed through the guard that gives the new stamp, so a write path added later is
+covered without a line of its own. A write that is refused may give a new stamp too, which costs one
+build and shows nothing wrong. The key is taken before the stores are read, so a write that lands
+while a review is being built leaves it under the older key and the next read builds again. Reads
+that arrive together for one inspection share one build. Three inspections are kept, the ones read
+last, and a deleted project's are dropped. Every window of one server reads the same kept review.
+A second server process on the same data folder is not covered: the stores never read each other's
+files after they open, with or without the kept review.
+
+A decision changes the overlay and not the report under it, so the sealed report has a key of its
+own (the inspection store, the reviewer's restores, the settings and the rules) and outlives the
+decision. The rule snapshot's bytes are read and compared on every read and decoded once
+(`rule_snapshot::decode_shared`); a refusal is never kept.
+
+A site decision does not work the reviewed report out (#1103). It asks which stale decision waits
+on its row (`kept_review::stale_waiting_on`): a row that did not move has none, which the moved links
+alone answer. A moved row also needs the set of rows the reviewed tree holds. That set is kept under
+what can move a row (`MembersKey`): the sealed report's key, the edits and added findings, the
+rulings on a standard and every decision in force that is not Confirmed or Tech debt. So Confirm all
+on moved rows works the reviewed report out once. A bulk False positive on moved rows still does so
+for each row, because a false positive can turn what the row carried into rows of its own.
+
+The export, the recheck and the chat do not read the kept review: they build the reviewed report
+from the stores (`review_of`, `reviewed_for_export`). Tests: `crates/server/src/kept_review/tests.rs`
+makes every write through its route while the review is kept, then compares every read with the same
+data folder opened by a new app.
 
 ## 6i. `camerata inspect` and the other commands: every flag, every default
 
@@ -13915,7 +13966,9 @@ The three patterns:
   sorting, none of the product's code) and counts the units it finishes. The check is that count:
   the 30,000 site tree view composes within 750 units (about 315 when quiet, the old 2 s bound's
   2.4 times headroom over 0.83 s) and the first review shell with the Fix counts within 23,000
-  (about 10,300 when quiet, the old 60 s bound's headroom over 27 s). Load slows both threads over
+  (about 10,300 when quiet, the old 60 s bound's headroom over 27 s). The Tree lane's read after a
+  decision on 8,500 findings in 13 repositories (the tree and the 300 rows of a rule) stays within
+  750 (about 315 when quiet, about 1,430 with no kept review, #1172). Load slows both threads over
   the same window, so it moves the count far less than the wall time; code that does more work
   raises the count whatever the load. The wall time is printed for the log and never asserted.
   The meter's own test (40 units of work count fewer than 80) compares the medians of five
