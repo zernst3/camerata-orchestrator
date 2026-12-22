@@ -141,6 +141,20 @@ const FIXES: &[Fix] = &[
             "All business rules, multi-step workflows and persistence orchestration live in service functions or classes",
         ],
     },
+    Fix {
+        rule: "PYTHON-TESTING-MOCK-BOUNDARIES-1",
+        silent: &[
+            "if it contains `import lib` and calls `lib.helper()`, patch `lib.helper`",
+        ],
+        reported: &[
+            "if mymodule.py contains `from lib import helper`, patch `mymodule.helper`, not `lib.helper`",
+            "Do not mock internal functions",
+        ],
+        gone: &[
+            "never the canonical definition path of the object",
+            "The key is to do the patching in the right namespace. patch where",
+        ],
+    },
 ];
 
 /// Everything of `rule` that an inspection hands to the model.
