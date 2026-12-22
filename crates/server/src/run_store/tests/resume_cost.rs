@@ -556,6 +556,7 @@ fn an_unpriceable_stored_reply_is_left_out_of_the_average_not_counted_as_nothing
 fn plan_with_later_stages() -> CheckpointPlan {
     use crate::cost_checkpoint::LaterStageFigure;
     CheckpointPlan {
+        report_checks: Vec::new(),
         pieces: 5,
         per_piece_usd: 0.4,
         joints_usd: 0.1,
@@ -1161,4 +1162,140 @@ fn the_batch_hint_on_an_agent_finder_resume_with_the_finder_done_counts_no_piece
         .unwrap()
         .expect("a saved estimate gives a hint");
     assert!(hint.abs() < 1e-9, "{hint}");
+}
+
+/// The four estimate changes on one made-up project: the pre-flight prices every stage, the
+/// saved plan carries those figures and a resume of a run that stored nothing, which is what the
+/// saved inspection offer shows, reads the same number.
+#[tokio::test(flavor = "multi_thread")]
+#[serial_test::serial(process_env)]
+async fn a_saved_inspection_that_stored_nothing_offers_the_preflight_number() {
+    let (_s, _g) = state_dir();
+    let repo = git_repo();
+    for i in 0..40 {
+        std::fs::write(
+            repo.path().join(format!("module_{i}.rs")),
+            "pub fn handler(input: &str) -> String { input.to_string() }\n".repeat(40),
+        )
+        .unwrap();
+    }
+    let sources = vec![("acme/api".to_string(), repo.path().to_path_buf())];
+    let selected = vec![crate::onboard::SelectedRule {
+        id: "unchecked-input".to_string(),
+        directive: "Every input must be checked before it is used.".to_string(),
+        repos: Vec::new(),
+    }];
+    let mut controls = crate::cost_cap::RunControls {
+        finder: crate::ai_audit::agent_finder::FinderChoice::Agent,
+        ..Default::default()
+    };
+    let preflight = crate::preflight::new_run_preflight(
+        &controls,
+        &sources,
+        &selected,
+        None,
+        &crate::preflight::NewRunCalls {
+            backend: crate::llm::ProjectBackend::Api,
+            batch: false,
+            model: None,
+            calibration_model: None,
+            incremental: false,
+            stage_efforts: Default::default(),
+        },
+    )
+    .await
+    .unwrap();
+    let shown = preflight.estimate_usd.expect("every model is priced");
+
+    let store = new_run(&repo);
+    agent_finder(&store);
+    controls.checkpoint.plan = preflight.plan;
+    store.arm_checkpoint(&mut controls);
+    set_all(&store, PartStatus::Pending, PartStatus::Pending);
+
+    let estimate = estimate_of(&store);
+    assert!(estimate.not_priced.is_empty(), "{estimate:?}");
+    assert!(
+        (estimate.usd - shown).abs() < 1e-9,
+        "the resume reads {} and the pre-flight showed {shown}: {estimate:?}",
+        estimate.usd
+    );
+    let (id, root) = (
+        store.run_id(),
+        store.dir().parent().expect("the runs folder").to_path_buf(),
+    );
+    drop(store);
+    let listed = super::list_inspections_in(&root, |_| true)
+        .into_iter()
+        .find(|i| i.id == id)
+        .expect("the saved inspection is listed")
+        .estimate_usd;
+    assert!(
+        (listed - shown).abs() < 1e-9,
+        "the saved offer reads {listed} and the pre-flight showed {shown}"
+    );
+}
+
+/// [`plan_with_later_stages`] with the report-wide checks a pre-flight keeps.
+fn plan_with_report_checks(rule_fit: Option<f64>) -> CheckpointPlan {
+    use crate::cost_checkpoint::{ReportCheck, ReportCheckFigure};
+    let check = |check, model: &str, usd| ReportCheckFigure {
+        check,
+        model: model.to_string(),
+        usd,
+    };
+    CheckpointPlan {
+        later_stages_usd: 0.8,
+        report_checks: vec![
+            check(ReportCheck::RuleFit, UNPRICED, rule_fit),
+            check(ReportCheck::DuplicateCheck, "claude-sonnet-5-5", Some(0.2)),
+            check(ReportCheck::CloneJudge, "claude-sonnet-5-5", Some(0.1)),
+        ],
+        ..plan_with_later_stages()
+    }
+}
+
+/// Pieces 5 at $0.40 and joints $0.10, group review $0.30, fix $0.50, rule fit $0.40, duplicate
+/// check $0.20 and the clone judge $0.10.
+#[test]
+#[serial_test::serial(process_env)]
+fn the_report_checks_are_counted_while_their_work_is_owed() {
+    let (_s, _g) = state_dir();
+    let (_repo, store) = agent_run_under(plan_with_report_checks(Some(0.4)), PartStatus::Pending);
+    let estimate = estimate_of(&store);
+    assert!((estimate.usd - 3.6).abs() < 1e-9, "{estimate:?}");
+    assert!(estimate.not_in_figure.is_empty(), "{estimate:?}");
+    let text = estimate.render();
+    assert!(
+        text.contains("the rule fit judge") && text.contains("the clone judge"),
+        "{text}"
+    );
+
+    // A finder piece is stored: the clone judge, which runs before the finder, has run.
+    store_finder_piece_with_problems(&store, "p1", &priced_model(), 0.4, 3);
+    let after_one = estimate_of(&store);
+    assert!(
+        !after_one.basis.contains("the clone judge"),
+        "{after_one:?}"
+    );
+    assert!(
+        after_one.basis.contains("the duplicate check"),
+        "{after_one:?}"
+    );
+}
+
+#[test]
+#[serial_test::serial(process_env)]
+fn a_report_check_with_no_list_price_is_named_and_never_counted_as_free() {
+    let (_s, _g) = state_dir();
+    let (_repo, store) = agent_run_under(plan_with_report_checks(None), PartStatus::Pending);
+    let estimate = estimate_of(&store);
+    assert!((estimate.usd - 3.2).abs() < 1e-9, "{estimate:?}");
+    assert_eq!(
+        estimate.not_priced,
+        vec![format!(
+            "the rule fit judge (its model {UNPRICED} has no list price)"
+        )]
+    );
+    assert!(estimate.render().contains("at least $3.20"), "{estimate:?}");
 }

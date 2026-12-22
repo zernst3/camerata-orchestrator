@@ -33,6 +33,8 @@ fn agent_figure() -> EstimateBlock {
             less_certain: true,
             default_prices: false,
             group_review_usd: Some(0.42),
+            rule_fit_usd: Some(0.18),
+            duplicate_check_usd: Some(0.07),
             fix_usd: Some(0.61),
         }],
         &[],

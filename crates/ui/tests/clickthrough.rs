@@ -100,6 +100,10 @@ mod coverage_note_repos;
 #[path = "clickthrough/estimate_effort.rs"]
 mod estimate_effort;
 
+/// The pre-flight, the Inspection estimate, the saved offer and the resume plan show one number.
+#[path = "clickthrough/estimate_agreement.rs"]
+mod estimate_agreement;
+
 /// #798 and #799: a fresh decision names the stale one it replaces; nothing that arrives or
 /// leaves after a round trip moves a control under the pointer.
 #[path = "clickthrough/anchor.rs"]

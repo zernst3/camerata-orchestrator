@@ -249,8 +249,8 @@ fn fix_model_follows_the_fix_on_haiku_setting() {
 /// figures, at API prices and at each stage's effort; a stage with no priced model is `None`.
 #[test]
 fn the_agent_finders_later_stages_are_the_run_estimates_own_at_their_effort() {
-    let (gr, fix) =
-        agent_later_stages(&repo(), "parallel", &models(), flags(RunEfforts::default()));
+    let base = agent_later_stages(&repo(), "parallel", &models(), flags(RunEfforts::default()));
+    let (gr, fix) = (base.group_review, base.fix);
     let mut no_detail = flags(RunEfforts::default());
     no_detail.terse_output = false;
     let d = estimate_run_stage_dollars(&repo(), "parallel", &models(), no_detail);
@@ -258,19 +258,20 @@ fn the_agent_finders_later_stages_are_the_run_estimates_own_at_their_effort() {
     assert_eq!(fix, Some(d.fix));
     assert!(gr.unwrap() > 0.0 && fix.unwrap() > 0.0);
 
-    let (gr_up, fix_same) = agent_later_stages(
+    let up = agent_later_stages(
         &repo(),
         "parallel",
         &models(),
         flags(with(InspectionStage::GroupReview, "high")),
     );
+    let (gr_up, fix_same) = (up.group_review, up.fix);
     assert!(gr_up.unwrap() > gr.unwrap());
     assert_eq!(fix_same, fix);
 
     let mut unpriced = models();
     unpriced.group_review = None;
-    let (none, fix_still) =
-        agent_later_stages(&repo(), "parallel", &unpriced, flags(RunEfforts::default()));
+    let left = agent_later_stages(&repo(), "parallel", &unpriced, flags(RunEfforts::default()));
+    let (none, fix_still) = (left.group_review, left.fix);
     assert_eq!(none, None, "never free");
     assert_eq!(fix_still, fix);
 }

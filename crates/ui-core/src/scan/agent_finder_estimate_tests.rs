@@ -257,10 +257,15 @@ fn shown(mode: &str, backend: ProjectBackend) -> AuditEstimate {
     cockpit_run_estimate(
         &[acme_repo()],
         mode,
-        SONNET_AT_API,
-        SONNET_AT_API,
-        None,
-        None,
+        &RunModels {
+            scan: SONNET_AT_API,
+            calibration: SONNET_AT_API,
+            group_review: None,
+            rule_fit: None,
+            duplicate_check: None,
+            fix: None,
+            clone_judge: None,
+        },
         run_flags(backend),
     )
 }

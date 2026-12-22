@@ -41,9 +41,48 @@ pub struct CheckpointPlan {
     /// (#891), each with the model it was priced for. A stage whose model has no list price is
     /// here with no figure, so a resume names it as not priced. Empty in a plan kept before the
     /// later stages were priced: a resume then prices none of them. `later_stages_usd` also
-    /// includes the rule fit judge and the duplicate check priced from the assumed problems;
-    /// their per-part figures are not carried here yet.
+    /// includes the rule fit judge and the duplicate check priced from the assumed problems.
     pub later_stages: Vec<LaterStageFigure>,
+    /// The report-wide checks that are no part of the run plan: the rule fit judge, the duplicate
+    /// check and the clone judge, each with the model it was priced for, so a resume and the
+    /// saved inspection offer count what the pre-flight counted. Empty in a plan kept before they
+    /// were carried: a resume then names them as not in its figure.
+    pub report_checks: Vec<ReportCheckFigure>,
+}
+
+/// A check the agent finder run makes over the whole report that is no part of the run plan.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ReportCheck {
+    /// The rule fit judge, over the findings that name an invented rule.
+    RuleFit,
+    /// The duplicate check, over the Fix findings.
+    DuplicateCheck,
+    /// The clone judge, which runs before the finder when a clone rule is selected.
+    CloneJudge,
+}
+
+impl ReportCheck {
+    /// The check in the words a resume names it with.
+    #[must_use]
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::RuleFit => "the rule fit judge",
+            Self::DuplicateCheck => "the duplicate check",
+            Self::CloneJudge => "the clone judge",
+        }
+    }
+}
+
+/// One report-wide check, as the pre-flight priced it.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct ReportCheckFigure {
+    /// Which check.
+    pub check: ReportCheck,
+    /// The model the check was priced for.
+    pub model: String,
+    /// The projected cost at API prices; `None` when the model has no list price.
+    pub usd: Option<f64>,
 }
 
 /// One stage after the agent finder's pieces, as the pre-flight priced it (#891).

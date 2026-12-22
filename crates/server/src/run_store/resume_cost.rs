@@ -583,6 +583,15 @@ fn estimate_remaining_with_finder_pieces(
         .filter(|_| agent_finder)
         .map(|p| p.later_stages.clone())
         .unwrap_or_default();
+    // The report-wide checks (the rule fit judge, the duplicate check and the clone judge) are no
+    // part of the run plan. The first two are owed while the finder or the group review is open,
+    // and scale with the problems found like the later stages; the clone judge runs before the
+    // finder, so it is owed only while no finder piece is stored.
+    let report_checks: Vec<crate::cost_checkpoint::ReportCheckFigure> = plan
+        .as_ref()
+        .filter(|_| agent_finder)
+        .map(|p| p.report_checks.clone())
+        .unwrap_or_default();
     let later_of = |kind: PartKind, repo: &str| {
         later
             .iter()
@@ -645,7 +654,7 @@ fn estimate_remaining_with_finder_pieces(
         stored_usd: spend.usd,
         stored_unpriced: spend.unpriced_sentence(),
         basis,
-        not_in_figure: if agent_finder && scan_open {
+        not_in_figure: if agent_finder && scan_open && report_checks.is_empty() {
             vec![
                 "the rule fit judge and the duplicate check (their calls are known only once the \
                  finder has named its findings)"
@@ -670,9 +679,14 @@ fn estimate_remaining_with_finder_pieces(
     let average = (priced_calls > 0).then(|| stored_calls_usd / priced_calls as f64);
     let again_usd = again as f64 * average.unwrap_or(0.0);
     // A call owed again in a part the pre-flight priced whole is in that part's figure.
+    // A rule fit or duplicate check call owed again is in that check's figure when the plan
+    // carries one.
     let again_outside_plan = owed
         .iter()
-        .filter(|(kind, repo)| later_of(*kind, repo).is_none())
+        .filter(|(kind, repo)| {
+            (*kind != PartKind::Other || report_checks.is_empty())
+                && later_of(*kind, repo).is_none()
+        })
         .count();
 
     // The run's own pre-flight estimate, less everything already spent. The engine finder's
@@ -776,6 +790,38 @@ fn estimate_remaining_with_finder_pieces(
                 part_label(p),
                 figure.model
             )),
+        }
+    }
+    let checks_open = open
+        .iter()
+        .any(|p| matches!(p.kind, PartKind::Scan | PartKind::GroupReview));
+    for figure in &report_checks {
+        use crate::cost_checkpoint::ReportCheck;
+        let before_finder = figure.check == ReportCheck::CloneJudge;
+        let owed_still = if before_finder {
+            scan_open && finder.pieces <= 0.0
+        } else {
+            checks_open && !finder_found_no_problems
+        };
+        if !owed_still {
+            continue;
+        }
+        let Some(full) = figure.usd else {
+            not_priced.push(format!(
+                "{} (its model {} has no list price)",
+                figure.check.label(),
+                figure.model
+            ));
+            continue;
+        };
+        let full = if before_finder {
+            full
+        } else {
+            later_scale(full)
+        };
+        if full > 0.0 {
+            later_usd += full;
+            later_priced.push(figure.check.label().to_string());
         }
     }
     if !later_priced.is_empty() {

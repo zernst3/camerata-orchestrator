@@ -71,8 +71,8 @@ fn efforts(stage: &str, effort: &str) -> Value {
     json!({ "stage_effort": { stage: effort } })
 }
 
-/// #891: the Agent finder's figure is the finder stage, the group review and the fix stage, and a
-/// line gives each. The rule fit judge and the duplicate check are named as not in it.
+/// #891 with #1357: the Agent finder's figure is the finder stage, the group review, the rule fit
+/// judge, the duplicate check and the fix stage, and a line gives each.
 #[tokio::test(flavor = "current_thread")]
 #[serial_test::serial(process_env)]
 async fn the_agent_estimate_adds_the_group_review_and_the_fix_stage_to_the_finder_stage() {
@@ -81,21 +81,21 @@ async fn the_agent_estimate_adds_the_group_review_and_the_fix_stage_to_the_finde
     assert!(!text.contains("of the finder stage"), "{text}");
     let finder = dollars_after(&text, "Finder stage about");
     let group_review = dollars_after(&text, "group review about");
+    let rule_fit = dollars_after(&text, "rule fit judge about");
+    let duplicate_check = dollars_after(&text, "duplicate check about");
     let fix = dollars_after(&text, "fix stage about");
     assert!(
         (finder - 4.2).abs() < 1e-9,
         "the sizes route's figure: {text}"
     );
     assert!(group_review > 0.0 && fix > 0.0, "{text}");
+    assert!(rule_fit > 0.0 && duplicate_check > 0.0, "{text}");
     let total = dollars_after(&text, "Estimated cost");
     assert!(
-        (total - (finder + group_review + fix)).abs() < 0.011,
-        "the figure is the three stages added up: {text}"
+        (total - (finder + group_review + rule_fit + duplicate_check + fix)).abs() < 0.026,
+        "the figure is the five stages added up: {text}"
     );
-    assert!(
-        text.contains(camerata_ui_core::scan::inspection_run::AGENT_ESTIMATE_EXTRA),
-        "{text}"
-    );
+    assert!(!text.contains("are extra"), "{text}");
     assert!(!text.contains("Other stages are extra."), "{text}");
     assert!(!text.contains("not priced"), "{text}");
 }
@@ -332,5 +332,27 @@ async fn a_saved_effort_that_cannot_be_read_shows_no_estimate() {
         assert!(text.contains("Estimate not available"), "{finder}: {text}");
         assert!(text.contains("Calibration"), "the setting is named: {text}");
         assert!(!text.contains("about $"), "{finder}: no figure: {text}");
+    }
+}
+
+/// The pre-flight prices the rule fit judge and the duplicate check on the project's own models,
+/// so the screen's figure does too, on both finders.
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn the_estimate_prices_the_rule_fit_judge_and_the_duplicate_check_at_the_projects_models() {
+    for finder in ["engine", "agent"] {
+        let base = estimate_with(finder, None).await;
+        for setting in ["rule_fit_model", "dup_check_model"] {
+            let dearer = estimate_for_project(
+                finder,
+                |project| project["review"][setting] = json!("claude-opus-5-5"),
+                None,
+            )
+            .await;
+            assert!(
+                dollars_after(&dearer, "Estimated cost") > dollars_after(&base, "Estimated cost"),
+                "{finder}, {setting}: {base} then {dearer}"
+            );
+        }
     }
 }

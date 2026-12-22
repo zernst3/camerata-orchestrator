@@ -8228,11 +8228,13 @@ $X"), and the run saves it as `estimate_usd`. A stage whose model has no list pr
 own line ("the group review model <id> has no known list price, so the group review is NOT in this
 figure", worded as the engine finder's text words it) and left out, never counted as $0; its share
 in the headline reads "not priced". A priced stage is in the figure and no line says it is not.
-The cockpit screen's own figure prices the finder stage, the group review and the fix stage
-(`agent_estimate_block`, `camerata_ui_core::scan::agent_later_stages` per repo, with the stages on
-a line of their own: "Finder stage about $F, group review about $G, fix stage about $X.", and a
-line naming the fix stage model: "Fix stage on Claude Haiku 5.5."); the pre-flight estimate and the
-estimate the run saves price the rule fit judge and the duplicate check too. A repository whose
+The cockpit screen's own figure prices the same stages (`agent_estimate_block`,
+`camerata_ui_core::scan::agent_later_stages` per repo, at the project's `rule_fit_model` and
+`dup_check_model`, with the stages on a line of their own: "Finder stage about $F, group review
+about $G, rule fit judge about $R, duplicate check about $D, fix stage about $X.", and a line
+naming the fix stage model: "Fix stage on Claude Haiku 5.5."). The Engine finder's screen figure
+(`cockpit_run_estimate`) prices the rule fit judge and the duplicate check too. The screen does not
+price the clone judge, which the pre-flight does when a clone rule is selected. A repository whose
 rules are not chosen yet has its later stages named as not priced. The fix stage model is the one
 the server resolves with the same resolver and `fix_on_haiku` setting the run uses and reports on
 `GET /api/models/registry`; the screen names and prices only that reported model. With the
@@ -8365,8 +8367,9 @@ spend limit has no checkpoint.
   the problems the finder really names), and `later_stages`, one `LaterStageFigure` per part (the
   group review for the run, the fix text per repository: its model and its figure, `None` when
   the model has no list price). `later_stages_usd` also includes the rule fit judge and the
-  duplicate check priced from the assumed problems; their per-part figures are not carried in
-  `later_stages` yet. A plan kept before #891 has none, and its later stages are not priced. It is
+  duplicate check priced from the assumed problems. Those two and the clone judge are no part of
+  the run plan, so they are carried in `report_checks`, one `ReportCheckFigure` each (the check,
+  its model and its figure). A plan kept before #891 has none, and its later stages are not priced. It is
   `None`
   when a model is unpriced or a repository could not be read. The plan's builder in `preflight::wording` is
   crate-private, so nothing else builds the plan inline. The synchronous `POST /api/onboard/audit`
@@ -14429,10 +14432,14 @@ reached in this order:
    twice. The agent finder calls no model for calibration, the alternatives or the detail (the
    finder rates and writes each finding itself), so those parts are not model work for it. A run
    with nothing stored, and a run whose finder and fix stage are done, both read "up to" with the
-   whole figure. While the finder is still to run, a line "not in this figure: the rule fit judge
-   and the duplicate check (their calls are known only once the finder has named its findings)"
-   names what the resume's part-by-part figure does not count; the pre-flight estimate prices both
-   from the assumed problems. Tests: `run_store/tests/resume_cost.rs`
+   whole figure. The rule fit judge and the duplicate check (the plan's `report_checks`) are
+   counted while the Scan or the group review part is open, scaled like the later stages, and not
+   once a finished finder found no problem. Their stored calls are not told apart from other
+   stored calls, so nothing is taken off their figure: "up to" stays an upper bound. The clone
+   judge runs before the finder and is counted only while no finder piece is stored. A plan with
+   no `report_checks` (one kept before they were carried) instead shows, while the finder is still
+   to run, "not in this figure: the rule fit judge and the duplicate check (their calls are known
+   only once the finder has named its findings)". Tests: `run_store/tests/resume_cost.rs`
    (`an_agent_finder_run_that_stored_nothing_is_priced_in_full_from_its_plan`,
    `a_partly_finished_agent_finder_run_prices_only_the_stages_left`,
    `a_later_stage_with_no_figure_is_named_not_priced`,

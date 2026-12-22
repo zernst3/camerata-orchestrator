@@ -447,6 +447,27 @@ pub(crate) struct AgentLaterStages {
 }
 
 impl AgentLaterStages {
+    /// The report-wide checks as the checkpoint plan keeps them (a check with no model chosen is
+    /// left out: it does not run).
+    pub(crate) fn report_checks(&self) -> Vec<crate::cost_checkpoint::ReportCheckFigure> {
+        use crate::cost_checkpoint::{ReportCheck, ReportCheckFigure};
+        [
+            (ReportCheck::RuleFit, Some(&self.rule_fit)),
+            (ReportCheck::DuplicateCheck, Some(&self.duplicate_check)),
+            (ReportCheck::CloneJudge, self.clone_judge.as_ref()),
+        ]
+        .into_iter()
+        .filter_map(|(check, figure)| {
+            let (model, usd) = figure?;
+            (!model.trim().is_empty()).then(|| ReportCheckFigure {
+                check,
+                model: model.clone(),
+                usd: *usd,
+            })
+        })
+        .collect()
+    }
+
     /// What the priced stages after the finder add up to.
     pub fn after_finder_usd(&self) -> f64 {
         self.stages.iter().filter_map(|s| s.usd).sum::<f64>()
@@ -864,6 +885,7 @@ pub(crate) fn agent_finder_checkpoint_plan(
         joints_usd: joints,
         later_stages_usd: later.after_finder_usd(),
         assumed_problems: (later.problems > 0).then_some(later.problems),
+        report_checks: later.report_checks(),
         later_stages: later.stages,
     })
 }

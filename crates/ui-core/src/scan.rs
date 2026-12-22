@@ -1275,21 +1275,19 @@ pub fn estimate_run_cost_by_repo(
 }
 
 /// The cockpit's pre-audit estimate: [`estimate_run_cost_by_repo`] over the repos the cockpit
-/// knows, at the scan and calibration models it shows, with the group reviewer priced at
-/// `group_review` and the fix stage at `fix` when the cockpit's model list prices them. The cockpit has no file list, so it cannot run the rule
-/// router: each repo counts as ONE routing group (the command line's pre-flight, which has the
-/// files, counts the real groups), and the clone judge (two small calls) is not priced. Both make
-/// the cockpit's figure a little under the command line's for the same run; the arithmetic is
-/// the same. The figure is at API prices whatever the project's backend (GitHub #336): priced in
-/// [`priced_mode`] with the API backend's arithmetic, so a CLI backend project is shown what the
-/// same run costs on the API, never the CLI's own call overhead and cache writes.
+/// knows, at the models it shows: the scan and calibration models, and the group reviewer, the
+/// rule fit judge, the duplicate check and the fix stage when the cockpit's model list prices
+/// them. The cockpit has no file list, so it cannot run the rule router: each repo counts as ONE
+/// routing group (the command line's pre-flight, which has the files, counts the real groups), and
+/// the clone judge (two small calls) is not priced. Both make the cockpit's figure a little under
+/// the command line's for the same run; the arithmetic is the same. The figure is at API prices
+/// whatever the project's backend (GitHub #336): priced in [`priced_mode`] with the API backend's
+/// arithmetic, so a CLI backend project is shown what the same run costs on the API, never the
+/// CLI's own call overhead and cache writes.
 pub fn cockpit_run_estimate(
     repos: &[RunRepoInput],
     mode: &str,
-    scan: PricedModel<'_>,
-    calibration: PricedModel<'_>,
-    group_review: Option<PricedModel<'_>>,
-    fix: Option<PricedModel<'_>>,
+    models: &RunModels<'_>,
     flags: RunFlags,
 ) -> AuditEstimate {
     // GitHub #336: a shown estimate is at API prices, with the batch discount and the prompt
@@ -1299,34 +1297,31 @@ pub fn cockpit_run_estimate(
         backend: ProjectBackend::Api,
         ..flags
     };
-    estimate_run_cost_by_repo(
-        repos,
-        mode,
-        &RunModels {
-            scan,
-            calibration,
-            group_review,
-            rule_fit: None,
-            duplicate_check: None,
-            fix,
-            clone_judge: None,
-        },
-        flags,
-    )
+    estimate_run_cost_by_repo(repos, mode, models, flags)
 }
 
-/// One repository's share of the stages after the Agent finder's pieces (#891): the group review
-/// and the fix stage, priced by the same arithmetic as the Engine finder's figure over the sites
-/// the run estimate expects for the files read, at each stage's effort. At API prices, as
+/// One repository's share of the stages after the Agent finder's pieces, in US dollars. `None`
+/// for a stage whose model is not priced: the screen names it as not priced, never as free.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct AgentLaterStageDollars {
+    pub group_review: Option<f64>,
+    pub rule_fit: Option<f64>,
+    pub duplicate_check: Option<f64>,
+    pub fix: Option<f64>,
+}
+
+/// One repository's share of the stages after the Agent finder's pieces (#891): the group review,
+/// the rule fit judge, the duplicate check and the fix stage, priced by the same arithmetic as the
+/// Engine finder's figure over the sites the run estimate expects for the files read, at each
+/// stage's effort, as the command line's pre-flight prices them. At API prices, as
 /// [`cockpit_run_estimate`] is. The Agent finder writes each finding whole, so there is no detail
-/// step. `None` for a stage whose model `models` does not price: the screen names it as not
-/// priced, never as free.
+/// step.
 pub fn agent_later_stages(
     repo: &RunRepoInput,
     mode: &str,
     models: &RunModels<'_>,
     flags: RunFlags,
-) -> (Option<f64>, Option<f64>) {
+) -> AgentLaterStageDollars {
     let mode = priced_mode(mode, flags.backend);
     let flags = RunFlags {
         backend: ProjectBackend::Api,
@@ -1335,10 +1330,12 @@ pub fn agent_later_stages(
         ..flags
     };
     let d = estimate_run_stage_dollars(repo, mode, models, flags);
-    (
-        models.group_review.map(|_| d.group_review),
-        models.fix.map(|_| d.fix),
-    )
+    AgentLaterStageDollars {
+        group_review: models.group_review.map(|_| d.group_review),
+        rule_fit: models.rule_fit.map(|_| d.rule_fit),
+        duplicate_check: models.duplicate_check.map(|_| d.duplicate_check),
+        fix: models.fix.map(|_| d.fix),
+    }
 }
 
 /// The arithmetic of [`estimate_run_cost_bounds`], with the regeneration stage priced by
@@ -4320,13 +4317,19 @@ mod tests {
             routing_groups: 1,
             ..fixture()
         };
+        let shown = |fix| RunModels {
+            scan: SONNET,
+            calibration: SONNET,
+            group_review: None,
+            rule_fit: None,
+            duplicate_check: None,
+            fix,
+            clone_judge: None,
+        };
         let est = cockpit_run_estimate(
             std::slice::from_ref(&unrouted),
             "parallel",
-            SONNET,
-            SONNET,
-            None,
-            Some(HAIKU),
+            &shown(Some(HAIKU)),
             flags(),
         );
         let same = estimate_run_cost_by_repo(
@@ -4355,10 +4358,7 @@ mod tests {
         let bare = cockpit_run_estimate(
             std::slice::from_ref(&unrouted),
             "parallel",
-            SONNET,
-            SONNET,
-            None,
-            None,
+            &shown(None),
             flags(),
         );
         assert!(bare.dollars < est.dollars);

@@ -2153,9 +2153,10 @@ line alone, the figure graded runs judge the index on.
 
 ### The estimate with the agent finder
 
-With the agent finder on, the pre-scan estimate is the finder stage, the group review and the fix
-stage, added up, and a line under the figure gives each one: "Finder stage about $4.20, group review
-about $0.40, fix stage about $0.60." A line under it names the fix stage's model: "Fix stage on
+With the agent finder on, the pre-scan estimate is the finder stage, the group review, the rule fit
+judge, the duplicate check and the fix stage, added up, and a line under the figure gives each one:
+"Finder stage about $4.20, group review about $0.40, rule fit judge about $0.30, duplicate check
+about $0.50, fix stage about $0.60." A line under it names the fix stage's model: "Fix stage on
 Claude Haiku 5.5." The server resolves that model from the same settings the inspection runs with:
 the Fix model setting when one is set; else Haiku 5.5 while the `fix_on_haiku` efficiency measure
 is on (the default); else the calibration model, else the scan model. The estimate names and prices
@@ -2164,11 +2165,12 @@ price is named as not priced, never counted as free. If the server does not repo
 the screen says the model is unknown and prices no fix stage rather than guessing. With several repositories, each has a line of its own with its
 share and its pieces. The finder stage is built from the number of pieces and the counted lines in
 them (the same lines `camerata count` reports: blank lines are left out, so a repository has one size
-everywhere in the app), and it is an estimate, not a quote. The group review and the fix stage are
-priced from the same plan the way the engine finder's figure prices them: the problems a run of that
-size usually finds, at each stage's model and effort. The rule fit judge and the duplicate check are
-not in the figure, and the screen says so: their work is known only once the finder has named its
-findings. A stage the app cannot price (its model has no list price, or a repository's rules are not
+everywhere in the app), and it is an estimate, not a quote. The stages after the finder are priced
+from the same plan the way the engine finder's figure prices them: the problems a run of that size
+usually finds, at each stage's model and effort. The rule fit judge and the duplicate check run on
+the project's **Rule fit model** and **Duplicate check model**. When a duplicated code rule is
+ticked, the pre-flight also counts its clone judge, two small calls the screen's figure leaves out.
+A stage the app cannot price (its model has no list price, or a repository's rules are not
 chosen yet) is named as not in the figure, never counted as free. The app shows the basis under the
 figure: "At API prices. The finder stage is not batched: each piece is a live conversation." The
 command line's pre-flight prints the whole figure ("finder: agent. Estimated cost: about $6.00.
@@ -2388,7 +2390,7 @@ real bill can land below the figure; an **incremental** scan bills only changed 
 INCREMENTAL"), a **full** scan bills everything ("Scope: FULL"); the deterministic floor is free; a
 repeat run on an unchanged tree reuses findings. With the **Deep** tier on, the note says it is
 included and is the most expensive option. With the agent finder, the figure is the finder stage, the
-group review and the fix stage (§3b); the rule fit judge and the duplicate check come on top. Each
+group review, the rule fit judge, the duplicate check and the fix stage (§3b). Each
 stage is priced at the effort set for it under **Inspection stage effort** (Settings, This project,
 Limits): a stage set above its default may think more on every call, so its share rises, and a
 stage set below its default keeps its default share. The fix stage is priced at the model the
@@ -2545,10 +2547,14 @@ Every inspection is saved part by part; failed or unrun parts are retried, not s
   engine finder the estimate shown for **Run what remains** is priced from it. On the agent finder
   (the default) **Run what remains** prices the finder's pieces still to run, and the group review
   and the fix stage still open from the figures the pre-flight gave them, less what the run already
-  spent on them, so the figure reads "up to" the whole remaining cost. A stage still open whose
+  spent on them, so the figure reads "up to" the whole remaining cost. The rule fit judge and the
+  duplicate check are counted at the pre-flight's figure while the finder or the group review is
+  still open, and a clone judge while no finder piece has been kept, so an inspection that stored
+  nothing is offered at the number its pre-flight showed. A stage still open whose
   stored calls already cost its whole pre-flight figure is named as not priced, and the figure then
-  reads "at least". The rule fit judge and the
-  duplicate check are named as not in the figure while the finder has still to run. A run started
+  reads "at least". A run whose pre-flight kept no figure for the rule fit judge and the
+  duplicate check (one started before this release) names them as not in the figure while the
+  finder has still to run. A run started
   before this release kept no figures for those stages, and they are named as not priced.
 
 **8. CLI backend or API backend.** The **API** backend calls the Anthropic Messages API directly,
