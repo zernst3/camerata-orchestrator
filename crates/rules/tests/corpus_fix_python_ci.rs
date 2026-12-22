@@ -98,6 +98,22 @@ const FIXES: &[Fix] = &[
             "is not registered under a Blueprint with a before_request auth hook is treated as unintentionally public",
         ],
     },
+    Fix {
+        rule: "PYTHON-FLASK-ERROR-HANDLERS-1",
+        silent: &[
+            "A backstop is registered for errors nobody planned for: a handler for `InternalServerError` (500)",
+            "A single handler for `HTTPException` that keeps the status code of the error covers all HTTP errors",
+            "In an app that serves pages the handlers render its error pages instead",
+        ],
+        reported: &[
+            "otherwise it turns every 404 and 405 into a 500",
+            "Ad-hoc `try/except` that reshapes an exception",
+        ],
+        gone: &[
+            "A catch-all `@app.errorhandler(Exception)` handler is registered as the backstop, logs the exception and returns a 500 JSON envelope.",
+            "The `@app.errorhandler(Exception)` catch-all is the backstop.",
+        ],
+    },
 ];
 
 /// Everything of `rule` that an inspection hands to the model.
