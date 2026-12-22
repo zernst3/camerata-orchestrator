@@ -24,6 +24,10 @@ USAGE="$here/agent-review-usage.sh"
 base="$(cd "$(mktemp -d "${TMPDIR:-/tmp}/agent-review-test.XXXXXX")" && pwd -P)"
 fail() { echo "FAIL: $1" >&2; exit 1; }
 pass() { echo "ok: $1"; }
+# The spend cap is the gate's last check (scripts/agent-spend-check.sh): a local bare repository stands in for the private
+# ledger, with made-up caps, so every gate case below also passes the cap. Cases for a refusal are further down.
+. "$here/test-agent-spend-common.sh"
+spend_ledger_env "$base"
 for s in "$GATE" "$SPLIT" "$VERDICT" "$PUBLISH" "$USAGE"; do
   [ -x "$s" ] || fail "missing script $s"
 done
@@ -739,12 +743,28 @@ set_comments 81 '[]'
 if MODEL=prereview run_gate 81; then fail "prereview with no PREREVIEW_MODEL setting accepted"; fi
 grep -q 'PREREVIEW_MODEL' "$base/out" || fail "no pre-review model: no reason printed"
 if MODEL=prereview PREREVIEW_MODEL=anthropic/claude-opus run_gate 81; then fail "a non-deepseek pre-review model accepted"; fi
-MODEL=prereview PREREVIEW_MODEL=deepseek/test-model-1 run_gate 81 || fail "prereview refused: $(cat "$base/out")"
-[ "$(cat "$base/outdir/model-id.txt")" = deepseek/test-model-1 ] || fail "prereview is not mapped to the setting"
+MODEL=prereview PREREVIEW_MODEL=deepseek/deepseek-v4.1-flash-1214 run_gate 81 || fail "prereview refused: $(cat "$base/out")"
+[ "$(cat "$base/outdir/model-id.txt")" = deepseek/deepseek-v4.1-flash-1214 ] || fail "prereview is not mapped to the setting"
 [ "$(cat "$base/outdir/provider.txt")" = openrouter ] || fail "prereview is not the openrouter provider"
 run_gate 7 || fail "test setup"
 [ "$(cat "$base/outdir/provider.txt")" = anthropic ] || fail "opus is not the anthropic provider"
 pass "gate: prereview maps to the pre-review model setting on the openrouter provider"
+
+# ---- the spend cap (#1611) in the review gate: refused before any paid session, with no amount; the other provider's spend does not count.
+# A ledger of its own, so the entries here do not reach the cases below.
+saved_remote="$SPEND_LEDGER_REMOTE"; saved_ledger="$ledger"
+mkdir -p "$base/spend-gate"; spend_ledger_env "$base/spend-gate"
+add_entry openrouter api 2000 100000 701; add_entry openrouter api 2000 150000 702; add_entry openrouter api 2000 200000 703
+if MODEL=prereview PREREVIEW_MODEL=deepseek/deepseek-v4.1-flash-1214 run_gate 81; then fail "a review is refused when the rolling week would pass the DeepSeek cap: the gate passed"; fi
+grep -q '^spend cap reached: openrouter week, resets at ' "$base/out" || fail "the review gate did not name the week cap and the reset: $(cat "$base/out")"
+grep -Eq '\$|[0-9]+\.[0-9]{2}' "$base/out" && fail "the review refusal carries an amount: $(cat "$base/out")"
+[ ! -e "$base/outdir/model-id.txt" ] || fail "a spend refusal wrote the model id output"
+run_gate 7 || fail "DeepSeek spend stopped a Claude review: $(cat "$base/out")"
+if MODEL=prereview PREREVIEW_MODEL=deepseek/not-priced-1 run_gate 81; then fail "an unpriced pre-review model passed the gate"; fi
+grep -q 'no price row' "$base/out" || fail "the unpriced model is not the reason: $(cat "$base/out")"
+if SPEND_LEDGER_REMOTE="$base/nonexistent.git" run_gate 7; then fail "an unreadable ledger passed the review gate"; fi
+export SPEND_LEDGER_REMOTE="$saved_remote"; ledger="$saved_ledger"
+pass "gate: the spend cap refuses a review before any session, with no amount"
 
 # the pre-review runs only after the cheap gates: a red CI refuses it too
 pr 82
@@ -752,7 +772,7 @@ set_comments 82 '[]'
 four_runs "$(sha_of 82)" ci.yml green
 on_base ci.yml
 set_runs "$(sha_of 82)" "$(run_json 7301 ci.yml completed failure 2026-12-17T10:00:00Z)"
-if MODEL=prereview PREREVIEW_MODEL=deepseek/test-model-1 run_gate 82; then fail "a pre-review ran over a red CI"; fi
+if MODEL=prereview PREREVIEW_MODEL=deepseek/deepseek-v4.1-flash-1214 run_gate 82; then fail "a pre-review ran over a red CI"; fi
 on_base ci.yml agent-review.yml
 pass "gate: no pre-review over a red CI"
 
@@ -763,17 +783,17 @@ pr 84
 set_comments 84 '[]'
 for mode in missing running red; do
   four_runs "$(sha_of 84)" ui-checks.yml "$mode"
-  MODEL=prereview PREREVIEW_MODEL=deepseek/test-model-1 run_gate 84 \
+  MODEL=prereview PREREVIEW_MODEL=deepseek/deepseek-v4.1-flash-1214 run_gate 84 \
     || fail "a pre-review of an agent head waited for UI checks ($mode): $(cat "$base/out")"
   grep -q 'UI checks (Linux): .*not required for a pre-review' "$base/outdir/pr-84/ci.txt" \
     || fail "ci.txt does not say UI checks are not required for a pre-review ($mode)"
   if run_gate 84; then fail "a paid review was let through with UI checks $mode"; fi
 done
 four_runs "$(sha_of 84)" script-tests.yml red
-if MODEL=prereview PREREVIEW_MODEL=deepseek/test-model-1 run_gate 84; then fail "a pre-review let a red Script tests through"; fi
+if MODEL=prereview PREREVIEW_MODEL=deepseek/deepseek-v4.1-flash-1214 run_gate 84; then fail "a pre-review let a red Script tests through"; fi
 jq '.head.ref = "ci/hand-made" | .user.login = "zernst3"' "$STUB_DIR/repos_o_r_pulls_84.json" > "$base/p84.json"; cp "$base/p84.json" "$STUB_DIR/repos_o_r_pulls_84.json"
 four_runs "$(sha_of 84)" ui-checks.yml red
-if MODEL=prereview PREREVIEW_MODEL=deepseek/test-model-1 run_gate 84; then fail "a pre-review of a head that is not an agent's let red UI checks through"; fi
+if MODEL=prereview PREREVIEW_MODEL=deepseek/deepseek-v4.1-flash-1214 run_gate 84; then fail "a pre-review of a head that is not an agent's let red UI checks through"; fi
 on_base ci.yml agent-review.yml
 pass "gate: a pre-review of an agent head does not wait for UI checks; a paid review and other heads do"
 
@@ -788,23 +808,23 @@ xref 183 84
 many_pre 83 2 'github-actions[bot]'; many_pre 84 1 'github-actions[bot]'
 export GITHUB_OUTPUT="$base/gho"
 : > "$GITHUB_OUTPUT"
-if MODEL=prereview PREREVIEW_MODEL=deepseek/test-model-1 PREREVIEW_CAP=3 run_gate 83; then fail "the cap was passed without a refusal"; fi
+if MODEL=prereview PREREVIEW_MODEL=deepseek/deepseek-v4.1-flash-1214 PREREVIEW_CAP=3 run_gate 83; then fail "the cap was passed without a refusal"; fi
 grep -q 'cap' "$base/out" || fail "the cap: no reason printed: $(cat "$base/out")"
 grep -qx 'stuck_issues=183' "$GITHUB_OUTPUT" || fail "the cap did not ask for the prereview-stuck label: $(cat "$GITHUB_OUTPUT")"
 : > "$GITHUB_OUTPUT"
-MODEL=prereview PREREVIEW_MODEL=deepseek/test-model-1 PREREVIEW_CAP=4 run_gate 83 || fail "under the cap refused: $(cat "$base/out")"
+MODEL=prereview PREREVIEW_MODEL=deepseek/deepseek-v4.1-flash-1214 PREREVIEW_CAP=4 run_gate 83 || fail "under the cap refused: $(cat "$base/out")"
 grep -q 'stuck_issues' "$GITHUB_OUTPUT" && fail "a label was asked for under the cap"
 many_pre 83 5 'github-actions[bot]'; many_pre 84 0 'github-actions[bot]'
 set_comments 84 '[]'
-MODEL=prereview PREREVIEW_MODEL=deepseek/test-model-1 run_gate 83 || fail "5 pre-reviews refused under the default cap of 6: $(cat "$base/out")"
+MODEL=prereview PREREVIEW_MODEL=deepseek/deepseek-v4.1-flash-1214 run_gate 83 || fail "5 pre-reviews refused under the default cap of 6: $(cat "$base/out")"
 many_pre 83 6 'github-actions[bot]'
-if MODEL=prereview PREREVIEW_MODEL=deepseek/test-model-1 run_gate 83; then fail "6 pre-reviews passed the default cap of 6"; fi
+if MODEL=prereview PREREVIEW_MODEL=deepseek/deepseek-v4.1-flash-1214 run_gate 83; then fail "6 pre-reviews passed the default cap of 6"; fi
 many_pre 83 6 mallory
-MODEL=prereview PREREVIEW_MODEL=deepseek/test-model-1 run_gate 83 || fail "a stranger's Pre-review comments counted toward the cap: $(cat "$base/out")"
-if MODEL=prereview PREREVIEW_MODEL=deepseek/test-model-1 PREREVIEW_CAP=0 run_gate 83; then fail "a cap of 0 accepted"; fi
+MODEL=prereview PREREVIEW_MODEL=deepseek/deepseek-v4.1-flash-1214 run_gate 83 || fail "a stranger's Pre-review comments counted toward the cap: $(cat "$base/out")"
+if MODEL=prereview PREREVIEW_MODEL=deepseek/deepseek-v4.1-flash-1214 PREREVIEW_CAP=0 run_gate 83; then fail "a cap of 0 accepted"; fi
 # the count needs the timeline: with it unreadable the pre-review is refused, not counted as zero
 mv "$STUB_DIR/repos_o_r_issues_183_timeline.json" "$base/t183.gone"
-if MODEL=prereview PREREVIEW_MODEL=deepseek/test-model-1 run_gate 83; then fail "an unreadable timeline was counted as zero pre-reviews"; fi
+if MODEL=prereview PREREVIEW_MODEL=deepseek/deepseek-v4.1-flash-1214 run_gate 83; then fail "an unreadable timeline was counted as zero pre-reviews"; fi
 grep -q 'could not count' "$base/out" || fail "an unreadable timeline: the refusal does not say could not count: $(cat "$base/out")"
 mv "$base/t183.gone" "$STUB_DIR/repos_o_r_issues_183_timeline.json"
 # only same-repo PRs of the bot or the owner count: a plain issue, another repo's PR and a stranger's PR do not
@@ -812,13 +832,13 @@ pr 86
 many_pre 86 6 'github-actions[bot]'
 xref 183 84
 xref_raw 183 86 no o/r 'github-actions[bot]'
-MODEL=prereview PREREVIEW_MODEL=deepseek/test-model-1 run_gate 83 || fail "a mention by a plain issue counted: $(cat "$base/out")"
+MODEL=prereview PREREVIEW_MODEL=deepseek/deepseek-v4.1-flash-1214 run_gate 83 || fail "a mention by a plain issue counted: $(cat "$base/out")"
 xref_raw 183 86 yes other/r 'github-actions[bot]'
-MODEL=prereview PREREVIEW_MODEL=deepseek/test-model-1 run_gate 83 || fail "a PR of another repository counted: $(cat "$base/out")"
+MODEL=prereview PREREVIEW_MODEL=deepseek/deepseek-v4.1-flash-1214 run_gate 83 || fail "a PR of another repository counted: $(cat "$base/out")"
 xref_raw 183 86 yes o/r mallory
-MODEL=prereview PREREVIEW_MODEL=deepseek/test-model-1 run_gate 83 || fail "a stranger's PR counted: $(cat "$base/out")"
+MODEL=prereview PREREVIEW_MODEL=deepseek/deepseek-v4.1-flash-1214 run_gate 83 || fail "a stranger's PR counted: $(cat "$base/out")"
 xref_raw 183 86 yes o/r 'github-actions[bot]'
-if MODEL=prereview PREREVIEW_MODEL=deepseek/test-model-1 run_gate 83; then fail "test setup: a bot PR of this repo did not count"; fi
+if MODEL=prereview PREREVIEW_MODEL=deepseek/deepseek-v4.1-flash-1214 run_gate 83; then fail "test setup: a bot PR of this repo did not count"; fi
 xref 183 84
 unset GITHUB_OUTPUT
 pass "gate: the pre-review cap is counted from bot comments on the issue's PRs, defaults to 6 and asks for prereview-stuck"
@@ -827,10 +847,10 @@ pass "gate: the pre-review cap is counted from bot comments on the issue's PRs, 
 pr 85
 set_comments 85 '[]'
 issue 185 '[{"name":"needs-po"}]'
-if MODEL=prereview PREREVIEW_MODEL=deepseek/test-model-1 run_gate 85; then fail "a pre-review ran on an issue labeled needs-po"; fi
+if MODEL=prereview PREREVIEW_MODEL=deepseek/deepseek-v4.1-flash-1214 run_gate 85; then fail "a pre-review ran on an issue labeled needs-po"; fi
 grep -q 'needs-po' "$base/out" || fail "needs-po: no reason printed"
 issue 185
-MODEL=prereview PREREVIEW_MODEL=deepseek/test-model-1 run_gate 85 || fail "test setup: an issue without needs-po refused"
+MODEL=prereview PREREVIEW_MODEL=deepseek/deepseek-v4.1-flash-1214 run_gate 85 || fail "test setup: an issue without needs-po refused"
 pass "gate: a needs-po issue stops the pre-review loop"
 
 # ---- earlier-reviews.md: the review comments of the issue's earlier PRs (#1419)
@@ -1140,11 +1160,11 @@ grep -qx 'first round' "$base/outdir/pr-110/round-kind.txt" || fail "an earlier 
 # a pre-review run reads both: the latest earlier pre-review or paid verdict
 same_pr_comments "$(paid_json 3 'github-actions[bot]' 2026-12-18T10:00:00Z "$E1" 'VERDICT: CHANGES 2')" \
   "$(pre_json 6 'github-actions[bot]' 2026-12-19T09:00:00Z "$E2" 'VERDICT: CHANGES 1')"
-MODEL=prereview PREREVIEW_MODEL=deepseek/test-model-1 run_gate 110 || fail "a same-PR pre-review round refused: $(cat "$base/out")"
+MODEL=prereview PREREVIEW_MODEL=deepseek/deepseek-v4.1-flash-1214 run_gate 110 || fail "a same-PR pre-review round refused: $(cat "$base/out")"
 [ "$(cat "$base/outdir/pr-110/prev-head-sha.txt" 2>&1)" = "$E2" ] || fail "a pre-review run did not take the latest earlier pre-review as its earlier round"
 same_pr_comments "$(pre_json 6 'github-actions[bot]' 2026-12-18T09:00:00Z "$E2" 'VERDICT: CHANGES 1')" \
   "$(paid_json 3 'github-actions[bot]' 2026-12-19T10:00:00Z "$E1" 'VERDICT: CHANGES 2')"
-MODEL=prereview PREREVIEW_MODEL=deepseek/test-model-1 run_gate 110 || fail "refused: $(cat "$base/out")"
+MODEL=prereview PREREVIEW_MODEL=deepseek/deepseek-v4.1-flash-1214 run_gate 110 || fail "refused: $(cat "$base/out")"
 [ "$(cat "$base/outdir/pr-110/prev-head-sha.txt" 2>&1)" = "$E1" ] || fail "a pre-review run did not take the latest earlier paid verdict as its earlier round"
 # a same-PR round whose earlier head is not an ancestor of this head (a force push) has no round diff: the
 # old head may be gone, so only the must-fix list is given and the first-round model reviews it all
@@ -1466,7 +1486,7 @@ grep -q 'a.rs:3' "$STUB_DIR/posted-32.md" || fail "PR 32 comment lacks its secti
 grep -q 'a.rs:3' "$STUB_DIR/posted-31.md" && fail "PR 31 got PR 32's section"
 grep -q 'Agent review usage' "$STUB_DIR/posted-31.md" || fail "the usage comment is not on the first PR"
 grep -q 'Input tokens: 100' "$STUB_DIR/posted-31.md" || fail "the usage comment has no token line"
-grep -q 'Cost (USD' "$STUB_DIR/posted-31.md" || fail "the usage comment has no cost line"
+grep -qiE 'cost|usd|client estimate|\$' "$STUB_DIR/posted-31.md" && fail "the usage comment carries a dollar amount or a cost line (the repository is public): $(cat "$STUB_DIR/posted-31.md")"
 grep -q 'Agent review usage' "$STUB_DIR/posted-32.md" && fail "the usage comment is on another PR too"
 grep -q 'issues/31/labels -f labels\[\]=review:approve' "$base/gh.log" || fail "PR 31 not labeled approve"
 grep -q 'issues/32/labels -f labels\[\]=review:changes' "$base/gh.log" || fail "PR 32 not labeled changes"
@@ -1706,7 +1726,7 @@ printf '%s\n' "$u" | grep -q '^Agent review usage$' || fail "usage heading wrong
 printf '%s\n' "$u" | grep -q 'Input tokens: 30' || fail "input tokens not summed: $u"
 printf '%s\n' "$u" | grep -q 'Output tokens: 5$' || fail "a non-number was not coerced to 0: $u"
 printf '%s\n' "$u" | grep -q 'Turns: 7' || fail "turns not summed"
-printf '%s\n' "$u" | grep -q 'USD, client estimate): 1.75' || fail "cost not summed: $u"
+printf '%s\n' "$u" | grep -qiE 'cost|usd|1\.75|\$' && fail "the usage carries a dollar amount: $u"
 printf '%s\n' "$u" | grep -q 'Result: error_max_turns' || fail "the odd subtype is not shown"
 "$USAGE" "$base/nothing" claude-opus-5-5 | grep -q 'no result JSON' || fail "no results: no honest line"
 pass "usage: summed over sessions, untrusted numbers coerced"
@@ -1716,7 +1736,7 @@ rm -rf "$base/results3"; mkdir "$base/results3"
 echo '{"subtype":"success","num_turns":9,"total_cost_usd":2.5,"modelUsage":{"sum":{"inputTokens":700,"outputTokens":80,"cacheReadInputTokens":0,"cacheCreationInputTokens":0}}}' > "$base/results3/result.json"
 u="$("$USAGE" "$base/results3" claude-opus-5-5)"
 printf '%s\n' "$u" | grep -q 'Input tokens: 700' || fail "a withheld run's result.json is not read: $u"
-printf '%s\n' "$u" | grep -q 'USD, client estimate): 2.5' || fail "a withheld run's cost is not read: $u"
+printf '%s\n' "$u" | grep -qiE 'cost|usd|2\.5|\$' && fail "a withheld run's usage carries a dollar amount: $u"
 pass "usage: a withheld run's result.json is read"
 
 # ---- each session keeps only the sections of its own PRs

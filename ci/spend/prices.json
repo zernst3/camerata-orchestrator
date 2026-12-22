@@ -1,0 +1,89 @@
+{
+  "unit": "USD per million tokens",
+  "rules": [
+    "A session total cannot show which price tier each request was in: where two prices could apply, the higher one is charged.",
+    "Cache writes with no 5 minute and 1 hour split in the result JSON are charged at cache_write_1h.",
+    "OpenRouter lists no cache write price for these slugs: cache writes are charged at the input price.",
+    "OpenRouter prices move with the provider a request is routed to: those rows are estimates. See docs/AGENT_BUILDS.md, Spend cap, for how to refresh them."
+  ],
+  "anthropic": {
+    "claude-fable-5-2": {
+      "input": 8,
+      "cache_write_5m": 10,
+      "cache_write_1h": 16,
+      "cache_read": 0.2,
+      "output": 40,
+      "source": "platform.claude.com/docs/en/about-claude/pricing",
+      "read": "2026-12-21"
+    },
+    "claude-opus-5-6": {
+      "input": 4,
+      "cache_write_5m": 5,
+      "cache_write_1h": 8,
+      "cache_read": 0.2,
+      "output": 20,
+      "source": "platform.claude.com/docs/en/about-claude/pricing",
+      "read": "2026-12-21"
+    },
+    "claude-opus-5-5": {
+      "input": 4,
+      "cache_write_5m": 5,
+      "cache_write_1h": 8,
+      "cache_read": 0.2,
+      "output": 20,
+      "source": "platform.claude.com/docs/en/about-claude/pricing",
+      "read": "2026-12-21"
+    },
+    "claude-sonnet-5-6": {
+      "input": 2,
+      "cache_write_5m": 2.5,
+      "cache_write_1h": 4,
+      "cache_read": 0.1,
+      "output": 10,
+      "source": "platform.claude.com/docs/en/about-claude/pricing",
+      "read": "2026-12-21"
+    },
+    "claude-sonnet-5-5": {
+      "input": 2,
+      "cache_write_5m": 2.5,
+      "cache_write_1h": 4,
+      "cache_read": 0.1,
+      "output": 10,
+      "source": "platform.claude.com/docs/en/about-claude/pricing",
+      "read": "2026-12-21"
+    },
+    "claude-haiku-5-5": {
+      "input": 0.5,
+      "cache_write_5m": 0.625,
+      "cache_write_1h": 1,
+      "cache_read": 0.05,
+      "output": 2.5,
+      "source": "platform.claude.com/docs/en/about-claude/pricing",
+      "read": "2026-12-21",
+      "note": "the tier for prompts over 100000 tokens; prompts up to 100000 tokens cost 0.10, 0.125, 0.20, 0.01 and 0.50 in the same column order"
+    }
+  },
+  "openrouter": {
+    "deepseek/deepseek-v4.1-flash-1214": {
+      "input": 0.034,
+      "cache_read": 0.0165,
+      "output": 0.6,
+      "source": "openrouter.ai/api/v1/models",
+      "read": "2026-12-21"
+    },
+    "deepseek/deepseek-v4.1-flash": {
+      "input": 0.13,
+      "cache_read": 0.002,
+      "output": 0.59,
+      "source": "openrouter.ai/api/v1/models",
+      "read": "2026-12-21"
+    },
+    "deepseek/deepseek-v4.1-flash-1017": {
+      "input": 0.098,
+      "cache_read": 0.00294,
+      "output": 0.294,
+      "source": "openrouter.ai/api/v1/models",
+      "read": "2026-12-21"
+    }
+  }
+}

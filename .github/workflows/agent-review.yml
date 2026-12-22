@@ -99,6 +99,8 @@ jobs:
       model: ${{ steps.gate.outputs.model }}
       # Set when the gate refused at the pre-review cap: the issues to label prereview-stuck.
       stuck_issues: ${{ steps.gate.outputs.stuck_issues }}
+      # Set when the spend check refused at a cap: the alert titles, read by the spend-alert job.
+      spend_alerts: ${{ steps.gate.outputs.spend_alerts }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -131,6 +133,17 @@ jobs:
           ROUND_MAX_LINES: ${{ vars.ROUND_MAX_LINES }}
           PREREVIEW_CAP: ${{ vars.PREREVIEW_CAP }}
           OUT_DIR: ${{ runner.temp }}/review-input
+          # The spend cap (docs/AGENT_BUILDS.md, Spend cap). The gate and the spend job are the only places that hold
+          # the ledger key and the caps; no step that runs Claude Code or the builder's code ever does.
+          SPEND_LEDGER_DEPLOY_KEY: ${{ secrets.SPEND_LEDGER_DEPLOY_KEY }}
+          AGENT_SPEND_CAP_ANTHROPIC_DAY: ${{ secrets.AGENT_SPEND_CAP_ANTHROPIC_DAY }}
+          AGENT_SPEND_CAP_ANTHROPIC_WEEK: ${{ secrets.AGENT_SPEND_CAP_ANTHROPIC_WEEK }}
+          AGENT_SPEND_CAP_OPENROUTER_DAY: ${{ secrets.AGENT_SPEND_CAP_OPENROUTER_DAY }}
+          AGENT_SPEND_CAP_OPENROUTER_WEEK: ${{ secrets.AGENT_SPEND_CAP_OPENROUTER_WEEK }}
+          AGENT_SUBSCRIPTION_REVIEW_CAP: ${{ vars.AGENT_SUBSCRIPTION_REVIEW_CAP }}
+          # No run authenticates with the owner's subscription yet, so the count cap path is built and tested but
+          # not switched on: a subscription mode that the Claude step does not actually use would lift the dollar cap.
+          SUBSCRIPTION_AUTH_PRESENT: "false"
         run: ./scripts/agent-review-gate.sh
       - name: Keep the gathered PR data
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -428,6 +441,79 @@ jobs:
             echo "::error::claude exited with ${code}; see the stderr tail above and the review-out artifact"
             exit 1
           fi
+
+  # Writes one ledger entry per paid session (the builder passes and the critic runs of a build; the pre-review and paid
+  # review sessions of a review), whatever way the agent job ended, a timeout included. It holds the ledger key and the
+  # caps and runs no agent code. A failed write fails this job and opens the `Spend ledger write failed` alert.
+  spend:
+    name: Spend (ledger entries)
+    needs: [gate, agent]
+    if: ${{ always() && needs.gate.result == 'success' && needs.agent.result != 'skipped' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    outputs:
+      spend_alerts: ${{ steps.append.outputs.spend_alerts }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          path: trusted
+          sparse-checkout: |
+            scripts/agent-spend-append.sh
+            scripts/agent-spend-cost.sh
+            scripts/agent-spend-lib.sh
+            scripts/agent-spend-windows.jq
+            ci/spend/prices.json
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: review-out
+          path: ${{ runner.temp }}/spend-in
+        continue-on-error: true
+      - name: Write the ledger entries
+        id: append
+        env:
+          KIND: review
+          PROVIDER: ${{ needs.gate.outputs.provider }}
+          MODEL: ${{ needs.gate.outputs.model_id }}
+          RUN_ID: ${{ github.run_id }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
+          DIR: ${{ runner.temp }}/spend-in
+          SUBSCRIPTION_AUTH_PRESENT: "false"
+          SPEND_LEDGER_DEPLOY_KEY: ${{ secrets.SPEND_LEDGER_DEPLOY_KEY }}
+          AGENT_SPEND_CAP_ANTHROPIC_DAY: ${{ secrets.AGENT_SPEND_CAP_ANTHROPIC_DAY }}
+          AGENT_SPEND_CAP_OPENROUTER_DAY: ${{ secrets.AGENT_SPEND_CAP_OPENROUTER_DAY }}
+        run: |
+          "${GITHUB_WORKSPACE}/trusted/scripts/agent-spend-append.sh"
+
+  # One open `spend-cap` issue per cap, with no amounts, when the gate refused at a cap or the ledger could not be
+  # written. No key, no agent. A refused run adds nothing when the issue is already open.
+  spend-alert:
+    name: Spend alert
+    needs: [gate, spend]
+    if: ${{ always() && (needs.gate.outputs.spend_alerts != '' || needs.spend.outputs.spend_alerts != '') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          path: trusted
+          sparse-checkout: scripts/agent-spend-alert.sh
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - name: Open the alert issues
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          TITLES: ${{ format('{0};{1}', needs.gate.outputs.spend_alerts, needs.spend.outputs.spend_alerts) }}
+        run: |
+          "${GITHUB_WORKSPACE}/trusted/scripts/agent-spend-alert.sh"
 
   publish:
     name: Publish (comments, labels, usage)

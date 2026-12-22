@@ -9,10 +9,10 @@
 # input, not the file. No text from the file reaches the comment.
 #
 # Tokens come from `modelUsage` summed over every model (the whole run, subagents included); the
-# plain `usage` object leaves subagents out and is the fallback. The cost is `total_cost_usd`, a
-# client-side estimate, not the bill. With provider openrouter the model is a deepseek/ slug, shown
-# only when it matches the gate's pattern, and the comment says the cost may be wrong (Claude Code
-# prices by its own table) and that the OpenRouter key's credit limit is the money cap. Tested by scripts/test-agent-build-publish.sh. Bash 3.2.
+# plain `usage` object leaves subagents out and is the fallback. No dollar amount is printed: the repository
+# is public, and Claude Code's own cost figure is not the bill (it misprices DeepSeek runs). The cost of a run
+# lives only in the private spend ledger (scripts/agent-spend-append.sh). With provider openrouter the model is
+# a deepseek/ slug, shown only when it matches the gate's pattern. Tested by scripts/test-agent-build-publish.sh. Bash 3.2.
 
 set -euo pipefail
 
@@ -50,9 +50,5 @@ jq -r --arg model "$model_line" --arg provider "$provider" '
     + "\n- Cache read tokens: " + ($cr | tostring)
     + "\n- Cache write tokens: " + ($cw | tostring)
     + "\n- Turns: " + (((.num_turns? // 0) | tok) | tostring)
-    + "\n- Cost (USD, client estimate): " + (((.total_cost_usd? // 0) | num) | tostring)
     + "\n- Result: " + $sub
-    + (if $provider == "openrouter"
-       then "\n\nThe cost shown may be wrong: Claude Code prices by its own table for Anthropic models, not for this one. The money cap for this run is the OpenRouter key'"'"'s own credit limit, and the OpenRouter dashboard is the source for what was spent."
-       else "\n\nThe cost is Claude Code'"'"'s own estimate from a bundled price table, not the bill." end)
 ' "$result"

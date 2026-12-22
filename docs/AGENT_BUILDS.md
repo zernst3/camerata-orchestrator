@@ -91,9 +91,9 @@ auth, try dropping `ANTHROPIC_AUTH_TOKEN` and keeping only the helper, or the re
 `--bare`. How the commits and the PR name the model is in "Commit attribution" below.
 
 **Cost.** `--max-budget-usd` is still passed, but Claude Code prices by its own table for Anthropic
-models and may not price a DeepSeek model correctly. For an openrouter run the money cap is the
-OpenRouter key's own credit limit, the cost in the usage comment may be wrong (the comment says so)
-and the OpenRouter dashboard is the source for what was spent.
+models and misprices a DeepSeek model. No dollar amount is printed anywhere public. The money caps are the
+rolling spend caps of "Spend cap" below, worked from tokens times a price table in the repository, and the
+OpenRouter key's own credit limit stays as the last backstop.
 
 **Warning from OpenRouter's page.** Claude Code is optimized for Anthropic models and may not work
 correctly with others.
@@ -220,15 +220,14 @@ the first event.
 [03:20] tool Bash: cargo build --release
 [03:41] tool Edit: crates/core/src/lib.rs
 [04:02] ERROR Bash: exit code 101: error[E0432]: unresolved import ...
-[12:34] done: success, 87 turns, 12:34, cost $0.4321 (client estimate)
+[12:34] done: success, 87 turns, 12:34
 ```
 
 - `turn N` every 10 turns.
 - `tool <name>: ...` for Bash (the first 100 characters of the command), Edit, Write and MultiEdit
   (the file path, cut at 100). Read, Grep and Glob print nothing.
 - `ERROR <tool>: ...` when a tool result is an error (the first 160 characters of its text).
-- `done: <subtype>, <turns> turns, <duration>, cost $<n> (client estimate)` at the end. The cost is
-  Claude Code's own estimate, as in the usage comment.
+- `done: <subtype>, <turns> turns, <duration>` at the end. No dollar amount: the repository is public (see "Spend cap").
 
 Every line is masked: `@`, `%40` and the full-width at sign become `[at]`, so an address in a command
 or an error never reaches the log, and line breaks and control characters become spaces. `##[` becomes `# #[`, because the runner may read that older command form anywhere in a line. GitHub masks
@@ -504,10 +503,10 @@ PR whose section is missing, empty or without exactly one valid verdict gets no 
 (fail closed: an unfinished review never looks approved); the run is red and the usage comment names
 it. Every `@` in model text gets a zero-width space after it, so a mention pings nobody.
 
-**The cost line.** One more comment on the first PR, `Agent review usage`, with the model, input,
-output, cache read and cache write tokens, the turns and the cost, summed over every session
-(`scripts/agent-review-usage.sh`, which reuses `agent-build-report.sh`). The cost is Claude Code's
-own estimate, not the bill. It is posted on every path: a withheld output, a dead agent and a
+**The usage line.** One more comment on the first PR, `Agent review usage`, with the model, input,
+output, cache read and cache write tokens and the turns, summed over every session
+(`scripts/agent-review-usage.sh`, which reuses `agent-build-report.sh`). It carries no dollar amount (see
+"Spend cap"). It is posted on every path: a withheld output, a dead agent and a
 missing section all still get it.
 
 **Trust model.** The gate job has read permissions only; the agent job has the key and no GitHub
@@ -1047,6 +1046,7 @@ or committer email is anything else, and still refuses an Anthropic address.
 
 ## Cost cap
 
+- The rolling spend caps of "Spend cap" below refuse a run before it starts; the rest of this list is the second line.
 - The credit on the API key is prepaid with auto-reload off: that is the hard ceiling.
 - `--max-budget-usd` (input `max_budget_usd`, default 15, ceiling 50 in the gate) stops the run when
   Claude Code's estimate reaches it. It is a soft cap: the response that crosses it finishes, and
@@ -1055,6 +1055,104 @@ or committer email is anything else, and still refuses an Anthropic address.
   `timeout-minutes` stop a run that loops. Builder and critic passes share `max_budget_usd`.
 - One run per issue at a time (a `concurrency` group per issue; nothing is cancelled). GitHub gives
   no cheap cap on runs across different issues; dispatch one at a time unless you want several.
+
+## Spend cap
+
+Every paid pipeline session (a builder pass, the in-job critic, a pre-review, a paid review) is written to a private
+spend ledger with its real tokens and a cost worked out from a price table in this repository. Before a new run starts,
+the gate checks the rolling 24 hours and the rolling 7 days for the run's provider, and refuses a run that would pass a
+cap. **No dollar amount is ever public** (this repository, its logs, comments, issues and branches are readable by
+anyone): a refusal names the cap and the reset time, never a total or a cap value, and the public usage comments,
+the run log and the build report carry token counts only. Out of scope: the provider-side limits (the owner sets those)
+and OpenCode Go. Claude Code's own `total_cost_usd` is never used for a cap: it misprices DeepSeek runs through
+OpenRouter by a wide margin.
+
+**Settings.** Four repository secrets hold the dollar caps: `AGENT_SPEND_CAP_ANTHROPIC_DAY`,
+`AGENT_SPEND_CAP_ANTHROPIC_WEEK`, `AGENT_SPEND_CAP_OPENROUTER_DAY` and `AGENT_SPEND_CAP_OPENROUTER_WEEK` (a positive
+number of dollars with at most two decimals; the values are the owner's, masked in logs). The code carries no dollar
+default: **an unset cap, or one that is not a positive number, refuses every run of that provider.** The repository
+variable `AGENT_SUBSCRIPTION_REVIEW_CAP` (default 25) caps subscription sessions per rolling 24 hours. The secret
+`SPEND_LEDGER_DEPLOY_KEY` is the ledger's deploy key.
+
+**"Would pass the cap."** For a window (24 hours or 7 days), the provider's api spend in it plus the largest single
+run's cost for that provider in the last 7 days (a run is all its sessions; zero with no history) is greater than the
+cap. That is deterministic and errs to the safe side. The refusal line is
+`spend cap reached: <provider> <day|week>, resets at <UTC time>`. The reset is when the window drops back under the cap
+if nothing new is spent: the oldest entries leave the window one by one until total plus largest run is at or under
+the cap. When one run alone would pass the cap, it says `never` and the cap needs raising. DeepSeek (`openrouter`) spend
+never counts against the Claude (`anthropic`) caps, and the reverse. Subscription entries are not counted in dollars.
+
+**Subscription mode.** A run is a subscription run when the subscription auth secret is present for it (presence only,
+never read or printed). Subscription runs are capped by the count of their ledger sessions in the rolling 24 hours (the 25th
+runs, the 26th is refused at the default) and never in dollars. No run uses it yet: the scripts and tests carry the path,
+and the workflows pass `SUBSCRIPTION_AUTH_PRESENT: "false"` until the Claude step really uses the subscription (a mode
+the step does not use would lift the dollar cap while the run still bills the API key).
+
+**The price table**, `ci/spend/prices.json`: USD per million tokens for Claude Code's `modelUsage` model ids (Anthropic)
+and the OpenRouter slugs, every row with its `source` and `read` date. Cost is tokens times that table, in whole
+units so there is no float error, **rounded up to the next cent**. When the data cannot tell two prices apart the higher is
+charged: cache writes (the result JSON does not split 5 minutes from 1 hour) at the 1 hour price; the Haiku row is the
+tier for prompts over 100,000 tokens; OpenRouter cache writes (no price is listed) at the input price. OpenRouter's listed
+price moves with the provider a request is routed to, so those rows are estimates. **To refresh a row:** read the
+Anthropic prices at `platform.claude.com/docs/en/about-claude/pricing` or the OpenRouter ones at
+`openrouter.ai/api/v1/models`, change the row's numbers and its `read` date, and run `bash scripts/test-agent-spend-cost.sh`
+and `bash scripts/test-agent-spend-check.sh`. The pipeline runs the 5.5 models; the 5.6 rows are there so a later switch
+cannot break the cap. **A model with no price row refuses in the gate**, before any session (the gate looks up every model
+the run can use: the builder and the critic, or the OpenRouter slug, or the reviewer). A session that later reports a model
+with no row (a subagent on another model) is charged as below and opens the alert `Spend ledger: model without a price`.
+
+**The ledger.** The private repository `zernst3/camerata-spend-ledger`, branch `main`. Never a branch or an artifact of this
+repository. One file per session, `entries/<run id>-<attempt>-<workflow>-<n>.json`:
+`{v, ts (epoch), at (UTC), workflow (build, critic, pre-review or paid-review), provider, model, auth (api or subscription),
+run_id, attempt, tokens {input, output, cache_read, cache_write}, cost_cents, basis}`. `basis` is `computed`, or
+`charged-max` or `charged-cap` when the session is charged instead of priced. Names no other run uses mean a rebase never
+conflicts and never rewrites another run's entry; a repeat of the append step adds nothing. Entries are never deleted by the
+pipeline (the clone is shallow and reads the whole `entries/` folder; prune old months by hand if it grows).
+
+- **Charged, not skipped (ruling 4).** A session whose tokens cannot be read (killed, timed out, no result JSON), an output
+  withheld by the key scan, a model with no price row, and a job that died before it uploaded anything are charged: the
+  largest single run's cost for that provider in the last 7 days, or the day cap when there is none. Spend that happened is
+  never left out.
+- **The key.** `SPEND_LEDGER_DEPLOY_KEY` is written to a mode 600 file under `RUNNER_TEMP`, used through `GIT_SSH_COMMAND`
+  with `IdentitiesOnly=yes`, `StrictHostKeyChecking=yes` and a pinned GitHub host key (`scripts/agent-spend-lib.sh`), and removed
+  when the script exits. It is never printed. It exists only in the gate step and the spend job (a job of its own after the
+  agent job, with no Claude Code and no builder code). No step that runs Claude Code or the builder's code, and not the agent job
+  at all, has the key or a cap in its environment (`scripts/test-agent-spend-workflow.sh` reads the workflows to prove it).
+- **Append.** The `spend` job of `agent-build.yml` and `agent-review.yml` runs after the agent job whatever its result, a
+  timeout included (`always()`), downloads the output artifact and runs `scripts/agent-spend-append.sh`. The warm loop lists
+  every claude call before it runs (`build N`, `critic N`); the collect step writes a numbers-only file per call (no cost
+  figure, no text), an empty file for a call that left no result. Commit, push to `main`; a rejected push (another run wrote first)
+  fetches, rebases and pushes again, at most 8 attempts, then fails the run red.
+- **Overshoot bound.** Runs that pass the gate at the same moment do not see each other's spend. The most the caps can be
+  exceeded by is the number of runs that can be in flight at once times the largest run (the gate and the append are not one
+  transaction). One build run per issue runs at a time and a review run per PR set; across issues there is no cap on
+  runs in flight, so the bound is the dispatcher's concurrency times the largest run.
+- **Failure modes.**
+
+| Case | What happens |
+|---|---|
+| `SPEND_LEDGER_DEPLOY_KEY` missing or empty | The gate refuses (fail closed). The spend job fails red and opens `Spend ledger write failed`. |
+| The ledger cannot be cloned, or an entry is not valid | The gate refuses. |
+| A cap secret unset or not a positive number | The gate refuses, naming the secret. |
+| A model with no price row | The gate refuses before any session. A session that reports one is charged and alerts. |
+| The cap would be passed | The gate refuses with the cap and the reset time; one alert per cap. |
+| The append cannot push after 8 attempts, or cannot clone | The run fails red, `Spend ledger write failed`: unlogged spend undercounts the cap. |
+| The job died before it uploaded | The spend job charges one session. |
+| Another run pushed first | Fetch, rebase, push again. |
+
+**The alert.** One open issue per cap, titled `Spend cap reached: <provider> <day|week>` (or `subscription count`), and
+`Spend ledger write failed`, `Spend ledger: model without a price`, labeled `spend-cap`, with no amounts
+(`scripts/agent-spend-alert.sh`, in the `spend-alert` job that holds only `issues: write`). If one is already open for that cap,
+a refused run adds nothing. The owner closes it. The owner's digest must list the `spend-cap` label to show them: check it.
+A refusal writes nothing else (no ledger entry, no PR, no label).
+
+**The owner's view.** `scripts/spend-ledger-report.sh`, read-only, run on the owner's machine with their own GitHub login
+(`gh auth login`); it clones the private repository into a temp folder, prints the 24 hour and 7 day totals per provider and
+the subscription count, and deletes the clone. It never runs in a workflow.
+
+Tests: `scripts/test-agent-spend-cost.sh`, `-check.sh`, `-ledger.sh` and `-workflow.sh` (each header `# script-test-runner: linux`;
+they use a local bare repository for the ledger and made-up caps), and the spend cases in `test-agent-build-gate.sh` and
+`test-agent-review.sh`.
 
 ## First runs
 
@@ -1069,12 +1167,12 @@ When you review an agent PR, look first at `CODEOWNERS`, `scripts/in-test-image.
 `scripts/ci-free-disk.sh` and `ci/test-image/` even though the check refuses them: they run in the
 next agent job.
 
-## Tokens and cost per feature
+## Tokens per feature
 
 After the run, `publish` comments on the issue with the model, the input, output, cache read and
-cache write tokens, the turns and the cost in USD, read from the JSON result (`modelUsage` summed
-over models so subagents count; `total_cost_usd` for the cost). The cost is Claude Code's own
-estimate, not the bill; the Anthropic console has the bill. The comment is posted on every path:
+cache write tokens and the turns, read from the JSON result (`modelUsage` summed over models so
+subagents count). It carries no cost: the repository is public, so the cost of a run lives only in the
+private spend ledger ("Spend cap"). The comment is posted on every path:
 when the agent made no commits, when it failed or timed out (the comment then says so and gives the
 exit code) and when the push or the PR creation failed.
 
@@ -1255,6 +1353,8 @@ B runs the real Claude Code of the workflows' pin against a local fake API: inst
 pass 1, fix then approve, the three pass limit, the reset to the last green checkpoint, the 35 minute
 and budget rules, planted files refused before the critic, unparseable output and the critic's command
 line. It also checks the workflow wiring.
+`scripts/test-agent-spend-cost.sh`, `scripts/test-agent-spend-check.sh`, `scripts/test-agent-spend-ledger.sh` and
+`scripts/test-agent-spend-workflow.sh` cover the spend cap (see "Spend cap").
 `scripts/test-agent-build-gate.sh`, `scripts/test-agent-build-publish.sh`,
 `scripts/test-agent-build-progress.sh` (a hand-written sample stream, made-up data),
 `scripts/test-agent-build-failure-report.sh`, `scripts/test-agent-build-workflow.sh` and

@@ -32,6 +32,26 @@ if [ -s .agent-out/pr-summary.md ]; then cp .agent-out/pr-summary.md "$OUT/pr-su
 # The warm loop's notes (the critic's open must-fix items, the passes), written by the loop script
 # in the runner's temp folder, never in the checkout the agent writes to. Optional, cut to a safe size.
 if [ -n "${LOOP_DIR:-}" ] && [ -s "$LOOP_DIR/notes.md" ]; then head -c 20000 "$LOOP_DIR/notes.md" > "$OUT/loop-notes.md"; fi
+# The spend ledger's input (docs/AGENT_BUILDS.md, Spend cap): one numbers-only file per claude call the warm loop started
+# (build-N.json, critic-N.json; an EMPTY file when the call left no readable result: killed, timed out) and the list of
+# the calls. No cost figure, no text: only the token counts per model, so the spend job can price them from the table.
+if [ -n "${LOOP_DIR:-}" ] && [ -s "$LOOP_DIR/sessions.txt" ]; then
+  mkdir -p "$OUT/spend"
+  while IFS= read -r line; do
+    [[ "$line" =~ ^(build|critic)\ ([0-9]{1,3})$ ]] || continue
+    kind="${BASH_REMATCH[1]}"; num="${BASH_REMATCH[2]}"
+    if [ "$kind" = build ]; then src="${RESULT_JSON:-/nonexistent}.pass${num}"; else src="${LOOP_DIR}/critic-result-${num}.json"; fi
+    : > "$OUT/spend/${kind}-${num}.json"
+    if [ -s "$src" ]; then
+      jq -c '(if type == "object" then . else {} end)
+        | {modelUsage: ((.modelUsage? // {}) | if type == "object" and length > 0
+                         then map_values(if type == "object" then {inputTokens, outputTokens, cacheReadInputTokens, cacheCreationInputTokens} else {} end) else null end),
+           usage: ((.usage? // null) | if type == "object" then {input_tokens, output_tokens, cache_read_input_tokens, cache_creation_input_tokens} else null end)}
+        | with_entries(select(.value != null)) | select(length > 0)' "$src" > "$OUT/spend/${kind}-${num}.json" 2> /dev/null || : > "$OUT/spend/${kind}-${num}.json"
+    fi
+    echo "${kind} ${num}" >> "$OUT/spend/sessions.txt"
+  done < "$LOOP_DIR/sessions.txt"
+fi
 
 if git rev-parse --verify --quiet "${branch}^{commit}" > /dev/null; then
   count="$(git rev-list --count "${START_SHA}..${branch}")"
