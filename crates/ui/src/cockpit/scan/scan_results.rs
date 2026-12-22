@@ -306,17 +306,7 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
         .map(|a| a.findings.clone())
         .unwrap_or_default();
 
-    // "High severity" stat covers the top two tiers (critical + high) so the exploitable
-    // criticals are never invisible in the summary.
-    let high = findings
-        .iter()
-        .filter(|f| f.severity == "critical" || f.severity == "high")
-        .count();
-    let enforced = findings
-        .iter()
-        .filter(|f| f.status == "active" && !f.preview)
-        .count();
-    let suppressed = findings.len().saturating_sub(enforced);
+    let headline = camerata_ui_core::headline::headline_counts(&findings);
 
     // The architect's PER-REPO alternative choices, keyed `chosen_key(repo, rule_id)` ->
     // option id. Per-repo so picking an alternative for a rule in one repo doesn't change
@@ -1251,19 +1241,26 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
                     " repos"
                 }
                 span { class: "scan-stat",
-                    span { class: "scan-stat-n", "{findings.len()}" }
+                    span { class: "scan-stat-n", "{headline.total}" }
                     " findings"
                 }
                 span { class: "scan-stat",
-                    span { class: "scan-stat-n high", "{high}" }
+                    span { class: "scan-stat-n high", "{headline.high}" }
                     " high severity findings"
                 }
                 span { class: "scan-stat",
-                    span { class: "scan-stat-n high", "{enforced}" }
+                    span { class: "scan-stat-n high", "{headline.enforced}" }
                     " enforced (new)"
                 }
+                if headline.preview > 0 {
+                    span { class: "scan-stat",
+                        title: "Found by rules that are not enforced until they are wired into CI. They are open findings: nobody waived them.",
+                        span { class: "scan-stat-n", "{headline.preview}" }
+                        " preview (not enforced yet)"
+                    }
+                }
                 span { class: "scan-stat",
-                    span { class: "scan-stat-n", "{suppressed}" }
+                    span { class: "scan-stat-n", "{headline.suppressed}" }
                     " suppressed (debt/waived)"
                 }
                 span { class: "scan-stat",

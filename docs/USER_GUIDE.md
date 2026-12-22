@@ -5636,6 +5636,8 @@ example and a diagram, is in the [key to the grouping words](GROUPING_KEY.md).
 - **Authority**: who produced a row and how much it counts. **Rule · enforced** (deterministic floor),
   **Preview · not enforced until wired** (a linter run at scan time), **AI · advisory** (model-found).
 - **Enforcement**: **Enforced**, **Preview**, **Baseline debt**, **Waived**, **Self-referential**.
+  The line above the results counts them: **enforced (new)**, **preview (not enforced yet)** when there
+  is any and **suppressed (debt/waived)**, which counts only baseline debt, waivers and self-references.
 - **Self-referential**: a row on Camerata's own rule text in a governance file; suppressed and not
   counted.
 
