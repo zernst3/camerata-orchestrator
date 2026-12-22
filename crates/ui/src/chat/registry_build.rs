@@ -193,6 +193,10 @@ pub(crate) const CHAT_DOCS_EXCLUDED: &[(&str, &str)] = &[
         "AGENT_BUILDS.md",
         "contributor notes on the CI agent builds, not how the product works",
     ),
+    (
+        "PIPELINE_MODES.md",
+        "contributor notes on how CI shares the runner pool, not how the product works",
+    ),
     ("UI_TESTING.md", "contributor testing notes"),
     (
         "RUST_CORE_VERIFICATION.md",
