@@ -173,7 +173,10 @@ async fn every_decision_path_shows_on_the_next_read() {
                 "scope": { "node": node },
                 "state": "confirmed",
                 "reason": "the pattern is real",
-                "seen_members": seen,
+                "seen_members": seen
+                    .iter()
+                    .map(|key| json!({ "key": key, "held": false }))
+                    .collect::<Vec<_>>(),
             }),
             "review/tree",
         )

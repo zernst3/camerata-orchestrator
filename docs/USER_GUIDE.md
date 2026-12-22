@@ -5366,7 +5366,7 @@ scopes.
   line under the field reads "Now: MODEL. Built-in default: MODEL." Messages: "Chat router model
   saved.", "Could not save the chat router model."
 - **Chat input limit**: the most tokens one chat question may send to the model (§8). Type a whole
-  number and **Save**, or leave it blank and **Save** to go back to the built-in default (400,000).
+  number and **Save**, or leave it blank and **Save** to go back to the built-in default (500,000).
   The line under the field reads "Now: N tokens per question. Built-in default: 500000." Messages:
   "Chat input limit set to N tokens per question.", "Could not update the chat input limit.", and for
   anything but a whole number above 0, "Type a whole number of tokens above 0, or leave it blank for

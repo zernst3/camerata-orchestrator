@@ -14557,12 +14557,12 @@ is too long and to start a new chat); otherwise the app's own context grew too l
 repeat the server's advice to ask about less. Any other error is returned as it was.
 
 **The per-question input limit.** `Settings::chat_input_token_cap` (app settings, `None` means
-`DEFAULT_CHAT_INPUT_TOKEN_CAP` = 500,000, raised from 400,000 when the two guides passed it; `POST /api/settings/chat-input-cap`, read back in
+`DEFAULT_CHAT_INPUT_TOKEN_CAP` = 500,000; `POST /api/settings/chat-input-cap`, read back in
 `GET /api/settings` as `chat_input_token_cap` and `chat_input_token_cap_default`). The `chat`
 handler estimates the input (`estimated_input_tokens`: system prompt plus the rendered prompt with its
 history, four bytes a token) after the client lock and before the completer is built; over the limit
 `chat_input_cap_refusal` answers 413 with how far over it is and what to do, and no model is called.
-The default sits above the two baked-in guides (about 300,000 tokens by the same estimate).
+The default sits well above the default chat context budget (60,000 tokens); the guides are never sent whole.
 
 **The rules catalog names the enforcement kind (#95).** LAYER 2 (`fetch_rules_catalog`) renders each
 rule as `- ID [domain · scope · enforcement]: title`, with `kind not stated` when the corpus gives

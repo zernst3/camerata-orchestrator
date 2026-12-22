@@ -1196,7 +1196,7 @@ pub(crate) fn listed_cell(items: &[String], separator: &str, noun: &str) -> Stri
     }
     let pointer = |left_out: usize| {
         let json = camerata_api_types::package_paths::INSPECTION_JSON;
-        format!("and {left_out} more {noun}, see {json}")
+        crate::report_export::counts_prose::more_line(left_out, &format!("more {noun}, see {json}"))
     };
     // Sized for the worst case (every item left out) so the pointer always fits.
     let reserved = pointer(items.len()).chars().count() + 1;

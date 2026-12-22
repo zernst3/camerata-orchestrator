@@ -16,7 +16,7 @@ fn a_long_list_shows_what_fits_says_how_many_are_left_and_names_the_json_file() 
         let cell = listed_cell(&items, separator, noun);
         assert!(cell.chars().count() <= 8_000, "{noun}: {}", cell.len());
         let shown = cell.matches("ID-").count();
-        let left = 6_000 - shown;
+        let left = crate::report_export::counts_prose::n(6_000 - shown);
         let pointer = format!("and {left} more {noun}, see json/inspection.json");
         assert!(
             cell.ends_with(&pointer),
