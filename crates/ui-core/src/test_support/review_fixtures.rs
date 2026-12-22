@@ -35,22 +35,46 @@ pub fn dataset_30k() -> ReviewDataSet {
     build(&Params::scale_30k(SEED))
 }
 
-/// Read the first page of every sub-group, the way the live lane does (three at a time through
-/// its feed), until nothing is left in line. A sub-group `state` already holds is left as it is.
-pub fn read_first_pages(
+/// Read every page of every sub-group, the way the live lane does (three at a time through its
+/// feed), until nothing is left in line. A sub-group `state` already holds whole is left as it is.
+pub fn read_every_page(
     ds: &ReviewDataSet,
     index: &crate::tree::state::TreeIndex,
     state: &mut crate::tree::state::TreeState,
 ) {
     loop {
-        let batch = crate::tree::table::first_pages_to_read(index, state);
+        let batch = crate::tree::table::pages_to_read(index, state);
         if batch.is_empty() {
             break;
         }
         for r in batch {
             state.feed.finished(&r.node);
             if let Some(page) = ds.sites_page(&r.node, r.cursor.as_deref(), r.limit) {
-                state.apply_page(&page);
+                state.apply_page_for(&page, r.epoch);
+            }
+        }
+    }
+}
+
+/// Read the first page of every sub-group and stop there: the lane part of the way through its
+/// reading, every sub-group past one page still waiting for its next one.
+pub fn read_first_pages(
+    ds: &ReviewDataSet,
+    index: &crate::tree::state::TreeIndex,
+    state: &mut crate::tree::state::TreeState,
+) {
+    loop {
+        let batch = crate::tree::table::pages_to_read(index, state);
+        if batch.is_empty() {
+            break;
+        }
+        for r in batch {
+            state.feed.finished(&r.node);
+            if r.cursor.is_some() {
+                continue;
+            }
+            if let Some(page) = ds.sites_page(&r.node, None, r.limit) {
+                state.apply_page_for(&page, r.epoch);
             }
         }
     }

@@ -167,7 +167,7 @@ pub struct LoadedSites {
     /// first page again.
     pub stale: bool,
     /// After a write: how many of the rows held before are still to be read again, so a reload
-    /// keeps what was read past the first page (a jump's target, what "Read them" read).
+    /// keeps what was read past the first page (a jump's target, the later pages).
     pub reread_left: usize,
     /// After a write: the keys held before that the re-read has not named yet. A row the server
     /// moved (a severity edit changes its place) is never named; once the pages end, or all are
@@ -176,6 +176,10 @@ pub struct LoadedSites {
     /// Raised by each `begin_refresh`; stamped on the reads made from the entry. A page whose
     /// stamp is older was asked for before the last write: it only adds rows.
     pub epoch: u64,
+    /// How far the pages of this `epoch` reach: the end of the furthest one that arrived. A page
+    /// that ends before it (a jump and the queue read the same group) does not take `next_cursor`
+    /// back (#1587).
+    pub read_to: usize,
 }
 
 impl LoadedSites {
@@ -188,6 +192,29 @@ impl LoadedSites {
         self.reread_left = self.rows.len();
         self.unnamed = self.rows.iter().map(|r| r.site_key.clone()).collect();
         self.epoch += 1;
+        self.read_to = 0;
+    }
+
+    /// The read to make after a failure. A refresh that did not finish, or rows a decision
+    /// changed since, start again from the first page: the cursor held is from before the write,
+    /// so it is not the refresh's to go on from. Otherwise the page that failed.
+    /// An entry at rest asks the same way: its next page, or its first one again when a decision
+    /// made it stale.
+    pub fn ask_again(&mut self, node: &str) -> SitesRequest {
+        let failed_refresh = matches!(self.load, Load::Failed(_)) && self.rereading();
+        let cursor = if self.stale || failed_refresh {
+            self.begin_refresh();
+            None
+        } else {
+            self.load = Load::Loading;
+            self.next_cursor.clone()
+        };
+        SitesRequest {
+            node: node.to_string(),
+            cursor,
+            limit: SITES_PAGE_SIZE,
+            epoch: self.epoch,
+        }
     }
 
     /// A refresh is still reading.
@@ -198,17 +225,6 @@ impl LoadedSites {
     /// How many more sites the node has than are loaded.
     pub fn remaining(&self) -> usize {
         self.total.saturating_sub(self.rows.len())
-    }
-
-    /// The label of the "Show next 500" row, when there is a next page.
-    pub fn show_more_label(&self) -> Option<String> {
-        self.next_cursor.as_ref()?;
-        let next = self.remaining().min(SITES_PAGE_SIZE);
-        Some(format!(
-            "Show next {} of {} remaining",
-            super::thousands(next),
-            super::thousands(self.remaining())
-        ))
     }
 }
 
@@ -259,10 +275,8 @@ pub struct TreeState {
     /// The state tab, chips and search the table shows (#1137). A row the view hides is no stop of
     /// the cursor and no row of the table.
     pub view: super::views::ViewState,
-    /// The first-page reads in line and out (#1137).
+    /// The reads in line and out (#1137).
     pub feed: super::feed::SharedFeed,
-    /// The reviewer asked to read every page that is left (not only each sub-group's first).
-    pub read_rest: bool,
     /// The table's order (#1588): under the groups, or one flat list whose stops are its rows.
     pub order: super::order::ReviewOrder,
 }
@@ -431,6 +445,8 @@ impl TreeState {
         if !index.holds_sites(id) {
             return Vec::new();
         }
+        // The reviewer (or a jump) needs this one now: its waiting read goes first (#1587).
+        self.feed.prefer(id);
         match self.loaded.get_mut(id) {
             None => {
                 self.loaded.insert(
@@ -448,21 +464,7 @@ impl TreeState {
                 }]
             }
             Some(entry) if matches!(entry.load, Load::Failed(_)) => {
-                // A refresh that did not finish starts again from the first page: the cursor
-                // held is from before the write, so it is not the refresh's to go on from.
-                let cursor = if entry.rereading() {
-                    entry.begin_refresh();
-                    None
-                } else {
-                    entry.load = Load::Loading;
-                    entry.next_cursor.clone()
-                };
-                vec![SitesRequest {
-                    node: id.to_string(),
-                    cursor,
-                    limit: SITES_PAGE_SIZE,
-                    epoch: entry.epoch,
-                }]
+                vec![entry.ask_again(id)]
             }
             // Rows read before a decision: keep them on screen and read the first page again.
             Some(entry) if entry.stale && entry.load != Load::Loading => {
@@ -515,31 +517,23 @@ impl TreeState {
 
     // ── paging ────────────────────────────────────────────────────────────────────────────
 
-    /// "Show next 500": the next page of `node`, when there is one and none is in flight.
+    /// The next page of `node`, when there is one and none is in flight.
     pub fn request_more(&mut self, node: &str) -> Option<SitesRequest> {
         let entry = self.loaded.get_mut(node)?;
         if entry.load == Load::Loading {
             return None;
         }
-        let cursor = if matches!(entry.load, Load::Failed(_)) && entry.rereading() {
-            // Same as `open_node`: a failed refresh starts again from its first page.
-            entry.begin_refresh();
-            None
-        } else {
-            let cursor = entry.next_cursor.clone()?;
-            entry.load = Load::Loading;
-            Some(cursor)
-        };
-        Some(SitesRequest {
-            node: node.to_string(),
-            cursor,
-            limit: SITES_PAGE_SIZE,
-            epoch: entry.epoch,
-        })
+        let failed_refresh = matches!(entry.load, Load::Failed(_)) && entry.rereading();
+        if !failed_refresh && entry.next_cursor.is_none() {
+            return None;
+        }
+        Some(entry.ask_again(node))
     }
 
-    /// A page came back. The first page replaces what was there; a later page is appended
-    /// (a row already held is not added twice).
+    /// A page came back for the entry as it is now. The rows it names replace the ones held under
+    /// the same key and the others are added; no page, the first one included, drops a row by
+    /// itself. A page asked for before the last write only adds rows: see [`Self::apply_page_for`],
+    /// which takes the stamp of the request.
     pub fn apply_page(&mut self, page: &SitesPage) {
         let epoch = self.loaded.get(&page.node).map_or(0, |l| l.epoch);
         self.apply_page_for(page, epoch);
@@ -548,19 +542,25 @@ impl TreeState {
     /// A page that came back for a read made at `epoch` (the stamp of its request).
     pub fn apply_page_for(&mut self, page: &SitesPage, epoch: u64) {
         let entry = self.loaded.entry(page.node.clone()).or_default();
-        let at: std::collections::HashMap<String, usize> = entry
+        // Where the rows of this page are held already. One walk over the rows, nothing copied: a
+        // group of thousands of rows takes a page for every five hundred.
+        let mut at: std::collections::HashMap<&str, Option<usize>> = page
             .rows
             .iter()
-            .enumerate()
-            .map(|(i, r)| (r.site_key.clone(), i))
+            .map(|r| (r.site_key.as_str(), None))
             .collect();
+        for (i, r) in entry.rows.iter().enumerate() {
+            if let Some(slot) = at.get_mut(r.site_key.as_str()) {
+                *slot = Some(i);
+            }
+        }
         if epoch < entry.epoch {
-            // Asked for before the last write (Read them, Show next, a jump): the rows it brings
+            // Asked for before the last write (a later page, a jump): the rows it brings
             // that are not held are added, and nothing else moves. It is not the refresh's own,
             // so it cannot end it, take from `unnamed`, replace a row a newer page brought or
             // leave the cursor at `None`.
             for row in &page.rows {
-                if !at.contains_key(&row.site_key) {
+                if at.get(row.site_key.as_str()).copied().flatten().is_none() {
                     entry.rows.push(std::sync::Arc::new(row.clone()));
                 }
             }
@@ -571,22 +571,19 @@ impl TreeState {
         // past the first page).
         for row in &page.rows {
             let fresh = std::sync::Arc::new(row.clone());
-            match at.get(&row.site_key) {
-                Some(&i) => entry.rows[i] = fresh,
+            match at.get(row.site_key.as_str()).copied().flatten() {
+                Some(i) => entry.rows[i] = fresh,
                 None => entry.rows.push(fresh),
             }
         }
         entry.total = page.total;
         let mut dropped_keys: Vec<String> = Vec::new();
-        let in_refresh = entry.rereading();
-        // A first page that arrives behind rows already held (late) leaves the cursor where it is.
-        let behind = page.offset == 0
-            && entry.rows.len() > page.rows.len()
-            && !entry.refreshing
-            && entry.reread_left == 0
-            && !in_refresh;
-        if !behind {
+        // A page that ends before one that is in already (it is late, or a jump read past it)
+        // leaves the cursor where it is.
+        let end = page.offset + page.rows.len();
+        if end >= entry.read_to || page.next_cursor.is_none() {
             entry.next_cursor.clone_from(&page.next_cursor);
+            entry.read_to = end.max(entry.read_to);
         }
         entry.reread_left = entry.reread_left.saturating_sub(page.rows.len());
         for row in &page.rows {
@@ -674,7 +671,10 @@ impl TreeState {
     }
 
     /// The tree was read again after a write: mark stale each closed sub-group whose node changed
-    /// (and only those), so the lane reads it again in line.
+    /// (and only those), so the lane reads it again in line. The mark raises the entry's stamp, so
+    /// a page asked for before the write that lands later only adds rows and cannot clear the mark
+    /// (#1428). A read that is out was sent with no way to tell which rows it will bring, so its
+    /// group is marked too.
     pub fn mark_changed_stale(&mut self, old: &TreeIndex, new: &TreeIndex) {
         let subs: Vec<String> = new
             .roots()
@@ -709,8 +709,18 @@ impl TreeState {
                 .rows
                 .iter()
                 .any(|r| places.contains(&(r.repo.clone(), r.path.clone(), r.line)));
-            if changed.contains(sub) || at_a_place {
+            // Its first read is still in line: it is sent after the write, so it brings the rows
+            // as they are now.
+            if kept.rows.is_empty() && kept.load == Load::Loading && !self.feed.is_out(sub) {
+                continue;
+            }
+            if changed.contains(sub) || at_a_place || self.feed.is_out(sub) {
                 kept.stale = true;
+                kept.epoch += 1;
+                if kept.load == Load::Loading {
+                    // The read that is out does not answer for the entry any more.
+                    kept.load = Load::Idle;
+                }
             }
         }
     }
@@ -1184,8 +1194,22 @@ mod tests {
         page.total = 600;
         page.next_cursor = Some("c".to_string());
         st.apply_page(&page);
-        let label = st.loaded[&big].show_more_label().unwrap();
-        assert_eq!(label, "Show next 500 of 595 remaining");
+        assert_eq!(st.loaded[&big].remaining(), 595);
+        // #1587: no row says "Show next" any more; the next page is read by itself, and the line
+        // over the table counts what is left.
+        let status = crate::tree::table::feed_status(&idx, &st);
+        let others: usize = idx
+            .roots()
+            .flat_map(|r| idx.subgroups_under(&r.id))
+            .filter(|s| *s != big)
+            .map(|s| idx.node(&s).unwrap().counts.sites)
+            .sum();
+        assert_eq!(
+            status.count_line(),
+            format!("Loaded 5 of {}", crate::tree::thousands(600 + others))
+        );
+        let more = st.request_more(&big).expect("the next page");
+        assert_eq!(more.cursor.as_deref(), Some("c"));
     }
 
     #[test]
@@ -1474,7 +1498,7 @@ mod tests {
     fn a_reload_keeps_the_rows_read_past_the_first_page_and_the_cursor_on_one() {
         let (ds, idx, mut st, sub) = big_subgroup_held_whole();
         // Every other sub-group has had its first read, so only this one is asked for below.
-        crate::test_support::review_fixtures::read_first_pages(&ds, &idx, &mut st);
+        crate::test_support::review_fixtures::read_every_page(&ds, &idx, &mut st);
         let held = st.loaded[&sub].rows.len();
         let key = st.loaded[&sub].rows[SITES_PAGE_SIZE + 50].site_key.clone();
         st.focus_site(&sub, &key);
@@ -1505,7 +1529,7 @@ mod tests {
         // The reload then asks for the pages it had, until it holds as many as before.
         let mut rounds = 0;
         loop {
-            let more = crate::tree::table::first_pages_to_read(&idx, &mut st);
+            let more = crate::tree::table::pages_to_read(&idx, &mut st);
             asked.extend(more.clone());
             if more.is_empty() {
                 break;
@@ -1672,7 +1696,7 @@ mod tests {
         // `sub`, the biggest sub-group, picked by `hand_rows`): drain the line and keep ours.
         let mut mine: Vec<SitesRequest> = Vec::new();
         loop {
-            let batch = crate::tree::table::first_pages_to_read(&idx, &mut st);
+            let batch = crate::tree::table::pages_to_read(&idx, &mut st);
             if batch.is_empty() {
                 break;
             }
@@ -1693,7 +1717,15 @@ mod tests {
         assert_eq!(st.loaded[&sub].rows.len(), 5, "held once");
         assert_eq!(st.site(&sub, &rows[1].site_key).unwrap().severity, "low");
         st.feed.finished(&sub);
-        let more = crate::tree::table::first_pages_to_read(&idx, &mut st);
+        // The refresh is over, so nothing it read is asked for again. The group has a page left
+        // (`c3`), and every finding loads by itself (#1587): that one page is asked for, once.
+        let more = crate::tree::table::pages_to_read(&idx, &mut st);
+        let ours: Vec<_> = more.iter().filter(|r| r.node == sub).collect();
+        assert_eq!(ours.len(), 1);
+        assert_eq!(ours[0].cursor.as_deref(), Some("c3"));
+        st.feed.finished(&sub);
+        st.apply_page(&hand_page(&sub, &rows, 5, &[], None));
+        let more = crate::tree::table::pages_to_read(&idx, &mut st);
         assert!(
             more.iter().all(|r| r.node != sub),
             "nothing more is asked for it"
@@ -1893,12 +1925,11 @@ mod tests {
         let epoch = direct.iter().find(|r| r.node == sub).unwrap().epoch;
         assert_eq!(epoch, 1);
         st.apply_page_for(&hand_page(&sub, &rows, 0, &[0, 1, 2, 3], Some("c1")), epoch);
-        st.read_rest = true;
         // Drain the line: the old stamp 0 read comes out and lands; the group's next page
         // (cursor c1) must come out too.
         let mut next_pages: Vec<SitesRequest> = Vec::new();
         for _ in 0..3_000 {
-            let batch = crate::tree::table::first_pages_to_read(&idx, &mut st);
+            let batch = crate::tree::table::pages_to_read(&idx, &mut st);
             if batch.is_empty() {
                 break;
             }

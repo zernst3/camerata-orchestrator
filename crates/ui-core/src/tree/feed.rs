@@ -5,12 +5,15 @@
 //! for all of them together is 2,300 connections in flight from a desktop process with a low
 //! file limit, so the reads go through this queue: at most `FEED_WIDTH` out at once, each
 //! request sent once, and a read that failed is counted so the lane can say so and offer Retry.
+//!
+//! The same queue then reads every later page by itself (#1587): the later pages stand behind
+//! the first ones, and a group the reviewer needs now goes to the front (`Feed::prefer`).
 
 use std::collections::{BTreeSet, VecDeque};
 
 use super::state::SitesRequest;
 
-/// How many first-page reads are out at once. The design's number; it was not measured against
+/// How many reads are out at once. The design's number; it was not measured against
 /// another one.
 pub const FEED_WIDTH: usize = 3;
 
@@ -21,13 +24,33 @@ pub const READ_TIMEOUT_SECONDS: u64 = 30;
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Feed {
     waiting: VecDeque<SitesRequest>,
+    /// The nodes of `waiting`, so asking whether a node is in line does not walk the line.
+    in_line: BTreeSet<String>,
     out: BTreeSet<String>,
 }
 
 impl Feed {
     /// Whether a read of the node is already waiting or out.
     pub fn holds(&self, node: &str) -> bool {
-        self.out.contains(node) || self.waiting.iter().any(|r| r.node == node)
+        self.out.contains(node) || self.in_line.contains(node)
+    }
+
+    /// Whether a read of the node was sent and has not come back.
+    pub fn is_out(&self, node: &str) -> bool {
+        self.out.contains(node)
+    }
+
+    /// Move the node's waiting read to the front of the line (the group under the cursor, a group
+    /// a jump needs). A node with no read waiting changes nothing.
+    pub fn prefer(&mut self, node: &str) {
+        if !self.in_line.contains(node) || self.waiting.front().is_some_and(|r| r.node == node) {
+            return;
+        }
+        if let Some(at) = self.waiting.iter().position(|r| r.node == node) {
+            if let Some(request) = self.waiting.remove(at) {
+                self.waiting.push_front(request);
+            }
+        }
     }
 
     /// Put a read in line. A node already waiting or out is not put in twice: the answer says
@@ -37,6 +60,7 @@ impl Feed {
         if self.holds(&request.node) {
             return false;
         }
+        self.in_line.insert(request.node.clone());
         self.waiting.push_back(request);
         true
     }
@@ -48,6 +72,7 @@ impl Feed {
             let Some(request) = self.waiting.pop_front() else {
                 break;
             };
+            self.in_line.remove(&request.node);
             self.out.insert(request.node.clone());
             sent.push(request);
         }
@@ -98,6 +123,16 @@ impl SharedFeed {
         self.with(|f| f.holds(node))
     }
 
+    /// Whether a read of the node was sent and has not come back.
+    pub fn is_out(&self, node: &str) -> bool {
+        self.with(|f| f.is_out(node))
+    }
+
+    /// Move the node's waiting read to the front of the line.
+    pub fn prefer(&self, node: &str) {
+        self.with(|f| f.prefer(node));
+    }
+
     pub fn take_ready(&self) -> Vec<SitesRequest> {
         self.with(Feed::take_ready)
     }
@@ -115,54 +150,55 @@ impl SharedFeed {
     }
 }
 
-/// What the lane says about the reading, from the tree's own totals.
+/// What the lane says about the reading (#1587).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct FeedStatus {
+    /// Findings the table holds.
     pub sites_read: usize,
+    /// Findings there are: the ones held and the ones still to come, or that could not be read.
     pub sites_total: usize,
-    /// Sub-groups whose first read failed and is not in line again.
-    pub groups_failed: usize,
-    /// Reads waiting or out.
-    pub pending: usize,
+    /// Findings a failed read left out (or left as they were before a decision).
+    pub sites_failed: usize,
+    /// Some findings are still on their way.
+    pub loading: bool,
 }
 
 impl FeedStatus {
-    /// "Loaded 12,500 of 30,112 sites", while reads are still coming in.
-    pub fn progress_line(&self) -> Option<String> {
-        (self.pending > 0).then(|| {
-            format!(
-                "Loaded {} of {} sites",
-                super::thousands(self.sites_read),
-                super::thousands(self.sites_total)
-            )
-        })
+    /// Every finding is held and none is waited for.
+    pub fn whole(&self) -> bool {
+        !self.loading && self.sites_failed == 0
     }
 
-    /// Sites the tree counts that no read has brought in yet.
-    pub fn unread(&self) -> usize {
-        self.sites_total.saturating_sub(self.sites_read)
-    }
-
-    /// The sentence under the toolbar when some sites are not read: a search, a tab or a chip
-    /// only sees what was read (#1137).
-    pub fn unread_line(&self) -> Option<String> {
-        match self.unread() {
-            0 => None,
-            1 => Some("1 site is not read yet and is not searched".to_string()),
-            n => Some(format!(
-                "{} sites are not read yet and are not searched",
-                super::thousands(n)
-            )),
+    /// The one line on the state of the reading: "Loaded 12,500 of 30,112" while findings are
+    /// missing, "30,112 findings" once every one is held.
+    pub fn count_line(&self) -> String {
+        if self.whole() {
+            return findings(self.sites_read);
         }
+        format!(
+            "Loaded {} of {}",
+            super::thousands(self.sites_read),
+            super::thousands(self.sites_total)
+        )
     }
 
-    /// "3 groups could not be read", when any first read failed.
+    /// "812 findings could not be read", when a read failed.
     pub fn failure_line(&self) -> Option<String> {
-        match self.groups_failed {
-            0 => None,
-            1 => Some("1 group could not be read".to_string()),
-            n => Some(format!("{} groups could not be read", super::thousands(n))),
-        }
+        (self.sites_failed > 0)
+            .then(|| format!("{} could not be read", findings(self.sites_failed)))
+    }
+
+    /// What a failed read means for the reviewer's search and counts, beside the failure line.
+    pub fn failure_note(&self) -> Option<&'static str> {
+        (self.sites_failed > 0).then_some("The search and the counts leave them out")
+    }
+}
+
+/// "1 finding", "2,112 findings".
+pub fn findings(n: usize) -> String {
+    match n {
+        1 => "1 finding".to_string(),
+        n => format!("{} findings", super::thousands(n)),
     }
 }
 
@@ -225,33 +261,62 @@ mod tests {
         assert_eq!(feed.pending(), 0);
     }
 
+    /// #1587: the group under the cursor and a group a jump needs are read before the others, and
+    /// the rest keep their order.
+    #[test]
+    fn a_preferred_node_is_read_next_and_the_others_keep_their_order() {
+        let mut feed = Feed::default();
+        for n in ["a", "b", "c", "d", "e"] {
+            feed.enqueue(request(n));
+        }
+        feed.prefer("d");
+        feed.prefer("not in line");
+        let sent: Vec<String> = feed.take_ready().into_iter().map(|r| r.node).collect();
+        assert_eq!(sent, ["d", "a", "b"]);
+        assert!(feed.is_out("d") && !feed.is_out("c") && feed.holds("c"));
+        // One that is out already is not put in line again.
+        feed.prefer("a");
+        assert_eq!(feed.pending(), 5);
+        for n in ["d", "a", "b"] {
+            feed.finished(n);
+        }
+        let sent: Vec<String> = feed.take_ready().into_iter().map(|r| r.node).collect();
+        assert_eq!(sent, ["c", "e"]);
+        assert!(!feed.holds("a"));
+    }
+
     #[test]
     fn the_unread_remainder_is_named_from_the_trees_totals() {
-        let one_group = FeedStatus {
+        let loading = FeedStatus {
             sites_read: 500,
             sites_total: 1_200,
-            groups_failed: 0,
-            pending: 0,
+            sites_failed: 0,
+            loading: true,
         };
-        assert_eq!(one_group.unread(), 700);
-        assert_eq!(
-            one_group.unread_line().as_deref(),
-            Some("700 sites are not read yet and are not searched")
-        );
+        assert_eq!(loading.count_line(), "Loaded 500 of 1,200");
+        assert!(!loading.whole());
         let whole = FeedStatus {
             sites_read: 1_200,
-            ..one_group
+            loading: false,
+            ..loading
         };
-        assert_eq!(whole.unread_line(), None);
+        assert!(whole.whole());
+        assert_eq!(whole.count_line(), "1,200 findings");
+        let one = FeedStatus {
+            sites_read: 1,
+            sites_total: 1,
+            ..whole
+        };
+        assert_eq!(one.count_line(), "1 finding");
+        // Some could not be read: the count never reads as if that were every finding.
         let many = FeedStatus {
             sites_total: 30_112,
             sites_read: 28_000,
-            ..one_group
+            sites_failed: 2_112,
+            loading: false,
         };
-        assert_eq!(
-            many.unread_line().as_deref(),
-            Some("2,112 sites are not read yet and are not searched")
-        );
+        assert!(!many.whole());
+        assert_eq!(many.count_line(), "Loaded 28,000 of 30,112");
     }
 
     #[test]
@@ -259,31 +324,32 @@ mod tests {
         let reading = FeedStatus {
             sites_read: 12_500,
             sites_total: 30_112,
-            groups_failed: 0,
-            pending: 4,
+            sites_failed: 0,
+            loading: true,
         };
-        assert_eq!(
-            reading.progress_line().as_deref(),
-            Some("Loaded 12,500 of 30,112 sites")
-        );
+        assert_eq!(reading.count_line(), "Loaded 12,500 of 30,112");
         assert_eq!(reading.failure_line(), None);
+        assert_eq!(reading.failure_note(), None);
         let done = FeedStatus {
-            pending: 0,
-            groups_failed: 3,
+            loading: false,
+            sites_failed: 1_500,
             ..reading
         };
-        assert_eq!(done.progress_line(), None);
         assert_eq!(
             done.failure_line().as_deref(),
-            Some("3 groups could not be read")
+            Some("1,500 findings could not be read")
+        );
+        assert_eq!(
+            done.failure_note(),
+            Some("The search and the counts leave them out")
         );
         let one = FeedStatus {
-            groups_failed: 1,
+            sites_failed: 1,
             ..done
         };
         assert_eq!(
             one.failure_line().as_deref(),
-            Some("1 group could not be read")
+            Some("1 finding could not be read")
         );
     }
 }

@@ -609,4 +609,6 @@ pub fn is_outlier(row: &SiteRow) -> bool {
 }
 
 #[cfg(test)]
+mod load_tests;
+#[cfg(test)]
 mod tests;
