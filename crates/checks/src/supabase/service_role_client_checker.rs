@@ -7,12 +7,16 @@
 //! browser, however safely the value itself is loaded. This checker reads `.env*` files and the
 //! common build configuration files and flags a line that puts a client prefix on:
 //!
-//! - a variable whose NAME contains `SERVICE_ROLE` or `SB_SECRET` (the name alone ships the key,
-//!   so the value is not consulted and an empty value still fires), or
+//! - a variable whose NAME marks the key: it contains `SERVICE_ROLE` or `SB_SECRET`, or it holds
+//!   `SUPABASE` together with `SECRET_KEY` or with `SECRET` as its last word, the names that go
+//!   with the key Supabase now calls the secret key (the name alone ships the key, so the value is
+//!   not consulted and an empty value still fires), or
 //! - a value with the Supabase service-role or secret key shape that `camerata-secrets`
 //!   recognises (a service-role JWT or an `sb_secret_` string), under any client-prefixed name.
 //!
-//! The anon / publishable key is designed to ship in the browser and is never flagged. A
+//! The anon / publishable key is designed to ship in the browser and is never flagged. The secret
+//! of another service that Supabase only passes on (an OAuth provider, a webhook) is not this
+//! key, so its name does not fire here ([`OTHER_SECRET_WORDS`]). A
 //! server-only variable (no client prefix) is the correct place for the service-role key and
 //! does not fire either.
 //!
@@ -64,6 +68,51 @@ const CLIENT_PREFIXES: &[&str] = &[
 
 /// Name fragments that mark a service-role or secret Supabase key.
 const SECRET_NAME_FRAGMENTS: &[&str] = &["SERVICE_ROLE", "SB_SECRET"];
+
+/// Words that say the name holds a public key.
+const PUBLIC_KEY_WORDS: &[&str] = &["PUBLISHABLE", "ANON"];
+
+/// Words that say a `SUPABASE` ... `SECRET` name holds the secret of something other than the
+/// project's own key: an OAuth provider or another service configured through Supabase, or the
+/// signing secret of a webhook. Other rules cover those, and this rule's text (the key bypasses
+/// Row Level Security, replace it under API Keys) would be false for them.
+const OTHER_SECRET_WORDS: &[&str] = &[
+    "ANTHROPIC",
+    "APPLE",
+    "AWS",
+    "AZURE",
+    "BITBUCKET",
+    "CAPTCHA",
+    "CLERK",
+    "CRON",
+    "DISCORD",
+    "FACEBOOK",
+    "FIGMA",
+    "GITHUB",
+    "GITLAB",
+    "GOOGLE",
+    "HCAPTCHA",
+    "HOOK",
+    "HOOKS",
+    "KAKAO",
+    "KEYCLOAK",
+    "LINKEDIN",
+    "NOTION",
+    "OAUTH",
+    "OPENAI",
+    "RESEND",
+    "SENDGRID",
+    "SLACK",
+    "SPOTIFY",
+    "STRIPE",
+    "TURNSTILE",
+    "TWILIO",
+    "TWITCH",
+    "TWITTER",
+    "WEBHOOK",
+    "WORKOS",
+    "ZOOM",
+];
 
 /// The shapes `camerata-secrets` knows for the service-role / secret Supabase key.
 const SECRET_SHAPES: &[SecretShape] = &[
@@ -120,17 +169,83 @@ impl ArchChecker for SupabaseServiceRoleClientChecker {
 
 /// What a line was flagged for.
 struct Hit {
+    /// What the variable ships, for the advice.
+    key: Key,
     /// The client-prefixed variable name (a name is not a secret).
     name: String,
-    /// Whether the NAME marks the key (`true`) or only the VALUE has the key shape (`false`).
-    by_name: bool,
+    /// What in the NAME marks the key, or `None` when only the VALUE has the key shape.
+    marker: Option<&'static str>,
+}
+
+/// What the variable ships. Each is closed in another way, so each has its own advice.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Key {
+    /// `sb_secret_...`: replaced on its own, the other keys keep working.
+    Secret,
+    /// The legacy `service_role` key: a JWT signed by the legacy JWT secret and switched off
+    /// together with the legacy `anon` key.
+    LegacyServiceRole,
+    /// The secret that signs the project's tokens. No API key replaces it.
+    LegacyJwtSecret,
+}
+
+impl Key {
+    /// `text` is the value, or the line that holds it.
+    fn of(name: &str, text: &str) -> Self {
+        let name = name.to_ascii_uppercase();
+        if name.contains("JWT_SECRET") {
+            Self::LegacyJwtSecret
+        } else if detect_shapes(text, &[SecretShape::SupabaseServiceRoleJwt])
+            .iter()
+            .any(camerata_secrets::SecretMatch::is_secret)
+            || (name.contains("SERVICE_ROLE") && !text.contains("sb_secret_"))
+        {
+            Self::LegacyServiceRole
+        } else {
+            Self::Secret
+        }
+    }
+
+    /// What it is, as the object of "puts".
+    fn name(self) -> &'static str {
+        match self {
+            Self::Secret | Self::LegacyServiceRole => "a Supabase service-role / secret key",
+            Self::LegacyJwtSecret => "the project's legacy JWT secret",
+        }
+    }
+
+    /// What a visitor who copies it can do.
+    fn effect(self) -> &'static str {
+        match self {
+            Self::Secret | Self::LegacyServiceRole => {
+                "That key bypasses every Row Level Security policy, so every visitor to the site can read and write the project's data."
+            }
+            Self::LegacyJwtSecret => {
+                "That secret signs the project's access tokens, so every visitor to the site can sign a token as any user or as the `service_role` role and read and write the project's data with it."
+            }
+        }
+    }
+
+    /// How the leak is closed in Supabase.
+    fn fix(self) -> &'static str {
+        match self {
+            Self::Secret => {
+                "Replace the key now in the Supabase dashboard under Settings > API Keys (treat it as already exposed) and delete the exposed one there."
+            }
+            Self::LegacyServiceRole => {
+                "Replace the key now with a new secret key in the Supabase dashboard under Settings > API Keys (treat it as already exposed) and move the browser and mobile clients from the anon key to a publishable key. Then disable the legacy keys there, which stops the service_role key and the anon key together, and revoke the legacy JWT secret on the JWT signing keys page, because it signed the exposed key."
+            }
+            Self::LegacyJwtSecret => {
+                "Treat it as already exposed. A new API key does not change it: move the project to JWT signing keys in the Supabase dashboard, move every client from the legacy anon and service_role keys to a publishable or secret key, disable the legacy keys and revoke the legacy JWT secret."
+            }
+        }
+    }
 }
 
 fn violation(path: &str, line: usize, hit: &Hit) -> ArchViolation {
-    let why = if hit.by_name {
-        "its name carries a client-bundle prefix together with SERVICE_ROLE or SB_SECRET, so the build inlines the key into the shipped JavaScript"
-    } else {
-        "its value has the shape of a Supabase service-role or secret key, and the client-bundle prefix on its name makes the build inline it into the shipped JavaScript"
+    let why = match hit.marker {
+        Some(marker) => format!("its name carries a client-bundle prefix together with {marker}, so the build inlines the value into the shipped JavaScript"),
+        None => "its value has the shape of a Supabase service-role or secret key, and the client-bundle prefix on its name makes the build inline it into the shipped JavaScript".to_string(),
     };
     ArchViolation {
         grade: ViolationGrade::Defect,
@@ -140,12 +255,13 @@ fn violation(path: &str, line: usize, hit: &Hit) -> ArchViolation {
         object: Some(hit.name.clone()),
         severity: SEVERITY_CRITICAL,
         message: format!(
-            "`{}` ({path}:{line}) puts a Supabase service-role / secret key behind a client-bundled variable: {why}. \
-             That key bypasses every Row Level Security policy, so every visitor to the site can read and write the \
-             project's data. Rotate the key in the Supabase dashboard now (treat it as already exposed), remove the \
-             client prefix, and keep the key in a server-only variable used from a server route or Edge Function. \
-             The anon / publishable key is the one designed to ship in the browser and is not affected.",
-            hit.name
+            "`{}` ({path}:{line}) puts {} behind a client-bundled variable: {why}. {} {} \
+             Remove the client prefix and keep the value in a server-only variable used from a server route or Edge Function. \
+             The anon / publishable key is the one designed to ship in the browser.",
+            hit.name,
+            hit.key.name(),
+            hit.key.effect(),
+            hit.key.fix(),
         ),
     }
 }
@@ -164,16 +280,18 @@ fn check_env_line(line: &str) -> Option<Hit> {
     if !is_identifier(name) || !has_client_prefix(name) {
         return None;
     }
-    if name_marks_secret(name) {
+    if let Some(marker) = secret_marker(name) {
         return Some(Hit {
             name: name.to_string(),
-            by_name: true,
+            key: Key::of(name, value),
+            marker: Some(marker),
         });
     }
     let value = value.trim().trim_matches(|c| c == '"' || c == '\'');
     value_has_secret_shape(value).then(|| Hit {
         name: name.to_string(),
-        by_name: false,
+        key: Key::of(name, value),
+        marker: None,
     })
 }
 
@@ -191,16 +309,21 @@ fn check_config_line(line: &str) -> Option<Hit> {
         .split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
         .filter(|t| !t.is_empty() && has_client_prefix(t))
         .collect();
-    if let Some(name) = prefixed.iter().find(|t| name_marks_secret(t)) {
+    if let Some((name, marker)) = prefixed
+        .iter()
+        .find_map(|t| secret_marker(t).map(|marker| (*t, marker)))
+    {
         return Some(Hit {
-            name: (*name).to_string(),
-            by_name: true,
+            name: name.to_string(),
+            key: Key::of(name, line),
+            marker: Some(marker),
         });
     }
     let first = prefixed.first()?;
     value_has_secret_shape(line).then(|| Hit {
         name: (*first).to_string(),
-        by_name: false,
+        key: Key::of(first, line),
+        marker: None,
     })
 }
 
@@ -213,9 +336,28 @@ fn has_client_prefix(name: &str) -> bool {
     CLIENT_PREFIXES.iter().any(|p| upper.starts_with(p))
 }
 
-fn name_marks_secret(name: &str) -> bool {
+/// What in `name` marks the service-role or secret Supabase key, in the words the message uses.
+fn secret_marker(name: &str) -> Option<&'static str> {
     let upper = name.to_ascii_uppercase();
-    SECRET_NAME_FRAGMENTS.iter().any(|f| upper.contains(f))
+    if let Some(fragment) = SECRET_NAME_FRAGMENTS.iter().find(|f| upper.contains(**f)) {
+        return Some(fragment);
+    }
+    let words: Vec<&str> = upper.split('_').filter(|w| !w.is_empty()).collect();
+    if !upper.contains("SUPABASE")
+        || words.ends_with(&["CLIENT", "SECRET"])
+        || words
+            .iter()
+            .any(|w| PUBLIC_KEY_WORDS.contains(w) || OTHER_SECRET_WORDS.contains(w))
+    {
+        return None;
+    }
+    if upper.contains("SECRET_KEY") {
+        Some("SUPABASE and SECRET_KEY")
+    } else if words.last() == Some(&"SECRET") {
+        Some("SUPABASE and SECRET")
+    } else {
+        None
+    }
 }
 
 fn value_has_secret_shape(text: &str) -> bool {
@@ -343,6 +485,228 @@ mod tests {
         assert_eq!(vs.len(), 1, "{vs:#?}");
         assert_eq!(vs[0].file, "next.config.mjs");
         assert_eq!(vs[0].line, 3);
+    }
+
+    /// Every file kind the checker reads beside `.env*`, one path per interest glob.
+    const BUILD_SETTINGS_FILES: &[&str] = &[
+        "next.config.mjs",
+        "vite.config.ts",
+        "nuxt.config.ts",
+        "app.config.ts",
+        "app.json",
+        "eas.json",
+        "vercel.json",
+        "netlify.toml",
+    ];
+
+    #[test]
+    fn the_new_secret_key_name_fires_in_an_env_file_even_with_no_value() {
+        let f = files(&[(
+            ".env",
+            "NEXT_PUBLIC_SUPABASE_URL=https://abcdefghij.supabase.co\nNEXT_PUBLIC_SUPABASE_SECRET_KEY=\n",
+        )]);
+        let vs = run(&f);
+        assert_eq!(vs.len(), 1, "{vs:#?}");
+        let v = &vs[0];
+        assert_eq!(v.rule_id, RULE_SERVICE_ROLE_CLIENT);
+        assert_eq!((v.file.as_str(), v.line), (".env", 2));
+        assert_eq!(v.severity, SEVERITY_CRITICAL);
+        assert_eq!(v.grade, ViolationGrade::Defect);
+        assert_eq!(v.object.as_deref(), Some("NEXT_PUBLIC_SUPABASE_SECRET_KEY"));
+        assert!(v.message.contains("`NEXT_PUBLIC_SUPABASE_SECRET_KEY`"));
+    }
+
+    #[test]
+    fn the_new_secret_key_name_fires_in_every_build_settings_file() {
+        for path in BUILD_SETTINGS_FILES {
+            let f = files(&[(path, "\"NEXT_PUBLIC_SUPABASE_SECRET_KEY\": \"\"\n")]);
+            let vs = run(&f);
+            assert_eq!(vs.len(), 1, "{path}: {vs:#?}");
+            assert_eq!(
+                vs[0].object.as_deref(),
+                Some("NEXT_PUBLIC_SUPABASE_SECRET_KEY"),
+                "{path}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_new_secret_key_names_fire_behind_every_client_prefix() {
+        for prefix in CLIENT_PREFIXES {
+            for name in [
+                "SUPABASE_SECRET_KEY",
+                "SUPABASE_SECRET_KEYS",
+                "SUPABASE_SECRET",
+                "MY_SUPABASE_PROD_SECRET_KEY",
+            ] {
+                let f = files(&[(".env.example", &format!("{prefix}{name}=\n"))]);
+                let vs = run(&f);
+                assert_eq!(vs.len(), 1, "{prefix}{name}: {vs:#?}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_secret_key_name_without_a_client_prefix_does_not_fire() {
+        let value = planted(SecretShape::SupabaseSecretKey).value;
+        let mut f = files(&[(
+            ".env",
+            &format!("SUPABASE_SECRET_KEY={value}\nSUPABASE_SECRET_KEYS=\nSUPABASE_SECRET=\n"),
+        )]);
+        for path in BUILD_SETTINGS_FILES {
+            f.push((
+                (*path).to_string(),
+                "\"SUPABASE_SECRET_KEY\": \"\"\n".to_string(),
+            ));
+        }
+        assert!(run(&f).is_empty(), "{:#?}", run(&f));
+    }
+
+    #[test]
+    fn a_public_key_name_or_another_services_secret_stays_silent() {
+        for name in [
+            "SUPABASE_KEY",
+            "SUPABASE_ANON_KEY",
+            "SUPABASE_PUBLISHABLE_KEY",
+            "SUPABASE_PUBLISHABLE_DEFAULT_KEY",
+            // A public key whose name also says "not the secret one".
+            "SUPABASE_PUBLISHABLE_NOT_SECRET_KEY",
+            "SUPABASE_ANON_NOT_SECRET",
+            // "SECRET" is neither followed by KEY nor the last word.
+            "SUPABASE_SECRET_SANTA_TABLE",
+            // The secret of another service, beside Supabase or on its own.
+            "STRIPE_SECRET_KEY",
+            "CLERK_SECRET_KEY",
+            "SUPABASE_STRIPE_SECRET_KEY",
+            "SUPABASE_AUTH_GOOGLE_SECRET",
+            "SUPABASE_AUTH_KEYCLOAK_CLIENT_SECRET",
+            "SUPABASE_WEBHOOK_SECRET",
+        ] {
+            for prefix in CLIENT_PREFIXES {
+                let f = files(&[
+                    (".env", &format!("{prefix}{name}=\n")),
+                    ("vercel.json", &format!("\"{prefix}{name}\": \"\"\n")),
+                ]);
+                assert!(run(&f).is_empty(), "{prefix}{name}: {:#?}", run(&f));
+            }
+        }
+    }
+
+    #[test]
+    fn the_message_names_what_marked_the_variable() {
+        for (name, marker) in [
+            ("NEXT_PUBLIC_SUPABASE_SERVICE_ROLE_KEY", "SERVICE_ROLE"),
+            ("NEXT_PUBLIC_SB_SECRET", "SB_SECRET"),
+            ("NEXT_PUBLIC_SUPABASE_SECRET_KEY", "SUPABASE and SECRET_KEY"),
+            ("NEXT_PUBLIC_SUPABASE_SECRET", "SUPABASE and SECRET"),
+        ] {
+            let vs = run(&files(&[(".env", &format!("{name}=\n"))]));
+            assert_eq!(vs.len(), 1, "{name}: {vs:#?}");
+            assert!(
+                vs[0]
+                    .message
+                    .contains(&format!("together with {marker}, so")),
+                "{name}: {}",
+                vs[0].message
+            );
+        }
+    }
+
+    #[test]
+    fn the_message_says_where_a_secret_key_is_replaced() {
+        let vs = run(&files(&[(".env", "NEXT_PUBLIC_SUPABASE_SECRET_KEY=\n")]));
+        assert_eq!(vs.len(), 1, "{vs:#?}");
+        assert!(
+            vs[0].message.contains("Settings > API Keys"),
+            "{}",
+            vs[0].message
+        );
+    }
+
+    fn message_for(line: &str) -> String {
+        let hits = run(&files(&[("apps/web/.env", line)]));
+        assert_eq!(hits.len(), 1, "{line}: {hits:?}");
+        hits[0].message.clone()
+    }
+
+    #[test]
+    fn a_leaked_legacy_key_is_told_every_step_that_closes_it() {
+        for line in [
+            "NEXT_PUBLIC_SUPABASE_SERVICE_ROLE_KEY=\n".to_string(),
+            format!(
+                "VITE_BACKEND={}\n",
+                planted(SecretShape::SupabaseServiceRoleJwt).value
+            ),
+        ] {
+            let message = message_for(&line);
+            // Disabling the legacy keys stops the anon key too, so the clients move first.
+            let clients = message.find("move the browser and mobile clients from the anon key");
+            let disable = message.find("disable the legacy keys");
+            let revoke = message.find("revoke the legacy JWT secret");
+            assert!(
+                clients.is_some() && clients < disable && disable < revoke,
+                "{message}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_leaked_secret_key_is_told_nothing_about_the_legacy_keys() {
+        for line in [
+            "NEXT_PUBLIC_SUPABASE_SECRET_KEY=\n",
+            "NEXT_PUBLIC_SB_SECRET=\n",
+        ] {
+            let message = message_for(line);
+            assert!(message.contains("Settings > API Keys"), "{message}");
+            assert!(!message.contains("legacy"), "{message}");
+        }
+    }
+
+    #[test]
+    fn the_jwt_secret_is_named_for_what_it_is_and_gets_its_own_fix() {
+        for name in [
+            "NEXT_PUBLIC_SUPABASE_JWT_SECRET",
+            "VITE_SUPABASE_JWT_SECRET",
+        ] {
+            let message = message_for(&format!("{name}=\n"));
+            assert!(
+                message.contains("puts the project's legacy JWT secret behind"),
+                "{message}"
+            );
+            assert!(
+                message.contains("signs the project's access tokens"),
+                "{message}"
+            );
+            assert!(
+                message.contains("A new API key does not change it"),
+                "{message}"
+            );
+            assert!(
+                message.contains("revoke the legacy JWT secret"),
+                "{message}"
+            );
+            assert!(!message.contains("service-role / secret key"), "{message}");
+        }
+    }
+
+    #[test]
+    fn a_client_secret_is_another_services_and_a_client_secret_key_is_not() {
+        assert!(run(&files(&[(
+            ".env",
+            "VITE_SUPABASE_AUTH_ACME_CLIENT_SECRET=\n"
+        )]))
+        .is_empty());
+        assert_eq!(
+            run(&files(&[(".env", "VITE_SUPABASE_CLIENT_SECRET_KEY=\n")])).len(),
+            1
+        );
+        // The shared secret of a scheduled job or of an auth hook is not the project's key.
+        for name in ["VITE_SUPABASE_CRON_SECRET", "VITE_SUPABASE_HOOKS_SECRET"] {
+            assert!(
+                run(&files(&[(".env", &format!("{name}=\n"))])).is_empty(),
+                "{name}"
+            );
+        }
     }
 
     #[test]
