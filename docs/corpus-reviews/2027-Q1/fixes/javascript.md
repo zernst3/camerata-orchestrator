@@ -7,8 +7,6 @@ table by the session that made the fix. The number says what changes in a report
 2. a missed real problem is reported
 3. nothing changes in what is reported
 
-`CORPUS_LOCK.toml` and the generated files are not in this branch.
-
 ## Fixed
 
 ### First wave: the 15 that change what is reported
@@ -91,14 +89,42 @@ For the other rules a model reads the text and no check in code exists. Their te
 is named as conforming, and the unsafe one is still named as the fault. No paid model call was made, so
 what a model reports with the new text has not been measured.
 
-### For the session that combines the areas
+### The code cases for the run with a real model
 
-- Remake `crates/rules/CORPUS_LOCK.toml` and the generated files.
-- Remake the golden of
-  `report_export::count_surfaces_drift_tests::every_count_of_the_pdf_data_the_workbook_and_the_json_is_as_it_was_before_285`
-  with `CAMERATA_WRITE_COUNT_SURFACES=1`. It fails on any rule change, because the export carries the
-  version of the library and the titles of the sources. With the old rules it passes on this branch,
-  and its first check, that no count moved, passes with the new ones.
+Each of the 17 rules that change what is reported has one correct and one unsafe piece of code in
+`crates/rules/tests/fixtures/corpus_fix_javascript/`, named `<case>_right` and `<case>_unsafe`. The two
+differ by the fault, and the unsafe one uses the function the rule's text names where it names one
+(`use` in a try block, an Effect Event next to a missing dependency, a model next to a changed prop).
+Put `versions.package.json` next to a case as `package.json`: the answers for TypeScript and Angular
+depend on the version. `crates/rules/tests/javascript_2027_q1_code_cases.rs` holds that every unsafe
+case has a fault its rule names and that its correct twin does not. **No model has judged them yet.**
+
+Five of the rules are of the kind `decision`: JAVASCRIPT-REDUX-SERIALIZABLE-STATE-1,
+JAVASCRIPT-ANGULAR-STANDALONE-COMPONENTS-1, JAVASCRIPT-ANGULAR-TYPED-HTTPCLIENT-1,
+JAVASCRIPT-ANGULAR-AVOID-LOGIC-IN-TEMPLATES-1 and JAVASCRIPT-ANGULAR-ONPUSH-CHANGE-DETECTION-1. Their
+unsafe case breaks the option the library recommends. It is reported when the project chose that option.
+The ruling on #1221 says that a free choice must never read as a fault, so silence is the right answer
+for these five when the project chose the other option.
+
+| Rule | Correct case | Expected | Unsafe case | Expected |
+|---|---|---|---|---|
+| JAVASCRIPT-REACT-EXHAUSTIVE-DEPS-1 | `exhaustive_deps_right.tsx` | silent | `exhaustive_deps_unsafe.tsx` | reported: the effect reads `roomId` and the array is empty |
+| JAVASCRIPT-REACT-RULES-OF-HOOKS-1 | `rules_of_hooks_right.tsx` | silent | `rules_of_hooks_unsafe.tsx` | reported: `use` is called in a try block |
+| JAVASCRIPT-TYPESCRIPT-STRICT-MODE-1 | `strict_mode_right.tsconfig.json` | silent | `strict_mode_unsafe.tsconfig.json` | reported: `"strict": false` |
+| JAVASCRIPT-NEXT-DUAL-API-1 | `next_dual_api_right.tsx` | silent | `next_dual_api_unsafe.tsx` | reported: the fetcher of SWR is a raw `fetch` |
+| JAVASCRIPT-TESTING-DETERMINISTIC-1 | `testing_deterministic_right.tsx` | silent | `testing_deterministic_unsafe.tsx` | reported: a sleep of 500 ms on the real clock |
+| JAVASCRIPT-NO-VAR-1 | `no_var_right.ts` | silent | `no_var_unsafe.ts` | reported: a `var` outside `declare global` |
+| JAVASCRIPT-VUE-SCOPED-STYLES-1 | `vue_scoped_styles_right.vue` | silent | `vue_scoped_styles_unsafe.vue` | reported: a style block that nothing scopes |
+| JAVASCRIPT-VUE-COMPUTED-OVER-METHODS-1 | `vue_computed_right.vue` | silent | `vue_computed_unsafe.vue` | reported: a method without an argument derives a total |
+| JAVASCRIPT-VUE-PROPS-DOWN-EVENTS-UP-1 | `vue_props_down_right.vue` | silent | `vue_props_down_unsafe.vue` | reported: a child changes an object it got as a prop |
+| JAVASCRIPT-ANGULAR-SUBSCRIPTION-CLEANUP-1 | `angular_subscription_right.ts` | silent | `angular_subscription_unsafe.ts` | reported: nothing ends the subscription |
+| JAVASCRIPT-ANGULAR-ONPUSH-CHANGE-DETECTION-1 | `angular_onpush_right.ts` | silent | `angular_onpush_unsafe.ts` | reported: `ChangeDetectionStrategy.Eager` |
+| JAVASCRIPT-ANGULAR-STANDALONE-COMPONENTS-1 | `angular_standalone_right.ts` | silent | `angular_standalone_unsafe.ts` | reported: the component is declared in an NgModule |
+| JAVASCRIPT-ANGULAR-AVOID-LOGIC-IN-TEMPLATES-1 | `angular_template_logic_right.ts` | silent | `angular_template_logic_unsafe.ts` | reported: chained conditions and nested ternaries in the template |
+| JAVASCRIPT-REDUX-SERIALIZABLE-STATE-1 | `redux_serializable_right.ts` | silent | `redux_serializable_unsafe.ts` | reported: a `Date` in the state, with the check switched off |
+| JAVASCRIPT-ANGULAR-ROUTE-GUARDS-1 | `angular_route_guard_right.ts` | silent | `angular_route_guard_unsafe.ts` | reported: the check stands in `ngOnInit` and the route has no guard |
+| JAVASCRIPT-ANGULAR-DI-CONSTRUCTOR-OR-INJECT-1 | `angular_di_right.ts` | silent | `angular_di_unsafe.ts` | reported: `new` on a service in a component |
+| JAVASCRIPT-ANGULAR-TYPED-HTTPCLIENT-1 | `angular_http_right.ts` | silent | `angular_http_unsafe.ts` | reported: the component injects `HttpClient` |
 
 ### JAVASCRIPT-NEXT-ROUTE-PLACEMENT-1 does not report today
 
@@ -151,7 +177,6 @@ JAVASCRIPT-NEXT-ROUTE-PLACEMENT-1 added to the first wave as a fact. All three a
 names their prefixes. No correction depends on these pages, and what the rule says about those three
 tools is unchanged and was not checked. Pages at `github.com` were opened as the same file at
 `raw.githubusercontent.com`.
-
 
 ## The changed sentences in full
 
