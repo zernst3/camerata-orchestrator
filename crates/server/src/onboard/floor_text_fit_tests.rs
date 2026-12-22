@@ -36,8 +36,8 @@ fn code_the_texts_call_correct_is_held_and_not_asserted() {
     for (path, content) in [
         ("src/db.ts", "const r = await sql`SELECT * FROM t WHERE id = ${id}`;\n"),
         ("src/db.ts", "const q = `SELECT * FROM t WHERE id IN (${ids.map(() => '?').join(',')})`;\n"),
-        ("app/db.py", "cur.execute(f\"SELECT * FROM {User._meta.db_table} WHERE id = %s\", [i])\n"),
-        ("app/db.py", "cur.execute(f\"SELECT * FROM t LIMIT {int(n)}\")\n"),
+        ("app/db.py", "t = User._meta.db_table\ncur.execute(f\"SELECT * FROM {t} WHERE id = %s\", [i])\n"),
+        ("app/db.py", "n = int(n)\ncur.execute(f\"SELECT * FROM t LIMIT {n}\")\n"),
         ("src/net.ts", "const o = process.env.NODE_ENV === 'production' ? {} : { rejectUnauthorized: false };\n"),
         ("app/cfg.py", "cfg = yaml.load(\n    text,\n    Loader=yaml.SafeLoader,\n)\n"),
         (".env", "PORT=3000\nNEXT_PUBLIC_SITE=https://example.com\n"),
@@ -64,7 +64,7 @@ fn a_fault_keeps_its_row() {
     };
     one(
         "app/v.py",
-        "def v(request):\n    cur.execute(f\"SELECT * FROM t WHERE id = {request.GET['id']}\")\n",
+        "def v(request):\n    i = request.GET['id']\n    cur.execute(f\"SELECT * FROM t WHERE id = {i}\")\n",
         "SEC-NO-RAW-SQL-CONCAT-1",
     );
     one(
@@ -103,7 +103,7 @@ fn an_open_question_is_held_and_not_asserted() {
 
 #[test]
 fn an_access_key_id_without_its_secret_is_low() {
-    let content = format!("const id = '{}{}';\n", "AK", "IA2FAKEFAKEFAKE4");
+    let content = format!("const id = '{}{}';\n", "AK", "IA2FAKEFAKEFAKEFA4");
     let found = audit_content("me/app", "src/s3.ts", &content);
     assert_eq!(found.len(), 1);
     assert_eq!(found[0].severity, "low");
