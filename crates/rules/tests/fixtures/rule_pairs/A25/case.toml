@@ -44,3 +44,11 @@ folder = "growing_table"
 rule = "SQL-DB-INDEX-1"
 file = "supabase/migrations/20260901090000_orders.sql"
 at = "customer_id uuid not null references customers (id)"
+
+[[app]]
+folder = "comment_without_a_reason"
+
+[[app.report]]
+rule = "SQL-DB-INDEX-1"
+file = "supabase/migrations/20260901090000_shipments.sql"
+at = "customer_id uuid not null references customers (id)"
