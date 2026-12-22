@@ -403,6 +403,20 @@ const FIXES: &[Fix] = &[
             "LLM02:2025",
         ],
     },
+    Fix {
+        rule: "IAC-TERRAFORM-DATABASE-EXPOSURE-1",
+        silent: &[
+            "`aws_db_instance` and `aws_rds_cluster_instance` resources set `publicly_accessible = false` or leave it unset",
+            "sets `publicly_accessible = false`, or leaves it unset on version 6 or newer of the AWS provider",
+        ],
+        reported: &[
+            "an `aws_redshift_cluster` that leaves `publicly_accessible` unset while the project pins the AWS provider below version 6",
+            "`publicly_accessible = true` on an Amazon RDS or Amazon Redshift resource",
+        ],
+        gone: &[
+            "An unset `publicly_accessible` argument is not a fault. An Azure",
+        ],
+    },
 ];
 
 /// Everything of `rule` that an inspection hands to the model.
