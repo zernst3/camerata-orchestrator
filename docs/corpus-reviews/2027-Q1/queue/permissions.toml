@@ -1,0 +1,248 @@
+# Corpus review Q1 2027: permissions. Sweep 1, read on 2026-12-22. Proposals only: no rule was changed.
+#
+# COUNTS: 6 rules. CURRENT 0, SHIFTED 1, UNCERTAIN 5
+# (of the UNCERTAIN: 4 need a decision and 1 only wait for a source not reachable from here).
+# CURRENT rules with a side remark: 0.
+#
+# ===== SHIFTED (1) =====
+#
+# ARCH-TOKEN-REFRESH-ROTATION-1 (v5)
+#   CWE-613 is deprecated and points to CWE-1462 and its children. The text also makes one
+#   design the only right one. Microsoft's identity platform does not revoke a used refresh
+#   token and issues access tokens of up to 28 hours that are revoked "in near real time" after
+#   a critical event. The rule reports both as faults.
+#   Replaced by: CWE-1463 and CWE-1464 in place of CWE-613. For the design: short access tokens
+#   or revocable ones, with rotation as one of several answers.
+#   Since: CWE 5.0, October 2026
+#   Proposed change, sources:
+#     - CWE-613: Insufficient Session Expiration
+#     + CWE-1463: Insufficient Session Timeout
+#   Proposed addition, sources:
+#     + CWE-1464: Improper Session Invalidation,
+#     + https://cwe.mitre.org/data/definitions/1464.html
+#   Proposed change, kind:
+#     - defect
+#     + default_with_exceptions
+#   Proposed change, option default, directive:
+#     - Access tokens are issued with a short expiry (minutes, not hours or days) and are not
+#     - individually revocable: their short lifetime is the entire revocation mechanism, so no
+#     - blocklist is needed for them specifically.
+#     + Access tokens are issued with a short expiry (minutes, not hours or days). Longer
+#     + lifetimes are acceptable when the API checks revocation events. Logout, a password
+#     + change and a blocked account end access at once wherever the data needs it.
+#   Proposed addition, qualifies:
+#     + Not in scope: applications with a server-side session and applications whose tokens come
+#     + from an outside identity provider that sets the lifetimes.
+#   Also: RFC 6749 names rotation as an example of how to detect abuse and not as a duty. The
+#   rule links an IETF draft. Whether it has become an RFC could not be checked from here.
+#
+# ===== UNCERTAIN: a decision for the owner (4) =====
+#
+# ARCH-FETCH-THEN-AUTHORIZE-1 (v4)
+#   Microsoft confirms the reason: a check that runs before the resource is loaded "doesn't
+#   suffice" for resource-based rules. It does the check inside the handler with a normal
+#   result, which this rule calls a fault. It nowhere asks for a special authorized type.
+#   ARCH-MIDDLEWARE-FIRST-1 asks for the opposite place.
+#   Question: Which of the two rules wins? And is a query that only returns rows the user may
+#   see (an owner filter or row security in the database) accepted? It is safe and has no
+#   separate authorization step, so the rule would report it.
+#   Proposed change, option default, directive:
+#     - A dedicated authorization step reads the fetched resource, applies the policy and on
+#     - success produces a value whose type marks it as authorized. Business logic accepts only
+#     - that authorized-typed value, so an unauthorized resource cannot reach it.
+#     + A dedicated authorization step reads the fetched resource and applies the policy. Where
+#     + the language makes it cheap, success produces a value whose type marks it as authorized.
+#     + A query or a database policy that returns only rows the caller may see meets this rule
+#     + too.
+#
+# ARCH-SERVER-AUTHZ-1 (v4)
+#   The security half is confirmed: Microsoft says client code "can't be trusted" to enforce
+#   access and that hiding a button is no check. The other half is our own design: no opened
+#   source calls it a defect when the UI reads a role to hide a button, as long as the server
+#   checks as well. Microsoft's own components do that.
+#   Question: Split the rule? A missing check on the server is a serious defect. Permission
+#   flags in each response are a choice. Today both carry the same label and the fault option
+#   describes only the harmless half.
+#   Proposed change, kind:
+#     - defect
+#     + decision
+#   Proposed addition, qualifies:
+#     + The defect that matters is an action without a check on the server. A UI that reads
+#     + roles for display while the server enforces the same rule is no defect.
+#   Also: The source is the chapter number of the ASVS and the page was not reachable, so the
+#   current number needs a look. A second rule, SUPABASE-FUNC-PRIVILEGED-NO-AUTHZ-1, cites the
+#   same chapter.
+#
+# PROC-MIGRATION-ROLE-GRANTS-1 (v4)
+#   No outside standard: the rule has no source and is marked as policy. It also sits badly with
+#   ARCH-EXPAND-CONTRACT-1, which says "Migrations are schema-only". Grants for roles are data.
+#   Question: Keep it as a house rule that is never reported to a client as a defect? And add an
+#   exception for reference data in ARCH-EXPAND-CONTRACT-1?
+#
+# PROC-PERMISSION-CONFIG-1 (v4)
+#   No outside standard: the rule has no source and is marked as policy. It is still labelled a
+#   defect although it describes how to sort a support request, which no inspection of code can
+#   see.
+#   Question: Change the kind to decision?
+#   Proposed change, kind:
+#     - defect
+#     + decision
+#
+# ===== UNCERTAIN: source not reachable from here (1) =====
+#
+# PROC-HIDE-DEAD-END-1 (v4)
+#   Source not reachable from here: the only source is an article at Smashing Magazine.
+#   Microsoft confirms only that hiding a control is common and never replaces the check on the
+#   server.
+#   Also: The option text calls the redirect after a 403 "the bug". An endpoint must still
+#   answer 403. Say that the fault is the button and not the answer.
+#
+# ===== REMARKS ON CURRENT RULES: overclaims, severities, contradictions (0) =====
+# none
+#
+
+[[entry]]
+rule = "ARCH-FETCH-THEN-AUTHORIZE-1"
+rule_version = 4
+verdict = "UNCERTAIN"
+reason = "Microsoft confirms the reason: a check that runs before the resource is loaded \"doesn't suffice\" for resource-based rules. It does the check inside the handler with a normal result, which this rule calls a fault. It nowhere asks for a special authorized type. ARCH-MIDDLEWARE-FIRST-1 asks for the opposite place."
+
+[[entry.sources]]
+title = "Microsoft Learn: Resource-based authorization in ASP.NET Core"
+address = "https://learn.microsoft.com/en-us/aspnet/core/security/authorization/resource-based?view=aspnetcore-11.0"
+version = "2026-12-08"
+read_on = "2026-12-22"
+
+[[entry.sources]]
+title = "PostgreSQL 16.16 documentation: 5.8 Row Security Policies (read from the postgresql-doc-16 package)"
+address = "https://archive.ubuntu.com/ubuntu/pool/main/p/postgresql-16/postgresql-doc-16_16.16-0ubuntu0.24.04.1_all.deb"
+version = "16.16"
+read_on = "2026-12-22"
+
+[[entry.not_opened]]
+address = "https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html"
+why = "host not allowed by the session's network settings"
+
+[[entry.not_opened]]
+address = "https://lexi-lambda.github.io/blog/2019/11/05/parse-don-t-validate/"
+why = "host not allowed by the session's network settings"
+
+[[entry]]
+rule = "ARCH-SERVER-AUTHZ-1"
+rule_version = 4
+verdict = "UNCERTAIN"
+reason = "The security half is confirmed: Microsoft says client code \"can't be trusted\" to enforce access and that hiding a button is no check. The other half is our own design: no opened source calls it a defect when the UI reads a role to hide a button, as long as the server checks as well. Microsoft's own components do that."
+
+[[entry.sources]]
+title = "Microsoft Learn: ASP.NET Core Blazor authentication and authorization"
+address = "https://learn.microsoft.com/en-us/aspnet/core/blazor/security/?view=aspnetcore-11.0"
+version = "2026-12-02"
+read_on = "2026-12-22"
+
+[[entry.sources]]
+title = "Microsoft Learn: View-based authorization in ASP.NET Core MVC"
+address = "https://learn.microsoft.com/en-us/aspnet/core/mvc/security/authorization/views?view=aspnetcore-11.0"
+version = "2026-12-02"
+read_on = "2026-12-22"
+
+[[entry.not_opened]]
+address = "https://owasp.org/www-project-application-security-verification-standard/"
+why = "host not allowed by the session's network settings"
+
+[[entry]]
+rule = "ARCH-TOKEN-REFRESH-ROTATION-1"
+rule_version = 5
+verdict = "SHIFTED"
+reason = "CWE-613 is deprecated and points to CWE-1462 and its children. The text also makes one design the only right one. Microsoft's identity platform does not revoke a used refresh token and issues access tokens of up to 28 hours that are revoked \"in near real time\" after a critical event. The rule reports both as faults."
+replaced_by = "CWE-1463 and CWE-1464 in place of CWE-613. For the design: short access tokens or revocable ones, with rotation as one of several answers."
+since = "CWE 5.0, October 2026"
+
+[[entry.sources]]
+title = "MITRE CWE-613: DEPRECATED: Insufficient Session Expiration"
+address = "https://cwe.mitre.org/data/definitions/613.html"
+version = "CWE 5.1"
+read_on = "2026-12-22"
+
+[[entry.sources]]
+title = "MITRE CWE-1462: Improper Session Management"
+address = "https://cwe.mitre.org/data/definitions/1462.html"
+version = "CWE 5.1"
+read_on = "2026-12-22"
+
+[[entry.sources]]
+title = "MITRE CWE-1463: Insufficient Session Timeout Value"
+address = "https://cwe.mitre.org/data/definitions/1463.html"
+version = "CWE 5.1"
+read_on = "2026-12-22"
+
+[[entry.sources]]
+title = "MITRE CWE-1464: Improper Session Invalidation"
+address = "https://cwe.mitre.org/data/definitions/1464.html"
+version = "CWE 5.1"
+read_on = "2026-12-22"
+
+[[entry.sources]]
+title = "Microsoft Learn: Refresh tokens in the Microsoft identity platform"
+address = "https://learn.microsoft.com/en-us/entra/identity-platform/refresh-tokens"
+version = "2026-12-10"
+read_on = "2026-12-22"
+
+[[entry.sources]]
+title = "Microsoft Learn: Microsoft identity platform and OAuth 2.0 authorization code flow"
+address = "https://learn.microsoft.com/en-us/entra/identity-platform/v2-oauth2-auth-code-flow"
+version = "2026-12-05"
+read_on = "2026-12-22"
+
+[[entry.sources]]
+title = "Microsoft Learn: Configurable Token Lifetimes"
+address = "https://learn.microsoft.com/en-us/entra/identity-platform/configurable-token-lifetimes"
+version = "2026-12-05"
+read_on = "2026-12-22"
+
+[[entry.sources]]
+title = "Microsoft Learn: Continuous access evaluation in Microsoft Entra"
+address = "https://learn.microsoft.com/en-us/entra/identity/conditional-access/concept-continuous-access-evaluation"
+version = "2026-09-22"
+read_on = "2026-12-22"
+
+[[entry.sources]]
+title = "IETF RFC 6749: 10.4 Refresh Tokens (read from the doc-rfc-std-proposed package)"
+address = "https://archive.ubuntu.com/ubuntu/pool/multiverse/d/doc-rfc/doc-rfc-std-proposed_20230121-1_all.deb"
+version = "2012-10"
+read_on = "2026-12-22"
+
+[[entry.not_opened]]
+address = "https://datatracker.ietf.org/doc/html/rfc6749#section-10.4"
+why = "host not allowed by the session's network settings"
+
+[[entry.not_opened]]
+address = "https://datatracker.ietf.org/doc/html/draft-ietf-oauth-security-topics"
+why = "host not allowed by the session's network settings"
+
+[[entry]]
+rule = "PROC-HIDE-DEAD-END-1"
+rule_version = 4
+verdict = "UNCERTAIN"
+reason = "Source not reachable from here: the only source is an article at Smashing Magazine. Microsoft confirms only that hiding a control is common and never replaces the check on the server."
+
+[[entry.sources]]
+title = "Microsoft Learn: View-based authorization in ASP.NET Core MVC"
+address = "https://learn.microsoft.com/en-us/aspnet/core/mvc/security/authorization/views?view=aspnetcore-11.0"
+version = "2026-12-02"
+read_on = "2026-12-22"
+
+[[entry.not_opened]]
+address = "https://www.smashingmagazine.com/2024/05/hidden-vs-disabled-ux/"
+why = "host not allowed by the session's network settings"
+
+[[entry]]
+rule = "PROC-MIGRATION-ROLE-GRANTS-1"
+rule_version = 4
+verdict = "UNCERTAIN"
+reason = "No outside standard: the rule has no source and is marked as policy. It also sits badly with ARCH-EXPAND-CONTRACT-1, which says \"Migrations are schema-only\". Grants for roles are data."
+
+[[entry]]
+rule = "PROC-PERMISSION-CONFIG-1"
+rule_version = 4
+verdict = "UNCERTAIN"
+reason = "No outside standard: the rule has no source and is marked as policy. It is still labelled a defect although it describes how to sort a support request, which no inspection of code can see."
