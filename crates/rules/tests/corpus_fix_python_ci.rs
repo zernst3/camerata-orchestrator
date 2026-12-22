@@ -170,6 +170,21 @@ const FIXES: &[Fix] = &[
             "pytest documentation recommends running the suite with pytest-randomly",
         ],
     },
+    Fix {
+        rule: "PYTHON-TESTING-UNIT-LAYOUT-1",
+        silent: &[
+            "A project that has only one kind of test keeps them directly in tests/",
+            "No test files live inside the application package unless the project explicitly chose the co-located-inline layout",
+        ],
+        reported: &[
+            "Where a project has both unit tests and integration tests",
+            "mixed with production code or at the repo root",
+        ],
+        gone: &[
+            "or when the project has no clear unit/integration split",
+            "(strongly recommended for new projects using the src/ layout)",
+        ],
+    },
 ];
 
 /// Everything of `rule` that an inspection hands to the model.
