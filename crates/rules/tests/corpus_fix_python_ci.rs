@@ -210,6 +210,18 @@ const FIXES: &[Fix] = &[
             "Every test file is named test_<subject>.py",
         ],
     },
+    Fix {
+        rule: "PYTHON-DJANGO-MIGRATIONS-CHECKED-IN-1",
+        silent: &[
+            "(`--check` exists since Django 1.10 and writes no files since 4.2; add `--dry-run` on older versions)",
+        ],
+        reported: &[
+            "failing the build if a migration was left ungenerated",
+        ],
+        gone: &[
+            "(available since Django 3.1)",
+        ],
+    },
 ];
 
 /// Everything of `rule` that an inspection hands to the model.
