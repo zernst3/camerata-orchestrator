@@ -1,6 +1,6 @@
 id = "ARCH-FETCH-THEN-AUTHORIZE-1"
-version = 4
-title = "Authorization reads the fetched resource and produces an authorized-typed value"
+version = 5
+title = "Access to one record is checked against that record, before anything is done with it"
 domain = "permissions"
 layer = "universal"
 enforcement = "structured"
@@ -28,14 +28,14 @@ title = "Alexis King: Parse, Don't Validate"
 [decision]
 question = "Where does per-resource authorization happen relative to fetching the resource and running business logic?"
 default = "fetch-then-authorize"
-why = "Many authorization decisions depend on the resource itself: who owns it, what state it is in, which organization it belongs to. A check that runs before the resource is loaded cannot see those facts, so it either under-checks (authorizes on the request alone and lets ownership violations through) or duplicates a fetch. Loading the resource first, then authorizing against it, and then handing business logic a value whose type encodes that the check passed makes the authorization a precondition the rest of the code can trust. Scattering ad hoc checks inside business logic works but spreads the policy across the codebase and makes it easy to forget one path. Authorizing only on the request shape before any fetch cannot enforce resource-level rules at all."
+why = "Many authorization decisions depend on the resource itself: who owns it, what state it is in, which organization it belongs to. A check that runs before the resource is loaded cannot see those facts, so it either under-checks (authorizes on the request alone and lets ownership violations through) or duplicates a fetch. Loading the resource first and then authorizing against it answers the question from the facts, and so does a query that finds only the rows of the caller. A type that encodes the passed check makes it a precondition the rest of the code can trust. Scattering ad hoc checks inside business logic works but spreads the policy across the codebase and makes it easy to forget one path. Authorizing only on the request shape before any fetch cannot enforce resource-level rules at all."
 
 [[option]]
 id = "fetch-then-authorize"
 label = "fetch the resource, authorize against it, pass an authorized value"
-directive = "Per-resource authorization runs after the resource is fetched and before business logic runs. A dedicated authorization step reads the fetched resource, applies the policy and on success produces a value whose type marks it as authorized. Business logic accepts only that authorized-typed value, so an unauthorized resource cannot reach it. The fetch-authorize-act order is fixed; business logic never re-checks and never receives an unchecked resource."
+directive = "Whether the caller may touch one particular record is decided from that record, before anything is done with the record. A plain check right after the record is loaded is fine, and so is a query limited to the caller's rows (by the owner or the team in its condition, or by a row level security policy that names the caller). A type that marks the record as authorized is the strongest form, because the code after it can't receive an unchecked record. A role or a signed in caller alone is not enough where the records belong to different people."
 remediation = """
-Move the authorization check to run after the resource is fetched and before the business logic that acts on it, producing a value whose type marks it as authorized and have the business logic accept only that authorized value rather than checking permissions inline wherever it happens to need a decision. Verify by confirming the business logic function's signature cannot be called with an unauthorized value, and that a request for a resource the caller can't access is rejected before any business logic runs.
+Load the record, check that this caller may touch it and only then act on it, or limit the query to the caller's rows, so that a record of somebody else is not found. Where many functions work on the record, a type that marks it as authorized keeps an unchecked one out. Verify by confirming that a request for a record the caller can't access is rejected and changes nothing.
 """
 why = "Resource-level policy can only be evaluated once the resource is loaded, and encoding the passed check in the type makes authorization a precondition the rest of the code can rely on."
 
@@ -43,12 +43,12 @@ why = "Resource-level policy can only be evaluated once the resource is loaded, 
 id = "checks-in-business-logic"
 violates = true
 label = "ad hoc checks inside business logic"
-directive = "Business logic fetches the resource and performs authorization checks inline wherever a decision is needed, without a dedicated authorization step or an authorized-typed value."
+directive = "Each piece of business logic decides for itself whether it checks the caller, and at least one path acts on a record that nobody checked."
 why = "The policy is scattered across every code path, so a check is easy to omit on one branch and hard to audit, even though each individual check works."
 
 [[option]]
 id = "request-only-authz"
 violates = true
 label = "authorize on the request before fetching"
-directive = "Authorization is decided entirely from the request (caller identity, route and parameters) before the resource is loaded, and the resource is fetched only after the request-level check passes."
+directive = "Authorization is decided entirely from the request (caller identity, route and parameters) before the record is loaded, although the records belong to different people, and the query isn't limited to the caller's rows."
 why = "Cannot enforce ownership or resource-state rules, because the deciding facts live in the resource that has not been loaded yet."

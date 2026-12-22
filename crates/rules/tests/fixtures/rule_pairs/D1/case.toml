@@ -1,0 +1,43 @@
+entry = "D1"
+
+[[says]]
+rule = "ARCH-MIDDLEWARE-FIRST-1"
+in = "finder"
+silent = ["or in each handler, where the framework has no middleware for a single route or where it must not be the only check"]
+reported = ["Whether the caller is signed in and holds a role is checked in middleware", "whether the caller may touch one particular record is checked after that record is loaded"]
+
+[[says]]
+rule = "ARCH-FETCH-THEN-AUTHORIZE-1"
+in = "finder"
+silent = ["A plain check right after the record is loaded is fine", "a query limited to the caller's rows", "A type that marks the record as authorized is the strongest form"]
+reported = ["before anything is done with the record", "A role or a signed in caller alone is not enough"]
+gone = ["Business logic accepts only that authorized-typed value", "produces an authorized-typed value"]
+
+[[says]]
+rule = "ARCH-FETCH-THEN-AUTHORIZE-1"
+in = "fix"
+silent = ["limit the query to the caller's rows"]
+reported = ["a request for a record the caller can't access is rejected"]
+gone = ["cannot be called with an unauthorized value"]
+
+[[says]]
+rule = "ARCH-FETCH-THEN-AUTHORIZE-1"
+in = "option:checks-in-business-logic"
+reported = ["at least one path acts on a record that nobody checked"]
+
+[[says]]
+rule = "ARCH-FETCH-THEN-AUTHORIZE-1"
+in = "option:request-only-authz"
+silent = ["the query isn't limited to the caller's rows"]
+
+[[app]]
+folder = "plain_check_and_limited_query"
+silent_for = ["ARCH-MIDDLEWARE-FIRST-1", "ARCH-FETCH-THEN-AUTHORIZE-1", "ARCH-SERVER-AUTHZ-1"]
+
+[[app]]
+folder = "nobody_asks_whose_record"
+
+[[app.report]]
+rule = "ARCH-FETCH-THEN-AUTHORIZE-1"
+file = "app/api/projects/[id]/route.ts"
+at = "if (!project) return"
