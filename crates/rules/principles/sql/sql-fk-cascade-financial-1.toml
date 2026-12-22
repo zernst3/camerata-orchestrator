@@ -1,5 +1,5 @@
 id = "SQL-FK-CASCADE-FINANCIAL-1"
-version = 6
+version = 7
 title = "A financial, audit or historical record is never deleted by a cascade from a user, session, cart or other routinely deleted row"
 domain = "sql"
 layer = "universal"
@@ -18,7 +18,7 @@ candidates = { locator = "sql_tables" }
 min_severity = "high"
 default = true
 verification = "grounded"
-qualifies = "Enforced by a scan over FOREIGN KEY declarations (REFERENCES clauses or the ORM's FK helper) for `ON DELETE CASCADE` where the REFERENCING table (the one holding the foreign key, whose rows the cascade deletes) has a name or column shape that suggests financial, audit or historical semantics (invoices, payments, transactions, orders, ledger_entries, audit_log, charges, receipts, statements) and the REFERENCED table (whose deleted row triggers the cascade) is a routine, user-mutable table (a user, a session, a cart, a profile). Conformance holds when such a relationship uses `ON DELETE RESTRICT` (or `NO ACTION`, or a nullable foreign key with `ON DELETE SET NULL`) instead. Not reported: a foreign key held by a routine table that points to a financial record, because deleting the routine row leaves that record in place, and a line item that belongs to its own parent record. A cascade whose table naming is ambiguous is `needs_review` rather than asserted."
+qualifies = "Enforced by a scan over FOREIGN KEY declarations (REFERENCES clauses or the ORM's FK helper) for `ON DELETE CASCADE` where the REFERENCING table (the one holding the foreign key, whose rows the cascade deletes) has a name or column shape that suggests financial, audit or historical semantics (invoices, payments, transactions, orders, ledger_entries, audit_log, charges, receipts, statements) and the REFERENCED table (whose deleted row triggers the cascade) is a routine, user-mutable table (a user, a session, a cart, a profile). Conformance holds when such a relationship uses `ON DELETE RESTRICT` (or `NO ACTION`, or a nullable foreign key with `ON DELETE SET NULL`) instead. An audit table with `ON DELETE SET NULL` conforms only when each entry also keeps a value that names the actor in a column of its own, such as the former user's id. Not reported: a foreign key held by a routine table that points to a financial record, because deleting the routine row leaves that record in place, and a line item that belongs to its own parent record. A cascade whose table naming is ambiguous is `needs_review` rather than asserted."
 
 [[sources]]
 url = "https://www.postgresql.org/docs/current/ddl-constraints.html"
@@ -67,12 +67,17 @@ user-mutable table (a user, session, cart or profile) never uses `ON DELETE CASC
 DELETE RESTRICT` or `NO ACTION`, or a nullable foreign key with `ON DELETE SET NULL`. Deleting the
 user or the session then either stops until the record is handled or leaves the record in place
 without the link.
+On an audit table `ON DELETE SET NULL` is right only when each entry also keeps a value that names the actor in a column of its own, because the entry would no longer say who acted.
+The former user's id is enough. It need not be a name or an email address, because people may ask to be erased.
 """
 remediation = """
 Change the foreign key on `<referencing-table>` that points to `<referenced-table>` from `ON DELETE
 CASCADE` to `ON DELETE RESTRICT` or, where the link is optional, to a nullable column with `ON
 DELETE SET NULL`. If rows of `<referenced-table>` are deleted as routine cleanup, decide in that
-job what happens to the linked records first. Verify by deleting a row of `<referenced-table>` and
+job what happens to the linked records first. On an audit table,
+`ON DELETE SET NULL` changes the old entry, and the deletion fails where a trigger forbids changes to the log. There,
+write the actor's id into a second column without a foreign key when the entry is made, or keep only that column and drop the foreign key.
+Verify by deleting a row of `<referenced-table>` and
 confirming that the financial or audit row is still there or that the delete is refused.
 """
 effort = "medium"

@@ -1,0 +1,43 @@
+entry = "A28"
+
+[[says]]
+rule = "SQL-FK-CASCADE-FINANCIAL-1"
+in = "finder"
+silent = [
+    "each entry also keeps a value that names the actor in a column of its own",
+    "The former user's id is enough. It need not be a name or an email address",
+]
+reported = [
+    "On an audit table `ON DELETE SET NULL` is right only when",
+    "never uses `ON DELETE CASCADE`",
+]
+
+[[says]]
+rule = "SQL-FK-CASCADE-FINANCIAL-1"
+in = "qualifies"
+silent = ["An audit table with `ON DELETE SET NULL` conforms only when each entry also keeps a value that names the actor"]
+
+[[says]]
+rule = "SQL-FK-CASCADE-FINANCIAL-1"
+in = "fix"
+silent = ["write the actor's id into a second column without a foreign key when the entry is made"]
+reported = [
+    "`ON DELETE SET NULL` changes the old entry",
+    "the deletion fails where a trigger forbids changes to the log",
+]
+
+[[app]]
+folder = "id_kept"
+silent_for = ["SQL-FK-CASCADE-FINANCIAL-1", "SQL-PRIVILEGED-WRITE-AUDIT-1"]
+
+[[app]]
+folder = "id_without_link"
+silent_for = ["SQL-FK-CASCADE-FINANCIAL-1", "SQL-PRIVILEGED-WRITE-AUDIT-1"]
+
+[[app]]
+folder = "actor_lost"
+
+[[app.report]]
+rule = "SQL-FK-CASCADE-FINANCIAL-1"
+file = "supabase/migrations/20260901090000_audit.sql"
+at = "actor_id uuid references auth.users (id) on delete set null"
