@@ -109,7 +109,9 @@ pub(super) fn unwrap(mut node: Node<'_>) -> Node<'_> {
 pub(super) fn assigned_key(call: Node<'_>, source: &str) -> Option<String> {
     let mut value = call;
     let mut parent = value.parent()?;
-    while matches!(parent.kind(), "await" | "parenthesized_expression") {
+    while matches!(parent.kind(), "await" | "parenthesized_expression")
+        || result_branch(parent, value)
+    {
         value = parent;
         parent = value.parent()?;
     }
@@ -127,6 +129,75 @@ pub(super) fn assigned_key(call: Node<'_>, source: &str) -> Option<String> {
         "as_pattern" => parent
             .child_by_field_name("alias")
             .map(|a| text(a, source).split_whitespace().collect()),
+        _ => None,
+    }
+}
+
+/// Whether `value` is one of the result branches of a conditional expression or a boolean
+/// operator (`and`, `or`), which an assignment can take as its value.
+fn result_branch(parent: Node<'_>, value: Node<'_>) -> bool {
+    let is_field = |field: &str| {
+        parent
+            .child_by_field_name(field)
+            .is_some_and(|f| f.id() == value.id())
+    };
+    match parent.kind() {
+        "conditional_expression" => {
+            let children: Vec<Node<'_>> = named_children(parent)
+                .into_iter()
+                .filter(|c| c.kind() != "comment")
+                .collect();
+            children.first().is_some_and(|c| c.id() == value.id())
+                || children.last().is_some_and(|c| c.id() == value.id())
+        }
+        "boolean_operator" => is_field("left") || is_field("right"),
+        _ => false,
+    }
+}
+
+/// The branch of each conditional expression or boolean operator that `node` is not, along the
+/// walk from the call to the name it is stored in.
+pub(super) fn conditional_siblings<'t>(node: Node<'t>) -> Vec<Node<'t>> {
+    let mut siblings = Vec::new();
+    let mut value = node;
+    let mut parent = value.parent();
+    while let Some(p) = parent {
+        if result_branch(p, value) {
+            if let Some(sibling) = result_sibling(p, value) {
+                siblings.push(sibling);
+            }
+        } else if !matches!(p.kind(), "await" | "parenthesized_expression") {
+            break;
+        }
+        value = p;
+        parent = value.parent();
+    }
+    siblings
+}
+
+/// The other result branch of a conditional expression or a boolean operator.
+fn result_sibling<'t>(parent: Node<'t>, value: Node<'t>) -> Option<Node<'t>> {
+    let is = |field: &str| {
+        parent
+            .child_by_field_name(field)
+            .is_some_and(|f| f.id() == value.id())
+    };
+    match parent.kind() {
+        "conditional_expression" => {
+            let children: Vec<Node<'_>> = named_children(parent)
+                .into_iter()
+                .filter(|c| c.kind() != "comment")
+                .collect();
+            if children.first().is_some_and(|c| c.id() == value.id()) {
+                children.last().copied()
+            } else if children.last().is_some_and(|c| c.id() == value.id()) {
+                children.first().copied()
+            } else {
+                None
+            }
+        }
+        "boolean_operator" if is("left") => parent.child_by_field_name("right"),
+        "boolean_operator" if is("right") => parent.child_by_field_name("left"),
         _ => None,
     }
 }

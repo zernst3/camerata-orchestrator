@@ -143,8 +143,8 @@ pub(super) fn has_parameter(function: Node<'_>, name: &str, source: &str) -> boo
     })
 }
 
-/// Whether the function `function` binds `name` itself: a parameter, or a write of the name in
-/// its body outside the functions and classes nested in it.
+/// Whether the function `function` binds `name` itself: a parameter, an import or a write of
+/// the name in its body outside the functions and classes nested in it.
 pub(super) fn binds_name(function: Node<'_>, name: &str, source: &str) -> bool {
     if has_parameter(function, name, source) {
         return true;
@@ -152,9 +152,63 @@ pub(super) fn binds_name(function: Node<'_>, name: &str, source: &str) -> bool {
     let Some(body) = function.child_by_field_name("body") else {
         return false;
     };
+    if imports_name(body, name, source) {
+        return true;
+    }
     let mut writes = HashMap::new();
     record_writes(body, source, &mut writes);
     writes.contains_key(name)
+}
+
+/// Whether `scope` imports `name` (an `import` or a `from ... import`) outside the functions,
+/// classes and lambdas nested in it. An import binds a local name in Python.
+fn imports_name(scope: Node<'_>, name: &str, source: &str) -> bool {
+    for child in named_children(scope) {
+        match child.kind() {
+            "function_definition" | "class_definition" | "lambda" => continue,
+            "import_statement" => {
+                for item in named_children(child) {
+                    match item.kind() {
+                        "dotted_name" if text(item, source).split('.').next() == Some(name) => {
+                            return true;
+                        }
+                        "aliased_import"
+                            if item
+                                .child_by_field_name("alias")
+                                .is_some_and(|a| text(a, source) == name) =>
+                        {
+                            return true;
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            "import_from_statement" => {
+                let mut cursor = child.walk();
+                for item in child.children_by_field_name("name", &mut cursor) {
+                    match item.kind() {
+                        "dotted_name" if text(item, source) == name => {
+                            return true;
+                        }
+                        "aliased_import"
+                            if item
+                                .child_by_field_name("alias")
+                                .is_some_and(|a| text(a, source) == name) =>
+                        {
+                            return true;
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            _ => {
+                if imports_name(child, name, source) {
+                    return true;
+                }
+            }
+        }
+    }
+    false
 }
 
 /// The methods of a dict that change its entries.
