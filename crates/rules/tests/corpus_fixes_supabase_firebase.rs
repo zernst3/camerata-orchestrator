@@ -84,11 +84,16 @@ async fn edge_jwt_counts_the_documented_wrapper_and_not_its_empty_mode() {
         ],
     );
     assert_says(&fault(&rule), &["only `withSupabase({ auth: 'none' })`"]);
-    // The same wrapper with a list lets in whoever passes the weakest entry.
+    // The same wrapper with a list: the documented pair is correct, a list with an open mode is not.
     assert_says(
         &text,
-        &["A list such as `auth: ['user', 'publishable']` is only as strict as its weakest mode"],
+        &[
+            "`withSupabase({ auth: ['user', 'secret'] })` counts as well",
+            "The wrapper takes the first mode that matches, so a list with `publishable` or `none` \
+             in it lets in callers that `user` would refuse",
+        ],
     );
+    assert_never_says(&text, &["weakest"]);
 }
 
 /// Supabase keeps the owner in `owner_id`, which is text, and scopes an insert by folder.

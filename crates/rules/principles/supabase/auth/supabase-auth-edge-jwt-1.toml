@@ -72,12 +72,14 @@ that one function in the `supabase/config.jsonc` or `supabase/config.toml` file'
 check in place of the one it turned off: verifying the calling provider's webhook signature,
 checking a shared secret, wrapping the handler in `withSupabase({ auth: 'user' })` or
 `withSupabase({ auth: 'secret' })` from `@supabase/server` (or calling `createSupabaseContext` with
-one of these modes and returning on its error) or documenting that the endpoint is intentionally
-open to anyone. `auth: 'none'` checks nothing, so the handler still needs a check of its own, and
-`auth: 'publishable'` accepts a key that every visitor of the app has. A list such as
-`auth: ['user', 'publishable']` is only as strict as its weakest mode. Disabling verification to get
-past a local development friction point, and leaving nothing in its place, means the function
-accepts requests from anyone on the internet with no check of any kind.
+one of these modes and returning on its error; a list of both,
+`withSupabase({ auth: ['user', 'secret'] })` counts as well) or documenting that the endpoint is
+intentionally open to anyone. `auth: 'none'` checks nothing, so the handler still needs a check of
+its own, and `auth: 'publishable'` accepts a key that every visitor of the app has. The wrapper
+takes the first mode that matches, so a list with `publishable` or `none` in it lets in callers that
+`user` would refuse. Disabling verification to get past a local development friction point, and
+leaving nothing in its place, means the function accepts requests from anyone on the internet with
+no check of any kind.
 """
 remediation = """
 Make the handler of `<function-name>` check the caller: `withSupabase({ auth: 'user' })` or
