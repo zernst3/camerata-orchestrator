@@ -1,0 +1,33 @@
+entry = "A7"
+
+[[says]]
+rule = "ARCH-BOUNDARY-VALIDATION-1"
+in = "finder"
+silent = ["Where browser code writes straight to the data API of the database, there is no handler that could check first"]
+reported = ["A table without them stays a finding", "so does a column that the person must not set, such as an approval"]
+
+[[says]]
+rule = "ARCH-BOUNDARY-VALIDATION-1"
+in = "fix"
+silent = ["put the limits into the table instead"]
+reported = ["never reaching the service layer"]
+
+[[app]]
+folder = "the_table_holds_the_limits"
+silent_for = ["ARCH-BOUNDARY-VALIDATION-1"]
+
+[[app]]
+folder = "a_table_without_limits"
+
+[[app.report]]
+rule = "ARCH-BOUNDARY-VALIDATION-1"
+file = "lib/notes.ts"
+at = ".insert({ title })"
+
+[[app]]
+folder = "the_browser_approves"
+
+[[app.report]]
+rule = "ARCH-BOUNDARY-VALIDATION-1"
+file = "lib/notes.ts"
+at = ".insert({ title, status: \"approved\" })"
