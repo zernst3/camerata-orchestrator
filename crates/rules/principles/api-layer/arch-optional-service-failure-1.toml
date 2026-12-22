@@ -1,0 +1,66 @@
+id = "ARCH-OPTIONAL-SERVICE-FAILURE-1"
+version = 1
+title = "A service the action doesn't need can't stop the action"
+domain = "api-layer"
+layer = "universal"
+enforcement = "structured"
+kind = "default_with_exceptions"
+inspectable = true
+# Low to medium, from the work order (#1668). The bounds also decide the overlaps with CSHARP-NO-
+# SWALLOWED-EXCEPTIONS-1 (no maximum) and JAVASCRIPT-ASYNC-REJECTION-HANDLED-1 (a higher minimum):
+# a problem that breaks this rule and one of those is reported there.
+min_severity = "low"
+max_severity = "medium"
+default = true
+verification = "grounded"
+qualifies = "Applies to actions that also call a service they don't need, such as analytics, a notification, a recommendation or a search index. The fault is such a call whose failure makes the main action fail or leaves the page empty. Not a fault: a service that the action really needs and a failure that is caught, noted and passed over. When the code doesn't show whether the called function handles its own failure, the answer is \"not determined\". Coverage is by review of the code; there is no mechanical check."
+
+[[sources]]
+url = "https://raw.githubusercontent.com/mdn/content/main/files/en-us/web/javascript/reference/global_objects/promise/all/index.md"
+title = "MDN: Promise.all(): it rejects as soon as one of the promises rejects, and allSettled() waits for all of them"
+
+[[sources]]
+url = "https://raw.githubusercontent.com/vercel/next.js/v16.0.0/docs/01-app/03-api-reference/04-functions/after.mdx"
+title = "Next.js 16 documentation: after: work such as logging and analytics runs once the response is finished"
+
+[[sources]]
+url = "https://raw.githubusercontent.com/fastapi/fastapi/master/docs/en/docs/tutorial/background-tasks.md"
+title = "FastAPI documentation: Background Tasks: work that the client doesn't have to wait for runs after the response"
+
+[decision]
+question = "When the analytics service is down, can people still sign up?"
+default = "optional-work-fails-on-its-own"
+why = "An action often does something extra: it counts the visit, tells the team or updates the search index. Written one after the other, all of these calls look equally important, and the first one that fails ends the action. People then can't sign up or pay because of a service that they have never heard of. It is worse when the account is already saved: they see an error, try again and are told that the address is taken."
+
+[[option]]
+id = "optional-work-fails-on-its-own"
+label = "A failure of analytics, notices, recommendations or search is noted, and the action goes on"
+directive = "An action that a person needs (signing up, paying, saving, opening a page) succeeds when a service that it doesn't need is down. The fault is a call to analytics, a notification, a recommendation, a search index or a similar extra whose failure makes the main action fail, shows it as failed after it was saved or leaves the page empty. It is the same fault inside one `Promise.all` or `asyncio.gather` with the data that the page needs. One action is one problem with its places. These are correct and not a fault: a service that the action really needs, such as the charge in a payment, the email with a login code or a check for permission; a failure that is caught, noted and passed over; `Promise.allSettled` or `return_exceptions=True` with a result that is looked at; work that runs after the answer or that a queue takes over; a call that reports its failure in its result and doesn't throw (as the Supabase client does) and a client that collects events and sends them later (as PostHog's `capture` does); a page that shows its other parts through an error boundary around the extra one. When the code doesn't show whether the called function handles its own failure, or whether the action needs the service (a record that the law or a contract asks for), the answer is \"not determined\" and no fault is asserted."
+remediation = """
+Keep the failure at <path> away from the main action: catch it around that one call, note it with
+enough detail to find it and go on. Or do the work after the answer, in a queue or with what the
+framework offers for it (`after` in Next.js, `BackgroundTasks` in FastAPI). Give the call a short
+time limit as well, because a service that hangs holds the action just like one that fails. On a
+page, show the rest and leave out the part that is missing. When a lost item matters later, such
+as an entry in the search index, save it for another try. Verify by making that service fail and
+then hang and confirming that the action succeeds both times and that the failure is in the log.
+"""
+effort = "medium"
+why = "The action depends only on what it needs, so an outage of an extra is a line in the log and not a lost customer."
+
+[[option]]
+id = "optional-work-can-stop-the-action"
+violates = true
+label = "A failure of analytics, a notice, a recommendation or search makes the main action fail"
+directive = "A call to a service that the action doesn't need stands in its way, so a failure there makes the main action fail or leaves the page empty."
+remediation = """
+Keep the failure at <path> away from the main action: catch it around that one call, note it with
+enough detail to find it and go on. Or do the work after the answer, in a queue or with what the
+framework offers for it (`after` in Next.js, `BackgroundTasks` in FastAPI). Give the call a short
+time limit as well, because a service that hangs holds the action just like one that fails. On a
+page, show the rest and leave out the part that is missing. When a lost item matters later, such
+as an entry in the search index, save it for another try. Verify by making that service fail and
+then hang and confirming that the action succeeds both times and that the failure is in the log.
+"""
+effort = "medium"
+why = "Every extra service adds its own outages to the app's, and people see an error for something that was already saved."

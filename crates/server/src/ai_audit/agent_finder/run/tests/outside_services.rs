@@ -48,3 +48,4 @@ async fn a_checkout_with_both_faults_at_one_call_gives_two_rows() {
 mod call_limits;
 mod call_retries;
 mod effects_recorded;
+mod optional_services;
