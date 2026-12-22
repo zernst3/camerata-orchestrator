@@ -1,0 +1,177 @@
+# Corpus review, Q1 2027, issue #1221. Domain: csharp. Second look at the sources.
+# Rules whose pages sweep 3 could not open, read again from a machine that reaches them.
+# Proposals only: no rule was changed. The owner decides. Where a record here differs from the first
+# one, this one rests on the cited page itself.
+# Marks: Fact = the rule contradicts the publisher. Choice = the publisher allows more than one way.
+# Wording or source = the findings stay the same.
+#
+# Counts: 5 rules. CURRENT 0, SHIFTED 5, UNCERTAIN 0.
+#
+# SHIFTED (5):
+# - CSHARP-NO-HARDCODED-SECRETS-1 [Fact, high, changes what is reported] was SHIFTED
+#   Accept as sweep 3 proposed.
+# - CSHARP-NO-SWALLOWED-EXCEPTIONS-1 [Fact, high, changes what is reported] was SHIFTED
+#   Accept as sweep 3 proposed.
+# - CSHARP-TESTING-XUNIT-CONSTRUCTOR-ISOLATION-1 [Fact, high, changes what is reported] was SHIFTED
+#   Accept before the first inspection of a .NET project.
+# - CSHARP-TESTING-DETERMINISTIC-NO-FLAKY-1 [Fact, medium, changes what is reported] was SHIFTED
+#   Accept as sweep 3 proposed.
+# - CSHARP-TESTING-MOCK-AT-BOUNDARY-1 [Wording or source, medium] was SHIFTED
+#   Accept as sweep 3 proposed.
+
+[[entry]]
+rule = "CSHARP-NO-HARDCODED-SECRETS-1"
+rule_version = 5
+verdict = "SHIFTED"
+reason = "Changes what is reported. Was SHIFTED in sweep 3, is SHIFTED here. Both cited Sonar addresses lead to a page that says that the standalone rules website is no longer available. The change itself rests on Microsoft's page, which sweep 3 read."
+since = "unknown"
+should_say = "The edits in sweep 3's record stand. Replace the two Sonar addresses with Microsoft's page on app secrets, because the rules website is gone."
+seriousness = "high"
+recommend = "Fact. Accept as sweep 3 proposed."
+
+[[entry.sources]]
+title = "Sonar: the standalone rules website is no longer available"
+address = "https://www.sonarsource.com/products/sonarqube/rules/"
+cited = "https://rules.sonarsource.com/csharp/RSPEC-2068/"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry.sources]]
+title = "Safe storage of app secrets in development: Microsoft Learn"
+address = "https://learn.microsoft.com/en-us/aspnet/core/security/app-secrets?view=aspnetcore-10.0&tabs=linux"
+version = "2026-05-13"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "Sonar: the standalone rules website is no longer available"
+address = "https://www.sonarsource.com/products/sonarqube/rules/"
+cited = "https://rules.sonarsource.com/csharp/rspec-2068/"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry]]
+rule = "CSHARP-NO-SWALLOWED-EXCEPTIONS-1"
+rule_version = 3
+verdict = "SHIFTED"
+reason = "Changes what is reported. Was SHIFTED in sweep 3, is SHIFTED here. The Sonar address leads to a page that says that the standalone rules website is no longer available. The change rests on Microsoft's examples for background services, which sweep 3 read."
+since = "unknown"
+should_say = "The edits in sweep 3's record stand. Remove the Sonar address. Microsoft's page on CA1031 stays as the source."
+seriousness = "high"
+recommend = "Fact. Accept as sweep 3 proposed."
+
+[[entry.sources]]
+title = "CA1031: Do not catch general exception types (code analysis): .NET: Microsoft Learn"
+address = "https://learn.microsoft.com/en-us/dotnet/fundamentals/code-analysis/quality-rules/ca1031"
+version = "2026-11-13"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "Sonar: the standalone rules website is no longer available"
+address = "https://www.sonarsource.com/products/sonarqube/rules/"
+cited = "https://rules.sonarsource.com/csharp/RSPEC-2486/"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry]]
+rule = "CSHARP-TESTING-DETERMINISTIC-NO-FLAKY-1"
+rule_version = 4
+verdict = "SHIFTED"
+reason = "Changes what is reported. Was SHIFTED in sweep 3, is SHIFTED here. xUnit's page says that a new instance of the class is created for every test and names fixtures for expensive shared setup. So shared state through a fixture is a documented way. Microsoft has a page on FakeTimeProvider for tests of time."
+since = ".NET 8"
+should_say = "The edits in sweep 3's record stand."
+seriousness = "medium"
+recommend = "Fact. Accept as sweep 3 proposed."
+
+[[entry.sources]]
+title = "Best practices for writing unit tests: .NET: Microsoft Learn"
+address = "https://learn.microsoft.com/en-us/dotnet/core/testing/unit-testing-best-practices"
+version = "2026-11-05"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "Sharing Context between Tests: xUnit.net"
+address = "https://xunit.net/docs/shared-context"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "Testing with FakeTimeProvider: .NET: Microsoft Learn"
+address = "https://learn.microsoft.com/en-us/dotnet/core/extensions/timeprovider-testing"
+version = "2026-02-26"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry]]
+rule = "CSHARP-TESTING-MOCK-AT-BOUNDARY-1"
+rule_version = 4
+verdict = "SHIFTED"
+reason = "Was SHIFTED in sweep 3, is SHIFTED here. Moq's page shows mocks of interfaces and does not say that only they may be mocked. Microsoft's page on FakeTimeProvider shows the seam that .NET provides for time."
+since = ".NET 8"
+should_say = "The edits in sweep 3's record stand."
+seriousness = "medium"
+recommend = "Wording or source. Accept as sweep 3 proposed."
+
+[[entry.sources]]
+title = "Best practices for writing unit tests: .NET: Microsoft Learn"
+address = "https://learn.microsoft.com/en-us/dotnet/core/testing/unit-testing-best-practices"
+version = "2026-11-05"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "GitHub: devlooped/moq: The most popular and friendly mocking framework for .NET: GitHub"
+address = "https://github.com/devlooped/moq"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "Testing with FakeTimeProvider: .NET: Microsoft Learn"
+address = "https://learn.microsoft.com/en-us/dotnet/core/extensions/timeprovider-testing"
+version = "2026-02-26"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry]]
+rule = "CSHARP-TESTING-XUNIT-CONSTRUCTOR-ISOLATION-1"
+rule_version = 3
+verdict = "SHIFTED"
+reason = "Changes what is reported. Was SHIFTED in sweep 3, is SHIFTED here. The page confirms the default for xUnit: constructor for setup, Dispose for cleanup, IAsyncLifetime for asynchronous work and in version 3 IAsyncDisposable alone for cleanup. It is about xUnit only, so the fault on attributes of MSTest and NUnit has no source."
+since = "unknown"
+should_say = "The edits in sweep 3's record stand."
+seriousness = "high"
+recommend = "Fact. Accept before the first inspection of a .NET project."
+
+[[entry.sources]]
+title = "Sharing Context between Tests: xUnit.net"
+address = "https://xunit.net/docs/shared-context"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "Best practices for writing unit tests: .NET: Microsoft Learn"
+address = "https://learn.microsoft.com/en-us/dotnet/core/testing/unit-testing-best-practices"
+version = "2026-11-05"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
