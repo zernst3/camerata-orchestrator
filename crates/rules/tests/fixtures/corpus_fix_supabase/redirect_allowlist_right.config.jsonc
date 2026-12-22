@@ -1,0 +1,10 @@
+{
+  "project_id": "acme-app",
+  "auth": {
+    "site_url": "https://app.acme.example",
+    "additional_redirect_urls": [
+      "http://localhost:3000/**",
+      "https://app.acme.example/**"
+    ]
+  }
+}

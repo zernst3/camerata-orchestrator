@@ -574,6 +574,18 @@ pub(crate) fn has_code_ext(path: &str) -> bool {
     }
 }
 
+/// True for the settings file of the Supabase command line tool, in every format it reads:
+/// `config.toml`, `config.json` or `config.jsonc` in a folder named `supabase` at any depth. The
+/// tool writes `config.jsonc` for a new project since version 3.4.0 (#1638). Named on its own
+/// because `.jsonc` is not an admitted extension.
+pub(crate) fn is_supabase_settings(path: &str) -> bool {
+    let mut parts = path.rsplit('/');
+    matches!(
+        parts.next(),
+        Some("config.toml" | "config.json" | "config.jsonc")
+    ) && parts.next() == Some("supabase")
+}
+
 /// True when `path` should be admitted into the scanned file list AT ALL: it's `has_code_ext`
 /// (full treatment), a [`text_kind`] (template, HTML, build runner, Markdown, stylesheet, V1 item
 /// 32), a `CONFIG_TEXT_EXTS` match, or a dotfile (basename starts with `.`).
@@ -596,7 +608,7 @@ pub(crate) fn has_code_ext(path: &str) -> bool {
 /// deterministic secrets floor (`onboard::audit::AUDIT_RULES`, run over every admitted file
 /// with no extension filter of its own — see `onboard::audit::audit_files`).
 pub(crate) fn is_admissible_text(path: &str) -> bool {
-    if has_code_ext(path) || text_kind(path).is_some() {
+    if has_code_ext(path) || text_kind(path).is_some() || is_supabase_settings(path) {
         return true;
     }
     let basename = path.rsplit('/').next().unwrap_or(path);
@@ -2979,6 +2991,33 @@ mod tests {
                 vec!["a.cs".to_string(), "c.cs".to_string()]
             )
         );
+    }
+
+    // ── Supabase settings (#1638) ───────────────────────────────────────────────
+
+    /// `supabase init` writes `supabase/config.jsonc` since command line version 3.4.0. It is
+    /// read like the `config.toml` it replaces; any other `.jsonc` file keeps its treatment.
+    #[test]
+    fn supabase_settings_are_read_in_every_format() {
+        for path in [
+            "supabase/config.toml",
+            "supabase/config.jsonc",
+            "supabase/config.json",
+            "apps/web/supabase/config.jsonc",
+        ] {
+            assert!(is_admissible_text(path), "{path}");
+        }
+        for path in [
+            "tsconfig.base.jsonc",
+            "config.jsonc",
+            "supabase/functions/deno.jsonc",
+            "my-supabase/config.jsonc",
+        ] {
+            assert!(!is_admissible_text(path), "{path}");
+        }
+        let dir = tempfile::tempdir().unwrap();
+        write(dir.path(), "supabase/config.jsonc", "{ \"api\": {} }\n");
+        assert_eq!(paths(&scan(dir.path())), ["supabase/config.jsonc"]);
     }
 
     // ── module-variant extensions ───────────────────────────────────────────────

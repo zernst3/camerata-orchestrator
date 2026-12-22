@@ -25,13 +25,13 @@
 //!
 //! A repository can hold more than one Supabase project, and each has its own database: a revoke
 //! in one says nothing about the other. The folder that holds the `supabase` folder is the border
-//! ([`databases`]), and each project follows its own `config.toml`.
+//! ([`databases`]), and each project follows its own settings file.
 //!
 //! # When a function counts as reachable from outside
 //!
 //! - A trigger function is never reachable: PostgreSQL refuses to call it directly.
 //! - A function in a schema that the Data API does not expose is not reachable. Only the list in
-//!   `supabase/config.toml` shows that. Without one nobody can tell, so a default alone counts in
+//!   the settings file in force shows that ([`super::config`]). Without one nobody can tell, so a default alone counts in
 //!   the schema `public` and nowhere else, while a named grant keeps counting everywhere
 //!   ([`Reach::GrantedSchemaUnknown`]).
 //! - A broad role ([`BROAD_ROLES`]) that holds the right makes it reachable
@@ -52,7 +52,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::config::named_exposed_schemas;
+use super::config::{read_settings_in, SETTINGS_GLOBS};
 use super::harmless_types::is_harmless;
 use super::splitter::{split_statements, SqlStatement};
 use super::sql_parse::{
@@ -64,10 +64,14 @@ use crate::arch_checker::{matches_any_glob, RepoView};
 
 /// The files the three function rules read: every `.sql` file, and the Supabase configuration
 /// that names the exposed schemas.
-pub(super) const FUNCTION_RULE_GLOBS: &[&str] = &["**/*.sql", CONFIG_GLOB];
+pub(super) const FUNCTION_RULE_GLOBS: &[&str] = &[
+    "**/*.sql",
+    SETTINGS_GLOBS[0],
+    SETTINGS_GLOBS[1],
+    SETTINGS_GLOBS[2],
+];
 
 const SQL_GLOBS: &[&str] = &["**/*.sql"];
-const CONFIG_GLOB: &str = "**/supabase/config.toml";
 const SUPABASE_FOLDER: &str = "supabase";
 
 /// Roles that stand for an anonymous or any signed-in API caller. `anon` and `authenticated` are
@@ -744,13 +748,18 @@ fn input_parameter(part: &str) -> Option<Parameter> {
 /// The schemas that the configuration of `project` names, or that all of them together name when
 /// no project is given. `None` when none does.
 fn exposed_schemas(repo: &RepoView<'_>, project: Option<&str>) -> Option<BTreeSet<String>> {
-    repo.files
+    let folders: BTreeSet<String> = match project {
+        Some(folder) => BTreeSet::from([format!("{folder}{SUPABASE_FOLDER}/")]),
+        None => repo
+            .files
+            .iter()
+            .filter(|(path, _)| matches_any_glob(&SETTINGS_GLOBS, path))
+            .filter_map(|(path, _)| path.rfind('/').map(|at| path[..=at].to_string()))
+            .collect(),
+    };
+    folders
         .iter()
-        .filter(|(path, _)| match project {
-            Some(folder) => *path == format!("{folder}{SUPABASE_FOLDER}/config.toml"),
-            None => matches_any_glob(&[CONFIG_GLOB], path),
-        })
-        .filter_map(|(_, content)| named_exposed_schemas(content))
+        .filter_map(|folder| read_settings_in(repo.files, folder).named_schemas)
         .reduce(|mut all, more| {
             all.extend(more);
             all

@@ -934,3 +934,47 @@ fn a_cast_to_a_harmless_type_is_as_good_as_a_harmless_parameter() {
         assert_eq!(vs.len(), reported, "{body}: {vs:#?}");
     }
 }
+
+/// #1638: the settings file in force is read whatever its format, for the function rules too.
+#[test]
+fn the_exposed_schemas_come_from_the_settings_file_in_force_in_every_format() {
+    let open = WRITE.replace("public.wipe", "api.wipe");
+    let granted = format!("{open}grant execute on function api.wipe(uuid) to authenticated;");
+    let count = |files: &[(&str, &str)]| check(&PrivilegedFunctionNoAuthzChecker, files).len();
+    let exposes_api = r#"{ "api": { "schemas": ["public", "api"], } } // served"#;
+    let exposes_public = r#"{ "api": { "schemas": ["public"] } }"#;
+    for folder in ["supabase", "apps/a/supabase"] {
+        let migration = format!("{folder}/migrations/0001_fn.sql");
+        let toml = format!("{folder}/config.toml");
+        for name in ["config.jsonc", "config.json"] {
+            let json = format!("{folder}/{name}");
+            assert_eq!(
+                count(&[(&json, exposes_api), (&migration, &open)]),
+                1,
+                "{json}"
+            );
+            // The schema is left out, so nobody can reach the function, granted or not. The JSON
+            // file wins over a TOML file that still names it.
+            let old = "[api]\nschemas = [\"api\"]\n";
+            assert_eq!(
+                count(&[
+                    (&json, exposes_public),
+                    (&toml, old),
+                    (&migration, &granted)
+                ]),
+                0,
+                "{json}"
+            );
+        }
+    }
+    // Settings that cannot be read tell nothing: the grant is reported with its doubt.
+    let broken = [
+        ("supabase/config.jsonc", "{ broken"),
+        (MIGRATION, granted.as_str()),
+    ];
+    let vs = check(&PrivilegedFunctionNoAuthzChecker, &broken);
+    assert_eq!(vs.len(), 1, "{vs:#?}");
+    assert!(vs[0]
+        .message
+        .contains("do not show which schemas the API exposes"));
+}
