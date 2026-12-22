@@ -1,0 +1,6 @@
+[auth]
+site_url = "https://app.example.com"
+# Field staff work without a connection.
+jwt_expiry = 28800
+enable_refresh_token_rotation = true
+refresh_token_reuse_interval = 10
