@@ -29,15 +29,15 @@ fn counting() -> (TurnProgress, Arc<AtomicUsize>) {
     (progress, told)
 }
 
-fn spawn_scripted_cli(script: &str) -> tokio::process::Child {
+fn spawn_scripted_cli(script: &str) -> camerata_process_tree::TreeChild {
+    use camerata_process_tree::TreeCommand;
     tokio::process::Command::new("/bin/sh")
         .arg("-c")
         .arg(script)
-        .kill_on_drop(true)
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
-        .spawn()
+        .spawn_tree()
         .expect("spawn the scripted stand-in for `claude`")
 }
 
