@@ -15,7 +15,7 @@ while IFS='|' read -r _ name app _; do
   git -C "$work/$name" init -q && git -C "$work/$name" add -A
   git -C "$work/$name" -c user.name=pairs -c user.email=pairs@example.com commit -qm "The app"
   args+=(--repo "$work/$name" --repo-name "acme/$name")
-done < <(grep -E '^\| [a-e][0-9]+-' crates/rules/tests/fixtures/rule_pairs/RUNS.md)
+done < <(grep -E '^\| [a-m][0-9]+-' crates/rules/tests/fixtures/rule_pairs/RUNS.md)
 cargo run -p camerata -- inspect --internal --full --client "Rule pairs" \
   --export "$work/run-1.zip" "${args[@]}"
 ```
@@ -83,6 +83,10 @@ fix, where any finding counts as wrong. ARCH-API-DTOS-1 is off unless a project 
 | b6-2 | B6/index_in_a_later_change |  | SQL-DB-INDEX-1 at `supabase/migrations/20260915090000_orders_team.sql:1` |
 | b6-3 | B6/no_second_migration |  | SQL-DB-INDEX-1 at `supabase/migrations/20260915090000_orders_team.sql:1` |
 | b10-1 | B10/after_the_fix | every rule |  |
-| b10-2 | B10/raw_error |  | ARCH-NO-LEAKY-ERROR-DETAILS-1 at `app/api/members/route.ts:17`<br>SEC-NO-SENSITIVE-DATA-IN-LOGS-1 at `lib/shipping.ts:13` |
-| b10-3 | B10/whole_database_error | ARCH-OBSERVABILITY-SILENT-FAILURE-1 | ARCH-NO-LEAKY-ERROR-DETAILS-1 at `app/api/members/route.ts:20` |
-| b10-4 | B10/whole_error_without_customer_data | ARCH-NO-LEAKY-ERROR-DETAILS-1<br>ARCH-OBSERVABILITY-SILENT-FAILURE-1 |  |
+| b10-2 | B10/browser_console | ARCH-NO-LEAKY-ERROR-DETAILS-1<br>ARCH-OBSERVABILITY-SILENT-FAILURE-1<br>JAVASCRIPT-ASYNC-REJECTION-HANDLED-1 |  |
+| b10-3 | B10/logger_removes_the_fields | ARCH-NO-LEAKY-ERROR-DETAILS-1<br>ARCH-OBSERVABILITY-SILENT-FAILURE-1 |  |
+| b10-4 | B10/raw_error |  | ARCH-NO-LEAKY-ERROR-DETAILS-1 at `app/api/members/route.ts:17`<br>SEC-NO-SENSITIVE-DATA-IN-LOGS-1 at `lib/shipping.ts:13` |
+| b10-5 | B10/request_with_a_token | ARCH-OBSERVABILITY-SILENT-FAILURE-1 | high ARCH-NO-LEAKY-ERROR-DETAILS-1 at `lib/shipping.ts:12` |
+| b10-6 | B10/twenty_database_calls | ARCH-OBSERVABILITY-SILENT-FAILURE-1 | low ARCH-NO-LEAKY-ERROR-DETAILS-1 at `lib/shop.ts:13`, one finding for 20 places |
+| b10-7 | B10/whole_database_error | ARCH-OBSERVABILITY-SILENT-FAILURE-1 | low ARCH-NO-LEAKY-ERROR-DETAILS-1 at `app/api/members/route.ts:20` |
+| b10-8 | B10/whole_error_without_customer_data | ARCH-NO-LEAKY-ERROR-DETAILS-1<br>ARCH-OBSERVABILITY-SILENT-FAILURE-1 |  |

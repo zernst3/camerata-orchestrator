@@ -48,13 +48,22 @@ struct App {
     report: Vec<Report>,
 }
 
-/// A place that has to be reported: `at` stands exactly once in `file`.
+/// A place that has to be reported: `at` stands exactly once in `file`. With `places` it is one
+/// finding for so many places in that file.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Report {
     rule: String,
     file: String,
     at: String,
+    #[serde(default = "one")]
+    places: usize,
+    /// How serious the finding is, where a ruling names it.
+    severity: Option<String>,
+}
+
+fn one() -> usize {
+    1
 }
 
 fn root() -> PathBuf {
@@ -202,7 +211,7 @@ async fn each_key_fits_its_apps() {
             for r in &app.report {
                 let text = std::fs::read_to_string(at.join(&r.file)).unwrap_or_default();
                 let found = text.matches(r.at.as_str()).count();
-                if found != 1 {
+                if found != r.places {
                     wrong.push(format!(
                         "{entry}/{}/{}: `{}` stands there {found} times",
                         app.folder, r.file, r.at
@@ -246,7 +255,14 @@ fn table_of_runs() -> String {
                     let line = text
                         .find(r.at.as_str())
                         .map_or(0, |at| text[..at].matches('\n').count() + 1);
-                    format!("{} at `{}:{line}`", r.rule, r.file)
+                    let severity = r.severity.as_deref().unwrap_or_default();
+                    let severity = [severity, " "].concat();
+                    let places = match r.places {
+                        1 => String::new(),
+                        n => format!(", one finding for {n} places"),
+                    };
+                    let place = format!("{} at `{}:{line}`{places}", r.rule, r.file);
+                    format!("{}{place}", severity.trim_start())
                 })
                 .collect();
             rows.push((
