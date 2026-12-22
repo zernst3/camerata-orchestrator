@@ -320,3 +320,31 @@ async fn public_bucket_reads_the_settings_file_too() {
         ],
     );
 }
+
+/// `select` is chosen by the subscriber, so it does not withhold a column from anyone.
+#[tokio::test]
+async fn realtime_payload_needs_a_limit_on_the_server() {
+    let rule = rule("SUPABASE-REALTIME-PAYLOAD-EXPOSURE-1").await;
+    let text = required(&rule);
+    // Correct: the server withholds the column.
+    assert_says(
+        &text,
+        &[
+            "a column privilege (`revoke select` on the table and `grant select (<columns>)` to \
+             the subscribing role), a separate table or a Broadcast payload built by the server",
+            "A column that some subscribers of a row must not see",
+        ],
+    );
+    // Unsafe, and not reported before: only the client's own option.
+    assert_says(
+        &text,
+        &[
+            "The `select` option is chosen by the subscribing client. It keeps payloads small and \
+           protects nothing",
+        ],
+    );
+    assert_says(
+        &fault(&rule),
+        &["narrow it only with the client's own `select` option"],
+    );
+}
