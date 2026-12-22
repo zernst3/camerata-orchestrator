@@ -1,5 +1,5 @@
 id = "JAVASCRIPT-TESTING-NO-DISABLED-TESTS-1"
-version = 5
+version = 6
 title = "Disabled tests (xtest, xit, .skip, pending) are forbidden in committed code"
 domain = "javascript:testing"
 layer = "language"
@@ -7,12 +7,12 @@ enforcement = "mechanical"
 kind = "decision"
 inspectable = true
 default = true
-qualifies = "Enforced by the jest/no-disabled-tests rule (eslint-plugin-jest recommended config), which flags xtest(), xit(), xdescribe(), test.skip(), it.skip(), describe.skip(), and test bodies called with no implementation. The jest/no-focused-tests rule (also in the recommended config) is the complementary gate: it blocks test.only() and fit() from being committed, preventing a focused test from silently skipping the entire rest of the suite. Both rules must be configured at error severity to form a hard gate; at warn severity they allow disabled tests to be committed. Conformance holds when both rules are error-level in the ESLint config and the lint step is a required CI gate."
+qualifies = "Enforced by the jest/no-disabled-tests rule (eslint-plugin-jest recommended config), which flags xtest(), xit(), xdescribe(), test.skip(), it.skip(), describe.skip(), and test bodies called with no implementation. The jest/no-focused-tests rule (also in the recommended config) is the complementary gate: it blocks test.only() and fit() from being committed, preventing a focused test from silently skipping the entire rest of the suite. The recommended config only warns for no-disabled-tests, so set that rule to error by hand. Both rules must be configured at error severity to form a hard gate; at warn severity they allow disabled tests to be committed. Conformance holds when both rules are error-level in the ESLint config and the lint step is a required CI gate."
 verification = "grounded"
 
 [[sources]]
 url = "https://github.com/jest-community/eslint-plugin-jest/blob/main/docs/rules/no-disabled-tests.md"
-title = "eslint-plugin-jest: no-disabled-tests rule (recommended)"
+title = "eslint-plugin-jest: no-disabled-tests rule (a warning in the recommended config)"
 linter = "jest: no-disabled-tests"
 
 [[sources]]
@@ -23,7 +23,7 @@ linter = "jest: no-focused-tests"
 [decision]
 question = "What happens when a disabled test such as xtest, test.skip, or pending is about to be committed to the main branch?"
 default = "disabled-tests-are-forbidden-in-committed-code"
-why = "A disabled test is a bug that has been hidden rather than fixed. When a developer commits xtest() or test.skip(), they have removed a safety net without removing the problem the test was written to catch. The longer a disabled test sits in the codebase, the more likely the tested behavior has changed in the interim, and the test no longer reflects reality even if re-enabled. The jest/no-disabled-tests rule (recommended config) makes disabled tests a lint error, so the author must either fix the test before committing or delete it with a tracked issue instead of silently burying it. The jest/no-focused-tests rule is the symmetric gate: a committed test.only() or fit() silently skips the rest of the suite, meaning CI can be green with 90% of tests not running. An extremely dangerous false positive."
+why = "A disabled test is a bug that has been hidden rather than fixed. When a developer commits xtest() or test.skip(), they have removed a safety net without removing the problem the test was written to catch. The longer a disabled test sits in the codebase, the more likely the tested behavior has changed in the interim, and the test no longer reflects reality even if re-enabled. The jest/no-disabled-tests rule only warns in the recommended config. Set to error, it makes a disabled test a lint error, so the author must either fix the test before committing or delete it with a tracked issue instead of silently burying it. The jest/no-focused-tests rule is the symmetric gate: a committed test.only() or fit() silently skips the rest of the suite, meaning CI can be green with 90% of tests not running. An extremely dangerous false positive."
 
 [[option]]
 id = "disabled-tests-are-forbidden-in-committed-code"

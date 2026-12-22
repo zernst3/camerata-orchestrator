@@ -1,5 +1,5 @@
 id = "JAVASCRIPT-VUE-COMPUTED-OVER-METHODS-1"
-version = 4
+version = 5
 title = "Use computed properties for derived state, not methods with side effects"
 domain = "javascript:vue"
 layer = "framework"
@@ -16,6 +16,10 @@ url = "https://vuejs.org/guide/essentials/computed.html"
 title = "Vue.js: Computed Properties: computed caching vs methods"
 
 [[sources]]
+url = "https://vuejs.org/guide/essentials/list.html"
+title = "Vue.js: List Rendering: a method where a computed property is not feasible"
+
+[[sources]]
 url = "https://eslint.vuejs.org/rules/no-side-effects-in-computed-properties.html"
 title = "eslint-plugin-vue: vue/no-side-effects-in-computed-properties"
 linter = "eslint-plugin-vue: vue/no-side-effects-in-computed-properties"
@@ -28,7 +32,7 @@ why = "A computed property derives a value from reactive data and caches the res
 [[option]]
 id = "computed-for-derived-state"
 label = "Use computed properties for derived state"
-directive = "Derived values that depend on reactive data are computed properties. A computed property transforms or filters reactive data without side effects and is only recomputed when its dependencies change. Methods are used for event handlers or actions with side effects (API calls, mutations), not for deriving state."
+directive = "Derived values that depend on reactive data are computed properties. A computed property transforms or filters reactive data without side effects and is only recomputed when its dependencies change. Methods are used for event handlers and for actions with side effects (API calls, mutations). A method also conforms where a computed property cannot do the work: a value that takes an argument (one per item of a nested v-for) or one that must not be cached."
 remediation = """
 Convert the method that derives a value from reactive data with no side effects into a computed property, and have the template reference the computed property instead of calling the method. Verify by confirming the derived value is only recalculated when its underlying reactive dependencies change, not on every re-render or template access.
 """
@@ -38,5 +42,5 @@ why = "Computed properties cache derived state and improve performance."
 id = "methods-for-derived-state"
 violates = true
 label = "Use methods for derived state"
-directive = "Derived values are computed using methods. The method is called from the template and recomputes every time it is invoked."
-why = "Using a method to derive state means the computation runs on every template render and every call, even when the underlying reactive data has not changed, because methods have no caching. Calling the same method twice in a template runs the transformation twice; in a list render, it runs once per row per render cycle. This choice trades the free cache that computed properties provide for code that looks simpler at the definition site but silently re-executes more than intended."
+directive = "Derived values that a computed property could hold are computed using methods. The method takes no argument and has no reason to skip the cache, is called from the template and recomputes every time it is invoked."
+why = "Using a method to derive state means the computation runs on every template render and every call, even when the underlying reactive data has not changed, because methods have no caching. Calling the same method twice in a template runs the transformation twice. This choice trades the free cache that computed properties provide for code that looks simpler at the definition site but silently re-executes more than intended."

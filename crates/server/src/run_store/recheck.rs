@@ -1576,7 +1576,7 @@ pub async fn plan_saved_run(inputs: &RecheckInputs<'_>) -> Result<String, Rechec
 }
 
 /// The scan's own deterministic steps after the clone judge, applied to the rows the redone part
-/// made, with the scan's own functions: the stack exceptions, the collapse and the grouping (the
+/// made, with the scan's own functions: the stack exceptions, the version defaults, the collapse and the grouping (the
 /// sub-group ids continue after the saved tree's), the first-inspection record, the corpus
 /// severity bounds and the evidence check. The fix stage and the group review are model work and
 /// are not run again.
@@ -1614,6 +1614,14 @@ fn post_judge_steps(
             );
         }
     }
+    rows = crate::version_defaults::settle(
+        rows,
+        repo,
+        dir,
+        &mut report.ledger,
+        &mut report.discarded,
+        &mut report.coverage_notes,
+    );
     let tool_map = crate::review_tree::ToolMap::from_corpus(corpus);
     let rows_in = rows.len();
     let collapse = crate::review_tree::collapse_identical(rows, &tool_map);

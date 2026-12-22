@@ -31,7 +31,10 @@
 //! 5. A stack exception for the row's rule that applies to the repository's stack and path
 //!    ([`STACK_EXCEPTION`]).
 //! 6. A problem that calls an accepted way of a choice rule wrong ([`ACCEPTED_WAY`]).
-//! 7. The seal's safety net: a row that reached the seal as one of the above (a carried row from
+//! 7. A setting the project's own version turns on by default, reported as missing
+//!    ([`VERSION_DEFAULT`]), or one whose version could not be determined
+//!    ([`VERSION_NOT_DETERMINED`]); see [`crate::version_defaults`].
+//! 8. The seal's safety net: a row that reached the seal as one of the above (a carried row from
 //!    an older run, say) is moved aside the same way.
 
 use crate::onboard::Finding;
@@ -62,6 +65,14 @@ pub const ACCEPTED_WAY: &str =
 /// A stack exception for the row's rule applies to this repository's stack and path.
 pub const STACK_EXCEPTION: &str =
     "a stack exception for its rule applies to this repository's stack and path";
+
+/// The row says a setting is missing, and the version the project uses has it on by default.
+pub const VERSION_DEFAULT: &str =
+    "the version this project uses has the setting on by default, so the missing line is correct";
+/// The row says a setting is missing, and whether the project's version has it on by default could
+/// not be determined.
+pub const VERSION_NOT_DETERMINED: &str =
+    "it could not be determined whether the version this project uses has the setting on by default";
 
 /// Mark `f` as thrown out by the engine, for `reason`.
 pub fn mark(f: &mut Finding, reason: &str) {

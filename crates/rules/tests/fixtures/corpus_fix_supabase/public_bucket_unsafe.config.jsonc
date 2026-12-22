@@ -1,0 +1,9 @@
+{
+  "project_id": "acme-app",
+  "storage": {
+    "buckets": {
+      "product-photos": { "public": true, "file_size_limit": "5MiB", "allowed_mime_types": ["image/png"] },
+      "invoices": { "public": true, "file_size_limit": "5MiB", "allowed_mime_types": ["application/pdf"] }
+    }
+  }
+}

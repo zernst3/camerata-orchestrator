@@ -1,5 +1,5 @@
 id = "JAVASCRIPT-ANGULAR-STANDALONE-COMPONENTS-1"
-version = 3
+version = 4
 title = "Angular component organization: standalone components, or NgModule declarations"
 domain = "javascript:angular"
 layer = "framework"
@@ -10,8 +10,12 @@ default = false
 verification = "grounded"
 
 [[sources]]
-url = "https://angular.dev/guide/components/anatomy-of-components"
-title = "Angular: Anatomy of components (standalone: true)"
+url = "https://angular.dev/guide/components"
+title = "Angular: Anatomy of components (standalone is the default from version 19)"
+
+[[sources]]
+url = "https://angular.dev/guide/ngmodules/overview"
+title = "Angular: NgModules (the team recommends standalone components for new code)"
 
 [[sources]]
 url = "https://github.com/angular-eslint/angular-eslint/blob/main/packages/eslint-plugin/src/rules/prefer-standalone.ts"
@@ -20,14 +24,14 @@ linter = "@angular-eslint/prefer-standalone"
 
 [decision]
 question = "How are Angular components organized: as standalone components with explicit per-component imports, or declared in NgModules with transitive dependency resolution?"
-why = "Both are supported ways to organize an Angular app, and the right one follows from the Angular version the project targets and the codebase it already has, not from a presumed winner. Standalone components (Angular 14+) declare their own dependencies in an imports array, so a component's dependencies are explicit and co-located, missing ones surface at build time, tree-shaking and lazy loading are more predictable, and no NgModule wrapper is needed; this is the natural fit for new apps on modern Angular. NgModule declarations group components, directives, and pipes into modules that resolve dependencies transitively, which gives a single place to assemble a feature's providers and declarations; this is the fit for codebases already built on NgModules or on Angular versions before standalone existed, where converting wholesale would be a large migration for little immediate gain. Choose by the Angular version and the existing structure, and keep the two from being mixed arbitrarily within one codebase."
+why = "Both are supported ways to organize an Angular app. The Angular team recommends standalone components for all new code, and a codebase that is already built on NgModules may stay as it is. Standalone components (Angular 14+, the default from Angular 19) declare their own dependencies in an imports array, so a component's dependencies are explicit and co-located, missing ones surface at build time, tree-shaking and lazy loading are more predictable, and no NgModule wrapper is needed; this is the natural fit for new apps on modern Angular. NgModule declarations group components, directives, and pipes into modules that resolve dependencies transitively, which gives a single place to assemble a feature's providers and declarations; this is the fit for codebases already built on NgModules or on Angular versions before standalone existed, where converting wholesale would be a large migration for little immediate gain. Choose by the Angular version and the existing structure, and keep the two from being mixed arbitrarily within one codebase."
 
 [[option]]
 id = "components-are-standalone-with-explicit-dependenc"
 label = "components are standalone with explicit per-component imports"
-directive = "Components use standalone: true with explicit imports arrays listing their dependencies (pipes, directives, other components). Standalone services use providedIn: 'root' (or equivalent). NgModules are used only for shared configuration (e.g., HTTP interceptors) or third-party libraries that require them, and that set is documented. A standalone component that forgets to import a required pipe or directive is rejected at build time."
+directive = "Components are standalone with explicit imports arrays listing their dependencies (pipes, directives, other components). From Angular 19 a component is standalone by default and needs no line. Before Angular 19 it sets standalone: true. Standalone services use providedIn: 'root' (or equivalent). NgModules are used only for shared configuration (e.g., HTTP interceptors) or third-party libraries that require them, and that set is documented. A standalone component that forgets to import a required pipe or directive is rejected at build time."
 remediation = """
-Set standalone: true on the component and add an explicit imports array listing the pipes, directives and components it actually uses, removing it from any NgModule's declarations array. Verify by confirming the component compiles and renders correctly without being declared in an NgModule.
+Remove standalone: false from the component (before Angular 19 set standalone: true) and add an explicit imports array listing the pipes, directives and components it actually uses, removing it from any NgModule's declarations array. Verify by confirming the component compiles and renders correctly without being declared in an NgModule.
 """
 why = "Makes each component's dependencies explicit and co-located in its imports array, so a missing one fails the build rather than surfacing at runtime, and tree-shaking and lazy loading are more predictable because nothing is pulled in transitively. The strongest fit for new apps on modern Angular (14+); it requires that version's standalone support."
 
@@ -36,6 +40,6 @@ id = "all-components-are-declared-in-ngmodules-with-tran"
 label = "components are declared in NgModules with transitive resolution"
 directive = "Components, directives and pipes are declared in NgModules, and dependencies are managed transitively through module declarations and imports rather than per-component imports arrays."
 remediation = """
-Remove standalone: true from the component and declare it in an NgModule instead, letting its dependencies resolve transitively through the module's own imports rather than a per-component imports array. Verify by confirming the component renders correctly once registered in the module's declarations and the module's imports cover its dependencies.
+Set standalone: false on the component (before Angular 19 remove standalone: true) and declare it in an NgModule, letting its dependencies resolve transitively through the module's own imports rather than a per-component imports array. Verify by confirming the component renders correctly once registered in the module's declarations and the module's imports cover its dependencies.
 """
 why = "Groups a feature's components, providers, and shared declarations into one module that resolves dependencies transitively, giving a single assembly point per feature. The fit for codebases already built on NgModules or on Angular versions predating standalone, where the structure is established and a wholesale conversion would be a large migration; its trade-off is that a component's available dependencies are resolved through the module hierarchy rather than stated on the component, so they are less locally auditable and transitive imports can reduce tree-shaking effectiveness."

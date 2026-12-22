@@ -1,0 +1,8 @@
+# supabase/config.toml
+project_id = "acme-app"
+
+[auth]
+enable_anonymous_sign_ins = true
+
+[functions.send-digest]
+verify_jwt = false

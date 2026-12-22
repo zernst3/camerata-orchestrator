@@ -1,5 +1,5 @@
 id = "JAVASCRIPT-ANGULAR-REACTIVE-FORMS-1"
-version = 4
+version = 5
 title = "Angular form building: reactive forms (FormBuilder, FormGroup) or template-driven forms"
 domain = "javascript:angular"
 layer = "framework"
@@ -13,9 +13,13 @@ verification = "grounded"
 url = "https://angular.dev/guide/forms/reactive-forms"
 title = "Angular: Reactive forms guide"
 
+[[sources]]
+url = "https://angular.dev/guide/forms/signals/overview"
+title = "Angular: Signal Forms (Angular 21 and later)"
+
 [decision]
 question = "How are Angular forms built: with reactive forms (FormBuilder, FormGroup) or template-driven forms (ngModel)?"
-why = "Both are first-class Angular form APIs, and the right one follows from a form's complexity, not from a presumed winner. Reactive forms model the form as an explicit data structure in the component class, with validators, dynamic fields and state changes living in code; this makes the form testable without rendering, its validators composable, and its state auditable, which is the natural fit for complex forms (conditional fields, cross-field validation, dynamic controls). Template-driven forms bind controls with ngModel directly in the template, which is the lighter, more declarative shape and the fit for simple forms (a few fields, basic required/pattern validation) where the explicit data structure would be more machinery than the form needs. Choose by how much logic the form carries: simple and mostly-static favors template-driven; complex, dynamic or heavily-validated favors reactive. Applying one consistently per form, rather than mixing the two within a single form, is what matters most."
+why = "Both are first-class Angular form APIs, and the right one follows from a form's complexity, not from a presumed winner. Reactive forms model the form as an explicit data structure in the component class, with validators, dynamic fields and state changes living in code; this makes the form testable without rendering, its validators composable, and its state auditable, which is the natural fit for complex forms (conditional fields, cross-field validation, dynamic controls). Template-driven forms bind controls with ngModel directly in the template, which is the lighter, more declarative shape and the fit for simple forms (a few fields, basic required/pattern validation) where the explicit data structure would be more machinery than the form needs. Choose by how much logic the form carries: simple and mostly-static favors template-driven; complex, dynamic or heavily-validated favors reactive. Applying one consistently per form, rather than mixing the two within a single form, is what matters most. Angular 21 added a third API, Signal Forms, which works best in new applications built with signals. This rule compares the two older ones, and a project on Signal Forms follows neither option."
 
 [[option]]
 id = "complex-forms-use-reactive-forms-formbuilder-forma"

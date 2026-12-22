@@ -14,7 +14,7 @@ use camerata_server::scan_routing::{audit_rules, files_for_rule};
 enum Family {
     /// CREATE POLICY / FUNCTION / VIEW / TABLE statements.
     SqlStatements,
-    /// A value in supabase/config.toml (or the Terraform that sets it).
+    /// A value in the Supabase settings file (or the Terraform that sets it).
     SupabaseConfig,
     /// Pipeline definition files of any CI system.
     CiPipelines,
@@ -68,6 +68,9 @@ impl Family {
             Family::SupabaseConfig => vec![
                 ("supabase/config.toml", ""),
                 ("apps/web/supabase/config.toml", ""),
+                ("supabase/config.jsonc", ""),
+                ("apps/web/supabase/config.jsonc", ""),
+                ("supabase/config.json", ""),
                 ("infra/main.tf", "resource \"supabase_settings\" \"s\" {}"),
                 ("infra/supabase.hcl", ""),
             ],

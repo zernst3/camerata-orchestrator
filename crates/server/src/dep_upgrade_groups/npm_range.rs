@@ -61,6 +61,39 @@ pub(crate) fn allows(range: &str, version: &str) -> Option<bool> {
     Some(any)
 }
 
+/// Which side of `since` every version `range` admits is on: `Some(true)` when each is at or after
+/// it, `Some(false)` when each is before it, and `None` when the range admits both, admits
+/// nothing or is not read here (#1639). Fail closed like [`allows`]: a bound that does not prove
+/// a side proves nothing.
+pub(crate) fn all_at_or_after(range: &str, since: Version) -> Option<bool> {
+    let mut side: Option<bool> = None;
+    for set in range.split("||") {
+        let bounds = comparator_set(set)?;
+        if bounds.contains(&Bound::Never) {
+            continue;
+        }
+        let after = bounds.iter().any(|b| match *b {
+            Bound::Ge(v) | Bound::Gt(v) | Bound::Eq(v) => v >= since,
+            _ => false,
+        });
+        let before = bounds.iter().any(|b| match *b {
+            Bound::Lt(v) => v <= since,
+            Bound::Le(v) | Bound::Eq(v) => v < since,
+            _ => false,
+        });
+        let this = match (after, before) {
+            (true, false) => true,
+            (false, true) => false,
+            _ => return None,
+        };
+        if side.is_some_and(|s| s != this) {
+            return None;
+        }
+        side = Some(this);
+    }
+    side
+}
+
 /// A version with all three parts and no prerelease. A build suffix (`+abc`) is ignored, as
 /// semver orders versions without it.
 fn full_version(s: &str) -> Option<Version> {
@@ -236,7 +269,40 @@ fn partial(s: &str) -> Option<Partial> {
 
 #[cfg(test)]
 mod tests {
-    use super::allows;
+    use super::{all_at_or_after, allows};
+
+    #[test]
+    fn a_range_is_on_one_side_of_a_version_or_not_known() {
+        for (range, expected) in [
+            ("^6.0.0", Some(true)),
+            ("~6.1", Some(true)),
+            (">=6", Some(true)),
+            ("7.x", Some(true)),
+            ("6.0.0", Some(true)),
+            ("^6.0.0 || ^7.0.0", Some(true)),
+            ("^5.9.0", Some(false)),
+            ("<6", Some(false)),
+            ("<=5.9.3", Some(false)),
+            ("5.0.0 - 5.9", Some(false)),
+            (">=5.4 <6.0.0", Some(false)),
+            ("^4.0.0 || ~5.9.3", Some(false)),
+            // Both sides, or nothing that can be read.
+            (">=5.0.0", None),
+            (">=5 <7", None),
+            ("<=6.0.0", None),
+            ("*", None),
+            ("", None),
+            ("^5.0.0 || ^6.0.0", None),
+            ("latest", None),
+            ("catalog:", None),
+            ("workspace:*", None),
+            ("^6.0.0-beta.1", None),
+            (">*", None),
+            (">=7 <6", None),
+        ] {
+            assert_eq!(all_at_or_after(range, (6, 0, 0)), expected, "{range}");
+        }
+    }
 
     #[test]
     fn caret_ranges_follow_the_left_most_non_zero_part() {

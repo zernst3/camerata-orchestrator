@@ -3795,6 +3795,15 @@ dependency scope of its lockfile unknown, and is named by the importer search as
 could not read ("nested more than 32 levels deep, too deep to read safely",
 `resolver::TOO_DEEP_TO_READ`); a config is a parse error.
 
+The Supabase settings are read in every format the Supabase command line tool reads (#1638,
+`camerata_checks::supabase::config::read_settings`): `supabase/config.jsonc`,
+`supabase/config.json` and `supabase/config.toml`. A JSON file is used in place of `config.toml`
+when both are there, as the tool does. A settings file that cannot be read, or both JSON files
+together (an error for the tool), never falls back to the defaults in silence: the report's
+"Not checked" list names the file and the reason, a table outside `public` with no row level
+security is then reported for confirmation, and a table in `public` is reported as before. The
+file walk admits `config.jsonc` in a folder named `supabase` only; no other `.jsonc` file is read.
+
 The file walk refuses the file by name (`AdmittedSink::admit`): an admitted `.toml` file
 (`files::is_toml_path`) past the limit is not read for the inspection, billed or counted, goes in
 `ExtractedRepo::skipped_too_deep` and is listed under Coverage as "nested more than 32 levels
@@ -4929,11 +4938,25 @@ finding" in an explanation that does not say to discard) become review flags and
 An internal export (`release_internal`) may carry held rows, each marked in the internal
 workbook's Held column; a client export is refused until each has a decision.
 
+**A setting that a newer version turns on by itself (#1639).** TypeScript has `strict` on since 6.0,
+Angular has standalone components since 19 and `OnPush` since 22, so a project on such a version may
+leave the line out. `version_defaults::on_by_default` is the one place that answers "is this on by
+default here", from the version in the lockfile (npm, yarn, pnpm or bun), else from the range in
+`package.json`. A range that allows both sides, or no version, is "not determined".
+`version_defaults::settle` runs after the stack exceptions, in the inspection and in the recheck. It
+touches only a row about the missing line (a TypeScript config that states nothing, `extends`
+followed, or an Angular decorator that states nothing). "Yes" and "not determined" throw the row out
+with a reason, and "not determined" adds a `version-default` line to the coverage part. A project
+that turns the default off and one on an older version are reported as before. The third case of
+#1639, `useEffectEvent`, needs no version: the pinned `eslint-plugin-react-hooks` knows it. That
+version also ships the React Compiler's rules, and they stay off, because the pass runs only the
+rules it names.
+
 **Thrown-out findings are kept, never deleted (A10).** Every engine path that used to remove a
 finding on a judgment now marks it with `engine_discard::mark` and keeps it apart from the rows
 that ship: scan parsing of placeholder text, the discard verdict and placeholder rule id or
-headline, a rule judged not applicable, a rule with no established convention, and a stack
-exception (`engine_discard` lists them). The scan ledger counts them by reason
+headline, a rule judged not applicable, a rule with no established convention, a stack
+exception and a setting that is on by default (`engine_discard` lists them). The scan ledger counts them by reason
 (`ScanLedger::discarded`) and `ScanReport::discarded_reconciles` checks the rows against that
 count. The seal moves any marked or not-a-finding row that reached it into `discarded` as a
 safety net. Exact repeats of one row (`dedup_findings_keep_max_severity`), the mechanical collapse
@@ -5637,7 +5660,7 @@ Two checks run on every inspection and decide whether it is complete. Both live 
 
 **1. The stage equation.** Every instrumented stage records `StageLedgerEntry`
 (`record_stage_for_repo`, per repo for a stage that runs once per repo, such as `collapse-identical`,
-`group`, `stack-exception-filter`): the rows in, the rows out and a named disposition for every row that
+`group`, `stack-exception-filter`, `version-default-filter`): the rows in, the rows out and a named disposition for every row that
 did not come out as its own row (`merged_into`, `routed_held`, `routed_informational`, `deduped`, and the
 labelled `other` bucket) or that the stage added (`added`, for the tool preview merge, the dependency
 audit, the evidence gate). The identity, in both directions:
