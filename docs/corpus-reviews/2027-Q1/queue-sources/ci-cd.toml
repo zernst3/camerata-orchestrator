@@ -1,0 +1,405 @@
+# Corpus review, Q1 2027, issue #1221. Domain: ci-cd. Second look at the sources.
+# Rules whose pages sweep 1 could not open, read again from a machine that reaches them.
+# Proposals only: no rule was changed. The owner decides. Where a record here differs from the first
+# one, this one rests on the cited page itself.
+# Marks: Fact = the rule contradicts the publisher. Choice = the publisher allows more than one way.
+# Wording or source = the findings stay the same.
+#
+# Counts: 9 rules. CURRENT 1, SHIFTED 7, UNCERTAIN 1.
+#
+# SHIFTED (7):
+# - CICD-PIN-THIRD-PARTY-ACTIONS-1 [Fact, high, changes what is reported] was SHIFTED
+#   Accept before the first inspection.
+# - ARCH-TRIGGER-ENV-1 [Fact, medium] was UNCERTAIN, sources disagree
+#   Accept. It is a decision, so nothing is reported for it. A client who follows the present text
+#   can lose a fix in the next release.
+# - CICD-CODEQL-SECURITY-SCAN-1 [Fact, medium] was SHIFTED
+#   Accept, in every place that names the product.
+# - CICD-DEPENDENCY-AUDIT-1 [Fact, medium] was UNCERTAIN, inconclusive
+#   Accept before anybody copies a sample.
+# - CICD-NO-SECRETS-ON-FORK-PR-1 [Fact, medium, changes what is reported] was SHIFTED
+#   Accept as sweep 1 proposed.
+# - CICD-SEMGREP-SECURITY-SCAN-1 [Fact, medium] was UNCERTAIN, source not reached
+#   Accept. Separate question for the owner: may an inspection sold to a client run those registry
+#   rules? The licence says internal business purposes and no service to others, so a lawyer should
+#   read it.
+# - CICD-BUILD-PROVENANCE-1 [Wording or source, low] was UNCERTAIN, source not reached
+#   Accept.
+#
+# UNCERTAIN (1):
+# - ARCH-TRUNK-SYNC-1 [Choice, low] was UNCERTAIN, sources disagree
+#   Leave the text. If ARCH-TRIGGER-ENV-1 changes to main first, make "fix trunk first" the default
+#   here too, so that the two rules agree.
+#
+# Where the first verdict or its advice is wrong:
+# - CICD-BUILD-PROVENANCE-1: It advised to confirm the rule as current. The cited version is
+#   retired.
+# - CICD-DEPENDENCY-AUDIT-1: It says that the report changes. The rule is an opt-in decision and the
+#   samples do not decide a finding. The defect in the samples is real.
+# - CICD-SEMGREP-SECURITY-SCAN-1: It advised to lower the count to 2,000 at once. Semgrep's own page
+#   says 3000+, so the number stays.
+#
+# CURRENT: PROC-FEATURE-FLAGS-1.
+
+[[entry]]
+rule = "ARCH-TRIGGER-ENV-1"
+rule_version = 2
+verdict = "SHIFTED"
+reason = "Was UNCERTAIN, sources disagree in sweep 1, is SHIFTED here. Mapping git refs to environments is confirmed. The last sentence of the default contradicts the article that the rule cites: Microsoft's team first makes a change on the main branch and then cherry-picks it to the release branch, so that no fix is lost."
+since = "unknown, the cited article already said so"
+should_say = "Replace \"Hotfixes branch from the broken tag.\" with \"A hotfix is made on the main branch first and then cherry-picked to the release branch. Only where main has moved too far does it start from the released tag and go back to main at once.\""
+seriousness = "medium"
+recommend = "Fact. Accept. It is a decision, so nothing is reported for it. A client who follows the present text can lose a fix in the next release."
+
+[[entry.sources]]
+title = "Release Flow: How We Do Branching on the VSTS Team: Azure DevOps Blog"
+address = "https://devblogs.microsoft.com/devops/release-flow-how-we-do-branching-on-the-vsts-team/"
+version = "2018-04-19"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry]]
+rule = "ARCH-TRUNK-SYNC-1"
+rule_version = 4
+verdict = "UNCERTAIN"
+cause = "sources disagree"
+reason = "Was UNCERTAIN, sources disagree in sweep 1, is UNCERTAIN here. Git's own page says to commit a fix to the oldest supported branch that needs it and to merge upwards from time to time. That supports the direction of the default. Microsoft goes the other way. The rule names both and calls its own choice a project policy."
+seriousness = "low"
+recommend = "Choice. Leave the text. If ARCH-TRIGGER-ENV-1 changes to main first, make \"fix trunk first\" the default here too, so that the two rules agree."
+
+[[entry.sources]]
+title = "Git: gitworkflows Documentation"
+address = "https://git-scm.com/docs/gitworkflows"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "How Microsoft develops with DevOps: Azure DevOps: Microsoft Learn"
+address = "https://learn.microsoft.com/en-us/devops/develop/how-microsoft-develops-devops"
+version = "2022-07-18"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry]]
+rule = "CICD-BUILD-PROVENANCE-1"
+rule_version = 5
+verdict = "SHIFTED"
+reason = "Was UNCERTAIN, source not reached in sweep 1, is SHIFTED here. The advice holds and GitHub still documents it. The cited SLSA page is marked Retired and points to version 1.2 as the current one."
+since = "SLSA 1.2, 2025-11-24"
+should_say = "Replace the address with https://slsa.dev/spec/v1.2/build-provenance and in the title \"v1.0\" with \"v1.2\"."
+seriousness = "low"
+recommend = "Wording or source. Accept."
+
+[[entry.sources]]
+title = "SLSA v1.0: Provenance (status: Retired)"
+address = "https://slsa.dev/spec/v1.0/provenance"
+version = "1.0"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "Using artifact attestations to establish provenance for builds: GitHub Docs"
+address = "https://docs.github.com/en/actions/how-tos/secure-your-work/use-artifact-attestations/use-artifact-attestations"
+cited = "https://docs.github.com/en/actions/security-guides/using-artifact-attestations-to-establish-provenance-for-builds"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "CWE-345: Insufficient Verification of Data Authenticity"
+address = "https://cwe.mitre.org/data/definitions/345.html"
+version = "CWE 5.1"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "SLSA v1.2: Build Provenance"
+address = "https://slsa.dev/spec/v1.2/build-provenance"
+version = "1.2, 2025-11-24"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry]]
+rule = "CICD-CODEQL-SECURITY-SCAN-1"
+rule_version = 3
+verdict = "SHIFTED"
+reason = "Was SHIFTED in sweep 1, is SHIFTED here. Confirmed. codeql.github.com says free for research and open source and the CLI licence limits automated analysis to open source code. GitHub now sells this as GitHub Code Security, also on the Team plan."
+since = "unknown, read in the current pages"
+should_say = "Replace \"GitHub Advanced Security (GHAS)\" with \"GitHub Code Security\" and in the text on limits replace \"it must extract/compile the codebase before querying\" with \"it must extract the codebase before querying and compiles it only for some languages\"."
+seriousness = "medium"
+recommend = "Fact. Accept, in every place that names the product."
+
+[[entry.sources]]
+title = "CodeQL"
+address = "https://codeql.github.com/"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "Code scanning with CodeQL: GitHub Docs"
+address = "https://docs.github.com/en/code-security/concepts/code-scanning/codeql/codeql-code-scanning"
+cited = "https://docs.github.com/en/code-security/code-scanning/introduction-to-code-scanning/about-code-scanning-with-codeql"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "About GitHub Advanced Security: GitHub Docs"
+address = "https://docs.github.com/en/get-started/learning-about-github/about-github-advanced-security"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry.sources]]
+title = "codeql-cli-binaries/LICENSE.md at main: github/codeql-cli-binaries: GitHub"
+address = "https://github.com/github/codeql-cli-binaries/blob/main/LICENSE.md"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry]]
+rule = "CICD-DEPENDENCY-AUDIT-1"
+rule_version = 4
+verdict = "SHIFTED"
+reason = "Was UNCERTAIN, inconclusive in sweep 1, is SHIFTED here. Google's pages and osv.dev support the scanner. The sample workflows contradict two sister rules: they use actions/checkout@v4 by tag and set no permissions. The usage page now writes osv-scanner scan with a subcommand, while the samples use the older short form."
+since = "OSV-Scanner V2 for the command form"
+should_say = "In the three samples replace \"- uses: actions/checkout@v4\" with \"- uses: actions/checkout@<full commit SHA> # v4\", add \"permissions: contents: read\" at the top level and write the command as \"osv-scanner scan source -r .\"."
+seriousness = "medium"
+recommend = "Fact. Accept before anybody copies a sample."
+
+[[entry.sources]]
+title = "OSV-Scanner: Use OSV-Scanner to find existing vulnerabilities affecting your project's dependencies."
+address = "https://google.github.io/osv-scanner/"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "GitHub: google/osv-scanner: Vulnerability scanner written in Go which uses the data provided by https://osv.dev: GitHub"
+address = "https://github.com/google/osv-scanner"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "OSV: Open Source Vulnerabilities"
+address = "https://osv.dev/"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "Usage: OSV-Scanner"
+address = "https://google.github.io/osv-scanner/usage/"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry]]
+rule = "CICD-NO-SECRETS-ON-FORK-PR-1"
+rule_version = 6
+verdict = "SHIFTED"
+reason = "Changes what is reported. Was SHIFTED in sweep 1, is SHIFTED here. GitHub Security Lab still names this attack and recommends the split into two workflows that the rule describes. GitHub's page confirms both changes: a default policy blocks the event in public repositories and actions/checkout refuses a fork's head unless allow-unsafe-pr-checkout is set. It also says to treat artifacts of other workflows as untrusted."
+since = "unknown, read in the current pages"
+should_say = "Keep the ban. Add to the directive: \"The input allow-unsafe-pr-checkout stays unset and artifacts from a fork are treated as untrusted data in the second workflow.\""
+seriousness = "medium"
+recommend = "Fact. Accept as sweep 1 proposed."
+
+[[entry.sources]]
+title = "Keeping your GitHub Actions and workflows secure Part 1: Preventing pwn requests: GitHub Security Lab"
+address = "https://securitylab.github.com/resources/github-actions-preventing-pwn-requests/"
+version = "2021-08-03"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "Events that trigger workflows: GitHub Docs"
+address = "https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows"
+cited = "https://docs.github.com/en/actions/using-workflows/events-that-trigger-workflows#pull_request_target"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "CWE-829: Inclusion of Functionality from Untrusted Control Sphere"
+address = "https://cwe.mitre.org/data/definitions/829.html"
+version = "CWE 5.1"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "Securely using pull_request_target: GitHub Docs"
+address = "https://docs.github.com/en/actions/reference/security/securely-using-pull_request_target"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry]]
+rule = "CICD-PIN-THIRD-PARTY-ACTIONS-1"
+rule_version = 5
+verdict = "SHIFTED"
+reason = "Changes what is reported. Was SHIFTED in sweep 1, is SHIFTED here. Confirmed twice. GitHub calls a workflow lockfile the strongest protection and says that it supersedes SHA pinning. The audit pages of zizmor, a tool that the rule recommends, say that the check for unpinned references has no effect on workflows covered by a lockfile. The rule reports such a workflow."
+since = "unknown, read in the current pages (lockfile format v0.0.3)"
+should_say = "In `qualifies` add: \"A workflow listed in .github/workflows/actions.lock is outside the rule, because the lockfile fixes every reference to a commit.\" In the directive add the lockfile as an equal way next to the full commit SHA."
+seriousness = "high"
+recommend = "Fact. Accept before the first inspection."
+
+[[entry.sources]]
+title = "Secure use reference: GitHub Docs"
+address = "https://docs.github.com/en/actions/reference/security/secure-use"
+cited = "https://docs.github.com/en/actions/security-guides/security-hardening-for-github-actions#using-third-party-actions"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry.sources]]
+title = "CWE-829: Inclusion of Functionality from Untrusted Control Sphere"
+address = "https://cwe.mitre.org/data/definitions/829.html"
+version = "CWE 5.1"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "GitHub: zizmorcore/zizmor: Static analysis for GitHub Actions (and more): GitHub"
+address = "https://github.com/zizmorcore/zizmor"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "Keeping your GitHub Actions and workflows secure Part 3: How to trust your building blocks: GitHub Security Lab"
+address = "https://securitylab.github.com/resources/github-actions-building-blocks/"
+version = "2021-08-05"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "Workflow dependency lockfiles: GitHub Docs"
+address = "https://docs.github.com/en/actions/concepts/security/workflow-dependency-lockfiles"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry.sources]]
+title = "Audit Rules: zizmor"
+address = "https://docs.zizmor.sh/audits/"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry]]
+rule = "CICD-SEMGREP-SECURITY-SCAN-1"
+rule_version = 4
+verdict = "SHIFTED"
+reason = "Was UNCERTAIN, source not reached in sweep 1, is SHIFTED here. The number of community rules is right: Semgrep's page says 3000+. Two other claims are out of date. The free edition of the hosted platform now includes analysis across files with the Pro rules for up to 10 repositories and 10 contributors, so that is no longer only a paid feature. The registry's rules have their own licence, for internal business use only and not as a service for others."
+since = "unknown, read in the current pages"
+should_say = "In the second option replace \"Cost is per-contributor/seat under a paid license\" with \"It is free for up to 10 repositories and 10 contributors and costs a fee per contributor above that\". In the first option add: \"The engine is LGPL-2.1. The rules in Semgrep's own registry are under the Semgrep Rules License, which allows internal use only.\""
+seriousness = "medium"
+recommend = "Fact. Accept. Separate question for the owner: may an inspection sold to a client run those registry rules? The licence says internal business purposes and no service to others, so a lawyer should read it."
+
+[[entry.sources]]
+title = "Semgrep App Security Platform: AI-assisted SAST, SCA and Secrets Detection"
+address = "https://semgrep.dev/"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "Quickstart: Semgrep"
+address = "https://docs.semgrep.dev/getting-started/quickstart"
+cited = "https://semgrep.dev/docs/getting-started/"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "Pricing and Plans: AppSec Platform SAST, SCA and Secrets: Semgrep"
+address = "https://semgrep.dev/pricing/"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry.sources]]
+title = "Semgrep AppSec Platform versus Semgrep Community Edition: Semgrep"
+address = "https://docs.semgrep.dev/semgrep-pro-vs-oss"
+cited = "https://semgrep.dev/docs/semgrep-pro-vs-oss"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "Semgrep docs: Licensing"
+address = "https://docs.semgrep.dev/licensing"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "Semgrep Community Edition: Semgrep"
+address = "https://semgrep.dev/products/community-edition/"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry]]
+rule = "PROC-FEATURE-FLAGS-1"
+rule_version = 5
+verdict = "CURRENT"
+reason = "Was UNCERTAIN, source not reached in sweep 1, is CURRENT here. Hodgson describes release toggles as the way to put unfinished work on the trunk without long-lived branches and trunkbaseddevelopment.com says the same. Microsoft describes flags as the way to have incomplete features in main without affecting others."
+
+[[entry.sources]]
+title = "martinfowler.com: Feature Toggles (aka Feature Flags)"
+address = "https://martinfowler.com/articles/feature-toggles.html"
+version = "2017-10-09"
+read_on = "2026-12-22"
+publisher = false
+supports = "yes"
+
+[[entry.sources]]
+title = "Feature flags: Trunk Based Development"
+address = "https://trunkbaseddevelopment.com/feature-flags/"
+version = "undated"
+read_on = "2026-12-22"
+publisher = false
+supports = "yes"
+
+[[entry.sources]]
+title = "Progressive experimentation with feature flags: Azure DevOps: Microsoft Learn"
+address = "https://learn.microsoft.com/en-us/devops/operate/progressive-experimentation-feature-flags"
+version = "2022-08-18"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
