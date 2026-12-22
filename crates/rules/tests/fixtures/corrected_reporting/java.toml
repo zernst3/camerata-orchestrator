@@ -30,3 +30,11 @@ unsafe = "@Service class OrderService { @Autowired private OrderRepository order
 unsafe_text = "Dependencies are declared as instance fields annotated with @Autowired."
 unsafe_in = "field-injection-autowired"
 gone = ["officially marked as not recommended", "if proxies paper over it", "requires @SpringBootTest or ReflectionTestUtils.setField"]
+
+[[case]]
+rule = "JAVA-SPRING-NO-NPLUS1-FETCH-JOIN-1"
+correct = "@OneToMany(mappedBy = \"order\") @BatchSize(size = 50) private List<Item> items; read in a loop over a page of orders"
+correct_text = "or having set batch or subselect fetching for it (@BatchSize, hibernate.default_batch_fetch_size, @Fetch(SUBSELECT))"
+unsafe = "for (Order o : orders.findAll()) { total += o.getItems().size(); }"
+unsafe_text = "Service or domain code does not traverse a LAZY association in a loop"
+gone = ["via fetch joins or @EntityGraph;", "for @ManyToOne which defaults to EAGER", "OSIV is disabled in this project"]
