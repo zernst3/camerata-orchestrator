@@ -1,5 +1,5 @@
 id = "RUST-ENTITIES-11"
-version = 4
+version = 5
 title = "Two or more business FKs to the same parent: both belongs_to + role-named reverse has_many; one impl Related on the primary direction"
 domain = "rust:seaorm"
 layer = "library"
@@ -12,12 +12,12 @@ verification = "grounded"
 [decision]
 question = "How are SeaORM relations declared when a child has two or more business foreign keys to the same parent?"
 default = "two-or-more-business-fks-to-the-same-parent-both"
-why = "Both directions get type-checked, self-documenting Rust-side traversal, and role-named variants make the relation self-documenting. Uses the macro's one-impl-per-pair limit constructively. Keeping only one belongs_to and storing the other role as a plain column loses SeaORM's relation-based traversal (find_related, relation-driven joins) for the second role, which is exactly the ergonomic benefit the rule exists to give to both business FKs equally. Note this is a Rust-side navigation loss, not a database-enforcement loss: a plain Uuid column can and should still carry its own REFERENCES constraint at the DB layer regardless of whether an ORM relation is declared for it. Dropping the reverse has_many for one role works mechanically but business FKs are routinely traversed from both sides (a requester's open requests, a reviewer's pending reviews), so the missing direction becomes inline-join boilerplate at every reverse-traversal call site. Picking impl Related arbitrarily compiles fine but reads worse, because the principal semantic role makes the relation self-documenting and routing impl Related to the secondary role inverts that signal."
+why = "Both directions get type-checked, self-documenting Rust-side traversal, and role-named variants make the relation self-documenting. Uses the macro's one-impl-per-pair limit constructively. Keeping only one belongs_to and storing the other role as a plain column loses SeaORM's relation-based traversal (relation-driven joins, the entity loader) for the second role, which is exactly the ergonomic benefit the rule exists to give to both business FKs equally. Note this is a Rust-side navigation loss, not a database-enforcement loss: a plain Uuid column can and should still carry its own REFERENCES constraint at the DB layer regardless of whether an ORM relation is declared for it. Dropping the reverse has_many for one role works mechanically but business FKs are routinely traversed from both sides (a requester's open requests, a reviewer's pending reviews), so the missing direction becomes inline-join boilerplate at every reverse-traversal call site. Picking impl Related arbitrarily compiles fine but reads worse, because the principal semantic role makes the relation self-documenting and routing impl Related to the secondary role inverts that signal."
 
 [[option]]
 id = "two-or-more-business-fks-to-the-same-parent-both"
 label = "Two or more business FKs to the same parent: both belongs_to + role-named reverse has_many; one impl Related on the primary direction"
-directive = "When an entity has multiple business FKs to the same parent (e.g. requester_id, reviewer_id), declare both belongs_to plus disambiguated reverse has_many variants (…AsRequester, …AsReviewer). Add impl Related on the principal semantic direction (the creator or initiator); secondary directions use filtered queries. The pattern generalizes to N business FKs."
+directive = "When an entity has multiple business FKs to the same parent (e.g. requester_id, reviewer_id), declare both belongs_to plus disambiguated reverse has_many variants (…AsRequester, …AsReviewer). Add impl Related on the principal semantic direction (the creator or initiator); secondary directions load through the entity loader with the relation variant, for example `.with(worker::Relation::BakeryManager)`; use filtered queries on 1.x. The pattern generalizes to N business FKs."
 remediation = """
 Add the missing belongs_to and role-named reverse has_many variant for the business FK role that's currently a plain Uuid column or missing its reverse relation, and route impl Related to the principal semantic direction (the creator or initiator), not a secondary role. Verify by confirming find_related from the parent traverses the principal role by default and each business FK role has its own disambiguated relation variant.
 """
@@ -46,5 +46,5 @@ url = "https://www.sea-ql.org/SeaORM/docs/relation/complex-relations/"
 title = "SeaORM docs: Complex Relations: Diamond Relations (multiple FKs to same target entity, disambiguated via relation_enum/via_rel)"
 
 [[sources]]
-url = "https://www.sea-ql.org/SeaORM/docs/advanced-query/custom-joins/"
+url = "https://www.sea-ql.org/SeaORM/docs/advanced-query/custom-join-condition/"
 title = "SeaORM docs: Custom Joins (Linked trait): an alternative when Related cannot express multiple join paths between the same two entities"
