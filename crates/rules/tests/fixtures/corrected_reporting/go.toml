@@ -39,3 +39,12 @@ unsafe = "func (h *Handler) List(w http.ResponseWriter, r *http.Request) { h.db.
 unsafe_text = "Queries are called without context (db.Find(&users)) or, while serving a request, with context.Background()."
 unsafe_in = "no-context-in-queries"
 gone = ["is preceded by WithContext", "GORM accepts a context as the first argument to queries: db.WithContext"]
+
+[[case]]
+rule = "GO-WEB-MIDDLEWARE-CROSS-CUTTING-1"
+correct = "ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second); defer cancel(); search(ctx, q)"
+correct_text = "A handler may still set a deadline for its own work with context.WithTimeout."
+unsafe = "each handler reads the Authorization header and checks the token itself"
+unsafe_text = "Handlers authenticate themselves, perform logging themselves and recover from panics themselves."
+unsafe_in = "per-handler-inline"
+gone = ["manage timeouts themselves", "Go web frameworks (Gin, Echo, net/http)"]
