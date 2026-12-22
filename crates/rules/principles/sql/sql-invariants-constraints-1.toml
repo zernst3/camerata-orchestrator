@@ -1,5 +1,5 @@
 id = "SQL-INVARIANTS-CONSTRAINTS-1"
-version = 4
+version = 5
 title = "Domain invariants that matter (required fields, valid ranges/enums, uniqueness) are declared as NOT NULL/CHECK/UNIQUE constraints, not left to application code alone"
 domain = "sql"
 layer = "universal"
@@ -56,7 +56,7 @@ reimplementation.
 """
 remediation = """
 Add the missing constraint directly to `<table>.<column>`: `ALTER TABLE <table> ALTER COLUMN <column> SET NOT
-NULL` for a required field (after backfilling any existing NULLs), `ALTER TABLE <table> ADD CONSTRAINT ... CHECK
+NULL` for a required field (after backfilling any existing NULLs and, on a table in use, only after no running version writes an empty value), `ALTER TABLE <table> ADD CONSTRAINT ... CHECK
 (...)` for a bounded/enum-shaped value, or `ALTER TABLE <table> ADD CONSTRAINT ... UNIQUE (...)` for a value the
 application assumes is one-of-a-kind. Verify by attempting a write that violates the constraint through a path that
 bypasses your application's own validation (a raw SQL statement, a migration script, a direct database client) and

@@ -109,6 +109,8 @@ fix, where any finding counts as wrong. ARCH-API-DTOS-1 is off unless a project 
 | c3-2 | C3/trunk_first | ARCH-TRUNK-SYNC-1 |  |
 | c5-1 | C5/with_time_zone | SQL-AUDIT-COLUMNS-1<br>SQL-TIMESTAMPTZ-1 |  |
 | c5-2 | C5/without_time_zone |  | SQL-TIMESTAMPTZ-1 at `supabase/migrations/20260901090000_posts.sql:5` |
+| c6-1 | C6/filled_first_then_required | SQL-INVARIANTS-CONSTRAINTS-1<br>ARCH-EXPAND-CONTRACT-1 |  |
+| c6-2 | C6/required_only_in_the_form |  | SQL-INVARIANTS-CONSTRAINTS-1 at `supabase/migrations/20260901090000_orders.sql:3` |
 | m3-1 | M3/function_everybody_calls |  | SUPABASE-FUNC-PRIVILEGED-NO-AUTHZ-1 at `supabase/migrations/20260901090000_audit.sql:13` |
 | m3-2 | M3/function_only_the_server_calls | SQL-PRIVILEGED-WRITE-AUDIT-1<br>SUPABASE-FUNC-PRIVILEGED-NO-AUTHZ-1<br>ARCH-WEBHOOK-EVENT-DEDUP-1 |  |
 | m3-3 | M3/role_changed_without_a_trace |  | SQL-PRIVILEGED-WRITE-AUDIT-1 at `lib/members.ts:5` |
