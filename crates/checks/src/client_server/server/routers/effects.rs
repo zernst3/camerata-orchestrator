@@ -3,13 +3,17 @@
 
 use std::collections::BTreeSet;
 
+use super::audit::is_quiet;
 use super::{member_of, shown_paths, Key, Kind, Registration, Routers, Shown, View, What, VERBS};
 use crate::client_server::app::slot::{slot, Slot};
 use crate::client_server::fields::Fields;
 use crate::client_server::limits::MAX_FOLLOW;
-use crate::client_server::server::handler::{self, Answers};
-use crate::client_server::server::middleware::{judge, known_package, Verdict};
+use crate::client_server::server::handler;
+use crate::client_server::server::middleware::front::front;
+use crate::client_server::server::middleware::known::known_package;
+use crate::client_server::server::middleware::{judge, Changes, Verdict};
 use crate::client_server::server::pattern::{Dialect, Part, Pattern};
+use crate::client_server::server::reply::Style;
 use crate::client_server::server::{Methods, OpenReason, Route};
 use crate::client_server::syntax::module::is_function;
 use crate::client_server::syntax::{At, Program, Value};
@@ -17,11 +21,25 @@ use crate::client_server::text::{plain, Reader};
 use crate::client_server::Place;
 
 /// What a call on a router does to the server.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub(super) enum Effect<'s> {
     Route(Route),
-    Mount { below: Pattern, child: Key<'s> },
-    Open { below: Pattern, why: OpenReason },
+    Mount {
+        below: Pattern,
+        child: Key<'s>,
+    },
+    /// The server may answer more there.
+    Open {
+        below: Pattern,
+        why: OpenReason,
+        /// The code that is not read, where it is not the call itself.
+        at: Option<At>,
+    },
+    /// What the routes there get or give may be changed on the way.
+    Changed {
+        below: Pattern,
+        changes: Changes,
+    },
 }
 
 impl<'s> Effect<'s> {
@@ -29,7 +47,15 @@ impl<'s> Effect<'s> {
         Effect::Open {
             below,
             why: OpenReason::NotRead,
+            at: None,
         }
+    }
+
+    fn changed(changes: Changes) -> Vec<Self> {
+        vec![Effect::Changed {
+            below: Pattern::default(),
+            changes,
+        }]
     }
 
     fn mount(below: &Pattern, view: View<'s>) -> Self {
@@ -50,7 +76,9 @@ impl<'s> Routers<'_, 's> {
                     child: key.clone(),
                 }]
             }
-            What::Lost => return vec![Effect::open(Pattern::default())],
+            What::Lost => {
+                return Effect::lost(Pattern::default(), OpenReason::NotRead, None);
+            }
             What::Member(name) => *name,
         };
         let Some(module) = self.program.module(call.call.file) else {
@@ -71,10 +99,198 @@ impl<'s> Routers<'_, 's> {
             "mount" => self.opened(arguments.first(), kind),
             "openapi" => self.described(&arguments, call.call),
             "on" if kind == Kind::Hono => self.listed(&arguments, call.call),
-            "setNotFoundHandler" => Vec::new(),
+            "setNotFoundHandler" | "notFound" => self.fallback(arguments.last(), kind, call.call),
+            "addHook" => self.hooked(&arguments),
+            "setValidatorCompiler" | "addContentTypeParser" => Effect::changed(Changes {
+                needs: true,
+                ..Changes::default()
+            }),
+            "setSerializerCompiler" | "setReplySerializer" => Effect::changed(Changes {
+                gives: true,
+                ..Changes::default()
+            }),
+            // `app.set("json replacer", rename)`.
+            "set" if kind == Kind::Express && self.names(arguments.first(), "json replacer") => {
+                Effect::changed(Changes {
+                    gives: true,
+                    ..Changes::default()
+                })
+            }
             verb if VERBS.contains(&verb) => self.verb(call, verb, &arguments, kind),
-            _ => Vec::new(),
+            // Events of a server.
+            "on" => Vec::new(),
+            name if is_quiet(name) || self.is_decoration(name) => Vec::new(),
+            // `app.search("/find", ...)`, `app.doc("/doc", ...)` and what else there may be.
+            _ => self.unread(name, call.call, kind),
         }
+    }
+
+    /// Whether an argument may be `text`.
+    fn names(&self, argument: Option<&At>, text: &str) -> bool {
+        argument.is_some_and(|at| {
+            Reader::new(self.program)
+                .read(*at)
+                .iter()
+                .any(|t| plain(t).is_none_or(|t| t == text))
+        })
+    }
+
+    /// What answers when no route does. One that only says 404 adds nothing.
+    fn fallback(&self, handler: Option<&At>, kind: Kind, call: At) -> Vec<Effect<'s>> {
+        let everything = Pattern(vec![Part::ManyOrNone]);
+        let Some(Value::Code(function)) = handler.map(|h| self.program.value(*h)) else {
+            return vec![Effect::open(Pattern::default())];
+        };
+        if !is_function(self.program.kind(function)) {
+            return vec![Effect::open(Pattern::default())];
+        }
+        let front = front(self.program, function, style(kind), &|_| false);
+        if front.hidden.is_some() {
+            return vec![Effect::open(Pattern::default())];
+        }
+        if !front.answers {
+            return Vec::new();
+        }
+        vec![Effect::Route(Route::unread_handler(
+            everything,
+            Methods::Any,
+            Place::of(self.program, call),
+        ))]
+    }
+
+    /// `fastify.addHook("preHandler", check)`.
+    fn hooked(&self, arguments: &[At]) -> Vec<Effect<'s>> {
+        let lost = || Effect::lost(Pattern::default(), OpenReason::NotRead, None);
+        let [name, hook, ..] = arguments else {
+            return lost();
+        };
+        let names = Reader::new(self.program).read(*name);
+        let Some(name) = names
+            .first()
+            .and_then(|t| plain(t))
+            .filter(|_| names.len() == 1)
+        else {
+            return lost();
+        };
+        match name.as_str() {
+            "onRequest" | "preParsing" | "preValidation" | "preHandler" => {
+                let mut effects = match self.judge_hook(*hook) {
+                    Verdict::PassesOn(changes) => Effect::changed(changes),
+                    Verdict::NotShown(why) => Effect::lost(Pattern::default(), why, None),
+                    Verdict::Answers(_) => lost(),
+                };
+                if name == "preParsing" {
+                    effects.extend(Effect::changed(Changes {
+                        needs: true,
+                        ..Changes::default()
+                    }));
+                }
+                effects
+            }
+            "preSerialization" | "onSend" => Effect::changed(Changes {
+                gives: true,
+                ..Changes::default()
+            }),
+            "onResponse" | "onError" | "onTimeout" | "onRequestAbort" | "onReady" | "onListen"
+            | "onClose" | "preClose" => Vec::new(),
+            _ => lost(),
+        }
+    }
+
+    /// `fastify.addHook("onRequest", fastify.authorize)` runs what `decorate` put there.
+    fn judge_hook(&self, hook: At) -> Verdict {
+        let program = self.program;
+        let name = program.module(hook.file).and_then(|m| {
+            let property = m.tree.child(m.bare(hook.node), "property")?;
+            Some(m.tree.text(property))
+        });
+        let put = name.and_then(|n| self.decorations.get(n));
+        match (name, put.map(Vec::as_slice)) {
+            // Of `@fastify/csrf-protection`: it refuses a request without the token.
+            (Some("csrfProtection"), None) => Verdict::PassesOn(Changes::default()),
+            (_, Some([only])) => judge(program, *only, Style::Fastify),
+            _ => judge(program, hook, Style::Fastify),
+        }
+    }
+
+    /// What the functions between the address and the handler change about the fields.
+    fn on_the_way(&self, between: &[At], kind: Kind) -> Changes {
+        let mut changes = Changes::default();
+        for argument in between {
+            let hooks = match (kind, self.program.value(*argument)) {
+                (Kind::Fastify, Value::Code(o)) if self.program.kind(o) == "object" => {
+                    self.hooks_in(*argument, &mut changes)
+                }
+                _ => vec![*argument],
+            };
+            for hook in hooks {
+                changes = changes.and(self.changes_of(hook, kind));
+            }
+        }
+        changes
+    }
+
+    /// The hooks in the options of one route.
+    fn hooks_in(&self, options: At, changes: &mut Changes) -> Vec<At> {
+        let mut hooks = Vec::new();
+        for key in ["onRequest", "preValidation", "preHandler"] {
+            match self.slot(options, key) {
+                Slot::Absent => {}
+                Slot::Code(at) => hooks.push(at),
+                _ => *changes = Changes::ALL,
+            }
+        }
+        let is_given = |key| !matches!(self.slot(options, key), Slot::Absent);
+        changes.needs |= is_given("preParsing") || is_given("validatorCompiler");
+        changes.gives |=
+            is_given("preSerialization") || is_given("onSend") || is_given("serializerCompiler");
+        hooks
+    }
+
+    fn changes_of(&self, one: At, kind: Kind) -> Changes {
+        let program = self.program;
+        if let Value::Code(list) = program.value(one) {
+            if program.kind(list) == "array" {
+                let Some(module) = program.module(list.file) else {
+                    return Changes::ALL;
+                };
+                return module
+                    .tree
+                    .children(list.node)
+                    .map(|node| At {
+                        file: list.file,
+                        node,
+                    })
+                    .map(|at| match judge(program, at, style(kind)) {
+                        Verdict::PassesOn(changes) => changes,
+                        _ => Changes::ALL,
+                    })
+                    .fold(Changes::default(), Changes::and);
+            }
+        }
+        let verdict = if kind == Kind::Fastify {
+            self.judge_hook(one)
+        } else {
+            judge(program, one, style(kind))
+        };
+        match verdict {
+            Verdict::PassesOn(changes) => changes,
+            _ => Changes::ALL,
+        }
+    }
+
+    /// The fields of a handler, with what stands between the address and it.
+    fn fields(
+        &self,
+        handler: At,
+        kind: Kind,
+        between: &[At],
+        arguments: &[At],
+    ) -> (Fields, Fields) {
+        let (mut needs, mut gives) = handler::fields(self.program, handler, style(kind), arguments);
+        self.on_the_way(between, kind)
+            .apply_to_fields(&mut needs, &mut gives);
+        (needs, gives)
     }
 
     /// `app.get("/x", handler)`.
@@ -105,8 +321,12 @@ impl<'s> Routers<'_, 's> {
                 Some(first) => self.paths(first, kind.dialect()),
             },
         };
-        let (needs, gives) = match arguments.last() {
-            Some(last) => handler::fields(self.program, *last, answers(kind), arguments),
+        let (needs, gives) = match arguments.split_last() {
+            Some((last, before)) => {
+                let has_path = first.is_some_and(|f| !before.is_empty() && self.is_path(f));
+                let between = before.get(usize::from(has_path)..).unwrap_or(&[]);
+                self.fields(*last, kind, between, arguments)
+            }
             None => (Fields::not_shown(), Fields::not_shown()),
         };
         paths
@@ -191,14 +411,20 @@ impl<'s> Routers<'_, 's> {
                     Pattern(parts)
                 }
                 Shown::Start(below) => {
-                    let adds = rest.iter().any(|a| {
-                        !matches!(
-                            judge(self.program, *a),
-                            Verdict::PassesOn | Verdict::Refuses
-                        )
-                    });
+                    let mut changes = Changes::default();
+                    let adds = rest
+                        .iter()
+                        .any(|a| match judge(self.program, *a, style(kind)) {
+                            Verdict::PassesOn(more) => {
+                                changes = changes.and(more);
+                                false
+                            }
+                            _ => true,
+                        });
                     if adds {
-                        out.push(Effect::open(below));
+                        out.extend(Effect::lost(below, OpenReason::NotRead, None));
+                    } else {
+                        out.push(Effect::Changed { below, changes });
                     }
                     continue;
                 }
@@ -235,10 +461,16 @@ impl<'s> Routers<'_, 's> {
                         // One list deep: a list in a list is not shown.
                         match self.view_of_router(at) {
                             Some(view) => out.push(Effect::mount(below, view)),
-                            None if judge(self.program, at).adds() => {
-                                out.push(Effect::open(below.clone()));
-                            }
-                            None => {}
+                            None => match judge(self.program, at, style(kind)) {
+                                Verdict::PassesOn(changes) => out.push(Effect::Changed {
+                                    below: below.clone(),
+                                    changes,
+                                }),
+                                Verdict::NotShown(why) => {
+                                    out.extend(Effect::lost(below.clone(), why, None));
+                                }
+                                Verdict::Answers(_) => out.push(Effect::open(below.clone())),
+                            },
                         }
                     }
                 }
@@ -249,12 +481,15 @@ impl<'s> Routers<'_, 's> {
             out.push(Effect::mount(below, view));
             return;
         }
-        match judge(self.program, argument) {
-            Verdict::PassesOn | Verdict::Refuses => {}
-            Verdict::NotShown => out.push(Effect::open(below.clone())),
+        match judge(self.program, argument, style(kind)) {
+            Verdict::PassesOn(changes) => out.push(Effect::Changed {
+                below: below.clone(),
+                changes,
+            }),
+            Verdict::NotShown(why) => out.extend(Effect::lost(below.clone(), why, None)),
             Verdict::Answers(handler) => {
                 let (needs, gives) =
-                    handler::fields(self.program, handler, answers(kind), &[handler]);
+                    handler::fields(self.program, handler, style(kind), &[handler]);
                 out.push(Effect::Route(Route {
                     pattern: below.join(&Pattern(vec![Part::ManyOrNone])),
                     methods: Methods::Any,
@@ -292,8 +527,7 @@ impl<'s> Routers<'_, 's> {
                     Slot::Code(at) => at,
                     _ => *options,
                 };
-                let (needs, gives) =
-                    handler::fields(self.program, handler, Answers::Fastify, &[*options]);
+                let (needs, gives) = self.fields(handler, Kind::Fastify, &[*options], &[*options]);
                 self.routes(paths, methods, call, needs, gives)
             }
             _ => Vec::new(),
@@ -337,10 +571,10 @@ impl<'s> Routers<'_, 's> {
 
     /// `app.on(["PUT", "DELETE"], "/x", handler)`.
     fn listed(&self, arguments: &[At], call: At) -> Vec<Effect<'s>> {
-        let [methods, path, .., last] = arguments else {
+        let [methods, path, between @ .., last] = arguments else {
             return Vec::new();
         };
-        let (needs, gives) = handler::fields(self.program, *last, Answers::Hono, arguments);
+        let (needs, gives) = self.fields(*last, Kind::Hono, between, arguments);
         self.routes(
             self.paths(*path, Dialect::Hono),
             self.methods(&Slot::Code(*methods)),
@@ -372,7 +606,7 @@ impl<'s> Routers<'_, 's> {
         };
         let methods = self.methods(&self.slot(options, "method"));
         let (needs, gives) = match arguments.last() {
-            Some(last) => handler::fields(self.program, *last, Answers::Hono, arguments),
+            Some(last) => self.fields(*last, Kind::Hono, &[], arguments),
             None => (Fields::not_shown(), Fields::not_shown()),
         };
         self.routes(paths, methods, call, needs, gives)
@@ -478,11 +712,11 @@ impl<'s> Routers<'_, 's> {
     }
 }
 
-fn answers(kind: Kind) -> Answers {
+fn style(kind: Kind) -> Style {
     match kind {
-        Kind::Express => Answers::Express,
-        Kind::Fastify => Answers::Fastify,
-        Kind::Hono => Answers::Hono,
+        Kind::Express => Style::Express,
+        Kind::Fastify => Style::Fastify,
+        Kind::Hono => Style::Hono,
     }
 }
 

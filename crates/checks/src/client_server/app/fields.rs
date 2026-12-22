@@ -2,14 +2,15 @@
 
 use std::collections::{BTreeSet, HashSet};
 
-use super::kept::{is_changed, may_change};
+use super::flow::{Act, ANY};
+use super::kept::{is_changed, uses_of_made, uses_of_name};
 use super::library::Answer;
 use super::slot::Slot;
 use crate::client_server::fields::Fields;
-use crate::client_server::limits::{MAX_SCOPES, MAX_USES};
-use crate::client_server::syntax::module::is_function;
+use crate::client_server::limits::{MAX_FOLLOW, MAX_SCOPES, MAX_USES};
+use crate::client_server::syntax::module::{is_function, Module, Scoped};
 use crate::client_server::syntax::tree::NodeId;
-use crate::client_server::syntax::{plain_key, At, Program, Value};
+use crate::client_server::syntax::{plain_key, At, FileId, Program, Value};
 use crate::client_server::text::Piece;
 
 /// The keys of the object `at` stands for, and whether those are all.
@@ -96,14 +97,16 @@ fn sent_by(program: &Program<'_>, at: At) -> Fields {
             let stringifies = tree
                 .child(value.node, "function")
                 .is_some_and(|f| tree.text(f) == "JSON.stringify");
-            match module.arguments(value.node).first() {
-                Some(first) if stringifies => object_fields(
-                    program,
-                    At {
-                        file: value.file,
-                        node: *first,
-                    },
-                ),
+            let arguments = module.arguments(value.node);
+            let here = |node| At {
+                file: value.file,
+                node,
+            };
+            match arguments.first() {
+                Some(first) if stringifies => {
+                    let fields = object_fields(program, here(*first));
+                    picked(program, fields, arguments.get(1).map(|a| here(*a)))
+                }
                 _ => Fields::not_shown(),
             }
         }
@@ -133,55 +136,62 @@ fn sent_by(program: &Program<'_>, at: At) -> Fields {
     }
 }
 
-/// The names given to `append` and `set` on the form behind the name at `at`.
-fn appended(program: &Program<'_>, at: At) -> Fields {
-    let Some(module) = program.module(at.file) else {
+/// What `JSON.stringify(value, only)` writes: a list keeps those names, and a function or a
+/// `toJSON` of the value may write any other.
+fn picked(program: &Program<'_>, mut fields: Fields, only: Option<At>) -> Fields {
+    if fields.names.contains(TO_JSON) {
+        return Fields::not_shown();
+    }
+    let Some(only) = only.map(|at| program.value(at)) else {
+        return fields;
+    };
+    let Value::Code(only) = only else {
         return Fields::not_shown();
     };
-    let tree = &module.tree;
-    let name = module.bare(at.node);
-    if !matches!(
-        tree.kind(name),
-        "identifier" | "shorthand_property_identifier"
-    ) {
-        return Fields::none();
-    }
-    let (uses, all) = module.uses_of(tree.text(name), name, MAX_USES);
+    let names = match (program.kind(only), program.module(only.file)) {
+        ("null" | "undefined", _) => return fields,
+        ("array", Some(module)) => {
+            let tree = &module.tree;
+            let name = |n| tree.is(n, "string").then(|| plain_key(tree.text(n)));
+            tree.children(only.node)
+                .map(name)
+                .collect::<Option<HashSet<&str>>>()
+        }
+        _ => None,
+    };
+    let Some(names) = names else {
+        return Fields::not_shown();
+    };
+    fields.names.retain(|n| names.contains(n.as_str()));
+    fields
+}
+
+/// The method that decides what `JSON.stringify` writes for an object.
+const TO_JSON: &str = "toJSON";
+
+/// The names given to `append` and `set` on the form behind the name at `at`.
+fn appended(program: &Program<'_>, at: At) -> Fields {
+    let Value::Code(made) = program.value(at) else {
+        return Fields::not_shown();
+    };
     let mut fields = Fields::none();
-    fields.complete = all;
-    for used in uses {
-        let member = tree.parent(used);
-        let call = tree.parent(member);
-        let is_call = tree.is(member, "member_expression") && tree.is(call, "call_expression");
-        if !is_call {
-            // The declaration itself is no use, and a text of it adds nothing. Anything else may
-            // add a name.
-            let adds = match tree.kind(member) {
-                "variable_declarator" | "template_substitution" | "binary_expression" => false,
-                "arguments" => {
-                    let index = module.arguments(call).iter().position(|a| *a == used);
-                    let call = At {
-                        file: at.file,
-                        node: call,
-                    };
-                    index.is_none_or(|index| may_change(program, call, index))
+    for one in &uses_of_made(program, made).uses {
+        match (one.path.as_slice(), one.act) {
+            ([], Act::Copied) => {}
+            ([_], Act::Called(call)) if one.path == ["append"] || one.path == ["set"] => {
+                let first = program.module(call.file).and_then(|module| {
+                    let first = module.arguments(call.node).first().copied()?;
+                    let tree = &module.tree;
+                    tree.is(first, "string")
+                        .then(|| plain_key(tree.text(first)))
+                });
+                match first {
+                    Some(name) => fields.add(name),
+                    None => fields.complete = false,
                 }
-                _ => true,
-            };
-            fields.complete &= !adds;
-            continue;
-        }
-        let method = tree.child(member, "property").map_or("", |p| tree.text(p));
-        if method == "delete" {
-            fields.complete = false;
-        }
-        if !matches!(method, "append" | "set") {
-            continue;
-        }
-        match module.arguments(call).first() {
-            Some(first) if tree.is(*first, "string") => {
-                fields.add(plain_key(tree.text(*first)));
             }
+            // `form.sort()` and what else a form or a query does leaves the names as they are.
+            ([method], Act::Called(_)) if !matches!(*method, "delete" | ANY) => {}
             _ => fields.complete = false,
         }
     }
@@ -208,6 +218,11 @@ impl Read {
 
 struct Reads<'p, 's> {
     program: &'p Program<'s>,
+    /// The names that hold the response: what `res.ok` is asked about.
+    responses: HashSet<(FileId, Scoped<'s>)>,
+    /// Keys the app writes to the answer itself: read back, they say nothing about the server.
+    /// [`ANY`] when the key is not shown.
+    written: HashSet<&'s str>,
     /// The function around the call.
     home: Option<At>,
     fields: Fields,
@@ -227,6 +242,8 @@ pub(crate) fn read(program: &Program<'_>, call: At, answer: Answer) -> Read {
         });
     let mut reads = Reads {
         program,
+        responses: HashSet::new(),
+        written: HashSet::new(),
         home,
         fields: Fields::none(),
         returned: None,
@@ -243,13 +260,23 @@ pub(crate) fn read(program: &Program<'_>, call: At, answer: Answer) -> Read {
         }
         reads.step(at, answer);
     }
+    if reads.written.contains(ANY) {
+        return Read::not_shown();
+    }
+    if !reads.written.is_empty() {
+        // Whoever gets the answer next reads what the app wrote to it.
+        reads.returned = None;
+        reads.lost();
+        let written = &reads.written;
+        reads.fields.names.retain(|n| !written.contains(n.as_str()));
+    }
     Read {
         fields: reads.fields,
         returned: reads.returned,
     }
 }
 
-impl Reads<'_, '_> {
+impl<'s> Reads<'_, 's> {
     /// Something the map does not follow: the data may be read there.
     fn lost(&mut self) {
         self.fields.complete = false;
@@ -380,9 +407,17 @@ impl Reads<'_, '_> {
         if !all {
             self.lost();
         }
+        if let Some(key) = module.key_of(module.tree.text(declared), declared) {
+            if answer != Answer::Parsed {
+                self.responses.insert((at.file, key));
+            }
+            self.changed_by_the_app(at.file, key, answer);
+        }
         for node in uses {
-            if self.in_error_branch(at, node) {
-                continue;
+            match self.branch(at, node) {
+                Branch::Error => continue,
+                Branch::Perhaps => self.lost(),
+                Branch::Good => {}
             }
             let up = module.tree.parent(node);
             let assigned = module.tree.is(up, "assignment_expression")
@@ -399,32 +434,158 @@ impl Reads<'_, '_> {
         }
     }
 
-    /// Whether `node` lies in the branch of `if (!res.ok)`: what is read there belongs to the
-    /// error answer.
-    fn in_error_branch(&self, at: At, node: NodeId) -> bool {
+    /// Remember the keys of the answer the app writes itself.
+    fn changed_by_the_app(&mut self, file: FileId, name: Scoped<'s>, answer: Answer) {
+        for one in &uses_of_name(self.program, file, name).uses {
+            if !matches!(one.act, Act::Written(_)) {
+                continue;
+            }
+            let key = match (answer, one.path.as_slice()) {
+                (Answer::Parsed, [key, ..]) | (Answer::Data, ["data", key, ..]) => key,
+                (Answer::Data, ["data" | ANY, ..]) => ANY,
+                _ => continue,
+            };
+            self.written.insert(key);
+        }
+    }
+
+    /// What the conditions around `node` say about the answer that is read there. What is read
+    /// from an error is no part of the good answer.
+    fn branch(&self, at: At, node: NodeId) -> Branch {
         let Some(module) = self.program.module(at.file) else {
-            return false;
+            return Branch::Perhaps;
         };
         let tree = &module.tree;
+        let mut found = Branch::Good;
+        let mut looked_at = 0;
         let mut inner = node;
         for _ in 0..MAX_SCOPES {
             let outer = tree.parent(inner);
             if outer == inner || is_function(tree.kind(outer)) {
-                return false;
+                return found;
             }
-            if tree.is(outer, "if_statement") && tree.child(outer, "consequence") == Some(inner) {
-                let condition = tree.child(outer, "condition").map_or("", |c| tree.text(c));
-                let failed = (condition.contains('!') && condition.contains(".ok"))
-                    || condition.contains(".ok === false")
-                    || condition.contains(".status >=")
-                    || condition.contains(".status !==");
-                if failed {
-                    return true;
+            let condition = tree.child(outer, "condition").filter(|c| *c != inner);
+            if let (Some(condition), "if_statement" | "ternary_expression") =
+                (condition, tree.kind(outer))
+            {
+                let when = self.asks(module, at.file, condition, MAX_FOLLOW);
+                let holds = tree.child(outer, "consequence") == Some(inner);
+                found = found.and(if holds { when.0 } else { when.1 });
+            }
+            if matches!(tree.kind(outer), "statement_block" | "program") {
+                // `if (res.ok) { return ...; }`: what follows is about an error.
+                for before in tree.children(outer).take_while(|n| *n != inner) {
+                    looked_at += 1;
+                    if looked_at > MAX_SCOPES {
+                        return found.and(Branch::Perhaps);
+                    }
+                    if tree.is(before, "if_statement")
+                        && tree.child(before, "alternative").is_none()
+                        && tree
+                            .child(before, "consequence")
+                            .is_some_and(|c| always_leaves(module, c))
+                    {
+                        if let Some(condition) = tree.child(before, "condition") {
+                            let when = self.asks(module, at.file, condition, MAX_FOLLOW);
+                            found = found.and(when.1);
+                        }
+                    }
                 }
+            }
+            if found == Branch::Error {
+                return found;
             }
             inner = outer;
         }
-        false
+        Branch::Perhaps
+    }
+
+    /// What it says about the answer when a condition holds, and when it does not.
+    fn asks(
+        &self,
+        module: &Module<'s>,
+        file: FileId,
+        condition: NodeId,
+        left: usize,
+    ) -> (Branch, Branch) {
+        let tree = &module.tree;
+        let node = module.bare(condition);
+        let Some(left) = left.checked_sub(1) else {
+            return (Branch::Perhaps, Branch::Perhaps);
+        };
+        let ask = |node| self.asks(module, file, node, left);
+        let of_response = |node: NodeId| {
+            tree.is(node, "identifier")
+                && module
+                    .key_of(tree.text(node), node)
+                    .is_some_and(|key| self.responses.contains(&(file, key)))
+        };
+        // `res.ok` and `res.status` of the response that is read.
+        let part = |node: NodeId| {
+            let node = module.bare(node);
+            let object = tree.child(node, "object").map(|o| module.bare(o));
+            let key = tree.child(node, "property").map(|p| tree.text(p));
+            object.filter(|o| of_response(*o)).and(key)
+        };
+        let good = (Branch::Good, Branch::Error);
+        let bad = (Branch::Error, Branch::Good);
+        match tree.kind(node) {
+            "unary_expression" if tree.text(node).starts_with('!') => {
+                if let Some(inner) = tree.child(node, "argument") {
+                    let (holds, fails) = ask(inner);
+                    return (fails, holds);
+                }
+            }
+            "member_expression" if part(node) == Some("ok") => return good,
+            "binary_expression" => {
+                let sides = (tree.child(node, "left"), tree.child(node, "right"));
+                let (Some(one), Some(other)) = sides else {
+                    return (Branch::Perhaps, Branch::Perhaps);
+                };
+                let operator = tree.child(node, "operator").map_or("", |o| tree.text(o));
+                match operator {
+                    "&&" => {
+                        let (a, b) = (ask(one), ask(other));
+                        return (a.0.and(b.0), a.1.or(b.1));
+                    }
+                    "||" => {
+                        let (a, b) = (ask(one), ask(other));
+                        return (a.0.or(b.0), a.1.and(b.1));
+                    }
+                    _ => {}
+                }
+                let number = tree.text(module.bare(other)).parse::<u32>().ok();
+                let (holds, fails) = match (part(one), operator, number) {
+                    (Some("ok"), "===" | "==", _) if tree.text(other) == "true" => good,
+                    (Some("ok"), "===" | "==", _) if tree.text(other) == "false" => bad,
+                    (Some("ok"), "!==" | "!=", _) if tree.text(other) == "true" => bad,
+                    (Some("ok"), "!==" | "!=", _) if tree.text(other) == "false" => good,
+                    (Some("status"), "===" | "==", Some(200)) => good,
+                    (Some("status"), "!==" | "!=", Some(200)) => bad,
+                    (Some("status"), "===" | "==", Some(400..)) => (Branch::Error, Branch::Perhaps),
+                    (Some("status"), "!==" | "!=", Some(400..)) => (Branch::Perhaps, Branch::Error),
+                    (Some("status"), ">=", Some(300..)) | (Some("status"), ">", Some(299..)) => bad,
+                    (Some("status"), "<", Some(300..)) | (Some("status"), "<=", Some(299..)) => {
+                        good
+                    }
+                    // Every good answer has 200 or more.
+                    (Some("status"), ">=", Some(..=200)) | (Some("status"), ">", Some(..=199)) => {
+                        good
+                    }
+                    _ => (Branch::Perhaps, Branch::Perhaps),
+                };
+                if part(one).is_some() {
+                    return (holds, fails);
+                }
+            }
+            _ => {}
+        }
+        // Another question. Only one about the response says that it may be an error.
+        if tree.subtree(node).any(of_response) {
+            (Branch::Perhaps, Branch::Perhaps)
+        } else {
+            (Branch::Good, Branch::Good)
+        }
     }
 
     fn member(&mut self, at: At, member: NodeId, answer: Answer) {
@@ -536,4 +697,50 @@ impl Reads<'_, '_> {
             self.lost();
         }
     }
+}
+
+/// Which answer is read at one place.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Branch {
+    /// The good one, or either.
+    Good,
+    /// The code asks something about the response that is not read.
+    Perhaps,
+    Error,
+}
+
+impl Branch {
+    /// Both hold.
+    fn and(self, other: Branch) -> Branch {
+        match (self, other) {
+            (Branch::Error, _) | (_, Branch::Error) => Branch::Error,
+            (Branch::Perhaps, _) | (_, Branch::Perhaps) => Branch::Perhaps,
+            _ => Branch::Good,
+        }
+    }
+
+    /// One of the two holds.
+    fn or(self, other: Branch) -> Branch {
+        if self == other {
+            self
+        } else {
+            Branch::Perhaps
+        }
+    }
+}
+
+/// Whether nothing after the statement runs once it has.
+fn always_leaves(module: &Module<'_>, statement: NodeId) -> bool {
+    let tree = &module.tree;
+    let last = if tree.is(statement, "statement_block") {
+        tree.children(statement).last()
+    } else {
+        Some(statement)
+    };
+    last.is_some_and(|n| {
+        matches!(
+            tree.kind(n),
+            "return_statement" | "throw_statement" | "continue_statement" | "break_statement"
+        )
+    })
 }

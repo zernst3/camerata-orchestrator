@@ -176,7 +176,7 @@ So the plan is to move the shape table, the URL reader and the body reader to `c
 
 **Fields sent.** The keys of the object in the body (`JSON.stringify({...})`, axios `data`, ky `json`), `formData.append("x", ...)`, the keys of `params`, `new URLSearchParams({...})` and the query in the address. A spread or a body from a variable we cannot follow means "may send more".
 
-**Fields read.** Property reads and destructuring of the parsed answer (`await res.json()`, `.then(r => r.json())`, axios `data`, the `data` of `useSWR` and of `functions.invoke`), in the calling function and, for a wrapper that returns the answer, one step into the function that calls it. Reads behind `if (!res.ok)` belong to the error answer and are kept apart.
+**Fields read.** Property reads and destructuring of the parsed answer (`await res.json()`, `.then(r => r.json())`, axios `data`, the `data` of `useSWR` and of `functions.invoke`), in the calling function and, for a wrapper that returns the answer, one step into the function that calls it. Reads behind `if (!res.ok)` belong to the error answer and are left out (2.5).
 
 **Not determined on the app side, with the reason the report counts**
 
@@ -252,6 +252,43 @@ The points this document first listed as not confirmed, read on the publisher's 
 | `module-alias`: `"_moduleAliases"` in `package.json` | https://github.com/ilearnio/module-alias |
 | Create React App: `"proxy"` in `package.json` and `src/setupProxy.js`, for development only | https://create-react-app.dev/docs/proxying-api-requests-in-development/ |
 | Supabase: `entrypoint` in `config.toml` or `config.jsonc`, written from the settings file's folder | https://supabase.com/docs/guides/functions/function-configuration |
+
+Read on 2026-12-22 for the list in 2.5:
+
+| Fact | Address |
+|---|---|
+| axios: `adapter` answers a request itself, `paramsSerializer` has `encode`, `serialize` and `indexes`, instances and `defaults` | https://github.com/axios/axios |
+| `axios-retry` sends the same request again, and its `onRetry` gets the settings of the request | https://github.com/softonic/axios-retry |
+| ky: `parseJson`, `stringifyJson`, `fetch` and `hooks` | https://github.com/sindresorhus/ky |
+| ofetch: `parseResponse`, `onRequest` and `onResponse` | https://github.com/unjs/ofetch |
+| got: `parseJson`, `stringifyJson`, `request`, `handlers` and `hooks` | https://github.com/sindresorhus/got/blob/main/documentation/2-options.md |
+| `fetch-intercept`: `register` changes the page's `fetch` | https://github.com/werk85/fetch-intercept |
+
+### 2.5 What can change a request between the call and the handler
+
+One rule for both sides: when anything can change the address, the method or the fields on the way, the result is "not determined" with the reason. It is never a problem and it is never left out. A use of a client or an object is harmless only when it is one of the forms the code knows (`app/flow/forms.rs`). Any other use counts as a change, so a form nobody thought of is not read as "unchanged".
+
+**App side.** Each line has a test of its own in `app/tests/on_the_way.rs`, with a twin that looks the same and changes nothing.
+
+| Way | Read as |
+|---|---|
+| A setup function of the repository gets the client, in the same file or another one | Followed. Only what it changes is not determined |
+| A package, a list, a context or any other code that is not read gets the client | Everything about its requests is not determined. `axios-retry` without `onRetry` is known to change nothing |
+| `defaults`, assigned, through `Object.assign`, taken out by a pattern or with a computed key | The part it names. A key that is not shown is every part |
+| Interceptors, also taken out by a pattern, in a loop, on an alias, in a class or on a global | The part they write. One that gives another request back changes everything |
+| `adapter`, `paramsSerializer`, `parseJson`, `stringifyJson`, a `fetch` of its own | The part it decides, or everything |
+| An option a caller gives through a wrapper | Looked at for each caller |
+| `window.fetch` or `XMLHttpRequest` is replaced, `fetch-intercept`, a service worker that sends another request | Everything, for the programs the code is part of. A replacement that hands on what it gets and gives back what it got changes nothing |
+| `axios.defaults` in a server package | Holds for the programs that load it and not for the app next door |
+| A `URL` or a settings object that is written to | The address is not determined |
+| A field that a class below or another file writes | The address is not determined |
+| `fetch(new Request(url, a), b)` | `b` wins over `a` |
+| The body is reached through a field, a list, another object or another file and written there | The list may hold more |
+| `JSON.stringify` with a list, a function or a `toJSON` | The list keeps those names, or may hold more |
+| The app writes to the answer before it reads it | Those names are not read from the server |
+| A condition on the answer: `!res.ok`, `res.status >= 400` and their opposites | Read from the condition. The error side is left out, and any other question about the answer keeps the names and says there may be more |
+
+Not looked at: a browser extension, a proxy in front of the app (section 3.2) code a package runs by itself when it is only imported, and an instance of a class of the repository that goes to a package, which could write its fields.
 
 ## 3. The matching rules
 

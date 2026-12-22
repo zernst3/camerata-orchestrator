@@ -115,3 +115,62 @@ fn an_object_shared_by_every_call_is_looked_into_once() {
     let (small, large) = (steps(20), steps(200));
     assert!(large <= small * 11, "{small} steps, then {large}");
 }
+
+#[test]
+fn a_client_every_file_uses_costs_as_much_as_its_uses() {
+    let steps = |files: usize| {
+        let mut all = vec![(
+            "src/api.ts".to_string(),
+            "import axios from 'axios';\nexport const api = axios.create({ baseURL: '/api' });"
+                .to_string(),
+        )];
+        for i in 0..files {
+            all.push((
+                format!("src/f{i}.ts"),
+                format!("import {{ api }} from './api';\nimport axios from 'axios';\napi.get('/a{i}');\naxios.get('/b{i}');"),
+            ));
+        }
+        let (program, _) = Program::read(&all, |_| true);
+        let side = crate::client_server::app::read(&program, |_| true);
+        assert_eq!(side.calls.len(), 2 * files);
+        assert!(side.calls.iter().all(|c| c.methods.is_some()));
+        program.work.total()
+    };
+    let (small, large) = (steps(20), steps(200));
+    assert!(large <= small * 11, "{small} steps, then {large}");
+}
+
+#[test]
+fn a_client_with_more_uses_than_the_limit_may_be_changed_in_everything() {
+    use crate::client_server::limits::MAX_CLIENT_USES;
+    let mut source = String::from("import axios from 'axios';\nconst api = axios.create();\n");
+    source.push_str(&"api;\n".repeat(MAX_CLIENT_USES));
+    source.push_str("api.get('/a');");
+    let call = super::call(&source);
+    assert_eq!(call.methods, None);
+}
+
+#[test]
+fn packages_that_import_each_other_end() {
+    let files: Vec<(String, String)> = (0..300)
+        .flat_map(|i| {
+            let next = (i + 1) % 300;
+            [
+                (
+                    format!("p{i}/package.json"),
+                    format!(r#"{{ "name": "p{i}" }}"#),
+                ),
+                (
+                    format!("p{i}/a.ts"),
+                    format!(
+                        "import '../p{next}/a';\nimport axios from 'axios';\naxios.get('/a{i}');"
+                    ),
+                ),
+            ]
+        })
+        .collect();
+    let (program, _) = Program::read(&files, |_| true);
+    let side = crate::client_server::app::read(&program, |_| true);
+    assert_eq!(side.calls.len(), 300);
+    assert!(program.work.total() < 1_000_000, "{}", program.work.total());
+}

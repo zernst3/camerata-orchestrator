@@ -12,9 +12,11 @@
 
 mod clients;
 pub(crate) mod fields;
+pub(crate) mod flow;
 mod hooks;
-mod kept;
+pub(crate) mod kept;
 pub(crate) mod library;
+mod replaced;
 pub(crate) mod request;
 pub(crate) mod slot;
 pub(crate) mod typed;
@@ -123,6 +125,7 @@ pub(crate) fn read(program: &Program<'_>, own: impl Fn(FileId) -> bool + Sync) -
     let mut callers: HashMap<At, Vec<Caller>> = HashMap::new();
     let mut side = AppSide::default();
     let mut seen: HashSet<At> = HashSet::new();
+    settings.merge(ClientSettings::read_globals(program));
     for found in in_parallel(&files, |f| calls_in(program, &settings, *f, own(*f))) {
         requests.extend(found.requests);
         for (function, caller) in found.callers {
@@ -381,19 +384,35 @@ fn called<'s>(
     read.extend(&one.read);
     let mut through = one.through.clone();
     through.push(function);
+    let on_the_way: Vec<_> = request
+        .on_the_way
+        .into_iter()
+        .map(|(key, slot)| (key, slot.filled(program, function, &caller.arguments)))
+        .collect();
+    let changes = on_the_way
+        .iter()
+        .map(|(key, slot)| hooks::by_option(program, request.library, key, slot))
+        .fold(hooks::Changes::default(), hooks::Changes::and);
+    let mut request = Request {
+        address,
+        method,
+        bases: request
+            .bases
+            .into_iter()
+            .map(|(slot, joins)| (fill(slot), joins))
+            .collect(),
+        body: fill(request.body),
+        query: fill(request.query),
+        on_the_way,
+        ..request
+    };
+    let answers = request.answer.is_some();
+    request.change(changes);
+    if answers && request.answer.is_none() {
+        read = Fields::not_shown();
+    }
     Open {
-        request: Request {
-            address,
-            method,
-            bases: request
-                .bases
-                .into_iter()
-                .map(|(slot, joins)| (fill(slot), joins))
-                .collect(),
-            body: fill(request.body),
-            query: fill(request.query),
-            ..request
-        },
+        request,
         at: caller.at,
         read,
         returned,

@@ -96,6 +96,15 @@ impl Library {
         }
     }
 
+    /// The member of a client under its own name, when a call of it is a request.
+    pub(crate) fn sends_with(self, member: &str) -> Option<&'static str> {
+        let own = VERBS.iter().map(|(name, _)| *name);
+        let known = own.chain(["request", "postForm", "putForm", "patchForm"]);
+        known
+            .filter(|name| self.form(Some(name)).is_some())
+            .find(|name| *name == member)
+    }
+
     pub(crate) fn name(self) -> &'static str {
         match self {
             Library::Fetch => "fetch",

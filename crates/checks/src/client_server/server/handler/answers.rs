@@ -2,35 +2,42 @@
 
 use std::collections::HashSet;
 
-use super::{is_error_status, Answers};
 use crate::client_server::app::fields::keys;
+use crate::client_server::app::flow::Act;
 use crate::client_server::fields::Fields;
-use crate::client_server::limits::MAX_FOLLOW;
-use crate::client_server::syntax::module::Module;
-use crate::client_server::syntax::tree::NodeId;
-use crate::client_server::syntax::{At, Program};
+use crate::client_server::server::middleware::front::uses_of_parameter;
+use crate::client_server::server::reply::{
+    is_of_error, made, on_response, Content, Said, Status, Style,
+};
+use crate::client_server::syntax::{At, Program, Value};
 
 /// The answers of a handler and of the helpers it hands the response to.
 struct Given<'p, 's> {
     program: &'p Program<'s>,
-    answers: Answers,
     /// The objects that go out with a status that is no error.
     objects: Vec<At>,
     /// Every answer was read.
     all_read: bool,
+    /// The calls that gave one.
     seen: HashSet<At>,
 }
 
 /// The keys of every answer that is no error.
-pub(super) fn given_back(program: &Program<'_>, function: At, answers: Answers) -> Fields {
+pub(super) fn given_back(program: &Program<'_>, function: At, style: Style) -> Fields {
     let mut given = Given {
         program,
-        answers,
         objects: Vec::new(),
         all_read: true,
         seen: HashSet::new(),
     };
-    given.read(function);
+    if let Some(index) = style.response() {
+        given.read_uses(function, index, style);
+    }
+    if style != Style::Express {
+        for returned in program.returns(function) {
+            given.read_returned(returned, style);
+        }
+    }
     if given.objects.is_empty() {
         return Fields::not_shown();
     }
@@ -44,166 +51,99 @@ pub(super) fn given_back(program: &Program<'_>, function: At, answers: Answers) 
 }
 
 impl Given<'_, '_> {
-    fn read(&mut self, function: At) {
-        if self.seen.len() >= MAX_FOLLOW || !self.seen.insert(function) {
-            self.all_read &= self.seen.len() < MAX_FOLLOW;
-            return;
-        }
-        let Some(module) = self.program.module(function.file) else {
-            self.all_read = false;
-            return;
-        };
-        match self.answers {
-            Answers::Express | Answers::Fastify => self.read_uses(module, function),
-            Answers::Hono | Answers::Web => {}
-        }
-        if self.answers != Answers::Express {
-            for returned in self.program.returns(function) {
-                self.read_returned(module, returned);
-            }
-        }
-    }
-
-    /// `res.json(...)`: every use of the response object must be a known one.
-    fn read_uses(&mut self, module: &Module<'_>, function: At) {
-        let tree = &module.tree;
-        let here = |node| At {
-            file: function.file,
-            node,
-        };
-        for node in tree.subtree(function.node) {
-            let is_response = tree.is(node, "identifier")
-                && matches!(tree.text(node), "res" | "response" | "_res" | "reply");
-            if !is_response {
-                continue;
-            }
-            let up = tree.parent(node);
-            match tree.kind(up) {
-                "member_expression" => self.read_chain(module, function, up),
-                "required_parameter" | "formal_parameters" | "optional_parameter" => {}
-                // `handleGET(req, res)`.
-                "arguments" => match self.program.callee(here(tree.parent(up))) {
-                    Some(helper) => self.read(helper),
-                    None => self.all_read = false,
-                },
-                // `(res) => ...` of something else, and what is not known.
-                "arrow_function" => {}
+    /// Every use of the response object, in helpers too, must be a known one.
+    fn read_uses(&mut self, function: At, index: usize, style: Style) {
+        let found = uses_of_parameter(self.program, function, index);
+        for one in &found.uses {
+            match (one.path.as_slice(), one.act) {
+                // Hono: the request is the same object.
+                (["req" | "env" | "var" | "executionCtx" | "error" | "event", ..], _)
+                    if style == Style::Hono => {}
+                (["locals" | "statusCode" | "statusMessage" | "log" | "raw", ..], act)
+                    if !matches!((one.path.as_slice(), act), (["raw", ..], _)) => {}
+                ([_], Act::Called(call)) => {
+                    self.seen.insert(call);
+                    self.add(call, on_response(self.program, call, style));
+                }
                 _ => self.all_read = false,
             }
         }
     }
 
-    /// `res.status(400).json({ ... })` from its first member outwards.
-    fn read_chain(&mut self, module: &Module<'_>, function: At, first: NodeId) {
-        let tree = &module.tree;
-        let mut member = first;
-        let mut failed = false;
-        for _ in 0..MAX_FOLLOW {
-            let name = tree.child(member, "property").map_or("", |p| tree.text(p));
-            let call = tree.parent(member);
-            if !tree.is(call, "call_expression") {
-                self.all_read &= matches!(
-                    name,
-                    "headersSent" | "statusCode" | "locals" | "log" | "sent" | "writableEnded"
-                );
-                return;
-            }
-            let argument = module.arguments(call).first().copied();
-            match name {
-                "json" | "send" | "jsonp" => {
-                    if let Some(argument) = argument.filter(|_| !failed) {
-                        self.objects.push(At {
-                            file: function.file,
-                            node: argument,
-                        });
-                    }
-                    return;
-                }
-                "status" | "code" => {
-                    failed = argument.is_some_and(|a| is_error_status(tree.text(a)));
-                }
-                "end" => {
-                    self.all_read &= failed || argument.is_none();
-                    return;
-                }
-                "set" | "setHeader" | "header" | "type" | "cookie" | "clearCookie"
-                | "sendStatus" | "redirect" | "removeHeader" | "vary" | "append" | "links"
-                | "location" => {}
-                _ => {
-                    self.all_read = false;
-                    return;
+    fn add(&mut self, at: At, said: Said) {
+        match said {
+            Said::Nothing | Said::Redirect(_) => {}
+            // The answer in another statement finds it.
+            Said::Status(_) => {}
+            Said::Answer(status, _) if status.is_error() => {}
+            Said::Answer(status, content) => {
+                let of_error = self
+                    .program
+                    .module(at.file)
+                    .is_some_and(|m| is_of_error(m, at.node, status));
+                self.all_read &= matches!(status, Status::Plain(_)) || of_error;
+                match content {
+                    Content::Object(at) => self.objects.push(at),
+                    Content::None => {}
+                    Content::NotShown => self.all_read &= of_error,
                 }
             }
-            let up = tree.parent(call);
-            if !tree.is(up, "member_expression") {
-                return;
-            }
-            member = up;
+            Said::NotShown => self.all_read = false,
         }
-        self.all_read = false;
     }
 
     /// `return c.json(...)`, `return Response.json(...)` and what a Fastify handler returns.
-    fn read_returned(&mut self, module: &Module<'_>, returned: At) {
-        let tree = &module.tree;
+    fn read_returned(&mut self, returned: At, style: Style) {
+        let program = self.program;
+        let Some(module) = program.module(returned.file) else {
+            self.all_read = false;
+            return;
+        };
         let node = module.bare(returned.node);
-        let here = |node| At {
+        let at = At {
             file: returned.file,
             node,
         };
-        let arguments = match tree.kind(node) {
-            "call_expression" | "new_expression" => module.arguments(node),
-            _ if self.answers == Answers::Fastify => {
-                self.objects.push(here(node));
-                return;
+        // `return c.json(...)` and `return reply.code(201).send(...)` were read by their use of
+        // the response.
+        let is_read = |mut node| loop {
+            let here = At { node, ..at };
+            if self.seen.contains(&here) {
+                return true;
             }
-            _ => {
-                self.all_read = false;
-                return;
+            let object = module
+                .tree
+                .child(node, "function")
+                .and_then(|f| module.tree.child(f, "object"));
+            match object {
+                Some(object) => node = module.bare(object),
+                None => return false,
             }
         };
-        let made = tree
-            .child(node, "function")
-            .or_else(|| tree.child(node, "constructor"))
-            .map_or("", |f| tree.text(f));
-        let failed = arguments.get(1).is_some_and(|second| {
-            tree.subtree(*second)
-                .any(|n| tree.is(n, "number") && is_error_status(tree.text(n)))
-        });
-        let first = arguments.first().copied();
-        match (self.answers, made) {
-            (_, "Response.json" | "NextResponse.json") | (Answers::Hono, "c.json" | "ctx.json") => {
-                match first {
-                    Some(first) if !failed => self.objects.push(here(first)),
-                    _ => {}
-                }
+        if is_read(node) {
+            return;
+        }
+        if style != Style::Fastify {
+            if let Some(said) = made(program, at) {
+                return self.add(at, said);
             }
-            (
-                _,
-                "NextResponse.redirect"
-                | "Response.redirect"
-                | "NextResponse.next"
-                | "c.redirect"
-                | "c.notFound"
-                | "redirect"
-                | "notFound",
-            ) => {}
-            (_, "Response" | "NextResponse") => {
-                let Some(first) = first.map(|f| module.bare(f)).filter(|_| !failed) else {
-                    return;
-                };
-                let stringifies = tree
-                    .child(first, "function")
-                    .is_some_and(|f| tree.text(f) == "JSON.stringify");
-                match module.arguments(first).first() {
-                    Some(inner) if stringifies => self.objects.push(here(*inner)),
-                    _ if matches!(tree.kind(first), "string" | "null") => {}
-                    _ => self.all_read = false,
-                }
-            }
-            // `return reply.send(...)` was read by its use of `reply`.
-            (Answers::Fastify, made) if made.starts_with("reply") => {}
-            (Answers::Fastify, _) => self.objects.push(here(node)),
+        }
+        let calls_out = module.tree.is(node, "call_expression")
+            && module
+                .tree
+                .child(node, "function")
+                .is_some_and(|f| matches!(module.tree.text(f), "redirect" | "notFound"));
+        if calls_out {
+            return;
+        }
+        match program.value(at) {
+            // `return reply`: the answer was given before.
+            Value::Param(file, p)
+                if style == Style::Fastify
+                    && file == returned.file
+                    && p.index == 1
+                    && p.path.is_empty() => {}
+            _ if style == Style::Fastify => self.objects.push(at),
             _ => self.all_read = false,
         }
     }
