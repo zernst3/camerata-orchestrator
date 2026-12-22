@@ -1,6 +1,6 @@
 id = "SQL-DB-NPLUSONE-1"
-version = 3
-title = "No N+1 query patterns"
+version = 4
+title = "A list is loaded with a fixed number of queries, not with one for each item"
 domain = "sql"
 # Offered wherever ARCH-PARALLEL-INDEPENDENT-1 is (#1642): that rule leaves a loop with one query for
 # each row to this one, so no project may be asked the first and not the second.
@@ -10,34 +10,55 @@ enforcement = "prose"
 kind = "defect"
 inspectable = true
 default = true
-qualifies = "Prose check: a query-count assertion in tests exercises each list-returning code path and fails when the number of database round-trips grows with the size of the result set rather than staying constant (the textbook N+1 signature). The realistic mechanism is a test-harness query counter (an ORM query-log assertion, a per-request query-count budget, or a strict-loading mode that raises on lazy N+1 access) plus review for loops issuing a per-item query. Conformance holds when such a query-count guard runs in CI and a loop-with-per-item-query path fails it; it fails when no per-path query-count check exists and N+1 patterns can merge unnoticed."
 verification = "grounded"
+qualifies = "Applies to code that runs one database query for each item of a list that grows with the data. Not a fault: one query for each batch or page, a short list whose size is fixed in the code, a loader that collects the ids, a job in which each item needs its own transaction, a one-time script, a seed or a migration, and SQLite in the app's own process. When the code doesn't show how long the list can get, the answer is \"not determined\". Coverage is by review of the code; there is no mechanical check."
 
 [[sources]]
-url = "https://guides.rubyonrails.org/active_record_querying.html#eager-loading-associations"
-title = "Rails Guides: Active Record Querying: N+1 Queries Problem and eager-loading solutions (includes, preload, eager_load)"
+url = "https://guides.rubyonrails.org/active_record_querying.html"
+title = "Rails Guides: Active Record Querying: the N + 1 queries problem and eager loading, and find_each, which loads records in batches"
 
 [[sources]]
 url = "https://docs.djangoproject.com/en/5.2/topics/db/optimization/"
-title = "Django: Database Access Optimization: 'a query executed in a loop … could end up doing many database queries, when only one was needed'"
+title = "Django: Database Access Optimization: a query in a loop could end up doing many database queries when only one was needed, and bulk updates don't call the save() method"
+
+[[sources]]
+url = "https://www.sqlite.org/np1queryprob.html"
+title = "SQLite: Many Small Queries Are Efficient In SQLite: no message goes to a server and back"
 
 [decision]
-question = "What position does the project take on: No N+1 query patterns?"
+question = "When a list is loaded or changed, does the number of queries grow with the number of items?"
 default = "no-n-1-query-patterns"
-why = "N+1 access patterns cause 10-100x slowdowns at scale and are invisible at small data sizes. Looping over a fetched list and issuing a database call per item is the textbook N+1 footgun: it looks correct in a unit test with five rows, then degrades by orders of magnitude as production data grows, with no warning until the slowdown surfaces in latency dashboards or user complaints."
+why = "Each query to a database server is a message there and back. One query for each item makes a list of two hundred orders wait for two hundred of them. With five rows in a test this can't be noticed, and it grows with every customer. One query with a join or a list of ids gives the same result in one or two."
 
 [[option]]
 id = "no-n-1-query-patterns"
-label = "No N+1 query patterns"
-directive = "Iterating a collection with a per-item database call is banned. Use a single batched query (or 1-2 queries with a join / eager-load), never N+1. Where the project also follows a rule of its framework on loading related records (Rails, Django, GORM, Entity Framework Core or Spring), that rule covers the code written with it."
+label = "A list is loaded or changed with a fixed number of queries"
+directive = "A list is loaded or changed with a fixed number of queries. The fault is a loop, a `map` or a component in a list that runs one query for each item of a list that grows with the data, although one query with a join, a list of ids, eager loading or a bulk write would do the same: the time then grows with every row. It is the same fault when those queries run at the same time. These are correct and not a fault: one query for each batch or page of a larger set; a short list whose size is fixed in the code; a loader that collects the ids and sends one query; a job in which each item needs its own transaction or lock, so that it can fail alone; a loop over calls to another service that takes one item at a time; a one-time script, a seed or a migration; SQLite in the app's own process, but not a hosted one that is reached over the network. When the code doesn't show how long the list can get, the answer is \"not determined\" and no fault is asserted. Where the project also follows a rule of its framework on loading related records (Rails, Django, GORM, Entity Framework Core or Spring), that rule covers the code written with it."
 remediation = """
-Replace the loop that issues one database call per item with a single batched query, or a join/eager-load that fetches the related data in one or two queries total. Verify by running the code path under a query-count profiler and confirming the number of queries no longer scales with the number of items iterated.
+Replace the loop at <path> with one query for all its items: a join, eager loading or a list of ids,
+and for writes one bulk statement. Keep every condition that the single query had, such as the owner
+or the tenant, or the result holds other people's rows. Split a very long list of ids into batches.
+Check whether a bulk write skips logic that the data library runs for each record, such as its own
+save method or hooks. Keep one transaction for each item where one that fails must not undo the
+others. Verify in a test that the number of queries stays the same for two items and for twenty, and
+that the result is the same as before.
 """
-why = "N+1 access patterns cause 10-100x slowdowns at scale and are invisible at small data sizes."
+effort = "medium"
+why = "The number of queries stays the same however long the list gets."
 
 [[option]]
 id = "code-fetches-a-list-of-rows-and-then-loops-over"
 violates = true
-label = "Loop over rows issuing a query per item"
-directive = "code fetches a list of rows and then loops over the list, issuing a database call per item to fetch related data, rather than using a single batched query or an eager-load with a join"
-why = "Natural to write because per-item queries appear correct on small datasets, but degrades by orders of magnitude as production row counts grow. The slowdown is invisible in unit tests with five rows, then surfaces in latency dashboards once the list endpoint is serving real users, with no warning before it becomes an incident."
+label = "A loop runs one query for each item of a list that grows"
+directive = "The code goes through a list that grows with the data and runs one query for each item, although one query for all of them would do the same."
+remediation = """
+Replace the loop at <path> with one query for all its items: a join, eager loading or a list of ids,
+and for writes one bulk statement. Keep every condition that the single query had, such as the owner
+or the tenant, or the result holds other people's rows. Split a very long list of ids into batches.
+Check whether a bulk write skips logic that the data library runs for each record, such as its own
+save method or hooks. Keep one transaction for each item where one that fails must not undo the
+others. Verify in a test that the number of queries stays the same for two items and for twenty, and
+that the result is the same as before.
+"""
+effort = "medium"
+why = "The page waits for as many queries as the list has items, so it gets slower with every new row and keeps the database busy for everybody else. A test with five rows doesn't show it."

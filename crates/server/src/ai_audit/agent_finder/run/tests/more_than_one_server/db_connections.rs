@@ -33,13 +33,14 @@ const RULE: Spec = Spec {
         ),
         (
             "two-right-ways",
-            "one pool or client that is made once in a module and reused",
+            "one pool, or one client that keeps a pool of its own, that is made once in a module and reused",
         ),
         ("pooler-per-request", "on serverless or edge hosting, a connection for each request that goes through a pooler"),
         ("file-database", "a database in a file, such as SQLite"),
     ],
     says: &[
-        "a connection that is borrowed from the pool and given back",
+        "a connection that is borrowed from the pool and given back, also when the driver does this behind a new object",
+        "not on Cloudflare Workers, where the client belongs in the handler, behind a pooler",
         "a language whose programs end with each request, such as PHP",
         "On a server that keeps running, a pool with no limit of its own is no fault when its library sets one.",
         "the answer is \"not determined\" and no fault is asserted",
@@ -47,7 +48,9 @@ const RULE: Spec = Spec {
     fix: &[
         "Open one pool when the app starts",
         "use the provider's pooler address and a small limit for each instance",
-        "Verify by sending two hundred requests at once",
+        "On Cloudflare Workers, create the client inside the handler instead",
+        "in transaction mode some poolers need prepared statements turned off",
+        "Verify by sending two hundred requests at once in a test environment, never on the live database",
     ],
     sources: &[
         "node-postgres",

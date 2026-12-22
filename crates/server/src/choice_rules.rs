@@ -99,12 +99,6 @@ const NEVER_CALLED_RIGHT: &[(&str, &str, &str)] = &[
         "a problem in a running server; a one-time script is fine",
     ),
     (
-        "ARCH-EXPLICIT-TX-1",
-        "each-repository-call-opens-and-commits-its-own-s",
-        "not judged by this rule; writes that belong together and can half succeed are a problem \
-         of their own",
-    ),
-    (
         "ARCH-UTC-TIMESTAMPS-1",
         "the-domain-holds-timestamps-as-naive-timezone-le",
         "judged by SQL-TIMESTAMPTZ-1, not by this rule",

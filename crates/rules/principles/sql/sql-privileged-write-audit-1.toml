@@ -1,75 +1,70 @@
 id = "SQL-PRIVILEGED-WRITE-AUDIT-1"
-version = 4
-title = "A privileged write (a role grant, a permission change, a financial adjustment, an admin override) leaves an append-only audit-log entry, not just the mutated row"
+version = 5
+title = "A privileged change (a role, a permission, a balance, an action on somebody else's account) leaves a lasting record of who did it"
 domain = "sql"
 layer = "universal"
 enforcement = "prose"
 kind = "defect"
 inspectable = true
-# Severity floor, transcribed from this rule's own prose: "Report at ... high severity when
-# no such record is found: 'This privileged action changes `<table>` with no durable record
-# of who ...'".
+# High as the lowest severity: without a record nobody can clear up who gave somebody rights or
+# money. Code that has a record gets no finding.
 min_severity = "high"
 default = true
 verification = "grounded"
-qualifies = "Whether a given write is 'privileged' enough to require an audit-log entry, and whether the code path performing it actually writes one, is a judgment call over the schema and the handler/function performing the write, not a pattern match, so this rule routes to prose: a write already identified as privileged by a neighboring rule (a role/permission grant, a SECURITY DEFINER function per SUPABASE-FUNC-PRIVILEGED-NO-AUTHZ-1, a financial-adjustment endpoint, an admin-override action) is fed to Claude with the question: does this code path also insert an append-only record of who did this, to what, when, and what changed? Conformance holds when every privileged write has a matching audit-log insert in the same transaction; it fails when the ONLY trace of a privileged action is the mutated row itself, with its prior state and the identity of who changed it unrecoverable once overwritten."
+qualifies = "Applies to granting a role or a permission, staff changing a balance or a charge, and an admin acting on another person's account. The fault is that nothing lasting says who did it, to whom or what, when and with which change. Not a fault: an entry in an audit, history, event or ledger table written by the code, a database function or a trigger, a separate audit log, a role kept at an identity provider that logs changes, a seed or a migration and users changing their own data. When triggers or an outside log can't be seen in the repository, the answer is \"not determined\". Coverage is by review of the code; there is no mechanical check."
 
 [[sources]]
 url = "https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html"
-title = "OWASP Logging Cheat Sheet: log security-relevant events including privileged operations, with enough detail (who, what, when) to support accountability and incident investigation"
+title = "OWASP Logging Cheat Sheet: log changes to privileges and other administrative actions with when, where, who and what, and leave out passwords, tokens and sensitive personal data"
 
 [[sources]]
 url = "https://cwe.mitre.org/data/definitions/778.html"
 title = "CWE-778: Insufficient Logging"
 
-[decision]
-question = "Does every privileged write (role/permission grants, financial adjustments, admin overrides) produce an append-only audit-log entry, distinct from the ordinary row the write mutates?"
-default = "privileged-writes-produce-an-append-only-audit-entry"
-why = """
-SQL-AUDIT-COLUMNS-1 already covers WHO created or last touched an ordinary row (created_by/modified_by-style
-columns), but a column on the mutated row only ever holds the CURRENT state and the LAST writer. For a genuinely
-privileged action (granting a role, changing a permission, adjusting a financial balance, an admin override that
-bypasses a user's own normal constraints), that is not enough: if the row is overwritten again (or deleted), the
-fact that the privileged action ever happened, who performed it, what the value was immediately before, and what it
-became, is gone. This is CWE-778 (Insufficient Logging) applied to exactly the class of action where after-the-fact
-accountability matters most: an incident investigation, a dispute over a financial adjustment, or a security review
-asking 'who had admin granted to them and when' needs a durable record that survives the row being changed again,
-not just the row's current value.
+[[sources]]
+url = "https://www.postgresql.org/docs/current/sql-set.html"
+title = "PostgreSQL: SET: SET LOCAL sets a value for the current transaction only"
 
-The fix is a dedicated, APPEND-ONLY audit-log table (distinct from the audit COLUMNS convention) written in the
-SAME transaction as the privileged write itself, never a best-effort write from application code after the fact,
-which can fail, be skipped by a different code path, or simply be forgotten when a second way to perform the same
-privileged action gets added later. The entry should capture who performed the action, what was changed (old and
-new values, not just the new), when, and ideally why (a reason/ticket reference where the action supports one).
-"""
+[decision]
+question = "After a privileged change, can somebody still find out who made it, when it was made and what the value was before?"
+default = "privileged-writes-produce-an-append-only-audit-entry"
+why = "A row holds only its present value and at most the last person who changed it. After the next change nobody can say who made someone an admin or what a balance was before it was corrected. That is what a dispute, a security incident or a customer's question needs. A record that is written with the change and never overwritten answers it. A log line of the app is often deleted after some days, and it can be missing or be there although the change was rolled back."
 
 [[option]]
 id = "privileged-writes-produce-an-append-only-audit-entry"
-label = "Require an append-only audit-log insert, in the same transaction, for every identified privileged write"
-directive = """
-For every write already identified as privileged (role/permission grants, SECURITY DEFINER financial/admin
-functions, admin-override endpoints), evaluate whether the same transaction also inserts a record into an
-append-only audit-log table capturing the actor, the action, the before/after state and a timestamp. Report at
-high severity when no such record is found: "This privileged action changes `<table>` with no durable record of who
-did it or what the value was before: if the row changes again, there is no way to reconstruct what happened
-here." When an audit entry is found, report it as informational, noting whether it captures the prior value or
-only the new one.
-"""
+label = "Privileged changes leave a lasting record of who did what, when and what changed"
+directive = "A privileged write (granting a role or a permission, staff changing a balance or a charge, an admin acting on another person's account) leaves a lasting record of who did it, to whom or what, when and with which change. The fault is such a write that leaves none: only the changed row remains, and the next write erases the trace. Name the code path and say what can no longer be found out. These are correct and not a fault: an entry in an audit, history, event or ledger table, written by the code, by the database function it calls or by a trigger; a new ledger row that names its author and is never changed; an event stored in the same transaction from which the log is filled; a separate audit log that the code writes with who, what and when, also in a separate step; a role, a refund or a charge kept at an outside provider that logs who changed it; a seed, a migration or the creation of the first admin; a role that the system gives by itself, such as the owner of a new team; users changing their own ordinary data. Report nothing when a record exists. When triggers or the outside log can't be seen in the repository, the answer is \"not determined\" and no fault is asserted."
 remediation = """
-In the same transaction as `<privileged action>`, insert a row into an append-only audit-log table (e.g.
-`audit_log`) recording the acting user, the action performed, the affected row's identifier, its value immediately
-before and after the change and a timestamp. Do not rely on a best-effort write from application code outside the
-transaction: perform the insert as part of the same database transaction (a trigger, or an explicit statement
-inside the same SECURITY DEFINER function) so the audit entry cannot be silently skipped by a failure or a future
-code path that forgets it. Verify by performing the privileged action and confirming a corresponding audit-log row
-exists capturing the prior state, even after the underlying row is changed again or deleted.
+In the same transaction as `<privileged action>`, insert a row into an audit table (such as
+`audit_log`) with the acting user, the action, the id of the affected row, the changed fields before
+and after and the time. Record only the fields that changed, and leave out passwords, tokens and
+other sensitive data. Write it in the code or the database function that makes the change, or with a
+trigger that gets the acting user's id from the app, for example through a setting that is local to
+the transaction: in an app with one database user, `current_user` names the same user every time.
+Let the app's database role insert into this table but not change or delete its rows, limit who can
+read it, and with Supabase turn on row level security for it. The history before this change can't
+be restored. Verify in a test database by performing the action and confirming that the entry names
+the right person and the old value, and that a rollback leaves neither the change nor the entry.
 """
 effort = "medium"
-why = "A privileged action's row-level audit columns (last modified by/when) only ever reflect the CURRENT state; an append-only log entry written in the same transaction is the only mechanism that survives the row being changed again, which is exactly when an incident investigation or a dispute actually needs the record."
+why = "The record stays when the row changes again, so the question of who did it can still be answered."
 
 [[option]]
 id = "rely-on-audit-columns-and-application-logs-for-privileged-actions"
 violates = true
-label = "Rely on the row's own audit columns (modified_by/modified_on) and best-effort application logging for privileged actions"
-directive = "Do not add a dedicated append-only audit-log table for privileged writes; rely on the mutated row's own created_by/modified_by columns plus whatever the application's general-purpose logging framework happens to emit for the request."
-why = "Rejected: audit columns on the row itself are overwritten by the NEXT write to that row: they cannot answer 'what was this value before the last three changes' or 'who performed the change that was later reverted.' Application logs are typically rotated, are not transactionally tied to the database write (a log line can be emitted even if the transaction later rolls back, or dropped even if the transaction commits) and are not queryable with the same guarantees as a table the database itself enforces append-only-ness on. Neither substitute provides the durable, query-ready, transactionally-consistent record a privileged-action investigation actually needs."
+label = "Privileged changes leave only the changed row and at most a line in the app's ordinary log"
+directive = "Privileged writes leave no lasting record. Only the changed row remains, with at most the last editor in a column or a line in the ordinary log of the app."
+remediation = """
+In the same transaction as `<privileged action>`, insert a row into an audit table (such as
+`audit_log`) with the acting user, the action, the id of the affected row, the changed fields before
+and after and the time. Record only the fields that changed, and leave out passwords, tokens and
+other sensitive data. Write it in the code or the database function that makes the change, or with a
+trigger that gets the acting user's id from the app, for example through a setting that is local to
+the transaction: in an app with one database user, `current_user` names the same user every time.
+Let the app's database role insert into this table but not change or delete its rows, limit who can
+read it, and with Supabase turn on row level security for it. The history before this change can't
+be restored. Verify in a test database by performing the action and confirming that the entry names
+the right person and the old value, and that a rollback leaves neither the change nor the entry.
+"""
+effort = "medium"
+why = "Rejected: after the next change nobody can say who gave someone admin rights or what a balance was before. A dispute or a security incident then can't be cleared up."

@@ -1,6 +1,6 @@
 id = "ARCH-EXPAND-CONTRACT-1"
-version = 4
-title = "Expand-then-contract for breaking schema changes"
+version = 5
+title = "A schema change that would break the running app is split over releases"
 domain = "sql"
 layer = "universal"
 enforcement = "prose"
@@ -8,31 +8,47 @@ kind = "decision"
 inspectable = true
 default = true
 verification = "grounded"
+qualifies = "Applies to a change of a table in use that the running version of the app can't work with: a dropped or renamed column or table, a changed type, a column that becomes NOT NULL or a new NOT NULL column with no default. Not a fault: a new table, a new column that allows NULL or has a default, dropping what no code has used since an earlier release, an app that isn't in use yet or is stopped for the change, and a change whose release is over. When the code doesn't show whether the app is in use or how it is released, the answer is \"not determined\". Coverage is by review of the code; there is no mechanical check."
 
 [[sources]]
 url = "https://martinfowler.com/bliki/ParallelChange.html"
-title = "Martin Fowler: Parallel Change (Expand/Migrate/Contract pattern)"
+title = "Martin Fowler: Parallel Change (expand, migrate, contract)"
 
 [[sources]]
 url = "https://martinfowler.com/articles/evodb.html"
-title = "Pramod Sadalage & Martin Fowler: Evolutionary Database Design (Transition Phase / parallel-change for schema refactorings)"
+title = "Pramod Sadalage and Martin Fowler: Evolutionary Database Design: a transition phase supports the old and the new access, and a change also migrates the existing data"
+
+[[sources]]
+url = "https://raw.githubusercontent.com/ankane/strong_migrations/master/README.md"
+title = "Strong Migrations: Renaming a column: write to both columns, backfill the old data, move the reads, stop writing to the old column and drop it"
+
+[[sources]]
+url = "https://www.postgresql.org/docs/current/sql-altertable.html"
+title = "PostgreSQL: ALTER TABLE: a new column with a constant default needs no rewrite of the table"
 
 [decision]
-question = "What position does the project take on: Expand-then-contract for breaking schema changes?"
+question = "How does a schema change that the running version of the app can't work with reach production?"
 default = "expand-then-contract-for-breaking-schema-changes"
-why = "With live users, a single deploy can't be paired with a breaking schema change without an incompatibility window. Shipping a breaking schema change in a single deploy opens a window where running application code expects one schema shape and the database has another, and any request that hits during that window fails in a way that the application cannot defend against."
+why = "While a new version rolls out, the old and the new code run against one database. A change that only one of them understands makes the other one fail until the rollout is over, and going back to the old version then fails too. Splitting the change keeps every step usable by both versions. The rows that exist already have to be copied before the reads move, or the app shows them as empty."
 
 [[option]]
 id = "expand-then-contract-for-breaking-schema-changes"
-label = "Expand-then-contract for breaking schema changes"
-directive = "Split breaking changes (drop/rename/NOT-NULL) across releases: expand (add new, write both), migrate reads, then contract (drop old). Migrations are schema-only; never seed user data in a migration. A change that throws data away or fails on existing rows is reported by ARCH-DESTRUCTIVE-MIGRATION-1 where that rule is in your list, and not again here."
+label = "A schema change that would break the running app is split over releases: add, copy, move, then drop"
+directive = "A change to a table in use that the running version of the app can't work with (a column or table that is dropped or renamed, a changed type, a column that becomes NOT NULL, a new NOT NULL column with no default) is split over releases: add the new shape and write to both, copy the existing rows in small batches, compare, move the reads, stop writing to the old shape and drop it in a later release. The fault is such a change in the same release as the code that needs it: while the new version rolls out, the old and the new code run against one database and one of them fails. These are correct and not a fault: a new table; a new column that allows NULL or has a default, also a NOT NULL one; a new index; dropping a column that no code has read or written since an earlier release; an app that isn't in use yet or that is stopped for the change; a migration that writes reference data, such as roles and permissions; a change whose release is over, because its harm is over too. When the code doesn't show whether the app is in use or how it is released, the answer is \"not determined\" and no fault is asserted. A change that throws data away or fails on existing rows is reported by ARCH-DESTRUCTIVE-MIGRATION-1 where that rule is in your list, and not again here."
 remediation = """
-Split the breaking schema change (drop, rename or a new NOT NULL) into separate releases: first expand by adding the new column/table and writing to both old and new shapes, then migrate reads over to the new shape and only in a later release contract by dropping the old column. Never seed user data inside the migration itself. Verify by confirming the application can run against both the pre- and post-expand schema during the rollout window, with no release requiring the drop and the dependent code change to land simultaneously.
+Split the change at <path> over several releases. First add the new column or table, which existing
+rows and the running code can do without, and write to the old and the new shape. Then copy the
+existing rows in small batches, outside the schema change, without overwriting rows that already
+have the new value, and check that none is left and that both shapes agree. Then move the reads.
+Drop the old shape in a later release, after a backup, when no running version reads or writes it.
+Don't put customer or test data in a migration. Verify on a copy of the production schema that the
+old and the new version of the app both work after each step.
 """
-why = "With live users, a single deploy can't be paired with a breaking schema change without an incompatibility window."
+effort = "medium"
+why = "Every step works with the version before it and the version after it, so no request fails during the rollout and each step can be undone."
 
 [[option]]
 id = "breaking-schema-changes-drop-rename-not-null-add"
-label = "Breaking schema changes ship in a single deploy"
-directive = "breaking schema changes (drop, rename, NOT-NULL additions) ship in a single deploy without an expand-then-contract split, applying the destructive change in the same release as the application code that depends on the new shape"
-why = "Simpler to execute (one deploy, one migration) but opens an incompatibility window where running application code expects one schema shape and the database has another. Any request that lands during that window fails in a way the application cannot catch or retry."
+label = "Breaking schema changes ship in one release with the code that needs them"
+directive = "A schema change that the running version can't work with ships in the same release as the code that needs it, and the app is not in use yet or is interrupted for the time of the change."
+why = "A legitimate choice for an app that isn't in use yet or that can stop for the change: one migration and one release. With people using the app, requests fail until the rollout is over."

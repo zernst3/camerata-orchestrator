@@ -1,69 +1,92 @@
 id = "SQL-SOFT-DELETE-PARTIAL-INDEX-1"
-version = 4
-title = "A soft-deleted row's unique constraints are partial (excluding deleted rows), and ordinary reads filter it out by default"
+version = 5
+title = "A row that is marked as deleted doesn't count as live: it isn't shown, gives no access and doesn't block a value that may be used again"
 domain = "sql"
 layer = "universal"
 enforcement = "structured"
 kind = "defect"
 inspectable = true
-# Severity floor, transcribed from this rule's own prose: "flag as high severity: 'Your
-# `<table>` table can't let a user reuse `<column>`'s value ...'".
-min_severity = "high"
+# Medium as the lowest severity: a person who can't sign up again with an old address is a nuisance.
+# A removed membership that still gives access is a hole, and the directive calls it high.
+min_severity = "medium"
 default = true
 verification = "grounded"
-qualifies = "Enforced by a scan over tables carrying a soft-delete column (deleted_at, is_deleted, archived_at and close variants) for two distinct facets: (1) a sibling UNIQUE constraint or unique index on that table with no `WHERE deleted_at IS NULL` (or equivalent) partial qualifier, which is crisp and near-mechanical, since a plain unique index plus a soft-delete column WILL eventually block re-creating a row with a previously-soft-deleted value; and (2) the table's normal read paths (application queries, or an RLS policy on a Supabase/Postgres-backed table) must filter the soft-delete column by default rather than requiring every caller to remember the predicate, which is a more semantic judgment requiring the query/policy code as evidence. Conformance holds when every unique constraint on a soft-deletable table is partial and ordinary reads exclude soft-deleted rows without each caller having to opt in."
+qualifies = "Applies to tables with a soft-delete column (deleted_at, is_deleted or a close variant). Two faults: a query, a policy or a permission check that treats a deleted row as live, and a unique constraint that also counts deleted rows on a value the product lets someone use again. Not a fault: a full unique constraint on a payment, event or idempotency key, an invoice number or a value that stays reserved on purpose; a filter written in each query, when none is missing; a trash, admin, audit or export view that shows deleted rows on purpose. When the code doesn't show whether a value may be used again, the answer is \"not determined\" for the second fault. Coverage is by review of the code; there is no mechanical check."
 
 [[sources]]
 url = "https://www.postgresql.org/docs/current/indexes-partial.html"
-title = "PostgreSQL: Partial Indexes: a unique partial index (`CREATE UNIQUE INDEX ... WHERE <condition>`) enforces uniqueness only among the rows matching the predicate, the documented mechanism for 'ensure there is only one successful entry... but there might be any number of unsuccessful ones'"
+title = "PostgreSQL: Partial Indexes: a partial unique index enforces uniqueness among the rows that satisfy its condition, without constraining the others"
+
+[[sources]]
+url = "https://www.postgresql.org/docs/current/sql-insert.html"
+title = "PostgreSQL: INSERT: ON CONFLICT needs the condition of a partial unique index to find it, and raises an error otherwise"
+
+[[sources]]
+url = "https://www.postgresql.org/docs/current/sql-createpolicy.html"
+title = "PostgreSQL: CREATE POLICY: an UPDATE that reads the row also checks the new row against the SELECT policies, and a view uses its owner's rights without security_invoker"
+
+[[sources]]
+url = "https://www.postgresql.org/docs/current/ddl-constraints.html"
+title = "PostgreSQL: Constraints: a foreign key can't point to columns of a partial unique index"
+
+[[sources]]
+url = "https://supabase.com/docs/guides/database/postgres/row-level-security"
+title = "Supabase documentation: Row Level Security: security_invoker makes a view obey the policies of its tables"
+
+[[sources]]
+url = "https://supabase.com/docs/reference/javascript/upsert"
+title = "Supabase JavaScript reference: upsert: onConflict takes the names of unique columns"
 
 [decision]
-question = "Is every unique constraint on a soft-deletable table scoped to exclude soft-deleted rows, and do ordinary reads filter soft-deleted rows out by default rather than requiring every caller to remember to?"
+question = "Does the app treat a row that is marked as deleted as gone, in its lists, its access checks and its unique values?"
 default = "partial-unique-constraints-and-default-filtered-reads"
-why = """
-Soft deletion (a `deleted_at`/`is_deleted` column instead of an actual `DELETE`) is a common, legitimate pattern.
-It preserves history, supports undo and keeps foreign-key relationships intact. It interacts badly with a PLAIN
-unique constraint, though: once a row with `email = 'a@example.com'` is soft-deleted (the row still physically
-exists, just flagged), re-signing up with the same email (which the product almost always wants to allow, since
-the old account is gone as far as the user is concerned) fails with a unique-constraint violation the database
-cannot distinguish from a genuine duplicate, because a plain unique index has no idea the conflicting row is
-'soft-deleted' and therefore shouldn't count. PostgreSQL's own partial-index documentation describes the exact
-mechanism that fixes this: a unique index scoped with `WHERE deleted_at IS NULL` enforces uniqueness only among
-LIVE rows, while allowing any number of soft-deleted rows to share the same value.
-
-The second, related failure mode is on the READ side: if every query site has to remember to add
-`WHERE deleted_at IS NULL` by hand, the first one that forgets (a report, an admin list view, a join from an unrelated feature, or, on a Supabase/Postgres-backed table, an RLS policy whose predicate never mentions the soft-delete column at all) surfaces soft-deleted rows as if they were still live, which is either a confusing bug
-(a 'deleted' item reappearing in a list) or a genuine access-control gap if the soft-delete was standing in for a
-revoked grant (a membership or permission row that was 'removed' but a policy with no deleted_at filter still
-authorizes against it). The safer default scopes the filter once (a view, a default scope in the ORM, or the RLS
-policy predicate itself), rather than trusting every future caller to add it.
-"""
+why = "A soft-deleted row is still in the table with a mark such as `deleted_at`. Code that forgets the mark treats it as live. A deleted entry comes back in a list, or a member who was removed still gets in, because the check only looks for the membership. A unique constraint counts deleted rows too: someone who closed an account can't sign up again with the same address. A partial unique index counts only live rows. Some values must stay unique for good, such as a payment's id, and there the full constraint is right."
 
 [[option]]
 id = "partial-unique-constraints-and-default-filtered-reads"
-label = "Scope unique constraints to exclude soft-deleted rows; filter soft-deleted rows out by default rather than per-caller"
-directive = """
-On a table that uses a soft-delete column (deleted_at, is_deleted, archived_at or a close variant), every unique
-constraint is partial, scoped with `WHERE deleted_at IS NULL` (or the equivalent) so uniqueness is enforced only
-among live rows and a value from a soft-deleted row can be reused, and ordinary reads exclude soft-deleted rows by
-default through a shared layer (an RLS policy predicate, a default ORM scope or a view) rather than requiring every
-individual query, policy or report to remember its own `WHERE deleted_at IS NULL` predicate. A soft-deleted row is
-therefore never surfaced as if it were live, and reuse of its previously-unique value is never blocked by a
-constraint that cannot tell the conflicting row is gone.
-"""
+label = "Deleted rows are left out of lists and access checks, and their reusable values are free again"
+directive = "On a table with a soft-delete column (deleted_at, is_deleted or a close variant), a deleted row doesn't count as live. There are two faults. First, a query, a policy or a permission check that treats a deleted row as live: it shows the row in an ordinary list, or a removed membership still gives access. Second, a unique constraint that also counts deleted rows, on a value that the product lets someone use again, such as an email address that may sign up again. Severity is high when a deleted row still gives access or shows private data, and medium otherwise. These are correct and not a fault: a full unique constraint on a primary key, a payment, event or idempotency key, an invoice number or any value that stays reserved on purpose, such as a user name; another way to the same result in a database without partial indexes, such as a generated column in MySQL that is NULL for deleted rows; a value that is changed or cleared when the row is deleted; a filter written in each query, in a shared query helper, in a view or in the data library's default scope, when none is missing; a trash, restore, admin, audit or export view that shows deleted rows on purpose; `archived_at` when archived rows are still live. When the code doesn't show whether a value may be used again, the answer is \"not determined\" and no fault is asserted for the second fault."
 remediation = """
-Replace the plain unique constraint on `<table>.<column>` with a partial unique index scoped to live rows:
-`CREATE UNIQUE INDEX ... ON <table> (<column>) WHERE deleted_at IS NULL`. Scope the soft-delete filter once at a
-shared layer (an RLS policy predicate, a default ORM scope or a view) rather than requiring every query site to
-add `WHERE deleted_at IS NULL` by hand. Verify by soft-deleting a row and confirming a new row can reuse its
-previously-unique value, and that a default (unfiltered) read of the table no longer surfaces the soft-deleted row.
+If a deleted row's value may be used again: first create the new index, `CREATE UNIQUE INDEX
+CONCURRENTLY ... ON <table> (<column>) WHERE deleted_at IS NULL`, outside a transaction. Then change
+every upsert to `ON CONFLICT (<column>) WHERE deleted_at IS NULL`. The Supabase client only takes
+column names there, so move such an upsert into a database function. Only when that is live, drop
+the old constraint. Keep the old one if a foreign key points to it, and for payment, event and
+idempotency keys. Decide what restoring a row does when its value is in use again. On MySQL, put the
+unique index on a generated column that holds the value for live rows and NULL for deleted ones. If
+deleted rows are read as live: add the filter to that query, or once in the data library's default
+scope or in a view (in PostgreSQL 15 or later with `security_invoker = true`, so that row level
+security still applies). A policy that gives access through a membership must also require that the
+membership isn't deleted. Don't put the filter into the SELECT policy of the table itself without
+more: the ordinary UPDATE that sets deleted_at then fails, so deletion has to go through a database
+function that checks the caller's right itself. Verify in a test database that a user can delete a
+row, that it is gone from the ordinary list, and that its value can be used again but not twice at
+once.
 """
 effort = "medium"
-why = "A plain unique constraint has no notion of 'soft-deleted,' so it blocks legitimate reuse the moment any row with that value has ever been soft-deleted; a partial index fixes this with the exact mechanism PostgreSQL's own documentation describes for 'only one success, any number of failures' uniqueness, and scoping the read-side filter once removes an entire class of per-caller forgetting."
+why = "A deleted row stays for history and undo, and nothing in the app acts as if it were still there."
 
 [[option]]
 id = "require-every-caller-to-filter-soft-deleted-rows-by-hand"
 violates = true
-label = "Use a plain (non-partial) unique constraint and require every query site to add its own deleted_at filter"
-directive = "Leave unique constraints unscoped (blocking reuse of a value from a soft-deleted row) and rely on each individual query, policy or report to remember to add its own `WHERE deleted_at IS NULL` predicate, rather than centralizing the filter or partial-scoping the constraint."
-why = "Rejected: a plain unique constraint actively blocks a legitimate, common product behavior (letting a user reuse a value after their prior row was soft-deleted) with no workaround short of a schema change. Requiring every caller to remember its own deleted_at filter is the same per-call-site-discipline failure mode SUPABASE-STORAGE-OBJECT-POLICY-1 and the generic invariants rule both reject elsewhere in this corpus: the first forgotten call site (a report, a join, a policy) surfaces soft-deleted rows as if they were live, with no error anywhere pointing at the omission."
+label = "Deleted rows still count: they are shown, give access or block a value that may be used again"
+directive = "A query, a policy or a permission check treats a row that is marked as deleted as live, or a unique constraint counts it although its value may be used again."
+remediation = """
+If a deleted row's value may be used again: first create the new index, `CREATE UNIQUE INDEX
+CONCURRENTLY ... ON <table> (<column>) WHERE deleted_at IS NULL`, outside a transaction. Then change
+every upsert to `ON CONFLICT (<column>) WHERE deleted_at IS NULL`. The Supabase client only takes
+column names there, so move such an upsert into a database function. Only when that is live, drop
+the old constraint. Keep the old one if a foreign key points to it, and for payment, event and
+idempotency keys. Decide what restoring a row does when its value is in use again. On MySQL, put the
+unique index on a generated column that holds the value for live rows and NULL for deleted ones. If
+deleted rows are read as live: add the filter to that query, or once in the data library's default
+scope or in a view (in PostgreSQL 15 or later with `security_invoker = true`, so that row level
+security still applies). A policy that gives access through a membership must also require that the
+membership isn't deleted. Don't put the filter into the SELECT policy of the table itself without
+more: the ordinary UPDATE that sets deleted_at then fails, so deletion has to go through a database
+function that checks the caller's right itself. Verify in a test database that a user can delete a
+row, that it is gone from the ordinary list, and that its value can be used again but not twice at
+once.
+"""
+effort = "medium"
+why = "Somebody who was removed still gets in, a deleted entry appears in a list again, or a person who closed an account can't sign up with the same address."

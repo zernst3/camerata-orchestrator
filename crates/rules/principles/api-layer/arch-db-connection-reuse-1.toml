@@ -1,5 +1,5 @@
 id = "ARCH-DB-CONNECTION-REUSE-1"
-version = 1
+version = 2
 title = "Database connections are shared and limited"
 domain = "api-layer"
 layer = "universal"
@@ -14,7 +14,7 @@ min_severity = "medium"
 max_severity = "high"
 default = true
 verification = "grounded"
-qualifies = "Applies to code that opens its own connections to a database. The fault is a new connection or pool for every request, job or message. It is the same fault when serverless functions connect straight to the database with no pooler and no limit. Not a fault: one shared pool, a client that talks HTTP, a connection the framework manages, a connection borrowed from the pool, a connection for each request through a pooler on serverless or edge hosting, a database in a file and a script or a job on a schedule that opens one and ends. When the code doesn't show where the database address leads or how the app is hosted, the answer is \"not determined\". Coverage is by review of the code; there is no mechanical check."
+qualifies = "Applies to code that opens its own connections to a database. The fault is a new connection or pool for every request, job or message. It is the same fault when serverless functions connect straight to the database with no pooler and no limit. Not a fault: one shared pool, a client that talks HTTP, a connection the framework manages, a connection borrowed from the pool, also when the driver does that behind a new object as in .NET, a connection for each request through a pooler on serverless or edge hosting, a database in a file and a script or a job on a schedule that opens one and ends. When the code doesn't show where the database address leads or how the app is hosted, the answer is \"not determined\". Coverage is by review of the code; there is no mechanical check."
 
 [[sources]]
 url = "https://raw.githubusercontent.com/brianc/node-postgres/master/docs/pages/features/pooling.mdx"
@@ -26,11 +26,19 @@ title = "PostgreSQL documentation: Connections and Authentication: max_connectio
 
 [[sources]]
 url = "https://supabase.com/docs/guides/database/connecting-to-postgres"
-title = "Supabase documentation: Connect to your database: serverless and edge functions use the shared pooler in transaction mode"
+title = "Supabase documentation: Connect to your database: serverless and edge functions use the shared pooler in transaction mode, which has no prepared statements and loses session state"
 
 [[sources]]
 url = "https://raw.githubusercontent.com/cloudflare/cloudflare-docs/production/src/content/docs/hyperdrive/concepts/connection-lifecycle.mdx"
-title = "Cloudflare documentation: Hyperdrive: a new client inside each handler is right where a pooler keeps the connections"
+title = "Cloudflare documentation: Hyperdrive: a new client inside each handler is right where a pooler keeps the connections, and a pool in the global scope is not"
+
+[[sources]]
+url = "https://learn.microsoft.com/en-us/dotnet/framework/data/adonet/sql-server-connection-pooling"
+title = "Microsoft Learn: SQL Server connection pooling: a new SqlConnection takes its connection from a pool, 100 at most by default"
+
+[[sources]]
+url = "https://www.npgsql.org/doc/basic-usage.html"
+title = "Npgsql documentation: Basic usage: closing a connection returns it to an internal pool"
 
 [[sources]]
 url = "https://docs.djangoproject.com/en/5.2/ref/databases/"
@@ -43,13 +51,17 @@ why = "A database takes a limited number of connections, for PostgreSQL typicall
 
 [[option]]
 id = "connections-come-from-one-limited-pool"
-label = "Database connections come from one shared pool with a limit, and serverless functions go through a pooler"
-directive = "Code that talks to the database over its own connection takes it from one shared pool with a limit. The fault is a new connection, client or pool for every request, job or message, opened in the handler or in a function that it calls, also when it is closed at the end. It is the same fault when serverless functions connect straight to the database with no pooler and no limit on the connections of each instance. These are correct and not a fault: one pool or client that is made once in a module and reused, also when it is kept on the global object so that a reload doesn't add another; a client that talks HTTP, such as the Supabase client, also when it is made for every request; connections that a framework manages, such as Django's or a session handed out from one engine; a connection that is borrowed from the pool and given back; a serverless function that goes through a pooler or limits its instance to a connection or two; on serverless or edge hosting, a connection for each request that goes through a pooler; a database in a file, such as SQLite; a language whose programs end with each request, such as PHP; a script, a migration, a command or a job on a schedule that opens one connection and ends. On a server that keeps running, a pool with no limit of its own is no fault when its library sets one. When the code doesn't show where the database's address leads or how the app is hosted, the answer is \"not determined\" and no fault is asserted. Where the project also follows the convention on the lifetime of the Entity Framework Core context, that convention covers the code written with it."
+label = "Database connections come from one shared pool with a limit, and serverless functions go through a pooler or limit their instance"
+directive = "Code that talks to the database over its own connection takes it from one shared pool with a limit. The fault is a new connection, client or pool for every request, job or message, opened in the handler or in a function that it calls, also when it is closed at the end. It is the same fault when serverless functions connect straight to the database with no pooler and no limit on the connections of each instance. These are correct and not a fault: one pool, or one client that keeps a pool of its own, that is made once in a module and reused, also when it is kept on the global object so that a reload doesn't add another (not on Cloudflare Workers, where the client belongs in the handler, behind a pooler); a client that talks HTTP, such as the Supabase client, also when it is made for every request; connections that a framework manages, such as Django's or a session handed out from one engine; a connection that is borrowed from the pool and given back, also when the driver does this behind a new object, as .NET does for `new SqlConnection` and `new NpgsqlConnection` unless the connection string turns pooling off; a serverless function that goes through a pooler or limits its instance to a connection or two; on serverless or edge hosting, a connection for each request that goes through a pooler; a database in a file, such as SQLite; a language whose programs end with each request, such as PHP; a script, a migration, a command or a job on a schedule that opens one connection and ends. On a server that keeps running, a pool with no limit of its own is no fault when its library sets one. When the code doesn't show where the database's address leads or how the app is hosted, the answer is \"not determined\" and no fault is asserted. Where the project also follows the convention on the lifetime of the Entity Framework Core context, that convention covers the code written with it."
 remediation = """
 Open one pool when the app starts (in a module that every caller imports) and take each connection
-at <path> from it. Give the pool a limit that fits the number of instances and the database's own
+at <path> from it. On Cloudflare Workers, create the client inside the handler instead and connect
+through Hyperdrive. Give the pool a limit that fits the number of instances and the database's own
 maximum. For serverless functions, use the provider's pooler address and a small limit for each
-instance. Verify by sending two hundred requests at once and confirming that the number of open
+instance. Before you switch the address, set the driver up as the provider describes: in transaction
+mode some poolers need prepared statements turned off. Keep migrations, LISTEN, session settings and
+session advisory locks on a direct or a session connection. Verify by sending two hundred requests
+at once in a test environment, never on the live database, and confirming that the number of open
 connections in the database stays at the limit.
 """
 effort = "medium"
@@ -62,9 +74,13 @@ label = "A new database connection or pool is opened for every request, or serve
 directive = "The code opens a connection, a client or a pool in the handler or in a function that it calls for every request, or serverless functions connect straight to the database with no pooler and no limit."
 remediation = """
 Open one pool when the app starts (in a module that every caller imports) and take each connection
-at <path> from it. Give the pool a limit that fits the number of instances and the database's own
+at <path> from it. On Cloudflare Workers, create the client inside the handler instead and connect
+through Hyperdrive. Give the pool a limit that fits the number of instances and the database's own
 maximum. For serverless functions, use the provider's pooler address and a small limit for each
-instance. Verify by sending two hundred requests at once and confirming that the number of open
+instance. Before you switch the address, set the driver up as the provider describes: in transaction
+mode some poolers need prepared statements turned off. Keep migrations, LISTEN, session settings and
+session advisory locks on a direct or a session connection. Verify by sending two hundred requests
+at once in a test environment, never on the live database, and confirming that the number of open
 connections in the database stays at the limit.
 """
 effort = "medium"

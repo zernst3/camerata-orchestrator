@@ -1042,7 +1042,9 @@ const EXPECTED_CHANGES: &[(&str, &str)] = &[
 /// 563 since #1642 (two texts of the slow work rule and one for calls that wait in line), #1664
 /// (three rules on saved data), #1667 (four rules for more than one server) and #1668 (four rules
 /// for calls to other services), two texts each.
-const EXPECTED_CORPUS_TEXTS: usize = 563;
+/// 591 since the rule review of 2026-12-22: 16 texts of the wave 1 rules and the first rewrite, and
+/// 12 of the database rules, whose fault option now has its own fix.
+const EXPECTED_CORPUS_TEXTS: usize = 591;
 /// The number of fixture fix texts found in the repo's Rust sources. Update when fixtures change.
 /// 30 since #454: `chat_finding/tests.rs` holds one ("Bind the input as a parameter.").
 /// 31 since #856: `onboard/redact/tests.rs` holds one (a model-written `fix_specific` quoting a line).

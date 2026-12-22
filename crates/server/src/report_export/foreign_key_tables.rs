@@ -79,7 +79,7 @@ mod tests {
         ] {
             let fix = fix(code).await;
             assert!(
-                fix.contains("Change the foreign key on `payments` that points to `users`"),
+                fix.contains("replace the foreign key on `payments` that points to `users`"),
                 "{code}\n{fix}"
             );
             assert!(fix.contains("deleting a row of `users`"), "{code}\n{fix}");

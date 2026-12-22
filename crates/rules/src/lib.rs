@@ -6426,7 +6426,6 @@ mod tests {
             "SQL-FK-CASCADE-FINANCIAL-1",
             "SQL-MONEY-FLOAT-1",
             "SQL-PRIVILEGED-WRITE-AUDIT-1",
-            "SQL-SOFT-DELETE-PARTIAL-INDEX-1",
             "SUPABASE-AUTH-ANON-SIGNIN-1",
             "SUPABASE-AUTH-EMAIL-CONFIRMATION-1",
             "SUPABASE-AUTH-GETSESSION-SERVER-1",
@@ -6459,7 +6458,8 @@ mod tests {
         // medium severity".
         for id in [
             "SQL-ENUM-TEXT-CONSTRAINT-1",
-            "SQL-TIMESTAMPTZ-1",
+            // Medium for a blocked value, high for a deleted row that still gives access.
+            "SQL-SOFT-DELETE-PARTIAL-INDEX-1",
             "SUPABASE-EXPOSURE-SCHEMAS-1",
             "SUPABASE-RLS-INITPLAN-1",
             "SUPABASE-RLS-NO-POLICY-1",

@@ -208,14 +208,30 @@ async fn a_composite_key_that_starts_with_the_foreign_key_is_its_index() {
     check(&[
         Case {
             rule: "SQL-DB-INDEX-1",
-            correct_code: &["primary key or index whose first column is the foreign key"],
-            still_a_fault: &["the same migration adds an index on it"],
-            gone: &[],
+            correct_code: &[
+                "primary key, unique constraint or index whose first column is the foreign key",
+                "an index that another migration adds, also a later one",
+                "an index that the framework or the database makes on its own",
+                "a small table that doesn't grow",
+                "a column that no query uses and whose parent rows are never deleted",
+            ],
+            still_a_fault: &[
+                "a foreign-key column with no index in the final schema",
+                "only product_id needs an index of its own",
+            ],
+            gone: &["the same migration adds an index on it"],
         },
         Case {
             rule: "SQL-DB-INDEX-2",
-            correct_code: &["most efficient when the query constrains its leading columns"],
-            still_a_fault: &["frequently queried AND selective"],
+            correct_code: &[
+                "most efficient when the query constrains its leading columns",
+                "a query that runs rarely, such as a report or an admin search",
+                "an index that a later migration adds",
+            ],
+            still_a_fault: &[
+                "frequently queried AND selective",
+                "picks few rows out of a growing table by a column that no index in the final schema serves",
+            ],
             gone: &["for the index to be used at all"],
         },
     ])
@@ -281,9 +297,16 @@ async fn small_exceptions_the_sources_state_are_in_the_text() {
         },
         Case {
             rule: "ARCH-EXPLICIT-TX-1",
-            correct_code: &["is not used"],
-            still_a_fault: &["Repositories never open or close transactions"],
-            gone: &["is forbidden"],
+            correct_code: &[
+                "a transaction that the framework or the context holds",
+                "a database function that does all the writes",
+                "a repository method that opens a transaction for its own writes",
+            ],
+            still_a_fault: &[
+                "repository calls that belong together each open and commit a transaction of their own",
+                "one of them runs on the pool or the base client while the others use the transaction",
+            ],
+            gone: &["is forbidden", "is not used"],
         },
     ])
     .await;

@@ -61,7 +61,7 @@ const CASES: &[Case] = &[
         ext: "sql",
         allowed: "primary key (order_id, product_id)",
         fault: "id uuid primary key default",
-        named: "When a migration adds a foreign-key column, the same migration adds an index on it",
+        named: "a foreign-key column with no index in the final schema",
     },
     Case {
         rule: "UI-UTC-DATES-1",

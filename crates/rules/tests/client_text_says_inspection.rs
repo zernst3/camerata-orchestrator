@@ -40,12 +40,10 @@ const OTHER_SCANS: &[(&str, &str)] = &[
         "a secret scanner the client runs",
     ),
     ("ast scan", "a static analysis check the client wires in"),
-    ("linter that scans", "a migration linter"),
     (
         "local scan preview",
         "the client's own build tooling preview",
     ),
-    ("narrow a scan", "a database's own table scan"),
     ("full table scan", "a database's own table scan"),
 ];
 

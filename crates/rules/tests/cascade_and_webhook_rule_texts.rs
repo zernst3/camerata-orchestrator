@@ -34,16 +34,19 @@ async fn the_cascade_rule_names_the_table_that_holds_the_foreign_key() {
     let text = text(&rule);
     for said in [
         "is never deleted by a cascade from a user, session, cart or other routinely deleted row",
-        "where the REFERENCING table (the one holding the foreign key, whose rows the cascade deletes) has a name or column shape that suggests financial",
+        "held by a table whose records have to outlive the row they point to",
         "a foreign key held by a routine table that points to a financial record, because deleting the routine row leaves that record in place",
         "a line item that belongs to its own parent record",
         "(a payment, invoice or audit entry that points to a user, session or cart and is deleted with it)",
-        "the referencing table's name suggesting",
-        "Flag ON DELETE CASCADE on a foreign key held by a financial/audit/historical-named table",
-        "A foreign key held by a financial, audit or historical table",
-        "regardless of what the referencing table represents",
-        "including ones held by financial, audit or historical tables",
-        "Change the foreign key on `<referencing-table>` that points to `<referenced-table>`",
+        "held by a table of invoices, payments, ledger entries, paid orders or audit entries that points to a row that is deleted in daily use",
+        "Judge by what the table holds, not by its name alone",
+        "a line item that goes with its own parent record",
+        "a table that only sounds financial, such as read receipts, a sort order or unpaid drafts",
+        "a routine row that points to a financial record and is itself deleted with it",
+        "Tables of invoices, payments, ledger entries, paid orders or audit entries hold a foreign key with `ON DELETE CASCADE` to a user",
+        "replace the foreign key on `<referencing-table>` that points to `<referenced-table>`",
+        "First change account deletion and cleanup jobs",
+        "Verify in a test database, never on real data, by deleting a row of `<referenced-table>`",
     ] {
         assert!(text.contains(said), "missing: {said}\n{text}");
     }

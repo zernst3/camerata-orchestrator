@@ -1,14 +1,15 @@
 id = "SQL-DB-INDEX-2"
-version = 5
-title = "Index WHERE-clause columns based on query frequency, selectivity and access pattern, not indiscriminately"
+version = 6
+title = "A frequent query that picks few rows from a growing table has an index"
 domain = "sql"
 layer = "universal"
 enforcement = "prose"
-kind = "decision"
+kind = "default_with_exceptions"
 inspectable = true
+max_severity = "medium"
 default = true
-qualifies = "Prose check, enforced by query-plan inspection in CI: representative queries run under EXPLAIN (or the engine's plan tool) and the gate fails on a sequential/full-table scan over a column that is frequently filtered/ordered/joined on and selective enough to benefit from an index. Composite-index column order is checked against the query patterns that will actually use the index (leading column present in the WHERE clause; equality-filter columns generally ordered before range-filter columns), not against a blanket most-selective-first rule. The realistic mechanism is a slow-query / missing-index audit (pg_stat_statements plus an unused-or-missing-index report, or the engine equivalent) run on a representative dataset. Conformance holds when that audit runs and surfaces no unindexed, high-volume, selective WHERE/ORDER BY/JOIN column on hot paths; it fails when indexes are only added reactively after production queries slow down, or when composite indexes are ordered without regard to how they're actually queried."
 verification = "grounded"
+qualifies = "Applies to columns other than foreign keys. The fault is a query that the code runs often, that picks few rows out of a table that grows with use and that no index in the final schema serves. Not a fault: a column with few different values queried alone, a query that runs rarely, a small table, a query that an index with the same first column or the unique constraint already serves, and an index that was added later. When the schema or the frequency can't be seen, the answer is \"not determined\". Coverage is by review of the code; there is no mechanical check."
 
 [[sources]]
 url = "https://www.postgresql.org/docs/current/indexes-intro.html"
@@ -20,28 +21,56 @@ title = "PostgreSQL: pg_stat_statements module: tracks planning and execution st
 
 [[sources]]
 url = "https://www.postgresql.org/docs/current/using-explain.html"
-title = "PostgreSQL: 14.1 Using EXPLAIN: detect sequential scans on columns that should be index-backed"
+title = "PostgreSQL: 14.1 Using EXPLAIN: how to read a query plan, and why a plan from a very small table doesn't carry over to a large one"
 
 [[sources]]
 url = "https://www.postgresql.org/docs/current/indexes-multicolumn.html"
 title = "PostgreSQL: 11.3 Multicolumn Indexes: a multicolumn index is most efficient when there are constraints on its leading columns"
 
+[[sources]]
+url = "https://www.postgresql.org/docs/current/sql-createindex.html"
+title = "PostgreSQL: CREATE INDEX: a standard build locks out writes, and CONCURRENTLY can't run in a transaction"
+
 [decision]
-question = "What position does the project take on: which WHERE-clause columns get a supporting index, and how are composite indexes ordered?"
+question = "Do the queries that run often on growing tables have an index that serves them?"
 default = "every-where-clause-column-has-a-supporting-index"
-why = "After missing FK indexes, missing indexes on columns that are actually hot in query traffic are the next most common source of large query slowdowns at scale, and adding indexes reactively after queries get slow surfaces the slowdown in production, where it costs significantly more to triage and fix than the original migration would have cost to author correctly. But this cuts both ways: indexing every column that merely appears in some WHERE clause, regardless of query volume or selectivity, is over-claimed and has a real cost, since every additional index slows down INSERT/UPDATE/DELETE on that table and wastes space on a column that is low-cardinality (so the planner would sequential-scan anyway) or queried rarely enough that the write-side cost outweighs the read-side benefit. The calibrated position is to index columns that are both frequently queried and selective (filter out most rows), or that anchor a join/lookup pattern with real query volume, not to blanket-index every WHERE-clause column indiscriminately. Composite (multi-column) index ordering is similarly over-simplified by a blanket 'most selective column first' rule: that heuristic holds for equality-only lookups, but the real driver is the query patterns the index needs to serve. A multicolumn index is most efficient when the query constrains its leading columns (a query on a later column alone can sometimes still use it, but seldom as cheaply), equality-filter columns generally belong before range-filter columns, and an ORDER BY or covering requirement can change the right order independent of selectivity. This rule covers non-FK column indexing, where judgment about query frequency, selectivity and access pattern is required; `sql-db-index-1-fk-indexes` covers foreign-key columns, where the case for an index is close to unconditional regardless of query pattern."
+why = "Without an index the database reads the whole table to find a few rows. That is fast while the table is small and gets slower with every row. An index has a price too: each one makes every write slower and takes space. So it belongs where a query runs often and picks few rows, and not on every column that appears in some condition. In an index over several columns the order matters: it helps most when the query fixes the first ones."
 
 [[option]]
 id = "every-where-clause-column-has-a-supporting-index"
-label = "Index WHERE-clause columns that are frequently queried and selective, or serve real join/lookup volume"
-directive = "Columns used in WHERE predicates, ORDER BY or JOIN keys get a supporting index when they are frequently queried AND selective (the predicate filters out most rows) or when they anchor a join/lookup pattern with real, measured query volume. Low-cardinality columns (e.g. a boolean or a small enum) queried alone, or columns that appear in a WHERE clause but are rarely queried in practice, are not automatically indexed just because they appear in a WHERE clause: every index has a write-side cost (slower INSERT/UPDATE/DELETE, extra storage) that has to be justified by real read-side benefit. For composite (multi-column) indexes, column order follows the actual query patterns that will use the index: the index is most efficient when the query constrains its leading columns, equality-filter columns are generally ordered before range-filter columns, and 'most selective column first' is a reasonable starting heuristic for equality-only lookups but is not a universal rule once range predicates or ORDER BY requirements are involved."
+label = "Queries that run often and pick few rows from a growing table have an index"
+directive = "A column in a WHERE, ORDER BY or JOIN has an index when it is frequently queried AND selective (the condition picks few of the rows) and its table grows with use. The fault is a query in a page, a request handler or a frequent job that picks few rows out of a growing table by a column that no index in the final schema serves, such as a lookup of a session by its token or of users by email: it reads the whole table each time. Name the query. An index over several columns is most efficient when the query constrains its leading columns, so columns compared for equality usually come before a column with a range or a sort. These are correct and not a fault: a column with few different values, such as a boolean or a small status, that is queried alone; a query that runs rarely, such as a report or an admin search; a small table that doesn't grow; a column that a unique constraint, a primary key or another index with the same first column already serves; an index that a later migration adds; a condition on a second column when the first one already leaves few rows; no index on a column that only appears in some condition. When the repository doesn't hold the whole schema, or doesn't show how often the query runs or whether the table grows, the answer is \"not determined\" and no fault is asserted. Foreign keys are covered by SQL-DB-INDEX-1 where that rule is in your list, and not again here."
 remediation = """
-Add a supporting index for the WHERE/ORDER BY/JOIN-key column now, based on its actual or expected query frequency and selectivity, rather than waiting until production queries are already slow. Skip indexing low-cardinality columns that wouldn't meaningfully narrow a scan. Verify by running EXPLAIN on the slow query and confirming the planner now uses the new index instead of a full table scan.
+Add an index in a new migration for the query at <path>, with the columns it compares for equality
+first and the column of a range or a sort after them. Skip a column with few different values that
+is queried alone. A plain CREATE INDEX blocks writes until it is done, so on a large PostgreSQL
+table in use build it with CREATE INDEX CONCURRENTLY, in a migration of its own that runs outside a
+transaction, and after a failed build drop the invalid index before you try again. Verify on a copy
+with a realistic number of rows, after ANALYZE, by running EXPLAIN on the query and confirming that
+it uses the index: on a small table the database does a full table scan on purpose.
 """
-why = "After missing FK indexes, missing indexes on genuinely hot, selective WHERE-clause columns are the next most common source of large query slowdowns at scale, but indexing indiscriminately (every WHERE-clause column, regardless of selectivity or query volume) trades that benefit for a write-side cost that is easy to overlook until the table is under real load. Composite-index ordering has to follow query patterns (equality before range, leading column present in the WHERE clause), not a blanket most-selective-first rule that only holds for the equality-only case."
+effort = "low"
+why = "An index pays where a query runs often and picks few rows. Elsewhere it only makes writes slower."
 
 [[option]]
 id = "indexes-on-where-clause-order-by-and-join-key-co"
-label = "WHERE/ORDER BY/JOIN indexes added reactively"
-directive = "indexes on WHERE-clause, ORDER BY and JOIN-key columns are added reactively in later migrations after queries get slow, rather than alongside the schema that introduces the columns"
-why = "Avoids over-indexing columns that turn out to be low-cardinality or rarely queried, but surfaces slowdowns in production after users are already affected. Missing WHERE-column indexes are invisible at development data sizes and degrade linearly with table growth, so reactive discovery consistently arrives too late."
+label = "Indexes are added in later migrations, once a query needs one"
+directive = "Indexes for conditions and sorts are added in later migrations once a query needs one, and the frequent queries have theirs in the final schema."
+why = "A legitimate choice that avoids indexes nobody uses. It needs someone who watches the slow queries."
+
+[[option]]
+id = "a-frequent-query-reads-a-growing-table-with-no-index"
+violates = true
+label = "Queries that run often read whole growing tables, because no index serves them"
+directive = "Queries that run often pick few rows out of tables that grow with use, and no index in the final schema serves them."
+remediation = """
+Add an index in a new migration for the query at <path>, with the columns it compares for equality
+first and the column of a range or a sort after them. Skip a column with few different values that
+is queried alone. A plain CREATE INDEX blocks writes until it is done, so on a large PostgreSQL
+table in use build it with CREATE INDEX CONCURRENTLY, in a migration of its own that runs outside a
+transaction, and after a failed build drop the invalid index before you try again. Verify on a copy
+with a realistic number of rows, after ANALYZE, by running EXPLAIN on the query and confirming that
+it uses the index: on a small table the database does a full table scan on purpose.
+"""
+effort = "low"
+why = "Each of these queries reads the whole table, so the pages behind them get slower with every new row and the database is busy with rows that nobody asked for."

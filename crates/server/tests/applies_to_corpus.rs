@@ -29,8 +29,18 @@ enum Family {
     /// Code that can answer a user over the web, in any server language. Ruby on Rails is left
     /// out: its own rule reports there.
     ServerCode,
-    /// Code in a language with a plain way to run calls together.
+    /// Code in a language for which the parallel rule's fix names a way to run calls together.
     ConcurrentCode,
+    /// App code that asks the database for tables and columns, and the files that define them.
+    AppAndSchema,
+    /// Files that change a database: SQL, a Prisma schema and migrations written in code.
+    Migrations,
+    /// Code in any language that can call a service, a database or a file.
+    CallingCode,
+    /// Code with an event loop or async handlers, in a language without a rule of its own for it.
+    EventLoopCode,
+    /// Pages, server code and database rules, where a check may stand only in the page.
+    PageAndServer,
 }
 
 impl Family {
@@ -193,6 +203,62 @@ impl Family {
                 ("Controllers/OverviewController.cs", ""),
                 ("Pages/Overview.cshtml", ""),
                 ("src/routes/overview.rs", ""),
+                ("src/main/java/OverviewController.java", ""),
+                ("app/controllers/dashboard_controller.rb", ""),
+            ],
+            Family::AppAndSchema => vec![
+                ("supabase/migrations/0001_orders.sql", ""),
+                ("prisma/schema.prisma", ""),
+                ("src/db/schema.ts", ""),
+                ("app/orders/page.tsx", ""),
+                ("server/orders.mjs", ""),
+                ("src/routes/orders.js", ""),
+                ("src/Orders.vue", ""),
+                ("src/routes/orders/+page.svelte", ""),
+                ("app/orders.py", ""),
+                ("internal/orders/store.go", ""),
+                ("app/models/order.rb", ""),
+            ],
+            Family::Migrations => vec![
+                ("supabase/migrations/0002_drop.sql", ""),
+                ("prisma/schema.prisma", ""),
+                ("src/migrations/1700000000000-DropTotal.ts", ""),
+                ("migrations/20240101-drop-total.js", ""),
+                ("migrations/20240101-drop-total.cjs", ""),
+                ("orders/migrations/0002_drop_total.py", ""),
+                ("alembic/versions/3f2a_drop_total.py", ""),
+                ("db/migrate/20240101120000_drop_total.rb", ""),
+            ],
+            Family::CallingCode => vec![
+                ("app/api/pay/route.ts", ""),
+                ("app/pay/page.tsx", ""),
+                ("server/pay.mjs", ""),
+                ("server/pay.js", ""),
+                ("src/Pay.vue", ""),
+                ("src/routes/pay/+page.svelte", ""),
+                ("supabase/functions/pay/index.ts", ""),
+                ("app/pay.py", ""),
+                ("internal/pay/client.go", ""),
+                ("app/Services/Pay.php", ""),
+            ],
+            Family::EventLoopCode => vec![
+                ("app/api/report/route.ts", ""),
+                ("server/report.js", ""),
+                ("server/report.mjs", ""),
+                ("server/report.cjs", ""),
+                ("supabase/functions/report/index.ts", ""),
+                ("Controllers/ReportController.cs", ""),
+                ("src/routes/report.rs", ""),
+            ],
+            Family::PageAndServer => vec![
+                ("app/checkout/page.tsx", ""),
+                ("app/checkout/actions.ts", ""),
+                ("src/pages/checkout.jsx", ""),
+                ("server/checkout.js", ""),
+                ("src/Checkout.vue", ""),
+                ("src/routes/checkout/+page.svelte", ""),
+                ("app/checkout.py", ""),
+                ("supabase/migrations/0003_policies.sql", ""),
             ],
             Family::ServerCode => vec![
                 ("app/api/signup/route.ts", ""),
@@ -250,9 +316,29 @@ impl Family {
                 "src/components/Badge.tsx",
                 "export const Badge = ({ n }) => <b>{n}</b>;",
             ),
+            // The fix names no way to run calls together in PHP.
             Family::ConcurrentCode => (
-                "app/controllers/dashboard_controller.rb",
-                "class DashboardController < ApplicationController\n  def show\n    @orders = Order.recent\n    @news = News.latest\n  end\nend\n",
+                "app/Http/Controllers/DashboardController.php",
+                "<?php\nclass DashboardController extends Controller {\n  public function show() {\n    $orders = Order::recent();\n    $news = News::latest();\n  }\n}\n",
+            ),
+            // Infrastructure files neither ask the database for a column nor hold a check of a page.
+            Family::AppAndSchema | Family::PageAndServer => {
+                ("infra/main.tf", "resource \"aws_sqs_queue\" \"orders\" {}")
+            }
+            // A page doesn't change the shape of the database.
+            Family::Migrations => (
+                "src/components/OrderList.tsx",
+                "export const OrderList = ({ orders }) => <ul>{orders.length}</ul>;",
+            ),
+            // A table definition calls nothing that can fail at run time.
+            Family::CallingCode => (
+                "supabase/migrations/0001_orders.sql",
+                "create table orders (id uuid primary key);",
+            ),
+            // Python has a rule of its own for this.
+            Family::EventLoopCode => (
+                "app/main.py",
+                "import time\n\nasync def report():\n    time.sleep(5)\n",
             ),
             // A Rails controller belongs to RUBY-RAILS-BACKGROUND-JOBS-1.
             Family::ServerCode => (
@@ -302,6 +388,11 @@ const REVIEWED: &[(&str, Family)] = &[
     ("ARCH-BOUNDED-LIST-READS-1", Family::ListQueries),
     ("ARCH-SLOW-WORK-OUT-OF-REQUEST-1", Family::ServerCode),
     ("ARCH-PARALLEL-INDEPENDENT-1", Family::ConcurrentCode),
+    ("ARCH-APP-DATABASE-AGREE-1", Family::AppAndSchema),
+    ("ARCH-DESTRUCTIVE-MIGRATION-1", Family::Migrations),
+    ("ARCH-FAILED-CALL-HANDLED-1", Family::CallingCode),
+    ("ARCH-NO-BLOCKING-IN-ASYNC-1", Family::EventLoopCode),
+    ("ARCH-SERVER-ENFORCED-RULES-1", Family::PageAndServer),
     ("JAVASCRIPT-REACT-EFFECT-CLEANUP-1", Family::ReactEffects),
     ("JAVASCRIPT-ASYNC-REJECTION-HANDLED-1", Family::AsyncCode),
     ("IAC-TERRAFORM-ENCRYPTION-AT-REST-1", Family::Terraform),
@@ -417,34 +508,51 @@ async fn no_scoped_rule_is_an_absence_rule_whose_finding_is_that_a_file_kind_is_
     }
 }
 
-/// A Rails, Laravel or Spring app nearly always has a JavaScript file, which is enough to suggest
-/// the parallel rule. It is then sent that file and never the server code, whose language has no
-/// plain way to run calls together (#1642, second review).
+/// A Laravel or Ktor app nearly always has a JavaScript file, which is enough to suggest the
+/// parallel rule. It is then sent that file and never the server code, because the rule's fix
+/// names no way to run calls together in that language (#1642, second review). Ruby and Java are
+/// named in the fix, so their server code is sent.
 #[tokio::test]
-async fn the_parallel_rule_never_reads_ruby_php_or_java_beside_a_script() {
+async fn beside_a_script_the_parallel_rule_reads_only_the_languages_its_fix_names() {
     let set = corpus().await;
+    let texts = set.get_by_id("ARCH-PARALLEL-INDEPENDENT-1").unwrap();
+    for option in &texts.options {
+        let fix = option.remediation.as_deref().unwrap();
+        for (language, named) in [
+            ("in Java", true),
+            ("in Ruby", true),
+            ("PHP", false),
+            ("Kotlin", false),
+        ] {
+            assert_eq!(fix.contains(language), named, "{}: {language}", option.id);
+        }
+    }
     let rule = audit_rules(
         &[("ARCH-PARALLEL-INDEPENDENT-1".to_string(), "d".to_string())],
         Some(&set),
     )
     .pop()
     .unwrap();
-    for (script, server) in [
+    for (script, server, named) in [
         (
             "app/javascript/application.js",
             "app/controllers/dashboard_controller.rb",
-        ),
-        (
-            "resources/js/app.js",
-            "app/Http/Controllers/DashboardController.php",
+            true,
         ),
         (
             "frontend/src/main.ts",
             "src/main/java/DashboardController.java",
+            true,
+        ),
+        (
+            "resources/js/app.js",
+            "app/Http/Controllers/DashboardController.php",
+            false,
         ),
         (
             "frontend/src/main.ts",
             "src/main/kotlin/DashboardController.kt",
+            false,
         ),
     ] {
         let files: Vec<(String, String)> = [script, server, "Gemfile", "composer.json", "pom.xml"]
@@ -455,6 +563,11 @@ async fn the_parallel_rule_never_reads_ruby_php_or_java_beside_a_script() {
             .iter()
             .map(|(p, _)| p.clone())
             .collect();
-        assert_eq!(sent, [script], "{server}");
+        let expected: Vec<&str> = if named {
+            vec![script, server]
+        } else {
+            vec![script]
+        };
+        assert_eq!(sent, expected, "{server}");
     }
 }

@@ -1,6 +1,6 @@
 id = "SQL-TIMESTAMPTZ-1"
-version = 5
-title = "A column recording when an EVENT happened uses timestamp WITH time zone, never the bare, zone-less timestamp type"
+version = 6
+title = "On PostgreSQL, the time of an event that more than one program reads or writes is stored with its time zone"
 domain = "sql"
 layer = "universal"
 enforcement = "structured"
@@ -11,65 +11,83 @@ inspectable = true
 # can be its subject is a site (a column type is declared in a CREATE or ALTER TABLE, TYPE or DOMAIN statement); a file the locator cannot parse, or a non-SQL file, is still
 # sent whole.
 candidates = { locator = "sql_tables" }
-# Severity floor, transcribed from this rule's own prose: "Flag as medium severity: 'Your
-# `<table>.<column>` column has no time zone ...'".
-min_severity = "medium"
+# Low as the lowest severity: where nothing in the code gets the moment wrong yet, the better type
+# is advice and not a defect that hurts today. The directive says when it is low.
+min_severity = "low"
 default = true
 verification = "grounded"
-qualifies = "Enforced by a scan over column type declarations for `timestamp` / `TIMESTAMP` with no `with time zone` qualifier (and the ORM-equivalent zone-less datetime type) on a column whose name suggests an EVENT instant (created_at, updated_at, occurred_at, started_at, completed_at, expires_at and close variants) rather than a zone-agnostic wall-clock value (birth_date-as-timestamp, a recurring local daily time, a column explicitly documented as intentionally zone-less). Conformance holds when every event-instant column uses `timestamptz`; a column whose name plausibly represents a zone-agnostic local time is `needs_review` rather than asserted."
+qualifies = "Applies to PostgreSQL columns that record when something happened, declared `timestamp` without time zone. The fault is one that code, a session or a second program reads or writes in different time zones, or as local time. Not a fault: MySQL's and MariaDB's `TIMESTAMP`, databases without such a type when the code writes UTC, a column that one data library creates, writes and reads as UTC and a wall-clock value on purpose. When the repository shows neither the database nor who writes the column, the answer is \"not determined\". Coverage is by review of the code; there is no mechanical check."
 
 [[sources]]
 url = "https://www.postgresql.org/docs/current/datatype-datetime.html"
-title = "PostgreSQL: Date/Time Types: 'we recommend using date/time types that contain both date and time when using time zones' and, for timestamps specifically, timestamptz stores internally as UTC and converts for display, avoiding the ambiguity of a zone-less value"
+title = "PostgreSQL: Date/Time Types: timestamptz is converted to UTC for storage and to the session's time zone for display; timestamp ignores any zone in the input"
+
+[[sources]]
+url = "https://wiki.postgresql.org/wiki/Don%27t_Do_This"
+title = "PostgreSQL wiki: Don't Do This: timestamp without time zone for points in time, and when it might be suitable"
+
+[[sources]]
+url = "https://www.postgresql.org/docs/release/12.0/"
+title = "PostgreSQL 12 release notes: changing between timestamp and timestamptz avoids a table rewrite when the session time zone is UTC"
+
+[[sources]]
+url = "https://guides.rubyonrails.org/configuring.html"
+title = "Rails Guides: Configuring: datetime columns are timestamp without time zone by default, read and written as UTC"
+
+[[sources]]
+url = "https://www.prisma.io/docs/orm/core-concepts/supported-databases/postgresql"
+title = "Prisma documentation: PostgreSQL: DateTime maps to timestamp(3)"
+
+[[sources]]
+url = "https://raw.githubusercontent.com/drizzle-team/drizzle-orm/main/drizzle-orm/src/pg-core/columns/timestamp.ts"
+title = "Drizzle ORM source: a timestamp without time zone is written and read as UTC in date mode"
+
+[[sources]]
+url = "https://mariadb.com/kb/en/timestamp/"
+title = "MariaDB documentation: TIMESTAMP: values are stored as seconds since 1970 in UTC"
 
 [decision]
-question = "Does every column recording when an event happened use timestamp WITH time zone, rather than the bare, zone-less timestamp type?"
+question = "Does a stored time say which moment it means, whoever reads it?"
 default = "event-timestamps-are-timestamptz"
-why = """
-`timestamp without time zone` stores a date and a wall-clock time with no information about which time zone that
-clock reading was taken in. For a column meant to record WHEN something happened (a row's creation, an order's
-completion, a token's expiry), this is a structural ambiguity, not a minor style issue: the same stored value means
-a different absolute instant depending on which server's session time zone later reads it back, a team spanning
-multiple time zones (or a server whose configured zone ever changes) can silently compute wrong deltas ('3 hours
-ago' becomes wrong by however many hours separate the writer's and reader's assumed zones), and any comparison
-against `now()` (which IS zone-aware) is comparing an absolute instant against a value with no zone information to
-align it to. `timestamptz` resolves this by storing the value normalized to UTC internally and converting for
-display based on the session's `TimeZone` setting, so the stored value always represents one unambiguous instant
-regardless of which zone later reads it.
-
-The rule is scoped to EVENT-instant columns specifically, because there is a real, narrower, legitimate use for a
-zone-less value: data that represents a local WALL-CLOCK time independent of any particular zone (a recurring daily
-reminder at '9:00am, whatever zone the user is in', a birth date with no time-of-day component that matters). Those
-cases are the exception, not the common shape a `created_at`/`occurred_at`/`expires_at` column represents, which is
-why an ambiguous column name is `needs_review` rather than an outright violation. The scan cannot always tell the
-two apart from the name alone.
-"""
+why = "PostgreSQL's `timestamp` stores a date and a time of day and drops the time zone. The same value means another moment for a program that runs in another zone, so an event is shown some hours off or a link expires too early. `timestamptz` converts the time to UTC when it is stored and back when it is read. An app whose data library always writes and reads UTC avoids the problem while nothing else touches the column."
 
 [[option]]
 id = "event-timestamps-are-timestamptz"
-label = "Flag zone-less timestamp columns whose name suggests an event instant; timestamptz is the default for created_at/occurred_at/expires_at-shaped columns"
-directive = """
-A column that records when an event happened (created_at, updated_at, occurred_at, started_at, completed_at,
-expires_at and close variants) is declared `timestamp with time zone` (`timestamptz`), never the bare, zone-less
-`timestamp` type. The value is therefore stored normalized to UTC and represents one unambiguous instant regardless
-of which session time zone later reads it, rather than a wall-clock reading whose real-world moment shifts with the
-reader's zone. A column that intentionally represents a zone-agnostic wall-clock value (a recurring local time, a
-date with no meaningful time-of-day) is the deliberate exception and stays zone-less by choice.
-"""
+label = "The time of an event is stored as timestamptz, or one data library keeps it in UTC"
+directive = "On PostgreSQL, a column that records when something happened (created_at, occurred_at, expires_at and the like) says which moment it means: its type is `timestamptz`. The fault is such a column declared `timestamp` without time zone that is written or read outside one data library that keeps it in UTC: hand-written SQL or a second program fills it or compares it with `now()`, or a client gets the value without an offset and reads it as local time, as `new Date()` does in JavaScript for such a text. The moment is then off by hours. Name the code that reads or writes it. These are correct and not a fault: MySQL's and MariaDB's `TIMESTAMP`, which is stored as UTC, and databases without a type that knows time zones, such as SQLite or MySQL's `DATETIME`, when the code writes UTC; a column that a data library creates, writes and reads as UTC by its own default, as Rails, Prisma and Drizzle do, also with the default of the current time that it generates, while nothing else in the repository uses the column; a wall-clock value on purpose, such as opening hours, a recurring local time or a date. When the repository shows neither the database nor who writes and reads the column, the answer is \"not determined\" and no fault is asserted. Severity is low when nothing in the code gets the moment wrong yet."
 remediation = """
-Change `<table>.<column>` from `timestamp` to `timestamp with time zone` (`timestamptz`). For an existing column
-with data already in it, confirm what zone the existing zone-less values were actually written in before
-converting (`ALTER TABLE ... ALTER COLUMN ... TYPE timestamptz USING <column> AT TIME ZONE '<known-write-zone>'`),
-since a blind cast assumes the session's current time zone was also the zone every historical row was written
-under. Verify by inserting a row from two different session time zones and confirming both compute the same,
-correct absolute instant when read back.
+First find out in which time zone the values of `<table>.<column>` were written, and take a backup.
+On a small table change the type with `ALTER TABLE ... ALTER COLUMN ... TYPE timestamptz USING
+<column> AT TIME ZONE '<known-write-zone>'`. Without USING, PostgreSQL takes the session's time
+zone. This rewrites the table and blocks reads and writes meanwhile, so on a large table plan a
+quiet time or fill a new column in batches. If all values are UTC, PostgreSQL 12 or later can skip
+the rewrite of the table: run `SET timezone = 'UTC'` in the same session and change the type without
+USING. Its indexes may still be built again. Where the zone has summer time, the hour that repeats
+in autumn can't be told apart. Check that every writer sends the time with an offset or runs with
+the session zone the values are meant in, and that readers expect the new form. Verify in a test
+database by inserting the same moment with two different offsets from two sessions with different
+time zones and confirming that both rows are equal, and that old rows show the right time.
 """
 effort = "medium"
-why = "A zone-less timestamp for an event instant is ambiguous by construction (the same stored value is a different real-world moment depending on who reads it), while timestamptz removes the ambiguity entirely at no cost beyond the type declaration itself, which is exactly why PostgreSQL's own documentation steers toward the zone-aware type for date/time values used across time zones."
+why = "The stored value means one moment, whatever the time zone of the program that reads it."
 
 [[option]]
 id = "store-event-timestamps-as-zone-less-and-track-the-write-zone-separately"
 violates = true
-label = "Store event timestamps as zone-less `timestamp`, tracking the writing server's time zone in a separate column or application convention"
-directive = "Use timestamp without time zone for event-instant columns, relying on an application-level convention (e.g. 'the app always writes UTC wall-clock values into this column') or a separate zone-tracking column to recover the actual instant when needed."
-why = "Rejected: this reconstructs, by convention, exactly what timestamptz already does natively, and conventions are invisible to the database and to anyone querying it directly (a BI tool, a data migration, a different service), none of which know the unstated 'this column is secretly always UTC' rule unless it is documented and followed perfectly everywhere, forever. A single write that doesn't follow the convention (a developer testing locally, a script run with a different session time zone) silently corrupts the column's meaning with no error raised, since the type itself carries no zone information to catch the mistake."
+label = "The time of an event is stored without its time zone, and more than one program reads or writes it"
+directive = "The time of an event is stored as `timestamp` without time zone on PostgreSQL, in a column that is also written or read outside one data library that keeps it in UTC."
+remediation = """
+First find out in which time zone the values of `<table>.<column>` were written, and take a backup.
+On a small table change the type with `ALTER TABLE ... ALTER COLUMN ... TYPE timestamptz USING
+<column> AT TIME ZONE '<known-write-zone>'`. Without USING, PostgreSQL takes the session's time
+zone. This rewrites the table and blocks reads and writes meanwhile, so on a large table plan a
+quiet time or fill a new column in batches. If all values are UTC, PostgreSQL 12 or later can skip
+the rewrite of the table: run `SET timezone = 'UTC'` in the same session and change the type without
+USING. Its indexes may still be built again. Where the zone has summer time, the hour that repeats
+in autumn can't be told apart. Check that every writer sends the time with an offset or runs with
+the session zone the values are meant in, and that readers expect the new form. Verify in a test
+database by inserting the same moment with two different offsets from two sessions with different
+time zones and confirming that both rows are equal, and that old rows show the right time.
+"""
+effort = "medium"
+why = "The stored value doesn't say which moment it means. A program or a browser in another time zone reads it some hours off, so events appear at the wrong time and links or trials end too early or too late."
