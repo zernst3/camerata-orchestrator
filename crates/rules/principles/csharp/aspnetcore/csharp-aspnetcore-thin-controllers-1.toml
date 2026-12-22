@@ -1,5 +1,5 @@
 id = "CSHARP-ASPNETCORE-THIN-CONTROLLERS-1"
-version = 5
+version = 6
 title = "Controllers contain no business logic; they translate HTTP to service calls and service results to HTTP"
 domain = "csharp:aspnetcore"
 layer = "framework"
@@ -18,7 +18,7 @@ verification = "grounded"
 [decision]
 question = "Where does business logic live relative to controller actions?"
 default = "thin-controllers-service-layer"
-why = "A controller action's job is protocol translation: read the validated request, delegate to a service that owns the domain rules and data access, and map the service's result or error onto an HTTP response. When business rules, conditional logic, or data-access calls live directly in controller actions, three problems follow. The logic is only reachable through an HTTP request, so it cannot be unit-tested without wiring up an HTTP context, spinning up the framework or using integration-test infrastructure. When the same rule is needed in a background job, a CLI command, or a second endpoint, it is copied into a new location, and the two copies drift out of sync. And the controller now changes for two unrelated reasons: a change in the HTTP contract and a change in the domain rule, violating single-responsibility. Thin controllers with a service layer invert this: the HTTP mapping changes independently from the rule, the rule can be tested without the framework, and the rule can be reused without copying. The boundary between protocol and domain is a structural rule, not a style preference."
+why = "A controller action's job is protocol translation: read the validated request, delegate to a service that owns the domain rules and data access, and map the service's result or error onto an HTTP response. When business rules, conditional logic, or data-access calls live directly in controller actions, three problems follow. The logic is only reachable through an HTTP request, so every test of a rule has to go through the controller and its HTTP result types. When the same rule is needed in a background job, a CLI command, or a second endpoint, it is copied into a new location, and the two copies drift out of sync. And the controller now changes for two unrelated reasons: a change in the HTTP contract and a change in the domain rule, violating single-responsibility. Thin controllers with a service layer invert this: the HTTP mapping changes independently from the rule, the rule can be tested without the framework, and the rule can be reused without copying. The boundary between protocol and domain is a structural rule, not a style preference."
 
 [[option]]
 id = "thin-controllers-service-layer"
@@ -34,13 +34,13 @@ id = "fat-controllers-inline-logic"
 violates = true
 label = "Business logic and data access inline in controller actions"
 directive = "Controller actions contain the full implementation: validate input, apply business rules, query the database directly (via DbContext or repositories) and compose the response, all inline in the action body."
-why = "Logic placed inside a controller action is reachable only through an HTTP request, so it cannot be unit-tested without framework infrastructure and cannot be reused from a background job or a second endpoint without being copied. The controller then changes for two unrelated reasons, an HTTP contract change and a domain rule change, and the copies drift apart as soon as one of them is updated."
+why = "Logic placed inside a controller action is reachable only through an HTTP request, so every test of a rule has to go through the controller, and a background job or a second endpoint cannot reuse it without a copy. The controller then changes for two unrelated reasons, an HTTP contract change and a domain rule change, and the copies drift apart as soon as one of them is updated."
 
 [[option]]
 id = "no-repository-over-ef-core"
 label = "Services call EF Core's DbContext directly; no separate Repository abstraction layer"
 directive = "Controllers still delegate to a service layer for business logic, but the service layer calls the injected DbContext (via DbSet<T> and LINQ) directly rather than going through a hand-written Repository interface wrapping EF Core. This is orthogonal to the controller/service boundary: it does not change where business logic lives, only whether an additional repository abstraction sits between the service and DbContext."
-why = "DbContext already implements the Unit-of-Work and (via DbSet<T>) Repository-like patterns; a hand-rolled repository interface over EF Core often just re-exposes IQueryable with extra ceremony and no swappable-persistence benefit in practice, since most teams never actually swap out EF Core. Acceptable when the project has no concrete need to mock data access below the service layer (tests use an in-memory or SQLite provider instead) or to abstract over multiple storage backends; teams that do need that seam should keep an explicit repository interface."
+why = "DbContext already implements the Unit-of-Work and (via DbSet<T>) Repository-like patterns; a hand-rolled repository interface over EF Core often just re-exposes IQueryable with extra ceremony and no swappable-persistence benefit in practice, since most teams never actually swap out EF Core. Acceptable when the project has no concrete need to mock data access below the service layer (tests run against the real database engine instead, which the EF Core documentation prefers to a SQLite or in-memory stand-in) or to abstract over multiple storage backends; teams that do need that seam should keep an explicit repository interface."
 
 [[sources]]
 url = "https://learn.microsoft.com/en-us/dotnet/architecture/modern-web-apps-azure/common-web-application-architectures"
