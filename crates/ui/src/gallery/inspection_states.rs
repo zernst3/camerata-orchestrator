@@ -89,6 +89,7 @@ fn InspectionStatePage(props: PageProps) -> Element {
                 "Tick the rules above, then press \u{201c}Inspect code against selected rules\u{201d}."
             }
             InspectionRunControls {
+                client_engagement: false,
                 finder,
                 checks,
                 on_checks: move |_| {},

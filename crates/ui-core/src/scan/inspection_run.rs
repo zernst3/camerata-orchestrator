@@ -71,15 +71,73 @@ impl ChecksToRun {
     /// explanation is the "Checks to run" help topic.
     pub fn inline_line(self) -> Option<&'static str> {
         match self {
-            ChecksToRun::DeterministicOnly => Some("Calls no model and costs nothing."),
+            ChecksToRun::DeterministicOnly => Some(NO_MODEL_CALLS_LINE),
             ChecksToRun::AiOnly => Some("The security floor and the linters are skipped."),
             ChecksToRun::All => None,
         }
     }
 }
 
-/// The estimate line for a run that calls no model, for either finder.
-pub const DETERMINISTIC_ONLY_ESTIMATE: &str = "$0, no model calls";
+/// What a run with no model call shows in place of every cost figure and cost warning (#1120):
+/// in the "This run" settings, in the estimate and in the pre-flight.
+pub const NO_MODEL_CALLS_LINE: &str = "This inspection makes no model calls, so it costs nothing.";
+
+/// Whether the screen sends the deep compliance tier: its box is ticked and the AI review is on.
+pub fn sends_deep_tier(checks: ChecksToRun, deep_ticked: bool) -> bool {
+    deep_ticked && checks.uses_a_model()
+}
+
+/// Whether the inspection the screen would send makes any model call, from the checks chosen and
+/// the deep compliance box. Every place that shows a cost asks this.
+pub fn makes_model_calls(checks: ChecksToRun, deep_ticked: bool) -> bool {
+    checks.uses_a_model() || sends_deep_tier(checks, deep_ticked)
+}
+
+/// Said under the spend limit field while nothing can spend against it.
+pub const SPEND_LIMIT_UNUSED_HINT: &str = "Used when the AI review is on.";
+
+/// How the spend limit field looks. It keeps its text either way.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SpendLimitField {
+    pub disabled: bool,
+    pub hint: Option<&'static str>,
+}
+
+/// The spend limit field for a run that does or does not call a model. It is off only when
+/// nothing needs it to be edited before Start: a client engagement cannot start without a limit
+/// (the server's rule) and text that is not a dollar amount holds Start, so both stay open.
+pub fn spend_limit_field(
+    model_calls: bool,
+    client_engagement: bool,
+    text: &str,
+) -> SpendLimitField {
+    let unused = !model_calls && !client_engagement && crate::scan::parse_spend_limit(text).is_ok();
+    SpendLimitField {
+        disabled: unused,
+        hint: unused.then_some(SPEND_LIMIT_UNUSED_HINT),
+    }
+}
+
+/// What the Run mode option `value` reads: the batch option names no price when no model is
+/// called.
+pub fn run_mode_label(value: &str, label: &'static str, model_calls: bool) -> &'static str {
+    if !model_calls && value == "batch" {
+        "Batch (API key required)"
+    } else {
+        label
+    }
+}
+
+/// The pre-flight's warnings a run with no model call keeps. The server starts every warning
+/// about cost, the spend limit or a model with `WARNING` or `note:`; the warnings about what is
+/// read start with `warning:`.
+pub fn warnings_with_no_model_calls(warnings: &[String]) -> Vec<String> {
+    warnings
+        .iter()
+        .filter(|w| !w.starts_with("WARNING") && !w.starts_with("note:"))
+        .cloned()
+        .collect()
+}
 
 /// How the "Full inspection" control looks for the finder in effect.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -586,8 +644,69 @@ mod tests {
     }
 
     #[test]
+    fn model_calls_are_made_exactly_when_the_ai_review_is_on() {
+        for (checks, deep, calls, sends_deep) in [
+            (ChecksToRun::All, false, true, false),
+            (ChecksToRun::All, true, true, true),
+            (ChecksToRun::AiOnly, false, true, false),
+            (ChecksToRun::AiOnly, true, true, true),
+            (ChecksToRun::DeterministicOnly, false, false, false),
+            (ChecksToRun::DeterministicOnly, true, false, false),
+        ] {
+            assert_eq!(makes_model_calls(checks, deep), calls, "{checks:?} {deep}");
+            assert_eq!(
+                sends_deep_tier(checks, deep),
+                sends_deep,
+                "{checks:?} {deep}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_spend_limit_field_is_off_only_when_nothing_needs_it_before_start() {
+        for (calls, client, text, off) in [
+            (true, false, "5", false),
+            (true, true, "", false),
+            (false, false, "5", true),
+            (false, false, "", true),
+            (false, false, "abc", false),
+            (false, true, "", false),
+            (false, true, "5", false),
+        ] {
+            let field = spend_limit_field(calls, client, text);
+            assert_eq!(field.disabled, off, "{calls} {client} {text:?}");
+            assert_eq!(field.hint, off.then_some(SPEND_LIMIT_UNUSED_HINT));
+        }
+    }
+
+    #[test]
+    fn only_the_batch_option_loses_its_price_when_no_model_is_called() {
+        for (value, label) in RUN_MODES {
+            assert_eq!(run_mode_label(value, label, true), label);
+            let without = run_mode_label(value, label, false);
+            assert!(!without.contains("price"), "{without}");
+            assert_eq!(without == label, value != "batch", "{value}");
+        }
+    }
+
+    #[test]
+    fn a_run_with_no_model_calls_keeps_only_the_warnings_about_what_is_read() {
+        let warnings = [
+            "warning: acme/api/seed.js is over the file size limit",
+            "  its second line",
+            "WARNING: the estimate is above the spend limit",
+            "note: running in parallel",
+        ]
+        .map(str::to_string);
+        assert_eq!(warnings_with_no_model_calls(&warnings), warnings[..2]);
+    }
+
+    #[test]
     fn deterministic_only_costs_nothing_and_says_so() {
-        assert_eq!(DETERMINISTIC_ONLY_ESTIMATE, "$0, no model calls");
+        assert_eq!(
+            NO_MODEL_CALLS_LINE,
+            "This inspection makes no model calls, so it costs nothing."
+        );
         assert!(ChecksToRun::DeterministicOnly.inline_line().is_some());
         assert!(ChecksToRun::All.inline_line().is_none());
     }
@@ -604,7 +723,9 @@ mod tests {
             AGENT_ESTIMATE_BASIS.to_string(),
             engine_basis_line("batch").to_string(),
             engine_basis_line("parallel").to_string(),
-            DETERMINISTIC_ONLY_ESTIMATE.to_string(),
+            NO_MODEL_CALLS_LINE.to_string(),
+            SPEND_LIMIT_UNUSED_HINT.to_string(),
+            run_mode_label("batch", "", false).to_string(),
             engine_scope_line(true).to_string(),
             engine_scope_line(false).to_string(),
         ];

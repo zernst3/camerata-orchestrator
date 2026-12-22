@@ -3293,6 +3293,16 @@ the same job body with the saved request, so it takes the same path. The UI expo
 review", "Deterministic scans (floor + linters)"), both default ON; the deep-tier toggle is hidden
 when AI review is off.
 
+**No cost figures with no model calls (#1120).** `makes_model_calls(checks, deep_ticked)`
+(`ui-core/src/scan/inspection_run.rs`) is the one question the Inspection screen asks before it
+shows a cost: the "This run" block, the estimate and the pre-flight panel show
+`NO_MODEL_CALLS_LINE` when it is false. `spend_limit_field` switches the limit field off, keeping
+its text, unless the project is a client engagement (the server refuses its start with no limit,
+AI review or not) or the text does not parse (which holds Start). The pre-flight panel is UI only
+here: the server's plan is unchanged and the panel leaves out its figures, its command line text
+and the warnings it starts with `WARNING` or `note:` (`warnings_with_no_model_calls`). A
+`start_refusal` is always shown.
+
 **Deterministic-scan progress.** Only the AI agents previously showed progress during a scan. The
 async job (`JobState`, `crates/server/src/jobs.rs`) gained a `deterministic: DetProgress` section
 separate from the AI `done`/`total`: `DetProgress { tools: Vec<DetToolProgress>, done, total }`,

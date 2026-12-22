@@ -605,7 +605,7 @@ async fn deterministic_checks_only_costs_nothing_for_both_finders() {
         let html = screen.html();
         let estimate = visible_text(&block(&html, "inspection-estimate"));
         assert!(
-            estimate.contains("$0, no model calls"),
+            estimate.contains("This inspection makes no model calls, so it costs nothing."),
             "{finder}: {estimate}"
         );
         assert!(!estimate.contains("pass(es)"), "{finder}: {estimate}");
@@ -1103,3 +1103,7 @@ fn the_navigation_item_reads_inspection() {
 /// Each stage's effort and the Agent finder's later stages in the estimate (#866, #891).
 #[path = "estimate_stage_tests.rs"]
 mod estimate_stage_tests;
+
+/// With the AI review off the screens show no cost figure (#1120).
+#[path = "no_model_calls_tests.rs"]
+mod no_model_calls_tests;

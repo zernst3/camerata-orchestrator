@@ -2325,6 +2325,15 @@ This is the order of a paid run, with every control the scan screen shows.
 "Inspecting..." while it runs. With no rule ticked a toast says "Select at least one rule (tick its
 checkbox) to inspect against."
 
+**With the AI review off** (**Checks to run** on **Deterministic checks only**) the screen shows no
+cost figure and no cost warning. The "This run" settings, the place of the estimate and the
+pre-flight each say "This inspection makes no model calls, so it costs nothing." The **Spend limit
+(USD)** field keeps its value and is off, with "Used when the AI review is on." under it. It stays
+open on a client engagement, which cannot start without a limit, and when it holds text that is not
+a dollar amount. The pre-flight still shows the lines, the files and the warnings about what is read.
+It leaves out the projected cost, the suggested limit, the spend limit and the command line's text.
+Picking **All checks** or **AI review only** brings the figures back at once.
+
 **3a. The pre-flight before Start.** The panel headed **Pre-flight** shows what
 `camerata inspect --plan-only` prints for the same inspection, worked out by the server with no model
 call (the one credential it looks at is whether an Anthropic API key is saved, never its value): the lines and the files admitted, each repo's files left out by reason,

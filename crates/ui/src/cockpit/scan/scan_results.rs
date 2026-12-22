@@ -1464,7 +1464,7 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
                             let mode = audit_mode();
                             // The checks the operator picked, as the two request flags.
                             let (ai, det) = checks().flags();
-                            let deep = audit_deep() && ai;
+                            let deep = camerata_ui_core::scan::inspection_run::sends_deep_tier(checks(), audit_deep());
                             // The Agent finder always inspects every file; the Engine finder
                             // is incremental unless Full inspection is ticked (only files
                             // changed since the last inspection cost AI tokens).
@@ -1551,6 +1551,7 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
                         preflight.set(None);
                         pending_start.set(None);
                     },
+                    client_engagement: active_project.as_ref().is_none_or(|p| p.client_engagement),
                     deep_available: feature_flags.soc2 && checks().uses_a_model(),
                     deep: audit_deep(),
                     on_deep: move |v| {
@@ -1563,6 +1564,7 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
                 if let Some(state) = preflight() {
                     PreflightPanel {
                         state,
+                        model_calls: camerata_ui_core::scan::inspection_run::makes_model_calls(checks(), audit_deep()),
                         on_back: move |()| {
                             preflight.set(None);
                             pending_start.set(None);
@@ -1651,7 +1653,7 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
                 // the Engine finder's figure, or the Agent finder's (never the Engine's).
                 if report.code_chars > 0 {
                     {
-                        let uses_model = checks().uses_a_model();
+                        let uses_model = camerata_ui_core::scan::inspection_run::makes_model_calls(checks(), audit_deep());
                         // The Finder model the project uses, named on the Agent estimate.
                         let finder_model_name = camerata_api_types::project::model_display_name(
                             active_project
@@ -1704,13 +1706,18 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
                                     // was written at least once).
                                     let cache_active = u.cache_read_input_tokens > 0
                                         || u.cache_creation_input_tokens > 0;
-                                    let est_was = estimate.short.clone();
+                                    // With no model calls chosen there is no estimate to compare.
+                                    let est_was = if uses_model {
+                                        format!(" \u{b7} est. was {}", estimate.short)
+                                    } else {
+                                        String::new()
+                                    };
                                     rsx! {
                                         div { class: "audit-cost",
                                             div { class: "audit-cost-main",
                                                 span { class: "audit-cost-label", "Actual cost" }
                                                 span { class: "audit-cost-val", "{act_dollar}" }
-                                                span { class: "audit-cost-meta", "{human_tokens(act_toks)} tokens \u{b7} {u.calls} calls \u{b7} est. was {est_was}" }
+                                                span { class: "audit-cost-meta", "{human_tokens(act_toks)} tokens \u{b7} {u.calls} calls{est_was}" }
                                             }
                                             p { class: "audit-cost-note",
                                                 if u.cost_complete {

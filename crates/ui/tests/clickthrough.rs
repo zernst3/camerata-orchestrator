@@ -58,6 +58,10 @@ mod subfolder_refuse;
 mod saved_subfolder;
 
 /// #673: Settings, This project, Limits: change a limit, save, reload, see it kept.
+/// #1120: no cost figures with the AI review off.
+#[path = "clickthrough/no_model_calls.rs"]
+mod no_model_calls;
+
 #[path = "clickthrough/limits_settings.rs"]
 mod limits_settings;
 

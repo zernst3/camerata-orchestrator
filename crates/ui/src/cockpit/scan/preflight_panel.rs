@@ -10,6 +10,7 @@
 //! this panel only says so first.
 
 use super::*;
+use camerata_ui_core::scan::inspection_run::{warnings_with_no_model_calls, NO_MODEL_CALLS_LINE};
 
 /// The html id of the panel, of its Start button and of its Back button.
 pub(in crate::cockpit) const PREFLIGHT_ID: &str = "inspection-preflight";
@@ -231,10 +232,18 @@ fn failed_line(why: &str) -> String {
 #[component]
 pub(in crate::cockpit) fn PreflightPanel(
     state: PreflightState,
+    /// The inspection calls a model. Without one the panel shows no cost figure or warning.
+    #[props(default = true)]
+    model_calls: bool,
     on_start: EventHandler<()>,
     on_back: EventHandler<()>,
 ) -> Element {
     let allowed = state.start_allowed();
+    let warnings = match &state {
+        PreflightState::Ready { plan, .. } if model_calls => plan.warnings.clone(),
+        PreflightState::Ready { plan, .. } => warnings_with_no_model_calls(&plan.warnings),
+        _ => Vec::new(),
+    };
     let nav = try_consume_context::<Signal<CockpitView>>();
     let credential_focus = try_consume_context::<crate::credentials::CredentialFocus>();
     let refusal_text_id = format!("{PREFLIGHT_REFUSAL_ID}-text");
@@ -255,7 +264,11 @@ pub(in crate::cockpit) fn PreflightPanel(
         div { id: "{PREFLIGHT_ID}", class: "preflight-panel",
             p { class: "scan-section-h", "Pre-flight" }
             p { class: "scan-section-sub",
-                "What this inspection would read and cost, worked out before anything is sent to a model. The same figures as the command line's plan."
+                if model_calls {
+                    "What this inspection would read and cost, worked out before anything is sent to a model. The same figures as the command line's plan."
+                } else {
+                    "{NO_MODEL_CALLS_LINE}"
+                }
             }
             match &state {
                 PreflightState::Loading => rsx! {
@@ -289,40 +302,42 @@ pub(in crate::cockpit) fn PreflightPanel(
                                 }
                             }
                         }
-                        li {
-                            match plan.projected_usd {
-                                Some(usd) => rsx! { "Projected cost: about ${usd:.2} (projected, API prices)" },
-                                None => rsx! { "Projected cost: not available (a model has no list price)" },
-                            }
-                        }
-                        match plan.suggested_limit_usd {
-                            Some(usd) => rsx! {
-                                li { "Suggested spend limit: ${usd:.2}" }
-                                li { class: "preflight-note", "{SUGGESTED_LIMIT_NOTE}" }
-                            },
-                            None => rsx! {
-                                li { class: "preflight-note",
-                                    match &plan.suggested_limit_none_reason {
-                                        Some(why) => rsx! { "Suggested spend limit: none, because {why}" },
-                                        None => rsx! { "Suggested spend limit: not available (the server sent none)" },
-                                    }
+                        if model_calls {
+                            li {
+                                match plan.projected_usd {
+                                    Some(usd) => rsx! { "Projected cost: about ${usd:.2} (projected, API prices)" },
+                                    None => rsx! { "Projected cost: not available (a model has no list price)" },
                                 }
-                            },
-                        }
-                        li {
-                            match plan.limit_usd {
-                                Some(usd) => rsx! { "Spend limit: ${usd:.2}" },
-                                None => rsx! { "Spend limit: none" },
+                            }
+                            match plan.suggested_limit_usd {
+                                Some(usd) => rsx! {
+                                    li { "Suggested spend limit: ${usd:.2}" }
+                                    li { class: "preflight-note", "{SUGGESTED_LIMIT_NOTE}" }
+                                },
+                                None => rsx! {
+                                    li { class: "preflight-note",
+                                        match &plan.suggested_limit_none_reason {
+                                            Some(why) => rsx! { "Suggested spend limit: none, because {why}" },
+                                            None => rsx! { "Suggested spend limit: not available (the server sent none)" },
+                                        }
+                                    }
+                                },
+                            }
+                            li {
+                                match plan.limit_usd {
+                                    Some(usd) => rsx! { "Spend limit: ${usd:.2}" },
+                                    None => rsx! { "Spend limit: none" },
+                                }
                             }
                         }
                     }
-                    if plan.warnings.is_empty() {
+                    if warnings.is_empty() {
                         p { class: "preflight-warnings", "Warnings: none" }
                     } else {
                         div { class: "preflight-warnings",
-                            p { "Warnings ({plan.warnings.len()}):" }
+                            p { "Warnings ({warnings.len()}):" }
                             ul {
-                                for (i, w) in plan.warnings.iter().enumerate() {
+                                for (i, w) in warnings.iter().enumerate() {
                                     li { key: "{i}", "{w}" }
                                 }
                             }
@@ -355,9 +370,11 @@ pub(in crate::cockpit) fn PreflightPanel(
                     if let Some(why) = start_refusal {
                         p { class: "preflight-refusal", role: "alert", "{why}" }
                     }
-                    details { class: "preflight-text",
-                        summary { "The plan as the command line prints it" }
-                        pre { "{plan.text}" }
+                    if model_calls {
+                        details { class: "preflight-text",
+                            summary { "The plan as the command line prints it" }
+                            pre { "{plan.text}" }
+                        }
                     }
                 },
             }
