@@ -13,8 +13,8 @@
 #   Replaced by: LLM01:2026 Prompt Injection, section on trusted surfaces.
 #   Since: OWASP LLM Top 10 for 2026 (page last changed 2026-11-03)
 #   Proposed change, sources, title:
-#     - LLM01:2025
-#     + LLM01:2026
+#     - OWASP Top 10 for LLM Applications: LLM01 Prompt Injection
+#     + OWASP Top 10 for LLM Applications 2026: LLM01:2026 Prompt Injection
 #   Proposed change, sources, address:
 #     - https://genai.owasp.org/llmrisk/llm01-prompt-injection/
 #     + https://genai.owasp.org/llm2026/llm012026-prompt-injection/
