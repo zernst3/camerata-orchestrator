@@ -1,0 +1,6 @@
+# #461: the call's inputs: the user message body.message and the database read customer.customer_email, with the hint name suggests personal data.
+id = "inputs-user-message-and-email"
+issue = 461
+file = "py-service/app/chat_route.py"
+marker = "planted: inputs-user-message-and-email"
+expect = "entry"

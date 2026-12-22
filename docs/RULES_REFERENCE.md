@@ -333,8 +333,11 @@ fastest way to predict what changing it does.
     (#835), and a file the extractor could not read is listed with the reason, never dropped.
     The tools and stores extractor (#460) adds each call's tools by name and the vector stores
     with their access, or "not determined" with the reason; tool and store names are copied,
-    endpoints and keys never are (TECHNICAL.md, "Tools and vector stores"). The inspection does
-    not build the map yet: no rule reads it until its checks register.
+    endpoints and keys never are (TECHNICAL.md, "Tools and vector stores").
+    The prompt and input extractors (#459, #461) add where each call's prompt is written, its kind, size class and whether input reaches it, and which data
+    reaches the call and from where, or "not determined" with the reason; prompt text and data
+    values are never copied (TECHNICAL.md, "Prompts and inputs").
+    The inspection does not build the map yet: no rule reads it until its checks register.
   - The `ai-app` spend rules (epic #385) read the capability band of a call's model
     (`strongest`, `balanced` or `fast`) from the reviewed table `crates/rules/MODEL_BANDS.toml`
     (#469; TECHNICAL.md, "Capability bands of client models"). The table, not the rule, says

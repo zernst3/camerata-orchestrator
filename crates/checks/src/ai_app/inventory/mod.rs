@@ -49,6 +49,8 @@ mod saved_maps_tests;
 #[cfg(test)]
 mod stores_status_tests;
 #[cfg(test)]
+mod schema_v6_tests;
+#[cfg(test)]
 mod tests;
 
 pub use context::{CallContext, Entrypoint, EntrypointKind, Runtime};
@@ -61,7 +63,7 @@ pub use inputs::{DataHint, DataInput, InputSource};
 pub use limits::{CallLimits, Setting};
 pub use model_id::ModelId;
 pub use outputs::{OutputSink, RunsAs, RunsAsKind, SinkKind};
-pub use prompts::{PromptKind, PromptRef, PromptRole, PromptSize};
+pub use prompts::{PromptKind, PromptNote, PromptRef, PromptRole, PromptSize};
 pub use tools::{StoreAccess, ToolKind, ToolRef, VectorStore};
 pub use unread::UnreadFile;
 
@@ -88,7 +90,11 @@ use std::collections::BTreeMap;
 /// Version 4 (#998): [`Operation`] gained `video` and `ocr`.
 /// Version 5 (#835): the map gained `unread`, and an older reader would read a map with unread
 /// files as complete.
-/// Version 6 is #459's (PR 1093). Version 6 (#460, owner approved 2026-12-12) also: [`ToolRef`]
+/// Version 6 (#459): [`PromptRef::kind`] became a [`Fact`], so a prompt whose kind the code does
+/// not settle is listed as not determined with its reason rather than left out, and
+/// [`PromptRef`] gained `note` ([`PromptNote`]). No map before version 6 held a prompt (no
+/// extractor filled the list), so every older map still loads.
+/// Version 6 (#460, owner approved 2026-12-12) also: [`ToolRef`]
 /// gained `kind` ([`ToolKind`]), and the map gained `vector_stores_status`, which says whether
 /// its store list was extracted and is whole. A map from before it holds an empty store list
 /// that says nothing about the repository's stores, so it reads as not extracted, never as

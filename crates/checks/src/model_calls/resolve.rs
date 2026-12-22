@@ -97,7 +97,7 @@ fn refusal(value: &str) -> Option<String> {
 
 /// A key or token shape: a known key prefix, or a long run of letters and digits with no
 /// separator a model id would carry.
-fn looks_like_secret(value: &str) -> bool {
+pub(crate) fn looks_like_secret(value: &str) -> bool {
     const PREFIXES: &[&str] = &[
         "sk-",
         "sk_",

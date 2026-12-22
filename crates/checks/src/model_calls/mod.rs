@@ -7,8 +7,10 @@
 //! provider, the operation and the model id. Then the call context extractor (#786,
 //! [`crate::ai_app::extractors::call_context`]) fills each call's runtime, and the tools and
 //! stores extractor (#460, [`crate::ai_app::extractors::tools_and_stores`]) adds the vector
-//! stores and fills each call's tools and the stores it retrieves from. Every other section
-//! stays "not extracted" for the stories that fill it (#459, #461, #724, the rest of #786).
+//! stores and fills each call's tools and the stores it retrieves from. The prompt and input
+//! extractors (#459, #461, [`crate::ai_app::extractors::prompts`] and
+//! [`crate::ai_app::extractors::inputs`]) fill its prompts and inputs. Every other section stays
+//! "not extracted" for the stories that fill it (#724, the rest of #786).
 //!
 //! The registry-shaped `ModelCallExtractor` is not public API: the entry point is
 //! [`model_call_inventory`], which runs the AI map's registry ([`crate::ai_app::registry`],
@@ -130,6 +132,7 @@ use crate::arch_checker::RepoView;
 use crate::extract::paths::is_test_path;
 
 pub use crate::ai_app::inventory::UnreadFile;
+pub(crate) use resolve::looks_like_secret;
 pub use resolve::MAX_MODEL_ID_CHARS;
 
 /// The library of a plain HTTP entry whose request this extractor does not read (#723): a model

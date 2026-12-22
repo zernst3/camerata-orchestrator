@@ -1,0 +1,6 @@
+# #459: the map holds the prompt at this line: kind template file, path js-service/prompts/summarize.txt.
+id = "prompt-template-file"
+issue = 459
+file = "js-service/src/summarize-thread.ts"
+marker = "planted: prompt-template-file"
+expect = "entry"
