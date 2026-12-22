@@ -110,6 +110,12 @@ async fn an_earlier_inspection_keeps_the_decisions_it_had_when_the_next_one_repl
     inspect_run(&fx, "run-2", "2026-12-02T10:00:00Z", &["high", "critical"]);
     let second = fx.state.inspections.latest(&fx.project_id).unwrap();
     assert_ne!(first.id, second.id);
+    let recorded = second.recorded_at.as_deref().expect("stamped when stored");
+    assert!(chrono::DateTime::parse_from_rfc3339(recorded).is_ok());
+    // The dates here are fixed, so the moment it was recorded is too.
+    fx.state
+        .inspections
+        .set_recorded_at(&fx.project_id, &second.id, Some("2026-12-02T10:00:05Z"));
     // The reviewer changes their mind afterwards, on the latest.
     fx.state
         .decisions
@@ -138,6 +144,66 @@ async fn an_earlier_inspection_keeps_the_decisions_it_had_when_the_next_one_repl
         "the latest has today's ruling:\n{now}"
     );
     assert!(!now.contains("a test double, not shipped"), "{now}");
+}
+
+/// The second run finished, then the reviewer ruled on the first inspection (still the latest on
+/// screen) and only then was the second run recorded: the ruling is the first inspection's.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn a_ruling_made_after_the_next_run_finished_and_before_it_was_recorded_is_exported() {
+    let fx = fixture();
+    fx.state.projects.set_active(&fx.project_id);
+    inspect_run(&fx, "run-1", "2026-12-01T10:00:00Z", &["high", "critical"]);
+    let first = fx.state.inspections.latest(&fx.project_id).unwrap();
+    let key = first.report.findings[0].site_key.clone();
+    decide(
+        &fx,
+        &key,
+        DecisionState::FalsePositive,
+        "ruled while the first was the latest",
+        "2026-12-02T11:00:00Z",
+    );
+    // Finished an hour before the ruling, recorded now.
+    inspect_run(&fx, "run-2", "2026-12-02T10:00:00Z", &["high", "critical"]);
+
+    let then = triage_log(&fx, &first.id).await;
+    assert!(
+        then.contains("ruled while the first was the latest"),
+        "the earlier inspection lost a ruling it had:\n{then}"
+    );
+}
+
+/// The next inspection was saved before its recorded moment was kept. With nothing changed since
+/// it finished the earlier one is exact and is exported. With a ruling, or a revoke, after it
+/// finished nobody knows which side it falls on: refused, never left out.
+#[test]
+fn a_next_inspection_without_its_recorded_moment_refuses_only_when_something_changed_since() {
+    let fx = fixture();
+    fx.state.projects.set_active(&fx.project_id);
+    inspect_run(&fx, "run-1", "2026-12-01T10:00:00Z", &["high", "critical"]);
+    let first = fx.state.inspections.latest(&fx.project_id).unwrap();
+    let key = first.report.findings[0].site_key.clone();
+    let made = "2026-12-01T12:00:00Z";
+    let ruling = decide(&fx, &key, DecisionState::FalsePositive, "a double", made);
+    inspect_run(&fx, "run-2", "2026-12-02T10:00:00Z", &["high", "critical"]);
+    let second = fx.state.inspections.latest(&fx.project_id).unwrap();
+    fx.state
+        .inspections
+        .set_recorded_at(&fx.project_id, &second.id, None);
+    let as_of = || crate::earlier_export::AsOf::of_entry(&fx.state, &fx.project_id, &first.id);
+
+    assert!(as_of().expect("nothing changed since").is_some());
+
+    fx.state
+        .decisions
+        .revoke(&fx.project_id, &ruling, "2026-12-02T10:30:00Z")
+        .expect("revoked");
+    let why = as_of().expect_err("the revoke may be either inspection's");
+    assert!(
+        why.starts_with("This earlier inspection cannot be exported again")
+            && why.contains("did not keep when it was recorded"),
+        "{why}"
+    );
 }
 
 /// A record whose stamp does not parse, written between the cutoff's check and the export's

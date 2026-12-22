@@ -4,14 +4,18 @@
 //! ([`crate::export_rules`], #560) and the decisions, edits and added findings it had when the
 //! next inspection replaced it. The project keeps one set of decisions and edits, each stamped with
 //! the moment it was made (and the moment it was revoked or discarded), so "as then" is read from
-//! those stamps: no saved format changes.
+//! those stamps.
 //!
-//! The moment is the **cutoff**: when the next newer inspection finished. A record made after it is
-//! not part of the earlier inspection; a record revoked or discarded after it was still in force
-//! then. The latest inspection has no cutoff: it is exported with everything as it stands.
+//! The moment is the **cutoff**: when the next newer inspection was recorded
+//! ([`crate::inspections::InspectionEntry::recorded_at`]), not when it finished. Until it is
+//! recorded the earlier one is the latest, and the reviewer rules on it. A record made after the
+//! cutoff is not part of the earlier inspection; a record revoked or discarded after it was still in
+//! force then. The latest inspection has no cutoff: it is exported with everything as it stands.
 //!
-//! A stamp that cannot be read as a date fails the export with one sentence. The earlier
-//! inspection's decisions are not guessed.
+//! A stamp that cannot be read as a date fails the export with one sentence. So does a next
+//! inspection saved before the recorded moment was kept, when anything was ruled or changed after
+//! it finished: which side of the moment that was is not known. The earlier inspection's decisions
+//! are not guessed.
 
 use chrono::{DateTime, FixedOffset};
 
@@ -25,6 +29,10 @@ use camerata_api_types::edits::Edit;
 pub(crate) struct AsOf {
     cutoff: DateTime<FixedOffset>,
 }
+
+/// The sentence for a next inspection saved before its recorded moment was kept, when something
+/// changed after it finished.
+const MOMENT_NOT_KEPT: &str = "This earlier inspection cannot be exported again: a decision, an edit or an added finding changed after the next inspection finished, and that inspection was saved by an older Camerata that did not keep when it was recorded, so what stood at the time is not known.";
 
 /// The sentence for a stamp that is not a date.
 fn unreadable(what: &str, value: &str) -> String {
@@ -52,13 +60,52 @@ impl AsOf {
         let Some(next) = at.checked_sub(1).and_then(|i| newest_first.get(i)) else {
             return Ok(None);
         };
-        let cutoff = parse("later inspection", &next.finished_at)?;
-        let asof = Self { cutoff };
+        let moment = next.recorded_at.as_ref().unwrap_or(&next.finished_at);
+        let asof = Self {
+            cutoff: parse("later inspection", moment)?,
+        };
+        let decisions = state.decisions.list(project_id);
+        let edits = state.edits.list(project_id);
+        let added = state.edits.added(project_id);
+        if next.recorded_at.is_none() && asof.anything_after(&decisions, &edits, &added)? {
+            return Err(MOMENT_NOT_KEPT.to_string());
+        }
         // Every stamp the filters read must be readable before anything is exported.
-        asof.decisions(state.decisions.list(project_id))?;
-        asof.edits(state.edits.list(project_id))?;
-        asof.added(state.edits.added(project_id))?;
+        asof.decisions(decisions)?;
+        asof.edits(edits)?;
+        asof.added(added)?;
         Ok(Some(asof))
+    }
+
+    /// Whether any record was made, revoked or discarded after the cutoff.
+    fn anything_after(
+        &self,
+        decisions: &[Decision],
+        edits: &[Edit],
+        added: &[AddedFinding],
+    ) -> Result<bool, String> {
+        let stamps = decisions
+            .iter()
+            .flat_map(|d| {
+                [
+                    ("decision", Some(&d.decided_at)),
+                    ("decision's revoke", d.revoked_at.as_ref()),
+                ]
+            })
+            .chain(edits.iter().flat_map(|e| {
+                [
+                    ("edit", Some(&e.at)),
+                    ("edit's discard", e.discarded_at.as_ref()),
+                ]
+            }))
+            .chain(added.iter().map(|a| ("added finding", Some(&a.at))));
+        let mut found = false;
+        for (what, value) in stamps {
+            if let Some(value) = value {
+                found |= self.after(what, value)?;
+            }
+        }
+        Ok(found)
     }
 
     fn after(&self, what: &str, value: &str) -> Result<bool, String> {

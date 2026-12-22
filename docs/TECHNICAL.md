@@ -14665,8 +14665,12 @@ autosaved draft or the current scan) and writes nothing. No saved format changed
 `served_inspection::INSPECTION_ROUTES`; they were `Write` and `ClientReport`, refused for an earlier
 inspection in #790) take `?inspection=<id>` and build the package from that entry's report, with the
 rules frozen with it (`export_rules`, #560) and the decisions, edits and added findings it had
-when the next inspection replaced it (`earlier_export::AsOf`). The cutoff is the `finished_at` of
-the next newer entry. A decision or edit stamped after it is left out; one revoked or discarded after
+when the next inspection replaced it (`earlier_export::AsOf`). The cutoff is the `recorded_at` of
+the next newer entry, which `InspectionStore::append` stamps: until then the earlier one is the
+latest and the reviewer rules on it, and an imported run can be recorded days after it finished. An
+entry saved before the field existed has none. Then the export goes on only when nothing was ruled,
+edited, added, revoked or discarded after that entry's `finished_at`, and is refused with a sentence
+otherwise. A decision or edit stamped after it is left out; one revoked or discarded after
 it counts as in force. The standards rulings and the Engine Check verdicts are keyed per run already.
 A stamp that is not a date fails the export with a 422 `{ gate: "as_then" }` sentence, never a
 guess. The stamps are checked when the cutoff is read and again when the export filters the
