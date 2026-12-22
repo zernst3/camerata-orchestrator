@@ -5,3 +5,11 @@ correct_text = "An empty catch block is allowed only when a comment or the varia
 unsafe = "try { repository.save(order); } catch (DataAccessException e) { }"
 unsafe_text = "Catch blocks that return a default value must still log the exception first."
 gone = ["Empty catch blocks are forbidden", "catch blocks with only a comment"]
+
+[[case]]
+rule = "JAVA-IMMUTABILITY-FINAL-1"
+correct = "@Entity public class Customer { @Id private Long id; private String name; protected Customer() {} }"
+correct_text = "JPA entities, Spring @Configuration classes and beans that Spring proxies by subclass stay non-final."
+unsafe = "public class Money { private BigDecimal amount; private Currency currency; } with no setter and no subclass"
+unsafe_text = "Classes are marked final unless they are designed for extension or a framework has to subclass them."
+gone = ["immutable (unmodifiableList", "unless explicitly designed as base classes", "(Collections.unmodifiableList(...)"]
