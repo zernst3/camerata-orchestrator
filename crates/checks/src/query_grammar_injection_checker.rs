@@ -13,16 +13,17 @@
 //! - **LDAP filters**: a `filter:` property passed to a `.search(...)` call whose value looks
 //!   like an LDAP filter (`(attr=value)`) and is interpolated or concatenated.
 //!
-//! SQL text is not among them: the rule gives it to `SEC-NO-RAW-SQL-CONCAT-1`, which has its own
-//! check in the gate.
+//! SQL text that `.query(`, `.execute(` or `.raw(` sends is never accused here: the rule gives it to
+//! `SEC-NO-RAW-SQL-CONCAT-1`. Its check in the gate does not read every form of it, so the row is
+//! held for a person instead of dropped.
 //!
-//! # Accused, held or quiet ([`origin`])
+//! # Accused or held ([`origin`])
 //!
 //! An `.or()` built from a string is not a fault by itself: Supabase has no other form for it.
 //! What counts is what stands in the string. User input with nothing in between is a defect.
 //! Constants, numbers, dates, the id of the verified session, escaped text in double quotes and
-//! the output of an LDAP library's escape function can't change the filter and are quiet. For
-//! everything else (a function's parameter, a value that went through a check this checker
+//! the output of an LDAP library's escape function can't change the filter: the row is held and
+//! says why the rule text calls it correct. For everything else (a function's parameter, a value that went through a check this checker
 //! can't judge) the rule's answer is "not determined", so the row is held for a person.
 //!
 //! # Severity
@@ -80,6 +81,11 @@ const SKIP_PATH_FRAGMENTS: &[&str] = &[
 /// PostgREST-style grammar-building calls: the client's own `.or()`/`.filter()` string DSL.
 /// `.or_(` is the Python `supabase-py` client's spelling (`or` is a reserved word there).
 const POSTGREST_NEEDLES: &[&str] = &[".or(", ".or_(", ".filter("];
+
+/// Calls that issue a raw query string as their first argument.
+const RAW_QUERY_NEEDLES: &[&str] = &[".query(", ".execute(", ".raw("];
+
+const SQL_KEYWORDS: &[&str] = &["select", "insert", "update", "delete"];
 
 /// Signs that the file queries with a key that no row policy limits.
 const SERVICE_KEY_MARKS: &[&str] = &[
@@ -427,6 +433,50 @@ fn postgrest_violation(code: &str) -> Option<Hit> {
     }
 }
 
+fn starts_with_sql_keyword(expr: &str) -> bool {
+    let trimmed = expr
+        .trim()
+        .trim_start_matches(['`', '\'', '"'])
+        .trim_start();
+    let lower = trimmed.to_ascii_lowercase();
+    SQL_KEYWORDS
+        .iter()
+        .any(|k| lower.starts_with(&format!("{k} ")))
+}
+
+/// A SQL string issued via `.query(`/`.execute(`/`.raw(` whose FIRST argument is a SQL
+/// string built via interpolation or concatenation. A parameterized call
+/// (`.query("SELECT ... WHERE id = $1", [id])`) has no `${...}`/`+`-with-a-variable in its
+/// first argument at all, so `classify_expr` reports it `Static` and it is spared.
+fn sql_text_hit(code: &str) -> Option<Hit> {
+    let mut search_from = 0usize;
+    loop {
+        let (needle, pos) = find_first_needle(code, RAW_QUERY_NEEDLES, search_from)?;
+        let open_idx = pos + needle.len() - 1;
+        match extract_call_inner(code, open_idx) {
+            Some((inner, close_idx)) => {
+                let args = split_top_level_args(&inner);
+                if let Some(first) = args.first() {
+                    let shape = classify_expr(first);
+                    if matches!(
+                        shape,
+                        ExprShape::Interpolated | ExprShape::ConcatenatedWithVariable
+                    ) && starts_with_sql_keyword(first)
+                    {
+                        return Some(Hit {
+                            api: needle,
+                            expr: first.clone(),
+                            mechanism: mechanism_for(shape),
+                        });
+                    }
+                }
+                search_from = close_idx + 1;
+            }
+            None => search_from = pos + needle.len(),
+        }
+    }
+}
+
 /// Extract the value expression starting at `s` (already positioned right after a property's
 /// `:`), stopping at the first TOP-LEVEL `,`, `}`, or `)` — quote- and depth-aware, mirroring
 /// [`split_top_level_args`]'s discipline for a single value rather than a full argument list.
@@ -596,6 +646,35 @@ fn held_message_for(hit: &Hit) -> String {
     )
 }
 
+/// For a string in which no value can add a condition.
+fn correct_message_for(hit: &Hit) -> String {
+    let api = hit.api.trim_end_matches('(');
+    format!(
+        "The `{api}` filter string is built via {mechanism}. The rule text calls this correct \
+         because no value in it can add a condition: each one is a constant, a number, a date, an \
+         id of the verified session, a text in double quotes with quotes and backslashes escaped, \
+         or the output of an LDAP library's escape function. Confirm that this is so, for user \
+         input that reaches the string another way could add a condition (CWE-943). Expression: \
+         `{expr}`.",
+        mechanism = hit.mechanism,
+        expr = hit.expr,
+    )
+}
+
+/// For SQL text, which the rule leaves to another one.
+fn sql_message_for(hit: &Hit) -> String {
+    let api = hit.api.trim_end_matches('(');
+    format!(
+        "`{api}` sends SQL text that is built via {mechanism}. This rule is about filter strings \
+         and leaves SQL text to SEC-NO-RAW-SQL-CONCAT-1, so nothing is claimed here. Read this \
+         place under that rule: a value from outside in the text can change the statement \
+         (CWE-89), while a constant, a number or a name from a fixed list can't. Pass values as \
+         bound parameters. Expression: `{expr}`.",
+        mechanism = hit.mechanism,
+        expr = hit.expr,
+    )
+}
+
 /// How serious an added condition is: by what the query can reach.
 fn severity_for(hit: &Hit, lower_content: &str) -> &'static str {
     let is_postgrest = POSTGREST_NEEDLES.contains(&hit.api);
@@ -624,6 +703,7 @@ fn violations_in_file(path: &str, content: &str) -> Vec<ArchViolation> {
     for (idx, line) in code.iter().enumerate() {
         let hits = [
             postgrest_violation(line),
+            sql_text_hit(line),
             mongo_where_violation(line),
             ldap_filter_violation(line),
         ];
@@ -636,10 +716,20 @@ fn violations_in_file(path: &str, content: &str) -> Vec<ArchViolation> {
                 .map(|(value, before)| origin::of(path, &code, idx, value, before, is_ldap))
                 .max()
                 .unwrap_or(Origin::Unknown);
-            let grade = match worst {
-                Origin::CannotChangeTheFilter => continue,
-                Origin::UserInput if !is_other_filter => ViolationGrade::Defect,
-                Origin::UserInput | Origin::Unknown => ViolationGrade::Review,
+            let (grade, message) = if RAW_QUERY_NEEDLES.contains(&hit.api) {
+                (ViolationGrade::Review, sql_message_for(&hit))
+            } else {
+                match worst {
+                    Origin::CannotChangeTheFilter => {
+                        (ViolationGrade::Review, correct_message_for(&hit))
+                    }
+                    Origin::UserInput if !is_other_filter => {
+                        (ViolationGrade::Defect, message_for(&hit))
+                    }
+                    Origin::UserInput | Origin::Unknown => {
+                        (ViolationGrade::Review, held_message_for(&hit))
+                    }
+                }
             };
             violations.push(ArchViolation {
                 grade,
@@ -648,11 +738,7 @@ fn violations_in_file(path: &str, content: &str) -> Vec<ArchViolation> {
                 line: idx + 1,
                 object: Some(hit.expr.clone()),
                 severity: severity_for(&hit, &lower_content),
-                message: if grade == ViolationGrade::Defect {
-                    message_for(&hit)
-                } else {
-                    held_message_for(&hit)
-                },
+                message,
             });
         }
     }

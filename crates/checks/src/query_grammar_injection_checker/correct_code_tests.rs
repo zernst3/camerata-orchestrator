@@ -1,5 +1,5 @@
-//! What the rule text calls correct is quiet, what it leaves open is held, and unchecked user
-//! input in a filter string is still a defect.
+//! What the rule text calls correct or leaves open is held, and unchecked user input in a filter
+//! string is still a defect.
 
 use super::*;
 use crate::arch_checker::SEVERITY_MEDIUM;
@@ -13,21 +13,26 @@ fn rows(path: &str, content: &str) -> Vec<ArchViolation> {
     })
 }
 
-fn assert_all(grade: Option<ViolationGrade>, samples: &[(&str, &str)]) {
+fn assert_all(grade: ViolationGrade, samples: &[(&str, &str)]) {
     for (path, content) in samples {
         let got: Vec<_> = rows(path, content).into_iter().map(|v| v.grade).collect();
-        assert_eq!(
-            got,
-            grade.into_iter().collect::<Vec<_>>(),
-            "{path}:\n{content}"
-        );
+        assert_eq!(got, vec![grade], "{path}:\n{content}");
+    }
+}
+
+/// Each sample is one held row whose message holds `said`.
+fn assert_held_saying(said: &str, samples: &[(&str, &str)]) {
+    assert_all(ViolationGrade::Review, samples);
+    for (path, content) in samples {
+        let message = &rows(path, content)[0].message;
+        assert!(message.contains(said), "{content}\n{message}");
     }
 }
 
 #[test]
-fn values_that_cannot_change_the_filter_are_quiet() {
-    assert_all(
-        None,
+fn values_that_cannot_change_the_filter_are_held_as_correct() {
+    assert_held_saying(
+        "The rule text calls this correct because",
         &[
             // The id of the verified session.
             ("a.ts", "const { data: { user } } = await supabase.auth.getUser();\nconst q = supabase.from('docs').select().or(`owner.eq.${user.id},public.eq.true`);\n"),
@@ -47,14 +52,16 @@ fn values_that_cannot_change_the_filter_are_quiet() {
 }
 
 #[test]
-fn sql_text_belongs_to_the_sql_rule() {
-    assert_all(
-        None,
+fn sql_text_is_held_for_the_sql_rule() {
+    assert_held_saying(
+        "leaves SQL text to SEC-NO-RAW-SQL-CONCAT-1",
         &[
             (
                 "a.ts",
                 "await db.query(`SELECT * FROM orders WHERE id = ${orderId}`);\n",
             ),
+            // The gate's check of the other rule does not read a value before the first clause.
+            ("a.ts", "await db.query(`SELECT ${col} FROM orders`);\n"),
             (
                 "a.ts",
                 "await db.execute('SELECT * FROM orders WHERE id = ' + orderId);\n",
@@ -66,7 +73,7 @@ fn sql_text_belongs_to_the_sql_rule() {
 #[test]
 fn a_value_the_file_does_not_explain_is_held() {
     assert_all(
-        Some(ViolationGrade::Review),
+        ViolationGrade::Review,
         &[
             ("a.ts", "export function list(term: string) {\n  return q.or(`name.ilike.%${term}%`);\n}\n"),
             // Another function's variable of the same name is not this one.
@@ -85,7 +92,7 @@ fn a_value_the_file_does_not_explain_is_held() {
 #[test]
 fn unchecked_user_input_is_a_defect() {
     assert_all(
-        Some(ViolationGrade::Defect),
+        ViolationGrade::Defect,
         &[
             ("a.ts", "q.or(`name.ilike.%${req.query.q}%`);\n"),
             ("a.ts", "const { q } = await req.json();\ndb.or(`name.ilike.%${q}%`);\n"),
@@ -103,7 +110,7 @@ fn unchecked_user_input_is_a_defect() {
 #[test]
 fn user_input_dressed_as_a_harmless_value_is_still_a_defect() {
     assert_all(
-        Some(ViolationGrade::Defect),
+        ViolationGrade::Defect,
         &[
             // One harmless value beside it.
             ("a.ts", "const { data: { user } } = await supabase.auth.getUser();\nq.or(`owner.eq.${user.id},name.eq.${req.query.name}`);\n"),
@@ -133,7 +140,9 @@ fn an_escape_that_may_not_escape_is_never_silent() {
         ("a.ts", "q.or(`at.gt.${req.query.at || new Date().toISOString()}`);\n"),
         ("a.ts", "const user = await loadUser(req.body);\nq.or(`owner.eq.${user.id}`);\n"),
     ] {
-        assert_eq!(rows(path, content).len(), 1, "{content}");
+        let v = rows(path, content);
+        assert_eq!(v.len(), 1, "{content}");
+        assert!(!v[0].message.contains("calls this correct"), "{content}");
     }
 }
 
