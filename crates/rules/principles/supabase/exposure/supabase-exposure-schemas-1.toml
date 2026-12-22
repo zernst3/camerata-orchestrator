@@ -23,7 +23,7 @@ url = "https://supabase.com/docs/guides/api/using-custom-schemas"
 title = "Supabase docs: Using custom schemas: exposing an additional schema via the API settings 'Exposed schemas' list"
 
 [[sources]]
-url = "https://supabase.com/docs/guides/cli/config"
+url = "https://supabase.com/docs/guides/local-development/cli/config"
 title = "Supabase docs: CLI config reference: [api] schemas in supabase/config.jsonc or supabase/config.toml"
 
 [decision]
@@ -52,13 +52,13 @@ negatives on tables in a second exposed schema.
 id = "flag-non-default-exposed-schemas-and-feed-scope"
 label = "Every schema exposed through the API beyond the default set has been reviewed for RLS coverage"
 directive = """
-`[api] schemas` in `supabase/config.jsonc` or `supabase/config.toml` lists the schemas PostgREST serves, defaulting to
-`["public", "storage", "graphql_public"]`. Every schema added beyond that default gets an API
-endpoint for every table, view and function inside it: the same reachability `public` has. So
-adding one is paired with the review that goes with it: each table in the new schema has Row Level
-Security enabled and policies held to the same standard as the `public` tables, rather than
-inheriting an assumption, made when `public` was the only exposed schema, that nothing in here is
-reachable. A schema that was exposed by accident is removed from the list instead.
+`[api] schemas` in `supabase/config.jsonc` or `supabase/config.toml` lists the schemas PostgREST
+serves, defaulting to `["public", "storage", "graphql_public"]`. Every schema added beyond that
+default becomes reachable through the API for each table, view and function on which the API roles
+hold grants. So adding one is paired with the review that goes with it: each table in the new schema
+has Row Level Security enabled and policies held to the same standard as the `public` tables, rather
+than inheriting an assumption, made when `public` was the only exposed schema, that nothing in here
+is reachable. A schema that was exposed by accident is removed from the list instead.
 """
 remediation = """
 Either remove `<schema>` from the `[api] schemas` list in `supabase/config.jsonc` or `supabase/config.toml` if it was
