@@ -1018,6 +1018,270 @@ impl Stack {
         self.settle(before, screen.boot_reads);
     }
 
+    /// Create a project from the Projects home as a person does (#1193, step A2): type `name` into
+    /// the "project name" field, press **Create & open**, and wait for the screen it lands on
+    /// (`landing`) to show and settle. The Projects home must be showing.
+    #[allow(dead_code)]
+    pub fn create_project(&self, name: &str, landing: &Screen) {
+        self.enter(".pg-create .addressee-input", name);
+        let before = self.mark();
+        self.click(".pg-create .btn-run", "Create & open");
+        self.wait_for_screen(landing);
+        self.settle(before, landing.boot_reads);
+    }
+
+    /// Add the seeded repository and propose rules, as a person does (#1193): browse to the
+    /// repository's folder (the folder dialog answers with the seed's clone) and press **Propose
+    /// rules**. The Inspection screen must be showing. The "This run" block comes up with the
+    /// proposed rules.
+    #[allow(dead_code)]
+    pub fn propose_rules(&self) {
+        self.script_platform(&json!({ "folders": [self.clone] }));
+        self.click("[data-tour='repo-add']", "");
+        self.wait_text(".onboard-repo-chip-name", "acme/portal");
+        self.click(".onboard-cta", "Propose rules");
+        self.wait_for(
+            "the rules to be proposed",
+            "T.has('[data-tour=\\'run-inspection\\']', 'Inspect code against selected rules')",
+        );
+    }
+
+    /// Press **Inspect code against selected rules** and wait for the pre-flight to show its
+    /// figures (#1193). The rules must be proposed ([`Self::propose_rules`]).
+    #[allow(dead_code)]
+    pub fn press_inspect(&self) {
+        self.click(
+            "[data-tour='run-inspection']",
+            "Inspect code against selected rules",
+        );
+        self.wait_for(
+            "the pre-flight to show its figures",
+            "T.has('#inspection-preflight .preflight-figures', 'Spend limit')",
+        );
+    }
+
+    /// [`Self::propose_rules`], then [`Self::press_inspect`]: the Inspection screen walked to its
+    /// pre-flight, up to but not including the Start press.
+    #[allow(dead_code)]
+    pub fn open_preflight(&self) {
+        self.propose_rules();
+        self.press_inspect();
+    }
+
+    /// The pre-flight's figure lines, one per line of text (#1193).
+    #[allow(dead_code)]
+    pub fn preflight_figures(&self) -> Vec<String> {
+        self.js_string(
+            "T.all('#inspection-preflight .preflight-figures li').map(e => e.textContent.trim()).join('\\n')",
+        )
+        .lines()
+        .map(str::to_string)
+        .collect()
+    }
+
+    /// The dollars on the pre-flight's figure line that holds `prefix` (`Suggested spend limit: $`).
+    #[allow(dead_code)]
+    pub fn preflight_dollars(&self, prefix: &str) -> f64 {
+        let line = self
+            .preflight_figures()
+            .into_iter()
+            .find(|l| l.contains(prefix))
+            .unwrap_or_else(|| panic!("no {prefix:?} line in the pre-flight"));
+        line.split(prefix)
+            .nth(1)
+            .and_then(|rest| {
+                rest.trim_start_matches('$')
+                    .split(|c: char| !(c.is_ascii_digit() || c == '.' || c == ','))
+                    .next()
+                    .map(|n| n.replace(',', ""))
+            })
+            .and_then(|n| n.parse().ok())
+            .unwrap_or_else(|| panic!("no dollar figure on {line:?}"))
+    }
+
+    /// Record, frame by frame, every change in where the detail pane and its decision buttons are
+    /// (idempotent), so a press the guard stops can say what moved the page under it (#1193).
+    #[allow(dead_code)]
+    pub fn install_layout_probe(&self) {
+        self.js(LAYOUT_PROBE_JS);
+    }
+
+    /// What [`Self::install_layout_probe`] saw, one line per change.
+    fn layout_timeline(&self) -> String {
+        self.js_string("(window.__layout || ['no layout probe was installed']).join(' | ')")
+    }
+
+    /// Start counting the app's follow-the-cursor scrolls in `window.__followed` (idempotent).
+    #[allow(dead_code)]
+    pub fn install_follow_probe(&self) {
+        self.js(FOLLOW_PROBE_JS);
+    }
+
+    /// Put the cursor on the tree row at `place` (`path:line`) and wait for its detail to show,
+    /// for the page to have followed the cursor to the row and for the page to settle (#1193).
+    ///
+    /// The tree follows its cursor with `scrollIntoView` on the focused row, sent after the render
+    /// that draws the pane and run two animation frames later. On a slow machine that scroll lands
+    /// after the pane is drawn and moves the sticky pane under a pointer already aimed at its
+    /// buttons (the press guard then stops the press: the page moved after the last check). The
+    /// page's own follow is the real state change, so it is what is waited on: a probe counts the
+    /// `scrollIntoView` calls made on a focused row, and the pane is pressed only once one has run
+    /// since the click. The detail also draws its decision buttons first and the rest of the pane
+    /// (what the place carries, what it duplicates) after, so the page is then let to settle.
+    ///
+    /// The tree's key hint under the list is two lines tall while the tree holds the focus and one
+    /// line once it does not, and the page draws that change after a round trip to the server:
+    /// pressing a button on the pane takes the focus off the tree and the pane then moves under
+    /// the press (#1550, an app bug). So the focus is taken off the tree first, by a press on a
+    /// part of the pane that does nothing, and the hint is waited on until it has changed. The
+    /// bug itself is held by `pane_holds_still`, which opens a row with
+    /// [`Self::open_site_detail_holding_the_tree_focus`].
+    #[allow(dead_code)]
+    pub fn open_site_detail(&self, place: &str) {
+        self.open_site_detail_holding_the_tree_focus(place);
+        self.click(".site-detail .site-detail-where", "");
+        self.wait_for(
+            "the tree's key hint to say the keys are off",
+            "T.count('.tree-keys') === 0 || T.has('.tree-keys', 'Keys are off')",
+        );
+    }
+
+    /// [`Self::open_site_detail`] without the step that takes the focus off the tree: the tree
+    /// still holds it when this returns.
+    #[allow(dead_code)]
+    pub fn open_site_detail_holding_the_tree_focus(&self, place: &str) {
+        self.install_follow_probe();
+        self.install_layout_probe();
+        let before_follow = self.js("window.__followed").as_u64().unwrap_or(0);
+        let before = self.mark();
+        self.click(".site-row .col-loc", place);
+        self.wait_for(
+            "the detail pane",
+            &format!(
+                "T.has('.site-detail .site-detail-where', {})",
+                js_str(place)
+            ),
+        );
+        self.wait_for(
+            "the page to follow the cursor to its row",
+            &format!("window.__followed > {before_follow}"),
+        );
+        self.settle(before, &[]);
+    }
+
+    /// Type `value` into the first field matching `selector`, replacing what it held, and wait
+    /// until the page shows the field holding it: the key presses reach the page after the call
+    /// returns, so a press or a read made at once would see a half-typed or empty field (#1193).
+    /// A caller that needs the page to have acted on the value waits for that effect (a button
+    /// switched on, a line shown), not for a pause.
+    #[allow(dead_code)]
+    pub fn enter(&self, selector: &str, value: &str) {
+        self.type_into(selector, "", value);
+        self.wait_for(
+            &format!("{selector} to hold {value:?}"),
+            &format!(
+                "document.querySelector({}).value === {}",
+                js_str(selector),
+                js_str(value)
+            ),
+        );
+    }
+
+    /// Clear the first field matching `selector` as a person does: focusing selects what it
+    /// holds and Backspace removes it (typing nothing would send no key at all). Waits until the
+    /// field is empty.
+    #[allow(dead_code)]
+    pub fn clear_field(&self, selector: &str) {
+        self.wait_for(
+            &format!("{selector} to take focus"),
+            &format!("T.focus({}, '')", js_str(selector)),
+        );
+        self.key("Backspace");
+        self.wait_for(
+            &format!("{selector} to be empty"),
+            &format!("document.querySelector({}).value === ''", js_str(selector)),
+        );
+    }
+
+    /// Set the Spend limit field of the "This run" block to `limit` (blank clears it), as a person
+    /// types it (#1193). The pre-flight must be closed.
+    #[allow(dead_code)]
+    pub fn set_spend_limit(&self, limit: &str) {
+        if limit.is_empty() {
+            self.clear_field("#inspection-spend-limit");
+        } else {
+            self.enter("#inspection-spend-limit", limit);
+        }
+    }
+
+    /// Close the pre-flight (**Back**), set the Spend limit field to `limit` (blank clears it) and
+    /// open the pre-flight again (#1193).
+    #[allow(dead_code)]
+    pub fn inspect_with_limit(&self, limit: &str) {
+        self.click("#preflight-back", "Back");
+        self.wait_for(
+            "the pre-flight to close",
+            "!document.querySelector('#inspection-preflight')",
+        );
+        self.set_spend_limit(limit);
+        self.press_inspect();
+    }
+
+    /// Press **Start inspection** on the pre-flight and wait for the run to end on its results,
+    /// with the actual cost the run's own meter recorded (#1193). The estimate before the run
+    /// uses the same value class, so the wait reads the label: the estimate is on screen from the
+    /// start and would not wait for the run at all.
+    #[allow(dead_code)]
+    pub fn start_and_finish(&self) {
+        self.click("#preflight-start", "Start inspection");
+        self.wait_for(
+            "the run's actual cost on the results",
+            "[...document.querySelectorAll('.audit-cost-label')].some(e => \
+             e.textContent.trim() === 'Actual cost')",
+        );
+    }
+
+    /// Start recording every toast the page shows, by its text, from now on. A toast leaves after
+    /// a few seconds and a burst of others pushes it out sooner, so a test that must see one reads
+    /// this record (see [`Self::toasts_seen`]) rather than racing the screen. The record is the
+    /// page's own: a page load clears it, so call this again after a reload.
+    #[allow(dead_code)]
+    pub fn watch_toasts(&self) {
+        self.js(
+            r#"(() => {
+              window.__toasts = [];
+              const look = () => {
+                for (const m of document.querySelectorAll('.toast-msg')) {
+                  const t = (m.textContent || '').trim();
+                  if (t && !window.__toasts.includes(t)) { window.__toasts.push(t); }
+                }
+              };
+              new MutationObserver(look).observe(document.body, { subtree: true, childList: true, characterData: true });
+              look();
+              return true;
+            })()"#,
+        );
+    }
+
+    /// Every distinct toast text the page has shown since [`Self::watch_toasts`], oldest first.
+    #[allow(dead_code)]
+    pub fn toasts_seen(&self) -> Vec<String> {
+        serde_json::from_str(&self.js_string("JSON.stringify(window.__toasts || [])"))
+            .expect("the toast record is JSON")
+    }
+
+    /// Wait until a toast with `text` has been shown since [`Self::watch_toasts`], and say so.
+    #[allow(dead_code)]
+    pub fn wait_for_toast(&self, text: &str) {
+        self.wait_for(
+            &format!("the toast {text:?}"),
+            &format!(
+                "(window.__toasts || []).some(t => t.includes({}))",
+                js_str(text)
+            ),
+        );
+    }
+
     /// The in-process server of a whole-app stack: what the recorded judgments were asked.
     pub fn app_server(&self) -> &AppServer {
         match &self._server {
@@ -1202,8 +1466,11 @@ impl Stack {
                         Ok(verdict) if verdict.starts_with("blocked:") => panic!(
                             "the press on {what} would have landed on {}: the page moved under it \
                              after the last check, and the press was stopped before the app saw \
-                             it, so the test cannot go on",
-                            &verdict["blocked:".len()..]
+                             it, so the test cannot go on. How the detail pane and its decision \
+                             buttons moved, in milliseconds from the first frame (left, top, \
+                             width, height): {}",
+                            &verdict["blocked:".len()..],
+                            self.layout_timeline()
                         ),
                         // Something else that acts had it: the app may have acted on it.
                         Ok(verdict) if verdict.starts_with("stray:") => panic!(
@@ -1692,6 +1959,96 @@ impl Strip {
 // ── The page helpers ──────────────────────────────────────────────────────────────────────
 
 /// Installed into the page after each load. `T.mark` tags the element a real click then targets.
+/// Counts the `scrollIntoView` calls the app makes on a focused row (its follow-the-cursor scroll),
+/// in `window.__followed`. Installed once per page load.
+const LAYOUT_PROBE_JS: &str = r#"
+if (!window.__layoutProbe) {
+  window.__layoutProbe = true;
+  window.__layout = [];
+  const t0 = performance.now();
+  window.__layoutT0 = t0;
+  let last = '';
+  const scrolls = (el) => {
+    const out = [];
+    for (let a = el; a; a = a.parentElement) {
+      if (a.scrollHeight > a.clientHeight + 1 && a.scrollTop) out.push((a.id || a.className || a.tagName) + '=' + Math.round(a.scrollTop));
+    }
+    return out.join(';') || 'none';
+  };
+  // The height of what sits above the pane, ancestor by ancestor up to the scrolling cockpit: a
+  // change in one of these moves the pane with no scroll at all.
+  const above = (el) => {
+    const out = [];
+    for (let a = el; a && !(a.classList && a.classList.contains('cockpit-scroll')); a = a.parentElement) {
+      let sum = 0;
+      for (let p = a.previousElementSibling; p; p = p.previousElementSibling) sum += p.getBoundingClientRect().height;
+      if (sum) out.push((a.id || String(a.className).split(' ')[0] || a.tagName) + ':' + Math.round(sum));
+    }
+    return out.join(';') || 'none';
+  };
+  const box = (el) => {
+    if (!el) return 'absent';
+    const r = el.getBoundingClientRect();
+    return [r.left, r.top, r.width, r.height].map(Math.round).join(',');
+  };
+  // Which element of the tree's list changed height (the list is above the pane, so a change
+  // there moves it): one line per element, naming it and its heights before and after.
+  const heights = new Map();
+  const listChanges = () => {
+    const out = [];
+    const els = document.querySelectorAll('.tree-left > *, .tree-region > *, .tree-region tr, .tree-region .tree-node');
+    for (const el of els) {
+      const h = Math.round(el.getBoundingClientRect().height);
+      const was = heights.get(el);
+      if (was !== undefined && was !== h) {
+        const name = el.tagName + '.' + String(el.className).split(' ').slice(0, 3).join('.');
+        out.push(name + ' "' + (el.textContent || '').trim().slice(0, 40) + '" ' + was + '->' + h);
+      }
+      heights.set(el, h);
+    }
+    return out;
+  };
+  const frame = () => {
+    for (const change of listChanges()) {
+      if (window.__layout.length < 200) {
+        window.__layout.push(Math.round(performance.now() - t0) + 'ms LIST ' + change);
+      }
+    }
+    const pane = document.querySelector('.site-detail');
+    const now = 'pane ' + box(pane) + ' confirmed ' + box(document.getElementById('site-detail-decide-confirmed')) +
+      ' merge ' + box(document.querySelector('.site-detail-merge')) +
+      ' page-scroll ' + Math.round(window.scrollY) + ' scrolled-ancestors ' + (pane ? scrolls(pane) : '-') +
+      ' above-pane ' + (pane ? above(pane) : '-') +
+      ' lines ' + (pane ? pane.querySelectorAll('.site-detail-line').length : 0);
+    if (now !== last && window.__layout.length < 200) {
+      window.__layout.push(Math.round(performance.now() - t0) + 'ms ' + now);
+      last = now;
+    }
+    requestAnimationFrame(frame);
+  };
+  requestAnimationFrame(frame);
+}
+"#;
+
+const FOLLOW_PROBE_JS: &str = r#"
+if (!window.__followProbe) {
+  window.__followProbe = true;
+  window.__followed = 0;
+  const original = Element.prototype.scrollIntoView;
+  Element.prototype.scrollIntoView = function (...args) {
+    if (this.classList && this.classList.contains('focused')) {
+      window.__followed += 1;
+      if (window.__layout && window.__layoutT0 !== undefined && window.__layout.length < 200) {
+        const r = this.getBoundingClientRect();
+        window.__layout.push(Math.round(performance.now() - window.__layoutT0) + 'ms FOLLOW on ' + this.tagName +
+          '.' + this.className + ' at ' + [r.left, r.top, r.width, r.height].map(Math.round).join(','));
+      }
+    }
+    return original.apply(this, args);
+  };
+}
+"#;
+
 const HELPERS_JS: &str = r#"
 window.T = {
   all: (sel) => [...document.querySelectorAll(sel)],
