@@ -30,3 +30,12 @@ correct_text = "A deferred Close on a file that was only read needs no check"
 unsafe = "_ = store.Save(order)"
 unsafe_text = "Errors are never discarded with blank assignments (_) except for rare exceptions documented inline."
 gone = ["naked", "Naked", "calling Fprintf to log"]
+
+[[case]]
+rule = "GO-GORM-CONTEXT-QUERIES-1"
+correct = "users, err := gorm.G[User](db).Where(\"age > ?\", 30).Find(ctx)"
+correct_text = "In the generics API ctx goes to the finishing call without WithContext: gorm.G[User](db).Find(ctx). Inside db.WithContext(ctx).Transaction the tx already carries the context."
+unsafe = "func (h *Handler) List(w http.ResponseWriter, r *http.Request) { h.db.Find(&users) }"
+unsafe_text = "Queries are called without context (db.Find(&users)) or, while serving a request, with context.Background()."
+unsafe_in = "no-context-in-queries"
+gone = ["is preceded by WithContext", "GORM accepts a context as the first argument to queries: db.WithContext"]
