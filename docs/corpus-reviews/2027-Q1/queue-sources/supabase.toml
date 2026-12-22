@@ -1,0 +1,248 @@
+# Corpus review, Q1 2027, issue #1221. Domain: supabase. Second look at the sources.
+# Rules whose pages sweep 2 could not open, read again from a machine that reaches them.
+# Proposals only: no rule was changed. The owner decides. Where a record here differs from the first
+# one, this one rests on the cited page itself.
+# Marks: Fact = the rule contradicts the publisher. Choice = the publisher allows more than one way.
+# Wording or source = the findings stay the same.
+#
+# Counts: 6 rules. CURRENT 2, SHIFTED 4, UNCERTAIN 0.
+#
+# SHIFTED (4):
+# - SUPABASE-FUNC-PRIVILEGED-NO-AUTHZ-1 [Fact, high, changes what is reported] was SHIFTED
+#   Accept together with SUPABASE-FUNC-DEFINER-CROSS-TENANT-READ-1. The chapter number no longer
+#   rests on an index page.
+# - SUPABASE-REALTIME-AUTHORIZATION-1 [Fact, high, changes what is reported] was SHIFTED
+#   Accept before the first inspection.
+# - SUPABASE-STORAGE-OBJECT-POLICY-1 [Fact, high] was SHIFTED
+#   Accept, because the example is meant to be copied.
+# - SUPABASE-RLS-ENABLED-1 [Wording or source, medium] was SHIFTED
+#   Accept.
+#
+# CURRENT: SUPABASE-RLS-PERMISSIVE-TRUE-1, SUPABASE-STORAGE-DOWNLOAD-OWNERSHIP-1.
+
+[[entry]]
+rule = "SUPABASE-FUNC-PRIVILEGED-NO-AUTHZ-1"
+rule_version = 7
+verdict = "SHIFTED"
+reason = "Changes what is reported. Was SHIFTED in sweep 2, is SHIFTED here. All three points hold. Supabase says that any role, anon included, can call a new function by default, so waiting for an explicit GRANT misses exposed functions. PostgreSQL defines current_user as the user of the current execution context, which is the owner inside such a function. ASVS 5.0.0 has authorization in V8, where 8.3.1 asks for a trusted service layer."
+since = "ASVS 5.0.0, 2025-05-30 for the chapter, unknown for the default grant"
+should_say = "As in sweep 2. The source title becomes \"OWASP ASVS 5.0.0: V8 Authorization, 8.3.1\", which is now read on OWASP's own page."
+seriousness = "high"
+recommend = "Fact. Accept together with SUPABASE-FUNC-DEFINER-CROSS-TENANT-READ-1. The chapter number no longer rests on an index page."
+
+[[entry.sources]]
+title = "CWE-862: Missing Authorization"
+address = "https://cwe.mitre.org/data/definitions/862.html"
+version = "CWE 5.1"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "OWASP ASVS project page"
+address = "https://asvs.owasp.org/"
+cited = "https://owasp.org/www-project-application-security-verification-standard/"
+version = "5.0.0, 2025-05-30"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "Database functions: Supabase Docs"
+address = "https://supabase.com/docs/guides/database/functions#security-definer-vs-invoker"
+version = "2026-12-22"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "OWASP ASVS 5.0.0: V8 Authorization"
+address = "https://raw.githubusercontent.com/OWASP/ASVS/v5.0.0/5.0/en/0x17-V8-Authorization.md"
+version = "5.0.0"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "PostgreSQL: Documentation: 19: 9.28. System Information Functions and Operators"
+address = "https://www.postgresql.org/docs/current/functions-info.html"
+version = "2026-11-19"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry]]
+rule = "SUPABASE-REALTIME-AUTHORIZATION-1"
+rule_version = 4
+verdict = "SHIFTED"
+reason = "Changes what is reported. Was SHIFTED in sweep 2, is SHIFTED here. Confirmed in the page's own words: row level security is already enabled on realtime.messages, the statement that enables it must not be in a migration and it fails with error 42501 and aborts the transaction. The rule looks for that statement. The OWASP page opens and supports the general point."
+since = "unknown, read in the current page"
+should_say = "As in sweep 2: the check asks only for at least one CREATE POLICY on `realtime.messages` and the remediation says not to add `ALTER TABLE realtime.messages ENABLE ROW LEVEL SECURITY`."
+seriousness = "high"
+recommend = "Fact. Accept before the first inspection."
+
+[[entry.sources]]
+title = "Realtime Authorization: Supabase Docs"
+address = "https://supabase.com/docs/guides/realtime/authorization"
+version = "2026-12-22"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry.sources]]
+title = "OWASP Top 10 2021: A01 Broken Access Control"
+address = "https://top10.owasp.org/2021/A01_2021-Broken_Access_Control/index.html"
+cited = "https://owasp.org/Top10/2021/A01_2021-Broken_Access_Control/index.html"
+version = "2021"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry]]
+rule = "SUPABASE-RLS-ENABLED-1"
+rule_version = 6
+verdict = "SHIFTED"
+reason = "Was SHIFTED in sweep 2, is SHIFTED here. Confirmed. Supabase now describes two layers, grants and row level security and asks for both on every exposed object. The finding itself stands. Broken Access Control is still A01 in the 2025 edition of the OWASP Top 10, so that source needs only a new address."
+since = "unknown, read in the current page"
+should_say = "As in sweep 2: replace \"so RLS is the only thing standing between an anonymous internet request and the table's rows\" with \"so grants and RLS are the only things standing between an anonymous internet request and the table's rows\". Point the OWASP source at https://top10.owasp.org/2025/A01_2025-Broken_Access_Control/."
+seriousness = "medium"
+recommend = "Wording or source. Accept."
+
+[[entry.sources]]
+title = "Row Level Security: Supabase Docs"
+address = "https://supabase.com/docs/guides/database/postgres/row-level-security"
+version = "2026-12-22"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "Advisors: Supabase Docs"
+address = "https://supabase.com/docs/guides/observability/advisors?lint=0013_rls_disabled_in_public"
+cited = "https://supabase.com/docs/guides/database/database-advisors?lint=0013_rls_disabled_in_public"
+version = "2026-12-22"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "OWASP Top 10 2021: A01 Broken Access Control"
+address = "https://top10.owasp.org/2021/A01_2021-Broken_Access_Control/index.html"
+cited = "https://owasp.org/Top10/2021/A01_2021-Broken_Access_Control/index.html"
+version = "2021"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "Securing your API: Supabase Docs"
+address = "https://supabase.com/docs/guides/api/securing-your-api"
+version = "2026-12-22"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "OWASP Top 10 2025: A01 Broken Access Control"
+address = "https://top10.owasp.org/2025/A01_2025-Broken_Access_Control/"
+version = "2025"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry]]
+rule = "SUPABASE-RLS-PERMISSIVE-TRUE-1"
+rule_version = 6
+verdict = "CURRENT"
+reason = "Was UNCERTAIN, source not reached in sweep 2, is CURRENT here. The OWASP page opens and lists access that should be denied by default as a common fault, which is what a policy that is always true breaks. The category keeps its number in 2025. Sweep 2 read Supabase's guide and lint 0024, which support the rule. That lint also catches conditions such as 1 = 1, a possible extension."
+
+[[entry.sources]]
+title = "Row Level Security: Supabase Docs"
+address = "https://supabase.com/docs/guides/database/postgres/row-level-security"
+version = "2026-12-22"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "OWASP Top 10 2021: A01 Broken Access Control"
+address = "https://top10.owasp.org/2021/A01_2021-Broken_Access_Control/index.html"
+cited = "https://owasp.org/Top10/2021/A01_2021-Broken_Access_Control/index.html"
+version = "2021"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "OWASP Top 10 2025: A01 Broken Access Control"
+address = "https://top10.owasp.org/2025/A01_2025-Broken_Access_Control/"
+version = "2025"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry]]
+rule = "SUPABASE-STORAGE-DOWNLOAD-OWNERSHIP-1"
+rule_version = 4
+verdict = "CURRENT"
+reason = "Was UNCERTAIN, source not reached in sweep 2, is CURRENT here. The OWASP page names access to someone else's record through its identifier as a common form of broken access control and CWE-639 describes the same weakness. Where the text names an owner column, owner_id is the current one."
+
+[[entry.sources]]
+title = "CWE-639: Authorization Bypass Through User-Controlled Key"
+address = "https://cwe.mitre.org/data/definitions/639.html"
+version = "CWE 5.1"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "OWASP Top 10 2021: A01 Broken Access Control"
+address = "https://top10.owasp.org/2021/A01_2021-Broken_Access_Control/index.html"
+cited = "https://owasp.org/Top10/2021/A01_2021-Broken_Access_Control/index.html"
+version = "2021"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "OWASP Top 10 2025: A01 Broken Access Control"
+address = "https://top10.owasp.org/2025/A01_2025-Broken_Access_Control/"
+version = "2025"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry]]
+rule = "SUPABASE-STORAGE-OBJECT-POLICY-1"
+rule_version = 6
+verdict = "SHIFTED"
+reason = "Was SHIFTED in sweep 2, is SHIFTED here. Confirmed: the storage schema still has an owner column, it is deprecated and Supabase says to use owner_id. The example in the rule uses the old column. The OWASP page opens and supports the general point."
+since = "unknown, read in the current page"
+should_say = "As in sweep 2: use `owner_id = (select auth.uid()::text)` for update and delete and a folder check in `with check` for insert."
+seriousness = "high"
+recommend = "Fact. Accept, because the example is meant to be copied."
+
+[[entry.sources]]
+title = "Control access to Storage files: Supabase Docs"
+address = "https://supabase.com/docs/guides/storage/security/access-control"
+version = "2026-12-22"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "OWASP Top 10 2021: A01 Broken Access Control"
+address = "https://top10.owasp.org/2021/A01_2021-Broken_Access_Control/index.html"
+cited = "https://owasp.org/Top10/2021/A01_2021-Broken_Access_Control/index.html"
+version = "2021"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "Storage ownership: Supabase Docs"
+address = "https://supabase.com/docs/guides/storage/security/ownership"
+version = "2026-12-22"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
