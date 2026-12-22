@@ -76,7 +76,7 @@ pub(in crate::cockpit) fn DeepReportExportPanel(project_id: String, soc2_enabled
 
     rsx! {
         div { class: "deep-export-panel",
-            p { class: "section-label", "Export deep compliance report (internal)" }
+            p { class: "section-label", "Export deep security review report (internal)" }
             p { class: "section-hint",
                 "Internal working notes, not reviewed, not for the client. \
                  Downloads the full deep-tier analysis as a Markdown document. \
@@ -118,7 +118,7 @@ pub(in crate::cockpit) fn DeepReportExportPanel(project_id: String, soc2_enabled
                     div { class: "deep-export-modal",
                         onclick: move |e| e.stop_propagation(),
                         div { class: "deep-export-modal-head",
-                            p { class: "deep-export-modal-title", "Deep compliance report (internal working notes)" }
+                            p { class: "deep-export-modal-title", "Deep security review report (internal working notes)" }
                             button {
                                 class: "rule-modal-close",
                                 onclick: move |_| report_md.set(None),
