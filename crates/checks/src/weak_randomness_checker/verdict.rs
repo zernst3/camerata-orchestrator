@@ -75,7 +75,7 @@ pub(super) fn judge(
     let code = stripped[idx].as_str();
     let is_time = reads_a_clock(needle);
     let before = &code[..at];
-    if adds_secure_randomness(code) {
+    if adds_secure_randomness(code, at) {
         return None;
     }
     let here = Use {
@@ -119,7 +119,7 @@ pub(super) fn judge(
                 becomes_text: becomes_text(line.code, before, is_time),
                 picks: false,
             };
-            if adds_secure_randomness(line.code) {
+            if adds_secure_randomness(line.code, line.at) {
                 continue;
             }
             let compared = is_compared(before, &line.code[line.end..]);
@@ -239,16 +239,16 @@ fn in_function(
     Some(verdict)
 }
 
-struct Ahead<'a> {
-    code: &'a str,
-    at: usize,
+pub(super) struct Ahead<'a> {
+    pub(super) code: &'a str,
+    pub(super) at: usize,
     end: usize,
 }
 
 /// The lines after `from` in the same function that use `name`. Lexical, not AST: a line that
 /// declares a function ends the search, so an unrelated sibling that uses the same short local
 /// name is not read.
-fn uses_ahead<'a>(stripped: &'a [String], from: usize, name: &str) -> Vec<Ahead<'a>> {
+pub(super) fn uses_ahead<'a>(stripped: &'a [String], from: usize, name: &str) -> Vec<Ahead<'a>> {
     let end = (from + 1 + LINES_AHEAD).min(stripped.len());
     stripped[from + 1..end]
         .iter()
@@ -264,7 +264,7 @@ fn uses_ahead<'a>(stripped: &'a [String], from: usize, name: &str) -> Vec<Ahead<
         .collect()
 }
 
-fn reads_a_clock(needle: &str) -> bool {
+pub(super) fn reads_a_clock(needle: &str) -> bool {
     matches!(
         needle,
         "Date.now(" | "performance.now(" | "new Date().getTime(" | "time.time("
@@ -275,10 +275,11 @@ fn is_wait(call: Option<&str>) -> bool {
     call.is_some_and(|c| WAITS.contains(&c.to_lowercase().replace('_', "").as_str()))
 }
 
-/// Whether the line joins the value with secure random data. Not when the secure source is only
-/// one of two ways (`crypto.randomUUID?.() ?? Math.random()`), is cut short or stands in quotes.
-fn adds_secure_randomness(code: &str) -> bool {
-    let bare = without_quoted_text(code);
+/// Whether the value at byte `at` is joined with secure random data. Not when the secure source is
+/// only one of two ways (`crypto.randomUUID?.() ?? Math.random()`), is cut short, stands in quotes
+/// or belongs to another statement or field of the same line.
+pub(super) fn adds_secure_randomness(code: &str, at: usize) -> bool {
+    let bare = without_quoted_text(own_part(code, at));
     let is_a_choice = ["?", "||", " or ", " else ", " if "]
         .iter()
         .any(|w| bare.contains(w));
@@ -286,6 +287,37 @@ fn adds_secure_randomness(code: &str) -> bool {
         .iter()
         .any(|w| bare.contains(w));
     !is_a_choice && !is_cut && SECURE_SOURCES.iter().any(|s| bare.contains(s))
+}
+
+/// The statement, or the field of an object literal, that holds byte `at` of a line.
+fn own_part(code: &str, at: usize) -> &str {
+    let mut open: Vec<(char, usize)> = Vec::new();
+    for (i, c) in code[..at].char_indices() {
+        match c {
+            '(' | '[' => open.push((c, i)),
+            '{' if !code[..i].ends_with('$') => open.push((c, i)),
+            '{' => open.push(('$', i)),
+            ')' | ']' | '}' => drop(open.pop()),
+            _ => {}
+        }
+    }
+    let from = open
+        .iter()
+        .rposition(|(c, _)| *c == '{')
+        .map_or(0, |o| open[o].1 + 1);
+    let mut start = from;
+    let mut depth = 0i32;
+    for (i, c) in code[from..].char_indices().map(|(i, c)| (from + i, c)) {
+        match c {
+            '(' | '[' | '{' => depth += 1,
+            ')' | ']' | '}' if depth == 0 => return &code[start..i.max(at)],
+            ')' | ']' | '}' => depth -= 1,
+            ',' | ';' if depth == 0 && i < at => start = i + 1,
+            ',' | ';' if depth == 0 => return &code[start..i],
+            _ => {}
+        }
+    }
+    &code[start..]
 }
 
 /// `code` without what stands in single or double quotes.
@@ -305,7 +337,7 @@ fn without_quoted_text(code: &str) -> String {
 
 /// Whether the line turns the value into text or a hash. A clock in a signed token or a log line
 /// is a time in use, whatever the line also builds.
-fn becomes_text(code: &str, before: &str, is_time: bool) -> bool {
+pub(super) fn becomes_text(code: &str, before: &str, is_time: bool) -> bool {
     let lower = code.to_lowercase();
     let logs = ["console.", "logger.", "logging.", "log.", "print("]
         .iter()

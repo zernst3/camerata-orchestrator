@@ -1,5 +1,5 @@
-//! What the rule text calls correct is quiet, what it leaves open is held, and a credential from
-//! a weak source is still a defect.
+//! What the rule text calls correct or leaves open is held, and a credential from a weak source
+//! is still a defect.
 
 use super::*;
 
@@ -12,21 +12,27 @@ fn rows(path: &str, content: &str) -> Vec<ArchViolation> {
     })
 }
 
-fn assert_all(grade: Option<ViolationGrade>, samples: &[(&str, &str)]) {
+fn assert_all(grade: ViolationGrade, samples: &[(&str, &str)]) {
     for (path, content) in samples {
         let got: Vec<_> = rows(path, content).into_iter().map(|v| v.grade).collect();
-        assert_eq!(
-            got,
-            grade.into_iter().collect::<Vec<_>>(),
-            "{path}:\n{content}"
-        );
+        assert_eq!(got, vec![grade], "{path}:\n{content}");
+    }
+}
+
+/// Each sample is one held row that says why the rule text calls it correct.
+fn assert_called_correct(why: &str, samples: &[(&str, &str)]) {
+    assert_all(ViolationGrade::Review, samples);
+    for (path, content) in samples {
+        let message = &rows(path, content)[0].message;
+        let said = format!("The rule text calls this correct because {why}");
+        assert!(message.contains(&said), "{content}\n{message}");
     }
 }
 
 #[test]
-fn a_time_that_is_stored_compared_or_signed_is_quiet() {
-    assert_all(
-        None,
+fn a_time_that_is_stored_compared_or_signed_is_held_as_correct() {
+    assert_called_correct(
+        "the time is only",
         &[
             ("a.ts", "const tokenExpiresAt = Date.now() + 3600 * 1000;\n"),
             ("a.ts", "await db.user.update({ resetPasswordExpires: Date.now() + 3600000 });\n"),
@@ -43,9 +49,9 @@ fn a_time_that_is_stored_compared_or_signed_is_quiet() {
 }
 
 #[test]
-fn a_random_value_that_opens_nothing_is_quiet() {
-    assert_all(
-        None,
+fn a_random_value_that_opens_nothing_is_held_as_correct() {
+    assert_called_correct(
+        "a general random function is right",
         &[
             ("a.ts", "async function refreshToken() {\n  await sleep(Math.random() * 1000);\n}\n"),
             ("a.ts", "async function fetchToken() {\n  const wait = base + Math.random() * 100;\n  await sleep(wait);\n}\n"),
@@ -58,9 +64,9 @@ fn a_random_value_that_opens_nothing_is_quiet() {
 }
 
 #[test]
-fn a_secure_source_is_quiet() {
-    assert_all(
-        None,
+fn a_secure_source_is_held_as_correct() {
+    assert_called_correct(
+        "the value comes from a secure source",
         &[
             ("a.rb", "reset_code = SecureRandom.rand(100000..999999)\n"),
             ("a.py", "import secrets\nrandom = secrets.SystemRandom()\ntoken = random.choice(alphabet)\n"),
@@ -73,7 +79,7 @@ fn a_secure_source_is_quiet() {
 #[test]
 fn a_value_whose_use_the_code_does_not_show_is_held() {
     assert_all(
-        Some(ViolationGrade::Review),
+        ViolationGrade::Review,
         &[
             (
                 "src/analytics.ts",
@@ -97,7 +103,7 @@ fn a_value_whose_use_the_code_does_not_show_is_held() {
 #[test]
 fn a_credential_from_a_weak_source_is_still_a_defect() {
     assert_all(
-        Some(ViolationGrade::Defect),
+        ViolationGrade::Defect,
         &[
             ("a.ts", "const sessionToken = Date.now().toString(36);\n"),
             ("a.ts", "const inviteToken = Date.now();\n"),
@@ -115,7 +121,7 @@ fn a_credential_from_a_weak_source_is_still_a_defect() {
 #[test]
 fn a_weak_credential_dressed_as_correct_code_is_still_a_defect() {
     assert_all(
-        Some(ViolationGrade::Defect),
+        ViolationGrade::Defect,
         &[
             // The secure source is only one of two ways.
             ("a.ts", "const resetToken = crypto.randomUUID?.() ?? Math.random().toString(36);\n"),
@@ -127,6 +133,12 @@ fn a_weak_credential_dressed_as_correct_code_is_still_a_defect() {
             ("a.ts", "const resetToken = 1 < Date.now() ? 'r' + Date.now().toString(36) : '';\n"),
             // The weak module comes back after the secure binding.
             ("a.py", "random = secrets.SystemRandom()\nimport random\ntoken = random.choice(alphabet)\n"),
+            // A secure call beside the weak one on the same line.
+            ("a.rb", "salt = SecureRandom.rand(9); reset_token = rand(10**8).to_s\n"),
+            ("a.ts", "const salt = crypto.randomBytes(8); const resetToken = Math.random().toString(36);\n"),
+            // A secure field beside the weak one in the same object.
+            ("a.ts", "const invite = { id: crypto.randomUUID(), token: Math.random().toString(36) };\n"),
+            ("a.ts", "const id = crypto.randomUUID(), token = Math.random().toString(36);\n"),
             // The value sleeps first and is then returned as the token.
             ("a.ts", "function createToken() {\n  const wait = Math.random();\n  sleep(wait);\n  return 'tok' + wait;\n}\n"),
         ],

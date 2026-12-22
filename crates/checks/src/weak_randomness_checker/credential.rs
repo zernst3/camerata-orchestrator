@@ -24,7 +24,7 @@ const OPEN_PARTS: &[&str] = &["session", "nonce", "linkid"];
 
 /// Parts marking a plainly non-security use. They clear the names above that are not plain
 /// about being a credential, never a token, a secret or a password.
-const OTHER_USES: &[&str] = &[
+pub(super) const OTHER_USES: &[&str] = &[
     "jitter",
     "delay",
     "backoff",

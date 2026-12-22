@@ -30,7 +30,9 @@
 //! the code does not show "not determined". So a name that says what the value is (a token, a
 //! password, a one-time code) is a defect, a name that does not (a session, a nonce, tokens of a
 //! language model) is held, and a time that is only stored, compared or put into a signed token
-//! is quiet. A value that also holds secure random data is quiet too.
+//! is correct. A value that also holds secure random data is correct too. A place like that is
+//! still held, with a message that says why the text calls it correct, wherever any name around
+//! the call sounds like access ([`wide`]).
 //!
 //! # Severity
 //!
@@ -50,10 +52,14 @@
 //! different file, is a false negative by design (explicitly preferred over a false positive
 //! per the plan) — completeness-over-precision widens the taint window, not removes its bound.
 
-use crate::arch_checker::{ArchChecker, ArchViolation, RepoView, ViolationGrade, SEVERITY_HIGH};
+use crate::arch_checker::{
+    ArchChecker, ArchViolation, RepoView, ViolationGrade, SEVERITY_HIGH, SEVERITY_MEDIUM,
+};
+use wide::Correct;
 
 mod credential;
 mod verdict;
+mod wide;
 
 pub const RULE_WEAK_TOKEN_RANDOMNESS: &str = "SEC-NO-WEAK-TOKEN-RANDOMNESS-1";
 
@@ -164,23 +170,37 @@ fn violations_in_file(path: &str, content: &str) -> Vec<ArchViolation> {
         .enumerate()
         .filter_map(|(idx, code)| {
             let (needle, at) = find_prng_call(code)?;
-            if draws_from_a_secure_module(&stripped, idx, needle) {
-                return None;
-            }
-            let (named, verdict) = verdict::judge(&lines, &stripped, idx, needle, at)?;
-            let held = verdict.grade == ViolationGrade::Review;
+            let secure =
+                is_secure_rand(code, at) || draws_from_a_secure_module(&stripped, idx, needle);
+            let judged = if secure {
+                None
+            } else {
+                verdict::judge(&lines, &stripped, idx, needle, at)
+            };
+            let (named, severity, grade, message) = match judged {
+                Some((named, verdict)) => {
+                    let message = if verdict.grade == ViolationGrade::Review {
+                        held_message_for(needle, &named)
+                    } else {
+                        message_for(needle, &named, verdict.severity)
+                    };
+                    (named, verdict.severity, verdict.grade, message)
+                }
+                None => {
+                    let named = wide::sounding_name(&lines, &stripped, idx, at)?;
+                    let message =
+                        correct_message_for(needle, &named, Correct::of(needle, code, at, secure));
+                    (named, SEVERITY_MEDIUM, ViolationGrade::Review, message)
+                }
+            };
             Some(ArchViolation {
-                grade: verdict.grade,
+                grade,
                 rule_id: RULE_WEAK_TOKEN_RANDOMNESS.to_string(),
                 file: path.to_string(),
                 line: idx + 1,
-                object: Some(named.clone()),
-                severity: verdict.severity,
-                message: if held {
-                    held_message_for(needle, &named)
-                } else {
-                    message_for(needle, &named, verdict.severity)
-                },
+                object: Some(named),
+                severity,
+                message,
             })
         })
         .collect()
@@ -274,6 +294,17 @@ fn held_message_for(needle: &str, identifier: &str) -> String {
     )
 }
 
+/// For a place the rule text calls correct, though a name near it sounds like access.
+fn correct_message_for(needle: &str, identifier: &str, why: Correct) -> String {
+    let call = needle.trim_end_matches('(');
+    format!(
+        "`{call}` is used near the name `{identifier}`. The rule text calls this correct because \
+         {}. Confirm that nothing a visitor could guess becomes a session id, a token, a password \
+         or a code here; such a value has to come from a secure random source.",
+        why.reason()
+    )
+}
+
 fn message_for(needle: &str, identifier: &str, severity: &'static str) -> String {
     let call = needle.trim_end_matches('(');
     let source_desc = entropy_source_kind(needle);
@@ -301,25 +332,19 @@ fn message_for(needle: &str, identifier: &str, severity: &'static str) -> String
 /// `rand(` is boundary-checked (the char immediately before the match must not be an identifier
 /// character) so it never fires inside a longer identifier like `errand(` or `grandTotal(`; the
 /// other needles are distinctive enough not to need it, but the check is harmless for them too.
+/// Ruby's `SecureRandom.rand(` is returned only when the line holds no weak call.
 fn find_prng_call(code: &str) -> Option<(&'static str, usize)> {
-    let mut best: Option<(&'static str, usize)> = None;
-    for needle in PRNG_NEEDLES {
-        if let Some(pos) = code.find(needle) {
-            let prev = code[..pos].chars().next_back();
-            let boundary_ok = match prev {
-                None => true,
-                Some(c) => !(c.is_alphanumeric() || c == '_' || c == '$'),
-            };
-            // Ruby's `SecureRandom.rand(` is the secure source.
-            if !boundary_ok || code[..pos].ends_with("SecureRandom.") {
-                continue;
-            }
-            if best.map(|(_, best_pos)| pos < best_pos).unwrap_or(true) {
-                best = Some((needle, pos));
-            }
-        }
-    }
-    best
+    let is_ident_char = |c: char| c.is_alphanumeric() || c == '_' || c == '$';
+    PRNG_NEEDLES
+        .iter()
+        .flat_map(|needle| code.match_indices(needle).map(move |(at, _)| (*needle, at)))
+        .filter(|(_, at)| !code[..*at].chars().next_back().is_some_and(is_ident_char))
+        .min_by_key(|(_, at)| (is_secure_rand(code, *at), *at))
+}
+
+/// Whether the call at byte `at` is Ruby's `SecureRandom.rand(`, a secure source.
+fn is_secure_rand(code: &str, at: usize) -> bool {
+    code[..at].ends_with("SecureRandom.")
 }
 
 /// The identifier immediately before the nearest `=` (not `==`/`!=`/`<=`/`>=`/`=>`), compound-
