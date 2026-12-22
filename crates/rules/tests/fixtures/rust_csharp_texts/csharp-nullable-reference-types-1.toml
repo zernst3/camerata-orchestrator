@@ -1,0 +1,20 @@
+rule = "CSHARP-NULLABLE-REFERENCE-TYPES-1"
+gone = [
+    "<WarningLevel>4</WarningLevel>",
+]
+
+[[silent]]
+code = "<Nullable>enable</Nullable> with #nullable disable at the top of the files not migrated yet"
+because = "a migration that goes file by file with #nullable directives also passes"
+
+[[silent]]
+code = "<WarningsAsErrors>nullable</WarningsAsErrors>"
+because = "or <WarningsAsErrors>nullable</WarningsAsErrors>"
+
+[[reported]]
+code = "a project file without the Nullable setting and no #nullable directive"
+because = "The project file does not set <Nullable>enable</Nullable>"
+
+[[reported]]
+code = "#nullable enable in two of ninety files, with no plan for the rest"
+because = "and no migration is under way that ends with the setting in every project file"
