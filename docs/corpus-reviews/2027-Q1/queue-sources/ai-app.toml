@@ -1,0 +1,94 @@
+# Corpus review, Q1 2027, issue #1221. Domain: ai-app. Second look at the sources.
+# Rules whose pages sweep 3 could not open, read again from a machine that reaches them.
+# Proposals only: no rule was changed. The owner decides. Where a record here differs from the first
+# one, this one rests on the cited page itself.
+# Marks: Fact = the rule contradicts the publisher. Choice = the publisher allows more than one way.
+# Wording or source = the findings stay the same.
+#
+# Counts: 1 rules. CURRENT 0, SHIFTED 1, UNCERTAIN 0.
+#
+# SHIFTED (1):
+# - AI-APP-NO-BROWSER-PROVIDER-CALLS-1 [Fact, medium, changes what is reported] was SHIFTED
+#   Accept as sweep 3 proposed.
+
+[[entry]]
+rule = "AI-APP-NO-BROWSER-PROVIDER-CALLS-1"
+rule_version = 9
+verdict = "SHIFTED"
+reason = "Changes what is reported. Was SHIFTED in sweep 3, is SHIFTED here. Confirmed on the projects' own pages. OpenAI and Anthropic disable browser use by default to avoid exposing secret keys. Google cautions against keys in client-side code and lists authTokens.create. It shows a browser client with a key all the same. The 2026 list of OWASP has Unbounded Consumption as LLM06."
+since = "OWASP 2026 edition, 2026-10-27"
+should_say = "The edits in sweep 3's record stand."
+seriousness = "medium"
+recommend = "Fact. Accept as sweep 3 proposed."
+
+[[entry.sources]]
+title = "GitHub: openai/openai-node: Official JavaScript / TypeScript library for the OpenAI API: GitHub"
+address = "https://github.com/openai/openai-node"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "GitHub: anthropics/anthropic-sdk-typescript: Access to Anthropic's safety-first language model APIs in TypeScript: GitHu"
+address = "https://github.com/anthropics/anthropic-sdk-typescript"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "GitHub: googleapis/js-genai: TypeScript/JavaScript SDK for Gemini and Vertex AI.: GitHub"
+address = "https://github.com/googleapis/js-genai"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "deprecated-generative-ai-js/src/gen-ai.ts at main: google-gemini/deprecated-generative-ai-js: GitHub"
+address = "https://github.com/google-gemini/deprecated-generative-ai-js/blob/main/src/gen-ai.ts"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "OWASP LLM02: 2025 Sensitive Information Disclosure"
+address = "https://genai.owasp.org/llmrisk/llm022025-sensitive-information-disclosure/"
+version = "2025-05-05"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "OWASP LLM10: 2025 Unbounded Consumption"
+address = "https://genai.owasp.org/llmrisk/llm102025-unbounded-consumption/"
+version = "2025-04-28"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "CWE-522: Insufficiently Protected Credentials"
+address = "https://cwe.mitre.org/data/definitions/522.html"
+version = "CWE 5.1"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "LLM06:2026 Unbounded Consumption: OWASP Gen AI Security Project"
+address = "https://genai.owasp.org/llm2026/llm062026-unbounded-consumption/"
+version = "2026-10-27"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry.sources]]
+title = "LLM02:2026 Sensitive Information Disclosure: OWASP Gen AI Security Project"
+address = "https://genai.owasp.org/llm2026/llm022026-sensitive-information-disclosure/"
+version = "2026-10-27"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
