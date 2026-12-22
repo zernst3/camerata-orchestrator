@@ -471,18 +471,78 @@ pub(crate) fn verifies_app_check(text: &str) -> bool {
 }
 
 /// Every `verifyToken(` call in `text`: true when its receiver is App Check
-/// (`getAppCheck().verifyToken(`, `admin.appCheck().verifyToken(`, `appCheck.verifyToken(`).
+/// (`getAppCheck().verifyToken(`, `admin.appCheck().verifyToken(`, `appCheck.verifyToken(`,
+/// the same split over two lines, or reached through a variable assigned from `getAppCheck()`
+/// or `appCheck()`).
 fn verify_token_calls(text: &str) -> impl Iterator<Item = bool> + '_ {
-    text.match_indices("verifyToken(").map(|(at, _)| {
-        let mut receiver: Vec<char> = text[..at]
+    text.match_indices("verifyToken(")
+        .map(move |(at, _)| receiver_is_app_check(text, at))
+}
+
+/// Whether the `verifyToken(` at `at` reads an App Check token. Walks the receiver back to the
+/// statement boundary, skipping white space so a `getAppCheck()` split over two lines still
+/// counts, and resolves a plain `name.verifyToken(` when `name` is assigned from `getAppCheck()`
+/// or `appCheck()` in the same text.
+fn receiver_is_app_check(text: &str, at: usize) -> bool {
+    let mut receiver: Vec<char> = text[..at]
+        .chars()
+        .rev()
+        .take(400)
+        .take_while(|c| {
+            is_ident_char(*c) || c.is_whitespace() || matches!(c, '.' | '(' | ')' | '?')
+        })
+        .collect();
+    receiver.reverse();
+    let receiver: String = receiver.into_iter().collect();
+    if receiver.to_ascii_lowercase().contains("appcheck") {
+        return true;
+    }
+    // A plain `name.verifyToken(`: resolve `name` to its assignment.
+    let Some(before_dot) = receiver.trim_end().strip_suffix('.') else {
+        return false;
+    };
+    let name: String = before_dot
+        .chars()
+        .rev()
+        .take_while(|c| is_ident_char(*c))
+        .collect::<Vec<_>>()
+        .into_iter()
+        .rev()
+        .collect();
+    !name.is_empty() && assigned_from_app_check(text, &name)
+}
+
+/// Whether `name` is assigned from `getAppCheck()` or `appCheck()` (as a whole word) anywhere in
+/// `text`: `const name = getAppCheck()`, `name = admin.appCheck()`, with an optional `await`.
+fn assigned_from_app_check(text: &str, name: &str) -> bool {
+    text.match_indices(name).any(|(at, _)| {
+        if text[..at].chars().last().is_some_and(is_ident_char) {
+            return false;
+        }
+        let after = &text[at + name.len()..];
+        if after.chars().next().is_some_and(is_ident_char) {
+            return false;
+        }
+        let Some(rest) = after.trim_start().strip_prefix('=') else {
+            return false;
+        };
+        if rest.starts_with(['=', '>']) {
+            return false; // `==`, `===` or `=>`, not an assignment
+        }
+        let rest = rest.trim_start();
+        let rest = rest.strip_prefix("await").map_or(rest, str::trim_start);
+        let Some(paren) = rest.find('(') else {
+            return false;
+        };
+        let factory: String = rest[..paren]
             .chars()
             .rev()
-            .take(200)
-            .take_while(|c| is_ident_char(*c) || matches!(c, '.' | '(' | ')' | '?'))
+            .take_while(|c| is_ident_char(*c))
+            .collect::<Vec<_>>()
+            .into_iter()
+            .rev()
             .collect();
-        receiver.reverse();
-        let receiver: String = receiver.into_iter().collect();
-        receiver.to_ascii_lowercase().contains("appcheck")
+        factory == "getAppCheck" || factory == "appCheck"
     })
 }
 
@@ -514,8 +574,16 @@ pub(crate) fn auth_policy(options: Option<&str>) -> AuthPolicy {
         if let Some(value) = rest.strip_prefix(':') {
             return policy_of(option_value(value));
         }
-        // Shorthand (`{ authPolicy }`) or a method: defined where this does not look.
-        if rest.starts_with([',', '}', '(']) {
+        // A method written in place (`authPolicy(auth) { ... }`): read it like any other
+        // in-place callback.
+        if rest.starts_with('(') {
+            return match callback_parts(rest) {
+                Some((params, body)) => classify_callback(&params, &body),
+                None => AuthPolicy::Decides,
+            };
+        }
+        // Object shorthand (`{ authPolicy }`): the function is defined where this does not look.
+        if rest.starts_with([',', '}']) {
             return AuthPolicy::Decides;
         }
     }
@@ -537,48 +605,193 @@ fn option_value(text: &str) -> &str {
     text
 }
 
+/// Classify an `authPolicy` value. `isSignedIn()` is a sign-in gate; an in-place callback (arrow,
+/// `function` expression or method body) is classified by [`classify_callback`]; anything else is
+/// a name defined elsewhere, which this does not read, so [`AuthPolicy::Decides`].
 fn policy_of(value: &str) -> AuthPolicy {
-    let value: String = value.chars().filter(|c| !c.is_whitespace()).collect();
-    if value.starts_with("isSignedIn(") {
+    let value = value.trim();
+    if value
+        .trim_start_matches("async")
+        .trim_start()
+        .starts_with("isSignedIn(")
+    {
         return AuthPolicy::SignedIn;
     }
-    let Some((params, body)) = value.split_once("=>") else {
+    match callback_parts(value) {
+        Some((params, body)) => classify_callback(&params, &body),
+        None => AuthPolicy::Decides,
+    }
+}
+
+/// Split an in-place callback into its parameter list and body text. Handles an arrow
+/// (`(a, b) => body`), a `function` expression (`function (a) { body }`) and a method written in
+/// place (`(a) { body }`). Returns `None` for anything that is not an in-place callback, such as a
+/// bare name or a call like `hasClaim("admin")`.
+fn callback_parts(value: &str) -> Option<(String, String)> {
+    let value = value
+        .trim()
+        .strip_prefix("async")
+        .map_or(value.trim(), str::trim_start);
+    // `function [name] (params) { body }`
+    if let Some(rest) = value.strip_prefix("function") {
+        let rest = rest.trim_start();
+        // optional function name before the parameter list
+        let rest = &rest[rest
+            .find('(')
+            .filter(|&i| rest[..i].chars().all(is_ident_char))?..];
+        let (params, after) = balanced(rest, '(', ')')?;
+        let (body, _) = balanced(after.trim_start(), '{', '}')?;
+        return Some((params, body));
+    }
+    // Arrow: `params => body` (params may or may not be parenthesised).
+    if let Some((params, body)) = split_arrow(value) {
+        return Some((params.to_string(), body.to_string()));
+    }
+    // Method written in place: `(params) { body }`.
+    if value.starts_with('(') {
+        let (params, after) = balanced(value, '(', ')')?;
+        let (body, _) = balanced(after.trim_start(), '{', '}')?;
+        return Some((params, body));
+    }
+    None
+}
+
+/// Split a value at its top-level `=>`, returning the parameters (outer parens stripped) and the
+/// body, or `None` when there is no arrow outside brackets, strings or template literals.
+fn split_arrow(value: &str) -> Option<(&str, &str)> {
+    let bytes = value.as_bytes();
+    let mut depth = 0i32;
+    let mut i = 0;
+    while i + 1 < bytes.len() {
+        match bytes[i] {
+            b'(' | b'[' | b'{' => depth += 1,
+            b')' | b']' | b'}' => depth -= 1,
+            b'=' if bytes[i + 1] == b'>' && depth == 0 => {
+                let params = value[..i].trim();
+                let params = params
+                    .strip_prefix('(')
+                    .and_then(|p| p.strip_suffix(')'))
+                    .unwrap_or(params);
+                return Some((params, value[i + 2..].trim()));
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    None
+}
+
+/// The substring between the first `open` and its matching `close`, and the text after the
+/// `close`. `open` must be the first non-space character.
+fn balanced(text: &str, open: char, close: char) -> Option<(String, &str)> {
+    let text = text.trim_start();
+    let mut chars = text.char_indices();
+    let (start, first) = chars.next()?;
+    if first != open {
+        return None;
+    }
+    let mut depth = 1i32;
+    for (i, c) in chars {
+        if c == open {
+            depth += 1;
+        } else if c == close {
+            depth -= 1;
+            if depth == 0 {
+                return Some((
+                    text[start + open.len_utf8()..i].to_string(),
+                    &text[i + close.len_utf8()..],
+                ));
+            }
+        }
+    }
+    None
+}
+
+/// Classify an in-place callback by what its body reads. It decides only when it reads a claim
+/// (`.token`, or a destructured `token` off the first parameter) or compares with the input (its
+/// second parameter). Otherwise it is [`AuthPolicy::SignedIn`] when it looks at its first
+/// parameter and [`AuthPolicy::Open`] when it does not. Never silent about a body it cannot read.
+fn classify_callback(params: &str, body: &str) -> AuthPolicy {
+    let (first, second) = first_two_params(params);
+    if body.contains(".token") {
         return AuthPolicy::Decides;
+    }
+    if let Some(first) = &first {
+        if first.destructures("token") {
+            return AuthPolicy::Decides;
+        }
+    }
+    if let Some(second) = &second {
+        if second.referenced_in(body) {
+            return AuthPolicy::Decides;
+        }
+    }
+    match first {
+        Some(first) if first.is_destructuring || first.referenced_in(body) => AuthPolicy::SignedIn,
+        _ => AuthPolicy::Open,
+    }
+}
+
+/// One parameter of a callback: either a plain identifier or a destructuring pattern.
+struct Param {
+    text: String,
+    is_destructuring: bool,
+}
+
+impl Param {
+    /// Whether the body refers to this parameter. A plain identifier is matched as a whole word; a
+    /// destructuring pattern binds names this cannot track, so destructuring is treated as a use of
+    /// the parameter by [`classify_callback`] directly, not here.
+    fn referenced_in(&self, body: &str) -> bool {
+        if self.is_destructuring {
+            return false;
+        }
+        let name = self.text.trim_start_matches('_');
+        !name.is_empty() && contains_word(body, name)
+    }
+
+    /// Whether a destructuring pattern binds `name` (e.g. `{ token }`), so the callback reads it.
+    fn destructures(&self, name: &str) -> bool {
+        self.is_destructuring && contains_word(&self.text, name)
+    }
+}
+
+/// The first two parameters of a parameter list, split at top-level commas.
+fn first_two_params(params: &str) -> (Option<Param>, Option<Param>) {
+    let mut parts = Vec::new();
+    let mut depth = 0i32;
+    let mut start = 0;
+    for (i, c) in params.char_indices() {
+        match c {
+            '(' | '[' | '{' => depth += 1,
+            ')' | ']' | '}' => depth -= 1,
+            ',' if depth == 0 => {
+                parts.push(params[start..i].trim());
+                start = i + 1;
+            }
+            _ => {}
+        }
+    }
+    parts.push(params[start..].trim());
+    let make = |s: &str| {
+        (!s.is_empty()).then(|| Param {
+            text: s.to_string(),
+            is_destructuring: s.starts_with('{') || s.starts_with('['),
+        })
     };
-    let body = body
-        .strip_prefix("{return")
-        .and_then(|b| b.strip_suffix('}'))
-        .unwrap_or(body)
-        .trim_end_matches(';');
-    if body == "true" {
-        return AuthPolicy::Open;
-    }
-    let auth: String = params
-        .trim_start_matches("async")
-        .trim_start_matches('(')
-        .chars()
-        .take_while(|c| is_ident_char(*c))
-        .collect();
-    if auth.is_empty() {
-        return AuthPolicy::Decides;
-    }
-    let left = [
-        "?.uid",
-        ".uid",
-        "Boolean(",
-        "undefined",
-        "null",
-        "!",
-        "=",
-        ")",
-    ]
-    .iter()
-    .fold(body.replacen(&auth, "", 1), |t, part| t.replace(part, ""));
-    if body.contains(&auth) && left.is_empty() {
-        AuthPolicy::SignedIn
-    } else {
-        AuthPolicy::Decides
-    }
+    (
+        parts.first().and_then(|s| make(s)),
+        parts.get(1).and_then(|s| make(s)),
+    )
+}
+
+/// Whether `word` appears in `text` as a whole identifier (not as part of a longer one).
+fn contains_word(text: &str, word: &str) -> bool {
+    text.match_indices(word).any(|(at, _)| {
+        let before = text[..at].chars().last();
+        let after = text[at + word.len()..].chars().next();
+        !before.is_some_and(is_ident_char) && !after.is_some_and(is_ident_char)
+    })
 }
 
 /// Admin SDK receivers a write call can be reached through.

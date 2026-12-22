@@ -3,12 +3,12 @@
 //! RLS rule ids over the FINAL state per table, scoped by the exposed schemas of the Supabase
 //! settings file in force (`supabase/config.toml`, `config.jsonc` or `config.json`).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
-use super::config::{read_settings, Settings, CONFIG_JSON, CONFIG_JSONC, CONFIG_TOML};
+use super::config::{read_settings_in, Settings, Unreadable, CONFIG_TOML};
 use super::timeline::{
-    build_timeline, build_timeline_from_globs, find_wrong_table_reenable,
-    is_platform_managed_schema, ProtectionEvent, ProtectionKind, TableState,
+    build_timeline_from_globs, find_wrong_table_reenable, is_platform_managed_schema,
+    ProtectionEvent, ProtectionKind, TableState,
 };
 use crate::arch_checker::{
     ArchChecker, ArchViolation, RepoView, ViolationGrade, SEVERITY_CRITICAL, SEVERITY_INFO,
@@ -42,7 +42,12 @@ const RULE_IDS: &[&str] = &[
 /// `search_path_checker.rs` and the cycle-2 queue-hardening notes §W1) — a
 /// hand-rolled `db/migrations/*.sql` layout with no Supabase project at all can still disable
 /// RLS mid-migration and never turn it back on.
-const INTEREST_GLOBS: &[&str] = &["**/*.sql", CONFIG_TOML, CONFIG_JSONC, CONFIG_JSON];
+const INTEREST_GLOBS: &[&str] = &[
+    "**/*.sql",
+    "**/supabase/config.toml",
+    "**/supabase/config.jsonc",
+    "**/supabase/config.json",
+];
 
 /// The honesty caveat every RLS finding carries (design memo §3 step 7 / spec §4): a repo
 /// scan can only prove what the migration HISTORY says, never what the live database
@@ -64,13 +69,35 @@ impl ArchChecker for SupabaseRlsChecker {
     }
 
     fn check(&self, repo: &RepoView<'_>) -> Vec<ArchViolation> {
-        let settings = read_settings(repo.files);
-        let timeline = build_timeline(repo);
-
         let mut violations = Vec::new();
-        violations.extend(settings_not_read(&settings));
-        for state in timeline.tables.values() {
-            violations.extend(check_table(state, &settings, &timeline.events_by_file));
+
+        // The exposure-scoped rules read the settings NEAREST each Supabase project's migrations,
+        // so a project in a subfolder (`apps/web/supabase/`) is read with its own config, not the
+        // one at the repo root. Where a project's migrations have no settings file beside them
+        // while one exists elsewhere in the repo, the schemas it exposes are not known: that is
+        // named under coverage ("Not checked"), never assumed.
+        let config_exists = any_supabase_config(repo.files);
+        for dir in supabase_projects(repo.files) {
+            let mut settings = read_settings_in(repo.files, &dir);
+            if settings.file.is_none() && config_exists {
+                settings.unreadable = Some(Unreadable {
+                    file: format!("{dir}config.toml"),
+                    line: 0,
+                    reason: format!(
+                        "no Supabase settings file was found next to the migrations in `{dir}`, \
+                         though a settings file exists elsewhere in the repo"
+                    ),
+                });
+            }
+            let (migrations, schemas) = (
+                format!("{dir}migrations/*.sql"),
+                format!("{dir}schemas/*.sql"),
+            );
+            let timeline = build_timeline_from_globs(repo, &[&migrations], &[&schemas]);
+            violations.extend(settings_not_read(&settings));
+            for state in timeline.tables.values() {
+                violations.extend(check_table(state, &settings, &timeline.events_by_file));
+            }
         }
 
         // RULE_RLS_DISABLED_NOT_RESTORED replays over a SEPARATE, general-SQL timeline
@@ -90,6 +117,51 @@ impl ArchChecker for SupabaseRlsChecker {
 
         violations
     }
+}
+
+/// The distinct Supabase project directories in the repo: each is the `…supabase/` directory of a
+/// `migrations/*.sql` or `schemas/*.sql` file, so `supabase/` at the root and `apps/web/supabase/`
+/// for a project in a subfolder are each returned once, in sorted order.
+fn supabase_projects(files: &[(String, String)]) -> Vec<String> {
+    let mut dirs = BTreeSet::new();
+    for (path, _) in files {
+        for marker in ["supabase/migrations/", "supabase/schemas/"] {
+            if let Some(dir) = project_dir(path, marker) {
+                dirs.insert(dir);
+            }
+        }
+    }
+    dirs.into_iter().collect()
+}
+
+/// The `…supabase/` directory of a `.sql` file under `marker` (`supabase/migrations/` or
+/// `supabase/schemas/`), when `marker` sits at a path-component boundary; `None` otherwise.
+fn project_dir(path: &str, marker: &str) -> Option<String> {
+    if !path.ends_with(".sql") {
+        return None;
+    }
+    let at = path.find(marker)?;
+    if at != 0 && !path[..at].ends_with('/') {
+        return None;
+    }
+    Some(format!("{}supabase/", &path[..at]))
+}
+
+/// Whether any Supabase settings file (`supabase/config.{toml,jsonc,json}`) exists anywhere in the
+/// repo, at the root or in a subfolder.
+fn any_supabase_config(files: &[(String, String)]) -> bool {
+    files.iter().any(|(path, _)| {
+        [
+            "supabase/config.toml",
+            "supabase/config.jsonc",
+            "supabase/config.json",
+        ]
+        .iter()
+        .any(|name| {
+            path.strip_suffix(name)
+                .is_some_and(|prefix| prefix.is_empty() || prefix.ends_with('/'))
+        })
+    })
 }
 
 /// The coverage row for settings that are there and could not be read: which schemas the API
@@ -1339,6 +1411,74 @@ mod tests {
             );
             assert!(!app.message.contains("not listed as API-exposed"));
         }
+    }
+
+    #[test]
+    fn a_supabase_project_in_a_subfolder_is_read_with_its_own_settings() {
+        // The project is under `apps/web/`, with its own config and migrations. The settings
+        // nearest the migrations expose `app`, so the no-RLS `app.widgets` table is a live defect.
+        let f = files(vec![
+            (
+                "apps/web/supabase/config.jsonc",
+                "{\"api\": {\"schemas\": [\"public\", \"app\"]}}",
+            ),
+            (
+                "apps/web/supabase/migrations/20240101000000_init.sql",
+                "create table app.widgets (id uuid primary key);",
+            ),
+        ]);
+        let vs = SupabaseRlsChecker.check(&view(&f));
+        let hit = vs
+            .iter()
+            .find(|v| v.object.as_deref() == Some("app.widgets"))
+            .unwrap_or_else(|| panic!("the subfolder table is judged: {vs:#?}"));
+        assert_eq!(hit.grade, ViolationGrade::Defect);
+        assert_eq!(hit.severity, SEVERITY_CRITICAL);
+        assert_eq!(hit.rule_id, RULE_RLS_ENABLED);
+    }
+
+    #[test]
+    fn migrations_whose_settings_are_not_nearest_are_named_not_checked() {
+        // Root migrations, but the only settings file sits in a subfolder project. The root
+        // project's schemas are then not known: a coverage row says so, and its non-`public`
+        // table is held, never assumed unreachable.
+        let f = files(vec![
+            (
+                "supabase/migrations/20240101000000_init.sql",
+                "create table app.widgets (id uuid primary key);",
+            ),
+            (
+                "apps/web/supabase/config.jsonc",
+                "{\"api\": {\"schemas\": [\"public\", \"app\"]}}",
+            ),
+            (
+                "apps/web/supabase/migrations/20240101000000_init.sql",
+                "create table public.profiles (id uuid primary key);",
+            ),
+        ]);
+        let vs = SupabaseRlsChecker.check(&view(&f));
+        let coverage = vs
+            .iter()
+            .find(|v| {
+                v.grade == ViolationGrade::NotAssessed && v.file.starts_with("supabase/config")
+            })
+            .unwrap_or_else(|| panic!("a coverage row for the root project: {vs:#?}"));
+        assert!(
+            coverage.message.contains("next to the migrations"),
+            "{}",
+            coverage.message
+        );
+        let app = vs
+            .iter()
+            .find(|v| v.object.as_deref() == Some("app.widgets"))
+            .expect("the root table is mentioned");
+        assert_eq!(app.grade, ViolationGrade::Review);
+        // The subfolder project is read with its own settings: `public.profiles` is a live defect.
+        assert!(vs
+            .iter()
+            .any(|v| v.object.as_deref() == Some("public.profiles")
+                && v.grade == ViolationGrade::Defect
+                && v.severity == SEVERITY_CRITICAL));
     }
 
     #[test]
