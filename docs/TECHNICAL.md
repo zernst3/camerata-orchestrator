@@ -7642,6 +7642,26 @@ Tests: `crates/server/src/decisions/seen_tests.rs` (two clients on one server),
 `crates/ui-core/src/decision_sync/tests/elsewhere.rs` and the click-throughs in
 `crates/ui/tests/clickthrough/two_windows.rs`.
 
+### The Queue and Review read one count (#1716)
+
+The Queue lists the rows that need a decision. Review counted every row of the inspection, so an
+inspection with rules that were not assessed showed two totals and never reached zero in Review.
+
+- `FindingKind::needs_a_decision` (`crates/api-types/src/audit.rs`) is the one rule: a defect, a
+  deviation and a row with no kind need one; a convention, no convention and a rule not assessed do
+  not. The Queue tab shows exactly these rows (a test pins `kind_surface` to it).
+- `ReviewCounts::tally` (`crates/api-types/src/review_view.rs`) is the one count. The shell calls it
+  over the reviewed report, the Queue's strip through `TriageModel::progress`. The rows that need no
+  decision are in `no_decision` and in no other number, also when a group decision reached one.
+- Both strips end with "N rows need no decision". Review adds "Nothing is left to decide" when every
+  row has a decision and the release gate holds none (`done_text`). A node with such rows says how
+  many need no decision and gets its check once the others are decided, and the Decision column of
+  such a row reads "Needs no decision".
+- The package prints "Not checked (needs no decision)" as the decision of a rule that was not
+  assessed (`row_disposition_label`), no longer "Convention to consider (Info)".
+- When Review closes, the Queue reads the store again if anything was written there
+  (`DecisionSync::follow`), so it shows and counts the decisions made in the lanes.
+
 ### A fresh decision names the stale decision it replaces (#798)
 
 A moved row shows a decision of its old key as stale (`apply_to` in

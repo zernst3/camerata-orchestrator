@@ -6,6 +6,7 @@
 
 use std::collections::HashMap;
 
+use camerata_api_types::audit::FindingKind;
 use camerata_api_types::decisions::Scope;
 use camerata_api_types::edits::EditField;
 use camerata_api_types::review_view::{
@@ -146,7 +147,13 @@ impl<'a> ReviewComposer<'a> {
                 });
                 t.stale += usize::from(standing.is_some_and(|s| s.stale.is_some()) || stale_edit);
                 t.held += usize::from(self.hold_of(key).is_some());
-                t.decided += usize::from(standing.is_some_and(|s| s.decision.is_some()));
+                let decided = standing.is_some_and(|s| s.decision.is_some());
+                t.decided += usize::from(decided);
+                let needs_one = self.hold_of(key).is_some()
+                    || self
+                        .row(key)
+                        .is_none_or(|f| FindingKind::needs_a_decision(f.kind.as_ref()));
+                t.no_decision += usize::from(!decided && !needs_one);
             }
             if node.id.ends_with("/unplaced") {
                 t.unplaced = node.members.len();
@@ -173,6 +180,7 @@ impl<'a> ReviewComposer<'a> {
                 sum.0.held += tally.0.held;
                 sum.0.decided += tally.0.decided;
                 sum.0.unplaced += tally.0.unplaced;
+                sum.0.no_decision += tally.0.no_decision;
                 at = self
                     .node_at
                     .get(node_id)

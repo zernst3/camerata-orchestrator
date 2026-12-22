@@ -111,6 +111,14 @@ impl FindingKind {
                 | FindingKind::NotAssessed(_)
         )
     }
+
+    /// Whether a row of this kind waits for a reviewer's decision (#1716): a problem does, and so
+    /// does a row with no kind (an alarm somebody must look at). An observation (a convention, no
+    /// convention or a rule that was not assessed) does not. The Queue lists exactly these rows,
+    /// and Review counts exactly these.
+    pub fn needs_a_decision(kind: Option<&FindingKind>) -> bool {
+        !kind.is_some_and(FindingKind::is_informational)
+    }
 }
 
 /// WHO can fix a finding — the W33 "ownership" axis, orthogonal to `kind` (what it is),

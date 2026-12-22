@@ -120,6 +120,10 @@ mod open_finished_inspection;
 #[path = "clickthrough/two_windows.rs"]
 mod two_windows;
 
+// The Queue and Review count the same undecided findings (#1716).
+#[path = "clickthrough/counts_agree.rs"]
+mod counts_agree;
+
 use support::{Seed, Stack};
 
 use std::collections::BTreeSet;

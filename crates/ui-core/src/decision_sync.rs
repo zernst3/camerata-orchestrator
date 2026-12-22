@@ -321,5 +321,31 @@ where
     out
 }
 
+/// Read the store's decisions onto the screen again, sending nothing (#1716): the Queue follows the
+/// decisions made in Review while it was away. A change of the screen's own that waits to be stored
+/// stays as it is. `false` when nothing was read: a sync is running, or the store did not answer.
+pub async fn follow_store<T, D, K>(
+    bridge: &RefCell<DecisionBridge>,
+    t: &T,
+    desired: D,
+    take: K,
+) -> bool
+where
+    T: DecisionTransport,
+    D: Fn() -> HashMap<String, Disposition>,
+    K: Fn(&[TakenRow]),
+{
+    if !bridge.borrow_mut().begin() {
+        return false;
+    }
+    let got = t.fetch().await;
+    if let Some(got) = &got {
+        let taken = bridge.borrow_mut().read_again(&got.decisions, &desired());
+        take(&taken);
+    }
+    bridge.borrow_mut().finish();
+    got.is_some()
+}
+
 #[cfg(test)]
 mod tests;

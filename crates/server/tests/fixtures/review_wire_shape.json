@@ -727,6 +727,7 @@
       "held": "number",
       "ignored": "number",
       "merged": "number",
+      "no_decision": "number",
       "tech_debt": "number",
       "total": "number",
       "unresolved": "number"
@@ -994,6 +995,7 @@
           "escalated": "number",
           "held": "number",
           "new_since_decision": "number",
+          "no_decision": "number",
           "outliers": "number",
           "sites": "number",
           "stale": "number",

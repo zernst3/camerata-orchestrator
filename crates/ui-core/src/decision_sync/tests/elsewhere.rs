@@ -208,3 +208,48 @@ fn a_store_that_cannot_be_read_again_leaves_the_refusal_standing() {
     assert_eq!(out.kept_count(), 1);
     assert!(out.refused.is_empty());
 }
+
+/// #1716: a lane of Review decides while the Queue is away; the Queue reads the store when it is
+/// back, and sends nothing.
+#[test]
+fn a_queue_that_comes_back_shows_what_review_decided_and_keeps_its_own_waiting_change() {
+    let store = FakeStore::new(vec![record("d1", "k1", DecisionState::Confirmed, "")]);
+    let queue = Window::open(&store);
+    store.elsewhere("d2", "k2", DecisionState::Ignored, "fixture");
+    block_on(store.revoke("d1")).unwrap();
+    let waiting = disp(TriageState::TechDebt, "");
+    queue
+        .screen
+        .borrow_mut()
+        .insert("k3".to_string(), waiting.clone());
+    let records = store.decisions.borrow().len();
+    let read = block_on(follow_store(
+        &queue.bridge,
+        &store,
+        || queue.screen.borrow().clone(),
+        |rows| take_rows(&mut queue.screen.borrow_mut(), rows),
+    ));
+    assert!(read);
+    assert_eq!(queue.shows("k1"), None);
+    assert_eq!(
+        queue.shows("k2"),
+        Some(disp(TriageState::Ignored, "fixture"))
+    );
+    assert_eq!(queue.shows("k3"), Some(waiting));
+    assert_eq!(store.decisions.borrow().len(), records, "nothing was sent");
+    // The waiting change is stored by the next sync, and nothing else is.
+    let out = queue.sync(&store);
+    assert_eq!(out.posted.len(), 1);
+    assert!(out.taken.is_empty(), "{out:?}");
+}
+
+#[test]
+fn nothing_is_read_while_a_sync_runs() {
+    let store = FakeStore::new(Vec::new());
+    let queue = Window::open(&store);
+    assert!(queue.bridge.borrow_mut().begin());
+    let read = block_on(follow_store(&queue.bridge, &store, HashMap::new, |_| {
+        panic!("nothing was read")
+    }));
+    assert!(!read);
+}

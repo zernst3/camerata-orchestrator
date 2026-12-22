@@ -1070,19 +1070,11 @@ impl DecisionSync {
             project_id: self.project_id.peek().clone(),
         };
         let sites = self.sites;
-        let taken = self.taken;
         let out = camerata_ui_core::decision_sync::sync_decisions(
             &self.bridge,
             &transport,
             || dispositions.peek().clone(),
-            |rows| {
-                if rows.is_empty() {
-                    return;
-                }
-                let (mut screen, mut taken) = (dispositions, taken);
-                screen.with_mut(|shown| camerata_ui_core::decisions::take_rows(shown, rows));
-                taken.set(rows.to_vec());
-            },
+            |rows| self.draw(dispositions, rows),
             |key| {
                 sites
                     .peek()
@@ -1095,7 +1087,51 @@ impl DecisionSync {
         say_kept(self.toasts, out.kept_count());
         out
     }
+
+    /// Show the decisions made in Review since the Queue was last on the screen (#1716), so the
+    /// two never count apart. Waits for a sync that is under way.
+    pub(super) async fn follow(
+        &self,
+        dispositions: Signal<std::collections::HashMap<String, Disposition>>,
+    ) {
+        let transport = HttpDecisions {
+            project_id: self.project_id.peek().clone(),
+        };
+        for _ in 0..FOLLOW_TRIES {
+            let read = camerata_ui_core::decision_sync::follow_store(
+                &self.bridge,
+                &transport,
+                || dispositions.peek().clone(),
+                |rows| self.draw(dispositions, rows),
+            )
+            .await;
+            if read {
+                return;
+            }
+            tokio::time::sleep(FOLLOW_WAIT).await;
+        }
+    }
+
+    /// Put the rows that took the store's decision on the screen.
+    fn draw(
+        &self,
+        mut dispositions: Signal<std::collections::HashMap<String, Disposition>>,
+        rows: &[camerata_ui_core::decisions::TakenRow],
+    ) {
+        if rows.is_empty() {
+            return;
+        }
+        dispositions.with_mut(|shown| camerata_ui_core::decisions::take_rows(shown, rows));
+        let mut taken = self.taken;
+        taken.set(rows.to_vec());
+    }
 }
+
+/// How often, and how far apart, the Queue asks for the store's decisions after Review closes when
+/// a sync is under way or the store does not answer. The write-through names what the screen has of
+/// a row, so a Queue left behind after that still writes over nothing (#1713).
+const FOLLOW_TRIES: usize = 20;
+const FOLLOW_WAIT: std::time::Duration = std::time::Duration::from_millis(250);
 
 /// Read the decision store into the screen: migrate an old draft's dispositions once the server
 /// can, show the decisions with the queued changes over them, and set the banner when the store

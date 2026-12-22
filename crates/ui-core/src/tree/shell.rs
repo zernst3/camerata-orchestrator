@@ -7,7 +7,7 @@
 
 use camerata_api_types::review_view::{FixHeadline, LaneCounts, ReviewCounts, TaskHeadline};
 
-use crate::progress::progress_text;
+use crate::progress::{progress_text, NOTHING_LEFT};
 use crate::triage::TriageCounts;
 
 use super::thousands;
@@ -124,14 +124,13 @@ pub fn lane_for_key(key: &str, ctrl_alt_meta: bool, text_focused: bool) -> Optio
 
 /// The triage tally behind the strip.
 pub fn triage_counts(c: &ReviewCounts) -> TriageCounts {
-    TriageCounts {
-        unresolved: c.unresolved,
-        confirmed: c.confirmed,
-        ignored: c.ignored,
-        tech_debt: c.tech_debt,
-        false_positive: c.false_positive,
-        merged: c.merged,
-    }
+    (*c).into()
+}
+
+/// What the strip says once the review is done (#1716): every row that needs a decision has one and
+/// the release gate holds nothing. Nothing to say for an inspection with no such row.
+pub fn done_text(c: &ReviewCounts) -> Option<&'static str> {
+    (c.total > 0 && c.unresolved == 0 && c.held == 0).then_some(NOTHING_LEFT)
 }
 
 /// The strip's counts text: the Queue's own words ([`progress_text`]), nothing counted here.
@@ -194,7 +193,7 @@ pub const NOT_GROUP_REVIEWED: &str =
 
 /// Whether a run has nothing in it: no sites, so the screens show their empty state.
 pub fn is_empty_run(c: &ReviewCounts) -> bool {
-    c.total == 0
+    c.total == 0 && c.no_decision == 0
 }
 
 #[cfg(test)]
@@ -286,6 +285,7 @@ mod tests {
             tech_debt: 15,
             merged: 0,
             held: 3,
+            no_decision: 0,
         };
         assert_eq!(
             strip_text(&counts),
@@ -305,6 +305,33 @@ mod tests {
         );
         assert!(!is_empty_run(c));
         assert!(is_empty_run(&ReviewCounts::default()));
+    }
+
+    /// #1716: Review says so when nothing is left, and not while the release gate holds a row.
+    #[test]
+    fn the_strip_says_when_nothing_is_left() {
+        let done = ReviewCounts {
+            total: 2,
+            confirmed: 2,
+            no_decision: 26,
+            ..ReviewCounts::default()
+        };
+        assert_eq!(done_text(&done), Some("Nothing is left to decide"));
+        assert!(strip_text(&done).ends_with("26 rows need no decision"));
+        assert_eq!(done_text(&ReviewCounts { held: 1, ..done }), None);
+        assert_eq!(
+            done_text(&ReviewCounts {
+                unresolved: 1,
+                ..done
+            }),
+            None
+        );
+        let none = ReviewCounts {
+            no_decision: 3,
+            ..ReviewCounts::default()
+        };
+        assert_eq!(done_text(&none), None);
+        assert!(!is_empty_run(&none), "there is an inspection to show");
     }
 
     #[test]

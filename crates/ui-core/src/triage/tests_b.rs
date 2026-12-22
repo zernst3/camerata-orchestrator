@@ -866,3 +866,38 @@ fn req_pass2_11_focusing_an_off_screen_row_degrades_to_the_clamp() {
     let c = RowCursor::focused_on("zzz").resolve(&ks);
     assert_eq!(c.key(), Some("a"));
 }
+
+/// #1716: the Queue's rows are the rows that need a decision, by one rule in one place, and the
+/// count of the whole inspection names the others apart.
+#[test]
+fn the_progress_count_names_the_rows_that_need_no_decision_apart() {
+    let real = defect("SQL-INJECTION-1", "critical");
+    let all = vec![
+        real.clone(),
+        defect("SQL-INJECTION-2", "high"),
+        convention("ALREADY-GOOD-1"),
+        no_convention("SPLIT-1"),
+        not_assessed("UNRUN-1"),
+    ];
+    for f in &all {
+        assert_eq!(
+            kind_surface(f) == KindSurface::Queue,
+            camerata_api_types::audit::FindingKind::needs_a_decision(f.kind.as_ref()),
+            "{}",
+            f.rule_id
+        );
+    }
+    let mut m = TriageModel::new();
+    m.confirm(std::slice::from_ref(&real));
+    let counts = m.progress(&all);
+    assert_eq!((counts.outstanding(), counts.total()), (1, 2));
+    assert_eq!(counts.no_decision, 3);
+    // Over the Queue's own rows the two ways of counting agree.
+    let queue = findings_on_surface(&all, KindSurface::Queue);
+    assert_eq!(m.counts(&queue), m.progress(&queue));
+    assert_eq!(
+        crate::progress::progress_text(counts),
+        "Undecided 1 of 2 \u{b7} Confirmed 1 \u{b7} Ignored 0 \u{b7} FP 0 \u{b7} Tech debt 0 \
+         \u{b7} 3 rows need no decision"
+    );
+}

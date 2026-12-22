@@ -206,6 +206,7 @@ async fn seed_review_loads_a_fixture_run_with_its_overlays() {
             tech_debt: 1,
             merged: 1,
             held: 11,
+            no_decision: 0,
         }
     );
     assert!(shell.group_reviewed);

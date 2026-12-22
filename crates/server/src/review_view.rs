@@ -30,7 +30,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use camerata_api_types::decisions::{Decision, DecisionState};
+use camerata_api_types::decisions::Decision;
 use camerata_api_types::edits::Edit;
 use camerata_api_types::project::{ReviewSettings, STAGE2_DEFAULT_MODEL};
 use camerata_api_types::review::{
@@ -39,8 +39,9 @@ use camerata_api_types::review::{
 use camerata_api_types::review_view::{
     EngineCheckSettingsView, EngineCheckVerdict, EscalationBudgetOutcome, EscalationBudgetReq,
     EscalationSettingsView, ExportGateView, HoldReason, LaneCounts, MovedFromView, ReviewCounts,
-    ReviewSettingsView, ReviewShellView, SettingsLimits, StageModelsView, StaleSummary,
-    ESCALATION_FLOOR_MAX, ESCALATION_RATE_MAX, SAMPLE_SIZE_MAX, SAMPLE_SIZE_SUGGESTED,
+    ReviewSettingsView, ReviewShellView, RowStanding, SettingsLimits, StageModelsView,
+    StaleSummary, ESCALATION_FLOOR_MAX, ESCALATION_RATE_MAX, SAMPLE_SIZE_MAX,
+    SAMPLE_SIZE_SUGGESTED,
 };
 
 use crate::decisions::{apply_to, AppliedDecisions};
@@ -57,6 +58,8 @@ mod tree;
 
 #[cfg(test)]
 mod needs_own_tests;
+#[cfg(test)]
+mod no_decision_tests;
 #[cfg(test)]
 mod promoted_tests;
 #[cfg(test)]
@@ -378,28 +381,19 @@ impl<'a> ReviewComposer<'a> {
 
     /// `GET /api/projects/:id/review`.
     pub fn shell(&self) -> ReviewShellView {
-        let mut counts = ReviewCounts {
-            total: self.report.findings.len(),
-            ..ReviewCounts::default()
-        };
+        let mut counts = ReviewCounts::tally(self.report.findings.iter().map(|f| {
+            let decision = self
+                .standings
+                .get(&f.site_key)
+                .and_then(|s| s.decision.as_ref());
+            (f.kind.as_ref(), RowStanding::of(decision.map(|d| &d.state)))
+        }));
         let mut stale = StaleSummary {
             stale_edits: self.inputs.reviewed.stale_edits().len(),
             ..StaleSummary::default()
         };
         for f in &self.report.findings {
             let standing = self.standings.get(&f.site_key);
-            match standing.and_then(|s| s.decision.as_ref()).map(|d| &d.state) {
-                None => counts.unresolved += 1,
-                Some(DecisionState::Confirmed) => counts.confirmed += 1,
-                Some(DecisionState::Ignored) => counts.ignored += 1,
-                Some(DecisionState::FalsePositive) => counts.false_positive += 1,
-                Some(DecisionState::TechDebtNow | DecisionState::TechDebtLater) => {
-                    counts.tech_debt += 1;
-                }
-                Some(DecisionState::MergedInto(_)) => counts.merged += 1,
-                // A restore is not a ruling; the standing never carries one.
-                Some(DecisionState::EngineRestored) => counts.unresolved += 1,
-            }
             if let Some(s) = standing {
                 stale.stale_decisions += usize::from(s.stale.is_some());
                 stale.new_since_decision += usize::from(s.new_since_decision.is_some());

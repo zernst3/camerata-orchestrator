@@ -566,6 +566,7 @@ fn counts_tallies_every_bucket() {
             tech_debt: 1,
             false_positive: 1,
             merged: 0,
+            no_decision: 0,
         }
     );
     assert_eq!(m.counts(&all).total(), 5);

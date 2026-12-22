@@ -115,6 +115,7 @@ pub enum CountKind {
     Stale,
     Held,
     Decided,
+    NoDecision,
 }
 
 /// How a counts term is coloured: a node with an escalation shows its count in amber, one with
@@ -168,6 +169,16 @@ pub fn count_terms(c: &NodeCountsView) -> Vec<CountTerm> {
     push(CountKind::Stale, CountTone::Plain, c.stale, "stale");
     push(CountKind::Held, CountTone::Red, c.held, "held");
     push(CountKind::Decided, CountTone::Plain, c.decided, "decided");
+    push(
+        CountKind::NoDecision,
+        CountTone::Plain,
+        c.no_decision,
+        if c.no_decision == 1 {
+            "needs no decision"
+        } else {
+            "need no decision"
+        },
+    );
     terms
 }
 
@@ -180,9 +191,10 @@ pub fn counts_line(c: &NodeCountsView) -> String {
         .join(" \u{b7} ")
 }
 
-/// Every site of the node is decided, so its header shows a green check before its label.
+/// Nothing is left to decide in the node, so its header shows a green check before its label:
+/// every site is decided, or needs no decision (#1716).
 pub fn is_fully_decided(c: &NodeCountsView) -> bool {
-    c.sites > 0 && c.decided >= c.sites
+    c.sites > 0 && c.decided + c.no_decision >= c.sites
 }
 
 // ── Chips ─────────────────────────────────────────────────────────────────────────────────
@@ -570,6 +582,14 @@ pub fn decision_cell(row: &SiteRow) -> DecisionCell {
                 tone: DecisionTone::Decided,
                 inherited: d.inherited_from.is_some(),
                 note: None,
+            }
+        }
+        None if row.held.is_none() && !FindingKind::needs_a_decision(row.kind.as_ref()) => {
+            DecisionCell {
+                label: "Needs no decision".to_string(),
+                tone: DecisionTone::Unresolved,
+                inherited: false,
+                note: place::carried_decision_note(row),
             }
         }
         None => DecisionCell {

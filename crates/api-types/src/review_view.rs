@@ -554,7 +554,8 @@ pub struct SiteRow {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ReviewCounts {
-    /// Every site of the run, thrown-out rows excluded.
+    /// Every site of the run that needs a decision, thrown-out rows excluded. The rows that need
+    /// none are in `no_decision`.
     pub total: usize,
     pub unresolved: usize,
     pub confirmed: usize,
@@ -564,6 +565,63 @@ pub struct ReviewCounts {
     pub merged: usize,
     /// Rows the release gate refuses without a decision.
     pub held: usize,
+    /// Rows that need no decision (#1716): conventions and rules that were not assessed. In none
+    /// of the counts above.
+    #[serde(default)]
+    pub no_decision: usize,
+}
+
+/// Where a row stands in the review, as the counts put it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RowStanding {
+    Undecided,
+    Confirmed,
+    Ignored,
+    FalsePositive,
+    TechDebt,
+    Merged,
+}
+
+impl RowStanding {
+    /// The standing of a row with this live decision. A restore is not a ruling.
+    pub fn of(decision: Option<&DecisionState>) -> Self {
+        match decision {
+            None | Some(DecisionState::EngineRestored) => Self::Undecided,
+            Some(DecisionState::Confirmed) => Self::Confirmed,
+            Some(DecisionState::Ignored) => Self::Ignored,
+            Some(DecisionState::FalsePositive) => Self::FalsePositive,
+            Some(DecisionState::TechDebtNow | DecisionState::TechDebtLater) => Self::TechDebt,
+            Some(DecisionState::MergedInto(_)) => Self::Merged,
+        }
+    }
+}
+
+impl ReviewCounts {
+    /// THE count of a review (#1716): every row once, by its kind and where it stands. The Queue
+    /// and Review both read it, so they cannot name two numbers for one inspection. A row that
+    /// needs no decision is counted as that, whatever a group decision recorded on it. `held` is
+    /// the release gate's to fill.
+    pub fn tally<'a>(
+        rows: impl IntoIterator<Item = (Option<&'a FindingKind>, RowStanding)>,
+    ) -> Self {
+        let mut counts = Self::default();
+        for (kind, standing) in rows {
+            if !FindingKind::needs_a_decision(kind) {
+                counts.no_decision += 1;
+                continue;
+            }
+            counts.total += 1;
+            *match standing {
+                RowStanding::Undecided => &mut counts.unresolved,
+                RowStanding::Confirmed => &mut counts.confirmed,
+                RowStanding::Ignored => &mut counts.ignored,
+                RowStanding::FalsePositive => &mut counts.false_positive,
+                RowStanding::TechDebt => &mut counts.tech_debt,
+                RowStanding::Merged => &mut counts.merged,
+            } += 1;
+        }
+        counts
+    }
 }
 
 /// The Fixes of the run as the client report counts them (#626): the Fixes to do by the severity
@@ -701,6 +759,10 @@ pub struct NodeCountsView {
     pub decided: usize,
     /// Sites the group reviewer did not place in a sub-group.
     pub unplaced: usize,
+    /// Undecided sites that need no decision (#1716): conventions and rules that were not
+    /// assessed.
+    #[serde(default)]
+    pub no_decision: usize,
 }
 
 /// A group decision standing on a node (spec section 5: the node head's decided state).

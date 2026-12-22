@@ -155,6 +155,29 @@ fn indentation_is_zero_sixteen_thirty_two() {
     assert_eq!(indent_px(TreeLevel::Subgroup), 32);
 }
 
+/// #1716: a rule that was not assessed is nothing to decide, on the node and on the row.
+#[test]
+fn a_site_that_needs_no_decision_is_not_counted_as_left() {
+    let c = NodeCountsView {
+        sites: 3,
+        decided: 2,
+        no_decision: 1,
+        ..NodeCountsView::default()
+    };
+    assert!(is_fully_decided(&c));
+    assert_eq!(
+        counts_line(&c),
+        "3 sites \u{b7} 2 decided \u{b7} 1 needs no decision"
+    );
+    let mut row = plain_row();
+    assert_eq!(decision_cell(&row).label, "Unresolved");
+    row.kind = serde_json::from_value(serde_json::json!({
+        "kind": "not_assessed", "reason": "tool_failed", "reason_detail": "x"
+    }))
+    .unwrap();
+    assert_eq!(decision_cell(&row).label, "Needs no decision");
+}
+
 #[test]
 fn a_node_is_fully_decided_only_when_every_site_is() {
     let mut c = NodeCountsView {

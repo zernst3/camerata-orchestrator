@@ -624,6 +624,9 @@ pub(crate) fn row_waiting_reason(
     )
 }
 
+/// The label of a rule that could not be completed (#1716): the Not checked sheet's word.
+pub(crate) const NOT_CHECKED_LABEL: &str = "Not checked (needs no decision)";
+
 /// The disposition label of a row as the exports print it: a merged row's pointer, else a row the
 /// reviewer decided by changing its severity themselves ("Severity set by the reviewer"), else
 /// [`disposition_label`]. A severity edit is the row's decision (Zach, 2026-11-20), so it must not
@@ -638,6 +641,17 @@ pub(crate) fn row_disposition_label(
 ) -> String {
     if let Some(label) = overlay::merged_label(f) {
         return label.to_string();
+    }
+    // A rule that could not be completed is nobody's decision to make (#1716): the Queue and Review
+    // ask for none, and the package says the same.
+    if disposition == Disposition::Unresolved
+        && bucket == "informational"
+        && matches!(
+            f.kind,
+            Some(camerata_api_types::audit::FindingKind::NotAssessed(_))
+        )
+    {
+        return NOT_CHECKED_LABEL.to_string();
     }
     if disposition == Disposition::Unresolved
         && overlay::reviewer_edited_field(f, camerata_api_types::edits::EditField::Severity)

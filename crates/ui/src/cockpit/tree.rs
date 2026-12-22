@@ -515,7 +515,7 @@ fn NodeRow(
                 if open { "v" } else { ">" }
             }
             if decided {
-                span { class: "tree-check", title: "Every site here is decided", "\u{2713}" }
+                span { class: "tree-check", title: "Nothing is left to decide here", "\u{2713}" }
             }
             span { class: "tree-label", title: "{node.label}", "{node.label}" }
             if n_flags > 0 {
@@ -931,6 +931,7 @@ fn NodeSide(
                 if c.stale > 0 { span { "Stale {thousands(c.stale)}" } }
                 if c.held > 0 { span { class: "count-red", "Held {thousands(c.held)}" } }
                 span { "Decided {thousands(c.decided)}" }
+                if c.no_decision > 0 { span { "Need no decision {thousands(c.no_decision)}" } }
             }
             if let Some(note) = decision_note {
                 p { class: "node-decision", "{note}" }

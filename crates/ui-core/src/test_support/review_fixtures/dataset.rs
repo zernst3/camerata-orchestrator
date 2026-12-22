@@ -1832,6 +1832,7 @@ fn assemble(
             tech_debt,
             merged,
             held: held_rows.len(),
+            no_decision: 0,
         },
         // Three Fixes to do (one critical, two high) and one accepted: what the report states.
         fixes: camerata_api_types::review_view::FixHeadline {

@@ -1,4 +1,5 @@
 use super::*;
+use camerata_api_types::review_view::{ReviewCounts, RowStanding};
 
 /// The framework-agnostic onboarding-triage state machine. Owns the finding -> disposition map
 /// plus the currently-viewed triage table, and exposes the pure transitions + derivations the
@@ -131,6 +132,18 @@ impl TriageModel {
             .collect()
     }
 
+    /// Where the review of `findings` (every row of the inspection) stands: the count Review reads
+    /// too ([`ReviewCounts::tally`], #1716), so the two screens name one number. The rows that
+    /// need no decision are counted apart.
+    pub fn progress(&self, findings: &[FindingView]) -> TriageCounts {
+        ReviewCounts::tally(
+            findings
+                .iter()
+                .map(|f| (f.kind.as_ref(), standing_of(self.state_of(f)))),
+        )
+        .into()
+    }
+
     /// Tally every disposition over `findings` — see [`TriageCounts`].
     ///
     /// `findings` must already be the QUEUE row set ([`findings_on_surface`] with
@@ -174,6 +187,34 @@ pub struct TriageCounts {
     /// Rows merged into another row. Decided, so never outstanding; not a triage table (see
     /// [`TriageState::MergedInto`]).
     pub merged: usize,
+    /// Rows that need no decision (#1716). In no other count, the total included.
+    pub no_decision: usize,
+}
+
+/// A table's state as the shared count reads it.
+fn standing_of(state: TriageState) -> RowStanding {
+    match state {
+        TriageState::Unresolved => RowStanding::Undecided,
+        TriageState::Confirmed => RowStanding::Confirmed,
+        TriageState::Ignored => RowStanding::Ignored,
+        TriageState::FalsePositive => RowStanding::FalsePositive,
+        TriageState::TechDebt => RowStanding::TechDebt,
+        TriageState::MergedInto => RowStanding::Merged,
+    }
+}
+
+impl From<ReviewCounts> for TriageCounts {
+    fn from(c: ReviewCounts) -> Self {
+        Self {
+            unresolved: c.unresolved,
+            confirmed: c.confirmed,
+            ignored: c.ignored,
+            tech_debt: c.tech_debt,
+            false_positive: c.false_positive,
+            merged: c.merged,
+            no_decision: c.no_decision,
+        }
+    }
 }
 
 impl TriageCounts {

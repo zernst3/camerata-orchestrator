@@ -65,8 +65,26 @@ pub fn progress_text(counts: TriageCounts) -> String {
             counts.merged
         ));
     }
+    if let Some(note) = no_decision_text(counts.no_decision) {
+        text.push_str(&format!(" \u{b7} {note}"));
+    }
     text
 }
+
+/// The rows the counts leave out (#1716), `None` when there are none.
+pub fn no_decision_text(n: usize) -> Option<String> {
+    match n {
+        0 => None,
+        1 => Some("1 row needs no decision".to_string()),
+        n => Some(format!(
+            "{} rows need no decision",
+            crate::tree::thousands(n)
+        )),
+    }
+}
+
+/// Every row that needs a decision has one.
+pub const NOTHING_LEFT: &str = "Nothing is left to decide";
 
 #[cfg(test)]
 mod tests {

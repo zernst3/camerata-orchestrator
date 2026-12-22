@@ -596,13 +596,33 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
     let mut site_labels = use_signal(std::collections::HashMap::<String, String>::new);
     // The rows that took a decision made elsewhere, for the Queue table (#1713).
     let taken_rows = use_signal(Vec::<camerata_ui_core::decisions::TakenRow>::new);
-    use_context_provider(|| DecisionSync {
+    let decision_sync = use_context_provider(|| DecisionSync {
         bridge: decision_bridge.clone(),
         project_id: bridge_pid,
         sites: site_labels,
         taken: taken_rows,
         toasts,
     });
+    // The Queue comes back from Review with the decisions made there (#1716).
+    {
+        // What the write counter stood at when Review opened; `None` while it is closed.
+        let mut opened_at = use_signal(|| None::<u32>);
+        use_effect(move || {
+            let open = review_open();
+            let was = *opened_at.peek();
+            match (open, was) {
+                (true, None) => opened_at.set(Some(*review_refresh.peek())),
+                (false, Some(writes)) => {
+                    opened_at.set(None);
+                    if *review_refresh.peek() != writes {
+                        let sync = decision_sync.clone();
+                        spawn(async move { sync.follow(dispositions).await });
+                    }
+                }
+                _ => {}
+            }
+        });
+    }
     use_context_provider(|| draft_loaded);
     {
         let report_repos = report.repos.clone();
@@ -866,7 +886,9 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
         dispositions: dispositions.read().clone(),
         triage_view: triage_view(),
     };
-    let triage_counts: TriageCounts = triage_model.counts(&queue_findings);
+    // One count for the Queue and Review (#1716): the rows of the informational panels are named
+    // apart, as rows that need no decision.
+    let triage_counts: TriageCounts = triage_model.progress(&findings);
     // The same tally per repo, shown under the tabs when the scan covers several repos.
     let repo_counts: Vec<(String, TriageCounts)> = triage_model.counts_by_repo(&queue_findings);
 

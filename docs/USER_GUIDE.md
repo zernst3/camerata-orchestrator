@@ -1570,6 +1570,10 @@ Alt or Cmd held.
 **The progress strip.** Under the tabs one line says where the review stands, for example
 `Undecided 1,204 of 30,112 · Confirmed 27,900 · Ignored 600 · FP 310 · Tech debt 98 · Held 3`.
 `FP` is false positive. `Merged N` appears once a row is merged.
+The Queue shows the same line with the same numbers. Rows that need no decision (a convention, no
+convention or a rule that was not assessed) are not counted in it: the line ends with, for example,
+`26 rows need no decision`. When every other row is decided and nothing is held from export, the
+Review line says `Nothing is left to decide`.
 After the counts the strip states the work in Tasks, as the client package does, for example
 `2 Tasks to do: 1 critical and 1 high, covering 3 Fixes`. A Task is one thing a developer needs to
 do; it covers one or more Fixes and counts once, at its highest severity. The line is left out when
