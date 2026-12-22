@@ -1406,10 +1406,16 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
                 rsx! {
                     ProposedRulesTable {
                         // Key on the viewed repo + custom signature so switching repos OR adding/
-                        // editing/deleting a custom rule remounts the table with the change.
+                        // editing/deleting a custom rule remounts the table with the change. The
+                        // key is the whole block's: the Start panel below remounts with the table.
                         key: "{view_repo}\u{1f}{custom_sig}",
+                        rules: visible_rules.clone(),
+                        view_repo: view_repo.clone(),
+                        repo_selection,
+                    }
+                    StartPanel {
                         rules: visible_rules,
-                        all_rules,
+                        all_rules: all_rules.clone(),
                         view_repo,
                         repo_selection,
                         findings: findings.clone(),
@@ -1510,12 +1516,13 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
                                 }
                             });
                         },
+                        ExportProposedRulesCsv { rules: all_rules }
                     }
                 }
             }
 
             // ── 2. Inspect: the run block, the estimate, the progress and the cost ──────────
-            // The Inspect button is the rules table's (above); it acts on the ticked rules and on
+            // The Inspect button is the Start panel's (above); it acts on the ticked rules and on
             // the choices here. The explanations live behind the "?" buttons.
             div { class: "audit-cta",
                 p { class: "scan-section-h", "2. Inspect" }

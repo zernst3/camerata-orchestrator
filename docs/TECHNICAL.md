@@ -13219,6 +13219,22 @@ The brownfield audit findings table and the proposed-rules table use
 rendered with `Table` / `CellRenderer` / `RowCellRenderer`. The cockpit overrides
 chorale's CSS variables to match the app's warm terracotta palette.
 
+**The rules table and the Start panel (#1591).** On the inspection screen `ProposedRulesTable`
+(`rules/proposed_table.rs`) only picks rules. `StartPanel` (`scan/start_panel.rs`), mounted by
+`scan_results.rs` right below it, holds the missing source notice, the read limit notice, **Inspect
+code against selected rules**, **Add rules to repo(s)** with its overwrite confirm, **Open governance
+PR** and the note under them. The two share one signal, `repo_selection` (repository to ticked rule
+ids, saved in the onboarding draft). The table writes it on every tick, once the draft has been
+restored (`draft_loaded`, then its own one-shot restore). The panel only reads it and holds no table
+handle, so it acts on the same ticks with no rules table on the page. While the map has no entry for
+the repository in view, `ticked_rule_ids` gives both the recommended rules; an empty entry means
+every rule was unticked. `unresolved_rule_ids` gives the table's warning and the hint on the two
+buttons. Start is held while a run is going, by a missing source and by an exclusion pattern that
+matches nothing or cannot be checked (`OverLimitBlock::blocks`); a file over the read limit is a
+warning only. **Export CSV** is the table's own (`ExportProposedRulesCsv`), which `scan_results.rs`
+passes to the panel as its child so it stays last in the same row. One key, on the block that holds
+both, remounts the pair when the repository in view or the custom rules change.
+
 **Group headers (#800).** `CamerataTable` forwards chorale's `group_header_renderer`, and the Queue
 uses it. The Queue groups by the rule id (`RULE_COLUMN`, the `type` column), then the file; the
 old hidden `RULE_GROUP_COLUMN` (whose value was the deviation sentence, just to get the text onto

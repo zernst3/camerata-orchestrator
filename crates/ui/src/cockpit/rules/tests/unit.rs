@@ -1,8 +1,9 @@
 use super::{
-    applied_rule_columns, apply_repos_to_ruleset, corpus_columns, custom_columns,
+    applied_rule_columns, apply_repos_to_ruleset, chosen_key, corpus_columns, custom_columns,
     domain_from_rule_id, is_inline_only_rule_id, resolve_selection_repos, rule_columns,
-    selection_key, AppliedRuleRow, CellValue, ColumnId, CustomRuleView, ProposedRuleView,
-    RuleOptionView, RuleSelectionView, SelectionBucket, SINGLE_REPO_SELECTION_KEY,
+    selection_key, ticked_rule_ids, unresolved_rule_ids, AppliedRuleRow, CellValue, ColumnId,
+    CustomRuleView, ProposedRuleView, RuleOptionView, RuleSelectionView, SelectionBucket,
+    SINGLE_REPO_SELECTION_KEY,
 };
 
 /// Find a column by its `ColumnId` string and run its `accessor` against `row`,
@@ -1052,3 +1053,67 @@ fn effective_auto_recommended_honors_server_flag_only() {
 }
 
 // (default_draft_is_draft_and_drives_serde_default moved to camerata-ui-core::rules.)
+
+// ── The ticks the rules table opens with and the Start panel acts on (#1591) ─────────────────
+
+fn tick_rule(id: &str, recommended: bool, options: bool) -> ProposedRuleView {
+    let options = if options {
+        serde_json::json!([{ "id": "a", "label": "A", "directive": "Do A" }])
+    } else {
+        serde_json::json!([])
+    };
+    serde_json::from_value(serde_json::json!({
+        "id": id, "title": id, "kind": "semantic", "is_auto_recommended": recommended,
+        "options": options,
+    }))
+    .expect("a rule")
+}
+
+fn ticks_of(entries: &[(&str, &[&str])]) -> std::collections::HashMap<String, Vec<String>> {
+    entries
+        .iter()
+        .map(|(repo, ids)| {
+            let ids = ids.iter().map(|id| (*id).to_string()).collect();
+            ((*repo).to_string(), ids)
+        })
+        .collect()
+}
+
+#[test]
+fn ticked_rule_ids_is_the_saved_entry_or_the_recommended_rules_while_there_is_none() {
+    let rules = [
+        tick_rule("R-1", true, false),
+        tick_rule("R-2", false, false),
+    ];
+    let none = ticks_of(&[]);
+    assert_eq!(ticked_rule_ids(&none, "", &rules), ["R-1"]);
+    let saved = ticks_of(&[(SINGLE_REPO_SELECTION_KEY, &["R-2"]), ("me/web", &[])]);
+    assert_eq!(ticked_rule_ids(&saved, "", &rules), ["R-2"]);
+    // Every rule unticked is an answer of its own, never the recommended rules again.
+    assert!(ticked_rule_ids(&saved, "me/web", &rules).is_empty());
+    assert_eq!(ticked_rule_ids(&saved, "me/api", &rules), ["R-1"]);
+}
+
+#[test]
+fn unresolved_rule_ids_names_ticked_rules_of_every_repo_with_no_alternative_chosen() {
+    let rules = [
+        tick_rule("R-3", false, true),
+        tick_rule("R-1", false, true),
+        tick_rule("R-2", false, false),
+    ];
+    let saved = ticks_of(&[("me/api", &["R-2"]), ("me/web", &["R-3"])]);
+    let mut chosen = std::collections::HashMap::new();
+    let live = ["R-1".to_string(), "R-2".to_string()];
+    // The ticks given for the repo in view win over its entry in the map; the other repo's count.
+    assert_eq!(
+        unresolved_rule_ids(&rules, &saved, "me/api", &live, "me/api", &chosen),
+        ["R-1", "R-3"]
+    );
+    // One repository: only its own ticks, whatever else the map holds.
+    assert_eq!(
+        unresolved_rule_ids(&rules, &saved, "", &live, "me/api", &chosen),
+        ["R-1"]
+    );
+    chosen.insert(chosen_key("me/api", "R-1"), "a".to_string());
+    assert!(unresolved_rule_ids(&rules, &saved, "", &live, "me/api", &chosen).is_empty());
+}

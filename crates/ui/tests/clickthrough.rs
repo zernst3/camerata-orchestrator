@@ -108,6 +108,10 @@ mod anchor;
 #[path = "clickthrough/anthropic_key.rs"]
 mod anthropic_key;
 
+/// #1591: Start is held and released as before from its own panel; ticks come back per repository.
+#[path = "clickthrough/start_panel.rs"]
+mod start_panel;
+
 /// #1007: the Queue table's undo bar says a decision replaced an earlier one.
 #[path = "clickthrough/queue_replaced.rs"]
 mod queue_replaced;
