@@ -1,6 +1,6 @@
 id = "RUST-DIOXUS-7"
-version = 4
-title = "Event handlers are move closures in templates; callback props use the framework EventHandler type"
+version = 5
+title = "Event handlers are move closures in templates; callback props use the framework EventHandler or Callback type"
 domain = "rust:dioxus"
 layer = "framework"
 enforcement = "structured"
@@ -12,14 +12,14 @@ verification = "grounded"
 [decision]
 question = "How are event handlers and callback props defined in Dioxus components?"
 default = "event-handlers-are-move-closures-in-templates"
-why = "Bare closure types in props break the equality derive that the framework uses for component diffing, because closures are not comparable. The result is one of two failures: either compilation breaks, or diffing degrades to always-re-render and the resulting performance regression hides under unrelated symptoms. The framework's EventHandler type is the designed-for-purpose abstraction; it composes with the props derive cleanly and produces the correct comparison semantics. Using a boxed function-trait object as the callback prop type breaks the equality derive on the props struct, and component diffing degrades to always-re-render every time the parent updates. Indirecting through callback IDs registered in a central table is drastically more complex than the framework-native event handler type and loses type-safety on the call site, since the table erases the value type the handler delivers. Synchronous function-pointer props work only for stateless callbacks and do not compose with closures that capture signals or other state, which is most real callbacks in a reactive UI."
+why = "Bare closure types in props break the equality derive that the framework uses for component diffing, because closures are not comparable. The result is one of two failures: either compilation breaks, or diffing degrades to always-re-render and the resulting performance regression hides under unrelated symptoms. The framework's EventHandler type is the designed-for-purpose abstraction; it composes with the props derive cleanly and produces the correct comparison semantics. Using a boxed function-trait object as the callback prop type breaks the equality derive on the props struct, so the code does not compile. Indirecting through callback IDs registered in a central table is drastically more complex than the framework-native event handler type and loses type-safety on the call site, since the table erases the value type the handler delivers. Synchronous function-pointer props work only for stateless callbacks and do not compose with closures that capture signals or other state, which is most real callbacks in a reactive UI."
 
 [[option]]
 id = "event-handlers-are-move-closures-in-templates"
-label = "Event handlers are move closures in templates; callback props use the framework EventHandler type"
-directive = "Inline event handlers in the template are move closures, because the closure outlives the template expression and must own any state it captures. The framework's signal type is copyable, so capture is cheap. When a component exposes a callback as a prop, the prop is typed as the framework's EventHandler type parameterized by the value the callback delivers; the parent receives it as part of the props derive. The child invokes it through the call method. Bare function-trait closures, boxed function-trait objects and bare function pointers in props are forbidden because they break the prop derives that the diffing pipeline depends on."
+label = "Event handlers are move closures in templates; callback props use the framework EventHandler or Callback type"
+directive = "Inline event handlers in the template are move closures, because the closure outlives the template expression and must own any state it captures. The framework's signal type is copyable, so capture is cheap. When a component exposes a callback as a prop, the prop is typed as the framework's EventHandler type parameterized by the value the callback delivers; the parent receives it as part of the props derive. The child invokes it through the call method. `Callback<Args, Ret>` is the same type with a return value and is accepted. Bare function-trait closures and boxed function-trait objects in props are forbidden because they have no PartialEq and the derive fails. A bare function pointer compiles, but it captures no state and comparing it is unreliable."
 remediation = """
-Change the callback prop's type from a boxed function-trait object, a function pointer or an ID looked up in a handler-registration table to the framework's EventHandler type and make inline template event handlers move closures so they own the state they capture. Verify by confirming the callback prop's type signature uses EventHandler and the component compiles without a separate handler-registration table.
+Change the callback prop's type from a boxed function-trait object, a function pointer or an ID looked up in a handler-registration table to the framework's EventHandler type and make inline template event handlers move closures so they own the state they capture. Verify by confirming the callback prop's type signature uses EventHandler or Callback and the component compiles without a separate handler-registration table.
 """
 why = "Bare closure types in props break the equality derive that the framework uses for component diffing, because closures are not comparable."
 
@@ -27,7 +27,7 @@ why = "Bare closure types in props break the equality derive that the framework 
 id = "callback-props-are-typed-as-a-boxed-function-tra"
 label = "Callback props typed as boxed function-trait objects"
 directive = "callback props are typed as a boxed function-trait object (Box-of-dyn-Fn) rather than as the framework's EventHandler type"
-why = "Breaks the equality derive on the props struct: closures behind a Box of dyn Fn are not comparable, so component diffing degrades to always-re-render every time the parent updates regardless of whether the callback actually changed, producing a hidden performance regression."
+why = "Breaks the equality derive on the props struct: closures behind a Box of dyn Fn are not comparable, so the props struct does not compile with the PartialEq derive."
 
 [[option]]
 id = "callbacks-are-passed-indirectly-the-prop-carries"
@@ -42,5 +42,5 @@ directive = "callback props are typed as synchronous function pointers (fn) that
 why = "Works only for stateless callbacks and does not compose with closures that capture signals or other state, which covers most real callbacks in a reactive UI; the limitation becomes apparent as soon as a callback needs to read or write any component or app state."
 
 [[sources]]
-url = "https://dioxuslabs.com/learn/0.6/reference/event_handlers"
+url = "https://dioxuslabs.com/learn/0.7/essentials/basics/event_handlers/"
 title = "Dioxus reference: Event Handlers: EventHandler type for component callback props"

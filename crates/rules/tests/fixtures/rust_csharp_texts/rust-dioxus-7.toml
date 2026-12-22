@@ -1,0 +1,12 @@
+rule = "RUST-DIOXUS-7"
+gone = [
+    "always-re-render every time",
+]
+
+[[silent]]
+code = "#[component] fn Field(validate: Callback<String, bool>) -> Element"
+because = "`Callback<Args, Ret>` is the same type with a return value and is accepted"
+
+[[reported]]
+code = "#[derive(Props, Clone, PartialEq)] struct RowProps { on_pick: Box<dyn Fn(u64)> }"
+because = "Bare function-trait closures and boxed function-trait objects in props are forbidden"
