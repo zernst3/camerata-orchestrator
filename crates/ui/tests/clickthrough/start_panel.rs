@@ -26,6 +26,9 @@ impl Seed {
     /// The base project with a saved scan of `acme/portal` and `acme/api`: R-1 and R-3 are
     /// recommended, one for each, R-2 and R-4 are not.
     pub const WithTwoRepoRules: Seed = Seed::variant("base").then(save_two_repo_rules);
+    /// The base project, ready to inspect, with a saved scan of `acme/portal`: R-1 is recommended,
+    /// R-2 is not.
+    pub const WithOneRepoRules: Seed = Seed::variant("base").then(save_one_repo_rules);
 }
 
 fn hold_the_start(project: &SeededProject) {
@@ -91,6 +94,31 @@ fn save_two_repo_rules(project: &SeededProject) {
                     rule("R-2", "Portal rule, optional", "acme/portal", false),
                     rule("R-3", "Api rule, recommended", "acme/api", true),
                     rule("R-4", "Api rule, optional", "acme/api", false),
+                ],
+            }
+        }),
+    );
+}
+
+fn save_one_repo_rules(project: &SeededProject) {
+    ready_to_inspect(project);
+    project.post("/api/projects/active", &json!({ "id": project.project }));
+    let rule = |id: &str, title: &str, recommended: bool| {
+        json!({
+            "id": id, "title": title, "kind": "semantic", "enforcement": "structured",
+            "scope": "repo-local", "domain": "style", "repos": ["acme/portal"],
+            "is_auto_recommended": recommended, "recommended": recommended,
+            "verification": "grounded",
+        })
+    };
+    project.post(
+        "/api/onboard/draft",
+        &json!({
+            "scan": {
+                "repos": ["acme/portal"], "files_scanned": 4, "findings": [], "gated": false,
+                "proposed_rules": [
+                    rule("R-1", "Portal rule, recommended", true),
+                    rule("R-2", "Portal rule, optional", false),
                 ],
             }
         }),
@@ -204,6 +232,11 @@ fn show_rules_of(stack: &Stack, repo: &str) {
 
 /// The table opens with its groups closed: open them so every rule has a row.
 fn open_the_group(stack: &Stack) {
+    open_the_group_of(stack, 4);
+}
+
+/// [`open_the_group`], for a table of `rules` rules.
+fn open_the_group_of(stack: &Stack, rules: usize) {
     stack.wait_for(
         "the closed rules group",
         "!T.has('tr[data-chorale-row-selected]', '') && T.has('[title=\"Expand all groups\"]', '')",
@@ -211,7 +244,7 @@ fn open_the_group(stack: &Stack) {
     stack.click("[title='Expand all groups']", "");
     stack.wait_for(
         "the rules to be listed",
-        "T.all('tr[data-chorale-row-selected]').length === 4",
+        &format!("T.all('tr[data-chorale-row-selected]').length === {rules}"),
     );
 }
 
@@ -266,4 +299,60 @@ fn the_ticks_of_each_repository_come_back_after_a_reload() {
     // Showing both tables wrote the same ticks back, not the recommended ones.
     wait_for_draft(&stack, "the same ticks after the reload", held);
     stack.assert_no_model_calls();
+}
+
+/// While the saved decisions are still being read, the operator unticks R-1, ticks R-2 and starts
+/// at once, with the keyboard: the inspection asked for is of R-2 alone. The ticks are still there
+/// when the read ends.
+#[test]
+fn start_during_the_read_of_the_decisions_inspects_the_rules_ticked_on_screen() {
+    const PLAN: &str = "/api/onboard/plan";
+    const START: &str = "/api/onboard/audit/start";
+    let stack = Stack::open_app(Seed::WithOneRepoRules);
+    let screen = &stack.app_server().screen;
+    let held = screen.decisions_gate.hold();
+    stack.click_in(".pg-card", "Acme Portal", "[data-test='open-project']");
+    stack.click(
+        "[data-test='continue-onboarding']",
+        "Continue where you left off",
+    );
+    stack.wait_for_screen(&INSPECTION);
+    open_the_group_of(&stack, 2);
+    assert_eq!(ticked(&stack), "R-1", "the recommended rule");
+    tick(&stack, "R-1", "");
+    tick(&stack, "R-2", "R-2");
+    stack.js("document.querySelector('#run-inspection').focus()");
+    stack.key("Enter");
+    stack.wait_for(
+        "the pre-flight's Start to be on",
+        "!!document.querySelector('#preflight-start:not([disabled])')",
+    );
+    stack.js("document.querySelector('#preflight-start').focus()");
+    stack.key("Enter");
+    let since = Instant::now();
+    while screen.rules_sent_to(START).is_empty() {
+        assert!(
+            since.elapsed() < Duration::from_secs(30),
+            "the start was never asked for:\n{}",
+            stack.page_text()
+        );
+        std::thread::sleep(Duration::from_millis(60));
+    }
+    assert_eq!(screen.rules_sent_to(PLAN), [["R-2"]], "the pre-flight");
+    assert_eq!(screen.rules_sent_to(START), [["R-2"]], "the inspection");
+    let draft = || get_json(&format!("{}/api/onboard/draft", stack.server));
+    assert!(
+        draft()["repo_selection"]
+            .as_object()
+            .is_none_or(serde_json::Map::is_empty),
+        "the draft waits for the read: {}",
+        draft()
+    );
+
+    drop(held);
+    wait_for_draft(&stack, "the tick of R-2 alone", |d| {
+        d["repo_selection"]
+            .as_object()
+            .is_some_and(|m| m.values().eq([&json!(["R-2"])]))
+    });
 }

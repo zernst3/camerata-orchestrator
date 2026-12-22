@@ -13224,9 +13224,14 @@ chorale's CSS variables to match the app's warm terracotta palette.
 `scan_results.rs` right below it, holds the missing source notice, the read limit notice, **Inspect
 code against selected rules**, **Add rules to repo(s)** with its overwrite confirm, **Open governance
 PR** and the note under them. The two share one signal, `repo_selection` (repository to ticked rule
-ids, saved in the onboarding draft). The table writes it on every tick, once the draft has been
-restored (`draft_loaded`, then its own one-shot restore). The panel only reads it and holds no table
-handle, so it acts on the same ticks with no rules table on the page. While the map has no entry for
+ids, saved in the onboarding draft). The table writes it on every tick, also while the saved draft or
+the saved decisions are still being read or could not be read; only the saving of the draft waits for
+both reads (`draft_loaded`). When the draft's own ticks are put in the map (`saved_ticks_in`) the
+table shows them at once, before the decisions are read, and they win over ticks made before that. A
+press of Start or Add rules asks the table itself for the ticks of the repository in view
+(`TicksOnScreen`), since the map follows a tick only after the redraw, and reads the other
+repositories' from the map. The panel never writes the map, and with no rules table on the page it
+reads all of it from there. While the map has no entry for
 the repository in view, `ticked_rule_ids` gives both the recommended rules; an empty entry means
 every rule was unticked. `unresolved_rule_ids` gives the table's warning and the hint on the two
 buttons. Start is held while a run is going, by a missing source and by an exclusion pattern that

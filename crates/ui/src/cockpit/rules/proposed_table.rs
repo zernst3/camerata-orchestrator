@@ -3,6 +3,12 @@ use super::*;
 /// The html id of the Start button of the Start panel, below the rules table.
 pub(in crate::cockpit) const RUN_INSPECTION_ID: &str = "run-inspection";
 
+/// The rules ticked in the table on screen, read from the table at the moment of the call. The
+/// shared map follows each tick one step later (an effect after the redraw), so a button pressed
+/// right after a tick reads the ticks here. `None` while no rules table has been drawn.
+#[derive(Clone, Copy)]
+pub(in crate::cockpit) struct TicksOnScreen(pub Signal<Option<Callback<(), Vec<String>>>>);
+
 /// The proposed-rules table with SELECTION (chorale checkboxes) — accept/reject
 /// each rule into the approved starter set.
 ///
@@ -10,8 +16,10 @@ pub(in crate::cockpit) const RUN_INSPECTION_ID: &str = "run-inspection";
 /// and `repo_selection` is the lifted, shared `repo -> selected rule ids` map: this table seeds
 /// its checkboxes from `view_repo`'s saved set (or the recommended rules on first view) and writes
 /// the live selection back to it on every tick, so switching repos preserves each repo's own picks
-/// and the Start panel (`StartPanel`), which acts on the ticks, reads them from the map alone. An
-/// empty `view_repo` is the single-repo / non-split case (one entry, under the sentinel key).
+/// and the Start panel (`StartPanel`), which acts on the ticks, finds them there. It does so from
+/// the first moment, also while the saved draft is still being read: only the saving of the draft
+/// waits for that. An empty `view_repo` is the single-repo / non-split case (one entry, under the
+/// sentinel key).
 #[component]
 pub(in crate::cockpit) fn ProposedRulesTable(
     rules: Vec<ProposedRuleView>,
@@ -22,12 +30,11 @@ pub(in crate::cockpit) fn ProposedRulesTable(
     // The repo whose table is in view — option choices (`chosen`) are keyed per repo, so the
     // highlight + needs-a-choice check read THIS repo's picks.
     let viewed_repo = use_context::<Signal<String>>();
-    // Gate: do NOT write back to repo_selection until the async draft restore has finished.
-    // Without this guard the writeback effect fires immediately on mount (before the draft
-    // loads) and overwrites the draft's saved repo_selection with the recommended-only seed,
-    // so the restore that runs later has nothing to rehydrate. Provided as context by
-    // ScanResults immediately after `let mut draft_loaded = use_signal(|| false)`.
-    let draft_loaded = use_context::<Signal<bool>>();
+    // Set once the saved draft's ticks have been put in `repo_selection`: the table then takes them
+    // over (see the restore below). Provided as context by ScanResults. It stays false when there
+    // is no draft, when the draft holds no ticks and when it could not be read, so the ticks on
+    // screen simply stay.
+    let saved_ticks_in = use_context::<Signal<bool>>();
     // Mint the row ids ONCE and persist them. `RowId::new()` is random, so doing this
     // in the render body would generate fresh ids every re-render: the Table keeps the
     // ids from its first render (use_table runs its initializer once), while id_map /
@@ -104,33 +111,28 @@ pub(in crate::cockpit) fn ProposedRulesTable(
     // which provides the count signal.
     let mut selected_count = use_context::<Signal<usize>>();
     let id_map_writeback = id_map.clone();
+    let id_map_now = id_map.clone();
     let view_repo_wb = view_repo.clone();
     let mut repo_selection_wb = repo_selection;
-    // One-shot restore: when the async draft load completes (draft_loaded flips to true),
-    // re-apply the saved selection from repo_selection to the table checkboxes. This is
-    // necessary because use_hook's pre-select ran ONCE at mount — before the async restore
-    // could populate repo_selection — so the checkboxes reflect the recommended-only seed,
-    // not the architect's saved picks. `selection_restored` guards against re-running on
-    // every subsequent repo_selection write (which would fight the user's live ticks).
+    // One-shot restore: when the saved draft's ticks are put in repo_selection, apply them to the
+    // checkboxes. use_hook's pre-select ran ONCE at mount, before the draft was read, so until
+    // then the checkboxes show the recommended rules or what the operator ticked since. A table
+    // mounted after that moment has the saved ticks already. `selection_restored` keeps this from
+    // running again and fighting the user's live ticks.
     //
     // REGISTRATION ORDER MATTERS: This effect must be registered BEFORE the writeback effect
     // below. Dioxus runs effects in registration order when multiple effects are dirtied by the
-    // same signal change (here: draft_loaded flipping to true). The restore must apply saved
-    // picks to the table checkboxes FIRST; then the writeback reads those corrected checkboxes
-    // and writes them back to repo_selection. If the writeback ran first it would read the
-    // recommended-only seed (checkboxes haven't been restored yet) and contaminate
-    // repo_selection before restore could see the true saved picks.
-    let mut selection_restored = use_signal(|| false);
+    // same signal change. The restore must apply the saved picks to the checkboxes FIRST; then the
+    // writeback reads those corrected checkboxes and writes them back to repo_selection.
+    let mut selection_restored = use_signal(|| *saved_ticks_in.peek());
     {
         let id_map_restore = id_map.clone();
         let view_repo_restore = view_repo.clone();
         use_effect(move || {
-            if selection_restored() || !draft_loaded() {
+            if selection_restored() || !saved_ticks_in() {
                 return;
             }
-            // Subscribes to repo_selection so this effect re-runs if the signal is set AFTER
-            // draft_loaded (the async future may set them in either order across ticks).
-            let map = repo_selection.read().clone();
+            let map = repo_selection.peek().clone();
             if let Some(saved_ids) = map.get(&selection_key(&view_repo_restore)) {
                 let saved_set: std::collections::HashSet<String> =
                     saved_ids.iter().cloned().collect();
@@ -145,21 +147,16 @@ pub(in crate::cockpit) fn ProposedRulesTable(
                     }
                 }
             }
-            // Always set selection_restored = true after draft_loaded is true (even when there
-            // is no saved entry for this repo — that means it's a fresh first-view where the
-            // recommended-only seed is already correct). This unblocks the writeback effect.
+            // Also when there is no saved entry for this repo (what is on screen is then already
+            // right). This unblocks the writeback effect.
             selection_restored.set(true);
         });
     }
     use_effect(move || {
-        // Do NOT write back until BOTH the async draft restore has completed AND the one-shot
-        // checkbox restore has finished applying saved picks to the table. Without the
-        // `selection_restored` gate this effect runs first (registration order) when
-        // `draft_loaded` flips to true, reads the recommended-only seed from the table
-        // (checkboxes haven't been restored yet), and overwrites repo_selection — so the
-        // restore effect then reads contaminated data and permanently loses the architect's
-        // saved picks.
-        if !draft_loaded() || !selection_restored() {
+        // Every tick is written back at once, before the draft is read too. Only between the moment
+        // the saved ticks are put in the map and the moment the restore above has applied them do
+        // the checkboxes still show the older ticks: writing those would lose the saved ones.
+        if saved_ticks_in() && !selection_restored() {
             return;
         }
         let live_ids: Vec<String> = handle
@@ -176,6 +173,18 @@ pub(in crate::cockpit) fn ProposedRulesTable(
         let total: usize = map.values().map(|v| v.len()).sum();
         repo_selection_wb.set(map);
         selected_count.set(total);
+    });
+    let ticks_now = use_callback(move |()| -> Vec<String> {
+        handle
+            .selected_ids()
+            .iter()
+            .filter_map(|rid| id_map_now.get(rid).map(|r| r.id.clone()))
+            .collect()
+    });
+    use_hook(move || {
+        if let Some(TicksOnScreen(mut on_screen)) = try_consume_context() {
+            on_screen.set(Some(ticks_now));
+        }
     });
     // The VIEWED table's live selection (rule ids). This is the ONE "selected" set shared
     // by the per-row highlight, the "Needs option" filter toggle below, and (layered with

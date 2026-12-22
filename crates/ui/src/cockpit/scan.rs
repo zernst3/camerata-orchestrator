@@ -252,6 +252,9 @@ mod over_limit_start_tests;
 /// The Start panel acts on the shared ticks with no rules table on the page (#1591).
 #[cfg(test)]
 mod start_panel_tests;
+// #1591: Start and Add rules send what the table shows while the saved draft is still being read.
+#[cfg(test)]
+mod start_while_loading_tests;
 
 /// The Inspection screen tells the truth (work order C): per finder, the "This run" block, the
 /// estimate, the Inspect button and the help behind "?".

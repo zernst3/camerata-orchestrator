@@ -100,7 +100,7 @@ fn selection_key_repo_name_passes_through() {
 // These tests verify the pure logic of the effect-ordering fix:
 // the writeback must not fire until AFTER the one-shot restore has applied
 // the saved picks to the table. In the reactive layer this is enforced by
-// the `selection_restored` gate (`if !draft_loaded() || !selection_restored()`).
+// the `selection_restored` gate (`if saved_ticks_in() && !selection_restored()`).
 // The tests below verify the equivalent pure-logic checks on the data structures
 // that the effects operate on.
 
@@ -243,7 +243,7 @@ fn fresh_view_no_saved_entry_restore_unblocks_writeback_with_recommended_seed() 
     assert!(saved.is_none(), "no saved entry on fresh view");
     // selection_restored is set unconditionally (fixed behavior vs. old code that only
     // set it inside `if let Some(...)` — old code would have left it false, permanently
-    // blocking the writeback for fresh views after draft_loaded = true).
+    // blocking the writeback once the saved ticks are in the map).
     let selection_restored = true; // unconditional set in fixed code
 
     // Writeback fires because selection_restored is true.

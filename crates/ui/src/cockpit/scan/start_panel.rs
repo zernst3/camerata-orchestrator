@@ -4,18 +4,19 @@ use super::*;
 use crate::cockpit::rules::{
     apply_rules, chosen_key, is_custom_rule_id, open_governance_pr, preflight_apply,
     resolve_selection_repos, ticked_rule_ids, unresolved_rule_ids, ApplyPreflightRepo, ArmRuleReq,
-    RUN_INSPECTION_ID, SINGLE_REPO_SELECTION_KEY,
+    TicksOnScreen, RUN_INSPECTION_ID, SINGLE_REPO_SELECTION_KEY,
 };
 
 /// The missing source notice, the read limit notice, **Inspect code against selected rules**,
 /// **Add rules to repo(s)** with its overwrite confirm, **Open governance PR** and the note under
 /// them.
 ///
-/// The ticks come from `repo_selection` and never from a table, so the panel works whichever view
-/// of the rules is on screen. The rules table keeps the map up to date on every tick. Until the
-/// map holds an entry for the repository in view, [`ticked_rule_ids`] gives the same recommended
-/// rules the table starts from. The panel only reads the map: a saved draft is never overwritten
-/// from here.
+/// Start and Add rules act on exactly the rules ticked on screen. For the repository in view they
+/// ask the rules table at the press ([`TicksOnScreen`]), so a tick made a moment ago counts and a
+/// saved draft still being read changes nothing. With no rules table on the page, and for the other
+/// repositories, the ticks come from `repo_selection`, which the table keeps up to date on every
+/// tick; where the map has no entry, [`ticked_rule_ids`] gives the same recommended rules the table
+/// starts from. The panel only reads the map: a saved draft is never overwritten from here.
 #[component]
 pub(in crate::cockpit) fn StartPanel(
     /// The rules of the repository in view (`view_repo`), as the rules table lists them.
@@ -66,6 +67,14 @@ pub(in crate::cockpit) fn StartPanel(
             .iter()
             .map(|r| (r.id.clone(), r.clone()))
             .collect()
+    };
+    // The ticks of the repository in view, at the moment of the call.
+    let on_screen = use_hook(try_consume_context::<TicksOnScreen>);
+    let ticks_in_view = move |view_repo: &str, rules: &[ProposedRuleView]| -> Vec<String> {
+        match on_screen.and_then(|t| *t.0.peek()) {
+            Some(ticks) => ticks.call(()),
+            None => ticked_rule_ids(&repo_selection.peek(), view_repo, rules),
+        }
     };
     let mut arming = use_signal(|| false);
     let mut opening_pr = use_signal(|| false);
@@ -235,7 +244,7 @@ pub(in crate::cockpit) fn StartPanel(
                                 .unwrap_or_else(|| r.title.clone())
                         }
                     };
-                    let live_ids = ticked_rule_ids(&repo_selection.peek(), &view_repo_audit, &rules_audit);
+                    let live_ids = ticks_in_view(&view_repo_audit, &rules_audit);
                     let chosen_rules: Vec<SelectedAuditRule> = if view_repo_audit.is_empty() {
                         // Single-repo / non-split: audit the ticked rules, each carrying
                         // the rule's own repo binding (a rule bound to every repo = project-level).
@@ -282,7 +291,7 @@ pub(in crate::cockpit) fn StartPanel(
                     // Arm across EVERY repo's selection: a rule selected in one or more repos'
                     // tables arms to exactly those repos (an explicit placement override still
                     // wins).
-                    let live_ids = ticked_rule_ids(&repo_selection.peek(), &view_repo, &rules);
+                    let live_ids = ticks_in_view(&view_repo, &rules);
                     // The project's REAL repos (distinct, non-sentinel) known to this table — used
                     // to resolve the single-repo sentinel out of the emit payload below. In the
                     // single-repo case this is exactly the one repo.

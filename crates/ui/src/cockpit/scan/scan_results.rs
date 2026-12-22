@@ -584,7 +584,12 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
         project_id: bridge_pid,
         sites: site_labels,
     });
-    use_context_provider(|| draft_loaded);
+    // Set once the saved draft's ticks are in `repo_selection`, for the rules table to show them.
+    // Separate from `draft_loaded`: the decisions are read in between, and the table, the map and
+    // the Start panel must not disagree meanwhile.
+    let mut saved_ticks_in = use_signal(|| false);
+    use_context_provider(|| saved_ticks_in);
+    use_context_provider(|| TicksOnScreen(Signal::new(None)));
     {
         let report_repos = report.repos.clone();
         let review_restore = review.clone();
@@ -641,7 +646,10 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
                             audit_w.set(d.audit);
                         }
                         if !d.repo_selection.is_empty() {
-                            repo_selection_w.set(d.repo_selection);
+                            // The saved ticks win over any made before the draft was read. A
+                            // repository the draft has no ticks for keeps its own.
+                            repo_selection_w.write().extend(d.repo_selection);
+                            saved_ticks_in.set(true);
                         }
                         if !d.chosen.is_empty() {
                             chosen_w.set(d.chosen);
