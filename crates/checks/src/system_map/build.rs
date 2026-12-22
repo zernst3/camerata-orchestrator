@@ -1,0 +1,230 @@
+//! Collects the parts, the links and what is not determined of one repository. Everything that
+//! enters the map comes through here, so this is the one place where a secret is kept out, a name
+//! is cut to its limit and a second sighting of a part becomes the same part.
+
+use std::collections::BTreeMap;
+
+use camerata_api_types::system_map::{
+    CodeSpot, Link, NotDetermined, NotDeterminedReason, Part, PartId, PartKind, ServiceId,
+};
+
+use super::limits::{Work, MAX_GAPS, MAX_NAME_CHARS, MAX_PARTS};
+
+/// A part as a reader of the code found it.
+pub(super) struct Found<'a> {
+    pub kind: PartKind,
+    /// What tells it apart from others of its kind. The name, or the name and more.
+    pub key: &'a str,
+    pub name: &'a str,
+    /// The service that is part of what it is: a page belongs to one app, an outside service to
+    /// none.
+    pub owner: Option<ServiceId>,
+    pub system: Option<&'a str>,
+    pub at: CodeSpot,
+    /// The service whose code this place is in.
+    pub seen_in: Option<ServiceId>,
+}
+
+/// What tells two gaps apart: all but the place and the count.
+type GapKey = (
+    Option<ServiceId>,
+    NotDeterminedReason,
+    Option<PartKind>,
+    Option<String>,
+    Option<PartId>,
+    Option<String>,
+);
+
+struct Kept {
+    part: Part,
+    owned: bool,
+    /// The services whose code was seen to use it, at most two: more than one is all that counts.
+    seen_in: Vec<Option<ServiceId>>,
+}
+
+pub(super) struct Builder {
+    repository: String,
+    parts: BTreeMap<PartId, Kept>,
+    links: Vec<Link>,
+    gaps: BTreeMap<GapKey, NotDetermined>,
+    /// Parts and gaps past their limits.
+    over: u32,
+    pub(super) work: Work,
+}
+
+/// What one repository gives to the map.
+pub(super) struct Collected {
+    pub parts: Vec<Part>,
+    pub links: Vec<Link>,
+    pub not_determined: Vec<NotDetermined>,
+    pub work: Work,
+}
+
+impl Builder {
+    pub(super) fn new(repository: &str) -> Self {
+        Builder {
+            repository: repository.to_string(),
+            parts: BTreeMap::new(),
+            links: Vec::new(),
+            gaps: BTreeMap::new(),
+            over: 0,
+            work: Work::default(),
+        }
+    }
+
+    /// Add a part, or one more sighting of it. `None` when it is past the limit.
+    pub(super) fn part(&mut self, found: Found<'_>) -> Option<PartId> {
+        self.work.add(1);
+        let (name, secret) = clean(found.name);
+        // The key is only hashed, but a secret in it would still tell two maps apart by its value.
+        let (key, _) = clean_whole(found.key);
+        let id = PartId::derive(&found.kind, &self.repository, found.owner.as_ref(), &key);
+        if secret {
+            self.gap(Gap {
+                part_kind: Some(found.kind.clone()),
+                service: found.seen_in.clone(),
+                at: Some(found.at.clone()),
+                ..Gap::new(NotDeterminedReason::SecretLeftOut)
+            });
+        }
+        if let Some(kept) = self.parts.get_mut(&id) {
+            if found.at < kept.part.at {
+                kept.part.at = found.at;
+            }
+            if kept.part.system.is_none() {
+                kept.part.system = found.system.map(str::to_string);
+            }
+            if kept.seen_in.len() < 2 && !kept.seen_in.contains(&found.seen_in) {
+                kept.seen_in.push(found.seen_in);
+            }
+            return Some(id);
+        }
+        if self.parts.len() >= MAX_PARTS {
+            self.over = self.over.saturating_add(1);
+            return None;
+        }
+        let part = Part {
+            id: id.clone(),
+            kind: found.kind,
+            name,
+            repository: self.repository.clone(),
+            service: found.owner.clone(),
+            system: found.system.map(str::to_string),
+            at: found.at,
+        };
+        self.parts.insert(
+            id.clone(),
+            Kept {
+                part,
+                owned: found.owner.is_some(),
+                seen_in: vec![found.seen_in],
+            },
+        );
+        Some(id)
+    }
+
+    /// Count something the code does not show.
+    pub(super) fn gap(&mut self, gap: Gap<'_>) {
+        self.work.add(1);
+        let subject = gap.subject.map(|s| clean(s).0);
+        let key: GapKey = (
+            gap.service.clone(),
+            gap.reason.clone(),
+            gap.part_kind.clone(),
+            None,
+            None,
+            subject.clone(),
+        );
+        if let Some(entry) = self.gaps.get_mut(&key) {
+            entry.count = entry.count.saturating_add(1);
+            if gap.at.is_some() && (entry.at.is_none() || gap.at < entry.at) {
+                entry.at = gap.at;
+            }
+            return;
+        }
+        if self.gaps.len() >= MAX_GAPS {
+            self.over = self.over.saturating_add(1);
+            return;
+        }
+        let entry = NotDetermined {
+            service: gap.service,
+            part_kind: gap.part_kind,
+            subject,
+            at: gap.at,
+            ..NotDetermined::new(&self.repository, gap.reason)
+        };
+        self.gaps.insert(key, entry);
+    }
+
+    pub(super) fn finish(self) -> Collected {
+        let mut not_determined: Vec<NotDetermined> = self.gaps.into_values().collect();
+        if self.over > 0 {
+            not_determined.push(NotDetermined {
+                count: self.over,
+                ..NotDetermined::new(&self.repository, NotDeterminedReason::LimitReached)
+            });
+        }
+        let parts = self
+            .parts
+            .into_values()
+            .map(|mut kept| {
+                if let ([only], false) = (kept.seen_in.as_slice(), kept.owned) {
+                    kept.part.service = only.clone();
+                }
+                kept.part
+            })
+            .collect();
+        Collected {
+            parts,
+            links: self.links,
+            not_determined,
+            work: self.work,
+        }
+    }
+}
+
+/// Something the code does not show, as a reader found it.
+pub(super) struct Gap<'a> {
+    pub reason: NotDeterminedReason,
+    pub service: Option<ServiceId>,
+    pub part_kind: Option<PartKind>,
+    pub subject: Option<&'a str>,
+    pub at: Option<CodeSpot>,
+}
+
+impl Gap<'_> {
+    pub(super) fn new(reason: NotDeterminedReason) -> Self {
+        Gap {
+            reason,
+            service: None,
+            part_kind: None,
+            subject: None,
+            at: None,
+        }
+    }
+}
+
+/// A name as the map may hold it, and whether a secret was taken out of it.
+fn clean(text: &str) -> (String, bool) {
+    let (mut text, secret) = clean_whole(text);
+    if text.chars().count() > MAX_NAME_CHARS {
+        text = text.chars().take(MAX_NAME_CHARS - 3).collect();
+        text.push_str("...");
+    }
+    (text, secret)
+}
+
+fn clean_whole(text: &str) -> (String, bool) {
+    let one_line = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    if camerata_secrets::detect_client_secrets(&one_line).is_empty() {
+        let blank = one_line.is_empty();
+        return (if blank { UNNAMED.into() } else { one_line }, false);
+    }
+    // Not the redacted form: it keeps the first and last characters of the value.
+    (SECRET_NAME.to_string(), true)
+}
+
+/// The name of a part whose code gives it an empty one.
+const UNNAMED: &str = "(no name)";
+/// The name of a part whose own name holds a secret.
+const SECRET_NAME: &str = "(name left out)";

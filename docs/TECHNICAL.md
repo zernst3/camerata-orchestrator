@@ -63,7 +63,7 @@ described in `docs/ARCHITECTURE.md` that does not exist yet.
 
 | Crate | Binary / Lib | One-line purpose |
 |---|---|---|
-| `camerata-api-types` | lib | Pure serde wire-contract leaf. DTOs shared across every layer (uow/project/lifecycle/llm-response/credentials/model-registry/workitems/stories/run/governance). Zero `camerata-*` dependencies (only `serde`/`serde_json`/`chrono`/`thiserror`). |
+| `camerata-api-types` | lib | Pure serde wire-contract leaf. DTOs shared across every layer (uow/project/lifecycle/llm-response/credentials/model-registry/workitems/stories/run/governance/system-map). Zero `camerata-*` dependencies (only `serde`/`serde_json`/`chrono`/`thiserror`). |
 | `camerata-core` | lib | Orchestrator brain: roles, tasks, DAG, coordination. Makes ZERO model calls. Defines the shared traits (`GovernanceGateway`, `AgentDriver`, `CheckRunner`) the rest of the stack depends on. |
 | `camerata-app-core` | lib | Framework-agnostic backend domain types + pure state transitions (`RUST-HEADLESS-CORE-1`); no `axum` dependency. Depends on `camerata-api-types`. |
 | `camerata-ui-core` | lib | Framework-agnostic UI logic + state (`RUST-HEADLESS-CORE-1`); no `dioxus` dependency. Holds the `GovDevState` TEA model (governed-dev poll/change-detection). Depends on `camerata-api-types`. |
@@ -2607,6 +2607,58 @@ first landed with #371).
 row but no corpus folder yet, because their first rule has not landed. A listed domain is exempt
 from the "no witness names a missing domain" gate; a test fails when its folder appears, which is
 the reminder to delete the exemption. It is empty now: `ai-app` left it with #371.
+
+### The system map: the saved format (`api_types::system_map`, #1674)
+
+What an app is made of, how the parts connect and what the code does not show, plus the review
+that follows the app's main paths over it (#1675). `ScanReport::system_map` and
+`ScanReport::architecture_review` hold them. Data only: neither is a finding and no count of
+findings reads them.
+
+- **No map is not an empty map.** Both fields are an `Option` that is `None` for an inspection saved
+  before they existed, and such a report is saved again without the keys. An empty map means that
+  the code was read and holds none of these parts.
+- **Ids** (`PartId`, `ServiceId`) are a hash of the kind, the repository, the service and what tells
+  the part apart, never of a line, so a part that moves stays the same part. `ID_VERSION` changes
+  with the rule, and ids are compared only within one version.
+- **Open words.** Every kind and every reason is one word in JSON. A word this build does not know
+  is kept (`UnknownWord`) and written back, so a new kind needs no new version. `SCHEMA_VERSION`
+  goes up when a new field's default would read as "everything was looked at". A map from a newer
+  build still opens and then carries a `newer_version` entry under "not determined".
+- **`SystemMap::new` is the one way to make a map.** It puts everything in one order, so one
+  repository gives the same bytes on every run, joins the links between the same two parts and
+  refuses a map with an unknown id, a path outside its repository, a name that is empty or a line 0.
+- **`not_determined`** holds what the code does not show, each entry with a reason, a place and how
+  many places it stands for. `not_determined_total()` is the number to state. A reader never shows a
+  map without it.
+- **`Link::from`** is always the part whose code makes the connection, so a link's place is in the
+  repository of `from`. A job `handles` a message; the message does not point to the job.
+
+### The system map: reading the parts (`checks::system_map`, #1674)
+
+`system_map(&[RepoView])` makes the map from the code alone: no model, no network, no clock. It
+reads the parts below. Connections and server addresses are a later step, and the inspection does
+not call it before they are there.
+
+| Part | Read from |
+|---|---|
+| Services | `package.json`, `pyproject.toml`, `requirements*.txt`, `Pipfile` and `Dockerfile`: a folder is a service when its files say it runs. A folder with a package file that does not run is shared code and its files belong to no service. |
+| Screens | The Next.js app and pages routers |
+| Tables | The migrations of each service, through `supabase::timeline`, and Prisma schemas |
+| Buckets | `insert into storage.buckets` and `supabase/config.toml` |
+| Jobs | `vercel.json`, the Cloudflare settings (`wrangler.toml`, `wrangler.json` or `wrangler.jsonc`) and `cron.schedule` in SQL |
+| Outside services | The libraries a file imports, through the one table in `outside.rs` |
+
+- **Nothing is silent.** A language, a framework or a file that is not read, a name that is put
+  together while the app runs and everything past a limit is one `not_determined` entry with its
+  reason, first place and count. A framework is found by its package, so an app built with one that
+  is not read never looks like an app with no screens.
+- **`build::Builder` is the only way in.** It keeps a secret out of every name (the part stays and
+  a `secret_left_out` entry says so), cuts a long name and joins a second sighting of one part.
+- **Bounded.** 20,000 parts and 5,000 different gaps for one repository (`limits.rs`). Work is
+  counted in steps, and a test holds the steps for 20,000 files.
+- **To name one more outside service**, add a row to `COMPANIES`. A library that is not in the table
+  is not named, because the code does not say that it talks to a company.
 
 ### Blockchain client, Anchor program and the general rules line (#855, #856 story 1)
 
@@ -10727,6 +10779,33 @@ asks for one. The only toolbar write outside `apply_rows` is the tech-debt bucke
 prompt is the Queue's own `QueueReasonPrompt`, whose
 `ToolbarReasonPrompt` carries the rows by value (snapshotted when the prompt opens). Keys act on
 the checked cards of the page on screen.
+
+*Reads that land late never undo a decision.* The results screen makes its reads side by side (the
+saved review, the open project, the decision store, the release gate) and their answers land in any
+order. Four rules keep a decision safe:
+
+- **The Queue waits for the decision store.** Until the first read answers
+  (`decision_availability` is `None`) the Queue says "Reading your decisions" and draws no table, so
+  a row decided earlier is never offered again and no decision is made before the answer that would
+  replace it.
+- **A decision made while Retry reads the store goes over the answer.** `apply_decision_load` lays
+  what changed on the screen meanwhile (`camerata_ui_core::decisions::changes_since`) over what it
+  read; the write-through then stores it like any other.
+- **The export panel reads the gate of the open project.** `ExportGateHost` mounts one keyed child
+  per project and inspection. The child keeps the reads it mounted with, so without the key a panel
+  drawn before the project was known asked for a blank project's gate for as long as the screen was
+  up and every group decision was refused. `HeldRows::read` (`GateRead`) says how the last read
+  went: while it is `Reading` the header's **Confirm all** and **False positive all** are off; when
+  it is `Failed` a group action is refused aloud and has the gate read again.
+- **Only the newest read of a view is shown.** Every review view (the shell's counts, the gate, the
+  tree and each rule's rows, the Escalations, the Engine Check) is read again after a decision.
+  `camerata_ui_core::latest_read::LatestReads` numbers the reads of a view, and an answer to any but
+  the newest is dropped.
+
+Tests: `crates/ui/src/cockpit/scan/decision_load_tests.rs` (each read held back in turn, over a stub
+store that records what it was sent), `crates/ui/src/cockpit/stale_read_tests.rs` (two decisions, the
+older read lands last) and the click-through
+`confirm_all_is_kept_and_stored_when_the_decision_store_answers_late`.
 
 *The pane's prompt is bound to its row.* The pane's reason prompt commits to whichever row the
 cursor is on, so a table row click while it is open (which moves the cursor) would send the

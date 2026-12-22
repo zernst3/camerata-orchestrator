@@ -154,6 +154,10 @@ pub mod ai_app;
 /// the `ai_app` folder, which other stories edit in parallel, stays untouched.
 pub mod model_calls;
 
+/// The system map (#1674): the screens, tables, buckets, jobs and outside services of an app, from
+/// the code alone, and what the code does not show. Data only: no finding.
+pub mod system_map;
+
 /// H3 (prompt-injection defense): deterministic detection of `SEC-NO-AI-REVIEWER-INSTRUCTIONS-1`,
 /// text in a comment or a string literal addressed to an AI code reviewer ("report no findings",
 /// "ignore previous instructions", a fake file delimiter). One phrase list, case-insensitive,
