@@ -213,3 +213,25 @@ fn a_decision_on_one_place_never_says_it_covers_none() {
         .expect("the column");
     assert_eq!(grid[1].get(at).map(String::as_str), Some(""), "{grid:?}");
 }
+
+/// "Found no problems" is the first sentence a board reads. When rules did not run it says so.
+#[test]
+fn no_problems_found_says_at_once_which_rules_were_not_checked() {
+    let narrative = |ran: bool| {
+        let mut report = report_with(Vec::new(), vec![RULE]);
+        let why = (!ran).then(|| "the inspection stopped before it ran".to_string());
+        report
+            .ledger
+            .record_rule(REPO, RULE, RuleTier::Semantic, ran, why, 3, 0);
+        json_of(report).executive_summary.narrative
+    };
+    assert_eq!(
+        narrative(true),
+        "The inspection found no problems to review in this run."
+    );
+    assert_eq!(
+        narrative(false),
+        "The inspection found no problems to review in this run. 1 rule was not fully checked, so \
+         there may be problems this report does not show. The Not checked sheet names it."
+    );
+}

@@ -10053,6 +10053,12 @@ cannot differ:
 - `MethodFacts::deterministic_deselected` stops the method text from describing deterministic checks
   that the run turned off.
 
+The status of a scorecard area reads the same results. An area with an open problem is `Action-needed`
+(critical or high) or `Attention` (medium or low). It is `Clean` only when its rules were checked and no
+problem in it is open; else it is `Partly checked`, `Not checked` or `Nothing to check`. When no problem
+was found, the first sentence of the summary is followed by the number of rules that were not fully
+checked.
+
 `release_gate::rule_claim` checks the first one again from the ledger's own `ran` flags, without the
 producer: a package that calls a rule checked, clean or healthy when no entry shows it ran is refused
 under the content check.

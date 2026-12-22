@@ -4010,7 +4010,8 @@ and a monthly inspection of what changed. The evidence comment Camerata posts on
 
 **The report says "inspection", never "scan".** Every fixed sentence the client reads calls the work
 an inspection (#1129): a run with no problems reads "The inspection found no problems to review in
-this run.", the disclaimer speaks of the code "at the time of the inspection", the cover counts
+this run." (when rules were not fully checked the next sentence says how many and that there may be
+problems the report does not show), the disclaimer speaks of the code "at the time of the inspection", the cover counts
 **Files inspected**, and a check that did not run says it did not run "in this inspection". A run
 saved before this change keeps the words it was saved with in the lines written during the
 inspection (a preview tool's row, a convention row, a runtime feed that could not be reached, the

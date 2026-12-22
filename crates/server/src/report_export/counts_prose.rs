@@ -240,6 +240,21 @@ pub(crate) fn methodology_line(c: &ReportCounts, state: ReviewState) -> String {
     format!("{core} {review}{}", suppressions_sentence(c))
 }
 
+/// What follows "found no problems" when `gaps` rules were not checked in full; empty with none.
+pub(crate) fn no_problem_caveat(gaps: usize) -> String {
+    if gaps == 0 {
+        return String::new();
+    }
+    format!(
+        " {} {} not fully checked, so there may be problems this report does not show. The {} \
+         sheet names {}.",
+        noun(gaps, "rule", "rules"),
+        if gaps == 1 { "was" } else { "were" },
+        crate::xlsx_export::vocabulary::NOT_CHECKED,
+        if gaps == 1 { "it" } else { "them" },
+    )
+}
+
 /// The sentence that says how many waivers and baseline entries the client's repository held and
 /// that none was honoured; empty when it held none.
 pub(crate) fn suppressions_sentence(c: &ReportCounts) -> String {
