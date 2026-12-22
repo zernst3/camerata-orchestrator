@@ -47,6 +47,8 @@ use thiserror::Error;
 pub mod delegate;
 pub mod fan_out;
 pub mod integration_gate;
+/// Where a governed write lands, shared by both write tools.
+pub mod write_jail;
 
 // ─── error type (RUST-DOMAIN-4 / RUST-DOMAIN-6) ──────────────────────────────
 
@@ -865,6 +867,12 @@ fn arm_gov1(path: &str, _content: &str) -> Result<(), String> {
     }
 }
 
+/// A path segment as a disk that ignores letter case compares it (the default on macOS): `.GIT`
+/// opens `.git` there. Upper case first, so a letter with a second lower-case form folds too.
+fn folded(segment: &str) -> String {
+    segment.to_uppercase().to_lowercase()
+}
+
 // ── SEC-NO-PATH-ESCAPE-1 ──────────────────────────────────────────────────────
 
 /// SEC-NO-PATH-ESCAPE-1: deny writes that escape the workspace via a `..`
@@ -879,7 +887,7 @@ fn arm_gov1(path: &str, _content: &str) -> Result<(), String> {
 /// out of its workspace; all three are unambiguous and deterministic to catch.
 fn arm_sec_no_path_escape_1(path: &str, _content: &str) -> Result<(), String> {
     for segment in path.split(['/', '\\']) {
-        match segment {
+        match folded(segment).as_str() {
             ".." => {
                 return Err(format!(
                     "SEC-NO-PATH-ESCAPE-1: write path contains a `..` traversal \
@@ -1665,7 +1673,7 @@ fn arm_sec_no_unsafe_deserialization_1(_path: &str, content: &str) -> Result<(),
 fn arm_sec_no_camerata_config_1(path: &str, _content: &str) -> Result<(), String> {
     // Split on both `/` and `\` to handle all path separators robustly.
     for segment in path.split(['/', '\\']) {
-        if segment == ".camerata" {
+        if folded(segment) == ".camerata" {
             return Err(format!(
                 "SEC-NO-CAMERATA-CONFIG-1: writes to `.camerata/` are denied — \
                  this directory contains operator-controlled governance configuration \

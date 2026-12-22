@@ -56,13 +56,19 @@ different cost.
 **Power:** hard deny. A denied write never touches the filesystem.
 
 The agent (`claude -p`) is locked to exactly one write tool,
-`mcp__camerata__gated_write`, with every built-in writer
-(`Bash Write Edit MultiEdit NotebookEdit`) stripped via `--disallowedTools` and
-`--strict-mcp-config`. Every write therefore routes through Rust code that runs
+`mcp__camerata__gated_write`. Its built-in tools are a closed list, `--tools
+Read,Glob,Grep,LS`, so a tool the CLI ships beside those does not exist in the session; every
+built-in writer (`Bash Write Edit MultiEdit NotebookEdit`) is also stripped via
+`--disallowedTools`, and `--strict-mcp-config` loads no other MCP server. Every write therefore routes through Rust code that runs
 the session's rule-subset against the call before deciding. The same pure
 `evaluate_call` is shared by two transports - the stdio MCP server
 (`crates/gateway/src/main.rs`) and the in-process `GovernedGateway`
 (`crates/gateway/src/lib.rs`) - so they enforce byte-for-byte identical logic.
+
+A write lands inside the worktree or not at all: the target is resolved through every link in the
+repository (`camerata_gateway::write_jail`, shared by both write tools), a link that leads to
+nothing yet is refused and the path rules judge the path the agent named and the path the write
+reaches.
 
 Each rule arm receives **both** the target `path` and the file `content`, so a
 rule can key off either. (A bug fixed in this slice: the stdio transport
@@ -74,7 +80,7 @@ Rules currently implemented in `RULE_REGISTRY` (layer-1, mechanical):
 | Rule ID | Keys off | What it denies |
 |---|---|---|
 | `GOV-1` | path | Writes whose path contains the substring `forbidden`. |
-| `SEC-NO-PATH-ESCAPE-1` | path | Writes whose path escapes the workspace via a `..` traversal segment, or targets version-control / SSH internals (a `.git` or `.ssh` directory component). Matches on path *segments* (split on `/` and `\`), so `foo.git/` or `release..md` is not a false positive. |
+| `SEC-NO-PATH-ESCAPE-1` | path | Writes whose path escapes the workspace via a `..` traversal segment, or targets version-control / SSH internals (a `.git` or `.ssh` directory component). Matches on path *segments* (split on `/` and `\`, in any letter case), so `foo.git/` or `release..md` is not a false positive. |
 | `SEC-NO-HARDCODED-SECRETS-1` | content | Content containing a hardcoded credential literal: GitHub tokens (`ghp_`/`gho_`/`ghu_`/`ghs_`/`github_pat_`), Slack tokens (`xox[baprs]-`), AWS access keys (`AKIA…`), OpenAI/Stripe `sk-` keys, Google API keys (`AIza…`), PEM private-key headers. |
 | `SEC-NO-RAW-SQL-CONCAT-1` | content | Content that builds SQL via string concatenation (`" +`) or format interpolation (`{}`) on a line with a SQL keyword. Heuristic; complements (not replaces) a parameterised-query lint. |
 | `ARCH-NO-SECRETS-IN-URL-1` | content | A URL carrying a secret in its query string (`api_key`/`apikey`/`token`/`secret`/`password`/`access_token`). |

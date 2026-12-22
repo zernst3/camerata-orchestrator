@@ -425,6 +425,24 @@ pub(super) fn execute_gated_write(
         }
     };
 
+    // ── The same rules on the place the write reaches ──────────────────────
+    // A link in the repository can lead a harmless-looking path to a protected folder.
+    if let Decision::Deny { rule, reason } = camerata_gateway::write_jail::evaluate_write(
+        &driver.rule_subset,
+        &call,
+        &driver.worktree,
+        &write_path,
+    ) {
+        let msg = format!("DENIED by {} \u{2014} {}", rule.0, reason);
+        let denial = GateDenial {
+            message: msg.clone(),
+            rule_id: Some(rule.0),
+            reason,
+            path: Some(path),
+        };
+        return (msg, Some(denial));
+    }
+
     if let Some(parent) = write_path.parent() {
         if let Err(e) = std::fs::create_dir_all(parent) {
             let msg = format!("ERROR: could not create parent directories for `{path}`: {e}");
