@@ -424,6 +424,15 @@ impl InspectionStore {
         })
     }
 
+    /// Whether the engine threw out the finding with the site key `key` in the latest entry of
+    /// `project_id`. No report is cloned: a decision asks it once a row (#1103).
+    pub(crate) fn latest_threw_out(&self, project_id: &str, key: &str) -> bool {
+        self.lock()
+            .get(project_id)
+            .and_then(|l| l.last())
+            .is_some_and(|e| e.report.discarded.iter().any(|f| f.site_key == key))
+    }
+
     /// Whether any entry of `project_id` audited `repo` (case-insensitive). Answered under the
     /// lock without cloning any entry or report.
     pub fn any_audits(&self, project_id: &str, repo: &str) -> bool {

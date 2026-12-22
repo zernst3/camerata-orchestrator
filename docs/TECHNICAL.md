@@ -7645,7 +7645,8 @@ on a row with a stale decision waiting:
   `crates/server/src/decisions/stale.rs`: the links from `moved_between` (the runs of the live
   decisions and the live edits, `earlier_runs`; the kept review holds them once and passes the same
   links to the composer), the tree and records from the reviewed report, and `apply_to` over them
-  (`standings_over`). The routes used to build their links from the decisions' runs alone, so
+  (`standings_over`). A site decision asks the same rule of its one row (`stale_waiting_on` in
+  `kept_review.rs`, #1103). The routes used to build their links from the decisions' runs alone, so
   a run history where the two differed (a decision with no run of its own and an edit on a run
   that links the move) showed a stale decision on the screen that the route did not know: every
   press sent it as `replaces` and was refused as `replaces_changed`, and the row could never be
@@ -7721,6 +7722,14 @@ A decision changes the overlay and not the report under it, so the sealed report
 own (the inspection store, the reviewer's restores, the settings and the rules) and outlives the
 decision. The rule snapshot's bytes are read and compared on every read and decoded once
 (`rule_snapshot::decode_shared`); a refusal is never kept.
+
+A site decision does not work the reviewed report out (#1103). It asks which stale decision waits
+on its row (`kept_review::stale_waiting_on`): a row that did not move has none, which the moved links
+alone answer. A moved row also needs the set of rows the reviewed tree holds. That set is kept under
+what can move a row (`MembersKey`): the sealed report's key, the edits and added findings, the
+rulings on a standard and every decision in force that is not Confirmed or Tech debt. So Confirm all
+on moved rows works the reviewed report out once. A bulk False positive on moved rows still does so
+for each row, because a false positive can turn what the row carried into rows of its own.
 
 The export, the recheck and the chat do not read the kept review: they build the reviewed report
 from the stores (`review_of`, `reviewed_for_export`). Tests: `crates/server/src/kept_review/tests.rs`

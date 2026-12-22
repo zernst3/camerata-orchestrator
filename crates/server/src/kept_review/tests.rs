@@ -771,3 +771,191 @@ async fn a_deleted_project_is_forgotten_and_old_reviews_give_way() {
     kept.forget_project(&saved.project_id);
     assert!(!kept.holds(&saved.project_id));
 }
+
+/// The earlier decision each row of the latest inspection waits with, as the screens read it.
+fn waiting(saved: &Saved) -> BTreeMap<String, String> {
+    let latest = saved.state.inspections.latest(&saved.project_id);
+    let kept = super::review(&saved.state, &saved.project_id, &latest.expect("saved").id)
+        .expect("a review");
+    crate::decisions::stale::pending_stale(kept.standings())
+}
+
+/// Confirm all posts one decision a row (#1103). None of these rows moved, so none of the posts
+/// works the reviewed report out: only the screen's next read does, once.
+#[tokio::test]
+async fn confirm_all_never_works_the_reviewed_report_out_for_rows_that_did_not_move() {
+    let on = Screens::open(Saved::of(FEW)).await;
+    let kept = &on.saved.state.kept_reviews;
+    let before = kept.builds();
+    let keys = on.keys();
+    for key in &keys {
+        on.saved
+            .send("decisions", site(key, json!("confirmed"), ""))
+            .await;
+    }
+    assert_eq!(kept.builds() - before, 0, "{} posts", keys.len());
+    let shell = on.saved.read("review").await;
+    assert_eq!(shell["counts"]["confirmed"], keys.len());
+    assert_eq!(kept.builds() - before, 1, "the next read");
+}
+
+/// Confirm all on rows that moved since they were decided: each decision still names the one it
+/// replaces and the reviewed report is worked out once for all of them.
+#[tokio::test]
+async fn confirm_all_on_moved_rows_works_the_reviewed_report_out_once() {
+    let on = Screens::open(Saved::of(FEW)).await;
+    for key in on.keys() {
+        on.saved
+            .send("decisions", site(&key, json!("confirmed"), ""))
+            .await;
+    }
+    on.saved.inspect_again();
+    let mut waiting = waiting(&on.saved);
+    assert_eq!(waiting.len(), 30, "one row in ten moved");
+    let kept = &on.saved.state.kept_reviews;
+    let before = kept.builds();
+    let (last, _) = waiting.pop_last().expect("moved rows");
+    for (key, earlier) in &waiting {
+        let done = on
+            .saved
+            .send("decisions", site(key, json!("tech_debt_later"), ""))
+            .await;
+        assert_eq!(done["decision"]["replaces"], json!(earlier), "{key}");
+    }
+    assert!(
+        kept.builds() - before <= 1,
+        "{} posts, {} builds",
+        waiting.len(),
+        kept.builds() - before
+    );
+
+    // A false positive can move rows (what it carried becomes rows of its own): the next moved row
+    // is asked about on the report as it is after it.
+    let (other, _) = waiting.first_key_value().expect("a moved row");
+    let ruled_out = site(other, json!("false_positive"), "checked by the caller");
+    on.saved.send("decisions", ruled_out).await;
+    let before = kept.builds();
+    on.saved
+        .send("decisions", site(&last, json!("confirmed"), ""))
+        .await;
+    assert_eq!(kept.builds() - before, 1);
+}
+
+/// The question a post asks of one row has the answer the screens read, after every kind of change
+/// that can take the row's earlier decision away or give it back.
+#[tokio::test]
+async fn the_decision_waiting_on_one_row_is_the_one_the_screens_show() {
+    let saved = Saved::of(FEW);
+    let first = saved.rows();
+    let moving: Vec<_> = first
+        .iter()
+        .filter(|f| f.rule_id == saved.big_rule)
+        .take(60)
+        .cloned()
+        .collect();
+    for f in &moving {
+        saved
+            .send("decisions", site(&f.site_key, json!("confirmed"), ""))
+            .await;
+    }
+    saved.inspect_again();
+
+    // The second run threw out a row at the old place of one moved row.
+    let shown = waiting(&saved);
+    let from: BTreeMap<String, String> = {
+        let latest = saved.state.inspections.latest(&saved.project_id);
+        let kept = super::review(&saved.state, &saved.project_id, &latest.expect("saved").id)
+            .expect("a review");
+        let links = kept.moved.0.iter();
+        links
+            .filter(|l| shown.contains_key(&l.new_key))
+            .map(|l| (l.new_key.clone(), l.old_key.clone()))
+            .collect()
+    };
+    let row_at = |key: &str| {
+        let old = &from[key];
+        moving
+            .iter()
+            .find(|f| f.site_key == *old)
+            .expect("the row before it moved")
+            .clone()
+    };
+    let moved: Vec<&String> = shown.keys().collect();
+    assert!(moved.len() >= 5, "{}", moved.len());
+    let latest = saved.state.inspections.latest(&saved.project_id);
+    let latest = latest.expect("saved");
+    let mut report = latest.report;
+    let mut thrown = row_at(moved[0]);
+    crate::engine_discard::mark(&mut thrown, "the caller checks the value first");
+    report.discarded.push(thrown);
+    saved
+        .state
+        .inspections
+        .replace_report(&latest.id, report)
+        .expect("written");
+
+    let same = |after: &str| {
+        let shown = waiting(&saved);
+        for f in saved.rows() {
+            let one =
+                super::stale_waiting_on(&saved.state, &saved.project_id, &latest.id, &f.site_key);
+            assert_eq!(one.as_ref(), shown.get(&f.site_key), "after {after}");
+        }
+        shown.len()
+    };
+    let count = same("the new run");
+    assert_eq!(
+        count,
+        moved.len() - 1,
+        "a row is still there in the thrown-out list"
+    );
+
+    let restored = saved
+        .send(
+            "decisions",
+            site(&from[moved[0]], json!("engine_restored"), "it is real"),
+        )
+        .await;
+    assert_eq!(same("a row put back at the old place"), count);
+    let undo = format!("decisions/{}/revoke", decision_id(&restored));
+    saved.send(&undo, json!({})).await;
+    assert_eq!(same("its undo"), count);
+
+    let old = row_at(moved[1]);
+    saved
+        .send(
+            "added-findings",
+            json!({
+                "repo": old.repo, "path": old.path, "line": old.line, "rule_id": old.rule_id,
+                "severity": "medium", "snippet": old.snippet, "headline": "It is still here",
+                "detail": "Read by hand.", "kind": { "kind": "defect" }, "reason": "read by hand",
+            }),
+        )
+        .await;
+    assert_eq!(same("a finding added at the old place"), count - 1);
+
+    let decided = saved
+        .send("decisions", site(moved[2], json!("confirmed"), ""))
+        .await;
+    assert_eq!(same("a decision"), count - 2);
+    let undo = format!("decisions/{}/revoke", decision_id(&decided));
+    saved.send(&undo, json!({})).await;
+    assert_eq!(same("an undo"), count - 1);
+    saved
+        .send(
+            "decisions",
+            site(moved[3], json!("false_positive"), "checked by the caller"),
+        )
+        .await;
+    assert_eq!(same("a false positive"), count - 2);
+
+    let entry = saved.state.inspections.latest(&saved.project_id);
+    let mut report = entry.expect("saved").report;
+    report.findings.retain(|f| f.site_key != *moved[4]);
+    saved
+        .state
+        .inspections
+        .replace_report(&latest.id, report)
+        .expect("written");
+    assert_eq!(same("the run imported again without the row"), count - 3);
+}

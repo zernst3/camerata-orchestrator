@@ -146,18 +146,14 @@ pub(crate) async fn post_decisions(
 }
 
 async fn decide(state: &AppState, id: &str, req: &NewDecisionReq) -> Response {
-    let Some(latest) = state.inspections.latest(id) else {
+    let Some(latest) = state.inspections.named(id, None) else {
         return no_inspection();
     };
     // Putting back a finding is only for a finding the engine threw out: there must be a row
     // under that key in the inspection's thrown-out list (A12 item 2).
     if req.state == DecisionState::EngineRestored {
         let thrown_out = matches!(req.scope, Scope::Site)
-            && latest
-                .report
-                .discarded
-                .iter()
-                .any(|f| f.site_key == req.key.trim());
+            && state.inspections.latest_threw_out(id, req.key.trim());
         if !thrown_out {
             return refusal(
                 StatusCode::CONFLICT,
@@ -178,9 +174,10 @@ async fn decide(state: &AppState, id: &str, req: &NewDecisionReq) -> Response {
         )
     {
         let key = req.key.trim();
-        let thrown_out = latest.report.discarded.iter().any(|f| f.site_key == key);
-        let active = state.decisions.active(id);
-        if thrown_out && !camerata_api_types::decisions::restored_keys(&active).contains(key) {
+        if state.inspections.latest_threw_out(id, key)
+            && !camerata_api_types::decisions::restored_keys(&state.decisions.active(id))
+                .contains(key)
+        {
             return refusal(
                 StatusCode::CONFLICT,
                 "thrown_out_decision",
@@ -209,19 +206,13 @@ async fn decide(state: &AppState, id: &str, req: &NewDecisionReq) -> Response {
         engine_version: env!("CARGO_PKG_VERSION"),
         now: &when,
     };
-    // The reviewed report the screens show: the stale list below and a group decision's holds
-    // are both read from it.
-    let Some(review) = crate::kept_review::review(state, id, &latest.id) else {
-        return no_inspection();
-    };
-    let reviewed = review.reviewed();
-    // The stale decisions waiting on moved rows of the latest run (#798), from the one source the
-    // screens read (#1012). A new decision on such a row replaces the stale one and says so in its
-    // record; it never retires it silently.
-    let stale = super::stale::pending_stale(review.standings());
     let recorded = match &req.scope {
         Scope::Site => {
-            let pending = stale.get(req.key.trim()).cloned();
+            // The stale decision waiting on a moved row of the latest run (#798), by the rule the
+            // screens read (#1012). A new decision on such a row replaces the stale one and says
+            // so in its record; it never retires it silently.
+            let pending =
+                crate::kept_review::stale_waiting_on(state, id, &latest.id, req.key.trim());
             let sent = req
                 .replaces
                 .as_deref()
@@ -252,6 +243,13 @@ async fn decide(state: &AppState, id: &str, req: &NewDecisionReq) -> Response {
                 })
         }
         Scope::Node(node_id) => {
+            // The reviewed report the screens show: the group's rows, its holds and the stale
+            // decisions its rows replace are all read from it.
+            let Some(review) = crate::kept_review::review(state, id, &latest.id) else {
+                return no_inspection();
+            };
+            let reviewed = review.reviewed();
+            let stale = super::stale::pending_stale(review.standings());
             // The tree the screens show: the reviewed report's, which holds the rows the reviewer
             // added and the splits made. The sealed tree lacks both, so a place with an added
             // finding had no member to write (#1215).
@@ -315,22 +313,19 @@ async fn decide(state: &AppState, id: &str, req: &NewDecisionReq) -> Response {
             let mut with_held = req.clone();
             // The rule corpus the review screens and the gate read, so a row critical only at
             // export is left out of the group decision as the gate would hold it.
-            let corpus = match crate::routes::load_review_corpus_strict(
-                state,
-                id,
-                latest.report.run_id.as_deref(),
-            )
-            .await
-            {
-                Ok(corpus) => corpus,
-                Err(message) => {
-                    return refusal(
-                        StatusCode::SERVICE_UNAVAILABLE,
-                        "corpus_unavailable",
-                        message,
-                    )
-                }
-            };
+            let corpus =
+                match crate::routes::load_review_corpus_strict(state, id, latest.run_id.as_deref())
+                    .await
+                {
+                    Ok(corpus) => corpus,
+                    Err(message) => {
+                        return refusal(
+                            StatusCode::SERVICE_UNAVAILABLE,
+                            "corpus_unavailable",
+                            message,
+                        )
+                    }
+                };
             let keep =
                 crate::release_gate::holds::kept_out_for_node(reviewed, node_id, Some(&corpus));
             with_held.except.extend(
