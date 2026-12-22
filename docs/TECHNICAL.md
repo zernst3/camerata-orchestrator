@@ -13184,6 +13184,10 @@ reached via the "Governed Development" tab. Its left nav (`GovDevSel`) is an
   - **Pull latest work item**, gate self-check, agent activity, `UowPanel` (post-run read-out),
     live run + provenance + sign-off.
   This is the surface that replaced the retired adopt-issue flow (§10).
+- **Markdown in the app** (`crates/ui/src/md.rs`, `md_to_html`). Every rendered text goes through it: issue bodies and
+  comments, model text, notes and the docs view. HTML in the text is shown as text. A link keeps its
+  address when that is `http`, `https`, `mailto` or a place on the page, and any other link is its
+  words. An image is a link to it, so showing a text makes no request.
 
 Project-level configuration (loop guard, model tier map, designer band, helper-step models, stall
 thresholds, and L3 review) lives in the dedicated **Settings** nav item, not on the Governed
