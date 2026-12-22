@@ -1,5 +1,5 @@
 id = "RUST-TESTING-1"
-version = 3
+version = 4
 title = "Unit tests live in a #[cfg(test)] mod tests block in the same file as the code under test"
 domain = "rust:testing"
 layer = "language"
@@ -24,14 +24,14 @@ title = "The Rust Reference: Testing Attributes (#[test], #[cfg(test)])"
 [decision]
 question = "Where do unit tests live relative to the code they test?"
 default = "cfg-test-mod-tests-inline-in-source-file"
-why = "The Rust Book (Ch 11.3) and Rust By Example codify the inline #[cfg(test)] mod tests pattern as the canonical Rust convention for unit tests. Placing tests in the same file as the code allows the test module to import private items via 'use super::*;', which is the primary reason unit tests are colocated with production code in Rust rather than a separate file. The #[cfg(test)] attribute ensures the test module is excluded from normal compilation and from the final binary, so colocating tests does not bloat production artifacts. A separate unit-test file (e.g., src/foo_test.rs) is possible but loses access to private items without extra indirection and diverges from the language-wide convention the entire ecosystem expects. A tests/ top-level directory is reserved for integration tests that exercise only the public API."
+why = "The Rust Book (Ch 11.3) and Rust By Example codify the inline #[cfg(test)] mod tests pattern as the canonical Rust convention for unit tests. Placing tests in the same file as the code allows the test module to import private items via 'use super::*;', which is the primary reason unit tests are colocated with production code in Rust rather than a separate file. The #[cfg(test)] attribute ensures the test module is excluded from normal compilation and from the final binary, so colocating tests does not bloat production artifacts. A separate unit-test file (e.g., src/foo_test.rs) is possible and keeps access to private items when the module under test declares it with `#[cfg(test)] mod tests;`, as tokio and sea-query do. The Rust Book shows the inline form. A tests/ top-level directory is reserved for integration tests that exercise only the public API."
 
 [[option]]
 id = "cfg-test-mod-tests-inline-in-source-file"
 label = "Inline #[cfg(test)] mod tests block in the same source file"
-directive = "Unit tests live in a #[cfg(test)] mod tests { ... } block at the bottom of the same .rs file as the code being tested. The module uses 'use super::*;' to bring production items (including private ones) into scope. No #[cfg(test)] annotation is required on individual #[test] functions: only the enclosing module needs it."
+directive = "Unit tests live in a #[cfg(test)] mod tests { ... } block at the bottom of the same .rs file as the code being tested. The module uses 'use super::*;' to bring production items (including private ones) into scope. No #[cfg(test)] annotation is required on individual #[test] functions: only the enclosing module needs it. A separate file that the module under test declares with `#[cfg(test)] mod tests;` is fine too. Unit tests do not go into the top-level tests/ directory, where private items are out of reach."
 remediation = """
-Move the unit test into a #[cfg(test)] mod tests block at the bottom of the same source file as the code under test, using `use super::*;` to bring the production items into scope, out of a separate file or the top-level tests/ directory. Verify by confirming the test can reference private items in the module without needing them to be pub.
+Move the unit test into a #[cfg(test)] mod tests block at the bottom of the same source file as the code under test, using `use super::*;` to bring the production items into scope, out of the top-level tests/ directory. Verify by confirming the test can reference private items in the module without needing them to be pub.
 """
 why = "Endorsed by The Rust Book (Ch 11.3) and Rust By Example as the canonical Rust idiom. Colocating tests with code gives access to private items and matches ecosystem expectations."
 
@@ -39,7 +39,7 @@ why = "Endorsed by The Rust Book (Ch 11.3) and Rust By Example as the canonical 
 id = "separate-unit-test-file-in-src"
 label = "Separate unit test file in src/ (e.g., src/foo_test.rs)"
 directive = "Unit tests live in a dedicated source file alongside the production code (e.g., src/foo_test.rs for src/foo.rs), included via a #[cfg(test)] mod foo_test; declaration."
-why = "Loses direct access to private items without extra indirection: a separate file cannot use 'use super::*;' to reach non-pub items the way an inline module can, which either forces all tested items to be pub or adds a re-export layer that pollutes the production API surface."
+why = "Fine when the module under test declares the file as its child, because `use super::*;` then reaches private items as in an inline module. If the crate root declares the file, private items are out of reach, which either forces all tested items to be pub or adds a re-export layer that pollutes the production API surface."
 
 [[option]]
 id = "unit-tests-in-tests-dir"

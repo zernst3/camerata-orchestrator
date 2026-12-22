@@ -1,0 +1,12 @@
+rule = "RUST-TESTING-1"
+gone = [
+    "cannot use 'use super::*;' to reach non-pub items",
+]
+
+[[silent]]
+code = "src/price.rs: #[cfg(test)] mod tests; src/price/tests.rs: use super::*;"
+because = "A separate file that the module under test declares with `#[cfg(test)] mod tests;` is fine too"
+
+[[reported]]
+code = "tests/price_unit.rs tests one internal function that was made pub only for this test"
+because = "Unit tests do not go into the top-level tests/ directory, where private items are out of reach"
