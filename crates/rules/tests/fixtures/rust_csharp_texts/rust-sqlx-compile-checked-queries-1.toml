@@ -5,8 +5,16 @@ gone = [
 
 [[silent]]
 code = "let mut q = QueryBuilder::new(\"SELECT id FROM orders WHERE 1 = 1\"); if let Some(s) = status { q.push(\" AND status = \").push_bind(s); }"
-because = "A query whose shape is known only at run time uses `QueryBuilder` with bound values"
+because = "uses `QueryBuilder` with `push_bind` for every value"
 
 [[reported]]
 code = "sqlx::query(&format!(\"SELECT id FROM orders WHERE status = '{status}'\"))"
 because = "Values or unchecked identifiers are inserted directly into the SQL string"
+
+[[reported]]
+code = "q.push(format!(\" AND status = '{status}'\")); // q is a QueryBuilder"
+because = "also with `QueryBuilder::push` or inside `AssertSqlSafe`"
+
+[[reported]]
+code = "sqlx::query(AssertSqlSafe(format!(\"SELECT id FROM orders ORDER BY {}\", params.sort)))"
+because = "text whose identifiers were checked against a fixed list"

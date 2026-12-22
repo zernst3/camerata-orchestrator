@@ -17,7 +17,7 @@ why = "sqlx::query! is a compile-time macro that checks SQL syntax and column na
 [[option]]
 id = "use-sqlx-query-macro"
 label = "Use sqlx::query! for compile-time SQL validation"
-directive = "SQL queries are written using sqlx::query! (or sqlx::query_as!, sqlx::query_scalar!, etc.) which validates the SQL against the database schema at compile time. Parameters are bound using placeholders (`$1` for Postgres, `?` for MySQL and SQLite) and macro arguments. Values never enter SQL through format!, string concatenation or string interpolation. A query whose shape is known only at run time uses `QueryBuilder` with bound values. The alternative is `AssertSqlSafe` around text whose identifiers were checked against a fixed list."
+directive = "SQL queries are written using sqlx::query! (or sqlx::query_as!, sqlx::query_scalar!, etc.) which validates the SQL against the database schema at compile time. Parameters are bound using placeholders (`$1` for Postgres, `?` for MySQL and SQLite) and macro arguments. Values never enter SQL through format!, string concatenation or string interpolation. A query whose shape is known only at run time uses `QueryBuilder` with `push_bind` for every value, because `push` adds text as it is. The alternative is `AssertSqlSafe` around text whose identifiers were checked against a fixed list and whose values are bound; the wrapper itself checks nothing."
 remediation = """
 Replace the format!-built or string-concatenated SQL with sqlx::query! (or query_as!/query_scalar! as appropriate), binding parameters through the macro's placeholders instead of interpolating them into the string. Verify by running cargo build and confirming the macro validates the query against the database schema at compile time, and that a value with a SQL metacharacter is bound as a parameter rather than concatenated.
 """
@@ -27,7 +27,7 @@ why = "Compile-time validation and parameterized binding prevent SQL errors and 
 id = "use-format-or-string-interpolation"
 violates = true
 label = "Build SQL strings with format! or string interpolation"
-directive = "SQL queries are built using format!, string concatenation or template interpolation at runtime. Values or unchecked identifiers are inserted directly into the SQL string. Text made of checked parts with bound values is not this option."
+directive = "SQL queries are built using format!, string concatenation or template interpolation at runtime. Values or unchecked identifiers are inserted directly into the SQL string, also with `QueryBuilder::push` or inside `AssertSqlSafe`. Text made of checked parts with bound values is not this option."
 why = "Bypasses compile-time SQL validation entirely: typos in column names, missing joins and SQL injection vulnerabilities all slip past the compiler and surface only at runtime, often in production; since sqlx 0.9 such text only compiles inside `AssertSqlSafe`, which checks nothing itself."
 
 [[sources]]

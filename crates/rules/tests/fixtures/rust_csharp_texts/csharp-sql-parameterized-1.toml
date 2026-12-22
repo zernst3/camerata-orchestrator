@@ -15,3 +15,15 @@ because = "FromSqlRaw, ExecuteSqlRaw and SqlQueryRaw"
 [[reported]]
 code = "new SqlCommand(\"SELECT * FROM Users WHERE Id = \" + id, conn)"
 because = "where the result is a plain string that is executed: SqlCommand and CommandText"
+
+[[reported]]
+code = "db.Users.FromSql(FormattableStringFactory.Create(\"SELECT * FROM Users WHERE Name = '\" + name + \"'\"))"
+because = "not for text that was built earlier"
+
+[[reported]]
+code = "db.Database.ExecuteSqlRaw($\"DELETE FROM Orders WHERE Id = {id}\")"
+because = "FromSqlRaw, ExecuteSqlRaw and SqlQueryRaw"
+
+[[reported]]
+code = "cmd.CommandText = \"SELECT * FROM Users WHERE Name = '\" + name.Replace(\"'\", \"''\") + \"'\";"
+because = "concatenation with custom escaping or quoting logic"

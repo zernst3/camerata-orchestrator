@@ -11,3 +11,7 @@ because = "never format one into the text"
 [[reported]]
 code = "trait OrderRepo { async fn totals(&self) -> Result<Vec<QueryResult>, DbErr>; }"
 because = "do not appear in the repository trait surface"
+
+[[reported]]
+code = "Statement::from_sql_and_values(DbBackend::Postgres, format!(\"SELECT id FROM orders WHERE shop = '{shop}'\"), [])"
+because = "never format one into the text"
