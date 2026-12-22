@@ -437,6 +437,10 @@ impl InspectionStore {
             .flat_map(|list| list.iter().rev())
             .find(|e| e.report.run_id.as_deref() == Some(run_id))
             .cloned()
+            .inspect(|_| {
+                #[cfg(test)]
+                crate::key_values::send_work::note_reports_copied(1);
+            })
     }
 
     /// Replace the report of the entry `entry_id` in place, keeping its id and its place in the
@@ -484,6 +488,8 @@ impl InspectionStore {
 
     /// The newest entry for a project.
     pub fn latest(&self, project_id: &str) -> Option<InspectionEntry> {
+        #[cfg(test)]
+        crate::key_values::send_work::note_reports_copied(1);
         self.lock().get(project_id).and_then(|l| l.last()).cloned()
     }
 
@@ -491,6 +497,8 @@ impl InspectionStore {
     /// review, decision or export route serves an inspection by its id (#790). Clones only that
     /// entry.
     pub fn get(&self, project_id: &str, entry_id: &str) -> Option<InspectionEntry> {
+        #[cfg(test)]
+        crate::key_values::send_work::note_reports_copied(1);
         self.lock()
             .get(project_id)
             .and_then(|l| l.iter().find(|e| e.id == entry_id))
@@ -559,6 +567,8 @@ impl InspectionStore {
     /// The newest entry of `project_id` that covers `repo` with a commit. Clones only that one
     /// entry, not the whole list.
     pub fn newest_with_sha(&self, project_id: &str, repo: &str) -> Option<InspectionEntry> {
+        #[cfg(test)]
+        crate::key_values::send_work::note_reports_copied(1);
         self.lock()
             .get(project_id)
             .and_then(|l| l.iter().rev().find(|e| e.sha_for(repo).is_some()))
@@ -575,10 +585,14 @@ impl InspectionStore {
 
     /// Every entry for a project, newest first.
     pub fn list(&self, project_id: &str) -> Vec<InspectionEntry> {
-        self.lock()
+        let entries: Vec<InspectionEntry> = self
+            .lock()
             .get(project_id)
             .map(|l| l.iter().rev().cloned().collect())
-            .unwrap_or_default()
+            .unwrap_or_default();
+        #[cfg(test)]
+        crate::key_values::send_work::note_reports_copied(entries.len());
+        entries
     }
 
     /// Replace the latest entry's report in place (an alternatives rescan merges into the

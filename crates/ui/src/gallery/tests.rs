@@ -109,6 +109,11 @@ const SPEC_STATES: &[&str] = &[
     "rescan-rules/not-compared",
     "rescan-rules/refused",
     "rescan-rules/busy",
+    "key-value-check/one",
+    "key-value-check/long-list",
+    "key-value-check/checking",
+    "key-value-check/refused-check",
+    "key-value-check/send-again",
 ];
 
 /// The states still placeholders, with the work order that owns each. A work order that builds a
@@ -346,7 +351,7 @@ fn no_gallery_page_renders_a_native_control_the_stylesheet_does_not_theme() {
 fn fixtures_cover_every_state() {
     use camerata_ui_core::test_support::review_fixtures::{fixture, FIXTURE_IDS};
     // The `app/*`, `detected-stack/*`, `inspection-settings/*`, `inspection/*`,
-    // `run-figures/*` and `rescan-rules/*` states are not review screens and
+    // `run-figures/*`, `rescan-rules/*` and `key-value-check/*` states are not review screens and
     // have no review fixture: they render from pure props of their own. Every other state is a
     // review state and has one.
     let registered: Vec<String> = registry()
@@ -359,6 +364,7 @@ fn fixtures_cover_every_state() {
                 && !id.starts_with("inspection/")
                 && !id.starts_with("run-figures/")
                 && !id.starts_with("rescan-rules/")
+                && !id.starts_with("key-value-check/")
         })
         .collect();
     for id in &registered {
@@ -386,4 +392,26 @@ fn route_sends_the_gallery_subcommand_to_the_gallery_and_nothing_to_the_app() {
     assert_eq!(route(&args(&["gallery"])), Launch::Gallery(Vec::new()));
     assert_eq!(route(&[]), Launch::App);
     assert_eq!(route(&args(&["--something"])), Launch::App);
+}
+
+/// Each state of the check offered under a refused send (#1006) is drawn by the real notice.
+#[test]
+fn every_key_value_check_state_draws_what_it_is_named_for() {
+    use crate::delivery_notice::key_value_offer::ALL_CHECKED;
+    for (state, words) in [
+        ("one", ">Check this inspection for key values<"),
+        ("long-list", ">Check these 13 inspections for key values<"),
+        ("checking", ">Checking\u{2026}<"),
+        ("refused-check", "class=\"key-value-check-failed\""),
+        ("send-again", ALL_CHECKED),
+    ] {
+        let id = format!("key-value-check/{state}");
+        let html = registry()
+            .into_iter()
+            .find(|s| s.id() == id)
+            .unwrap_or_else(|| panic!("{id} is not registered"))
+            .render();
+        assert!(html.contains("delivery-notice"), "{id}");
+        assert!(html.contains(words), "{id} does not draw {words}");
+    }
 }

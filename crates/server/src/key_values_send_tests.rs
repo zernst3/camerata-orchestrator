@@ -1677,3 +1677,69 @@ fn no_function_sends_to_a_code_host_without_being_listed() {
         }
     }
 }
+
+/// The work of one send and of the list at real size, 13 repositories and 8,500 findings: each
+/// saved list is read once, wherever its run is kept, and no report is copied out of a store.
+#[test]
+fn at_13_repositories_and_8500_findings_a_send_reads_each_list_once_and_copies_no_report() {
+    use crate::review_view::saved_inspection_tests::saved::{Saved, FINDINGS, REPOS};
+    let saved = Saved::in_memory(FINDINGS);
+    let state = &saved.state;
+    let entry = state
+        .inspections
+        .latest(&saved.project_id)
+        .expect("an inspection");
+    assert_eq!(entry.report.findings.len(), 8_500);
+    let append = |report: &crate::onboard::ScanReport| {
+        state
+            .inspections
+            .append(crate::inspections::InspectionEntry::from_report(
+                &saved.project_id,
+                report.clone(),
+                crate::inspections::InspectionKind::Full,
+            ))
+            .expect("saved");
+    };
+    // Two more inspections of the same size. One was saved before values were recorded.
+    let mut report = entry.report.clone();
+    report
+        .ledger
+        .record_key_values(KeyValueRecord::SavedBeforeRecording);
+    append(&report);
+    // One holds a found value in each of the 13 repositories, and is also the project's last
+    // and most recent inspection.
+    let mut run = RunKeyValues::start();
+    for n in 0..REPOS {
+        let key = wallet_hex_key(900 + n as u64);
+        run.record_files(
+            &format!("acme/service-{n:02}"),
+            &[(
+                "src/signer.ts".to_string(),
+                format!("const signer = new Wallet(\"{key}\");\n"),
+            )],
+        );
+    }
+    report.run_id = Some("run-real-size".to_string());
+    report.ledger.record_key_values(run.into_record());
+    append(&report);
+    state
+        .last_scan
+        .lock()
+        .unwrap()
+        .insert(saved.project_id.clone(), report.clone());
+    *state.recent_scan.lock().unwrap() = Some(report.clone());
+
+    send_work::take();
+    let refused = FoundKeyValues::of(state).refuse_send("The comment", "Fixed in the last commit.");
+    let (lists_read, copied) = send_work::take();
+
+    assert!(refused.is_err(), "one inspection has no list to check");
+    assert_eq!(lists_read, 3, "one for each saved inspection");
+    assert_eq!(copied, 0, "a send copied a report");
+
+    let unchecked = unchecked_inspections(state);
+    let (_, copied) = send_work::take();
+
+    assert_eq!(unchecked.len(), 1, "{unchecked:?}");
+    assert_eq!(copied, 0, "the list copied a report");
+}

@@ -1263,6 +1263,8 @@ impl AppState {
     pub(crate) fn get_last_scan(&self, project_id: &str) -> Option<crate::onboard::ScanReport> {
         let guard = self.last_scan.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(report) = guard.get(project_id) {
+            #[cfg(test)]
+            key_values::send_work::note_reports_copied(1);
             return Some(report.clone());
         }
         drop(guard);

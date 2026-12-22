@@ -352,6 +352,8 @@ impl FoundKeyValues {
     pub fn refuse_send(&self, what: &str, text: &str) -> Result<(), KeyValueRefusal> {
         let mut problems: Vec<(String, String)> = Vec::new();
         let mut check = |label: &dyn Fn() -> String, record: &KeyValueRecord| {
+            #[cfg(test)]
+            send_work::note_list_read();
             if let Err(refusal) = refuse_text(record, what, text) {
                 for (at, why) in refusal.problems {
                     // A list that cannot be read is named by its inspection: "(whole file)" says
@@ -572,6 +574,34 @@ pub(crate) fn record_unread_files(
     );
     searched.extend(found.searched);
     searched
+}
+
+/// Test counts of the work of one send and of the list, on this thread: the saved lists read, and
+/// the reports copied out of a store.
+#[cfg(test)]
+pub(crate) mod send_work {
+    use std::cell::Cell;
+
+    thread_local! {
+        static LISTS_READ: Cell<usize> = const { Cell::new(0) };
+        static REPORTS_COPIED: Cell<usize> = const { Cell::new(0) };
+    }
+
+    pub(crate) fn note_list_read() {
+        LISTS_READ.with(|n| n.set(n.get() + 1));
+    }
+
+    pub(crate) fn note_reports_copied(count: usize) {
+        REPORTS_COPIED.with(|n| n.set(n.get() + count));
+    }
+
+    /// `(lists read, reports copied)` since the last call.
+    pub(crate) fn take() -> (usize, usize) {
+        (
+            LISTS_READ.with(|n| n.replace(0)),
+            REPORTS_COPIED.with(|n| n.replace(0)),
+        )
+    }
 }
 
 #[cfg(test)]

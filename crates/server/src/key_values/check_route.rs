@@ -202,9 +202,8 @@ pub(crate) async fn check_key_values(
             // A named inspection is one a send or its own export refused on: when no check
             // can ever record it, say what is left.
             let message = match (refusal.keeps, entry.is_some()) {
-                (Keeps::CommitGone, _) | (Keeps::Always, true) => {
-                    format!("{refusal} {}", backfill::DELETE_WAY_OUT)
-                }
+                (Keeps::CommitGone, _) => format!("{refusal} {}", backfill::FETCH_OR_DELETE),
+                (Keeps::Always, true) => format!("{refusal} {}", backfill::DELETE_WAY_OUT),
                 (Keeps::Perhaps, true) => {
                     format!("{refusal} {}", backfill::DELETE_IF_NOT_PUT_RIGHT)
                 }

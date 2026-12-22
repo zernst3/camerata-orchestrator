@@ -10,7 +10,7 @@ use super::tests::{
     assert_refused_and_nothing_written, body_of, files_with_a_key, git, origins, state_of, write,
     Saved, REPO,
 };
-use super::DELETE_WAY_OUT;
+use super::{DELETE_WAY_OUT, FETCH_OR_DELETE};
 use crate::key_values::{unchecked_inspections, FoundKeyValues, KeyValueRecord};
 
 /// Commit everything in the checkout, returning the commit.
@@ -211,7 +211,7 @@ async fn a_commit_gone_from_the_history_refuses_and_names_the_delete() {
 
     let message = assert_refused_and_nothing_written(&saved, "no longer in the git history").await;
 
-    assert!(message.ends_with(DELETE_WAY_OUT), "{message}");
+    assert!(message.ends_with(FETCH_OR_DELETE), "{message}");
     assert!(message.contains("a shallow clone"), "{message}");
 }
 
@@ -236,6 +236,130 @@ async fn a_shallow_clone_without_the_commit_refuses_in_the_same_sentence() {
     );
 
     assert_refused_and_nothing_written(&saved, "no longer in the git history").await;
+}
+
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn a_shallow_clone_names_the_fetch_first_and_the_check_passes_once_deepened() {
+    let saved = Saved::new(&files_with_a_key(&wallet_hex_key(72)));
+    move_on(&saved);
+    let full = saved.checkout.with_file_name("full");
+    std::fs::rename(&saved.checkout, &full).expect("moved");
+    let clone = format!("file://{}", full.display());
+    git(
+        full.parent().expect("a parent"),
+        &[
+            "clone",
+            "-q",
+            "--depth",
+            "1",
+            &clone,
+            saved.checkout.to_str().expect("a path"),
+        ],
+    );
+
+    let message = assert_refused_and_nothing_written(&saved, "no longer in the git history").await;
+    let fetch = message.find("git fetch --unshallow").expect("the fetch");
+    let delete = message.find("delete the inspection").expect("the delete");
+    assert!(fetch < delete, "the delete is named first: {message}");
+    assert!(
+        message.contains("Only when the commit can no longer be fetched"),
+        "{message}"
+    );
+
+    git(&saved.checkout, &["fetch", "-q", "--unshallow"]);
+    let (status, body) = saved.check().await;
+
+    assert_eq!(status, StatusCode::OK, "{body}");
+}
+
+/// One byte more than any reader of a run opens in one file (24 MB).
+const OVER_ANY_READ: usize = 24 * 1024 * 1024 + 1;
+
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn a_file_no_reader_opens_is_copied_as_its_size_without_its_content() {
+    let mut saved = Saved::new(&files_with_a_key(&wallet_hex_key(73)));
+    write(&saved.checkout, "data/big.sql", "x".repeat(OVER_ANY_READ));
+    inspect_now(&mut saved, "A large file");
+
+    let copy =
+        crate::key_values::history::copy_commit(&saved.checkout, &saved.sha, REPO).expect("copied");
+    let big = std::fs::read(copy.root().join("data/big.sql")).expect("there");
+
+    assert_eq!(big.len(), OVER_ANY_READ);
+    assert!(big.iter().all(|b| *b == 0), "its content was copied");
+    drop(copy);
+
+    // The record from history is still made: the file is checked by its name, as in the folder.
+    move_on(&saved);
+    let (status, body) = saved.check().await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+}
+
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn an_attributes_file_too_large_to_read_for_filters_refuses() {
+    let mut saved = Saved::new(&files_with_a_key(&wallet_hex_key(74)));
+    write(&saved.checkout, ".gitattributes", "#".repeat(OVER_ANY_READ));
+    inspect_now(&mut saved, "A large attributes file");
+
+    let refused = crate::key_values::history::copy_commit(&saved.checkout, &saved.sha, REPO)
+        .expect_err("refused");
+
+    assert!(
+        matches!(refused, crate::key_values::history::Unread::NotHeld(_)),
+        "{refused:?}"
+    );
+}
+
+/// The history read's work at 13 repositories: one file written for each file of the inspected
+/// commit, none for a file only an earlier or a later commit holds.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn thirteen_repositories_write_one_file_for_each_file_of_the_inspected_commit() {
+    const REPOS: usize = 13;
+    const FILES: usize = 40;
+    // Its stores and the folder the copies are made in.
+    let saved = Saved::new(&files_with_a_key(&wallet_hex_key(75)));
+    let mut written = 0;
+    for n in 0..REPOS {
+        let repo = saved.checkout.with_file_name(format!("service-{n:02}"));
+        std::fs::create_dir_all(&repo).expect("a folder");
+        git(&repo, &["init", "-q", "-b", "main"]);
+        let commit_all = |what: &str| {
+            git(&repo, &["add", "-A"]);
+            git(&repo, &["commit", "-q", "-m", what]);
+            git(&repo, &["rev-parse", "HEAD"])
+        };
+        write(&repo, "src/only_before.ts", "export const before = 1;\n");
+        commit_all("Earlier work");
+        std::fs::remove_file(repo.join("src/only_before.ts")).expect("removed");
+        for i in 0..FILES {
+            write(
+                &repo,
+                &format!("src/area{}/file{i}.ts", i % 5),
+                "export {};\n",
+            );
+        }
+        let inspected = commit_all("The inspected code");
+        write(&repo, "src/only_after.ts", "export const after = 1;\n");
+        commit_all("Later work");
+
+        let copy =
+            crate::key_values::history::copy_commit(&repo, &inspected, "acme/api").expect("copied");
+        written += files_under(copy.root());
+    }
+
+    assert_eq!(written, REPOS * FILES);
+}
+
+fn files_under(dir: &std::path::Path) -> usize {
+    std::fs::read_dir(dir)
+        .expect("a folder")
+        .map(|entry| entry.expect("an entry").path())
+        .map(|path| if path.is_dir() { files_under(&path) } else { 1 })
+        .sum()
 }
 
 #[tokio::test]

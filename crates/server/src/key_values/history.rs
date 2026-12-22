@@ -7,10 +7,15 @@
 //! gitoxide: nothing is checked out, the repository's folder is not touched and no program the
 //! repository names is run.
 //!
+//! No file takes more memory than the largest any reader of a run opens
+//! ([`MAX_COPIED_BYTES`]). A larger one is checked by its name in the folder, so its copy has its
+//! size and none of its content.
+//!
 //! A folder can hold what history does not: a submodule's files, a file stored with Git LFS, a
 //! file a filter rewrites on the way out (an encrypted one). The record would then miss what the
 //! inspection read, so each of them refuses ([`Unread::NotHeld`]) instead.
 
+use std::io::Write;
 use std::path::Path;
 
 use gix::objs::tree::EntryKind;
@@ -50,6 +55,9 @@ impl CommitCopy {
     }
 }
 
+/// The largest file whose content is copied: the walk opens none above it.
+const MAX_COPIED_BYTES: u64 = crate::onboard::files::MAX_DISK_TOML_CHECK_BYTES;
+
 const SUBMODULE: &str = "it holds a git submodule, whose files its history does not hold";
 const LFS: &str = "it holds a file stored with Git LFS, whose content its history does not hold";
 const FILTERED: &str = "it holds files a git filter rewrites (an encrypted file, say), which its \
@@ -76,7 +84,7 @@ pub(super) fn copy_commit(dir: &Path, sha: &str, label: &str) -> Result<CommitCo
     }
 
     // Every file of the commit, and its size, before anything is written.
-    let mut files: Vec<(Vec<u8>, gix::ObjectId)> = Vec::new();
+    let mut files: Vec<(Vec<u8>, gix::ObjectId, u64)> = Vec::new();
     let mut bytes = 0u64;
     let mut folders = vec![(tree, Vec::<u8>::new())];
     while let Some((tree, prefix)) = folders.pop() {
@@ -99,8 +107,11 @@ pub(super) fn copy_commit(dir: &Path, sha: &str, label: &str) -> Result<CommitCo
                 EntryKind::Tree => folders.push((entry.oid().to_owned(), path)),
                 EntryKind::Blob | EntryKind::BlobExecutable => {
                     let header = repo.find_header(entry.oid()).map_err(|_| Unread::Gone)?;
-                    bytes = bytes.saturating_add(header.size());
-                    files.push((path, entry.oid().to_owned()));
+                    let size = header.size();
+                    if size <= MAX_COPIED_BYTES {
+                        bytes = bytes.saturating_add(size);
+                    }
+                    files.push((path, entry.oid().to_owned(), size));
                 }
                 // Never followed: the walk names a link as not read, so it records nothing.
                 EntryKind::Link => {}
@@ -113,9 +124,7 @@ pub(super) fn copy_commit(dir: &Path, sha: &str, label: &str) -> Result<CommitCo
 
     let mirror = Mirror::empty_for(dir, label, bytes).map_err(|e| Unread::Failed(e.to_string()))?;
     let mut tracked = TrackedPaths::default();
-    for (path, oid) in &files {
-        let blob = repo.find_blob(*oid).map_err(|_| Unread::Gone)?;
-        let data: &[u8] = &blob.data;
+    for (path, oid, size) in &files {
         let shown = match std::str::from_utf8(path) {
             Ok(text) => {
                 tracked.text.push(text.to_string());
@@ -127,6 +136,17 @@ pub(super) fn copy_commit(dir: &Path, sha: &str, label: &str) -> Result<CommitCo
                 shown
             }
         };
+        let attributes = shown == ".gitattributes" || shown.ends_with("/.gitattributes");
+        if *size > MAX_COPIED_BYTES {
+            // Its filters cannot be told, so it may hide what the folder held.
+            if attributes {
+                return Err(Unread::NotHeld(FILTERED));
+            }
+            write_new(mirror.path(), path, |file| file.set_len(*size))?;
+            continue;
+        }
+        let blob = repo.find_blob(*oid).map_err(|_| Unread::Gone)?;
+        let data: &[u8] = &blob.data;
         if data.starts_with(b"\0GITCRYPT\0") {
             return Err(Unread::NotHeld(FILTERED));
         }
@@ -135,11 +155,10 @@ pub(super) fn copy_commit(dir: &Path, sha: &str, label: &str) -> Result<CommitCo
         {
             return Err(Unread::NotHeld(LFS));
         }
-        if (shown == ".gitattributes" || shown.ends_with("/.gitattributes")) && names_a_filter(data)
-        {
+        if attributes && names_a_filter(data) {
             return Err(Unread::NotHeld(FILTERED));
         }
-        write_new(mirror.path(), path, data)?;
+        write_new(mirror.path(), path, |file| file.write_all(data))?;
     }
     Ok(CommitCopy { mirror, tracked })
 }
@@ -202,10 +221,13 @@ fn filters_in(path: &Path) -> bool {
     std::fs::read(path).is_ok_and(|text| names_a_filter(&text))
 }
 
-/// Write `data` at `path` under `root`, never over a file already written: on a file system that
+/// Write the file at `path` under `root` with `fill`, never over a file already written: on a file system that
 /// does not tell names apart by case, the second of two such files would replace the first.
-fn write_new(root: &Path, path: &[u8], data: &[u8]) -> Result<(), Unread> {
-    use std::io::Write;
+fn write_new(
+    root: &Path,
+    path: &[u8],
+    fill: impl FnOnce(&mut std::fs::File) -> std::io::Result<()>,
+) -> Result<(), Unread> {
     #[cfg(unix)]
     let rel = {
         use std::os::unix::ffi::OsStrExt;
@@ -225,7 +247,7 @@ fn write_new(root: &Path, path: &[u8], data: &[u8]) -> Result<(), Unread> {
                 .create_new(true)
                 .open(&full)
         })
-        .and_then(|mut file| file.write_all(data));
+        .and_then(|mut file| fill(&mut file));
     written.map_err(|e| {
         Unread::Failed(format!(
             "a file of the commit could not be copied for reading ({e})"

@@ -338,7 +338,8 @@ pub enum Keeps {
     UntilPutRight,
     /// What the inspection saved: no check of it can ever make the record.
     Always,
-    /// The commit is gone from the folder's history: only deleting the inspection is left.
+    /// The commit is not in the folder's history: fetching it puts that right, and only a commit
+    /// that can no longer be fetched leaves deleting the inspection ([`FETCH_OR_DELETE`]).
     CommitGone,
     /// A list or setting that may or may not have changed: if it did not, nothing can be put
     /// right.
@@ -356,6 +357,15 @@ pub const DELETE_IF_NOT_PUT_RIGHT: &str = "If it cannot be put right, delete the
 pub const DELETE_WAY_OUT: &str = "The one way out is to delete the inspection: Delete project and \
                                   all its data, on the Projects list, removes it with everything \
                                   else the project holds.";
+
+/// What a refusal for a commit the folder does not hold adds ([`Keeps::CommitGone`]): a shallow
+/// clone and a clone that has not fetched the commit yet are put right by a fetch, so that comes
+/// first and the delete only for a commit no fetch brings back.
+pub const FETCH_OR_DELETE: &str = "Fetch the commit into the folder (git fetch --unshallow for a \
+                                   shallow clone, git fetch otherwise) and check again. Only when \
+                                   the commit can no longer be fetched, delete the inspection: \
+                                   Delete project and all its data, on the Projects list, removes \
+                                   it with everything else the project holds.";
 
 /// The product owner's sentence (PR 1017 ruling) for an inspection that cannot be checked at all,
 /// because what it read cannot be proved to be the code here: it saved no commit for `repo`, or it
@@ -576,7 +586,7 @@ fn history_refusal(repo: &str, sha: &str, why: Unread) -> BackfillRefusal {
                 repo,
                 format!(
                     "the commit {commit} it read is no longer in the git history of its folder (a \
-                     rewritten history or a shallow clone), so the code cannot be read again"
+                     rewritten history or a shallow clone), so the code cannot be read from it"
                 ),
             )
         },

@@ -488,7 +488,7 @@ pub(crate) const DISK_READ_TOML_FILES: &[&str] =
 /// The largest [`DISK_READ_TOML_FILES`] file the walk checks: the largest the runtime audit reads
 /// (`runtime_audit::detect::MAX_FILE_BYTES`). The dependency scope reads up to
 /// `dep_upgrade_groups::MAX_LOCKFILE_BYTES`; it names a larger one itself.
-const MAX_DISK_TOML_CHECK_BYTES: u64 = 24 * 1024 * 1024;
+pub(crate) const MAX_DISK_TOML_CHECK_BYTES: u64 = 24 * 1024 * 1024;
 
 /// Whether `basename` is a lockfile (one of [`NOISE_FILES`]).
 pub(crate) fn is_lockfile_name(basename: &str) -> bool {

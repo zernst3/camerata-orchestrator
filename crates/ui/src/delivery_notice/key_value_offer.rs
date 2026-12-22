@@ -75,14 +75,37 @@ pub(crate) fn KeyValueSendOffer(text: String) -> Element {
     }
 }
 
+/// What the offer holds when no server is asked: the review gallery provides one to draw each
+/// state.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub(crate) struct OfferPicture {
+    pub inspections: Vec<String>,
+    pub refused: Vec<String>,
+    pub checking: bool,
+    pub all_checked: bool,
+}
+
 /// The list and the one button. Draws nothing until the server names an inspection to check.
 #[component]
 pub(super) fn KeyValueSendCheck() -> Element {
-    let mut pending: Signal<Vec<Unchecked>> = use_signal(Vec::new);
-    let mut failures: Signal<Vec<String>> = use_signal(Vec::new);
-    let mut checking = use_signal(|| false);
-    let mut all_checked = use_signal(|| false);
-    use_future(move || async move { pending.set(unchecked().await) });
+    let picture = use_hook(try_consume_context::<OfferPicture>);
+    let ask = picture.is_none();
+    let drawn = use_hook(|| picture.unwrap_or_default());
+    let mut pending: Signal<Vec<Unchecked>> = use_signal(|| {
+        let named = drawn.inspections.iter().map(|name| Unchecked {
+            name: name.clone(),
+            route: String::new(),
+        });
+        named.collect()
+    });
+    let mut failures: Signal<Vec<String>> = use_signal(|| drawn.refused.clone());
+    let mut checking = use_signal(|| drawn.checking);
+    let mut all_checked = use_signal(|| drawn.all_checked);
+    use_future(move || async move {
+        if ask {
+            pending.set(unchecked().await);
+        }
+    });
 
     let waiting = pending.read().clone();
     if waiting.is_empty() {
