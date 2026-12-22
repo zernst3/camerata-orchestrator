@@ -1,5 +1,5 @@
 id = "RUST-DOMAIN-4"
-version = 3
+version = 4
 title = "Errors via thiserror enums per crate"
 domain = "rust"
 layer = "language"
@@ -24,7 +24,7 @@ title = "The Rust Book: Ch 9.2: Recoverable Errors with Result"
 [decision]
 question = "How are error types organized across the crates and layers of the Rust codebase?"
 default = "errors-via-thiserror-enums-per-crate"
-why = "Typed errors give callers compile-time knowledge of failure modes and keep each layer's failure vocabulary self-contained. A single global error enum couples every layer to the same vocabulary, removes boundary discipline, and pushes every layer's failure modes into a shared namespace where they accumulate forever. Using anyhow everywhere loses typed failure information at boundaries; callers cannot match on specific failure modes and the type system stops helping with error handling, which is exactly the guarantee thiserror-per-layer gives back. This rule establishes THAT each crate boundary exposes a typed thiserror enum; `rust-domain-6-shared-repository-error` addresses the separate, narrower question of HOW the variants within that enum are organized (by failure category vs. by module/aggregate) once this rule's default is in place."
+why = "Typed errors give callers compile-time knowledge of failure modes and keep each layer's failure vocabulary self-contained. A single global error enum couples every layer to the same vocabulary, removes boundary discipline, and pushes every layer's failure modes into a shared namespace where they accumulate forever. Using anyhow everywhere loses typed failure information at boundaries; callers can only downcast to a type they guess and the type system stops helping with error handling, which is exactly the guarantee thiserror-per-layer gives back. This rule establishes THAT each crate boundary exposes a typed thiserror enum; `rust-domain-6-shared-repository-error` addresses the separate, narrower question of HOW the variants within that enum are organized (by failure category vs. by module/aggregate) once this rule's default is in place."
 
 [[option]]
 id = "errors-via-thiserror-enums-per-crate"
@@ -45,4 +45,4 @@ why = "Couples every layer to the same vocabulary and removes boundary disciplin
 id = "every-layer-uses-anyhow-for-its-error-type-rathe"
 label = "Every layer uses anyhow for errors"
 directive = "every layer uses anyhow for its error type, rather than reserving anyhow for the application-edge binaries and using typed thiserror enums in libraries"
-why = "Loses typed failure information at boundaries: callers cannot match on specific failure modes, the type system stops helping with error handling, and every error becomes a type-erased trace that requires string inspection rather than exhaustive match."
+why = "Loses typed failure information at boundaries: callers can only downcast to a type they guess, the type system stops helping with error handling, and every error becomes a type-erased value that no exhaustive match can cover."
