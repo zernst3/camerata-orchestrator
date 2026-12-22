@@ -2320,7 +2320,16 @@ OpenRouter id cannot slip through when a model list is empty.
 
 **The same run for an internal session (the operator's own development).** Project **Settings**:
 **Backend** CLI and **Client engagement** off. Pieces run one at a time on the CLI, so it is slower.
-Claude Code must be new enough for the models a run calls (a model such as `claude-fable-5-2` needs 2.1.290 or newer; see §22). The built-in defaults are Opus 5.5 and Sonnet 5.5.
+Claude Code must be new enough for the models a run calls (`claude-fable-5-2` needs 2.1.290 or
+newer, `claude-opus-5-6` and `claude-sonnet-5-6` need 2.1.354 or newer; see §22). The built-in
+defaults are Opus 5.5 and Sonnet 5.5.
+
+**Claude Opus 5.6 and Claude Sonnet 5.6** can be picked in every model row. No project starts on
+them. Camerata asks them for a stated reasoning effort on every call, on the API and the CLI. Opus
+5.6 needs 30 day data retention unless your Anthropic organization is eligible for zero data
+retention, so check that before you pick it for a client who asks for zero retention. The estimate
+has not yet been measured on either model: it prices them at their list prices with its general
+token figures.
 Then Review > Settings: **Finder** Agent, **Finder model** and **Group review (stage 2)** Claude Opus
 5.5 and run.
 
@@ -4098,8 +4107,9 @@ effort the stage's calls were sent at next to its model, for example "Finder: ac
 reasoning effort, batch and live." An inspection keeps a fixed effort for each stage; it never
 changes on its own. A call to a model that takes no effort setting ran at the model's own default
 and reads "default reasoning effort". A call through the CLI backend reads "the Claude CLI's
-default reasoning effort": the CLI takes no effort from the request, and the run cannot know its own
-setting. Client projects run on the API alone, so only an internal export prints such a line: the
+default reasoning effort": Camerata names no effort to the CLI for that model, and the run cannot
+know its own setting. For Claude Opus 5.6 and Claude Sonnet 5.6 it does name one, so those calls
+read the level like an API call. Client projects run on the API alone, so only an internal export prints such a line: the
 release gate refuses a client package that lists a stage run through the CLI. A run saved before
 the effort was recorded says "effort not recorded" once for each stage, never a guessed level.
 Each line also says whether the stage ran as a batch or live. A stage that sent any request through
@@ -4158,7 +4168,7 @@ Which `claude` the cli backend runs: every cli call launches the program named b
 Before the first model call on the cli backend, the run reads that program's version
 (`<program> --version`) and checks it against the models the run will call. Some models need a
 newer Claude Code than others: `claude-fable-5-2`, a model a project can pick, needs 2.1.290 or
-newer. If the version found is too old, the run is refused before any model call, and the message
+newer (the 5.6 models need 2.1.354 or newer). If the version found is too old, the run is refused before any model call, and the message
 names the version found, the version needed, the model and the fix: update Claude Code, or set
 `CAMERATA_CLAUDE_PROGRAM` to a newer binary. If the version cannot be read (the program is missing,
 does not answer or prints no version number), the run is refused too, with the reason. A run that
@@ -5818,7 +5828,7 @@ Each entry is a message or symptom the app can show, with its meaning and the ne
 | "The spend limit "x" is not a positive dollar amount. Enter a number such as 25, or clear the field for no limit." | The Spend limit field holds a typo. | Fix or clear it. A typo never means "no limit". |
 | "This client inspection did not start: it needs a spend limit..." | A client inspection was started with a blank or zero spend limit (§3c step 4). | Enter a spend limit; the pre-flight suggests one. |
 | "This inspection did not start. The pre-flight says a real run would refuse to go on: the spend limit is under the projection..." | The spend limit is below what the pre-flight projects (§3c step 3a). | Raise the limit to at least the amount named, then start again. |
-| Refused before the first model call on the CLI backend, naming a version and "update Claude Code, or set `CAMERATA_CLAUDE_PROGRAM`" | The `claude` program is too old for a model the run calls (`claude-fable-5-2` needs 2.1.290 or newer), or its version could not be read. | Update Claude Code, or point `CAMERATA_CLAUDE_PROGRAM` at a newer binary (an absolute path). |
+| Refused before the first model call on the CLI backend, naming a version and "update Claude Code, or set `CAMERATA_CLAUDE_PROGRAM`" | The `claude` program is too old for a model the run calls (`claude-fable-5-2` needs 2.1.290 or newer, the 5.6 models 2.1.354), or its version could not be read. | Update Claude Code, or point `CAMERATA_CLAUDE_PROGRAM` at a newer binary (an absolute path). |
 | "--finder agent cannot be combined with --consensus" | The two options contradict (command line). | Drop `--consensus`. |
 | "--finder agent needs a full inspection ... Pass --full" | An earlier inspection of the same code exists (command line). | Add `--full`. |
 | "--finder-force-pieces is for internal runs only" or "...needs --finder agent" | Misused internal flag. | Add `--internal` and `--finder agent`, or drop it. |

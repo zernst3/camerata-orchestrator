@@ -222,7 +222,10 @@ fn a_retry_refused_by_the_outage_stop_is_an_outage_stop_not_a_spend_limit() {
 
 #[test]
 fn a_model_refusal_and_a_cut_off_reply_are_content() {
-    let refusal = anyhow::Error::new(crate::llm::ModelRefusal { billed: None });
+    let refusal = anyhow::Error::new(crate::llm::ModelRefusal {
+        stop: "refusal",
+        billed: None,
+    });
     assert_eq!(classify_pass_error(&refusal), FailureClass::Content);
     let partial: anyhow::Error = PartialPassReply::from_cut_off(
         REPO,

@@ -466,6 +466,15 @@ pub fn sent_effort(model: &str, requested: Option<&str>) -> Option<String> {
     body["output_config"]["effort"].as_str().map(str::to_string)
 }
 
+/// The `--effort` a `claude` command for `model` carries, or `None` for a model whose cli calls
+/// name none ([`crate::model_registry::CLI_EXPLICIT_EFFORT_MODELS`]). The level is the one the
+/// API body of the same request carries ([`sent_effort`]).
+pub fn cli_effort(model: &str, requested: Option<&str>) -> Option<String> {
+    crate::model_registry::cli_names_effort(model)
+        .then(|| sent_effort(model, requested))
+        .flatten()
+}
+
 /// Set one key of `body.output_config`, keeping whatever else is already there (the effort and
 /// the response format share the object).
 fn set_output_config(body: &mut serde_json::Value, key: &str, value: serde_json::Value) {

@@ -3137,6 +3137,7 @@ async fn a_warm_call_the_model_refuses_is_that_items_final_answer_and_is_not_bil
         (
             Duration::from_secs(1),
             Err(anyhow::Error::new(crate::llm::ModelRefusal {
+                stop: "refusal",
                 billed: Some(Box::new(reply_for(""))),
             })),
         )

@@ -56,6 +56,7 @@ fn a_billed_finder_refusal_reaches_the_usage_meter_and_the_cost_panel() {
     meter.follow_job(&jobs, &id);
     meter.record_stage(Stage::Finder, &billed(1.25));
     let refusal = anyhow::Error::new(ModelRefusal {
+        stop: "refusal",
         billed: Some(Box::new(billed(0.40))),
     });
     meter.record_failed(Stage::Finder, &refusal);
