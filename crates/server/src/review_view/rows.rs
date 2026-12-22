@@ -1,7 +1,7 @@
 //! One site row (review UI spec sections 5 and 8): the same row serves the tree, the queue, the
 //! Engine Check card and the detail pane.
 
-use camerata_api_types::decisions::Decision;
+use camerata_api_types::decisions::{Decision, SeenMember};
 use camerata_api_types::edits::{Edit, EditField};
 use camerata_api_types::review::EscalationState;
 use camerata_api_types::review_view::{
@@ -372,7 +372,15 @@ impl<'a> ReviewComposer<'a> {
                 .unwrap_or_default(),
             place_members: self
                 .place_of(key)
-                .map(|p| p.members.clone())
+                .map(|p| {
+                    p.members
+                        .iter()
+                        .map(|m| SeenMember {
+                            key: m.clone(),
+                            held: self.hold_of(m).is_some(),
+                        })
+                        .collect()
+                })
                 .unwrap_or_default(),
             carries: self.carried_rule_views(key),
             carried_by: self.carried_by_view(key),
