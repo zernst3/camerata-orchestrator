@@ -114,6 +114,20 @@ const FIXES: &[Fix] = &[
             "The `@app.errorhandler(Exception)` catch-all is the backstop.",
         ],
     },
+    Fix {
+        rule: "PYTHON-FLASK-PARAMETERIZED-SQL-1",
+        silent: &[
+            "`sqlalchemy.tstring(t\"...\")` (SQLAlchemy 2.1 with Python 3.14), which binds each interpolated Python value",
+        ],
+        reported: &[
+            "f-strings, `%`-formatting, `.format()` and string concatenation inside any SQL string passed to an execute method are forbidden",
+            "A t-string is safe only inside `tstring()`",
+        ],
+        gone: &[
+            "`cursor.execute()` or `db.engine.execute()`. Conformance",
+            "title = \"Ruff S608: hardcoded-sql-expression\"",
+        ],
+    },
 ];
 
 /// Everything of `rule` that an inspection hands to the model.
