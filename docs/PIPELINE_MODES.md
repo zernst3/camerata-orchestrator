@@ -57,6 +57,10 @@ the others wait in order and none is cancelled. There are 11 lanes:
   for CI's run on a push to `feat/gate-*` (the merge gate's own branch);
 - `lane-small`, shared by Script tests and Red first.
 
+The UI checks run on four machines (2026-12-22: build, three click-through shards and the visual check), but
+they share the one UI lane of their class: with lanes on, the jobs of one UI run follow each other;
+with lanes off, which is how it ships, they run side by side.
+
 With lanes on:
 
 - one CI run holds at most 4 jobs, and one push with its pull request at most 6 (4 CI, 1 UI, 1
