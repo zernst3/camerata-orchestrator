@@ -20,7 +20,9 @@ The whole area is done, in two waves. A wave holds at most 40 rules and at most 
 reported. Wave 1 has 33 rules, 15 of them change what is reported. Wave 2 has the 2 rules that go over
 that limit: they need Django 6.1 or SQLAlchemy 2.1 with Python 3.14, which few small web apps use yet.
 Within a wave the order is class 1, class 2 and class 3, each by how common the code is. Each rule has
-its own commit. The commits of wave 2 are 57e00f47 and 6fcbce0f, so wave 1 is the branch without them.
+its own commit. The commits of wave 2 are 57e00f47 and 6fcbce0f. To land wave 1 alone, revert those two.
+Git then stops at one file, the test table `crates/rules/tests/corpus_fix_python_ci.rs`: take out the row
+of that rule and keep the others.
 
 `CORPUS_LOCK.toml` and the generated files are not in these commits. They were remade locally to run the
 gates.
