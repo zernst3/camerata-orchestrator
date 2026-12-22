@@ -143,6 +143,22 @@ pub(crate) const CHAT_DOCS_EXCLUDED: &[(&str, &str)] = &[
         "internal planning: the backlog is not product documentation",
     ),
     (
+        "corpus-reviews/2027-Q1/fixes/architecture.md",
+        "review log of the rule library, not documentation",
+    ),
+    (
+        "corpus-reviews/2027-Q1/fixes/javascript.md",
+        "review log of the rule library, not documentation",
+    ),
+    (
+        "corpus-reviews/2027-Q1/fixes/python-ci.md",
+        "review log of the rule library, not documentation",
+    ),
+    (
+        "corpus-reviews/2027-Q1/fixes/supabase.md",
+        "review log of the rule library, not documentation",
+    ),
+    (
         "UI_BACKLOG.md",
         "internal planning: the UI backlog is not product documentation",
     ),
