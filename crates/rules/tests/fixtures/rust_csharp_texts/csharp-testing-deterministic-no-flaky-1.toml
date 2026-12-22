@@ -1,0 +1,20 @@
+rule = "CSHARP-TESTING-DETERMINISTIC-NO-FLAKY-1"
+gone = [
+    "use a virtual timer abstraction",
+]
+
+[[silent]]
+code = "public class PriceCalculator(TimeProvider time) { ... time.GetUtcNow() ... }"
+because = "inject TimeProvider (part of .NET 8 and later) and pass a FakeTimeProvider in tests"
+
+[[silent]]
+code = "[ClassInitialize] public static void Init(TestContext _) => _factory = new WebApplicationFactory<Program>();"
+because = "through an xUnit fixture or MSTest ClassInitialize, is no fault"
+
+[[reported]]
+code = "Thread.Sleep(500); Assert.True(job.Done);"
+because = "sleep for a fixed duration to ensure side effects have occurred"
+
+[[reported]]
+code = "static readonly Cart Shared = new(); // every test adds items"
+because = "reused by all unit tests in the file while the tests change their state"
