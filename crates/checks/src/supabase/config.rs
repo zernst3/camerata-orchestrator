@@ -50,29 +50,40 @@ pub struct Settings {
     pub unreadable: Option<Unreadable>,
 }
 
-/// Read the settings in force from `files` (repo-relative path and content).
+/// Read the settings in force from the Supabase directory at the repo root (`supabase/`).
 pub fn read_settings(files: &[(String, String)]) -> Settings {
-    let find = |wanted: &str| {
+    read_settings_in(files, "supabase/")
+}
+
+/// Read the settings in force from the Supabase directory `dir` (a repo-relative path ending in
+/// `supabase/`, e.g. `supabase/` at the root or `apps/web/supabase/` for a project in a
+/// subfolder). The returned [`Settings::file`] is the full repo-relative path, so a coverage row
+/// points at the real file.
+pub fn read_settings_in(files: &[(String, String)], dir: &str) -> Settings {
+    let path_of = |name: &str| format!("{dir}{name}");
+    let find = |name: &str| {
+        let wanted = path_of(name);
         files
             .iter()
-            .find(|(path, _)| path == wanted)
+            .find(|(path, _)| *path == wanted)
             .map(|(_, content)| content.as_str())
     };
-    let (jsonc, json) = (find(CONFIG_JSONC), find(CONFIG_JSON));
-    let (file, parsed) = match (jsonc, json, find(CONFIG_TOML)) {
+    let (jsonc, json) = (find("config.jsonc"), find("config.json"));
+    let (file, parsed) = match (jsonc, json, find("config.toml")) {
         (Some(_), Some(_), _) => (
-            CONFIG_JSONC,
+            path_of("config.jsonc"),
             Err((
                 0,
                 format!(
-                    "both `{CONFIG_JSONC}` and `{CONFIG_JSON}` are present, which the Supabase \
-                     command line refuses"
+                    "both `{}` and `{}` are present, which the Supabase command line refuses",
+                    path_of("config.jsonc"),
+                    path_of("config.json")
                 ),
             )),
         ),
-        (Some(text), None, _) => (CONFIG_JSONC, exposed_schemas_in_json(text)),
-        (None, Some(text), _) => (CONFIG_JSON, exposed_schemas_in_json(text)),
-        (None, None, Some(text)) => (CONFIG_TOML, exposed_schemas_in_toml(text)),
+        (Some(text), None, _) => (path_of("config.jsonc"), exposed_schemas_in_json(text)),
+        (None, Some(text), _) => (path_of("config.json"), exposed_schemas_in_json(text)),
+        (None, None, Some(text)) => (path_of("config.toml"), exposed_schemas_in_toml(text)),
         (None, None, None) => {
             return Settings {
                 exposed_schemas: default_schemas(),
@@ -86,7 +97,7 @@ pub fn read_settings(files: &[(String, String)]) -> Settings {
         Err((line, reason)) => (
             default_schemas(),
             Some(Unreadable {
-                file: file.to_string(),
+                file: file.clone(),
                 line,
                 reason,
             }),
@@ -94,7 +105,7 @@ pub fn read_settings(files: &[(String, String)]) -> Settings {
     };
     Settings {
         exposed_schemas,
-        file: Some(file.to_string()),
+        file: Some(file),
         unreadable,
     }
 }
