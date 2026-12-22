@@ -348,6 +348,7 @@ fn problem() -> Problem {
         label: "some label".into(),
         business: String::new(),
         unsure_why: String::new(),
+        only_another_way: false,
         places: Vec::new(),
     }
 }

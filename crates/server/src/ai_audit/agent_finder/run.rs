@@ -638,7 +638,7 @@ fn follows_accepted_way(f: &Finding, c: &RuleConvention) -> bool {
 /// off that rule: to the next rule it was cited to that it belongs under, else to the `AI-` id of
 /// its own label. A problem the agent found on its own judgment is never thrown out. The one
 /// problem that is refused (#1706, returned as a count) is one that only calls an accepted way of
-/// a choice rule wrong: see [`calls_accepted_way_wrong`]. It is marked and kept for the reviewer.
+/// a choice rule wrong: see [`choice_verdict`]. It is marked and kept for the reviewer.
 /// `findings` and `problems` are in the same order.
 fn rekey_non_departing(
     findings: &mut [Finding],
@@ -654,8 +654,16 @@ fn rekey_non_departing(
     for (f, p) in findings.iter_mut().zip(problems) {
         if !f.captures.contains_key(FINDER_PROBLEM_CAPTURE)
             || crate::engine_discard::is_discarded(f)
-            || !leaves_rule(f, &f.rule_id.to_ascii_uppercase(), records, open_choices)
         {
+            continue;
+        }
+        let rule = f.rule_id.to_ascii_uppercase();
+        if !leaves_rule(f, &rule, records, open_choices) {
+            // The agent said that the place only uses another way, and the places it listed do not
+            // say so.
+            if p.only_another_way && open_choices.contains(&rule) {
+                hold_choice(f);
+            }
             continue;
         }
         let next = f
@@ -670,12 +678,16 @@ fn rekey_non_departing(
                 f.also_matches.retain(|r| *r != rule);
                 f.rule_id = rule;
             }
-            None if calls_accepted_way_wrong(f, p, records, open_choices) => {
-                crate::engine_discard::mark(f, crate::engine_discard::ACCEPTED_WAY);
-                refused += 1;
-                continue;
-            }
             None => {
+                match choice_verdict(f, p, records, open_choices) {
+                    ChoiceVerdict::Refuse => {
+                        crate::engine_discard::mark(f, crate::engine_discard::ACCEPTED_WAY);
+                        refused += 1;
+                        continue;
+                    }
+                    ChoiceVerdict::Hold => hold_choice(f),
+                    ChoiceVerdict::Keep => {}
+                }
                 let label = crate::ai_audit::digest_parse::normalize_model_rule_label(&p.label);
                 f.rule_id = format!(
                     "AI-{}",
@@ -698,36 +710,90 @@ fn rekey_non_departing(
     refused
 }
 
-/// Whether a problem that belongs under no rule it was cited to only calls an accepted way of a
-/// choice rule wrong (#1706). Two cases:
+/// What becomes of a problem that belongs under no rule it was cited to (#1706).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ChoiceVerdict {
+    /// It only says that an accepted way of a choice rule is wrong.
+    Refuse,
+    /// The code cannot tell that statement from a harm at the place: a person decides.
+    Hold,
+    /// A problem of its own.
+    Keep,
+}
+
+/// Tell the bare statement "this accepted way is wrong" from a harm at the place.
 ///
-/// - the agent wrote it from the rule (its label is the rule's own id), so without the rule there
-///   is no problem;
-/// - the code uses one way throughout and the agent listed the problem's place under it.
-///
-/// The second case spares a problem rated high or critical that has a label of its own: a serious
-/// defect at that line that was cited to the wrong rule must reach the reviewer as a problem.
-fn calls_accepted_way_wrong(
+/// A label and a severity do not tell them apart: the checklist asks for the rule's own id as the
+/// label of every problem written from a rule, a missing check on an open route included. So a
+/// problem is refused only when everything agrees: the agent said itself that the place just uses
+/// another accepted way, it listed the place under such a way, it wrote the problem from the rule
+/// and it rated it medium or low. When only a part of that holds, the problem is held. A problem at
+/// a place that no way lists, or with a label of its own, stands as it is.
+fn choice_verdict(
     f: &Finding,
     p: &Problem,
     records: &[RuleConvention],
     open_choices: &HashSet<String>,
-) -> bool {
+) -> ChoiceVerdict {
     let rule = f.rule_id.to_ascii_uppercase();
     if !open_choices.contains(&rule) {
-        return false;
+        return ChoiceVerdict::Keep;
     }
-    if p.label.trim().eq_ignore_ascii_case(&rule) {
-        return true;
-    }
+    let from_the_rule = p.label.trim().eq_ignore_ascii_case(&rule);
     let serious = ["critical", "high"]
         .iter()
         .any(|s| f.severity.eq_ignore_ascii_case(s));
-    !serious
-        && records
-            .iter()
-            .find(|c| c.rule_id.eq_ignore_ascii_case(&rule))
-            .is_some_and(|c| c.observed_option_id.is_some() && follows_accepted_way(f, c))
+    let accepted_here = under_accepted_way(f, &rule, records);
+    match (p.only_another_way, from_the_rule && accepted_here) {
+        (true, true) if !serious => ChoiceVerdict::Refuse,
+        (true, _) | (_, true) => ChoiceVerdict::Hold,
+        (false, false) => ChoiceVerdict::Keep,
+    }
+}
+
+/// [`follows_accepted_way`] for the record of `rule`.
+fn under_accepted_way(f: &Finding, rule: &str, records: &[RuleConvention]) -> bool {
+    records
+        .iter()
+        .find(|c| c.rule_id.eq_ignore_ascii_case(rule))
+        .is_some_and(|c| follows_accepted_way(f, c))
+}
+
+/// What the operator reads on a problem held by [`ChoiceVerdict::Hold`].
+const HELD_CHOICE: &str =
+    "Its rule accepts more than one way. Decide whether this names a harm at \
+                           this place or only the use of another accepted way.";
+
+/// Hold `f` for a person's decision.
+fn hold_choice(f: &mut Finding) {
+    f.needs_review = true;
+    f.captures
+        .entry(super::reply::FINDER_UNSURE_WHY_CAPTURE.to_string())
+        .or_insert_with(|| HELD_CHOICE.to_string());
+}
+
+/// Judge each further place of a refused problem alone: one that the agent listed under no
+/// accepted way was never said to use one, so it stays, held for a person. A place that departs
+/// from what most of the code does keeps its rule.
+fn restore_places_no_way_lists(
+    siblings: &mut [Finding],
+    records: &[RuleConvention],
+    open_choices: &HashSet<String>,
+) {
+    for f in siblings {
+        if crate::engine_discard::reason_of(f) != Some(crate::engine_discard::ACCEPTED_WAY) {
+            continue;
+        }
+        let rule = f.rule_id.to_ascii_uppercase();
+        if under_accepted_way(f, &rule, records) {
+            continue;
+        }
+        crate::engine_discard::restore(f);
+        if leaves_rule(f, &rule, records, open_choices) {
+            f.rule_id = format!("AI-{rule}");
+            hold_choice(f);
+        }
+    }
 }
 
 /// The listed places of the problems as rows (`findings` and `problems` are in the same order).
@@ -1158,6 +1224,8 @@ pub async fn find_repo(
         &shown_files,
         &mut siblings,
     );
+
+    restore_places_no_way_lists(&mut siblings, &conv.records, &conv.open_choices);
 
     // Every problem so far, in piece order.
     let mut rows: Vec<Finding> = Vec::new();

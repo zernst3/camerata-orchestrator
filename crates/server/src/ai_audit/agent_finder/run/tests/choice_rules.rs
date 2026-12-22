@@ -1,8 +1,11 @@
 //! #1706: an answer that calls an accepted way of a choice rule wrong never becomes a finding,
 //! while a mix, a way that is always wrong and a departure from the project's own way still do.
 
+use super::super::rekey_non_departing;
 use super::*;
+use crate::ai_audit::agent_finder::reply::{Problem, FINDER_PROBLEM_CAPTURE};
 use camerata_rules::{EnforcementKind, RuleKind, RuleOption};
+use std::collections::HashSet;
 
 const RULE: &str = "ACME-IMAGES-1";
 
@@ -79,6 +82,12 @@ async fn review(
     run_with(&agent, &repo_files(), &rules, corpus, &opts).await
 }
 
+/// The reviewer says itself that the place only uses another accepted way.
+fn only_a_way(mut p: Value) -> Value {
+    p["only_another_way"] = json!(true);
+    p
+}
+
 fn place(line: usize) -> Value {
     json!({"path": "src/a.rs", "line": line})
 }
@@ -118,11 +127,12 @@ fn is_plain_problem(f: &crate::onboard::Finding) -> bool {
 #[tokio::test]
 async fn an_app_that_uses_another_accepted_way_everywhere_is_silent() {
     let seen = json!([{"id": "primitive", "count": 6, "places": [place(2), place(5)]}]);
-    for label in [RULE, "images without component"] {
+    {
+        let label = RULE;
         let r = review(
             &choice_corpus(),
             seen.clone(),
-            vec![labeled(wrong_at(5, "medium"), label)],
+            vec![only_a_way(labeled(wrong_at(5, "medium"), label))],
             None,
         )
         .await;
@@ -165,7 +175,7 @@ async fn an_app_that_uses_the_default_way_everywhere_is_silent_too() {
     let r = review(
         &choice_corpus(),
         seen,
-        vec![labeled(wrong_at(5, "low"), RULE)],
+        vec![only_a_way(labeled(wrong_at(5, "low"), RULE))],
         None,
     )
     .await;
@@ -185,7 +195,7 @@ async fn every_enforcement_kind_is_checked() {
         let r = review(
             &corpus_of(RuleKind::Decision, enforcement.clone()),
             json!([{"id": "primitive", "count": 6, "places": [place(5)]}]),
-            vec![labeled(wrong_at(5, "medium"), RULE)],
+            vec![only_a_way(labeled(wrong_at(5, "medium"), RULE))],
             None,
         )
         .await;
@@ -207,7 +217,7 @@ async fn a_mix_with_no_majority_is_reported_once() {
     let r = review(
         &choice_corpus(),
         seen,
-        vec![labeled(wrong_at(5, "medium"), RULE)],
+        vec![only_a_way(labeled(wrong_at(5, "medium"), RULE))],
         None,
     )
     .await;
@@ -242,7 +252,7 @@ async fn a_place_that_departs_from_what_most_of_the_code_does_is_still_reported(
 
 #[tokio::test]
 async fn a_departing_place_of_a_refused_problem_keeps_its_own_row() {
-    let mut p = labeled(wrong_at(2, "medium"), RULE);
+    let mut p = only_a_way(labeled(wrong_at(2, "medium"), RULE));
     p["places"] = json!([place(5)]);
     let r = review(
         &choice_corpus(),
@@ -335,4 +345,189 @@ async fn in_a_mix_a_problem_with_a_label_of_its_own_stays_a_problem() {
             .any(|f| f.rule_id == "AI-MISSING-CHECK" && f.line == 5),
         "{kept:?}"
     );
+}
+
+/// What the code does at the place: one accepted way that is not the default, the default way, a
+/// mix of two, and an accepted way under a rule that also has a way that is always wrong.
+fn situations() -> Vec<(&'static str, RuleKind, Value)> {
+    let way = |id: &str| json!([{"id": id, "count": 6, "places": [place(2)]}]);
+    vec![
+        ("another way", RuleKind::Decision, way("primitive")),
+        ("the default way", RuleKind::Decision, way("component")),
+        (
+            "a mix",
+            RuleKind::Decision,
+            json!([
+                {"id": "component", "count": 3, "places": [place(3)]},
+                {"id": "primitive", "count": 3, "places": [place(2)]}
+            ]),
+        ),
+        (
+            "beside a wrong way",
+            RuleKind::DecisionWithFloor,
+            way("primitive"),
+        ),
+    ]
+}
+
+/// The same place (line 2, listed under an accepted way) from both sides: a harm written there
+/// stays whatever its label and severity, and only the reviewer's own statement that the place
+/// just uses another way is refused.
+#[tokio::test]
+async fn at_one_place_a_harm_is_kept_and_only_the_bare_claim_is_refused() {
+    for (name, kind, seen) in situations() {
+        let corpus = corpus_of(kind, EnforcementKind::Architectural);
+        for severity in ["critical", "high", "medium", "low"] {
+            for label in [RULE, "one query for each row"] {
+                let at = format!("{name}, {severity}, {label}");
+                let harm = labeled(wrong_at(2, severity), label);
+                let r = review(&corpus, seen.clone(), vec![harm.clone()], None).await;
+                let (kept, refused) = split(&r);
+                assert_eq!(refused, 0, "{at}");
+                let row = kept
+                    .iter()
+                    .find(|f| f.line == 2 && is_plain_problem(f))
+                    .unwrap_or_else(|| panic!("{at}: the harm is gone: {kept:?}"));
+                assert_eq!(row.severity, severity, "{at}");
+                // Written from the rule at a place the rule accepts: only a person can tell.
+                assert_eq!(row.needs_review, label == RULE, "{at}: {row:?}");
+
+                let r = review(&corpus, seen.clone(), vec![only_a_way(harm)], None).await;
+                let (kept, refused) = split(&r);
+                let bare = label == RULE && matches!(severity, "medium" | "low");
+                assert_eq!(refused, usize::from(bare), "{at}");
+                // The claim beside a severity or a label that says more is held.
+                assert_eq!(
+                    kept.iter()
+                        .any(|f| f.line == 2 && is_plain_problem(f) && f.needs_review),
+                    !bare,
+                    "{at}: {kept:?}"
+                );
+            }
+        }
+    }
+}
+
+/// The open route of the review: the guarded places are listed under a way and this one under
+/// none, so nobody said that it uses an accepted way.
+#[tokio::test]
+async fn a_place_that_no_way_lists_is_never_refused() {
+    for (name, kind, seen) in situations() {
+        let corpus = corpus_of(kind, EnforcementKind::Architectural);
+        for severity in ["critical", "high", "medium", "low"] {
+            for claim in [false, true] {
+                let at = format!("{name}, {severity}, claim {claim}");
+                let p = labeled(wrong_at(5, severity), RULE);
+                let p = if claim { only_a_way(p) } else { p };
+                let r = review(&corpus, seen.clone(), vec![p], None).await;
+                let (kept, refused) = split(&r);
+                assert_eq!(refused, 0, "{at}");
+                let row = kept
+                    .iter()
+                    .find(|f| f.line == 5 && is_plain_problem(f))
+                    .unwrap_or_else(|| panic!("{at}: the problem is gone: {kept:?}"));
+                assert_eq!(row.severity, severity, "{at}");
+                assert_eq!(row.needs_review, claim, "{at}");
+            }
+        }
+    }
+}
+
+/// Each further place is judged alone: the one no way lists stays, held, when the problem at the
+/// first place is refused.
+#[tokio::test]
+async fn a_further_place_that_no_way_lists_outlives_the_refused_one() {
+    let mut p = only_a_way(labeled(wrong_at(2, "medium"), RULE));
+    p["places"] = json!([place(3), place(5)]);
+    let r = review(
+        &choice_corpus(),
+        json!([{"id": "primitive", "count": 6, "places": [place(2), place(3)]}]),
+        vec![p],
+        None,
+    )
+    .await;
+    let (kept, refused) = split(&r);
+    assert_eq!(refused, 2, "lines 2 and 3");
+    let at: Vec<(usize, bool)> = kept
+        .iter()
+        .filter(|f| is_plain_problem(f))
+        .map(|f| (f.line, f.needs_review))
+        .collect();
+    assert_eq!(at, vec![(5, true)], "{kept:?}");
+}
+
+/// The refusal at the full size of the standard: 8,500 problems, half of them bare claims at a
+/// listed place and half at a place no way lists.
+#[test]
+fn a_run_at_real_size_refuses_only_the_bare_claims_and_stays_quick() {
+    let census =
+        |id: &str, count: usize, places: Vec<usize>| camerata_api_types::audit::OptionCensus {
+            option_id: id.into(),
+            label: id.into(),
+            violates: false,
+            count: Some(count),
+            places: places
+                .into_iter()
+                .map(|line| camerata_api_types::audit::CensusPlace {
+                    path: "src/a.rs".into(),
+                    line,
+                    ..Default::default()
+                })
+                .collect(),
+        };
+    let records: Vec<_> = (0..145)
+        .map(|n| camerata_api_types::audit::RuleConvention {
+            repo: "acme/app".into(),
+            rule_id: format!("ACME-{n}"),
+            default_option_id: Some("component".into()),
+            judged_option_id: Some("component".into()),
+            observed_option_id: Some("primitive".into()),
+            assessed_places: Some(9),
+            places_recorded: true,
+            options: vec![
+                census("component", 0, vec![]),
+                census("primitive", 9, (1..10).collect()),
+            ],
+            standard: camerata_api_types::audit::StandardState {
+                option_id: Some("primitive".into()),
+                source: camerata_api_types::audit::StandardSource::Observed,
+                ..Default::default()
+            },
+            finder_rows: Vec::new(),
+        })
+        .collect();
+    let open: HashSet<String> = records.iter().map(|r| r.rule_id.clone()).collect();
+    for _repo in 0..13 {
+        let problems: Vec<Problem> = (0..8_500 / 13)
+            .map(|n| {
+                let line = if n % 2 == 0 { 1 + n % 9 } else { 100 + n };
+                let v = only_a_way(labeled(wrong_at(line, "low"), &format!("ACME-{}", n % 145)));
+                crate::ai_audit::agent_finder::reply::parse_problem(&v).unwrap()
+            })
+            .collect();
+        let mut findings: Vec<crate::onboard::Finding> = problems
+            .iter()
+            .map(|p| crate::onboard::Finding {
+                repo: "acme/app".into(),
+                path: "src/a.rs".into(),
+                line: p.line,
+                rule_id: p.label.clone(),
+                severity: "low".into(),
+                captures: [(FINDER_PROBLEM_CAPTURE.to_string(), "1".to_string())].into(),
+                ..Default::default()
+            })
+            .collect();
+        let started = std::time::Instant::now();
+        let refused = rekey_non_departing(&mut findings, &problems, &records, &open, &open);
+        assert!(
+            started.elapsed().as_millis() < 1_000,
+            "{:?}",
+            started.elapsed()
+        );
+        assert_eq!(refused, problems.len().div_ceil(2));
+        assert_eq!(
+            findings.iter().filter(|f| f.needs_review).count(),
+            problems.len() / 2
+        );
+    }
 }
