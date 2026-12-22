@@ -566,7 +566,8 @@ one render to the next; it cannot show that a screen changed, because the baseli
 same commit. The committed macOS set is never read or rewritten by that step.
 
 **The CI job** is `.github/workflows/ui-checks.yml` (workflow name `UI checks (Linux)`). It runs for
-every pull request into `feat/audit-report-export` and `main` and after each merge to either. It is
+pull requests into `feat/audit-report-export` and `main` that can change a screen (the `paths` list
+in the workflow; owner, 2026-12-22) and in full after each merge to either. It is
 **not a required check** and `govern` in `ci.yml` does not wait for it (owner, 2026-12-14); the
 click-throughs become blocking only after about three green gates, a later owner call. It runs on
 four machines (next section). **A red click-through fails the run** (a click-through that fails
@@ -703,8 +704,9 @@ actual and diff images as `visual-diff`. A green result shows only that the capt
 one render to the next; it cannot show that a screen changed, because the baselines come from the
 same commit. The committed macOS set is never read or rewritten by that step.
 
-**The CI job** is `.github/workflows/ui-checks.yml`. It runs for every pull request into
-`feat/audit-report-export` and `main` and after each merge to either. It is **not a required
+**The CI job** is `.github/workflows/ui-checks.yml`. It runs for pull requests into
+`feat/audit-report-export` and `main` that can change a screen (its `paths` list) and in full after
+each merge to either. It is **not a required
 check** and `govern` in `ci.yml` does not wait for it (owner, 2026-12-14); the click-throughs
 become blocking only after about three green gates, a later owner call. It builds or loads the
 image, builds the server, the

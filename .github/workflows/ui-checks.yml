@@ -69,9 +69,35 @@ name: UI checks (Linux)
 # artifact of this run (one day), so four machines do not each build it. The build output never
 # goes into the cache.
 
+# Which pull requests (owner, 2026-12-22): only those that can change a screen, by the list below.
+# Every merge into the integration branch and main still runs all of it, so a change that breaks a
+# screen from somewhere else is found right after it lands, and before any release. A landing batch
+# touches these paths in practice and is checked whole.
 on:
   pull_request:
     branches: [main, feat/audit-report-export]
+    paths:
+      - "crates/ui/**"
+      - "crates/ui-core/**"
+      - "crates/api-types/**"
+      - "crates/app-core/**"
+      - "crates/worktracker/**"
+      - "crates/test-env/**"
+      - "crates/server/src/lib.rs"
+      - "crates/server/src/seed.rs"
+      - "crates/server/src/review_tree/**"
+      - "crates/server/src/review_tree.rs"
+      - "crates/server/src/kept_review/**"
+      - "crates/server/src/kept_review.rs"
+      - "crates/server/src/draft.rs"
+      - "ci/test-image/**"
+      - "scripts/in-test-image.sh"
+      - "scripts/ui-shard.sh"
+      - "scripts/ci-visual-linux.sh"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "rust-toolchain.toml"
+      - ".github/workflows/ui-checks.yml"
   # The integration branch and main are checked again after each merge.
   push:
     branches: [main, feat/audit-report-export]
