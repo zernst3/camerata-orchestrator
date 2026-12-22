@@ -12,8 +12,8 @@ export function NewsletterForm() {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ email }),
-    });
-    setMessage(res.ok ? "Thanks, you are subscribed." : "Something went wrong, please try again.");
+    }).catch(() => null);
+    setMessage(res?.ok ? "Thanks, you are subscribed." : "Something went wrong, please try again.");
   }
 
   return (

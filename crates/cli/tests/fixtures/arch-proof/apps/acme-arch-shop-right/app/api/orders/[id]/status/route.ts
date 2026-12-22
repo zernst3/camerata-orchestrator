@@ -21,6 +21,18 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
   }
   const next = parsed.data.status;
 
+  if (next === "cancelled") {
+    // Cancelling gives the stock back in the same step as the status.
+    const { data: cancelled, error: cancelError } = await supabaseAdmin.rpc("cancel_order", { p_order_id: id });
+    if (cancelError) {
+      return NextResponse.json({ error: "Could not cancel the order" }, { status: 500 });
+    }
+    if (!cancelled) {
+      return NextResponse.json({ error: "Only a pending order can be cancelled; refund a paid one" }, { status: 409 });
+    }
+    return NextResponse.json({ id, status: "cancelled" });
+  }
+
   // Only move the order from a status that allows this step.
   const allowedFrom = ORDER_STATUSES.filter((from) => NEXT_STATUSES[from].includes(next));
   const { data, error } = await supabaseAdmin

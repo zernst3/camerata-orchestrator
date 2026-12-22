@@ -34,7 +34,7 @@ export default async function OrderPage({ params }: { params: Promise<{ id: stri
         {formatCents(order.total_cents)}, {order.status}
       </p>
       {tracking ? <p>Latest update: {tracking.lastEvent}</p> : null}
-      <ReturnButton order={order} />
+      <ReturnButton order={{ id: order.id, status: order.status, delivered_at: order.delivered_at }} />
     </section>
   );
 }

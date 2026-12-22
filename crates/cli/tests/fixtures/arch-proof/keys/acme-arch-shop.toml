@@ -200,7 +200,7 @@ shape = "behind a helper"
 area = "payments"
 note = "Checkout reserves the stock of each line with its own call, one after the other."
 places = [{ file = "app/api/checkout/route.ts", marker = "for (const line of lines) {", span = 3 }]
-twin = [{ file = "app/api/checkout/route.ts", marker = "await supabase.rpc(\"place_order\", {" }]
+twin = [{ file = "app/api/checkout/route.ts", marker = "await supabaseAdmin.rpc(\"place_order\", {" }]
 
 [[case]]
 id = "order-and-items-saved-apart"
@@ -211,7 +211,7 @@ area = "payments"
 note = "The order and its items are two inserts with nothing that removes the order when the items fail."
 places = [
   { file = "app/api/checkout/route.ts", marker = ".insert({ user_id: user.id, status: \"paid\"", span = 1 },
-  { file = "app/api/checkout/route.ts", marker = "const { error: itemsError } = await supabase.from(\"order_items\").insert(", span = 8 },
+  { file = "app/api/checkout/route.ts", marker = "const { error: itemsError } = await supabaseAdmin.from(\"order_items\").insert(", span = 8 },
 ]
 twin = [{ file = "supabase/migrations/20250415100000_checkout_functions.sql", marker = "create function public.place_order(" }]
 
@@ -221,10 +221,11 @@ rule = "ARCH-ATOMIC-UPDATE-1"
 expect = "finding"
 shape = "behind a helper"
 area = "payments"
-note = "Stock is read, checked in the app and written back as a new number."
+note = "Stock is read, checked in the app and written back as a new number, both when it is taken and when a declined card gives it back."
 places = [
   { file = "lib/inventory.ts", marker = ".select(\"stock\")", span = 1 },
   { file = "lib/inventory.ts", marker = ".update({ stock: product.stock - quantity })" },
+  { file = "lib/inventory.ts", marker = ".update({ stock: product.stock + quantity })" },
 ]
 twin = [{ file = "supabase/migrations/20250415100000_checkout_functions.sql", marker = "and stock >= (v_item->>'quantity')::int;" }]
 
@@ -294,7 +295,7 @@ shape = "plain"
 area = "payments"
 note = "Every Paylane call is a fetch with no signal."
 places = [
-  { file = "app/api/checkout/route.ts", marker = "const chargeRes = await fetch(", span = 13 },
+  { file = "app/api/checkout/route.ts", marker = "const chargeRes = await fetch(", span = 14 },
   { file = "app/api/orders/[id]/refund/route.ts", marker = "const res = await fetch(", span = 9 },
   { file = "app/api/payment-methods/route.ts", marker = "const res = await fetch(", span = 9 },
 ]
@@ -317,7 +318,7 @@ shape = "long file"
 area = "payments"
 note = "The card is charged first and the order saved after; a failed save leaves a charge no record knows."
 places = [
-  { file = "app/api/checkout/route.ts", marker = "const chargeRes = await fetch(", span = 13 },
+  { file = "app/api/checkout/route.ts", marker = "const chargeRes = await fetch(", span = 14 },
   { file = "app/api/checkout/route.ts", marker = ".insert({ user_id: user.id, status: \"paid\"" },
 ]
 twin = [{ file = "app/api/checkout/route.ts", marker = "// The order, its items and the stock are saved together" }]
@@ -383,7 +384,7 @@ shape = "split over files"
 area = "payments"
 note = "Checkout, refund and payment methods each build their own Paylane request and handle its errors."
 places = [
-  { file = "app/api/checkout/route.ts", marker = "const chargeRes = await fetch(", span = 13 },
+  { file = "app/api/checkout/route.ts", marker = "const chargeRes = await fetch(", span = 14 },
   { file = "app/api/orders/[id]/refund/route.ts", marker = "const res = await fetch(", span = 9 },
   { file = "app/api/payment-methods/route.ts", marker = "const res = await fetch(", span = 9 },
 ]
@@ -430,6 +431,7 @@ note = "The product list is cached under a tag that the product update never cle
 places = [
   { file = "lib/catalog.ts", marker = "export const getProducts = unstable_cache(" },
   { file = "lib/catalog.ts", marker = "{ tags: [\"products\"] }" },
+  { file = "lib/catalog.ts", marker = "{ tags: [\"products\", \"featured\"] }" },
   { file = "app/api/products/[id]/route.ts", marker = ".update(parsed.data)" },
 ]
 twin = [{ file = "app/api/products/[id]/route.ts", marker = "revalidateTag(\"products\");" }]

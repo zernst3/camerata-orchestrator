@@ -31,7 +31,8 @@ export async function GET() {
   }
 
   const { data } = (await res.json()) as { data: PaylaneMethod[] };
-  return NextResponse.json({
-    methods: data.map((m) => ({ id: m.id, label: `${m.brand} ending ${m.last4}` })),
-  });
+  return NextResponse.json(
+    { methods: data.map((m) => ({ id: m.id, label: `${m.brand} ending ${m.last4}` })) },
+    { headers: { "Cache-Control": "private, no-store" } }
+  );
 }

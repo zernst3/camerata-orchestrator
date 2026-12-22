@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { getCategories, getProducts } from "@/lib/catalog";
 
 export async function GET() {
-  const [categories, products] = await Promise.all([getCategories(), getProducts()]);
+  const [categories, products] = await Promise.all([getCategories(), getProducts(null)]);
 
   return NextResponse.json(
     { categories, products },

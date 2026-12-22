@@ -2,7 +2,14 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import type { CartItem } from "./cart";
 import { priceLines } from "./pricing";
 
-export type OrderStatus = "pending" | "paid" | "shipped" | "delivered" | "cancelled" | "refunded";
+export type OrderStatus =
+  | "pending"
+  | "paid"
+  | "shipped"
+  | "delivered"
+  | "cancelled"
+  | "refund_requested"
+  | "refunded";
 
 export const ORDER_STATUSES: OrderStatus[] = [
   "pending",
@@ -10,6 +17,7 @@ export const ORDER_STATUSES: OrderStatus[] = [
   "shipped",
   "delivered",
   "cancelled",
+  "refund_requested",
   "refunded",
 ];
 

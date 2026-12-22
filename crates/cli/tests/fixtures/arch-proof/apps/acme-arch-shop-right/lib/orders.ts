@@ -21,10 +21,11 @@ export const ORDER_STATUSES: OrderStatus[] = [
   "refunded",
 ];
 
-// The steps an order may take. Refunds go through the refund route only.
+// The steps an order may take. A paid order is cancelled by refunding it, through the refund route.
 export const NEXT_STATUSES: Record<OrderStatus, OrderStatus[]> = {
-  pending: ["paid", "cancelled"],
-  paid: ["shipped", "cancelled"],
+  // Only checkout and the pending orders job mark an order paid, with the charge that paid it.
+  pending: ["cancelled"],
+  paid: ["shipped"],
   shipped: ["delivered"],
   delivered: [],
   cancelled: [],

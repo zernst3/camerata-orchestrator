@@ -1,9 +1,10 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { createClient } from "@/lib/supabase/server";
+import { supabaseAdmin } from "@/lib/supabase/admin";
 import { MAX_QUANTITY_PER_LINE } from "@/lib/cart";
 import { priceCart } from "@/lib/orders";
-import { OutOfStockError, reserveStock } from "@/lib/inventory";
+import { OutOfStockError, releaseStock, reserveStock } from "@/lib/inventory";
 
 const CheckoutSchema = z.object({
   items: z
@@ -34,11 +35,15 @@ export async function POST(request: Request) {
 
   const { lines, totalCents } = await priceCart(supabase, user.id, items);
 
+  const reserved: typeof lines = [];
   try {
     for (const line of lines) {
-      await reserveStock(supabase, line.productId, line.quantity);
+      await reserveStock(supabaseAdmin, line.productId, line.quantity);
+      reserved.push(line);
     }
   } catch (err) {
+    // Give back what was taken before the line that failed.
+    await Promise.all(reserved.map((line) => releaseStock(supabaseAdmin, line.productId, line.quantity)));
     if (err instanceof OutOfStockError) {
       return NextResponse.json({ error: err.message }, { status: 409 });
     }
@@ -56,17 +61,20 @@ export async function POST(request: Request) {
       amount: totalCents,
       currency: "usd",
       payment_method: paymentMethodId,
+      customer_email: user.email,
       receipt_email: user.email,
     }),
   });
 
   if (!chargeRes.ok) {
+    // Nothing was bought, so the reserved stock goes back.
+    await Promise.all(lines.map((line) => releaseStock(supabaseAdmin, line.productId, line.quantity)));
     return NextResponse.json({ error: "Your payment was declined" }, { status: 402 });
   }
   const charge = await chargeRes.json();
 
   // Save the order and its items.
-  const { data: order, error: orderError } = await supabase
+  const { data: order, error: orderError } = await supabaseAdmin
     .from("orders")
     .insert({ user_id: user.id, status: "paid", total_cents: totalCents, payment_id: charge.id })
     .select("id")
@@ -75,7 +83,7 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "Could not save your order" }, { status: 500 });
   }
 
-  const { error: itemsError } = await supabase.from("order_items").insert(
+  const { error: itemsError } = await supabaseAdmin.from("order_items").insert(
     lines.map((line) => ({
       order_id: order.id,
       product_id: line.productId,
@@ -87,9 +95,21 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "Could not save your order" }, { status: 500 });
   }
 
-  await supabase
+  const { error: cartError } = await supabaseAdmin
+    .from("carts")
+    .update({ status: "ordered" })
+    .eq("user_id", user.id)
+    .eq("status", "open");
+  if (cartError) {
+    console.error("Could not close the cart", order.id, cartError);
+  }
+
+  const { error: auditError } = await supabaseAdmin
     .from("audit_log")
     .insert({ actor_id: user.id, action: "order.created", details: { order_id: order.id } });
+  if (auditError) {
+    console.error("Could not write the audit log", order.id, auditError);
+  }
 
   return NextResponse.json({ orderId: order.id }, { status: 201 });
 }

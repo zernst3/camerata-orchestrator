@@ -12,7 +12,7 @@ export class PaylaneError extends Error {
   }
 }
 
-type Charge = { id: string; status: string };
+type Charge = { id: string; status: "pending" | "succeeded" | "failed" };
 type PaymentMethod = { id: string; brand: string; last4: string };
 
 async function request<T>(
@@ -37,14 +37,23 @@ async function request<T>(
   return res.json() as Promise<T>;
 }
 
+// The key of the charge of an order. Checkout charges with it and the pending orders job looks
+// the charge up with it, so both must build it here.
+export function chargeKeyOf(orderId: string) {
+  return `order-${orderId}`;
+}
+
 export const paylane = {
   charge(input: { amount: number; paymentMethod: string; email: string | undefined; idempotencyKey: string }) {
     return request<Charge>("/charges", {
       method: "POST",
+      // Paylane charges a saved card only together with the customer it was saved for, so a
+      // card id sent by the browser cannot charge another customer's card.
       body: {
         amount: input.amount,
         currency: "usd",
         payment_method: input.paymentMethod,
+        customer_email: input.email,
         receipt_email: input.email,
       },
       idempotencyKey: input.idempotencyKey,
@@ -56,6 +65,14 @@ export const paylane = {
       body: { charge: input.charge, amount: input.amount },
       idempotencyKey: input.idempotencyKey,
     });
+  },
+  // The charge made with this key, if Paylane has one.
+  async findCharge(idempotencyKey: string) {
+    const { data } = await request<{ data: Charge[] }>(
+      `/charges?idempotency_key=${encodeURIComponent(idempotencyKey)}`,
+      { method: "GET" }
+    );
+    return data[0] ?? null;
   },
   async listPaymentMethods(email: string) {
     const { data } = await request<{ data: PaymentMethod[] }>(

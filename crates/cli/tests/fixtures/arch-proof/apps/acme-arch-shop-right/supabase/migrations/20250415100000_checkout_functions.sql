@@ -43,7 +43,14 @@ begin
   returning id into v_order_id;
 
   if v_order_id is null then
-    select id into v_order_id from public.orders where idempotency_key = p_idempotency_key;
+    -- The key is the customer's own: another customer's key finds nothing.
+    select id into v_order_id
+      from public.orders
+     where idempotency_key = p_idempotency_key
+       and user_id = p_user_id;
+    if v_order_id is null then
+      raise exception 'idempotency_key_taken' using errcode = 'P0001';
+    end if;
     return v_order_id;
   end if;
 
@@ -72,22 +79,34 @@ $$;
 
 -- Gives the stock back and cancels a pending order whose payment did not go through.
 create function public.cancel_order(p_order_id uuid)
-returns void
+returns boolean
 language plpgsql
 security definer
 set search_path = public
 as $$
 begin
+  -- The status moves first: of two calls at once only one finds the order pending, so the stock
+  -- comes back once.
+  update public.orders set status = 'cancelled' where id = p_order_id and status = 'pending';
+  if not found then
+    return false;
+  end if;
+
   update public.products p
      set stock = p.stock + i.quantity
     from public.order_items i
    where i.order_id = p_order_id
-     and i.product_id = p.id
-     and exists (select 1 from public.orders o where o.id = p_order_id and o.status = 'pending');
-
-  update public.orders set status = 'cancelled' where id = p_order_id and status = 'pending';
+     and i.product_id = p.id;
+  return true;
 end;
 $$;
+
+-- Only the server places and cancels orders, with the service role, taking the customer from
+-- the signed in user. Nobody can call them with the public key.
+revoke execute on function public.place_order(uuid, jsonb, int, text) from public, anon, authenticated;
+revoke execute on function public.cancel_order(uuid) from public, anon, authenticated;
+grant execute on function public.place_order(uuid, jsonb, int, text) to service_role;
+grant execute on function public.cancel_order(uuid) to service_role;
 
 create function public.shop_revenue_cents()
 returns bigint

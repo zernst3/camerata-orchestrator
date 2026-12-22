@@ -14,7 +14,10 @@ export function OrdersTable() {
     const controller = new AbortController();
     const query = status ? `?status=${status}` : "";
     fetch(`/api/admin/orders${query}`, { signal: controller.signal })
-      .then((res) => res.json())
+      .then((res) => {
+        if (!res.ok) throw new Error(`Orders answered ${res.status}`);
+        return res.json();
+      })
       .then((data) => setOrders(data.orders ?? []))
       .catch((err) => {
         if (err.name !== "AbortError") console.error(err);

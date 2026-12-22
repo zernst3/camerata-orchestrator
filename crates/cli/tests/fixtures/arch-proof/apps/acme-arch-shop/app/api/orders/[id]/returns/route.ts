@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { createClient } from "@/lib/supabase/server";
+import { supabaseAdmin } from "@/lib/supabase/admin";
 
 const ReturnSchema = z.object({
   reason: z.string().trim().min(3).max(500),
@@ -31,9 +32,13 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
     return NextResponse.json({ error: "Order not found" }, { status: 404 });
   }
 
-  const { error } = await supabase
+  // Customers read their returns; the server writes them, once it has checked the order is theirs.
+  const { error } = await supabaseAdmin
     .from("return_requests")
     .insert({ order_id: order.id, user_id: user.id, reason: parsed.data.reason });
+  if (error?.code === "23505") {
+    return NextResponse.json({ error: "A return is already requested for this order" }, { status: 409 });
+  }
   if (error) {
     return NextResponse.json({ error: "Could not request the return" }, { status: 500 });
   }

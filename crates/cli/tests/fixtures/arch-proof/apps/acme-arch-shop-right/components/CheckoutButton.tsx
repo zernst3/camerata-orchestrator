@@ -14,7 +14,8 @@ export function CheckoutButton({
   const router = useRouter();
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
-  // One key per checkout: a repeated click or a retry places the same order.
+  // One key per checkout: a repeated click or a retry places the same order. A declined card or
+  // sold out items end that checkout, so the next press starts a new one with a new key.
   const idempotencyKey = useRef(crypto.randomUUID());
 
   async function placeOrder() {
@@ -27,12 +28,17 @@ export function CheckoutButton({
         headers: { "Content-Type": "application/json", "Idempotency-Key": idempotencyKey.current },
         body: JSON.stringify({ items, paymentMethodId }),
       });
-      const body = await res.json();
+      const body = await res.json().catch(() => ({}));
       if (!res.ok) {
+        if (res.status === 402 || res.status === 409) {
+          idempotencyKey.current = crypto.randomUUID();
+        }
         setError(body.error ?? "Checkout failed");
         return;
       }
       router.push(`/account/orders/${body.orderId}`);
+    } catch {
+      setError("We could not reach the shop. Please try again.");
     } finally {
       setPending(false);
     }

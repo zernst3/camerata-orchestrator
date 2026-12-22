@@ -34,6 +34,11 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "Sign up failed" }, { status: 400 });
   }
   const userId = data.user.id;
+  // Supabase answers an address that already has an account with a user that has no identities.
+  // The answer is the same, so nobody learns which addresses have an account.
+  if (data.user.identities?.length === 0) {
+    return NextResponse.json({ userId }, { status: 201 });
+  }
 
   // The welcome email and the analytics event run after the answer is sent.
   after(async () => {

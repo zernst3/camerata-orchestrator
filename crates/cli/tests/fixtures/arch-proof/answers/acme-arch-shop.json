@@ -50,7 +50,7 @@
   {
     "app": "acme-arch-shop",
     "path": "app/api/checkout/route.ts",
-    "code": "await reserveStock(supabase, line.productId, line.quantity);",
+    "code": "await reserveStock(supabaseAdmin, line.productId, line.quantity);",
     "label": "ARCH-PARALLEL-INDEPENDENT-1",
     "severity": "low",
     "title": "Stock is reserved one product at a time",
@@ -62,7 +62,7 @@
   {
     "app": "acme-arch-shop",
     "path": "app/api/checkout/route.ts",
-    "code": "const { error: itemsError } = await supabase.from(\"order_items\").insert(",
+    "code": "const { error: itemsError } = await supabaseAdmin.from(\"order_items\").insert(",
     "label": "ARCH-MULTI-WRITE-ATOMIC-1",
     "severity": "high",
     "title": "The order and its items are saved in two separate calls",

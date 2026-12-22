@@ -34,6 +34,10 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "Sign up failed" }, { status: 400 });
   }
 
+  if (data.user.identities?.length === 0) {
+    return NextResponse.json({ userId: data.user.id }, { status: 201 });
+  }
+
   await sendEmail(welcomeEmail(email, displayName));
   await track("signed_up", { userId: data.user.id });
 

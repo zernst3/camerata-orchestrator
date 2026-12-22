@@ -8,7 +8,6 @@ export type ProductSummary = {
   name: string;
   image_url: string | null;
   price_cents: number;
-  stock: number;
   is_featured: boolean;
   category_id: number | null;
 };
@@ -30,18 +29,38 @@ export async function getCategories(): Promise<Category[]> {
   return data;
 }
 
+const SUMMARY_COLUMNS = "id, name, image_url, price_cents, is_featured, category_id";
+
 export const getProducts = unstable_cache(
-  async (): Promise<ProductSummary[]> => {
-    const { data, error } = await supabaseAdmin
-      .from("products")
-      .select("id, name, image_url, price_cents, stock, is_featured, category_id")
-      .order("created_at", { ascending: false })
-      .limit(48);
+  async (categorySlug: string | null): Promise<ProductSummary[]> => {
+    const query =
+      categorySlug === null
+        ? supabaseAdmin.from("products").select(SUMMARY_COLUMNS)
+        : supabaseAdmin
+            .from("products")
+            .select(`${SUMMARY_COLUMNS}, categories!inner(slug)`)
+            .eq("categories.slug", categorySlug);
+    const { data, error } = await query.order("created_at", { ascending: false }).limit(48);
     if (error) throw error;
-    return data;
+    return data as ProductSummary[];
   },
   ["products"],
   { tags: ["products"] }
+);
+
+export const getFeaturedProducts = unstable_cache(
+  async (): Promise<ProductSummary[]> => {
+    const { data, error } = await supabaseAdmin
+      .from("products")
+      .select(SUMMARY_COLUMNS)
+      .eq("is_featured", true)
+      .order("created_at", { ascending: false })
+      .limit(12);
+    if (error) throw error;
+    return data;
+  },
+  ["featured-products"],
+  { tags: ["products", "featured"] }
 );
 
 export async function getProduct(id: string) {

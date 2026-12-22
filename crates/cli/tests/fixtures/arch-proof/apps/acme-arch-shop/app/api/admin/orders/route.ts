@@ -18,5 +18,5 @@ export async function GET(request: Request) {
   if (error) {
     return NextResponse.json({ error: "Could not load orders" }, { status: 500 });
   }
-  return NextResponse.json({ orders: data });
+  return NextResponse.json({ orders: data }, { headers: { "Cache-Control": "private, no-store" } });
 }

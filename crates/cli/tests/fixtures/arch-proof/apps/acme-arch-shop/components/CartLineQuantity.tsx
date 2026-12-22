@@ -1,5 +1,6 @@
 "use client";
 
+import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { MAX_QUANTITY_PER_LINE } from "@/lib/cart";
 
@@ -10,6 +11,7 @@ export function CartLineQuantity({
   productId: string;
   initialQuantity: number;
 }) {
+  const router = useRouter();
   const [quantity, setQuantity] = useState(initialQuantity);
   const [failed, setFailed] = useState<number | null>(null);
 
@@ -20,10 +22,13 @@ export function CartLineQuantity({
       method: "PUT",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ quantity: next }),
-    });
-    if (!res.ok) {
+    }).catch(() => null);
+    if (!res?.ok) {
       setFailed(next);
+      return;
     }
+    // The checkout button reads the cart from the page, so the page is read again.
+    router.refresh();
   }
 
   return (

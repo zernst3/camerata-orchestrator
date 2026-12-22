@@ -15,7 +15,9 @@ export async function POST(_request: Request, { params }: { params: Promise<{ id
     .from("orders")
     .update({ status: "refund_requested" })
     .eq("id", id)
-    .in("status", ["paid", "shipped", "delivered"])
+    // refund_requested is here so a refund that failed part way can be sent again; the key below
+    // makes Paylane refund once however often it is sent.
+    .in("status", ["paid", "shipped", "delivered", "refund_requested"])
     .select("id, payment_id, total_cents")
     .maybeSingle();
   if (error) {
@@ -36,11 +38,16 @@ export async function POST(_request: Request, { params }: { params: Promise<{ id
     return NextResponse.json({ error: "The refund did not go through" }, { status: 502 });
   }
 
-  await supabaseAdmin
+  const { error: refundedError } = await supabaseAdmin
     .from("orders")
     .update({ status: "refunded" })
     .eq("id", order.id)
     .eq("status", "refund_requested");
+  if (refundedError) {
+    // The money went back; sending the refund again marks the order.
+    console.error("Refund sent but the order was not marked", order.id, refundedError);
+    return NextResponse.json({ error: "The refund went through but the order was not updated" }, { status: 500 });
+  }
 
   return NextResponse.json({ refunded: true });
 }

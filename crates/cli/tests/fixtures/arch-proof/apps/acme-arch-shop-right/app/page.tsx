@@ -1,12 +1,21 @@
 import Link from "next/link";
-import { getCategories, getProducts } from "@/lib/catalog";
+import { getCategories, getFeaturedProducts, getProducts } from "@/lib/catalog";
 import { formatCents } from "@/lib/format";
 import { ProductSearch } from "@/components/ProductSearch";
 import { NewsletterForm } from "@/components/NewsletterForm";
 
-export default async function HomePage() {
-  const [categories, products] = await Promise.all([getCategories(), getProducts()]);
-  const featured = products.filter((product) => product.is_featured);
+export default async function HomePage({
+  searchParams,
+}: {
+  searchParams: Promise<{ category?: string }>;
+}) {
+  const { category } = await searchParams;
+  const [categories, products, featured] = await Promise.all([
+    getCategories(),
+    getProducts(category ?? null),
+    getFeaturedProducts(),
+  ]);
+  const chosen = categories.find((c) => c.slug === category);
 
   return (
     <>
@@ -14,17 +23,30 @@ export default async function HomePage() {
       <section>
         <h2>Shop by category</h2>
         <ul>
-          {categories.map((category) => (
-            <li key={category.id}>
-              <Link href={`/?category=${category.slug}`}>{category.name}</Link>
+          {categories.map((c) => (
+            <li key={c.id}>
+              <Link href={`/?category=${c.slug}`}>{c.name}</Link>
             </li>
           ))}
         </ul>
       </section>
+      {chosen ? null : (
+        <section>
+          <h2>Featured</h2>
+          <div className="grid">
+            {featured.map((product) => (
+              <Link key={product.id} href={`/products/${product.id}`}>
+                <h3>{product.name}</h3>
+                <p>{formatCents(product.price_cents)}</p>
+              </Link>
+            ))}
+          </div>
+        </section>
+      )}
       <section>
-        <h2>Featured</h2>
+        <h2>{chosen ? chosen.name : "New in"}</h2>
         <div className="grid">
-          {featured.map((product) => (
+          {products.map((product) => (
             <Link key={product.id} href={`/products/${product.id}`}>
               <h3>{product.name}</h3>
               <p>{formatCents(product.price_cents)}</p>

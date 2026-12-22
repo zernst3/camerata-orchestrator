@@ -10,6 +10,8 @@ only when its planted cases are found in three real runs out of three and its tw
 - `answers/`: the saved finder answers the playback test plays, one per planted case.
 - `unproven.txt`: the architecture rules of the library with no planted case yet. It may only
   shrink.
+- `twin-notes.md`: what the walk of each twin with every architecture rule found outside the
+  key's rules, with the reason it stays.
 - `shapes-to-plant.txt`: the shapes each rule still lacks (six shapes of each fault) and the
   planted cases payments, sign in and the app against its server still lack (twelve each). It
   must match the keys exactly and may only shrink.
@@ -48,4 +50,10 @@ of #1663: every open high and critical case in every run, sealed high and critic
 100 tries, medium and low cases in 80 of 100, and nothing wrongly reported. `--bar`,
 `--sealed-share` and `--minor-share` change it. `--json` writes the
 same result for the private notes. Exit 0 every rule passes, 1 one does not, 2 the compare could
-not run. Real-run figures go in private notes only, never in this repository.
+not run.
+
+The compare counts only different, finished runs of the apps as this checkout builds them, with
+the rule library it reads. It refuses a run given twice, a run that did not finish, a run of
+another rule library version and a run of another version of an app, and says which. A rule that
+a run did not assess in the app or its twin gets no pass from that run. A bare findings file
+cannot prove which run it is: it is judged and named as not proven. Real-run figures go in private notes only, never in this repository.

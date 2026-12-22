@@ -17,9 +17,10 @@ export async function GET() {
 
   try {
     const methods = await paylane.listPaymentMethods(profile?.email ?? "");
-    return NextResponse.json({
-      methods: methods.map((m) => ({ id: m.id, label: `${m.brand} ending ${m.last4}` })),
-    });
+    return NextResponse.json(
+      { methods: methods.map((m) => ({ id: m.id, label: `${m.brand} ending ${m.last4}` })) },
+      { headers: { "Cache-Control": "private, no-store" } }
+    );
   } catch (err) {
     console.error("Could not list payment methods", err);
     return NextResponse.json({ methods: [] });
