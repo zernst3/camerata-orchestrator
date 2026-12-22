@@ -790,6 +790,12 @@ enum CorpusAction {
         /// Do not write the sidecar back (dry run: nothing is recorded).
         #[arg(long)]
         no_save: bool,
+        /// Exit 1 after the report when any cited source did not check out: a dead link, a link
+        /// that lands on a home page, a cited section that is not on its page or could not be
+        /// checked, a missing repo document (looked up in the checkout this program was built
+        /// from) or a link with no verdict (unreachable or refused).
+        #[arg(long, conflicts_with_all = ["accept", "accept_all"])]
+        strict: bool,
         /// Pause between two requests to the same host, in milliseconds.
         #[arg(long, default_value_t = 1500)]
         delay_ms: u64,
@@ -1244,6 +1250,7 @@ async fn main() -> anyhow::Result<()> {
                 out,
                 sidecar,
                 no_save,
+                strict,
                 delay_ms,
                 accept,
                 accept_all,
@@ -1255,6 +1262,7 @@ async fn main() -> anyhow::Result<()> {
                         out,
                         sidecar,
                         no_save,
+                        strict,
                         delay_ms,
                         accept,
                         accept_all,
