@@ -187,15 +187,24 @@ pub(super) fn makes_a_value(ident: &str) -> bool {
         || MAKERS.iter().any(|m| ident.to_lowercase().starts_with(m))
 }
 
-/// Whether the name is a function's that reads or checks a value it is given.
-pub(super) fn only_uses_a_value(ident: &str) -> bool {
-    const USERS: &[&str] = &[
-        "check", "count", "expire", "fetch", "has", "is", "log", "parse", "refresh", "revoke",
-        "track", "validate", "verify",
-    ];
-    words(ident)
-        .first()
-        .is_some_and(|w| USERS.contains(&w.as_str()))
+/// Whether the name says that the value is for something else than access: a delay, a colour, the
+/// id of a request in a log.
+pub(super) fn is_for_another_use(ident: &str) -> bool {
+    const LOG_IDS: &[&str] = &["correlation", "event", "request", "span", "trace"];
+    let words = words(ident);
+    let Some(last) = words.last() else {
+        return false;
+    };
+    OTHER_USES.contains(&last.trim_end_matches('s'))
+        || (last == "id" && words.iter().any(|w| LOG_IDS.contains(&w.as_str())))
+}
+
+/// `token` or `nextToken`: it may be a piece of text. `resetToken` and `password` are not.
+pub(super) fn is_a_plain_token(ident: &str) -> bool {
+    let words = words(ident);
+    words.iter().any(|w| w == "token" || w == "tokens")
+        && read_name(ident) != (Name::Credential { alone: true })
+        && !words.iter().any(|w| TOKEN_OWNERS.contains(&w.as_str()))
 }
 
 /// A share link or an access value: `shareToken`, `access_key`, `sharelinkid`. By words, so
@@ -231,7 +240,7 @@ fn is_one_time_code(words: &[String]) -> bool {
 }
 
 /// The lowercase words of `shareToken`, `share_token`, `SHARE_TOKEN` or `newAPIKey`.
-fn words(ident: &str) -> Vec<String> {
+pub(super) fn words(ident: &str) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     let chars: Vec<char> = ident.chars().collect();
     let mut word = String::new();

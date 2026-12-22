@@ -1,10 +1,9 @@
 //! The wide reading of the names around a weak call: any part of a name that sounds like access
-//! counts, also inside a longer word. The rule text calls much of what it finds correct, so it
-//! never accuses. It exists so that a place which [`super::verdict`] clears is held for a person
+//! counts, also inside a longer word. Much of what it finds opens nothing, so it never accuses. It exists so that a place which [`super::verdict`] clears is held for a person
 //! and does not drop out of the report.
 
 use super::credential::OTHER_USES;
-use super::verdict::{adds_secure_randomness, becomes_text, reads_a_clock, uses_ahead};
+use super::verdict::uses_ahead;
 use super::{assignment_target, enclosing_call_name, enclosing_function_name};
 
 /// Parts that sound like access whatever else the name holds.
@@ -32,51 +31,6 @@ const WEAK: &[&str] = &[
     "accessid",
     "linkid",
 ];
-
-/// Why the rule text calls a place correct.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Correct {
-    /// The value comes from a secure source, or one is joined to it.
-    SecureSource,
-    /// A time that is stored, compared or put into a signed token.
-    TimeInUse,
-    /// A random value whose names here speak of a count, a delay or something else that opens
-    /// nothing.
-    OpensNothing,
-}
-
-impl Correct {
-    /// `secure_call` says that the call itself draws from a secure source.
-    pub(super) fn of(needle: &str, code: &str, at: usize, secure_call: bool) -> Self {
-        let is_time = reads_a_clock(needle);
-        let is_joined = adds_secure_randomness(code, at)
-            && (!is_time || becomes_text(code, &code[..at], is_time));
-        if secure_call || is_joined {
-            Self::SecureSource
-        } else if is_time {
-            Self::TimeInUse
-        } else {
-            Self::OpensNothing
-        }
-    }
-
-    pub(super) fn reason(self) -> &'static str {
-        match self {
-            Self::SecureSource => {
-                "the value comes from a secure source of randomness, or holds data from one, and \
-                 can't be predicted"
-            }
-            Self::TimeInUse => {
-                "the time is only stored, compared, logged or put into a signed token here, and a \
-                 time in use opens nothing"
-            }
-            Self::OpensNothing => {
-                "a general random function is right for a value that opens nothing, and the names \
-                 here speak of such a use"
-            }
-        }
-    }
-}
 
 /// The first name around the weak call at byte `at` of line `idx` that sounds like access.
 pub(super) fn sounding_name(

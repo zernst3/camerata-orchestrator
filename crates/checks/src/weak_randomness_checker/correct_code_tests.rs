@@ -30,7 +30,7 @@ fn assert_called_correct(why: &str, samples: &[(&str, &str)]) {
 }
 
 #[test]
-fn a_time_that_is_stored_compared_or_signed_is_held_as_correct() {
+fn a_time_that_is_compared_or_kept_as_a_date_is_held_as_correct() {
     assert_called_correct(
         "the time is only",
         &[
@@ -40,25 +40,18 @@ fn a_time_that_is_stored_compared_or_signed_is_held_as_correct() {
             ("a.ts", "function verifySession(s) {\n  if (Date.now() > s.expiresAt) throw new Error('expired');\n}\n"),
             ("a.ts", "function createSession(user) {\n  return { id: crypto.randomUUID(), createdAt: Date.now() };\n}\n"),
             ("a.ts", "const token = cached.exp > Date.now() ? cached.token : await login();\n"),
-            ("a.py", "def create_token(user):\n    now = time.time()\n    payload = {\"sub\": user.id, \"iat\": now, \"exp\": now + 900}\n    return jwt.encode(payload, KEY)\n"),
-            ("a.ts", "async function refreshToken() {\n  console.log(`token refreshed at ${Date.now()}`);\n}\n"),
-            ("a.ts", "this.tokens = Math.min(this.cap, this.tokens + (Date.now() - this.last) * this.rate);\n"),
-            ("a.ts", "const nonce = Date.now();\n"),
         ],
     );
 }
 
 #[test]
-fn a_random_value_that_opens_nothing_is_held_as_correct() {
+fn a_random_number_that_is_a_delay_or_compared_is_held_as_correct() {
     assert_called_correct(
-        "a general random function is right",
+        "the random number is only",
         &[
             ("a.ts", "async function refreshToken() {\n  await sleep(Math.random() * 1000);\n}\n"),
+            ("a.ts", "const refreshToken = Math.random() < 0.5 ? await renew() : current;\n"),
             ("a.ts", "async function fetchToken() {\n  const wait = base + Math.random() * 100;\n  await sleep(wait);\n}\n"),
-            ("a.ts", "const tokenCount = Math.floor(Math.random() * 100);\n"),
-            ("a.ts", "const hotPixel = Math.random();\n"),
-            ("a.ts", "const sharedGridOffset = Math.random();\n"),
-            ("a.ts", "const accessibilityId = Math.random().toString(36);\n"),
         ],
     );
 }
@@ -66,7 +59,7 @@ fn a_random_value_that_opens_nothing_is_held_as_correct() {
 #[test]
 fn a_secure_source_is_held_as_correct() {
     assert_called_correct(
-        "the value comes from a secure source",
+        "the value comes from a cryptographically secure source",
         &[
             ("a.rb", "reset_code = SecureRandom.rand(100000..999999)\n"),
             ("a.py", "import secrets\nrandom = secrets.SystemRandom()\ntoken = random.choice(alphabet)\n"),
@@ -98,6 +91,30 @@ fn a_value_whose_use_the_code_does_not_show_is_held() {
     let v = rows("a.ts", "const sessionId = Math.random().toString(36);\n");
     assert!(v[0].message.contains("opens nothing"), "{}", v[0].message);
     assert!(!v[0].message.contains("credential"), "{}", v[0].message);
+}
+
+// A name that speaks of a count or of something that is no credential is no proof, so the place is
+// held with an open question and never called correct.
+#[test]
+fn a_name_that_speaks_of_another_use_leaves_the_place_open() {
+    let samples = [
+        ("a.py", "def create_token(user):\n    now = time.time()\n    payload = {\"sub\": user.id, \"iat\": now, \"exp\": now + 900}\n    return jwt.encode(payload, KEY)\n"),
+        ("a.ts", "async function refreshToken() {\n  console.log(`token refreshed at ${Date.now()}`);\n}\n"),
+        ("a.ts", "this.tokens = Math.min(this.cap, this.tokens + (Date.now() - this.last) * this.rate);\n"),
+        ("a.ts", "const nonce = Date.now();\n"),
+        ("a.ts", "const tokenCount = Math.floor(Math.random() * 100);\n"),
+        ("a.ts", "const hotPixel = Math.random();\n"),
+        ("a.ts", "const sharedGridOffset = Math.random();\n"),
+        ("a.ts", "const accessibilityId = Math.random().toString(36);\n"),
+    ];
+    assert_all(ViolationGrade::Review, &samples);
+    for (path, content) in &samples {
+        let message = &rows(path, content)[0].message;
+        assert!(
+            !message.contains("calls this correct"),
+            "{content}\n{message}"
+        );
+    }
 }
 
 #[test]
