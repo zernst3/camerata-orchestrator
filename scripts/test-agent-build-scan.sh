@@ -48,7 +48,7 @@ check_withheld() { # label
   grep -q RESULT_TEXT "$base/out/result.json" && fail "$1: free text survived in result.json" || true
   [ "$(jq -r '.usage.output_tokens' "$base/out/result.json")" = 2 ] || fail "$1: usage numbers lost"
   [ "$(jq -r '.modelUsage.sum.outputTokens' "$base/out/result.json")" = 20 ] || fail "$1: model usage numbers lost"
-  [ "$(jq -r '.total_cost_usd' "$base/out/result.json")" = 0.5 ] || fail "$1: cost lost"
+  jq -e 'has("total_cost_usd") | not' "$base/out/result.json" > /dev/null || fail "$1: a cost field reached the uploaded result.json (the repository is public)"
 }
 fresh_out; echo "leak $KEY" >> "$base/out/pr-summary.md"; check_withheld "summary"
 fresh_out; sed -i.bak "s/RESULT_TEXT/$KEY/" "$base/out/result.json"; rm -f "$base/out/result.json.bak"; check_withheld "result json"

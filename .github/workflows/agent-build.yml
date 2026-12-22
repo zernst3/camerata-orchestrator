@@ -505,6 +505,16 @@ jobs:
           # The script writes clean=true or withheld=true to GITHUB_OUTPUT. A scan that dies writes
           # neither, and the upload below is gated on one of them.
           "${GITHUB_WORKSPACE}/trusted/scripts/agent-build-scan.sh" "$OUT" "$START_SHA" "refs/heads/agent/${ISSUE}-${RUN_ID}"
+      # The repository is public and any signed-in user can download an artifact: no cost field may be in it. This runs on
+      # the artifact copy only (the in-job files the budget and the ledger read are untouched) and fails closed: a file
+      # that cannot be cleaned is deleted, not uploaded.
+      - name: Remove cost fields from the output
+        id: strip
+        if: ${{ always() }}
+        env:
+          OUT: ${{ runner.temp }}/agent-out
+        run: |
+          "${GITHUB_WORKSPACE}/trusted/scripts/agent-spend-strip.sh" "$OUT"
       - name: Upload the agent output
         if: ${{ always() && (steps.scan.outputs.clean == 'true' || steps.scan.outputs.withheld == 'true') }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

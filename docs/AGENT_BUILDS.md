@@ -1146,6 +1146,12 @@ pipeline (the clone is shallow and reads the whole `entries/` folder; prune old 
 a refused run adds nothing. The owner closes it. The owner's digest must list the `spend-cap` label to show them: check it.
 A refusal writes nothing else (no ledger entry, no PR, no label).
 
+**Artifacts carry no cost either.** Before the upload step of both workflows, `scripts/agent-spend-strip.sh` deletes every JSON key with
+"cost" in its name (`total_cost_usd`, `costUSD`, at any depth, in plain JSON and one-value-per-line files) from the `agent-out`
+and `review-out` copy. The files the warm loop budget and the ledger read inside the job are untouched. It fails closed: a file that is not
+JSON but names a cost field is deleted, not uploaded, and the step fails red naming the file. The key scan's withheld `result.json` has
+no cost field either. `scripts/test-agent-spend-strip.sh` proves it.
+
 **The owner's view.** `scripts/spend-ledger-report.sh`, read-only, run on the owner's machine with their own GitHub login
 (`gh auth login`); it clones the private repository into a temp folder, prints the 24 hour and 7 day totals per provider and
 the subscription count, and deletes the clone. It never runs in a workflow.

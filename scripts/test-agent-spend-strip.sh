@@ -1,0 +1,77 @@
+#!/usr/bin/env bash
+# script-test-runner: linux
+# Tests for scripts/agent-spend-strip.sh: no cost field, at any depth, in anything the upload steps of agent-build.yml and
+# agent-review.yml would upload, and the in-job readers still work from the uncleaned copy. Kept to bash 3.2.
+set -eu
+here="$(cd "$(dirname "$0")" && pwd)"
+. "$here/test-agent-spend-common.sh"
+STRIP="$here/agent-spend-strip.sh"
+base="$(cd "$(mktemp -d "${TMPDIR:-/tmp}/agent-spend-strip.XXXXXX")" && pwd -P)"
+COSTY='{"type":"result","subtype":"success","total_cost_usd":0.4321,"num_turns":3,"usage":{"input_tokens":5,"output_tokens":6},"modelUsage":{"claude-sonnet-5-5":{"inputTokens":1000,"outputTokens":2000,"costUSD":7.8912,"nested":{"Cost_USD":1.5}}}}'
+# scan_dir <dir>: a cost key anywhere, or a dollar amount in a value, fails
+scan_dir() {
+  grep -rIiE '"[A-Za-z_]*cost[A-Za-z_]*"[[:space:]]*:' "$1" > "$base/hits" 2>&1 && fail "$2: a cost key is in $1: $(head -c 300 "$base/hits")"
+  grep -rIE '\$[0-9]+(\.[0-9]+)?' "$1" > "$base/hits" 2>&1 && fail "$2: a dollar amount is in $1: $(head -c 300 "$base/hits")"
+  return 0
+}
+
+# agent-out as the build job leaves it: a merged result, a stream line file, per-pass files, a spend folder, notes
+o="$base/agent-out"; mkdir -p "$o/spend"
+printf '%s\n' "$COSTY" > "$o/result.json"
+printf '%s\n%s\n' "$COSTY" '{"type":"assistant","message":{"content":[]}}' > "$o/stream.jsonl"
+printf '%s\n' "$COSTY" > "$o/result.json.pass1"
+echo '{"modelUsage":{"m":{"inputTokens":4}}}' > "$o/spend/build-1.json"
+echo "Builder passes: 1." > "$o/loop-notes.md"; echo 0 > "$o/exit-code.txt"; printf 'BUNDLE\000BYTES total_cost_usd' > "$o/agent.bundle"
+cp -R "$o" "$base/agent-out-raw"
+"$STRIP" "$o" > "$base/strip.out" 2>&1 || fail "the strip failed on clean-able files: $(cat "$base/strip.out")"
+scan_dir "$o" "agent-out"
+[ "$(jq -r '.usage.output_tokens, .modelUsage["claude-sonnet-5-5"].outputTokens, .num_turns' "$o/result.json" | tr '\n' ' ')" = "6 2000 3 " ] || fail "tokens were lost: $(cat "$o/result.json")"
+[ "$(wc -l < "$o/stream.jsonl" | tr -d ' ')" = 2 ] || fail "a stream line was lost"
+[ "$(jq -r '.modelUsage.m.inputTokens' "$o/spend/build-1.json")" = 4 ] || fail "the spend file changed"
+[ -f "$o/agent.bundle" ] || fail "the bundle was touched"
+# the uncleaned copy inside the job still has the cost (the in-job budget and the ledger read the raw files)
+[ "$(jq -r '.total_cost_usd' "$base/agent-out-raw/result.json")" = 0.4321 ] || fail "the raw copy was changed"
+pass "no cost field at any depth in agent-out, tokens kept"
+
+# review-out as the review job leaves it
+r="$base/review-out"; mkdir -p "$r"
+printf '%s\n' "$COSTY" > "$r/result-1.json"; printf '%s\n' "$COSTY" > "$r/result-2.json"
+echo "## PR 1" > "$r/review.md"; echo "VERDICT: APPROVE" >> "$r/review.md"; echo 0 > "$r/exit-code.txt"
+"$STRIP" "$r" > "$base/strip.out" 2>&1 || fail "the strip failed on review-out: $(cat "$base/strip.out")"
+scan_dir "$r" "review-out"
+"$here/agent-review-usage.sh" "$r" claude-opus-5-5 | grep -q 'Input tokens: 2000' || fail "the usage comment cannot read the cleaned results"
+pass "no cost field in review-out, the usage comment still reads it"
+
+# a file that cannot be cleaned is not uploaded, and the run says so (fail closed): a text file holding a cost key
+f="$base/bad"; mkdir -p "$f"; echo "note total_cost_usd=3 here" > "$f/notes.txt"; echo ok > "$f/fine.txt"
+if "$STRIP" "$f" > "$base/strip.out" 2>&1; then fail "a file that could not be cleaned passed"; fi
+[ ! -e "$f/notes.txt" ] || fail "an unclean file is still in the folder to upload"
+[ -f "$f/fine.txt" ] || fail "a clean file was removed"
+grep -q '^::error::' "$base/strip.out" || fail "the run does not say it: $(cat "$base/strip.out")"
+grep -q '3' "$base/strip.out" && fail "the message carries the value"
+# a folder that is missing fails too; an empty one is fine
+if "$STRIP" "$base/nonexistent" > /dev/null 2>&1; then fail "a missing folder passed"; fi
+mkdir "$base/empty"; "$STRIP" "$base/empty" > /dev/null 2>&1 || fail "an empty folder failed"
+pass "a file that cannot be cleaned is removed and the run says so"
+
+# the in-job readers keep their cost: the warm loop budget reads the pass result before the strip, and the collect output is what is stripped
+c="$base/collect"; mkdir -p "$c/loop" "$c/work"
+printf 'build 1\n' > "$c/loop/sessions.txt"; printf '%s\n' "$COSTY" > "$c/agent-result.json.pass1"; printf '%s\n' "$COSTY" > "$c/agent-result.json"
+( cd "$c/work" && git init -q . && git config user.name t && git config user.email t@e.invalid && git commit -q --allow-empty -m s \
+  && env ISSUE=1 RUN_ID=2 START_SHA="$(git rev-parse HEAD)" OUT="$c/out" RESULT_JSON="$c/agent-result.json" LOOP_DIR="$c/loop" "$here/agent-build-collect.sh" > /dev/null 2>&1 ) || fail "collect failed"
+"$STRIP" "$c/out" > /dev/null 2>&1 || fail "strip of a collected folder failed"
+scan_dir "$c/out" "collected agent-out"
+[ "$(jq -r '.total_cost_usd' "$c/agent-result.json")" = 0.4321 ] || fail "the in-job result lost its cost"
+pass "the in-job result keeps its cost, the collected copy has none"
+
+# the workflows: the strip step runs before the upload step, always, in both
+for w in agent-build agent-review; do
+  f="$repo_root/.github/workflows/$w.yml"
+  s="$(grep -n 'agent-spend-strip.sh' "$f" | head -n 1 | cut -d: -f1)"; u="$(grep -n 'actions/upload-artifact' "$f" | sed -n 2p | cut -d: -f1)"
+  [ -n "$s" ] || fail "$w has no strip step"
+  [ -n "$u" ] && [ "$s" -lt "$u" ] || fail "$w: the strip step is not before the agent output upload ($s, $u)"
+  awk -v s="$s" 'NR < s && /- name:/ {n=$0} NR == s {print n}' "$f" > "$base/stepname"
+  sed -n "$((s - 12)),${s}p" "$f" | grep -q 'if: \${{ always() }}' || fail "$w: the strip step does not always run"
+done
+pass "both workflows strip before they upload"
+echo "agent-spend-strip tests: all passed"
