@@ -3,6 +3,7 @@
 
 use std::cell::Cell;
 
+use crate::client_server::limits::MAX_SCOPES;
 use crate::client_server::syntax::module::{is_class, is_function, Binding, Param};
 use crate::client_server::syntax::tree::NodeId;
 use crate::client_server::syntax::{At, FileId, Program, Value};
@@ -89,6 +90,17 @@ impl Shown {
         let (Shown::Whole(text) | Shown::Part(text)) = self;
         text
     }
+}
+
+/// What `this` stands for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum This {
+    /// The object a method is written in.
+    Object(At),
+    /// An object of the class around it.
+    OfClass,
+    /// Whatever the function is called on.
+    NotShown,
 }
 
 /// One step of a chain after a call: `.select("id")`.
@@ -295,6 +307,9 @@ impl<'p, 's> Code<'p, 's> {
             "member_expression" => {
                 let (object, name) = self.member(bare)?;
                 if self.kind(self.bare(object)) == "this" {
+                    if let This::Object(holder) = self.this_at(object) {
+                        return self.origin_in(self.field(holder, name)?, written, left);
+                    }
                     let (file, declared) = self.field_type(bare, name)?;
                     return self.package_of_type(file, declared);
                 }
@@ -567,6 +582,33 @@ impl<'p, 's> Code<'p, 's> {
         fields.iter().filter_map(|f| self.child(at, f)).collect()
     }
 
+    /// What `this` stands for at `at`.
+    pub(super) fn this_at(self, at: At) -> This {
+        let mut at = at;
+        for _ in 0..MAX_SCOPES {
+            let Some(up) = self.around(at) else {
+                break;
+            };
+            match self.kind(up) {
+                "class_body" => return This::OfClass,
+                "method_definition" | "function_expression" | "generator_function" => {
+                    let mut holder = self.around(up);
+                    if let Some(pair) = holder.filter(|h| self.kind(*h) == "pair") {
+                        holder = self.around(pair);
+                    }
+                    return match holder {
+                        Some(h) if self.kind(h) == "object" => This::Object(h),
+                        Some(h) if self.kind(h) == "class_body" => This::OfClass,
+                        _ => This::NotShown,
+                    };
+                }
+                "function_declaration" | "generator_function_declaration" => break,
+                _ => at = up,
+            }
+        }
+        This::NotShown
+    }
+
     /// The values of `object.name` and of a name that is taken from an object.
     fn parts(self, bare: At, left: Left<'_>, out: &mut Vec<Value<'s>>) {
         let mut from = Vec::new();
@@ -575,15 +617,20 @@ impl<'p, 's> Code<'p, 's> {
                 let Some((object, name)) = self.member(bare) else {
                     return;
                 };
-                if self.kind(self.bare(object)) == "this" {
+                let this = match self.kind(self.bare(object)) {
+                    "this" => Some(self.this_at(object)),
+                    _ => None,
+                };
+                if let Some(This::Object(object)) = this {
+                    from.push(Value::Code(object));
+                } else if this.is_some() {
                     let declared = self.field_type(bare, name);
                     out.extend(declared.and_then(|(file, node)| self.class_of_type(file, node)));
                     let class = self.program.class_of(bare);
                     let method = class.and_then(|c| self.program.written_method(c, name));
                     out.extend(method.map(Value::Code));
                     return;
-                }
-                if self.kind(self.bare(object)) == "super" {
+                } else if self.kind(self.bare(object)) == "super" {
                     let base = self.program.class_of(bare).and_then(|c| self.base_of(c));
                     from.extend(base.map(|b| match self.program.value(b) {
                         Value::Code(class) => Value::Instance(class),

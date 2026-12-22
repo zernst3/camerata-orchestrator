@@ -29,6 +29,12 @@ impl<'s> Routers<'_, 's> {
             .collect();
         let (paths, rest) = match call.what {
             What::Member("use") => self.placed(&arguments, kind),
+            // A name that is not shown makes the server open: `hooked` says it.
+            What::Member("addHook")
+                if arguments.first().is_none_or(|n| !self.is_of_a_request(*n)) =>
+            {
+                return Vec::new();
+            }
             What::Member("addHook") => (
                 vec![Shown::Whole(Pattern::default())],
                 arguments.get(1..).unwrap_or_default(),
@@ -102,7 +108,9 @@ impl<'s> Routers<'_, 's> {
 
     /// Whether `front` is registered before `call`. The last call of a chain stands around the ones
     /// before it, so the end tells. In two files the code does not show it: then it may be.
-    /// A hook of Fastify runs for the addresses before it as well.
+    /// A hook of Fastify runs for the addresses before it as well: a route takes the hooks of its
+    /// scope when everything is registered (`onPreReady` in `lib/route.js` and `fastify.js`, read
+    /// 2026-12-22 on https://github.com/fastify/fastify; its documentation does not say it).
     pub(super) fn precedes(
         &self,
         front: &Registration<'s>,

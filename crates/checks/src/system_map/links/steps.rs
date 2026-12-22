@@ -9,7 +9,7 @@
 
 use camerata_api_types::system_map::{LinkKind, NotDeterminedReason, PartKind};
 
-use super::code::Code;
+use super::code::{Code, This};
 use super::scan::{Scan, What};
 use super::stores;
 use crate::client_server::syntax::module::{is_class, Binding};
@@ -204,7 +204,10 @@ pub(super) fn call(scan: &mut Scan<'_, '_, '_>, at: At) {
     // Who answers an event is told where the answer is registered, and not here.
     if let Some((object, "emit")) = code.member(function) {
         const EVENTS: &[&str] = &["events", "node:events", "eventemitter3", "mitt"];
-        let from = code.origin(object).map(|o| o.specifier);
+        let is_this = code.kind(code.bare(object)) == "this";
+        let class = code.program.class_of(at).filter(|_| is_this);
+        let base = class.and_then(|c| code.base_of(c));
+        let from = code.origin(base.unwrap_or(object)).map(|o| o.specifier);
         if from.is_some_and(|package| EVENTS.contains(&package)) {
             scan.uses(at, LinkKind::Calls, What::Step(name_of(code, function, 0)));
             return;
@@ -450,6 +453,17 @@ fn start_in(code: Code<'_, '_>, at: At, left: &mut usize) -> Start {
                 }
                 object => object,
             },
+            // `this.remove()` with no such method in the class or the object. What a class of a
+            // package gives to the ones below it is an answer of that package.
+            "this" => {
+                let class = code.program.class_of(at);
+                let base = class.and_then(|c| code.base_of(c));
+                let of_package = base.is_some_and(|b| code.origin(b).is_some());
+                return match code.this_at(at) {
+                    This::OfClass if of_package => Start::Known,
+                    _ => Start::App(at.file),
+                };
+            }
             "subscript_expression" => code.child(at, "object"),
             "call_expression" => match code.program.callee(at) {
                 Some(function) => return Start::App(function.file),

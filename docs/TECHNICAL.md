@@ -2677,10 +2677,13 @@ is handed on is followed as a whole when it holds functions, so such a connectio
 may be more than what runs. When a name can be one of two clients or tables, both are `derived`. A
 job belongs to itself: code that only hands it on, such as the address that serves Inngest, gets
 none of its connections. What runs before a handler belongs to its address: `app.use` as
-far as it is registered before it, `addHook` of Fastify for its whole scope, what a function puts on a
+far as it is registered before it, `addHook` of Fastify for its whole scope (only the
+events of a request, and not `onClose` and its like), what a function puts on a
 router that is handed to it (`routers/before.rs`, 100 functions for one router and the rest is said)
 and `middleware.ts` or `proxy.ts` of Next.js for each page and address its `matcher` lets through
-(`fronts.rs`). A second table that only a filter names is not said yet: `where: { items: { some } }` of
+(`fronts.rs`). `this` in a method of an object is
+that object (`Code::this_at`). A document of Mongoose taken out of a list (`list[0]`, `list.map(...)`)
+belongs to the model of the query (`model_of`). A second table that only a filter names is not said yet: `where: { items: { some } }` of
 Prisma, `$lookup` of MongoDB and a `findMany(args)` whose `args` are open. `tests/apps.rs` holds one small app for each of these with everything the
 map must give and say. Add an app there first when a new way to hide a call turns up.
 

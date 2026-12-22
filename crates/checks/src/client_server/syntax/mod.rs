@@ -712,7 +712,22 @@ impl<'s> Program<'s> {
             if node == module.tree.root() {
                 return None;
             }
+            let inner = node;
             node = module.tree.parent(node);
+            // A function with a `this` of its own: a method of an object, or a plain function that
+            // is no member of the class.
+            let has_own_this = match module.tree.kind(inner) {
+                "method_definition" => module.tree.is(node, "object"),
+                "function_expression" | "generator_function" => !matches!(
+                    module.tree.kind(node),
+                    "public_field_definition" | "field_definition"
+                ),
+                "function_declaration" | "generator_function_declaration" => true,
+                _ => false,
+            };
+            if has_own_this && inner != at.node {
+                return None;
+            }
             if is_class(module.tree.kind(node)) {
                 return Some(At {
                     file: at.file,

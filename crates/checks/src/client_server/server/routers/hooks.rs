@@ -13,7 +13,30 @@ use crate::client_server::syntax::module::is_function;
 use crate::client_server::syntax::{At, Value};
 use crate::client_server::text::{plain, Reader};
 
+/// The events of a request and its answer. The others run when the server starts or stops, or when
+/// an address or a plugin is registered. Read 2026-12-22 on
+/// https://github.com/fastify/fastify/blob/main/docs/Reference/Hooks.md
+const OF_A_REQUEST: [&str; 10] = [
+    "onRequest",
+    "preParsing",
+    "preValidation",
+    "preHandler",
+    "preSerialization",
+    "onSend",
+    "onResponse",
+    "onError",
+    "onTimeout",
+    "onRequestAbort",
+];
+
 impl<'s> Routers<'_, 's> {
+    /// Whether `addHook(name, ...)` runs its function for a request.
+    pub(super) fn is_of_a_request(&self, name: At) -> bool {
+        let names = Reader::new(self.program).read(name);
+        let shown = names.first().and_then(|t| plain(t));
+        names.len() == 1 && shown.is_some_and(|n| OF_A_REQUEST.contains(&n.as_str()))
+    }
+
     /// `fastify.addHook("preHandler", check)`.
     pub(super) fn hooked(&self, arguments: &[At]) -> Vec<Effect<'s>> {
         let lost = || Effect::lost(Pattern::default(), OpenReason::NotRead, None);

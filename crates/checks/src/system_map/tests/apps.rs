@@ -1651,3 +1651,341 @@ fn functions_that_hand_a_router_to_each_other_end_and_are_said() {
         "{said:#?}"
     );
 }
+
+#[test]
+fn only_the_hooks_of_a_request_are_in_front_of_an_address() {
+    check(&[
+        App {
+            name: "hooks that run when the server starts or stops",
+            files: &[
+                FASTIFY,
+                (
+                    "server.ts",
+                    "import Fastify from 'fastify';\nconst app = Fastify();\n\
+                     app.addHook('onClose', async () => { await fetch('https://close.example/a'); });\n\
+                     app.addHook('onReady', async () => { await fetch('https://ready.example/a'); });\n\
+                     app.addHook('onListen', async () => { await fetch('https://listen.example/a'); });\n\
+                     app.addHook('preClose', async () => { await fetch('https://pre.example/a'); });\n\
+                     app.addHook('onRequest', async () => { await fetch('https://auth.example/a'); });\n\
+                     app.addHook('onResponse', async () => { await fetch('https://log.example/a'); });\n\
+                     app.get('/a', async () => 1);\napp.listen({ port: 1 });",
+                ),
+            ],
+            links: &[
+                "GET /a calls auth.example @ server.ts:7 derived",
+                "GET /a calls log.example @ server.ts:8 derived",
+            ],
+            said: &[
+                "caller_not_shown calls outside_service - @ server.ts:5 x1",
+                "caller_not_shown calls outside_service - @ server.ts:3 x1",
+                "caller_not_shown calls outside_service - @ server.ts:6 x1",
+                "caller_not_shown calls outside_service - @ server.ts:4 x1",
+            ],
+        },
+        App {
+            name: "a hook whose event is only known while the app runs",
+            files: &[
+                FASTIFY,
+                (
+                    "server.ts",
+                    "import Fastify from 'fastify';\nconst app = Fastify();\n\
+                     app.addHook(process.env.EVENT, async () => { await fetch('https://auth.example/a'); });\n\
+                     app.get('/a', async () => 1);\napp.listen({ port: 1 });",
+                ),
+            ],
+            links: &[],
+            said: &[
+                "action_not_shown - endpoint /a @ server.ts:4 x1",
+                "caller_not_shown calls outside_service - @ server.ts:3 x1",
+            ],
+        },
+    ]);
+}
+
+#[test]
+fn this_in_an_object_is_that_object() {
+    check(&[
+        App {
+            name: "a service object whose method calls another one of its own",
+            files: &[
+                NEXT,
+                (
+                    "lib/orders.ts",
+                    "export const orders = {\n  \
+                     async remove(id) { await fetch('https://orders.example/a'); },\n  \
+                     async removeAll(ids) { for (const id of ids) await this.remove(id); },\n  \
+                     clear: async function (ids) { await Promise.all(ids.map((id) => this.remove(id))); },\n};",
+                ),
+                (
+                    "app/api/one/route.ts",
+                    "import { orders } from '../../../lib/orders';\nexport async function POST() { await orders.remove(1); }",
+                ),
+                (
+                    "app/api/all/route.ts",
+                    "import { orders } from '../../../lib/orders';\nexport async function POST() { await orders.removeAll([1]); }",
+                ),
+                (
+                    "app/api/clear/route.ts",
+                    "import { orders } from '../../../lib/orders';\nexport async function POST() { await orders.clear([1]); }",
+                ),
+            ],
+            links: &[
+                "POST /api/all calls orders.example @ lib/orders.ts:2 derived",
+                "POST /api/clear calls orders.example @ lib/orders.ts:2 derived",
+                "POST /api/one calls orders.example @ lib/orders.ts:2 derived",
+            ],
+            said: &[],
+        },
+        App {
+            name: "a method that the object and the class do not show",
+            files: &[
+                NEXT,
+                (
+                    "lib/orders.ts",
+                    "export const orders = { async all() { await this.purge(); } };\n\
+                     export class Jobs { async run() { await this.work(); } }\n\
+                     export async function old() { await this.sweep(); }",
+                ),
+                (
+                    "app/api/x/route.ts",
+                    "import { orders, Jobs, old } from '../../../lib/orders';\n\
+                     export async function POST() { await orders.all(); await new Jobs().run(); await old(); }",
+                ),
+            ],
+            links: &[],
+            said: &[
+                "action_not_shown calls - this.purge @ lib/orders.ts:1 x1",
+                "action_not_shown calls - this.sweep @ lib/orders.ts:3 x1",
+                "action_not_shown calls - this.work @ lib/orders.ts:2 x1",
+            ],
+        },
+    ]);
+}
+
+#[test]
+fn a_change_to_one_of_many_documents_is_linked_or_said() {
+    const ORDER: (&str, &str) = (
+        "models/order.ts",
+        "import mongoose from 'mongoose';\nexport const Order = mongoose.model('Order', new mongoose.Schema({}));\n\
+         export const Item = mongoose.model('Item', new mongoose.Schema({}));",
+    );
+    let forms = [
+        "const [o] = await Order.find(); await o.CHANGE();",
+        "const list = await Order.find(); for (const o of list) await o.CHANGE();",
+        "for (const o of await Order.find()) await o.CHANGE();",
+        "const list = await Order.find(); await Promise.all(list.map((o) => o.CHANGE()));",
+        "const list = await Order.find(); list.forEach(async function (o) { await o.CHANGE(); });",
+        "const list = await Order.find(); await list[0].CHANGE();",
+        "const list = await Order.find(); await list.at(0).CHANGE();",
+        "const list = await Order.find(); await list.filter((o) => o.old)[0].CHANGE();",
+        "const list = await Order.find(); const o = list.find((o) => o.old); await o.CHANGE();",
+    ];
+    for form in forms {
+        for change in ["deleteOne", "updateOne", "replaceOne", "remove", "save"] {
+            let code = format!(
+                "import {{ Order }} from '../../../models/order';\nexport async function GET() {{\n{}\n}}",
+                form.replace("CHANGE", change)
+            );
+            let map = map_of(&[MONGOOSE, ORDER, ("app/api/x/route.ts", &code)]);
+            assert_eq!(
+                linked(&map),
+                [
+                    "GET /api/x reads Order @ app/api/x/route.ts:3 exact",
+                    "GET /api/x writes Order @ app/api/x/route.ts:3 exact"
+                ],
+                "{form} {change}"
+            );
+            assert!(
+                open_ends(&map).is_empty(),
+                "{form} {change}: {:?}",
+                open_ends(&map)
+            );
+        }
+    }
+    // What the list holds is something else than what the query gave, or it is not shown.
+    let others = [
+        (
+            "const list = (await Order.find()).map((o) => new Item(o)); await list[0].CHANGE();",
+            "list[...]",
+        ),
+        (
+            "await drop(kept); async function drop(list) { await list.map((o) => o.CHANGE()); }",
+            "o",
+        ),
+    ];
+    for (form, name) in others {
+        for change in ["deleteOne", "updateOne", "replaceOne", "remove", "save"] {
+            let code = format!(
+                "import {{ Order, Item }} from '../../../models/order';\nlet kept = [];\n\
+                 export async function GET() {{\n{}\n}}",
+                form.replace("CHANGE", change)
+            );
+            let map = map_of(&[MONGOOSE, ORDER, ("app/api/x/route.ts", &code)]);
+            let wrong = "GET /api/x writes Order @ app/api/x/route.ts:4 exact".to_string();
+            assert!(!linked(&map).contains(&wrong), "{form} {change}");
+            let entry =
+                format!("action_not_shown writes store {name}.{change} @ app/api/x/route.ts:4 x1");
+            assert!(
+                open_ends(&map).contains(&entry),
+                "{form} {change}: {:?}",
+                open_ends(&map)
+            );
+        }
+    }
+}
+
+#[test]
+fn a_field_of_this_keeps_every_value_it_gets() {
+    check(&[App {
+        name: "a client that a method puts on the object on first use",
+        files: &[
+            (
+                "package.json",
+                r#"{ "dependencies": { "next": "15", "stripe": "17" } }"#,
+            ),
+            (
+                "app/api/x/route.ts",
+                "import Stripe from 'stripe';\nclass Till {\n  client = null;\n  \
+                 open() { this.client = new Stripe('x'); }\n  \
+                 async take() { if (!this.client) this.open(); await this.client.charges.create({}); }\n}\n\
+                 export async function GET() { await new Till().take(); }",
+            ),
+        ],
+        links: &["GET /api/x calls Stripe @ app/api/x/route.ts:5 derived"],
+        said: &[],
+    }]);
+}
+
+#[test]
+fn a_collection_that_is_also_used_in_a_way_that_is_not_read_says_it() {
+    check(&[App {
+        name: "one collection, read once and used once in a way no table knows",
+        files: &[
+            (
+                "package.json",
+                r#"{ "dependencies": { "next": "15", "mongodb": "6" } }"#,
+            ),
+            (
+                "app/api/x/route.ts",
+                "import { MongoClient } from 'mongodb';\nconst db = new MongoClient('x').db();\n\
+                 export async function GET() {\n  const c = db.collection('orders');\n  \
+                 await c.findOne({});\n  await c.mystery({});\n}",
+            ),
+        ],
+        links: &["GET /api/x reads orders @ app/api/x/route.ts:4 exact"],
+        said: &["action_not_shown - store orders @ app/api/x/route.ts:4 x1"],
+    }]);
+}
+
+#[test]
+fn a_model_of_a_connection_is_one_of_mongoose() {
+    check(&[App {
+        name: "a connection that is made by a call",
+        files: &[
+            MONGOOSE,
+            (
+                "app/api/x/route.ts",
+                "import mongoose from 'mongoose';\nconst conn = mongoose.createConnection('x');\n\
+                 const Order = conn.model('Order', new mongoose.Schema({}));\n\
+                 export async function GET() { await Order.find(); }",
+            ),
+        ],
+        links: &["GET /api/x reads Order @ app/api/x/route.ts:4 exact"],
+        said: &[],
+    }]);
+}
+
+#[test]
+fn a_relation_that_no_schema_shows_is_said_where_it_is_asked_for() {
+    check(&[App {
+        name: "include without the relation in the schema, and a plain column in select",
+        files: &[
+            (
+                "package.json",
+                r#"{ "dependencies": { "next": "15", "@prisma/client": "6" } }"#,
+            ),
+            ("prisma/schema.prisma", "model Order {\n  id Int @id\n}"),
+            (
+                "app/api/x/route.ts",
+                "import { PrismaClient } from '@prisma/client';\nconst prisma = new PrismaClient();\n\
+                 export async function GET() {\n  await prisma.order.findMany({ include: { items: true } });\n  \
+                 await prisma.order.findMany({ select: { total: true } });\n}",
+            ),
+        ],
+        links: &["GET /api/x reads Order @ app/api/x/route.ts:4 exact"],
+        said: &["action_not_shown reads store items @ app/api/x/route.ts:4 x1"],
+    }]);
+}
+
+#[test]
+fn an_address_that_is_handed_to_a_function_is_no_registration() {
+    check(&[App {
+        name: "an address of the app that a package gets",
+        files: &[
+            NEXT,
+            (
+                "app/api/orders/route.ts",
+                "export async function GET() { return Response.json(1); }",
+            ),
+            (
+                "app/api/x/route.ts",
+                "import { send } from '@acme/http';\nexport async function GET() { await send('/api/orders'); }",
+            ),
+        ],
+        links: &[],
+        said: &["action_not_shown calls endpoint /api/orders @ app/api/x/route.ts:2 x1"],
+    }]);
+}
+
+#[test]
+fn an_event_that_an_object_sends_itself_is_said() {
+    check(&[App {
+        name: "a class that is an emitter of events",
+        files: &[
+            NEXT,
+            (
+                "app/api/x/route.ts",
+                "import { EventEmitter } from 'node:events';\n\
+                 class Bus extends EventEmitter { pay() { this.emit('paid'); } }\n\
+                 export async function GET() { new Bus().pay(); }",
+            ),
+        ],
+        links: &[],
+        said: &["action_not_shown calls - this.emit @ app/api/x/route.ts:2 x1"],
+    }]);
+}
+
+#[test]
+fn a_method_of_the_app_with_the_name_of_a_change_is_followed() {
+    check(&[
+        App {
+            name: "a service object beside Mongoose",
+            files: &[
+                MONGOOSE,
+                (
+                    "app/api/x/route.ts",
+                    "import mongoose from 'mongoose';\nconst Order = mongoose.model('Order', new mongoose.Schema({}));\n\
+                     const orders = { async remove(id) { await Order.deleteMany({ id }); } };\n\
+                     export async function POST() { await orders.remove(1); }",
+                ),
+            ],
+            links: &["POST /api/x writes Order @ app/api/x/route.ts:3 derived"],
+            said: &[],
+        },
+        App {
+            name: "an object in a class with a method of the same name",
+            files: &[
+                NEXT,
+                (
+                    "app/api/x/route.ts",
+                    "class Shop {\n  async remove() { await fetch('https://wrong.example/a'); }\n  \
+                     make() {\n    return {\n      async remove() { await fetch('https://right.example/a'); },\n      \
+                     async all() { await this.remove(); },\n    };\n  }\n}\n\
+                     export async function POST() { await new Shop().make().all(); }",
+                ),
+            ],
+            links: &["POST /api/x calls right.example @ app/api/x/route.ts:5 derived"],
+            said: &["caller_not_shown calls outside_service - @ app/api/x/route.ts:2 x1"],
+        },
+    ]);
+}

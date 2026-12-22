@@ -4,11 +4,14 @@
 use std::collections::BTreeSet;
 
 use super::*;
+use crate::client_server::syntax::module::Binding;
 use crate::system_map::links::scan::Definition;
 use crate::system_map::sql::table_name;
 
 /// Relations followed from one query, each level and each key counted.
 const MAX_RELATIONS: usize = 200;
+/// Lists taken out of lists: `(await Order.find()).filter(...).at(0)`.
+const MAX_OUT_OF_LISTS: usize = 8;
 
 // ─── Prisma ─────────────────────────────────────────────────────────────────────────────
 
@@ -265,8 +268,10 @@ fn definition(code: Code<'_, '_>, call: At) -> Option<Table> {
     let made_by = made_by.direct?.last().copied()?;
     let first = code.arguments(maker).first().copied();
     if is_mongo {
-        // `connection.model("Order", schema)`
-        return None;
+        // `mongoose.createConnection(url).model("Order", schema)`
+        let is_model = method == Some("model") && code.arguments(call).len() > 1;
+        let of_connection = made_by == "createConnection" && is_model;
+        return of_connection.then(|| named(text()));
     }
     if made_by.ends_with("TableCreator") && method.is_none() {
         let around = first.and_then(|f| around_name(code, f));
@@ -378,7 +383,11 @@ fn table_in(code: Code<'_, '_>, value: Value<'_>) -> Option<Table> {
     }
 }
 
-/// `Order.find()`, `new Order(body).save()` and `save()` on what a query gave.
+/// What a document of Mongoose does to itself.
+const CHANGES_ITSELF: &[&str] = &["deleteOne", "remove", "replaceOne", "save", "updateOne"];
+
+/// `Order.find()`, `new Order(body).save()` and `order.deleteOne()` on what a query gave, also on
+/// one of many.
 pub(super) fn mongoose(scan: &mut Scan<'_, '_, '_>, at: At) -> bool {
     let code = scan.code;
     let Some((object, method)) = code.method(at) else {
@@ -400,36 +409,31 @@ pub(super) fn mongoose(scan: &mut Scan<'_, '_, '_>, at: At) -> bool {
     if method == "populate" {
         return populated(scan, at, object);
     }
-    if !matches!(
-        method,
-        "deleteOne" | "remove" | "replaceOne" | "save" | "updateOne"
-    ) {
+    if !CHANGES_ITSELF.contains(&method) {
         return false;
     }
-    // `const [order] = await Order.find()`
-    let list = code.program.list_of(object);
-    let of_list = list.map(|l| code.values(l)).unwrap_or_default();
-    let model = code
-        .values(object)
-        .into_iter()
-        .chain(of_list)
-        .find_map(|value| {
-            let Value::Code(made) = value else {
-                return None;
-            };
-            match code.kind(made) {
-                "new_expression" => mongo(table_of(code, code.child(made, "constructor")?)),
-                "call_expression" => mongo(table_of(code, first_object(code, made)?)),
-                _ => None,
-            }
-        });
-    if let Some(name) = model {
+    if let Some(name) = model_of(code, object, 0) {
         scan.uses(at, LinkKind::Writes, store(name));
         return true;
     }
-    // A document whose model is not shown.
-    let is_document = (method == "save" || list.is_some())
-        && scan.known.has_mongoose
+    method == "save" && document(scan, at)
+}
+
+/// A document of Mongoose that is changed and whose model is not shown.
+pub(super) fn document(scan: &mut Scan<'_, '_, '_>, at: At) -> bool {
+    let code = scan.code;
+    let Some((object, method)) = code.method(at) else {
+        return false;
+    };
+    // A method of the app with the same name is followed.
+    let is_followed = code.child(at, "function").is_some_and(|function| {
+        let mut values = code.values(function).into_iter();
+        values.any(|value| matches!(value, Value::Code(_)))
+    });
+    let is_document = scan.known.has_mongoose
+        && CHANGES_ITSELF.contains(&method)
+        && !is_followed
+        && code.kind(code.bare(object)) != "this"
         && code.origin(object).is_none()
         && !matches!(
             code.program.value(object),
@@ -442,6 +446,111 @@ pub(super) fn mongoose(scan: &mut Scan<'_, '_, '_>, at: At) -> bool {
         scan.not_shown(at, LinkKind::Writes, reason, PartKind::Store, subject);
     }
     is_document
+}
+
+/// The model of the document, or of the documents, that an expression gives.
+fn model_of(code: Code<'_, '_>, at: At, depth: usize) -> Option<String> {
+    /// Methods of a list that give one or some of what it holds.
+    const KEEPS: &[&str] = &[
+        "at",
+        "concat",
+        "filter",
+        "find",
+        "findLast",
+        "pop",
+        "reverse",
+        "shift",
+        "slice",
+        "sort",
+        "toReversed",
+        "toSorted",
+    ];
+    if depth > MAX_OUT_OF_LISTS {
+        return None;
+    }
+    let mongo = |table: Option<Table>| match table {
+        Some(Table::Named(name, Some("MongoDB"))) => Some(name),
+        _ => None,
+    };
+    let bare = code.bare(at);
+    // `const [order] = list`, `for (const order of list)`, `list.map((order) => ...)`, `list[0]`
+    let list = code
+        .program
+        .list_of(bare)
+        .or_else(|| match code.kind(bare) {
+            "identifier" => list_of_callback(code, bare),
+            "subscript_expression" => code.child(bare, "object"),
+            _ => None,
+        });
+    if let Some(list) = list {
+        return model_of(code, list, depth + 1);
+    }
+    code.values(bare).into_iter().find_map(|value| {
+        let Value::Code(made) = value else {
+            return None;
+        };
+        match code.kind(made) {
+            "new_expression" => mongo(table_of(code, code.child(made, "constructor")?)),
+            "call_expression" => {
+                let (list, method) = code.method(made)?;
+                if KEEPS.contains(&method) {
+                    if let Some(name) = model_of(code, list, depth + 1) {
+                        return Some(name);
+                    }
+                }
+                let is_query = !gives_others(code, made);
+                is_query.then(|| mongo(table_of(code, first_object(code, made)?)))?
+            }
+            _ => None,
+        }
+    })
+}
+
+/// Whether a list is turned into another one on the way: `(await Order.find()).map(wrap)`.
+fn gives_others(code: Code<'_, '_>, call: At) -> bool {
+    const TURNS: &[&str] = &[
+        "entries",
+        "flatMap",
+        "keys",
+        "map",
+        "reduce",
+        "reduceRight",
+        "then",
+        "transform",
+    ];
+    let mut at = call;
+    for _ in 0..24 {
+        match code.method(code.bare(at)) {
+            Some((_, method)) if TURNS.contains(&method) => return true,
+            Some((object, _)) => at = object,
+            None => return false,
+        }
+    }
+    true
+}
+
+/// `list` for the `order` of `list.map((order) => ...)`.
+fn list_of_callback(code: Code<'_, '_>, name: At) -> Option<At> {
+    const EACH: &[&str] = &[
+        "every", "filter", "find", "flatMap", "forEach", "map", "some",
+    ];
+    let module = code.program.module(name.file)?;
+    let binding = module.binding(module.tree.text(name.node), name.node)?;
+    let Binding::Param(param) = binding else {
+        return None;
+    };
+    if param.index != 0 || !param.path.is_empty() {
+        return None;
+    }
+    let function = At {
+        file: name.file,
+        node: param.function,
+    };
+    let arguments = code.around(function)?;
+    let call = code.around(arguments)?;
+    let is_argument = code.kind(arguments) == "arguments";
+    let (list, method) = code.method(call).filter(|_| is_argument)?;
+    EACH.contains(&method).then_some(list)
 }
 
 /// `Order.find().populate("customer")` reads the model that the schema names for the field.

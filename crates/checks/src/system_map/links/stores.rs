@@ -176,6 +176,7 @@ pub(super) fn call(scan: &mut Scan<'_, '_, '_>, at: At) -> bool {
         || models::prisma(scan, at)
         || documents::collection(scan, at)
         || documents::redis(scan, at)
+        || models::document(scan, at)
 }
 
 /// The names of the calls that follow `call`, and those of each place a name it is given to is used.
