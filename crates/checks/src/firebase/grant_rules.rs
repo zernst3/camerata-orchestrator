@@ -14,6 +14,7 @@ use super::grants::{
     changes_data, covers, creates, finding, join_words, long_date, overlap, reads, severity_rank,
     short_phrase, verbs, write_verbs, Grant, Site,
 };
+use super::held;
 use super::{
     RULE_AUTH_ONLY, RULE_OPEN, RULE_RECURSIVE_WILDCARD, RULE_STORAGE_OPEN, RULE_TEST_MODE,
 };
@@ -98,6 +99,16 @@ pub(crate) fn facts(site: &Site<'_>, breadth: Breadth) -> Facts {
     Facts { write, read }
 }
 
+/// A Storage upload by signed-in users that can't replace or delete a stored file. The Storage rule
+/// calls it correct, so it is held.
+fn only_uploads(site: &Site<'_>, breadth: Breadth) -> bool {
+    let methods = &site.allow.methods;
+    breadth == Breadth::AuthOnly
+        && site.file.service == Service::Storage
+        && creates(methods)
+        && !changes_data(methods)
+}
+
 /// The strongest write-side severity among `sites` that share this site's block, or sit in an
 /// ancestor recursive-wildcard block covering it.
 fn covering_write_rank(site: &Site<'_>, all: &[Site<'_>], breadth: Breadth) -> u8 {
@@ -118,6 +129,7 @@ fn covering_write_rank(site: &Site<'_>, all: &[Site<'_>], breadth: Breadth) -> u
                     })
                 ) && covers(&s.block.effective_path, &site.block.effective_path, v2))
         })
+        .filter(|s| !only_uploads(s, breadth))
         .filter_map(|s| facts(s, breadth).write)
         .map(|(severity, _)| severity_rank(severity))
         .max()
@@ -209,7 +221,7 @@ fn read_body(site: &Site<'_>, breadth: Breadth, w: &Words) -> String {
         (false, Breadth::Open, false) => format!("{where_} allows anyone, signed in or not, to read {scope} (`{allow}`). If `{path}` is meant to be public, no change is needed; if it holds email addresses, phone numbers or anything a user expects to be private, scope the read to the owner."),
         (false, Breadth::AuthOnly, true) => format!("{where_} lets any signed-in user read {scope} (`{allow}`). Anyone who can create an account, including with anonymous or email sign-in, can read all users' data."),
         (false, Breadth::AuthOnly, false) => format!("{where_} lets any signed-in user read {scope} (`{allow}`). If this collection is shared among all users by design, no change is needed; if it holds per-user data, scope reads to the owner."),
-        (true, Breadth::Open, _) => format!("{where_} lets anyone with the URL read {scope} (`{allow}`). Verification photos, identity documents and private uploads must not be readable this way; public assets belong under an explicit public folder with its own rule."),
+        (true, Breadth::Open, _) => format!("{where_} lets anyone with the URL read {scope} (`{allow}`). If these files are meant to be seen, such as product images or profile pictures, no change is needed. Verification photos, identity documents and private uploads must not be readable this way."),
         (true, Breadth::AuthOnly, true) => format!("{where_} lets any signed-in user read {scope} (`{allow}`). Anyone who can create an account, including with anonymous or email sign-in, can fetch every uploaded file."),
         (true, Breadth::AuthOnly, false) => format!("{where_} lets signed-in users read {scope} (`{allow}`). If this folder is shared among all users by design, no change is needed; if it holds per-user files, scope reads to the owner."),
     }
@@ -236,7 +248,11 @@ fn breadth_rule(
         if site.grant != wanted || &site.file.service != service || is_owned(owned, site) {
             continue;
         }
-        let f = facts(site, breadth);
+        let mut f = facts(site, breadth);
+        let uploads = only_uploads(site, breadth);
+        if uploads {
+            f.write = Some((SEVERITY_MEDIUM, ViolationGrade::Review));
+        }
         let object = Some(site.display_path());
         let words = Words {
             where_: site.whereabouts(site.allow.line),
@@ -246,11 +262,17 @@ fn breadth_rule(
         };
         let write_rank = f.write.map(|(severity, _)| severity_rank(severity));
         let read_rank = f.read.map(|(s, _)| severity_rank(s));
-        let merged = matches!((write_rank, read_rank), (Some(w), Some(r)) if w >= r);
+        // A held write never takes an asserted read with it.
+        let weaker = matches!((&f.write, &f.read), (Some((_, w)), Some((_, r)))
+            if *w == ViolationGrade::Review && *r == ViolationGrade::Defect);
+        let merged = !weaker && matches!((write_rank, read_rank), (Some(w), Some(r)) if w >= r);
 
         if let Some((severity, grade)) = f.write {
             let mut body = write_body(site, breadth, &words, merged);
-            if grade == ViolationGrade::Review {
+            if uploads {
+                let why = "an upload by signed-in users that can't replace or delete a stored file harms nobody else's files";
+                body = format!("{} {body}", held(why));
+            } else if grade == ViolationGrade::Review {
                 body.push_str(&format!(
                     " The name of `{}` suggests its content is public by design; if every signed-in user is meant to be able to change it, no change is needed.",
                     words.path
@@ -351,8 +373,13 @@ pub(crate) fn test_mode(sites: &[Site<'_>], owned: &Owned, today: NaiveDate) -> 
                 &body,
             ));
         } else {
+            let effect = if site.cond.is_single() {
+                "As written, every client request is now denied. If the app still works, the rules running in the console are not the rules in this repo; if the app does not, this is why. Either way, write real rules and deploy them."
+            } else {
+                "As written, it lets nobody in any more and the other alternatives still decide. If the app relied on it, the rules running in the console are not the rules in this repo. Remove it."
+            };
             let body = format!(
-                "{where_} is the console's test-mode scaffold with an expiry of {date}, which has passed. As written, every client request is now denied. If the app still works, the rules running in the console are not the rules in this repo; if the app does not, this is why. Either way, write real rules and deploy them."
+                "{where_} is the console's test-mode scaffold with an expiry of {date}, which has passed. {effect}"
             );
             out.push(finding(
                 RULE_TEST_MODE,
@@ -404,14 +431,26 @@ pub(crate) fn recursive_wildcard(
             .filter(|n| covers(&a.block.effective_path, &n.block.effective_path, v2))
             .filter(|n| matches!(n.grant, Grant::Lock | Grant::Other))
             .filter(|n| overlap(&a.allow.methods, &n.allow.methods))
+            // A rule that lets in every caller of the wildcard, and maybe others, only repeats or
+            // widens it. The grant itself stays with the rule on signed-in access.
+            .filter(|n| breadth != Grant::AuthOnly || !n.cond.admits_every_signed_in_caller())
             .collect();
         if narrower.is_empty() {
             continue;
         }
         // The grade and severity are those of the broad grant itself.
-        let Some((severity, grade)) = broad_grade(a, breadth) else {
+        let Some((severity, mut grade)) = broad_grade(a, breadth) else {
             continue;
         };
+        // Without a word on the caller, a narrower rule may be meant for people who are not signed
+        // in, and then it gives more.
+        let may_widen = breadth == Grant::AuthOnly
+            && narrower
+                .iter()
+                .all(|n| n.grant == Grant::Other && !n.cond.references("request.auth"));
+        if may_widen {
+            grade = ViolationGrade::Review;
+        }
         narrower.sort_by_key(|n| n.allow.line);
         narrower.dedup_by_key(|n| n.allow.line);
         let lines: Vec<String> = narrower.iter().map(|n| n.allow.line.to_string()).collect();
@@ -428,7 +467,7 @@ pub(crate) fn recursive_wildcard(
             _ => "to anyone until the scaffold expires,",
         };
         let what = short_phrase(&a.allow.methods);
-        let body = format!(
+        let mut body = format!(
             "{} grants {what} {who} on `{}`. Because access is granted when ANY matching rule allows it, this grant makes the narrower rule{plural} at line{plural} {} ({}) ineffective: a request they would deny is allowed by line {}.",
             a.whereabouts(a.allow.line),
             a.display_path(),
@@ -436,6 +475,9 @@ pub(crate) fn recursive_wildcard(
             join_words(&path_words, "and"),
             a.allow.line
         );
+        if may_widen {
+            body.push_str(" The narrower rules say nothing about the caller, so they may be meant to give more than this line, such as published documents to everyone. If so, they are correct.");
+        }
         owned.insert((a.file.path.clone(), a.allow.line));
         out.push(finding(
             RULE_RECURSIVE_WILDCARD,

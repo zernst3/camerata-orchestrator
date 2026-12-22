@@ -331,7 +331,7 @@ fn put_in_as_text(args: &str) -> Vec<&str> {
     let (template, values) = args.split_first().map_or(("", &args[..]), |(t, v)| (*t, v));
     let variadic = |value: &&str| value.to_lowercase().starts_with("variadic");
     let positions = text_positions(template)
-        .filter(|_| is_text(template) && !values.iter().any(|value| variadic(value)));
+        .filter(|_| is_text(template) && !values.iter().any(variadic));
     match positions {
         Some(at) => at.iter().filter_map(|&i| values.get(i).copied()).collect(),
         None if template.contains("%s") || template.contains('*') => values.to_vec(),
@@ -392,11 +392,13 @@ fn joined_parts(expr: &str) -> Vec<&str> {
         match c {
             '(' | '[' => depth += 1,
             ')' | ']' => depth -= 1,
-            '|' if depth == 0 && i >= start && expr[i..].starts_with("||") => {
-                if !cases.iter().any(|(from, to)| (*from..*to).contains(&i)) {
-                    parts.push(expr[start..i].trim());
-                    start = i + 2;
-                }
+            '|' if depth == 0
+                && i >= start
+                && expr[i..].starts_with("||")
+                && !cases.iter().any(|(from, to)| (*from..*to).contains(&i)) =>
+            {
+                parts.push(expr[start..i].trim());
+                start = i + 2;
             }
             _ => {}
         }

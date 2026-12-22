@@ -206,7 +206,7 @@ impl Hit {
         let demo = |part: &&str| {
             value.starts_with(*part) || (value.starts_with("eyJ") && value.ends_with(*part))
         };
-        if in_tests && DEMO_KEYS.iter().any(|part| demo(&part)) {
+        if in_tests && DEMO_KEYS.iter().any(demo) {
             return Some(
                 "this is the well-known demo key of the local Supabase stack in a test file",
             );
