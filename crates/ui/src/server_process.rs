@@ -313,7 +313,14 @@ impl Drop for ServerGuard {
     }
 }
 
-/// SIGTERM, a short grace poll, then SIGKILL; always reaped.
+/// How long the app waits for its server to end after SIGTERM before it kills it. The server
+/// first gives its children's process trees [`camerata_process_tree::STOP_GRACE`] and then kills
+/// what is left (#867), so the app waits longer than that: a server killed sooner would leave a
+/// tree that ignores SIGTERM running. A server that ends sooner is not waited for.
+const SERVER_STOP_WAIT: Duration =
+    camerata_process_tree::STOP_GRACE.saturating_add(Duration::from_secs(3));
+
+/// SIGTERM, a bounded grace poll, then SIGKILL; always reaped.
 fn terminate(child: Child) {
     terminate_with(child, send_term);
 }
@@ -347,7 +354,7 @@ fn terminate_with(mut child: Child, send_term: impl FnOnce(u32)) {
         // Graceful first: SIGTERM triggers the server's shutdown hook (reaps its own
         // `claude` children), then poll briefly before escalating to SIGKILL.
         send_term(child.id());
-        let deadline = Instant::now() + Duration::from_millis(2000);
+        let deadline = Instant::now() + SERVER_STOP_WAIT;
         while Instant::now() < deadline {
             match child.try_wait() {
                 Ok(Some(_)) => return, // exited and reaped
@@ -637,6 +644,10 @@ pub fn hold_for_app_lifetime(guard: ServerGuard) {
         *slot = Some(guard);
     }
 }
+
+#[cfg(all(test, unix))]
+#[path = "server_process_stop_tests.rs"]
+mod stop_tests;
 
 #[cfg(test)]
 mod tests {

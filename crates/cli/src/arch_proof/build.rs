@@ -5,6 +5,7 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
+use camerata_process_tree::TreeCommand;
 use camerata_server::workspace::{git_command, GitEnv};
 
 use super::ProofError;
@@ -68,7 +69,7 @@ async fn git(app: &str, dir: &Path, args: &[&str]) -> Result<(), ProofError> {
         .args(SETTINGS)
         .args(args)
         .envs(AUTHOR)
-        .output()
+        .output_tree()
         .await
         .map_err(|e| fail(app, format!("git {}: {e}", args[0])))?;
     if !out.status.success() {
@@ -136,7 +137,7 @@ pub async fn built_commits(apps: &Path) -> Result<BTreeMap<String, String>, Proo
         let out = git_command(Some(&folder), GitEnv::Isolated)
             .args(SETTINGS)
             .args(["rev-parse", "HEAD"])
-            .output()
+            .output_tree()
             .await
             .map_err(|e| fail(&name, format!("git rev-parse: {e}")))?;
         if !out.status.success() {

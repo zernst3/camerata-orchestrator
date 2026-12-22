@@ -774,6 +774,7 @@ dependencies = [
  "camerata-gateway",
  "camerata-intake",
  "camerata-maintenance",
+ "camerata-process-tree",
  "camerata-rules",
  "camerata-secrets",
  "camerata-server",
@@ -809,6 +810,7 @@ dependencies = [
  "camerata-api-types",
  "camerata-core",
  "camerata-liveness",
+ "camerata-process-tree",
  "camerata-secrets",
  "camerata-test-env",
  "camerata-worktracker",
@@ -888,8 +890,10 @@ dependencies = [
  "camerata-api-types",
  "camerata-core",
  "camerata-liveness",
+ "camerata-process-tree",
  "camerata-rules",
  "camerata-secrets",
+ "camerata-test-env",
  "chrono",
  "fs2",
  "gix",
@@ -963,6 +967,7 @@ dependencies = [
  "camerata-core",
  "camerata-gateway",
  "camerata-intake",
+ "camerata-process-tree",
  "camerata-rules",
  "serde",
  "serde_json",
@@ -978,6 +983,7 @@ dependencies = [
  "async-trait",
  "camerata-agent",
  "camerata-core",
+ "camerata-process-tree",
  "camerata-rules",
  "camerata-secrets",
  "camerata-test-env",
@@ -1003,6 +1009,7 @@ dependencies = [
  "async-trait",
  "camerata-api-types",
  "camerata-core",
+ "camerata-process-tree",
  "camerata-secrets",
  "camerata-test-env",
  "serde",
@@ -1042,6 +1049,7 @@ dependencies = [
  "anyhow",
  "async-trait",
  "camerata-api-types",
+ "camerata-process-tree",
  "camerata-secrets",
  "camerata-test-env",
  "keyring",
@@ -1118,11 +1126,21 @@ name = "camerata-preview"
 version = "0.0.0"
 dependencies = [
  "anyhow",
+ "camerata-process-tree",
  "camerata-test-env",
  "serde",
  "serial_test",
  "tempfile",
  "thiserror 2.0.18",
+ "tokio",
+]
+
+[[package]]
+name = "camerata-process-tree"
+version = "0.0.0"
+dependencies = [
+ "camerata-test-env",
+ "rustix",
  "tokio",
 ]
 
@@ -1188,10 +1206,12 @@ dependencies = [
  "camerata-llm",
  "camerata-orchestrator-core",
  "camerata-persistence",
+ "camerata-process-tree",
  "camerata-rules",
  "camerata-scaffold",
  "camerata-secrets",
  "camerata-server",
+ "camerata-sighup-probe",
  "camerata-test-env",
  "camerata-ui-core",
  "camerata-worktracker",
@@ -1272,6 +1292,7 @@ dependencies = [
  "camerata",
  "camerata-api-types",
  "camerata-app-core",
+ "camerata-process-tree",
  "camerata-server",
  "camerata-test-env",
  "camerata-ui-core",
