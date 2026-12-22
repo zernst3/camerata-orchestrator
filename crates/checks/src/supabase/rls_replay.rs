@@ -36,7 +36,10 @@ impl Replay {
             .map(|f| f.reaches(&state.schema));
         for reach in reach {
             match reach {
-                Reach::Sure => state.rls_enabled = true,
+                Reach::Sure => {
+                    state.rls_enabled = true;
+                    state.rls_by = Some(state.created_at.clone());
+                }
                 Reach::Unsure => state.rls_unsure = Some(state.created_at.clone()),
                 Reach::No => {}
             }
@@ -186,7 +189,32 @@ impl Timeline {
                 }
             }
             ParsedStmt::DropPolicy { .. } if !sure => state.policies_unsure = true,
-            _ => apply_statement(self, &at.file, at.line, stmt.clone()),
+            _ => {
+                let on = state.rls_enabled && state.rls_by.is_none();
+                let written = |name: &str| {
+                    let plain = state.policies.iter().filter(|p| p.name == name);
+                    plain.count() > 0 && !state.policies_by_block.iter().any(|p| p == name)
+                };
+                let kept = match stmt {
+                    ParsedStmt::AlterRls { enabled: true, .. } => on,
+                    ParsedStmt::CreatePolicy { name, .. } => written(name),
+                    _ => false,
+                };
+                apply_statement(self, &at.file, at.line, stmt.clone());
+                if kept {
+                    return;
+                }
+                let Some(state) = self.tables.get_mut(&name) else {
+                    return;
+                };
+                match stmt {
+                    ParsedStmt::AlterRls { enabled: true, .. } => state.rls_by = Some(at.clone()),
+                    ParsedStmt::CreatePolicy { name, .. } => {
+                        state.policies_by_block.push(name.clone());
+                    }
+                    _ => {}
+                }
+            }
         }
     }
 }
@@ -194,10 +222,12 @@ impl Timeline {
 fn change(state: &mut TableState, does: Does, reach: Reach, at: &Location) {
     match (does, reach) {
         (_, Reach::No) => {}
+        (Does::Enable, Reach::Sure) if state.rls_enabled => {}
         (Does::Enable, Reach::Sure) => {
             state.rls_enabled = true;
             state.rls_unsure = None;
             state.rls_established_at = Some(at.clone());
+            state.rls_by = Some(at.clone());
         }
         (Does::Enable, Reach::Unsure) if state.rls_enabled => {}
         // A loop that switches it off may be a step of a bigger change, so it is asked about.
@@ -207,10 +237,14 @@ fn change(state: &mut TableState, does: Does, reach: Reach, at: &Location) {
                 state.rls_unsure = Some(at.clone());
             }
         }
-        (Does::AddPolicy, Reach::Sure) => state.policies.push(PolicyRecord {
-            name: "a policy written in a loop".to_string(),
-            established_at: at.clone(),
-        }),
+        (Does::AddPolicy, Reach::Sure) => {
+            let name = "a policy written in a loop".to_string();
+            state.policies_by_block.push(name.clone());
+            state.policies.push(PolicyRecord {
+                name,
+                established_at: at.clone(),
+            });
+        }
         (Does::AddPolicy, Reach::Unsure) => state.policies_unsure = true,
     }
 }

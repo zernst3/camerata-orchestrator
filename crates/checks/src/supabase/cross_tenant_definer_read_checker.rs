@@ -17,13 +17,16 @@
 //!
 //! It is a defect only when something shows that the rows are private: the filter or the selected
 //! columns name a person or a customer, the table's name does, or its own policy asks who the caller
-//! is. Otherwise a reviewer decides, and so for rows that look published. A function that returns
-//! true or false hands back no rows: an access policy that calls it settles the question.
+//! is. Otherwise a reviewer decides, and so for rows that look published and for what the rule's text
+//! calls correct for a reason outside the function ([`correct_because`]).
 
 use super::caller_check::{
-    doubt_about_reach, parse_routine, Callees, Check, Routine, Surroundings,
+    correct_because, doubt_about_reach, held, is_in_reach, parse_routine, Callees, Check, Routine,
+    Surroundings,
 };
-use super::function_access::{functions_of, FunctionFacts, Reach, FUNCTION_RULE_GLOBS};
+use super::function_access::{
+    functions_of, without_repeats, FunctionFacts, UndoFiles, FUNCTION_RULE_GLOBS,
+};
 use crate::arch_checker::{ArchChecker, ArchViolation, RepoView, ViolationGrade, SEVERITY_HIGH};
 
 pub const RULE_DEFINER_CROSS_TENANT_READ: &str = "SUPABASE-FUNC-DEFINER-CROSS-TENANT-READ-1";
@@ -116,30 +119,23 @@ impl ArchChecker for CrossTenantDefinerReadChecker {
     }
 
     fn check(&self, repo: &RepoView<'_>) -> Vec<ArchViolation> {
-        let functions = functions_of(repo, parse_routine);
+        let functions = functions_of(repo, parse_routine, UndoFiles::Skip);
         let callees = Callees::of(&functions);
         let around = Surroundings::read(repo.files);
-        functions
+        let found = functions
             .iter()
             .filter(|(f, facts)| {
-                // The yes-or-no helper that access policies call hands back no rows. Every project
-                // has one, so only a grant by name makes it worth a question.
-                let helper = facts.returns_boolean
-                    && (!facts.reach.is_granted_by_name()
-                        || around.in_policies.contains(&facts.name.1));
-                facts.definer
-                    && facts.reach != Reach::No
-                    && !helper
-                    && !facts.returns_nothing
-                    && !around.hooks.contains(&facts.name.1)
-                    && !f.is_mutating()
-                    && !f.filters().is_empty()
+                // Every project has a yes-or-no helper for its access policies, so only a grant by
+                // name makes one worth a question.
+                let helper = facts.returns_boolean && !facts.reach.is_granted_by_name();
+                is_in_reach(facts) && !helper && !f.is_mutating() && !f.filters().is_empty()
             })
             .filter_map(|(f, facts)| {
                 let check = f.check(&callees);
-                (check != Check::Found).then(|| finding(f, facts, check, &around))
-            })
-            .collect()
+                (check != Check::Found)
+                    .then(|| (facts.side.is_some(), finding(f, facts, &check, &around)))
+            });
+        without_repeats(found.collect())
     }
 }
 
@@ -157,10 +153,20 @@ fn shows_private_rows(f: &Routine, around: &Surroundings) -> bool {
 fn finding(
     f: &Routine,
     facts: &FunctionFacts,
-    check: Check,
+    check: &Check,
     around: &Surroundings,
 ) -> ArchViolation {
-    let doubt = if let Check::Perhaps(why) = check {
+    let correct = correct_because(facts, around).or_else(|| match check {
+        Check::Elsewhere(why) => Some(why.clone()),
+        _ if facts.returns_nothing => Some("it returns nothing".to_string()),
+        _ if facts.returns_boolean && around.in_policies.contains(&facts.name.1) => {
+            Some("it only answers yes or no, and an access policy calls it".to_string())
+        }
+        _ => None,
+    });
+    let doubt = if let Some(why) = correct {
+        Some(held(&why))
+    } else if let Check::Perhaps(why) = check {
         Some(format!("{why}, so check whether that guards the rows."))
     } else if facts.returns_boolean {
         Some(
@@ -191,6 +197,7 @@ fn finding(
     };
     let checks = match check {
         Check::Perhaps(_) => "and its body shows no certain check of the caller",
+        Check::Elsewhere(_) => "and its own body shows no `auth.uid()` or role check",
         _ => "but its body never checks who the caller is",
     };
     ArchViolation {

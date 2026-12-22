@@ -11,12 +11,17 @@
 //! 4. Nothing in it, or in a function of the repository it calls, checks the caller.
 //!
 //! What only a reader can judge goes to a reviewer: a check no file shows, a function that does one
-//! narrow thing for visitors, and a right to call that the files leave open.
+//! narrow thing for visitors, and a right to call that the files leave open. So does what the rule's
+//! text calls correct for a reason outside the function ([`correct_because`]): nothing that would be
+//! a fault without that reason is left out.
 
 use super::caller_check::{
-    doubt_about_reach, parse_routine, Callees, Check, Routine, Surroundings,
+    correct_because, doubt_about_reach, held, is_in_reach, parse_routine, Callees, Check, Routine,
+    Surroundings,
 };
-use super::function_access::{functions_of, FunctionFacts, Reach, FUNCTION_RULE_GLOBS};
+use super::function_access::{
+    functions_of, without_repeats, FunctionFacts, UndoFiles, FUNCTION_RULE_GLOBS,
+};
 use crate::arch_checker::{ArchChecker, ArchViolation, RepoView, ViolationGrade, SEVERITY_HIGH};
 
 pub const RULE_PRIVILEGED_NO_AUTHZ: &str = "SUPABASE-FUNC-PRIVILEGED-NO-AUTHZ-1";
@@ -35,28 +40,41 @@ impl ArchChecker for PrivilegedFunctionNoAuthzChecker {
     }
 
     fn check(&self, repo: &RepoView<'_>) -> Vec<ArchViolation> {
-        let functions = functions_of(repo, parse_routine);
+        let functions = functions_of(repo, parse_routine, UndoFiles::Skip);
         let callees = Callees::of(&functions);
         let around = Surroundings::read(repo.files);
-        functions
+        let found = functions
             .iter()
-            .filter(|(f, facts)| {
-                facts.definer
-                    && facts.reach != Reach::No
-                    && !around.hooks.contains(&facts.name.1)
-                    && f.is_mutating()
-            })
+            .filter(|(f, facts)| is_in_reach(facts) && (f.is_mutating() || f.names_a_write()))
             .filter_map(|(f, facts)| {
                 let check = f.check(&callees);
-                (check != Check::Found).then(|| finding(f, facts, check))
-            })
-            .collect()
+                (check != Check::Found)
+                    .then(|| (facts.side.is_some(), finding(f, facts, &check, &around)))
+            });
+        without_repeats(found.collect())
     }
 }
 
-fn finding(f: &Routine, facts: &FunctionFacts, check: Check) -> ArchViolation {
-    let doubt = match check {
-        Check::Perhaps(why) => Some(format!("{why}, so check whether that guards the write.")),
+fn finding(
+    f: &Routine,
+    facts: &FunctionFacts,
+    check: &Check,
+    around: &Surroundings,
+) -> ArchViolation {
+    let correct = correct_because(facts, around).or_else(|| match check {
+        Check::Elsewhere(why) => Some(why.clone()),
+        _ => None,
+    });
+    let doubt = match (correct, check) {
+        (Some(why), _) => Some(held(&why)),
+        (_, Check::Perhaps(why)) => {
+            Some(format!("{why}, so check whether that guards the write."))
+        }
+        _ if !f.is_mutating() => Some(
+            "The word for a write stands only in a quoted text here. That is no write unless a \
+             function it is handed to runs the text, so check that."
+                .to_string(),
+        ),
         _ if f.is_narrow_write() => Some(
             "It may be made for visitors and do one narrow thing, such as a contact form or a view \
              counter, which needs no check of the caller."
@@ -72,6 +90,7 @@ fn finding(f: &Routine, facts: &FunctionFacts, check: Check) -> ArchViolation {
     };
     let checks = match check {
         Check::Perhaps(_) => "and its body shows no certain check of the caller",
+        Check::Elsewhere(_) => "and its own body shows no `auth.uid()` or role check",
         _ => "but its body never checks who the caller is",
     };
     ArchViolation {

@@ -1,6 +1,7 @@
 //! The two table rules against their own text: what `SUPABASE-RLS-ENABLED-1` and
-//! `SUPABASE-RLS-NO-POLICY-1` call correct stays quiet, what they call "not determined" is handed
-//! to a reviewer, and hostile look-alikes of each still fire.
+//! `SUPABASE-RLS-NO-POLICY-1` call correct is held for a reviewer with the reason, what they call
+//! "not determined" goes to one too, and hostile look-alikes of each still fire. Only a table that
+//! is gone and one whose own plain statement switches Row Level Security on are quiet.
 
 use super::rls_checker::{SupabaseRlsChecker, RULE_RLS_ENABLED, RULE_RLS_NO_POLICY};
 use crate::arch_checker::{ArchChecker, ArchViolation, RepoView, ViolationGrade};
@@ -21,7 +22,8 @@ fn check(files: &[(&str, &str)]) -> Vec<ArchViolation> {
     })
 }
 
-/// What is said about `object` under `rule`: `quiet`, `review` or the severity of the defect.
+/// What is said about `object` under `rule`: `quiet`, `held` (a reviewer sees why the text calls it
+/// correct), `review` or the severity of the defect.
 fn said(files: &[(&str, &str)], rule: &str, object: &str) -> String {
     let found = check(files);
     let mut hits = found
@@ -29,6 +31,12 @@ fn said(files: &[(&str, &str)], rule: &str, object: &str) -> String {
         .filter(|v| v.rule_id == rule && v.object.as_deref() == Some(object));
     let answer = hits.next().map_or("quiet".to_string(), |v| match v.grade {
         ViolationGrade::Defect => v.severity.to_string(),
+        ViolationGrade::Review
+            if v.message
+                .contains("The rule text calls this correct because") =>
+        {
+            "held".to_string()
+        }
         ViolationGrade::Review => "review".to_string(),
         ViolationGrade::NotAssessed => "not assessed".to_string(),
     });
@@ -87,6 +95,9 @@ fn a_table_that_is_dropped_or_moved_out_of_the_api_is_quiet() {
     ] {
         assert_eq!(notes(&format!("{NOTES}{sql}")), "quiet", "{sql}");
     }
+    let moved = format!("{NOTES}alter table public.notes set schema old;");
+    let files = [(MIGRATION, moved.as_str())];
+    assert_eq!(said(&files, RULE_RLS_ENABLED, "old.notes"), "held");
     // Moved into the schema that the API serves, it is reachable again for whoever has rights.
     let back = "create table old.notes (id int); alter table old.notes set schema public;";
     assert_eq!(notes(back), "review");
@@ -125,8 +136,12 @@ fn a_do_block_that_switches_it_on_counts() {
          where schemaname = 'public' and tablename in ('notes', 'tags') loop \
          execute format('alter table %I enable row level security', r.tablename); end loop; end $$;",
     ] {
-        assert_eq!(notes(&format!("{NOTES}{block}")), "quiet", "{block}");
+        assert_eq!(notes(&format!("{NOTES}{block}")), "held", "{block}");
     }
+    // A plain statement before the block settles it.
+    let on = "alter table public.notes enable row level security;";
+    let again = "do $$ begin alter table public.notes enable row level security; end $$;";
+    assert_eq!(notes(&format!("{NOTES}{on}{again}")), "quiet");
 }
 
 #[test]
@@ -193,7 +208,7 @@ const TRIGGER: &str = "create event trigger ensure_rls on ddl_command_end \
 
 #[test]
 fn an_event_trigger_protects_the_tables_made_after_it() {
-    assert_eq!(notes(&format!("{AUTO}{TRIGGER}{NOTES}")), "quiet");
+    assert_eq!(notes(&format!("{AUTO}{TRIGGER}{NOTES}")), "held");
 }
 
 #[test]
@@ -246,7 +261,7 @@ fn row_level_security_in_the_drizzle_schema_counts() {
         "export const notes = pgTable.withRLS('notes', { id: uuid('id') });",
     ] {
         let files = [(MIGRATION, NOTES), ("src/db/schema.ts", schema)];
-        assert_eq!(said(&files, RULE_RLS_ENABLED, "public.notes"), "quiet", "{schema}");
+        assert_eq!(said(&files, RULE_RLS_ENABLED, "public.notes"), "held", "{schema}");
     }
 }
 
@@ -276,27 +291,24 @@ const ON: &str = "alter table public.notes enable row level security;\n\
 const OFF: &str = "alter table public.notes disable row level security;\n";
 
 #[test]
-fn a_disable_that_only_undoes_tests_or_runs_locally_is_quiet() {
+fn a_disable_that_only_undoes_tests_or_runs_locally_is_held() {
     let on = format!("{NOTES}{ON}");
     for path in [
         "supabase/migrations/20240201000000_x.down.sql",
         "supabase/rollbacks/20240101000000_init.sql",
-        "db/rollback/001.sql",
         "supabase/tests/notes_test.sql",
         "supabase/seed.sql",
         "supabase/seeds/notes.sql",
-        "scripts/local/open_up.sql",
-        "scripts/dev-reset.sql",
     ] {
         let files = [(MIGRATION, on.as_str()), (path, OFF)];
         assert_eq!(
             said(&files, RULE_RLS_ENABLED, "public.notes"),
-            "quiet",
+            "held",
             "{path}"
         );
     }
     let both_halves = format!("-- migrate:up\n{on}-- migrate:down\n{OFF}");
-    assert_eq!(notes(&both_halves), "quiet");
+    assert_eq!(notes(&both_halves), "held");
 }
 
 #[test]
@@ -335,7 +347,7 @@ fn migrations_numbered_without_zeros_run_in_the_order_of_their_numbers() {
     };
     assert_eq!(
         files("db/migrations/2_off.sql", "db/migrations/10_on.sql"),
-        "quiet"
+        "held"
     );
     assert_eq!(
         files("db/migrations/10_off.sql", "db/migrations/2_on.sql"),
@@ -358,7 +370,7 @@ fn an_enable_statement_outside_the_migrations_is_for_a_reviewer() {
 // ── Who has rights on the table ─────────────────────────────────────────────────────────────
 
 #[test]
-fn a_table_on_which_the_api_roles_have_no_rights_is_quiet() {
+fn a_table_on_which_the_api_roles_have_no_rights_is_held() {
     for (before, after) in [
         ("", "revoke all on public.notes from anon, authenticated;"),
         ("", "revoke all privileges on table notes from anon; revoke all on notes from authenticated;"),
@@ -369,7 +381,7 @@ fn a_table_on_which_the_api_roles_have_no_rights_is_quiet() {
         ("", "revoke all on public.notes from anon, authenticated; grant all on public.notes to service_role;"),
         ("", "revoke usage on schema public from public, anon, authenticated;"),
     ] {
-        assert_eq!(notes(&format!("{before}{NOTES}{after}")), "quiet", "{before}{after}");
+        assert_eq!(notes(&format!("{before}{NOTES}{after}")), "held", "{before}{after}");
     }
 }
 
@@ -411,7 +423,7 @@ fn the_declarative_schema_does_not_give_back_a_right() {
     let closed = format!("{NOTES}revoke all on public.notes from anon, authenticated;");
     let schema = "supabase/schemas/notes.sql";
     let files = [(MIGRATION, closed.as_str()), (schema, NOTES)];
-    assert_eq!(said(&files, RULE_RLS_ENABLED, "public.notes"), "quiet");
+    assert_eq!(said(&files, RULE_RLS_ENABLED, "public.notes"), "held");
     let dropped = format!("{closed} drop table public.notes;");
     let files = [(MIGRATION, dropped.as_str()), (schema, NOTES)];
     assert_eq!(said(&files, RULE_RLS_ENABLED, "public.notes"), "critical");
@@ -425,7 +437,7 @@ fn with_settings(settings: &str, sql: &str, object: &str) -> String {
 }
 
 #[test]
-fn a_schema_that_the_api_does_not_serve_is_quiet() {
+fn a_schema_that_the_api_does_not_serve_is_held() {
     let table = "create table internal.log (id int);\n";
     let policies = format!("{table}create policy p on internal.log using (true);");
     let off = format!("{table}alter table internal.log disable row level security;");
@@ -433,7 +445,7 @@ fn a_schema_that_the_api_does_not_serve_is_quiet() {
         let settings = "[api]\nschemas = [\"public\"]\n";
         assert_eq!(
             with_settings(settings, sql, "internal.log"),
-            "quiet",
+            "held",
             "{sql}"
         );
     }
@@ -449,10 +461,10 @@ fn a_schema_that_the_api_does_not_serve_is_quiet() {
 }
 
 #[test]
-fn a_project_whose_api_is_switched_off_is_quiet() {
+fn a_project_whose_api_is_switched_off_is_held() {
     assert_eq!(
         with_settings("[api]\nenabled = false\n", NOTES, "public.notes"),
-        "quiet"
+        "held"
     );
     for settings in [
         "[api]\nenabled = true\n",
@@ -469,7 +481,7 @@ fn a_project_whose_api_is_switched_off_is_quiet() {
         ("supabase/config.json", "{\"api\": {\"enabled\": false}}"),
         (MIGRATION, NOTES),
     ];
-    assert_eq!(said(&files, RULE_RLS_ENABLED, "public.notes"), "quiet");
+    assert_eq!(said(&files, RULE_RLS_ENABLED, "public.notes"), "held");
 }
 
 #[test]
@@ -481,7 +493,7 @@ fn a_schema_that_no_settings_file_places_is_for_a_reviewer_when_something_points
     };
     assert_eq!(
         app(""),
-        "quiet",
+        "held",
         "only `public` is served unless the settings say otherwise"
     );
     assert_eq!(
@@ -502,7 +514,7 @@ fn a_policy_on_a_table_made_elsewhere_is_not_a_fault() {
     let policy = "create policy p on storage.objects for select using (bucket_id = 'a');";
     assert_eq!(
         said(&[(MIGRATION, policy)], RULE_RLS_ENABLED, "storage.objects"),
-        "quiet"
+        "held"
     );
     let policy = "create policy p on public.notes for select using (true);";
     assert_eq!(
@@ -606,7 +618,7 @@ fn rights_that_say_nothing_about_the_app_are_no_evidence() {
 #[test]
 fn a_table_nobody_outside_reaches_needs_no_policy() {
     let closed = format!("{LOCKED}revoke all on public.notes from anon, authenticated;");
-    assert_eq!(no_policy(&closed), "quiet");
+    assert_eq!(no_policy(&closed), "held");
     let refused = format!("{LOCKED}create policy none on public.notes for all using (false);");
     assert_eq!(no_policy(&refused), "quiet");
     let internal = LOCKED.replace("public.notes", "internal.notes");
@@ -616,7 +628,7 @@ fn a_table_nobody_outside_reaches_needs_no_policy() {
             RULE_RLS_NO_POLICY,
             "internal.notes"
         ),
-        "quiet"
+        "held"
     );
     let storage = "alter table storage.objects enable row level security;";
     assert_eq!(
@@ -625,7 +637,7 @@ fn a_table_nobody_outside_reaches_needs_no_policy() {
             RULE_RLS_NO_POLICY,
             "storage.objects"
         ),
-        "quiet"
+        "held"
     );
 }
 
@@ -639,7 +651,7 @@ fn a_policy_written_in_a_do_block_is_a_policy() {
          end loop; end $$;",
     ] {
         let granted = format!("{LOCKED}grant select on public.notes to anon;{block}");
-        assert_eq!(no_policy(&granted), "quiet", "{block}");
+        assert_eq!(no_policy(&granted), "held", "{block}");
     }
     // For another table, or only in a message, it is none.
     for block in [
@@ -659,4 +671,28 @@ fn a_later_file_is_read_with_the_first() {
     let files = [(MIGRATION, NOTES), (LATER, ON)];
     assert_eq!(said(&files, RULE_RLS_ENABLED, "public.notes"), "quiet");
     assert_eq!(said(&files, RULE_RLS_NO_POLICY, "public.notes"), "quiet");
+}
+
+#[test]
+fn in_a_plain_project_a_reason_elsewhere_is_held_too() {
+    let grant = "grant select, insert on public.notes to anon;";
+    let base = format!("{NOTES}{ON}{grant}{OFF}");
+    let plain = |more: &str| {
+        let sql = format!("{base}{more}");
+        said(
+            &[("db/migrations/1.sql", &sql)],
+            RULE_RLS_ENABLED,
+            "public.notes",
+        )
+    };
+    assert_eq!(plain(""), "critical");
+    for more in [
+        "revoke all on public.notes from anon, authenticated;",
+        "do $$ begin alter table public.notes enable row level security; end $$;",
+    ] {
+        assert_eq!(plain(more), "held", "{more}");
+    }
+    let maybe = "do $$ begin if current_setting('app.env') = 'prod' then \
+        alter table public.notes enable row level security; end if; end $$;";
+    assert_eq!(plain(maybe), "review");
 }

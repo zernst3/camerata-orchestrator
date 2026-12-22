@@ -112,6 +112,11 @@ pub struct TableState {
     pub rls_unsure: Option<Location>,
     /// Something may have written a policy that is not in `policies`.
     pub policies_unsure: bool,
+    /// What switched Row Level Security on when that was no plain statement: a `DO` block or an
+    /// event trigger, and where it stands.
+    pub rls_by: Option<Location>,
+    /// The policies that a `DO` block wrote, by name.
+    pub policies_by_block: Vec<String>,
 }
 
 impl TableState {
@@ -128,6 +133,8 @@ impl TableState {
             rights: TableRights::default(),
             rls_unsure: None,
             policies_unsure: false,
+            rls_by: None,
+            policies_by_block: Vec::new(),
         }
     }
 }
@@ -337,7 +344,10 @@ fn fold(
 }
 
 fn fold_file(timeline: &mut Timeline, path: &str, content: &str) {
-    let undo_from = undo_starts_at(path, content);
+    fold_until(timeline, path, content, undo_starts_at(path, content));
+}
+
+fn fold_until(timeline: &mut Timeline, path: &str, content: &str, undo_from: Option<usize>) {
     for stmt in split_statements(content) {
         if undo_from.is_some_and(|line| stmt.line >= line) {
             break;
@@ -349,11 +359,13 @@ fn fold_file(timeline: &mut Timeline, path: &str, content: &str) {
     }
 }
 
-/// Replay `files`, which the caller has chosen and brought in the order in which they ran.
-pub(super) fn replay(files: &[&(String, String)]) -> Timeline {
+/// Replay `files`, which the caller has chosen and brought in the order in which they ran, with
+/// what undoes them only when `undo` asks for it.
+pub(super) fn replay(files: &[&(String, String)], undo: bool) -> Timeline {
     let mut timeline = Timeline::default();
     for (path, content) in files {
-        fold_file(&mut timeline, path, content);
+        let undo_from = undo_starts_at(path, content).filter(|_| !undo);
+        fold_until(&mut timeline, path, content, undo_from);
     }
     timeline
 }
@@ -440,6 +452,7 @@ pub(super) fn apply_statement(timeline: &mut Timeline, file: &str, line: usize, 
             });
             entry.rls_enabled = enabled;
             entry.rls_unsure = None;
+            entry.rls_by = None;
             entry.rls_established_at = Some(loc());
         }
         ParsedStmt::AlterTrigger {
@@ -478,6 +491,7 @@ pub(super) fn apply_statement(timeline: &mut Timeline, file: &str, line: usize, 
                 replay.on_known_table(&mut state);
                 state
             });
+            entry.policies_by_block.retain(|known| *known != name);
             entry.policies.retain(|p| p.name != name); // CREATE POLICY on an existing name replaces it
             entry.policies.push(PolicyRecord {
                 name,

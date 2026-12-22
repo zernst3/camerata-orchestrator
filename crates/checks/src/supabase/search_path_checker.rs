@@ -7,7 +7,8 @@
 //! layout with no Supabase project at all is just as exploitable, so [`INTEREST_GLOBS`] covers
 //! `.sql` anywhere in the repo.
 
-use super::function_access::{functions_of, Path};
+use super::caller_check::held;
+use super::function_access::{functions_of, without_repeats, FunctionFacts, Path, UndoFiles};
 use crate::arch_checker::{ArchChecker, ArchViolation, RepoView, ViolationGrade, SEVERITY_HIGH};
 
 pub const RULE_FUNC_SEARCH_PATH: &str = "SUPABASE-FUNC-SEARCH-PATH-1";
@@ -28,10 +29,14 @@ impl ArchChecker for SupabaseFnSearchPathChecker {
     }
 
     fn check(&self, repo: &RepoView<'_>) -> Vec<ArchViolation> {
-        functions_of(repo, |_, _| Some(()))
+        let functions = functions_of(repo, |_, _| Some(()), UndoFiles::Read);
+        let found = functions
             .into_iter()
             .map(|((), facts)| facts)
-            .filter(|f| f.definer && f.path != Path::Fixed)
+            .filter(|f| {
+                (f.definer || f.invoker_by.is_some())
+                    && (f.path != Path::Fixed || f.path_by.is_some())
+            })
             .map(|f| {
                 let (schema, function) = &f.name;
                 let name = if schema == "public" {
@@ -39,20 +44,24 @@ impl ArchChecker for SupabaseFnSearchPathChecker {
                 } else {
                     format!("`{schema}.{function}`")
                 };
-                let (grade, more) = if f.path == Path::Unsure {
+                let (grade, more) = if let Some(why) = correct_because(&f) {
+                    (ViolationGrade::Review, held(&why))
+                } else if f.path == Path::Unsure {
                     (
                         ViolationGrade::Review,
                         "A `DO` block sets one for functions it picks at run time, so check that this \
-                         function is among them.",
+                         function is among them."
+                            .to_string(),
                     )
                 } else {
                     (
                         ViolationGrade::Defect,
                         "Add one in the definition or with `ALTER FUNCTION`: `SET search_path = ''` or a \
-                         list of schemas you trust.",
+                         list of schemas you trust."
+                            .to_string(),
                     )
                 };
-                ArchViolation {
+                let v = ArchViolation {
                     grade,
                     rule_id: RULE_FUNC_SEARCH_PATH.to_string(),
                     file: f.file.clone(),
@@ -63,16 +72,30 @@ impl ArchChecker for SupabaseFnSearchPathChecker {
                         "One of your database functions ({name}) runs with its owner's rights (SECURITY \
                          DEFINER) but finds tables and functions through the path of whoever calls it: \
                          someone who can create an object in a schema on that path can have it used \
-                         instead of the real one. Defined at {}:{} with no fixed `search_path` at the \
-                         end of the migrations. {more} This reflects the migration history in this repo \
+                         instead of the real one. Defined at {}:{} without a fixed `search_path` in the \
+                         definition itself. {more} This reflects the migration history in this repo \
                          only — confirm the deployed function definition matches before treating this as \
                          settled.",
                         f.file, f.line
                     ),
-                }
-            })
-            .collect()
+                };
+                (f.side.is_some(), v)
+            });
+        without_repeats(found.collect())
     }
+}
+
+/// Why the rule's text calls the function correct although its definition fixes no path. A reviewer
+/// sees it all the same.
+fn correct_because(f: &FunctionFacts) -> Option<String> {
+    let invoker = f.invoker_by.as_ref().map(|place| {
+        format!("the statement at {place} switches the function to `SECURITY INVOKER`")
+    });
+    let fixed = f
+        .path_by
+        .as_ref()
+        .map(|place| format!("the statement at {place} fixes the function's `search_path`"));
+    f.side.clone().or(invoker).or(fixed)
 }
 
 #[cfg(test)]

@@ -9,15 +9,16 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use super::caller_check::held;
 use super::config::{read_settings_in, Settings, Unreadable};
 use super::drizzle;
-use super::function_access::has_data_api;
+use super::function_access::{has_data_api, side_reason};
 use super::replay_files::{describes_the_database, run_order};
 use super::rls_replay::switched_off_at;
 use super::table_rights::Outside;
 use super::timeline::{
-    find_wrong_table_reenable, is_platform_managed_schema, replay, ProtectionEvent, ProtectionKind,
-    TableState, Timeline,
+    find_wrong_table_reenable, is_platform_managed_schema, replay, Location, PolicyRecord,
+    ProtectionEvent, ProtectionKind, TableState, Timeline,
 };
 use crate::arch_checker::{
     ArchChecker, ArchViolation, RepoView, ViolationGrade, SEVERITY_CRITICAL, SEVERITY_INFO,
@@ -65,81 +66,106 @@ impl ArchChecker for SupabaseRlsChecker {
     }
 
     fn check(&self, repo: &RepoView<'_>) -> Vec<ArchViolation> {
-        let mut violations = Vec::new();
-        let mut sql: Vec<&File> = repo
+        let mut all: Vec<&File> = repo
             .files
             .iter()
-            .filter(|(path, _)| path.ends_with(".sql") && describes_the_database(path))
+            .filter(|(path, _)| path.ends_with(".sql"))
             .collect();
+        let runs = all.iter().filter(|(path, _)| describes_the_database(path));
+        let mut sql: Vec<&File> = runs.copied().collect();
         sql.sort_by(|a, b| run_order(&a.0, &b.0));
-        let outside: Vec<&File> = sql
-            .iter()
-            .filter(|f| project_of(&f.0).is_none())
-            .copied()
-            .collect();
-        let elsewhere = Elsewhere {
-            enabled: protected(&replay(&outside)),
-            orm: drizzle::tables_with_rls(repo.files),
-        };
+        all.sort_by(|a, b| a.0.cmp(&b.0));
+        let mut violations = judge(repo, &sql, false);
 
-        // The exposure-scoped rules read the settings NEAREST each Supabase project's migrations,
-        // so a project in a subfolder (`apps/web/supabase/`) is read with its own config, not the
-        // one at the repo root. Where a project's migrations have no settings file beside them
-        // while one exists elsewhere in the repo, the schemas it exposes are not known: that is
-        // named under coverage ("Not checked"), never assumed.
-        let config_exists = any_supabase_config(repo.files);
-        let mut protected_in_a_project = BTreeSet::new();
-        for dir in supabase_projects(repo.files) {
-            let mut settings = read_settings_in(repo.files, &dir);
-            if settings.file.is_none() && config_exists {
-                settings.unreadable = Some(Unreadable {
-                    file: format!("{dir}config.toml"),
-                    line: 0,
-                    reason: format!(
-                        "no Supabase settings file was found next to the migrations in `{dir}`, \
-                         though a settings file exists elsewhere in the repo"
-                    ),
-                });
-            }
-            // The declarative files come last: a table they hold is as they say, whatever the
-            // migrations did before.
-            let in_folder = |folder: &str| {
-                let folder = format!("{dir}{folder}/");
-                sql.iter()
-                    .filter(move |(path, _)| {
-                        path.strip_prefix(folder.as_str())
-                            .is_some_and(|name| !name.contains('/'))
-                    })
-                    .copied()
-                    .collect::<Vec<_>>()
-            };
-            let mut files = in_folder("migrations");
-            files.extend(in_folder("schemas"));
-            let timeline = replay(&files);
-            violations.extend(settings_not_read(&settings));
-            for state in timeline.tables.values() {
-                violations.extend(check_table(state, &settings, &timeline, &elsewhere));
-                violations.extend(check_no_policy(state, &settings, &timeline));
-            }
-            protected_in_a_project.extend(protected(&timeline));
-        }
-
-        // A disable is a fault in any PostgreSQL project whose tables people reach through an API,
-        // so every `.sql` file counts here, and only what a file outside the Supabase projects
-        // switched off: the others are judged above.
-        let whole = replay(&sql);
-        let data_api = has_data_api(repo.files);
-        for state in whole.tables.values() {
-            let object = Some(object_of(state));
-            if violations.iter().any(|v| v.object == object) {
-                continue;
-            }
-            let again =
-                protected_in_a_project.contains(&(state.schema.clone(), state.table.clone()));
-            violations.extend(check_disabled_not_restored(state, &whole, data_api, again));
-        }
+        // The files that production does not run, and the numbered migrations in the order of their
+        // names, can leave a table open that the replay above finds protected. The text calls that
+        // correct, and a reviewer sees it all the same.
+        let key = |v: &ArchViolation| (v.rule_id.clone(), v.object.clone(), project_of(&v.file));
+        let known: BTreeSet<_> = violations.iter().map(key).collect();
+        let side = judge(repo, &all, true).into_iter();
+        violations.extend(
+            side.filter(|v| v.grade != ViolationGrade::NotAssessed && !known.contains(&key(v)))
+                .map(|mut v| {
+                    let why = side_reason(repo.files, &v.file, v.line);
+                    v.grade = ViolationGrade::Review;
+                    v.message = format!("{} {}", held(&why), v.message);
+                    v
+                }),
+        );
         violations
     }
+}
+
+/// The findings of both rules for these files, in the order in which they ran. `undo`: with the
+/// halves of them that only undo a migration.
+fn judge(repo: &RepoView<'_>, sql: &[&File], undo: bool) -> Vec<ArchViolation> {
+    let mut violations = Vec::new();
+    let outside: Vec<&File> = sql
+        .iter()
+        .filter(|f| project_of(&f.0).is_none())
+        .copied()
+        .collect();
+    let elsewhere = Elsewhere {
+        enabled: protected(&replay(&outside, undo)),
+        orm: drizzle::tables_with_rls(repo.files),
+    };
+
+    // The exposure-scoped rules read the settings NEAREST each Supabase project's migrations,
+    // so a project in a subfolder (`apps/web/supabase/`) is read with its own config, not the
+    // one at the repo root. Where a project's migrations have no settings file beside them
+    // while one exists elsewhere in the repo, the schemas it exposes are not known: that is
+    // named under coverage ("Not checked"), never assumed.
+    let config_exists = any_supabase_config(repo.files);
+    let mut protected_in_a_project = BTreeSet::new();
+    for dir in supabase_projects(repo.files) {
+        let mut settings = read_settings_in(repo.files, &dir);
+        if settings.file.is_none() && config_exists {
+            settings.unreadable = Some(Unreadable {
+                file: format!("{dir}config.toml"),
+                line: 0,
+                reason: format!(
+                    "no Supabase settings file was found next to the migrations in `{dir}`, \
+                         though a settings file exists elsewhere in the repo"
+                ),
+            });
+        }
+        // The declarative files come last: a table they hold is as they say, whatever the
+        // migrations did before.
+        let in_folder = |folder: &str| {
+            let folder = format!("{dir}{folder}/");
+            sql.iter()
+                .filter(move |(path, _)| {
+                    path.strip_prefix(folder.as_str())
+                        .is_some_and(|name| !name.contains('/'))
+                })
+                .copied()
+                .collect::<Vec<_>>()
+        };
+        let mut files = in_folder("migrations");
+        files.extend(in_folder("schemas"));
+        let timeline = replay(&files, undo);
+        violations.extend(settings_not_read(&settings));
+        for state in timeline.tables.values() {
+            violations.extend(check_table(state, &settings, &timeline, &elsewhere));
+            violations.extend(check_no_policy(state, &settings, &timeline));
+        }
+        protected_in_a_project.extend(protected(&timeline));
+    }
+
+    // A disable is a fault in any PostgreSQL project whose tables people reach through an API,
+    // so every `.sql` file counts here, and only what a file outside the Supabase projects
+    // switched off: the others are judged above.
+    let whole = replay(sql, undo);
+    let data_api = has_data_api(repo.files);
+    for state in whole.tables.values() {
+        let object = Some(object_of(state));
+        if violations.iter().any(|v| v.object == object) {
+            continue;
+        }
+        let again = protected_in_a_project.contains(&(state.schema.clone(), state.table.clone()));
+        violations.extend(check_disabled_not_restored(state, &whole, data_api, again));
+    }
+    violations
 }
 
 /// What files other than the migrations of a Supabase project say.
@@ -320,6 +346,46 @@ fn served(state: &TableState, settings: &Settings, switched_off: bool) -> Served
     Served::No
 }
 
+/// A table that is no fault for a reason that stands somewhere else in the files. It is held for a
+/// reviewer: nothing that would be a fault without that reason is left out.
+fn held_table(
+    state: &TableState,
+    rule: &str,
+    severity: &'static str,
+    at: &Location,
+    why: &str,
+) -> ArchViolation {
+    let shown = display_name(&state.schema, &state.table);
+    let fact = if rule == RULE_RLS_NO_POLICY {
+        "has Row Level Security on and no policy in a plain statement of the migrations"
+    } else {
+        "has no Row Level Security that a plain statement of the migrations leaves on"
+    };
+    ArchViolation {
+        grade: ViolationGrade::Review,
+        rule_id: rule.to_string(),
+        file: at.file.clone(),
+        line: at.line,
+        object: Some(object_of(state)),
+        severity,
+        message: format!("{shown} {fact}. {} {HONESTY_CAVEAT}", held(why)),
+    }
+}
+
+/// Why nobody outside reaches the table, whatever its Row Level Security says.
+fn out_of_reach(state: &TableState, timeline: &Timeline) -> Option<&'static str> {
+    if timeline.replay.rights.is_closed(&state.schema) {
+        Some("the migrations take the right to use its schema away from the API roles")
+    } else if state.rights.outside() == Outside::Nothing {
+        Some("the migrations leave the API roles no rights on it")
+    } else {
+        None
+    }
+}
+
+const API_OFF: &str = "the Supabase settings switch the API off";
+const NOT_SERVED: &str = "the API does not serve its schema";
+
 /// `SUPABASE-RLS-ENABLED-1` for one table of a Supabase project.
 fn check_table(
     state: &TableState,
@@ -327,13 +393,22 @@ fn check_table(
     timeline: &Timeline,
     elsewhere: &Elsewhere,
 ) -> Option<ArchViolation> {
-    if state.rls_enabled {
-        return None;
-    }
     let at = state.rls_established_at.as_ref();
+    let place = at.unwrap_or(&state.created_at);
+    let hold =
+        |severity, why: &str| Some(held_table(state, RULE_RLS_ENABLED, severity, place, why));
+    if state.rls_enabled {
+        let by = state.rls_by.as_ref()?;
+        let why = format!(
+            "the block or event trigger that reaches it switches it on ({}:{})",
+            by.file, by.line
+        );
+        return hold(SEVERITY_CRITICAL, &why);
+    }
     let switched_off = at.is_some_and(|at| switched_off_at(&timeline.events_by_file, state, at));
     if is_platform_owned(state) && !switched_off {
-        return None;
+        let why = "Supabase itself makes this table and has it on from the start";
+        return hold(SEVERITY_INFO, why);
     }
     let served = if is_platform_owned(state) {
         // Supabase's own services reach these tables, whatever the Data API serves.
@@ -341,18 +416,22 @@ fn check_table(
     } else {
         served(state, settings, switched_off)
     };
-    if matches!(served, Served::No) || timeline.replay.rights.is_closed(&state.schema) {
-        return None;
+    if matches!(served, Served::No) {
+        return if settings.api_off {
+            hold(SEVERITY_CRITICAL, API_OFF)
+        } else {
+            hold(SEVERITY_INFO, NOT_SERVED)
+        };
+    }
+    if let Some(why) = out_of_reach(state, timeline) {
+        return hold(SEVERITY_CRITICAL, why);
     }
     let outside = state.rights.outside();
-    if outside == Outside::Nothing {
-        return None;
-    }
     let name = (state.schema.clone(), state.table.clone());
     // A migration that switches it off runs after the ORM's schema.
     let in_orm = state.schema == "public" && elsewhere.orm.contains(&state.table);
     if in_orm && !switched_off && state.rls_unsure.is_none() {
-        return None;
+        return hold(SEVERITY_CRITICAL, "the Drizzle schema switches it on");
     }
 
     // What the files leave open. The first one is enough to ask instead of asserting.
@@ -392,8 +471,7 @@ fn check_table(
         None
     };
 
-    let at = at.unwrap_or(&state.created_at);
-    let (file, line) = (&at.file, at.line);
+    let (file, line) = (&place.file, place.line);
     let shown = display_name(&state.schema, &state.table);
     let narrative = wrong_table_narrative(
         &timeline.events_by_file,
@@ -465,17 +543,30 @@ fn check_no_policy(
     settings: &Settings,
     timeline: &Timeline,
 ) -> Option<ArchViolation> {
-    if !state.rls_enabled || !state.policies.is_empty() || is_platform_owned(state) {
+    let by_block = |p: &PolicyRecord| state.policies_by_block.contains(&p.name);
+    if !state.rls_enabled || !state.policies.iter().all(by_block) {
         return None;
     }
     let served = served(state, settings, false);
-    if matches!(served, Served::No)
-        || timeline.replay.rights.is_closed(&state.schema)
-        || state.rights.outside() == Outside::Nothing
-    {
-        return None;
+    let at = state
+        .rls_established_at
+        .as_ref()
+        .unwrap_or(&state.created_at);
+    let correct = if !state.policies.is_empty() {
+        Some("a block of the migrations writes a policy for it")
+    } else if is_platform_owned(state) {
+        Some("Supabase itself makes this table and its services use it")
+    } else if settings.api_off {
+        Some(API_OFF)
+    } else if matches!(served, Served::No) {
+        Some(NOT_SERVED)
+    } else {
+        out_of_reach(state, timeline)
+    };
+    if let Some(why) = correct {
+        let rule = RULE_RLS_NO_POLICY;
+        return Some(held_table(state, rule, SEVERITY_MEDIUM, at, why));
     }
-    let at = state.rls_established_at.as_ref()?;
     let name = display_name(&state.schema, &state.table);
     let given = state
         .rights
@@ -532,17 +623,44 @@ fn check_disabled_not_restored(
     data_api: bool,
     again: bool,
 ) -> Option<ArchViolation> {
-    if state.rls_enabled || state.rls_unsure.is_some() {
-        return None;
-    }
-    let at = state.rls_established_at.as_ref()?;
-    if project_of(&at.file).is_some() || !switched_off_at(&timeline.events_by_file, state, at) {
+    // A block may have switched it on again after the statement that switched it off.
+    let switched = state.rls_by.as_ref().or(state.rls_unsure.as_ref());
+    let off = |file: &String, ev: &ProtectionEvent| {
+        let here = ev.schema == state.schema && ev.object == state.table;
+        (here && ev.kind == ProtectionKind::Rls && !ev.enabled).then(|| Location {
+            file: file.clone(),
+            line: ev.line,
+        })
+    };
+    let at = if switched.is_some() {
+        let events = timeline.events_by_file.iter();
+        let mut all = events.flat_map(|(f, evs)| evs.iter().filter_map(move |ev| off(f, ev)));
+        all.next_back()?
+    } else {
+        let at = state.rls_established_at.as_ref()?;
+        if state.rls_enabled || !switched_off_at(&timeline.events_by_file, state, at) {
+            return None;
+        }
+        at.clone()
+    };
+    if project_of(&at.file).is_some() {
         return None;
     }
     let (file, line) = (&at.file, at.line);
     let outside = state.rights.outside();
-    if outside == Outside::Nothing || timeline.replay.rights.is_closed(&state.schema) {
-        return None;
+    let correct = if state.rls_enabled {
+        Some("a block switches it on again")
+    } else {
+        out_of_reach(state, timeline)
+    };
+    if let Some(why) = correct {
+        return Some(held_table(
+            state,
+            RULE_RLS_ENABLED,
+            SEVERITY_CRITICAL,
+            &at,
+            why,
+        ));
     }
     let name = display_name(&state.schema, &state.table);
     let narrative = wrong_table_narrative(
@@ -552,7 +670,9 @@ fn check_disabled_not_restored(
         &state.schema,
         &state.table,
     );
-    let doubt = if again {
+    let doubt = if state.rls_unsure.is_some() {
+        Some("A block may switch it on again, so check that it reaches this table.")
+    } else if again {
         Some("The migrations leave it on, so check whether this file runs against production.")
     } else if !data_api {
         Some(
@@ -672,7 +792,7 @@ mod tests {
     }
 
     #[test]
-    fn a_schema_the_api_does_not_serve_gives_no_finding() {
+    fn a_schema_the_api_does_not_serve_is_held_as_information() {
         // `SUPABASE-RLS-ENABLED-1` calls all three correct: nobody outside reaches the table.
         for more in [
             "",
@@ -686,7 +806,9 @@ mod tests {
                 ("supabase/migrations/20240101000000_init.sql", sql.as_str()),
             ]);
             let vs = SupabaseRlsChecker.check(&view(&f));
-            assert!(vs.is_empty(), "{more}: {vs:#?}");
+            assert_eq!(vs.len(), 1, "{more}: {vs:#?}");
+            assert_eq!(vs[0].grade, ViolationGrade::Review, "{more}");
+            assert_eq!(vs[0].severity, SEVERITY_INFO, "{more}");
         }
     }
 
@@ -1099,7 +1221,7 @@ mod tests {
     }
 
     #[test]
-    fn safe_twin_platform_managed_table_that_only_gets_policies_is_silent() {
+    fn safe_twin_platform_managed_table_that_only_gets_policies_is_held_as_information() {
         // SAFE TWIN: the repo never creates `storage.objects` (a Supabase-managed table) — it
         // only adds a policy to it, exactly the real-world shape for Supabase Storage access
         // rules. The rule calls that correct: Row Level Security is on there from the start.
@@ -1108,7 +1230,10 @@ mod tests {
             "create policy \"avatar access\" on storage.objects for select using (bucket_id = 'avatars');",
         )]);
         let vs = SupabaseRlsChecker.check(&view(&f));
-        assert!(vs.is_empty(), "{vs:#?}");
+        assert_eq!(vs.len(), 1, "{vs:#?}");
+        assert_eq!(vs[0].grade, ViolationGrade::Review);
+        assert_eq!(vs[0].severity, SEVERITY_INFO);
+        assert_eq!(vs[0].line, 1, "the policy's own place");
     }
 
     #[test]

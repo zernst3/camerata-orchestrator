@@ -1,6 +1,7 @@
 //! `SUPABASE-FUNC-PRIVILEGED-NO-AUTHZ-1` and `SUPABASE-FUNC-DEFINER-CROSS-TENANT-READ-1` against
-//! their own texts: correct functions stay quiet, what the code leaves open goes to a reviewer, and
-//! hostile look-alikes of each still fire.
+//! their own texts: correct functions are held for a reviewer with the reason, what the code leaves
+//! open goes to one too, and hostile look-alikes of each still fire. Only a function that shows by
+//! itself that it can't be the fault is quiet.
 
 use super::cross_tenant_definer_read_checker::CrossTenantDefinerReadChecker;
 use super::privileged_no_authz_checker::PrivilegedFunctionNoAuthzChecker;
@@ -20,15 +21,17 @@ fn check(checker: &dyn ArchChecker, files: &[(&str, &str)]) -> Vec<ArchViolation
     })
 }
 
-/// `quiet`, `review` or `defect` about the function `public.f`.
+/// `quiet`, `held` (a reviewer sees why the text calls it correct), `review` or `defect` about the function `public.f`.
 fn said(checker: &dyn ArchChecker, files: &[(&str, &str)]) -> &'static str {
     let found = check(checker, files);
     let mut hits = found
         .iter()
         .filter(|v| v.object.as_deref() == Some("public.f"));
-    let answer = match hits.next().map(|v| v.grade) {
+    let correct = "The rule text calls this correct because";
+    let answer = match hits.next() {
         None => "quiet",
-        Some(ViolationGrade::Defect) => "defect",
+        Some(v) if v.grade == ViolationGrade::Defect => "defect",
+        Some(v) if v.message.contains(correct) => "held",
         Some(_) => "review",
     };
     assert!(hits.next().is_none(), "{found:#?}");
@@ -99,9 +102,15 @@ fn a_word_in_a_message_or_a_row_lock_is_no_write() {
         "begin raise exception 'You cannot delete this'; end;",
         "begin perform 1 from jobs where id = p_id for update; end;",
         "begin perform 1 from jobs for no key update skip locked; end;",
-        "begin if p_name = 'insert' then null; end if; end;",
     ] {
         assert_eq!(write(body), "quiet", "{body}");
+    }
+    // A word in any other text may be handed to something that runs it.
+    for body in [
+        "begin if p_name = 'insert' then null; end if; end;",
+        "begin perform run_sql('delete from invoices'); end;",
+    ] {
+        assert_eq!(write(body), "review", "{body}");
     }
 }
 
@@ -135,15 +144,22 @@ fn a_call_to_a_function_that_checks_the_caller_counts() {
         delete from invoices where id = p_id; end;";
     let read_body = "begin if not public.is_member(p_org) then raise exception 'no'; end if; \
         return query select * from invoices where org_id = p_org; end;";
-    assert_eq!(write_with(MEMBER, write_body), "quiet");
-    assert_eq!(read_with(MEMBER, "setof invoices", read_body), "quiet");
+    assert_eq!(write_with(MEMBER, write_body), "held");
+    assert_eq!(read_with(MEMBER, "setof invoices", read_body), "held");
     // The helper of a helper.
     let guard = format!(
         "{MEMBER} create function public.guard(p_org uuid) returns void language plpgsql as \
          $$ begin if not is_member(p_org) then raise exception 'no'; end if; end $$;"
     );
     let body = "begin perform guard(p_id); delete from invoices where id = p_id; end;";
-    assert_eq!(write_with(&guard, body), "quiet");
+    assert_eq!(write_with(&guard, body), "held");
+    for body in [
+        "begin if auth.email() <> 'a@example.com' then raise exception 'no'; end if; \
+         delete from invoices where id = p_id; end;",
+        "begin delete from invoices i using links e where p_name = e.token; end;",
+    ] {
+        assert_eq!(write(body), "held", "{body}");
+    }
     // Nobody can see what a function from elsewhere does.
     assert_eq!(write(write_body), "review");
     assert_eq!(read(read_body), "review");
@@ -162,6 +178,19 @@ fn a_call_that_checks_nobody_does_not_count() {
     let both = format!("{MEMBER}{MEMBER_BY_ID}");
     let body = "begin perform is_member(p_id, p_id); delete from invoices where id = p_id; end;";
     assert_eq!(write_with(&both, body), "defect");
+    // Named like a check, and true for everyone or for whoever sends the right id.
+    for helper in [
+        "create function public.is_admin() returns boolean language sql as $$ select true $$;",
+        "create function public.is_admin() returns boolean language sql as \
+         $$ select exists (select 1 from admins) $$;",
+    ] {
+        let body = "begin if not is_admin() then raise exception 'no'; end if; \
+            delete from invoices where id = p_id; end;";
+        assert_eq!(write_with(helper, body), "review", "{helper}");
+        let body = "begin if not is_admin() then raise exception 'no'; end if; \
+            return query select * from invoices where org_id = p_org; end;";
+        assert_eq!(read_with(helper, "setof invoices", body), "review");
+    }
     for body in [
         "begin -- is_member(p_id)\n delete from invoices where id = p_id; end;",
         "begin raise notice 'is_member(p_id)'; delete from invoices where id = p_id; end;",
@@ -174,9 +203,9 @@ fn a_call_that_checks_nobody_does_not_count() {
 }
 
 #[test]
-fn the_function_the_api_runs_before_each_request_is_quiet() {
+fn the_function_the_api_runs_before_each_request_is_held() {
     let hook = "alter role authenticator set pgrst.db_pre_request = 'public.f';";
-    assert_eq!(write_with(hook, DELETE), "quiet");
+    assert_eq!(write_with(hook, DELETE), "held");
     for other in [
         "alter role authenticator set pgrst.db_pre_request = 'public.other';",
         "-- alter role authenticator set pgrst.db_pre_request = 'public.f';",
@@ -292,7 +321,7 @@ fn a_revoke_in_a_block_counts() {
     let plain = "do $$ begin if exists (select 1 from pg_roles where rolname = 'anon') then \
         revoke execute on function public.f(uuid) from public, anon, authenticated; \
         end if; end $$;";
-    assert_eq!(both(plain, &[]), ("quiet", "quiet"));
+    assert_eq!(both(plain, &[]), ("held", "held"));
     let loop_of = |schema: &str| {
         format!(
             "do $$ declare r record; begin for r in select p.oid::regprocedure as f from pg_proc p \
@@ -314,10 +343,10 @@ fn a_revoke_in_a_block_counts() {
 }
 
 #[test]
-fn a_function_altered_to_run_with_the_rights_of_its_caller_is_quiet() {
+fn a_function_altered_to_run_with_the_rights_of_its_caller_is_held() {
     assert_eq!(
         both("alter function public.f(uuid) security invoker;", &[]),
-        ("quiet", "quiet")
+        ("held", "held")
     );
     for other in [
         "alter function public.g(uuid) security invoker;",
@@ -341,7 +370,7 @@ fn the_settings_in_json_and_an_api_that_is_off_are_read() {
         ),
         ("supabase/config.toml", "[api]\nenabled = false\n"),
     ] {
-        assert_eq!(both("", &[(path, text)]), ("quiet", "quiet"), "{path}");
+        assert_eq!(both("", &[(path, text)]), ("held", "held"), "{path}");
     }
     for (path, text) in [
         (
@@ -416,10 +445,38 @@ fn an_answer_of_yes_or_no_is_no_private_row() {
         said(&CrossTenantDefinerReadChecker, &[(MIGRATION, &sql)])
     };
     assert_eq!(sql(""), "quiet");
-    assert_eq!(sql(&format!("{granted}{policy}")), "quiet");
+    assert_eq!(sql(&format!("{granted}{policy}")), "held");
     assert_eq!(sql(granted), "review");
     let other = policy.replace("public.f(", "public.g(");
     assert_eq!(sql(&format!("{granted}{other}")), "review");
     let nothing = "begin perform 1 from invoices where org_id = p_org; end;";
-    assert_eq!(read_with("", "void", nothing), "quiet");
+    assert_eq!(read_with("", "void", nothing), "held");
+}
+
+// ── Versions that production does not run ───────────────────────────────────────────────────
+
+#[test]
+fn a_function_of_a_test_or_undo_file_is_held_and_hides_no_other() {
+    let write = definer("p_id uuid", "void", DELETE);
+    let read = definer("p_org uuid", "setof invoices", INVOICES);
+    let write_rule = &PrivilegedFunctionNoAuthzChecker;
+    let read_rule = &CrossTenantDefinerReadChecker;
+    for path in [
+        "supabase/tests/helpers.sql",
+        "supabase/seed.sql",
+        "supabase/rollbacks/1.sql",
+    ] {
+        assert_eq!(said(write_rule, &[(path, &write)]), "held", "{path}");
+        assert_eq!(said(read_rule, &[(path, &read)]), "held", "{path}");
+        // The same function in a migration is the fault, once.
+        let files = [(MIGRATION, write.as_str()), (path, write.as_str())];
+        assert_eq!(said(write_rule, &files), "defect", "{path}");
+    }
+    // A test that takes the right away does not close the function.
+    let closes = "revoke execute on function public.f(uuid) from public, anon, authenticated;";
+    let files = [
+        (MIGRATION, write.as_str()),
+        ("supabase/tests/a.sql", closes),
+    ];
+    assert_eq!(said(write_rule, &files), "defect");
 }

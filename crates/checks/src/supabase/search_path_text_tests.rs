@@ -1,5 +1,6 @@
-//! `SUPABASE-FUNC-SEARCH-PATH-1` against its own text: what it calls correct stays quiet, and the
-//! hostile look-alikes of each case still fire.
+//! `SUPABASE-FUNC-SEARCH-PATH-1` against its own text: a definition that fixes the path is quiet,
+//! what another statement makes correct is held for a reviewer with the reason, and the hostile
+//! look-alikes of each case still fire.
 
 use super::search_path_checker::SupabaseFnSearchPathChecker;
 use crate::arch_checker::{ArchChecker, ArchViolation, RepoView, ViolationGrade};
@@ -21,13 +22,16 @@ fn check(files: &[(&str, &str)]) -> Vec<ArchViolation> {
     })
 }
 
-/// `quiet`, `review` or `defect` for one migration.
+/// `quiet`, `held` (a reviewer sees why the text calls it correct), `review` or `defect` for one
+/// migration.
 fn said(sql: &str) -> &'static str {
     let found = check(&[(MIGRATION, sql)]);
     assert!(found.len() < 2, "{sql}: {found:#?}");
-    match found.first().map(|v| v.grade) {
+    let correct = "The rule text calls this correct because";
+    match found.first() {
         None => "quiet",
-        Some(ViolationGrade::Defect) => "defect",
+        Some(v) if v.grade == ViolationGrade::Defect => "defect",
+        Some(v) if v.message.contains(correct) => "held",
         Some(_) => "review",
     }
 }
@@ -46,7 +50,27 @@ fn the_planted_function_is_a_defect_and_the_message_asks_for_no_more_than_the_ru
 }
 
 #[test]
-fn a_path_set_later_counts() {
+fn a_function_that_is_gone_is_quiet() {
+    for later in [
+        "drop function public.promote(uuid);",
+        "drop function if exists public.other(), public.promote(uuid);",
+        "do $$ begin drop function public.promote(uuid); end $$;",
+    ] {
+        assert_eq!(said(&format!("{OPEN}{later}")), "quiet", "{later}");
+    }
+    for later in [
+        "drop function public.promote(uuid, text);",
+        "drop function private.promote(uuid);",
+        "-- drop function public.promote(uuid);",
+        "do $$ begin if current_setting('app.env') = 'test' then \
+         drop function public.promote(uuid); end if; end $$;",
+    ] {
+        assert_eq!(said(&format!("{OPEN}{later}")), "defect", "{later}");
+    }
+}
+
+#[test]
+fn a_path_set_later_is_held() {
     for later in [
         "alter function public.promote(uuid) set search_path = '';",
         "alter function public.promote(uuid) set search_path to public, pg_temp;",
@@ -54,12 +78,10 @@ fn a_path_set_later_counts() {
         "alter function public.promote(p_id uuid) security definer set search_path = '';",
         "alter routine public.promote(uuid) set \"search_path\" to 'public';",
         "alter function public.promote(uuid) security invoker;",
-        "drop function public.promote(uuid);",
-        "drop function if exists public.other(), public.promote(uuid);",
         "do $$ begin alter function public.promote(uuid) set search_path = ''; end $$;",
         "do $$ begin execute 'alter function public.promote(uuid) set search_path = public'; end $$;",
     ] {
-        assert_eq!(said(&format!("{OPEN}{later}")), "quiet", "{later}");
+        assert_eq!(said(&format!("{OPEN}{later}")), "held", "{later}");
     }
 }
 
@@ -164,7 +186,17 @@ fn helpers_of_tests_and_undo_files_are_not_part_of_the_database() {
         "supabase/seed.sql",
         "db/rollback/1.sql",
     ] {
-        assert!(check(&[(path, OPEN)]).is_empty(), "{path}");
+        let found = check(&[(path, OPEN)]);
+        assert_eq!(found.len(), 1, "{path}");
+        assert_eq!(found[0].grade, ViolationGrade::Review, "{path}");
+        assert!(
+            found[0].message.contains("production does not run"),
+            "{path}"
+        );
+        // It hides no function that a migration makes.
+        let found = check(&[(MIGRATION, OPEN), (path, OPEN)]);
+        assert_eq!(found.len(), 1, "{path}");
+        assert_eq!(found[0].grade, ViolationGrade::Defect, "{path}");
     }
     let drop = "drop function public.promote(uuid);";
     let undone = [
@@ -183,6 +215,11 @@ fn two_projects_do_not_fix_each_others_function() {
         ("apps/b/supabase/migrations/1.sql", OPEN),
         ("apps/b/supabase/migrations/2.sql", fix),
     ]);
-    assert_eq!(found.len(), 1, "{found:#?}");
-    assert_eq!(found[0].file, "apps/a/supabase/migrations/1.sql");
+    let defects: Vec<_> = found
+        .iter()
+        .filter(|v| v.grade == ViolationGrade::Defect)
+        .collect();
+    assert_eq!(defects.len(), 1, "{found:#?}");
+    assert_eq!(defects[0].file, "apps/a/supabase/migrations/1.sql");
+    assert_eq!(found.len(), 2, "the other one is held: {found:#?}");
 }

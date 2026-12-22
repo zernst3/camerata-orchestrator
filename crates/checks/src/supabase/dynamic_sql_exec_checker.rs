@@ -120,8 +120,10 @@
 //! function body supplied as an ordinary single-quoted string (rare for plpgsql, since the
 //! body would need to double every embedded quote) is not inspected.
 
+use super::caller_check::held;
 use super::function_access::{
-    functions_of, input_parameters, Parameter, Reach, FUNCTION_RULE_GLOBS,
+    functions_of, input_parameters, without_repeats, Parameter, Reach, UndoFiles,
+    FUNCTION_RULE_GLOBS,
 };
 use super::query_text::{query_expression, Names, Origin};
 use super::splitter::{parse_dollar_tag, SqlStatement};
@@ -148,31 +150,34 @@ impl ArchChecker for DynamicSqlExecInjectionChecker {
     }
 
     fn check(&self, repo: &RepoView<'_>) -> Vec<ArchViolation> {
-        functions_of(repo, parse_create_function_candidate)
-            .iter()
-            .filter_map(|(f, facts)| {
-                let hit = unsafe_dynamic_exec(&f.body, &f.params)?;
-                let severity = if facts.reach == Reach::No {
-                    SEVERITY_HIGH
-                } else {
-                    SEVERITY_CRITICAL
-                };
-                Some(ArchViolation {
-                    grade: match hit {
-                        Hit::Unquoted(_, Origin::Fixed(_) | Origin::Unknown) => {
-                            ViolationGrade::Review
-                        }
-                        _ => ViolationGrade::Defect,
-                    },
-                    rule_id: RULE_DYNAMIC_SQL_EXEC_INJECTION.to_string(),
-                    file: f.file.clone(),
-                    line: f.line,
-                    object: Some(format!("{}.{}", f.schema, f.name)),
-                    severity,
-                    message: message_for(f, &hit, facts.reach),
-                })
-            })
-            .collect()
+        let functions = functions_of(repo, parse_create_function_candidate, UndoFiles::Skip);
+        let found = functions.iter().filter_map(|(f, facts)| {
+            let hit = unsafe_dynamic_exec(&f.body, &f.params)?;
+            let severity = if facts.reach == Reach::No {
+                SEVERITY_HIGH
+            } else {
+                SEVERITY_CRITICAL
+            };
+            let held = facts.side.as_ref().map(|why| held(why));
+            let v = ArchViolation {
+                grade: match hit {
+                    _ if held.is_some() => ViolationGrade::Review,
+                    Hit::Unquoted(_, Origin::Fixed(_) | Origin::Unknown) => ViolationGrade::Review,
+                    _ => ViolationGrade::Defect,
+                },
+                rule_id: RULE_DYNAMIC_SQL_EXEC_INJECTION.to_string(),
+                file: f.file.clone(),
+                line: f.line,
+                object: Some(format!("{}.{}", f.schema, f.name)),
+                severity,
+                message: match held {
+                    Some(held) => format!("{held} {}", message_for(f, &hit, facts.reach)),
+                    None => message_for(f, &hit, facts.reach),
+                },
+            };
+            Some((facts.side.is_some(), v))
+        });
+        without_repeats(found.collect())
     }
 }
 

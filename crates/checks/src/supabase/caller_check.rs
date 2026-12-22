@@ -35,7 +35,7 @@ const WRITES: &[&str] = &["insert", "update", "delete", "truncate", "merge"];
 /// Calls that hand a text to PostgreSQL to run, beside `EXECUTE`.
 const RUNS_TEXT: &[&str] = &["dblink", "query_to_xml", "cron"];
 
-const IDENTITY: &[&str] = &["auth.uid(", "auth.jwt(", "auth.role(", "auth.email("];
+const IDENTITY: &[&str] = &["auth.uid(", "auth.jwt(", "auth.role("];
 
 /// Parts of a function's name that say it checks a role or a right.
 const ROLE_CALLS: &[&str] = &["role", "owner", "permission", "authoriz", "admin", "verify"];
@@ -181,6 +181,22 @@ impl Routine {
         !self.writes().is_empty()
     }
 
+    /// Whether a word for a write stands in a text that is no message: one that is compared or
+    /// handed to a function.
+    pub(super) fn names_a_write(&self) -> bool {
+        WRITES.iter().any(|word| {
+            let mut from = 0;
+            while let Some(at) = find_word(&self.text, from, word) {
+                from = at + word.len();
+                let before = self.text[..at].trim_end();
+                if !(ends_with_word(before, "for") || ends_with_word(before, "key")) {
+                    return true;
+                }
+            }
+            false
+        })
+    }
+
     /// Whether the only writes are one narrow thing that a function made for visitors does: a new
     /// row in a table and in columns that say nothing about people, rights or money, or a counter
     /// that goes up by a fixed number.
@@ -243,16 +259,30 @@ impl Routine {
 
     /// Rule by rule, see the module's text.
     pub(super) fn check(&self, callees: &Callees) -> Check {
-        if self.checks_directly() {
+        if self.checks_directly(callees) {
             return Check::Found;
         }
         let chars: Vec<char> = self.runs().chars().collect();
         let calls = calls(&chars);
-        if calls.iter().any(|name| callees.checking.contains(name)) {
-            return Check::Found;
+        if let Some(name) = calls.iter().find(|name| callees.checking.contains(*name)) {
+            return Check::Elsewhere(format!("it calls `{name}`, which checks the caller"));
+        }
+        if self.runs().contains("auth.email(") {
+            return Check::Elsewhere("it asks for the caller's `auth.email()`".to_string());
+        }
+        if compares(&chars, SECRETS) {
+            return Check::Elsewhere("it compares a secret, a token or a signature".to_string());
         }
         if self.text.contains("request.headers") || self.code.contains("current_setting(") {
             return Check::Perhaps("It reads a setting of the request or the session");
+        }
+        // `is_admin()` that only answers true, or that takes the user id from its caller.
+        let hollow = |name: &String| sounds_like_a_check(name);
+        if calls.iter().any(hollow) {
+            return Check::Perhaps(
+                "It calls a function that is named like a check, but the body of that one shows \
+                 none",
+            );
         }
         let unknown = |name: &&String| {
             contains_any(name, PERHAPS_CALLS) && !callees.known.contains(name.as_str())
@@ -270,7 +300,7 @@ impl Routine {
         Check::Missing
     }
 
-    fn checks_directly(&self) -> bool {
+    fn checks_directly(&self, callees: &Callees) -> bool {
         let text = self.runs();
         if IDENTITY.iter().any(|call| text.contains(call)) || self.text.contains("request.jwt") {
             return true;
@@ -278,14 +308,17 @@ impl Routine {
         let chars: Vec<char> = text.chars().collect();
         calls(&chars)
             .iter()
-            .any(|name| contains_any(name, ROLE_CALLS) || contains_any(name, SECRETS))
-            || compares(&chars, SECRETS)
+            .any(|name| sounds_like_a_check(name) && !callees.known.contains(name))
+            || compares_plainly(&chars, SECRETS)
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum Check {
     Found,
+    /// The text calls it one, but the function does not show it by itself: what a reviewer has to
+    /// look at.
+    Elsewhere(String),
     /// What may be one, for a finding's text.
     Perhaps(&'static str),
     Missing,
@@ -301,12 +334,14 @@ pub(super) struct Callees {
 
 impl Callees {
     pub(super) fn of(functions: &[(Routine, FunctionFacts)]) -> Self {
+        let functions = functions.iter().filter(|(_, facts)| facts.side.is_none());
         let mut found = Self::default();
         // A few rounds for a helper that calls a helper.
         for _ in 0..3 {
             let mut checks: BTreeMap<&str, bool> = BTreeMap::new();
-            for (routine, facts) in functions {
-                let own = routine.check(&found) == Check::Found;
+            for (routine, facts) in functions.clone() {
+                let check = routine.check(&found);
+                let own = matches!(check, Check::Found | Check::Elsewhere(_));
                 *checks.entry(&facts.name.1).or_insert(true) &= own;
             }
             let checking = checks.iter().filter(|(_, all)| **all);
@@ -317,6 +352,38 @@ impl Callees {
         }
         found
     }
+}
+
+/// Why the rules' texts call the function correct although its own body shows no check, `None` when
+/// they do not. Such a function is held for a reviewer.
+pub(super) fn correct_because(facts: &FunctionFacts, around: &Surroundings) -> Option<String> {
+    if let Some(why) = &facts.side {
+        return Some(why.clone());
+    }
+    if let Some(place) = &facts.invoker_by {
+        return Some(format!(
+            "the statement at {place} switches it to `SECURITY INVOKER`, so it runs with the \
+             rights of its caller"
+        ));
+    }
+    if around.hooks.contains(&facts.name.1) {
+        return Some(
+            "the API itself runs it before each request (`pgrst.db_pre_request`)".to_string(),
+        );
+    }
+    facts.closed_by.clone()
+}
+
+/// The sentence of a finding that holds correct code for a reviewer.
+pub(super) fn held(why: &str) -> String {
+    format!("The rule text calls this correct because {why}. Check that this is so.")
+}
+
+/// Whether the function counts at all: with its owner's rights and for people outside, or held for
+/// one of the reasons above.
+pub(super) fn is_in_reach(facts: &FunctionFacts) -> bool {
+    (facts.definer || facts.invoker_by.is_some())
+        && (facts.reach != Reach::No || facts.closed_by.is_some())
 }
 
 /// Why nobody can tell from the files that people outside can call the function, `None` when they
@@ -480,6 +547,11 @@ fn is_counter(text: &str) -> bool {
     counts
 }
 
+/// `has_role`, `verify_signature`: what stands for a check when nobody can see its body.
+fn sounds_like_a_check(name: &str) -> bool {
+    contains_any(name, ROLE_CALLS) || contains_any(name, SECRETS)
+}
+
 // ── Calls and comparisons ───────────────────────────────────────────────────────────────────
 
 fn contains_any(name: &str, parts: &[&str]) -> bool {
@@ -518,6 +590,24 @@ fn calls(text: &[char]) -> Vec<String> {
 /// Whether a comparison (`<>`, `!=`, `is distinct from` or a `=` that guards something) has a name
 /// with one of `parts` on a side.
 fn compares(text: &[char], parts: &[&str]) -> bool {
+    compares_with(text, parts, ident_after)
+}
+
+/// The same without a name behind an alias on the right side (`p_token = e.token` has one on the
+/// left).
+fn compares_plainly(text: &[char], parts: &[&str]) -> bool {
+    compares_with(text, parts, |text, at| {
+        let name = ident_after(text, at)?;
+        let start: String = text[skip_ws(text, at)..].iter().collect();
+        start.starts_with(&name).then_some(name)
+    })
+}
+
+fn compares_with(
+    text: &[char],
+    parts: &[&str],
+    ident_after: impl Fn(&[char], usize) -> Option<String>,
+) -> bool {
     let sides = |at: usize, length: usize| {
         [ident_before(text, at), ident_after(text, at + length)]
             .iter()
