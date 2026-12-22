@@ -1,5 +1,5 @@
 id = "JAVASCRIPT-ASYNC-REJECTION-HANDLED-1"
-version = 3
+version = 4
 title = "Async event handlers, effects and callbacks catch the failure of every awaited call and show or report it, so no rejection goes unhandled"
 domain = "javascript"
 layer = "language"
@@ -28,8 +28,8 @@ qualifies = "Applies where async code runs with no caller that waits for its pro
 # Source note: The page lists what error boundaries do not catch, among them event handlers and
 # asynchronous code, so a rejection in an async handler never reaches a boundary.
 [[sources]]
-url = "https://legacy.reactjs.org/docs/error-boundaries.html"
-title = "React docs (legacy): Error Boundaries (error boundaries do not catch errors in event handlers or asynchronous code)"
+url = "https://react.dev/reference/react/Component#catching-rendering-errors-with-an-error-boundary"
+title = "React docs: Error boundaries (they do not catch errors in event handlers or asynchronous code, apart from a transition)"
 
 # Source note: Documents the unhandledRejection event and that the default mode raises an
 # unhandled rejection as an uncaught exception, which ends the process.
@@ -59,7 +59,7 @@ title = "CWE-248: Uncaught Exception"
 [decision]
 question = "When an async event handler, effect or callback awaits a call that can fail, is the failure caught and shown or reported, or can it escape as an unhandled rejection?"
 default = "async-handlers-catch-and-surface-rejections"
-why = "React calls an event handler and ignores what it returns, so an async handler's promise has no one waiting on it; the same holds for an async function started from an effect, a timer or a listener. When an awaited call inside it rejects and nothing catches it, the rejection is unhandled. Error boundaries do not see it, because they only catch errors thrown while rendering. The user gets no message, a spinner set before the call is never cleared and a save the user believes succeeded did not happen; on Node an unhandled rejection ends the process by default. The fault is invisible in local testing, where the network and the database answer, and appears in production on the first timeout, expired session or constraint violation. A try/catch (or a .catch) that resets loading state, tells the user and reports the error turns the same failure into a visible, recoverable one. Clients that resolve with an error object instead of rejecting need the same care: an unread error is the same silent failure."
+why = "React calls an event handler and ignores what it returns, so an async handler's promise has no one waiting on it; the same holds for an async function started from an effect, a timer or a listener. When an awaited call inside it rejects and nothing catches it, the rejection is unhandled. Error boundaries do not see it: they catch errors thrown while rendering and inside a transition started with the startTransition that useTransition returns, not in an event handler or other asynchronous code. The user gets no message, a spinner set before the call is never cleared and a save the user believes succeeded did not happen; on Node an unhandled rejection ends the process by default. The fault is invisible in local testing, where the network and the database answer, and appears in production on the first timeout, expired session or constraint violation. A try/catch (or a .catch) that resets loading state, tells the user and reports the error turns the same failure into a visible, recoverable one. Clients that resolve with an error object instead of rejecting need the same care: an unread error is the same silent failure."
 
 [[option]]
 id = "async-handlers-catch-and-surface-rejections"
