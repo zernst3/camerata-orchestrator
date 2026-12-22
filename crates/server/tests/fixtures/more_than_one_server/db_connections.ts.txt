@@ -303,3 +303,38 @@ export function notesOf(userId: string) {
     db.close();
   }
 }
+=== nightly-route | planted | app/api/cart/route.ts
+import { Client } from "pg";
+import { cartOf } from "@/lib/cart-cookie";
+
+export async function GET(request: Request) {
+  const client = new Client({ connectionString: process.env.DATABASE_URL });
+  await client.connect();
+  try {
+    const { rows } = await client.query("SELECT sku, pieces FROM cart_lines WHERE cart = $1", [
+      cartOf(request),
+    ]);
+    return Response.json(rows);
+  } finally {
+    await client.end();
+  }
+}
+=== nightly-route | planted | vercel.json
+{ "regions": ["fra1"] }
+=== nightly-route | right | app/api/cron/cleanup/route.ts
+import { Client } from "pg";
+import { fromScheduler } from "@/lib/scheduler";
+
+export async function GET(request: Request) {
+  if (!fromScheduler(request)) return new Response(null, { status: 401 });
+  const client = new Client({ connectionString: process.env.DATABASE_URL });
+  await client.connect();
+  try {
+    await client.query("DELETE FROM carts WHERE expires_at < now()");
+  } finally {
+    await client.end();
+  }
+  return new Response(null, { status: 204 });
+}
+=== nightly-route | right | vercel.json
+{ "crons": [{ "path": "/api/cron/cleanup", "schedule": "12 3 * * *" }] }

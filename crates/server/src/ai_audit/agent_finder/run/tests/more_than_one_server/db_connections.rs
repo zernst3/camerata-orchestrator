@@ -25,7 +25,11 @@ const RULE: Spec = Spec {
         ("framework-managed", "connections that a framework manages"),
         (
             "script",
-            "a script, a migration or a command that opens one connection and ends",
+            "a script, a migration, a command or a job on a schedule that opens one connection and ends",
+        ),
+        (
+            "nightly-route",
+            "a job on a schedule that opens one connection and ends",
         ),
         (
             "two-right-ways",

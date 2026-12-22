@@ -335,3 +335,34 @@ def close_database(error=None):
 
 def notes_of(user_id):
     return database().execute("SELECT id, text FROM notes WHERE user_id = ?", (user_id,)).fetchall()
+=== nightly-route | planted | app/cart.py
+import os
+
+import psycopg
+
+from app.web import app
+
+
+@app.get("/carts/{cart}")
+def cart_lines(cart: str):
+    with psycopg.connect(os.environ["DATABASE_URL"]) as connection:
+        return connection.execute(
+            "SELECT sku, pieces FROM cart_lines WHERE cart = %s", [cart]
+        ).fetchall()
+=== nightly-route | right | app/cleanup.py
+import os
+
+import psycopg
+
+from app.celery import app
+
+
+@app.on_after_finalize.connect
+def every_day(sender, **_):
+    sender.add_periodic_task(86_400, clean_up.s())
+
+
+@app.task
+def clean_up():
+    with psycopg.connect(os.environ["DATABASE_URL"]) as connection:
+        connection.execute("DELETE FROM carts WHERE expires_at < now()")
