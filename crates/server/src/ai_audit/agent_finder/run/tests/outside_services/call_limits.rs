@@ -21,7 +21,7 @@ const RULE: Spec = Spec {
         ("own-server", "a call from the browser to the app's own server"),
         ("command-line", "a command line tool, a script that a person starts or a test"),
         ("platform-stops-it", "The hosting platform stopping the whole function isn't a limit on the call."),
-        ("database", "a `pg` client"),
+        ("database", "A `pg` client counts only where the settings of the database are in the code and set no limit either"),
         ("two-right-ways", "These are correct and not a fault"),
     ],
     says: &[
