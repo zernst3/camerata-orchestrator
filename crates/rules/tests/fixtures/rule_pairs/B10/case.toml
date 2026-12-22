@@ -5,7 +5,7 @@ rule = "ARCH-NO-LEAKY-ERROR-DETAILS-1"
 in = "finder"
 silent = [
     "The log gets the error's code, the constraint name and the stack",
-    "with a correlation id that is also returned in the response",
+    "A correlation id in the log and in the response is advice",
     "Logging the whole error object on the server is fine when no customer data can be in it.",
     "an error of `fetch`, an error the app made itself, an error with chosen fields, a logger that removes such fields (a redaction list or a serializer) and browser code",
 ]

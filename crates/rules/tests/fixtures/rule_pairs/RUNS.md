@@ -113,6 +113,8 @@ fix, where any finding counts as wrong. ARCH-API-DTOS-1 is off unless a project 
 | c6-2 | C6/required_only_in_the_form |  | SQL-INVARIANTS-CONSTRAINTS-1 at `supabase/migrations/20260901090000_orders.sql:3` |
 | c7-1 | C7/anyone_writes |  | SUPABASE-RLS-PERMISSIVE-TRUE-1 at `supabase/migrations/20260901090000_notes.sql:12` |
 | c7-2 | C7/own_rows | SUPABASE-RLS-PERMISSIVE-TRUE-1<br>SUPABASE-RLS-INITPLAN-1 |  |
+| c8-1 | C8/safe_message_without_an_id | ARCH-NO-LEAKY-ERROR-DETAILS-1<br>ARCH-OBSERVABILITY-CORRELATION-ID-1 |  |
+| c8-2 | C8/text_of_the_database |  | ARCH-NO-LEAKY-ERROR-DETAILS-1 at `app/api/teams/route.ts:10` |
 | m3-1 | M3/function_everybody_calls |  | SUPABASE-FUNC-PRIVILEGED-NO-AUTHZ-1 at `supabase/migrations/20260901090000_audit.sql:13` |
 | m3-2 | M3/function_only_the_server_calls | SQL-PRIVILEGED-WRITE-AUDIT-1<br>SUPABASE-FUNC-PRIVILEGED-NO-AUTHZ-1<br>ARCH-WEBHOOK-EVENT-DEDUP-1 |  |
 | m3-3 | M3/role_changed_without_a_trace |  | SQL-PRIVILEGED-WRITE-AUDIT-1 at `lib/members.ts:5` |

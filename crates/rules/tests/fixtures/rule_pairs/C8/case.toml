@@ -1,0 +1,27 @@
+entry = "C8"
+
+[[says]]
+rule = "ARCH-NO-LEAKY-ERROR-DETAILS-1"
+in = "finder"
+silent = ["A correlation id in the log and in the response is advice", "A safe message without an id is no fault"]
+reported = ["never by forwarding the exception's own `.message`"]
+gone = ["with a correlation id that is also returned in the response"]
+
+[[says]]
+rule = "ARCH-NO-LEAKY-ERROR-DETAILS-1"
+in = "fix"
+silent = ["Where the app has a correlation id, return it as well"]
+reported = ["contains only the pre-written message"]
+gone = ["alongside a correlation id"]
+
+[[app]]
+folder = "safe_message_without_an_id"
+silent_for = ["ARCH-NO-LEAKY-ERROR-DETAILS-1", "ARCH-OBSERVABILITY-CORRELATION-ID-1"]
+
+[[app]]
+folder = "text_of_the_database"
+
+[[app.report]]
+rule = "ARCH-NO-LEAKY-ERROR-DETAILS-1"
+file = "app/api/teams/route.ts"
+at = "message: String(error)"
