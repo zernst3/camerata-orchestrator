@@ -540,7 +540,10 @@ async fn post_publish_ok_on_2xx() {
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
     let out = super::post_publish("CAM-1", "o/r").await;
 
-    assert!(matches!(out, PublishOutcome::Ok));
+    assert!(matches!(
+        out,
+        crate::delivery_notice::Delivery::Done(PublishOutcome::Ok)
+    ));
 }
 
 #[tokio::test]
@@ -563,9 +566,47 @@ async fn post_publish_rejected_uses_error_field() {
     let out = super::post_publish("CAM-1", "o/r").await;
 
     match out {
-        PublishOutcome::Rejected(r) => assert_eq!(r, "title required"),
+        crate::delivery_notice::Delivery::Done(PublishOutcome::Rejected(r)) => {
+            assert_eq!(r, "title required")
+        }
         _ => panic!("a 400 must map to Rejected"),
     }
+}
+
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn post_publish_refusal_is_a_delivery_refusal() {
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/api/uow/CAM-1/publish"))
+        .respond_with(
+            ResponseTemplate::new(409)
+                .set_body_json(crate::delivery_notice::click_support::refusal_body()),
+        )
+        .mount(&server)
+        .await;
+
+    let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
+    let out = super::post_publish("CAM-1", "o/r").await;
+
+    match out {
+        crate::delivery_notice::Delivery::Refused(notice) => {
+            assert_eq!(notice, crate::delivery_notice::NOTICE)
+        }
+        _ => panic!("a 409 refusal must map to Delivery::Refused"),
+    }
+}
+
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn post_publish_transport_failure_is_failed() {
+    let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", "http://127.0.0.1:1");
+    let out = super::post_publish("CAM-1", "o/r").await;
+
+    assert!(matches!(out, crate::delivery_notice::Delivery::Failed));
 }
 
 // ── refresh_work_item: unwraps the { item } envelope ────────────────────────
