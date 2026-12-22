@@ -332,6 +332,76 @@ fn a_question_about_the_answer_that_is_not_read_leaves_the_list_open() {
 }
 
 #[test]
+fn a_field_read_before_the_check_belongs_to_either_answer() {
+    // Read, then check: the field goes where its value goes.
+    for (code, expected) in [
+        ("const m = d.message; if (!res.ok) throw new Error(m); return d.a;", "a"),
+        ("const { message = 'x' } = d; if (!res.ok) throw new Error(message); return d.a;", "a"),
+        ("const m = d.message || 'Something went wrong'; if (!res.ok) throw new Error(m); return d.a;", "a"),
+        ("const m = d?.message ?? 'x'; if (!res.ok) { setError(m); return; } return d.a;", "a"),
+        ("const m = `Error: ${d.message}`; if (!res.ok) throw new Error(m); return d.a;", "a"),
+        ("const m = d.error && d.error.message; if (!res.ok) throw new Error(m); return d.a;", "a"),
+        ("const m = d.message ? d.message : 'x'; if (!res.ok) throw new Error(m); return d.a;", "a"),
+        ("const m = (d.message as string)!; if (!res.ok) throw new Error(m); return d.a;", "a"),
+        ("const v = d.a || 0; if (!res.ok) return; return v;", "a"),
+        ("const v = d.a ?? 0; if (!res.ok) throw new Error(`${v}`); return v;", "a"),
+        ("const { a } = d; if (!res.ok) return; show(a);", "a"),
+    ] {
+        assert_eq!(read(code), expected, "{code}");
+    }
+    // Where the value cannot be followed to one of the two, the list is open.
+    never_whole(&[
+        "log(d.message); if (!res.ok) throw new Error('x'); return d.a;",
+        "const m = d.message; log(m); if (!res.ok) throw new Error(m); return d.a;",
+        "const m = String(d.message); if (!res.ok) throw new Error(m); return d.a;",
+        "const m = { text: d.message }; if (!res.ok) throw new Error(m.text); return d.a;",
+        "let m; m = d.message; if (!res.ok) throw new Error(m); return d.a;",
+        "setError(d.message ?? null); if (res.status >= 400) return; return d.a;",
+        "const m = d.message || 'x'; const t = m + '!'; if (!res.ok) throw new Error(t); return d.a;",
+        "log(d.message); return res.ok ? d.a : null;",
+        "log(d.message); switch (res.status) { case 200: return d.a; }",
+        "log(d.message); if (isBad(res)) return; return d.a;",
+        "log(d.message); res.ok && show(d.a);",
+        "if (late) log(d.message); if (!res.ok) return; return d.a;",
+        "const { message } = d; if (!res.ok) return; return d.a;",
+        "if (d.message && !res.ok) return; return d.a;",
+    ]);
+    // Check, then read.
+    for (code, expected) in [
+        ("if (!res.ok) throw new Error('x'); const v = d.a || 0; return v;", "a"),
+        ("if (!res.ok) throw new Error('x'); log(d.a); return d.b;", "a b"),
+        ("if (!res.ok) throw new Error('x'); log(d.a); if (res.status >= 500) return; show(d.b);", "a b"),
+        ("if (res.ok) { log(d.a); }", "a"),
+    ] {
+        assert_eq!(read(code), expected, "{code}");
+    }
+    // Read inside the check.
+    for (code, expected) in [
+        (
+            "if (!res.ok) throw new Error(d.message || 'x'); return d.a;",
+            "a",
+        ),
+        (
+            "if (!res.ok) { const m = d?.message ?? 'x'; log(m); throw new Error(m); } return d.a;",
+            "a",
+        ),
+        (
+            "if (!res.ok) { setError(`Error: ${d.message}`); return; } return d.a;",
+            "a",
+        ),
+        (
+            "if (!res.ok && d.message) show(d.message); return res.ok ? d.a : null;",
+            "a",
+        ),
+        ("return res.ok ? d.a : d.message || 'x';", "a"),
+    ] {
+        assert_eq!(read(code), expected, "{code}");
+    }
+    // With no check at all every field is read from the answer that comes.
+    assert_eq!(read("log(d.b || 'x'); return d.a;"), "a b");
+}
+
+#[test]
 fn a_case_that_an_error_falls_into_is_not_the_good_answer_alone() {
     for (cases, expected) in [
         ("case 404: return; case 200: show(d.a);", "a"),
