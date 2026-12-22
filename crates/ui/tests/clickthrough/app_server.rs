@@ -29,7 +29,7 @@ use std::collections::{BTreeSet, HashMap};
 use std::io::Read;
 use std::net::TcpListener;
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
@@ -383,6 +383,7 @@ impl AppServer {
             spend: spend.clone(),
             hiccups_left: AtomicUsize::new(0),
             hiccups_played: AtomicUsize::new(0),
+            hiccup_wait_secs: AtomicU64::new(0),
             pauses: AtomicUsize::new(0),
             turns: AtomicUsize::new(0),
             largest_body: AtomicUsize::new(0),

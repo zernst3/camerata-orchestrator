@@ -1817,6 +1817,60 @@ async fn a_long_retry_after_keeps_touching_the_job_and_labels_it_paused() {
     assert_eq!(label.as_deref(), Some("paused: rate limited"));
 }
 
+/// #948: while a stage holds for a rate limit, the job poll serves the wait (the live view says
+/// "Waiting on the provider's rate limit, retrying in ..."), with the time left counted down; the
+/// retry goes out on a job no longer waiting.
+#[tokio::test(start_paused = true)]
+async fn a_rate_limit_hold_is_served_as_a_provider_wait_until_the_retry() {
+    let store = Arc::new(JobStore::new());
+    let id = store.create("audit", None);
+    let at_retry: Arc<Mutex<Vec<Option<crate::jobs::ProviderWait>>>> =
+        Arc::new(Mutex::new(Vec::new()));
+    let (s2, i2, r2) = (store.clone(), id.clone(), at_retry.clone());
+    let rt = Realtime::new(move |item, nth| {
+        if nth == 1 {
+            r2.lock()
+                .unwrap()
+                .push(s2.provider_wait(&i2, tokio::time::Instant::now(), 0));
+        }
+        if item == "item-000" && nth == 0 {
+            (Duration::from_secs(1), Err(rate_limited(60)))
+        } else {
+            (Duration::from_secs(1), Ok(reply_for(&prompt_for(item))))
+        }
+    });
+    let mut stage = Scripted::numbered(1);
+    let mut c = ctx(&rt, None);
+    c.job = Some((&store, &id));
+    // The first call answers at one second; thirty seconds later the hold has thirty to go.
+    let look = async {
+        tokio::time::sleep(Duration::from_secs(31)).await;
+        store.provider_wait(&id, tokio::time::Instant::now(), 0)
+    };
+    let (out, shown) = tokio::join!(
+        run_stage(
+            STAGE,
+            &mut stage,
+            StageMode::Parallel { max_in_flight: 1 },
+            &c,
+        ),
+        look
+    );
+
+    assert_eq!(out.absorbed.len(), 1);
+    let shown = shown.expect("the hold is served as a wait the provider asked for");
+    assert_eq!(shown.reason, crate::jobs::ProviderWaitReason::RateLimit);
+    assert!(
+        (29_000..=31_000).contains(&shown.retry_in_ms),
+        "thirty seconds left of the hold: {shown:?}"
+    );
+    assert_eq!(
+        *at_retry.lock().unwrap(),
+        vec![None],
+        "the wait is gone once the retry goes out"
+    );
+}
+
 // ── WO7b F1: a batch that is gone for good is settled and its members sent once more ────────────
 
 /// A batch the first process submitted whose results could not be fetched, saved under

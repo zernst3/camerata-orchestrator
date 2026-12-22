@@ -76,6 +76,7 @@ fn make_llm() -> std::sync::Arc<Llm> {
         sessions: None,
         sleeper: None,
         messages_url: None,
+        turn_progress: None,
     })
 }
 
@@ -759,6 +760,7 @@ fn a_refused_api_call_is_recorded_in_the_ledger_before_it_fails() {
         sessions: None,
         sleeper: None,
         messages_url: None,
+        turn_progress: None,
     };
     let refused = serde_json::json!({
         "model": "claude-opus-5-5", "content": [], "stop_reason": "refusal",
