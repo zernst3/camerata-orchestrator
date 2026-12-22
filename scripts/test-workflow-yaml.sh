@@ -131,6 +131,122 @@ graph_case bad-expression-quote 'bad expression' "s/!= 'light'/!= 'light/"
 graph_case bad-expression-function 'unknown function' 's/!cancelled()/!nothere()/'
 graph_case unclosed-expression 'is never closed' 's/echo ${{ needs.scope.outputs.mode }}/echo ${{ needs.scope.outputs.mode/'
 
+# Expressions: one good case for each function GitHub defines (in the spellings people write: names are
+# not case sensitive) and for each form of its grammar, and one bad case for each wrong form, so a check
+# that refuses what GitHub accepts (fromJson, a property after a call, a negative number) fails here as
+# surely as one that accepts what GitHub refuses. The expression goes into the `if:` of the `use` job.
+expr_file() { # name expression -> path of a fixture whose use job has `if: "${{ expression }}"`
+  awk -v line="    if: \"\${{ $2 }}\"" '/^    if:/ { next } { print } /^    needs: scope$/ { print line }' "$tmp/g-good.yml" > "$tmp/e-$1.yml"
+  echo "$tmp/e-$1.yml"
+}
+expr_good() { # name expression: must pass
+  local f; f="$(expr_file "$1" "$2")"
+  graph_one "$f" > "$tmp/e-$1.out" 2>&1 || fail "the self-check: a good expression was refused: $2: $(head -n 2 "$tmp/e-$1.out")"
+}
+expr_bad() { # name expression message-part: must fail with that message
+  local f; f="$(expr_file "$1" "$2")"
+  if graph_one "$f" > "$tmp/e-$1.out" 2>&1; then fail "the self-check: a bad expression passed: $2"; fi
+  grep -q -- "$3" "$tmp/e-$1.out" || fail "the self-check: a bad expression failed for another reason: $2: $(head -n 2 "$tmp/e-$1.out")"
+}
+n=0
+while IFS= read -r ex; do
+  [ -n "$ex" ] || continue
+  n=$((n + 1)); expr_good "good$n" "$ex"
+done <<'GOODEXPR'
+contains('abc', 'a')
+CONTAINS(github.ref, 'main')
+startsWith(github.ref, 'refs/heads/feat/')
+startswith(github.ref, 'x')
+STARTSWITH(github.ref, 'x')
+endsWith(github.ref, '/main')
+endswith(github.ref, 'x')
+format('{0}-{1}', github.run_id, 1)
+FORMAT('{0}', 1)
+join(fromJSON('[1, 2]'), ',')
+join(fromJSON('[1, 2]'))
+JOIN(fromJson('[1]'), '-')
+toJSON(github.event)
+toJson(github.event)
+tojson(github.event)
+fromJSON(needs.scope.outputs.mode)
+fromJson(needs.scope.outputs.mode)
+fromjson(needs.scope.outputs.mode)
+hashFiles('**/Cargo.lock')
+hashfiles('**/Cargo.lock', '**/Cargo.toml')
+HASHFILES('a')
+success()
+SUCCESS()
+always()
+Always()
+cancelled()
+failure()
+FAILURE()
+!cancelled() && needs.scope.outputs.mode != 'light'
+fromJSON(github.event.inputs.x).ok == true
+fromJson(needs.scope.outputs.mode)[0] == 1
+fromJSON(needs.scope.outputs.mode).items[0].name == 'x'
+toJSON(github.event).length > 0
+github.event.commits.0.message
+github.event.commits[0].message
+github.event.commits.*.message
+github['event_name'] == 'push'
+needs['scope'].outputs.mode == 'full'
+GitHub.REF == 'refs/heads/main'
+NEEDS.SCOPE.OUTPUTS.MODE == 'x'
+needs.scope.outputs.mode == -1
+needs.scope.outputs.mode == 0xff
+needs.scope.outputs.mode == 1.5e3
+needs.scope.outputs.mode != -Infinity
+needs.scope.outputs.mode == NaN
+needs.scope.outputs.mode == null
+(true || false) && !(false)
+contains(fromJSON('[1]'), 1) || startsWith('a', 'a')
+format('it''s {0}', 1)
+true
+GOODEXPR
+bad_expr() { n=$((n + 1)); expr_bad "bad$n" "$1" "$2"; }
+bad_expr "nothere('a')" 'unknown function'
+bad_expr "fromJSONN('a')" 'unknown function'
+bad_expr "contains('a')" 'argument'
+bad_expr "contains('a', 'b', 'c')" 'argument'
+bad_expr "startsWith('a')" 'argument'
+bad_expr "endsWith('a')" 'argument'
+bad_expr "format()" 'argument'
+bad_expr "join()" 'argument'
+bad_expr "join('a', 'b', 'c')" 'argument'
+bad_expr "toJSON()" 'argument'
+bad_expr "toJson('a', 'b')" 'argument'
+bad_expr "fromJSON()" 'argument'
+bad_expr "fromJson('a', 'b')" 'argument'
+bad_expr "hashFiles()" 'argument'
+bad_expr "success(1)" 'argument'
+bad_expr "always('x')" 'argument'
+bad_expr "cancelled(1, 2)" 'argument'
+bad_expr "failure(true)" 'argument'
+bad_expr "(true" 'parenthesis'
+bad_expr "contains('a', 'b'" 'parenthesis'
+bad_expr "true)" 'unexpected'
+bad_expr "true &&" 'operand'
+bad_expr "&& true" 'operand'
+bad_expr "true && || false" 'operand'
+bad_expr "true false" 'unexpected'
+bad_expr "!" 'operand'
+bad_expr "github." 'property name'
+bad_expr "fromJSON('[1]')." 'property name'
+bad_expr "github.[x]" 'property name'
+bad_expr "github['x'" 'bracket'
+bad_expr "github[]" 'operand'
+bad_expr "needs.scope.outputs.mode == 'x" 'unexpected'
+bad_expr "1 - 1" 'unexpected'
+bad_expr "needs.scope.outputs.mode == -" 'unexpected'
+bad_expr "a, b" 'unexpected'
+bad_expr "" 'empty'
+bad_expr "github.ref == == 'x'" 'operand'
+bad_expr "fromJSON(nope.outputs.x).ok" 'unknown context'
+printf '%s' "$GOOD_GRAPH" | sed "s/^    if: .*/    if: \${{ always() }} \&\& needs.scope.outputs.mode == 'x'/" > "$tmp/e-mixed.yml"
+if graph_one "$tmp/e-mixed.yml" > "$tmp/e-mixed.out" 2>&1; then fail "the self-check: an if: with text outside its \${{ }} passed"; fi
+grep -q 'text outside its' "$tmp/e-mixed.out" || fail "the self-check: the mixed if: failed for another reason: $(head -n 2 "$tmp/e-mixed.out")"
+
 # the govern call: the bare line passes; `|| true`, a pipe or a second call fails
 GOVERN='jobs:
   govern:
