@@ -1,0 +1,9 @@
+rule = "RUST-TESTING-2"
+
+[[silent]]
+code = "tests/cli.rs: Command::new(env!(\"CARGO_BIN_EXE_orders\")).arg(\"--help\").output()"
+because = "A test of a command line program may run the binary"
+
+[[reported]]
+code = "tests/total.rs: #[path = \"../src/main.rs\"] mod app; // to reach app::total()"
+because = "Core logic that a test calls directly lives in src/lib.rs, not src/main.rs only"
