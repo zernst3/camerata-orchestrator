@@ -1,6 +1,6 @@
 id = "GO-ERROR-WRAPPING-WITH-FMT-W-1"
-version = 2
-title = "Errors are wrapped with %w; error chains remain inspectable via errors.Unwrap and errors.Is"
+version = 3
+title = "Errors that callers may need to inspect are wrapped with %w; error chains remain inspectable via errors.Unwrap and errors.Is"
 domain = "go"
 layer = "language"
 enforcement = "prose"
@@ -9,7 +9,7 @@ inspectable = true
 default = true
 verification = "grounded"
 
-qualifies = "When an error is returned from a lower layer and needs context, it is wrapped with fmt.Errorf(\"context: %w\", err) not fmt.Errorf(\"context: %v\", err). This preserves the error chain so that callers can inspect the root cause with errors.Unwrap or errors.Is(err, target), keeping debugging chains intact."
+qualifies = "When an error is returned from a lower layer and needs context that callers may inspect, it is wrapped with fmt.Errorf(\"context: %w\", err) not fmt.Errorf(\"context: %v\", err). This preserves the error chain so that callers can inspect the root cause with errors.Unwrap or errors.Is(err, target), keeping debugging chains intact. An error that only exposes an implementation detail is formatted with %v on purpose, because a wrapped error becomes part of the function's API."
 
 [[sources]]
 url = "https://go.dev/blog/go1.13-errors"
@@ -18,12 +18,12 @@ title = "Go Blog: Working with Errors in Go 1.13"
 [decision]
 question = "How are errors from lower layers augmented with context?"
 default = "wrap-with-fmt-w"
-why = "Go 1.13 added error wrapping via fmt.Errorf(\"...: %w\", err). The %w directive creates an error chain so that errors.Unwrap and errors.Is work correctly: a caller can ask 'is this a timeout?' (errors.Is(err, context.DeadlineExceeded)) even if the error was wrapped multiple times on its way up the stack. When %v is used instead, the error message becomes a flat string and the chain is lost; debugging requires pattern-matching on error text, which is fragile and slow. Wrapping is the standard Go idiom and has zero cost."
+why = "Go 1.13 added error wrapping via fmt.Errorf(\"...: %w\", err). The %w directive creates an error chain so that errors.Unwrap and errors.Is work correctly: a caller can ask 'is this a timeout?' (errors.Is(err, context.DeadlineExceeded)) even if the error was wrapped multiple times on its way up the stack. When %v is used instead, the error message becomes a flat string and the chain is lost; debugging requires pattern-matching on error text, which is fragile and slow. Wrapping makes the inner error part of what the function promises to its callers, so an error that only exposes an implementation detail is formatted with %v on purpose."
 
 [[option]]
 id = "wrap-with-fmt-w"
 label = "wrap errors with fmt.Errorf(\"...: %w\", err)"
-directive = "Whenever an error from a lower layer is augmented with context, fmt.Errorf is used with the %w directive: return fmt.Errorf(\"processing user %d: %w\", userID, err). This preserves the error chain for inspection by errors.Unwrap and errors.Is."
+directive = "When callers may need to tell causes apart, an error from a lower layer is given context with fmt.Errorf and the %w directive: return fmt.Errorf(\"processing user %d: %w\", userID, err). This preserves the error chain for inspection by errors.Unwrap and errors.Is. An error that only exposes an implementation detail is formatted with %v on purpose."
 remediation = """
 Change the error-wrapping call from fmt.Errorf with %v to fmt.Errorf with %w so the underlying error remains inspectable. Verify by calling errors.Is or errors.Unwrap on the wrapped error and confirming it correctly identifies the original underlying error.
 """

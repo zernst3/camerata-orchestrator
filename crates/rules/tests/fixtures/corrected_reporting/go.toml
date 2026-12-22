@@ -56,3 +56,11 @@ correct_text = "A constructor returns the interface when the type exists only to
 unsafe = "package store; type UserStore interface{ ... }; func New(db *sql.DB) UserStore { return &store{db} }"
 unsafe_text = "Interfaces are defined in the package that uses them (the consumer), not in the package that implements them (the producer)."
 gone = []
+
+[[case]]
+rule = "GO-ERROR-WRAPPING-WITH-FMT-W-1"
+correct = "return fmt.Errorf(\"accessing DB: %v\", err) at the edge of a package whose database is a detail"
+correct_text = "An error that only exposes an implementation detail is formatted with %v on purpose."
+unsafe = "return fmt.Errorf(\"load user %d: %v\", id, err) where the caller has to tell a timeout from a missing user"
+unsafe_text = "When callers may need to tell causes apart, an error from a lower layer is given context with fmt.Errorf and the %w directive:"
+gone = ["has zero cost", "Whenever an error from a lower layer"]
