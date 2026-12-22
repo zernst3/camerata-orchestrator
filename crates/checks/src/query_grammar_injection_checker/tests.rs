@@ -36,7 +36,7 @@ fn flags_or_with_template_interpolation_of_request_values() {
     assert_eq!(vs.len(), 1, "{vs:#?}");
     assert_eq!(vs[0].grade, ViolationGrade::Defect);
     // Row Level Security may limit the rows, and the file does not say.
-    assert_eq!(vs[0].severity, SEVERITY_MEDIUM);
+    assert_eq!(vs[0].severity, SEVERITY_HIGH);
     assert_eq!(vs[0].line, 1);
     assert!(vs[0].message.contains("Row Level Security"));
 }
@@ -50,7 +50,7 @@ fn flags_python_or_underscore_with_concatenation() {
     let hits = QueryGrammarInjectionChecker.check(&view(&f));
     let vs = rule_hits(&hits);
     assert_eq!(vs.len(), 1, "{vs:#?}");
-    assert_eq!(vs[0].severity, SEVERITY_MEDIUM);
+    assert_eq!(vs[0].severity, SEVERITY_HIGH);
 }
 
 #[test]
@@ -62,7 +62,7 @@ fn flags_filter_with_single_interpolated_argument() {
     let hits = QueryGrammarInjectionChecker.check(&view(&f));
     let vs = rule_hits(&hits);
     assert_eq!(vs.len(), 1, "{vs:#?}");
-    assert_eq!(vs[0].severity, SEVERITY_MEDIUM);
+    assert_eq!(vs[0].severity, SEVERITY_HIGH);
 }
 
 // ── positives: Mongo / LDAP ─────────────────────────────────────────────
@@ -339,12 +339,12 @@ fn a_bound_filter_whose_first_argument_has_a_nested_call_is_never_flagged() {
 }
 
 #[test]
-fn the_earliest_call_on_a_line_is_the_one_reported() {
+fn every_call_on_a_line_is_reported() {
     let f = files(vec![("a.ts", "t.filter(`x.${p}`).or(`y.${q}`);\n")]);
     let hits = QueryGrammarInjectionChecker.check(&view(&f));
     let vs = rule_hits(&hits);
-    assert_eq!(vs.len(), 1, "{vs:#?}");
-    assert_eq!(vs[0].object.as_deref(), Some("`x.${p}`"));
+    let found: Vec<_> = vs.iter().filter_map(|v| v.object.as_deref()).collect();
+    assert_eq!(found, ["`x.${p}`", "`y.${q}`"]);
 }
 
 #[test]

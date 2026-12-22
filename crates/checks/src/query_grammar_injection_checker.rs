@@ -13,9 +13,9 @@
 //! - **LDAP filters**: a `filter:` property passed to a `.search(...)` call whose value looks
 //!   like an LDAP filter (`(attr=value)`) and is interpolated or concatenated.
 //!
-//! SQL text that `.query(`, `.execute(` or `.raw(` sends is never accused here: the rule gives it to
-//! `SEC-NO-RAW-SQL-CONCAT-1`. Its check in the gate does not read every form of it, so the row is
-//! held for a person instead of dropped.
+//! SQL text that `.query(`, `.execute(` or `.raw(` sends belongs to `SEC-NO-RAW-SQL-CONCAT-1`. The
+//! check of that rule in the gate does not read every form of it, so user input in SQL text is a
+//! defect here too, and any other value in it is held for a person.
 //!
 //! # Accused or held ([`origin`])
 //!
@@ -28,10 +28,8 @@
 //!
 //! # Severity
 //!
-//! The rule goes by what the added condition reaches. High where the file uses a service key or
-//! the query is part of a sign-in or a token check, and for `$where` and LDAP, which no row
-//! policy limits. Medium otherwise, because Row Level Security may limit the rows and the file
-//! does not say.
+//! Always high. The rule calls it low where other filters and Row Level Security already limit the
+//! rows, and one file does not show that.
 //!
 //! # The safe twin: bound arguments are never flagged
 //!
@@ -45,13 +43,15 @@
 //! No cross-file tracking and no call that spans lines: the call itself has to stand on one line.
 //! A missed fault there is preferred over a false one from a more aggressive parser.
 
-use crate::arch_checker::{
-    ArchChecker, ArchViolation, RepoView, ViolationGrade, SEVERITY_HIGH, SEVERITY_MEDIUM,
-};
+use crate::arch_checker::{ArchChecker, ArchViolation, RepoView, ViolationGrade, SEVERITY_HIGH};
 
+mod guard;
 mod origin;
+mod scope;
+mod text;
 
-use origin::Origin;
+use origin::{Grammar, Origin, Place};
+use text::{operands, split_top_level};
 
 pub const RULE_QUERY_GRAMMAR_INJECTION: &str = "SEC-NO-QUERY-GRAMMAR-INJECTION-1";
 
@@ -86,20 +86,6 @@ const POSTGREST_NEEDLES: &[&str] = &[".or(", ".or_(", ".filter("];
 const RAW_QUERY_NEEDLES: &[&str] = &[".query(", ".execute(", ".raw("];
 
 const SQL_KEYWORDS: &[&str] = &["select", "insert", "update", "delete"];
-
-/// Signs that the file queries with a key that no row policy limits.
-const SERVICE_KEY_MARKS: &[&str] = &[
-    "service_role",
-    "servicerole",
-    "supabase_secret_key",
-    "supabaseadmin",
-    "supabase_admin",
-    "adminclient",
-    "admin_client",
-];
-
-/// Signs that the query itself is part of a sign-in or a token check.
-const SIGN_IN_MARKS: &[&str] = &["password", "token.", "_token", "secret", "api_key", "otp"];
 
 pub struct QueryGrammarInjectionChecker;
 
@@ -184,65 +170,6 @@ enum ExprShape {
     NotAString,
 }
 
-/// Whether `s` (already trimmed of surrounding whitespace) is a single literal: a fully
-/// quoted/backtick string with no embedded unescaped matching quote, or a bare numeric
-/// literal. Used to tell `'a' + 'b'` (static) apart from `'a' + userId` (a real
-/// concatenation).
-fn is_literal_segment(s: &str) -> bool {
-    let s = s.trim();
-    if s.is_empty() {
-        return false;
-    }
-    let quoted = |q: char| s.starts_with(q) && s.ends_with(q) && s.len() >= 2;
-    if quoted('\'') || quoted('"') || quoted('`') {
-        return true;
-    }
-    // A bare numeric literal: digits, an optional single leading '-', '.', or '_' separators.
-    s.chars()
-        .enumerate()
-        .all(|(i, c)| c.is_ascii_digit() || c == '.' || c == '_' || (i == 0 && c == '-'))
-}
-
-/// Split `e` on TOP-LEVEL `+` operators — quote-aware (a `+` inside a string literal, including
-/// inside a template literal's `${...}` interpolation, is opaque and never a split point) and
-/// depth-aware (a `+` inside a nested call/array/object argument is not top-level either).
-/// Always returns at least one segment (the whole trimmed input) when no top-level `+` exists.
-fn split_top_level_plus(e: &str) -> Vec<String> {
-    let mut segments = Vec::new();
-    let mut depth: i32 = 0;
-    let mut quote: Option<char> = None;
-    let mut escaped = false;
-    let mut start = 0usize;
-
-    for (idx, ch) in e.char_indices() {
-        if escaped {
-            escaped = false;
-            continue;
-        }
-        match quote {
-            Some(q) => {
-                if ch == '\\' {
-                    escaped = true;
-                } else if ch == q {
-                    quote = None;
-                }
-            }
-            None => match ch {
-                '\'' | '"' | '`' => quote = Some(ch),
-                '(' | '[' | '{' => depth += 1,
-                ')' | ']' | '}' => depth -= 1,
-                '+' if depth == 0 => {
-                    segments.push(e[start..idx].trim().to_string());
-                    start = idx + ch.len_utf8();
-                }
-                _ => {}
-            },
-        }
-    }
-    segments.push(e[start..].trim().to_string());
-    segments
-}
-
 /// Classify a single candidate expression (already isolated as one call argument, or one
 /// object-property value) into an [`ExprShape`].
 fn classify_expr(expr: &str) -> ExprShape {
@@ -250,120 +177,27 @@ fn classify_expr(expr: &str) -> ExprShape {
     if e.is_empty() {
         return ExprShape::NotAString;
     }
-    // A template literal spanning the whole expression — the common PostgREST/SQL shape.
-    if e.starts_with('`') && e.ends_with('`') && e.len() >= 2 {
-        return if e.contains("${") {
-            ExprShape::Interpolated
-        } else {
-            ExprShape::Static
-        };
+    if text::is_literal(e) {
+        return ExprShape::Static;
     }
-    let segments = split_top_level_plus(e);
-    if segments.len() > 1 {
-        return if segments.iter().all(|s| is_literal_segment(s)) {
-            ExprShape::Static
-        } else {
-            ExprShape::ConcatenatedWithVariable
-        };
+    if e.starts_with('`') && e.ends_with('`') && e.contains("${") {
+        return ExprShape::Interpolated;
     }
-    if is_literal_segment(e) {
+    let segments = split_top_level(e, '+');
+    if segments.len() == 1 {
+        ExprShape::NotAString
+    } else if segments.iter().all(|s| text::is_literal(s)) {
         ExprShape::Static
     } else {
-        ExprShape::NotAString
+        ExprShape::ConcatenatedWithVariable
     }
 }
 
-/// Extract the raw content between a call's opening `(` (at byte offset `open_paren_byte` in
-/// `code`, which MUST point at a `(` character) and its matching closing `)`, treating
-/// `'`/`"`/`` ` `` as OPAQUE string delimiters (everything between a matching pair, including
-/// any nested parens from a `${...}` interpolation, is ignored for depth-counting purposes —
-/// the true call boundary is always OUTSIDE the string). Returns `(inner_content,
-/// close_paren_byte)`, or `None` if the call is unterminated on this line (a bounded, per-line
-/// lexical checker never scans across lines for this — see the module doc).
-fn extract_call_inner(code: &str, open_paren_byte: usize) -> Option<(String, usize)> {
-    if code.as_bytes().get(open_paren_byte) != Some(&b'(') {
-        return None;
-    }
-    let mut depth: i32 = 1;
-    let mut quote: Option<char> = None;
-    let mut escaped = false;
-    let mut end: Option<usize> = None;
-
-    for (idx, ch) in code.char_indices() {
-        if idx <= open_paren_byte {
-            continue;
-        }
-        if escaped {
-            escaped = false;
-            continue;
-        }
-        match quote {
-            Some(q) => {
-                if ch == '\\' {
-                    escaped = true;
-                } else if ch == q {
-                    quote = None;
-                }
-            }
-            None => match ch {
-                '\'' | '"' | '`' => quote = Some(ch),
-                '(' => depth += 1,
-                ')' => {
-                    depth -= 1;
-                    if depth == 0 {
-                        end = Some(idx);
-                        break;
-                    }
-                }
-                _ => {}
-            },
-        }
-    }
-
-    end.map(|e| (code[open_paren_byte + 1..e].to_string(), e))
-}
-
-/// Split a call's inner content into TOP-LEVEL comma-separated arguments — quote-aware (a comma
-/// inside a string is never a split point) and depth-aware (a comma inside a nested
-/// call/array/object argument is not top-level). Returns an empty vec for an empty (whitespace-
-/// only) call.
-fn split_top_level_args(inner: &str) -> Vec<String> {
-    let mut args = Vec::new();
-    let mut depth: i32 = 0;
-    let mut quote: Option<char> = None;
-    let mut escaped = false;
-    let mut start = 0usize;
-
-    for (idx, ch) in inner.char_indices() {
-        if escaped {
-            escaped = false;
-            continue;
-        }
-        match quote {
-            Some(q) => {
-                if ch == '\\' {
-                    escaped = true;
-                } else if ch == q {
-                    quote = None;
-                }
-            }
-            None => match ch {
-                '\'' | '"' | '`' => quote = Some(ch),
-                '(' | '[' | '{' => depth += 1,
-                ')' | ']' | '}' => depth -= 1,
-                ',' if depth == 0 => {
-                    args.push(inner[start..idx].trim().to_string());
-                    start = idx + 1;
-                }
-                _ => {}
-            },
-        }
-    }
-    let tail = inner[start..].trim().to_string();
-    if !tail.is_empty() || !args.is_empty() {
-        args.push(tail);
-    }
-    args
+/// The arguments of the call whose `(` stands at byte `open` of `code`, with the byte where it
+/// closes. `None` when it does not close on this line: calls over several lines are not read.
+fn call_arguments(code: &str, open: usize) -> Option<(Vec<String>, usize)> {
+    let close = open + text::closing_bracket(&code[open..])?;
+    Some((split_top_level(&code[open + 1..close], ','), close))
 }
 
 /// Find the first occurrence (lowest byte offset, searching from `from`) of any needle in
@@ -402,35 +236,51 @@ fn mechanism_for(shape: ExprShape) -> &'static str {
     }
 }
 
+/// The calls of `needles` on a line whose first argument is a built string. `picks` says which of
+/// them count.
+fn calls_with_a_built_string(
+    code: &str,
+    needles: &[&'static str],
+    picks: impl Fn(&[String]) -> bool,
+) -> Vec<Hit> {
+    let mut hits = Vec::new();
+    let mut from = 0;
+    while let Some((needle, pos)) = find_first_needle(code, needles, from) {
+        from = pos + needle.len();
+        let Some((args, _)) = call_arguments(code, from - 1) else {
+            continue;
+        };
+        let shape = classify_expr(&args[0]);
+        let is_built = matches!(
+            shape,
+            ExprShape::Interpolated | ExprShape::ConcatenatedWithVariable
+        );
+        if is_built && picks(&args) {
+            hits.push(Hit {
+                api: needle,
+                expr: args[0].clone(),
+                mechanism: mechanism_for(shape),
+            });
+        }
+    }
+    hits
+}
+
 /// PostgREST `.or()`/`.or_()`/`.filter()` with a SINGLE string argument built via interpolation
 /// or concatenation. A call with more than one top-level argument is the BOUND form
 /// (`.filter(column, operator, value)`) and is never flagged, regardless of content.
-fn postgrest_violation(code: &str) -> Option<Hit> {
-    let mut search_from = 0usize;
-    loop {
-        let (needle, pos) = find_first_needle(code, POSTGREST_NEEDLES, search_from)?;
-        let open_idx = pos + needle.len() - 1;
-        match extract_call_inner(code, open_idx) {
-            Some((inner, close_idx)) => {
-                let args = split_top_level_args(&inner);
-                if args.len() == 1 {
-                    let shape = classify_expr(&args[0]);
-                    if matches!(
-                        shape,
-                        ExprShape::Interpolated | ExprShape::ConcatenatedWithVariable
-                    ) {
-                        return Some(Hit {
-                            api: needle,
-                            expr: args[0].clone(),
-                            mechanism: mechanism_for(shape),
-                        });
-                    }
-                }
-                search_from = close_idx + 1;
-            }
-            None => search_from = pos + needle.len(),
-        }
-    }
+fn postgrest_hits(code: &str) -> Vec<Hit> {
+    calls_with_a_built_string(code, POSTGREST_NEEDLES, |args| {
+        args.len() == 1 || (args.len() == 2 && args[1].is_empty())
+    })
+}
+
+/// SQL text issued via `.query(`/`.execute(`/`.raw(` whose first argument is built. A
+/// parameterized call (`.query("SELECT ... WHERE id = $1", [id])`) has a static first argument.
+fn sql_text_hits(code: &str) -> Vec<Hit> {
+    calls_with_a_built_string(code, RAW_QUERY_NEEDLES, |args| {
+        starts_with_sql_keyword(&args[0])
+    })
 }
 
 fn starts_with_sql_keyword(expr: &str) -> bool {
@@ -444,68 +294,16 @@ fn starts_with_sql_keyword(expr: &str) -> bool {
         .any(|k| lower.starts_with(&format!("{k} ")))
 }
 
-/// A SQL string issued via `.query(`/`.execute(`/`.raw(` whose FIRST argument is a SQL
-/// string built via interpolation or concatenation. A parameterized call
-/// (`.query("SELECT ... WHERE id = $1", [id])`) has no `${...}`/`+`-with-a-variable in its
-/// first argument at all, so `classify_expr` reports it `Static` and it is spared.
-fn sql_text_hit(code: &str) -> Option<Hit> {
-    let mut search_from = 0usize;
-    loop {
-        let (needle, pos) = find_first_needle(code, RAW_QUERY_NEEDLES, search_from)?;
-        let open_idx = pos + needle.len() - 1;
-        match extract_call_inner(code, open_idx) {
-            Some((inner, close_idx)) => {
-                let args = split_top_level_args(&inner);
-                if let Some(first) = args.first() {
-                    let shape = classify_expr(first);
-                    if matches!(
-                        shape,
-                        ExprShape::Interpolated | ExprShape::ConcatenatedWithVariable
-                    ) && starts_with_sql_keyword(first)
-                    {
-                        return Some(Hit {
-                            api: needle,
-                            expr: first.clone(),
-                            mechanism: mechanism_for(shape),
-                        });
-                    }
-                }
-                search_from = close_idx + 1;
-            }
-            None => search_from = pos + needle.len(),
-        }
-    }
-}
-
-/// Extract the value expression starting at `s` (already positioned right after a property's
-/// `:`), stopping at the first TOP-LEVEL `,`, `}`, or `)` — quote- and depth-aware, mirroring
-/// [`split_top_level_args`]'s discipline for a single value rather than a full argument list.
+/// The value that starts at `s`, right after a property's `:`, up to the `,` or the bracket that
+/// ends it.
 fn extract_property_value(s: &str) -> String {
-    let mut depth: i32 = 0;
-    let mut quote: Option<char> = None;
-    let mut escaped = false;
-
-    for (idx, ch) in s.char_indices() {
-        if escaped {
-            escaped = false;
-            continue;
-        }
-        match quote {
-            Some(q) => {
-                if ch == '\\' {
-                    escaped = true;
-                } else if ch == q {
-                    quote = None;
-                }
-            }
-            None => match ch {
-                '\'' | '"' | '`' => quote = Some(ch),
-                '(' | '[' | '{' => depth += 1,
-                ')' | ']' | '}' if depth == 0 => return s[..idx].trim().to_string(),
-                ')' | ']' | '}' => depth -= 1,
-                ',' if depth == 0 => return s[..idx].trim().to_string(),
-                _ => {}
-            },
+    let mut depth = 0i32;
+    for (at, c) in text::code_chars(s) {
+        match c {
+            ')' | ']' | '}' | ',' if depth == 0 => return s[..at].trim().to_string(),
+            '(' | '[' | '{' => depth += 1,
+            ')' | ']' | '}' => depth -= 1,
+            _ => {}
         }
     }
     s.trim().to_string()
@@ -533,49 +331,6 @@ fn mongo_where_violation(code: &str) -> Option<Hit> {
     } else {
         None
     }
-}
-
-/// The parts of a built string that are not literal text, each with the text in front of it.
-fn operands(expr: &str) -> Vec<(String, String)> {
-    let mut out: Vec<(String, String)> = Vec::new();
-    let mut literal = String::new();
-    for segment in split_top_level_plus(expr.trim()) {
-        if !(segment.len() >= 2 && segment.starts_with('`') && segment.ends_with('`')) {
-            if is_literal_segment(&segment) {
-                literal.push_str(segment.trim_matches(['\'', '"', '`']));
-            } else {
-                out.push((segment, std::mem::take(&mut literal)));
-            }
-            continue;
-        }
-        let mut rest = &segment[1..segment.len() - 1];
-        while let Some(open) = rest.find("${") {
-            literal.push_str(&rest[..open]);
-            let inside = &rest[open + 2..];
-            let end = closing_brace(inside).unwrap_or(inside.len());
-            let value = &inside[..end];
-            out.push((value.trim().to_string(), std::mem::take(&mut literal)));
-            rest = inside.get(end + 1..).unwrap_or_default();
-        }
-        literal.push_str(rest);
-    }
-    out
-}
-
-/// Where the `}` stands that closes an interpolation whose inside starts at `s`. Quotes are not
-/// tracked: a regular expression may hold a single one, and reading past the end would hide the
-/// values that follow.
-fn closing_brace(s: &str) -> Option<usize> {
-    let mut depth = 0i32;
-    for (idx, ch) in s.char_indices() {
-        match ch {
-            '{' => depth += 1,
-            '}' if depth == 0 => return Some(idx),
-            '}' => depth -= 1,
-            _ => {}
-        }
-    }
-    None
 }
 
 /// A loose LDAP-filter shape check: a parenthesized `(attr=value)` expression — the LDAP filter
@@ -661,6 +416,20 @@ fn correct_message_for(hit: &Hit) -> String {
     )
 }
 
+/// For SQL text with user input in it. The rule leaves SQL text to another one, whose check does
+/// not read every form.
+fn sql_input_message_for(hit: &Hit) -> String {
+    let api = hit.api.trim_end_matches('(');
+    format!(
+        "`{api}` sends SQL text with user input built into it via {mechanism} and no check in \
+         between, so whoever sends it can change the statement (CWE-89). \
+         SEC-NO-RAW-SQL-CONCAT-1 is the rule for SQL text; both name the same place. Pass the \
+         value as a bound parameter. Offending expression: `{expr}`.",
+        mechanism = hit.mechanism,
+        expr = hit.expr,
+    )
+}
+
 /// For SQL text, which the rule leaves to another one.
 fn sql_message_for(hit: &Hit) -> String {
     let api = hit.api.trim_end_matches('(');
@@ -675,19 +444,6 @@ fn sql_message_for(hit: &Hit) -> String {
     )
 }
 
-/// How serious an added condition is: by what the query can reach.
-fn severity_for(hit: &Hit, lower_content: &str) -> &'static str {
-    let is_postgrest = POSTGREST_NEEDLES.contains(&hit.api);
-    let lower = hit.expr.to_lowercase();
-    let reaches_everything = SERVICE_KEY_MARKS.iter().any(|m| lower_content.contains(m))
-        || SIGN_IN_MARKS.iter().any(|m| lower.contains(m));
-    if !is_postgrest || reaches_everything {
-        SEVERITY_HIGH
-    } else {
-        SEVERITY_MEDIUM
-    }
-}
-
 fn violations_in_file(path: &str, content: &str) -> Vec<ArchViolation> {
     let hash_comments = is_hash_comment_language(path);
     let mut in_block_comment = false;
@@ -697,38 +453,42 @@ fn violations_in_file(path: &str, content: &str) -> Vec<ArchViolation> {
         in_block_comment = next_in_block;
         code.push(line);
     }
-    let lower_content = code.join("\n").to_lowercase();
 
     let mut violations = Vec::new();
     for (idx, line) in code.iter().enumerate() {
-        let hits = [
-            postgrest_violation(line),
-            sql_text_hit(line),
-            mongo_where_violation(line),
-            ldap_filter_violation(line),
-        ];
-        for hit in hits.into_iter().flatten() {
-            let is_ldap = hit.api == "filter";
-            // A `.filter()` string with no PostgREST operator may belong to any library.
-            let is_other_filter = hit.api == ".filter(" && !has_postgrest_operator(&hit.expr);
+        let mut hits = postgrest_hits(line);
+        hits.extend(sql_text_hits(line));
+        hits.extend(mongo_where_violation(line));
+        hits.extend(ldap_filter_violation(line));
+        for hit in hits {
+            let is_sql = RAW_QUERY_NEEDLES.contains(&hit.api);
+            let grammar = if POSTGREST_NEEDLES.contains(&hit.api) {
+                Grammar::Postgrest
+            } else if hit.api == "filter" {
+                Grammar::Ldap
+            } else {
+                Grammar::Other
+            };
+            let place = Place { path, code: &code };
             let worst = operands(&hit.expr)
                 .iter()
-                .map(|(value, before)| origin::of(path, &code, idx, value, before, is_ldap))
+                .map(|(value, before)| origin::of(place, idx, value, before, grammar))
                 .max()
                 .unwrap_or(Origin::Unknown);
-            let (grade, message) = if RAW_QUERY_NEEDLES.contains(&hit.api) {
-                (ViolationGrade::Review, sql_message_for(&hit))
-            } else {
-                match worst {
-                    Origin::CannotChangeTheFilter => {
-                        (ViolationGrade::Review, correct_message_for(&hit))
-                    }
-                    Origin::UserInput if !is_other_filter => {
-                        (ViolationGrade::Defect, message_for(&hit))
-                    }
-                    Origin::UserInput | Origin::Unknown => {
-                        (ViolationGrade::Review, held_message_for(&hit))
-                    }
+            let is_another_library = hit.api == ".filter(" && selects_elements(line);
+            let (grade, message) = match worst {
+                Origin::UserInput if is_sql => {
+                    (ViolationGrade::Defect, sql_input_message_for(&hit))
+                }
+                _ if is_sql => (ViolationGrade::Review, sql_message_for(&hit)),
+                Origin::CannotChangeTheFilter => {
+                    (ViolationGrade::Review, correct_message_for(&hit))
+                }
+                Origin::UserInput if !is_another_library => {
+                    (ViolationGrade::Defect, message_for(&hit))
+                }
+                Origin::UserInput | Origin::Unknown => {
+                    (ViolationGrade::Review, held_message_for(&hit))
                 }
             };
             violations.push(ArchViolation {
@@ -737,7 +497,7 @@ fn violations_in_file(path: &str, content: &str) -> Vec<ArchViolation> {
                 file: path.to_string(),
                 line: idx + 1,
                 object: Some(hit.expr.clone()),
-                severity: severity_for(&hit, &lower_content),
+                severity: SEVERITY_HIGH,
                 message,
             });
         }
@@ -746,17 +506,14 @@ fn violations_in_file(path: &str, content: &str) -> Vec<ArchViolation> {
     violations
 }
 
-/// Whether the string holds a PostgREST condition (`name.ilike.`, `id.eq.`).
-fn has_postgrest_operator(expr: &str) -> bool {
-    [
-        "eq", "neq", "gt", "gte", "lt", "lte", "like", "ilike", "match", "imatch", "in", "is",
-        "fts", "plfts", "phfts", "wfts", "cs", "cd", "ov", "not",
-    ]
-    .iter()
-    .any(|op| expr.contains(&format!(".{op}.")))
+/// Whether the line calls jQuery, whose `.filter()` takes a selector and no condition.
+fn selects_elements(line: &str) -> bool {
+    line.contains("$(") || line.contains("jQuery(")
 }
 
 #[cfg(test)]
 mod correct_code_tests;
+#[cfg(test)]
+mod hostile_tests;
 #[cfg(test)]
 mod tests;
