@@ -1,5 +1,5 @@
 id = "RUST-ENTITIES-2"
-version = 3
+version = 4
 title = "No serde derives on the SeaORM Model (load-bearing)"
 domain = "rust:seaorm"
 layer = "library"
@@ -12,7 +12,7 @@ verification = "grounded"
 [decision]
 question = "How do SeaORM Models relate to Serialize and Deserialize when data is encoded to JSON?"
 default = "no-serde-derives-on-the-seaorm-model-load-bearing"
-why = "The compiler then enforces the hexagonal boundary at compile time: code physically cannot JSON-encode a Model directly. Deriving serde on the Models removes that compile-time enforcement and lets code encode Models directly to JSON, which breaks the hexagonal boundary the rule is paying for. Allowing per-entity opt-in to serde derives moves the decision to the wrong level: whether a payload shape gets serialized is a per-endpoint DTO question, not a per-Model question, and the per-Model opt-in collapses those two decisions into one."
+why = "The compiler then enforces the hexagonal boundary at compile time: code cannot pass a Model value to a JSON encoder directly. `into_json()` still returns rows as JSON, so reviewers check for that. Deriving serde on the Models removes that compile-time enforcement and lets code encode Models directly to JSON, which breaks the hexagonal boundary the rule is paying for. Allowing per-entity opt-in to serde derives moves the decision to the wrong level: whether a payload shape gets serialized is a per-endpoint DTO question, not a per-Model question, and the per-Model opt-in collapses those two decisions into one."
 
 [[option]]
 id = "no-serde-derives-on-the-seaorm-model-load-bearing"
@@ -21,7 +21,7 @@ directive = "Entity Models do not derive Serialize/Deserialize, which forces eve
 remediation = """
 Remove the Serialize/Deserialize derive from the SeaORM entity Model, and add an explicit DTO plus mapper for any API response that currently serializes the Model directly. Verify by confirming the entity Model no longer derives Serialize/Deserialize and the API response is built from a separate DTO type.
 """
-why = "The compiler then enforces the hexagonal boundary at compile time: code physically cannot JSON-encode a Model directly."
+why = "The compiler then enforces the hexagonal boundary at compile time: code cannot pass a Model value to a JSON encoder directly. `into_json()` still returns rows as JSON, so reviewers check for that."
 
 [[option]]
 id = "the-seaorm-entity-models-derive-serialize-and-de"
