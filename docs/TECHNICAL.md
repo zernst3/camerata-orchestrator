@@ -9815,6 +9815,8 @@ The headline of the client package counts Fixes, not rows. `ReportCounts.fixes.b
 
 **Not done here.** The area scorecard and the severity by effort matrix still count places. The review shell reads the Fix counts through a small cache (`review_view::fix_counts_key`) keyed on the run, the corpus, every row's place, severity, status and hold, and every decision; a decision, edit, restore or new run changes the key. A test holds the first shell with the counts on 30,000 sites to one walk of the report and to a speed budget counted by the work meter (section 13, "Timing in the shared suite").
 
+**What the counts cost (#683).** After every decision the shell folds all Fixes of the report. A large report holds nearly as many Fixes as rows (7,839 for 8,500 findings), so nothing in the fold may look through all of them for each of them. The Fixes, the rows of each rule group and the rule groups that have a Fix are looked up by id (`subgroups::fix_facts`, `subgroups::by_group`, `FixIndex::new`) and the plan links units through the files they edit (`remediation_plan::link_dependencies`). What is left is one walk of the rows, most of it the redaction and the client wording of each row's text. Tests: `the_shell_after_a_decision_on_8500_findings_reads_within_its_budget`, `folding_twenty_thousand_fixes_stays_within_its_budget` and `the_units_that_share_a_file_are_the_ones_a_walk_of_every_pair_finds`.
+
 ## 6p. Rule fit: finder-named ids, library rules and rule candidates (#616)
 
 > Added 2026-11-30. Source: `crates/server/src/rule_fit.rs` and `rule_fit/judge.rs`;
@@ -14774,8 +14776,11 @@ The three patterns:
   measured work runs, a second thread repeats a fixed reference unit (string building, hashing and
   sorting, none of the product's code) and counts the units it finishes. The check is that count:
   the 30,000 site tree view composes within 750 units (about 315 when quiet, the old 2 s bound's
-  2.4 times headroom over 0.83 s) and the first review shell with the Fix counts within 23,000
-  (about 10,300 when quiet, the old 60 s bound's headroom over 27 s). The Tree lane's read after a
+  2.4 times headroom over 0.83 s) and the first review shell with the Fix counts within 11,700
+  (about 5,300, the same 2.2 times headroom; 23,000 over about 10,300 before #683). The shell after
+  a decision on 8,500 findings in 13 repositories stays within 5,000 (about 2,500 to 3,000, about
+  8,500 before #683) and one fold of 20,000 Fixes within 1,700 (about 720), with a count of the
+  rows and Fixes it looks at besides. The Tree lane's read after a
   decision on 8,500 findings in 13 repositories (the tree and the 300 rows of a rule) stays within
   750 (about 315 when quiet, about 1,430 with no kept review, #1172). Load slows both threads over
   the same window, so it moves the count far less than the wall time; code that does more work

@@ -3378,6 +3378,7 @@ mod tests {
     mod dependency_versions;
     mod dependency_via_fix;
     mod export_scale;
+    mod fix_fold_scale;
     mod related_citation;
 
     fn finding(rule_id: &str, path: &str, line: usize, severity: &str) -> Finding {
