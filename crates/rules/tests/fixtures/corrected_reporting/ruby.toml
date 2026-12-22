@@ -63,3 +63,11 @@ correct_text = "A controller concern is judged on having one clear responsibilit
 unsafe = "module OrderMisc, a model concern that only Order includes"
 unsafe_text = "single-use model concerns are inlined into the model"
 gone = ["large concerns or single-use concerns are flags", "every remaining Concern is included by three"]
+
+[[case]]
+rule = "RUBY-TESTING-MOCK-AT-BOUNDARY-1"
+correct = "allow(Checkout).to receive(:new).and_return(instance_double(Checkout, call: true)) in a controller spec"
+correct_text = "or at the seam between major layers, such as a controller spec that replaces a service"
+unsafe = "double(charge: true) in place of a payment client"
+unsafe_text = "When a double is necessary, use a verifying form"
+gone = ["Introduce doubles only at system boundaries:", "it flags plain double("]
