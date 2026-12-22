@@ -436,6 +436,9 @@ pub struct CaseTally {
     pub case: String,
     /// The judged runs that found it.
     pub found: usize,
+    /// The runs that judged its key: those that inspected its app and its twin. A rule two keys
+    /// share is judged in a run of either, and a case counts only in the runs of its own key.
+    pub runs: usize,
     pub class: CaseClass,
 }
 
@@ -491,13 +494,13 @@ pub fn verdicts(
             Some(range) => (*range, RangeFrom::Corpus),
             None => (rule.severity, RangeFrom::Story),
         };
-        let planted: Vec<(String, CaseClass)> = keys
+        let planted: Vec<(&ResolvedKey, String, CaseClass)> = keys
             .iter()
             .flat_map(|k| k.cases.iter().map(move |c| (k, c)))
             .filter(|(_, c)| c.rule == id && c.expect == Expect::Finding)
             .map(|(k, c)| {
                 let severity = c.severity.unwrap_or(range.max);
-                (c.id.clone(), CaseClass::of(severity, k.sealed))
+                (k, c.id.clone(), CaseClass::of(severity, k.sealed))
             })
             .collect();
         // Not assessed is never a pass: a run that says the rule was not assessed in its app or
@@ -527,15 +530,31 @@ pub fn verdicts(
             .collect();
         let cases: Vec<CaseTally> = planted
             .iter()
-            .map(|(case, class)| CaseTally {
-                case: case.clone(),
-                found: judged
+            .map(|(key, case, class)| {
+                let of_key: Vec<&RuleRun> = judged
                     .iter()
-                    .filter(|(_, r)| r.found.iter().any(|f| &f.case == case))
-                    .count(),
-                class: *class,
+                    .filter(|(run, _)| !run.apps_not_in_run.contains(&key.app))
+                    .map(|(_, r)| *r)
+                    .collect();
+                CaseTally {
+                    case: case.clone(),
+                    found: of_key
+                        .iter()
+                        .filter(|r| r.found.iter().any(|f| &f.case == case))
+                        .count(),
+                    runs: of_key.len(),
+                    class: *class,
+                }
             })
             .collect();
+        // The fewest runs any case of the rule was judged in: the bar holds for every case. A
+        // case of a key no run inspected (a rule two keys share) is not judged and is left out.
+        let fewest = cases
+            .iter()
+            .map(|c| c.runs)
+            .filter(|n| *n > 0)
+            .min()
+            .unwrap_or(judged.len());
         let missed = judged
             .iter()
             .flat_map(|(run, r)| r.missed.iter().map(|m| (run.run.clone(), m.clone())))
@@ -552,23 +571,16 @@ pub fn verdicts(
         let severity_checked = found.len();
         let severity_outside = found.iter().filter(|f| !range.holds(&f.severity)).count();
 
-        let verdict = if judged.len() < runs_needed {
+        let verdict = if judged.len().min(fewest) < runs_needed {
             Verdict::NotEnoughRuns {
-                judged: judged.len(),
+                judged: judged.len().min(fewest),
                 bar: runs_needed,
             }
         } else {
             let mut reasons: Vec<String> = cases
                 .iter()
-                .filter(|c| c.class == CaseClass::Major && c.found < judged.len())
-                .map(|c| {
-                    format!(
-                        "{} found in {} of {}",
-                        c.case,
-                        c.found,
-                        super::runs(judged.len())
-                    )
-                })
+                .filter(|c| c.class == CaseClass::Major && c.found < c.runs)
+                .map(|c| format!("{} found in {} of {}", c.case, c.found, super::runs(c.runs)))
                 .collect();
             for (class, share, words) in [
                 (
@@ -579,7 +591,7 @@ pub fn verdicts(
                 (CaseClass::Minor, bar.minor_share, "medium and low cases"),
             ] {
                 let of_class: Vec<&CaseTally> = cases.iter().filter(|c| c.class == class).collect();
-                let tries = of_class.len() * judged.len();
+                let tries: usize = of_class.iter().map(|c| c.runs).sum();
                 let found: usize = of_class.iter().map(|c| c.found).sum();
                 // found / tries < share / 100, in whole numbers.
                 if tries > 0 && found * 100 < usize::from(share) * tries {

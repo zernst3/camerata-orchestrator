@@ -6,7 +6,8 @@ only when its planted cases are found in three real runs out of three and its tw
 
 - `apps/`: the apps and their twins. Each becomes a git repository of its own when built.
 - `keys/`: one key per app, outside every folder an inspection reads. Never copy key text into an
-  app.
+  app. A key whose app has its server in a repository of its own (`acme-arch-web` with
+  `acme-arch-api`) names the server and its twin in a `[with]` table.
 - `answers/`: the saved finder answers the playback test plays, one per planted case.
 - `unproven.txt`: the architecture rules of the library with no planted case yet. It may only
   shrink.
@@ -43,6 +44,10 @@ the held rows, export and save the package as `inspection.zip` in the run's fold
 finished from the saved run beside it. A package given without its saved run is told apart from
 other runs by the minute it started and the commits it read, and is named as not proven.
 
+A pair is inspected as two projects per run, the app with its server in `RUN/app` and the twins
+in `RUN/twin`, so the build prints two inspect lines per run for it, and its compare line joins the
+two state folders of a run with `+` (`RUN-1/app/state+RUN-1/twin/state`), read as one run.
+
 Then run the printed compare line, which reads the three state folders:
 
 ```bash
@@ -50,7 +55,8 @@ camerata arch-proof compare RUN-1/state RUN-2/state RUN-3/state --json NOTES.jso
 ```
 
 It prints each rule: passes the bar, below the bar (naming each case missed and each row wrongly
-reported) or not enough runs, and the severities against each rule's range. The bar is the table
+reported, and each place the check cannot follow where the run said nothing) or not enough
+runs, and the severities against each rule's range. It judges the keys its runs inspected only. The bar is the table
 of #1663: every open high and critical case in every run, sealed high and critical cases in 90 of
 100 tries, medium and low cases in 80 of 100, and nothing wrongly reported. `--bar`,
 `--sealed-share` and `--minor-share` change it. `--json` writes the

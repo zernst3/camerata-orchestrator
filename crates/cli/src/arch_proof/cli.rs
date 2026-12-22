@@ -6,13 +6,14 @@
 //! `build` exits `0` when every app was built and `2` otherwise.
 
 use std::collections::BTreeMap;
+use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
 use clap::Subcommand;
 use serde_json::Value;
 
 use super::build::build_apps;
-use super::judge::{judge_run, verdicts, Bar, CorpusRanges, MINOR_SHARE, SEALED_SHARE};
+use super::judge::{judge_run, verdicts, Bar, CorpusRanges, RunResult, MINOR_SHARE, SEALED_SHARE};
 use super::key::{clashes, load_keys, rules_of, ResolvedKey, Severity, SeverityRange};
 use super::proof::check_runs;
 use super::rows::run_from_path;
@@ -174,23 +175,43 @@ fn compare_with(
     slack: usize,
     built: Option<&BTreeMap<String, String>>,
 ) -> Result<Compared, ProofError> {
-    let loaded = keys_or_fail(keys, apps)?;
+    let all = keys_or_fail(keys, apps)?;
     let mut inputs = Vec::new();
     for (n, path) in runs.iter().enumerate() {
         let input = run_from_path(path)?;
         inputs.push((format!("run-{} ({})", n + 1, path.display()), input));
     }
     let not_proven = check_runs(&inputs, &camerata_rules::corpus_version(corpus), built)?;
-    let results: Vec<_> = inputs
-        .iter()
-        .map(|(name, input)| judge_run(name, input, &loaded, slack))
-        .collect();
+    let judge_all = |keys: &[ResolvedKey]| -> Vec<RunResult> {
+        inputs
+            .iter()
+            .map(|(name, input)| judge_run(name, input, keys, slack))
+            .collect()
+    };
+    let mut results = judge_all(&all);
+    // The runs are judged on the keys they inspected (a run of the shop says nothing of the web
+    // app): a key no run inspected is named and left out. When no run inspected any key, every
+    // key stays, so every rule reads "not enough runs" and the compare fails.
+    let (inspected, not_inspected): (Vec<ResolvedKey>, Vec<ResolvedKey>) = all
+        .into_iter()
+        .partition(|k| results.iter().any(|r| !r.apps_not_in_run.contains(&k.app)));
+    let (loaded, skipped) = if inspected.is_empty() {
+        (not_inspected, Vec::new())
+    } else {
+        if !not_inspected.is_empty() {
+            results = judge_all(&inspected);
+        }
+        let skipped: Vec<String> = not_inspected.into_iter().map(|k| k.app).collect();
+        (inspected, skipped)
+    };
     let ranges = corpus_ranges(corpus, rules_of(&loaded).keys());
     let judged = verdicts(&results, &loaded, &ranges, bar);
     let mut text = report::text(&results, &judged, bar.runs);
+    for app in &skipped {
+        let _ = writeln!(text, "not judged: no run inspected {app} and its twin");
+    }
     for line in &not_proven {
-        text.push_str(line);
-        text.push('\n');
+        let _ = writeln!(text, "{line}");
     }
     let mut json = report::json(&results, &judged, &bar);
     json["not_proven"] = Value::from(not_proven);

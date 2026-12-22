@@ -408,7 +408,8 @@ fn answer_lines() -> Vec<(arch_proof_kit::Answer, usize)> {
 fn on(lines: &Lines, app: &str, path: &str, line: usize) -> bool {
     lines.app == app
         && lines.file == path
-        && line + DEFAULT_SLACK >= lines.first && line <= lines.last + DEFAULT_SLACK
+        && line + DEFAULT_SLACK >= lines.first
+        && line <= lines.last + DEFAULT_SLACK
 }
 
 #[test]
@@ -424,7 +425,9 @@ fn the_saved_answers_find_every_planted_case_and_nothing_else() {
         let hit = key.cases.iter().find(|c| {
             c.expect == Expect::Finding
                 && c.rule == answer.label
-                && c.places.iter().any(|p| on(p, &answer.app, &answer.path, *line))
+                && c.places
+                    .iter()
+                    .any(|p| on(p, &answer.app, &answer.path, *line))
         });
         let case = hit.unwrap_or_else(|| {
             panic!(
@@ -566,5 +569,8 @@ fn the_proof_plants_a_place_the_check_cannot_follow() {
         .filter(|c| c.expect == Expect::NotFollowed)
         .map(|c| c.id.as_str())
         .collect();
-    assert!(!not_followed.is_empty(), "no key plants a place not followed");
+    assert!(
+        !not_followed.is_empty(),
+        "no key plants a place not followed"
+    );
 }

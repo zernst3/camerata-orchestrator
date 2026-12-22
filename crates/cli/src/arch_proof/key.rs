@@ -100,7 +100,7 @@ pub enum Expect {
     /// A trap: code that looks wrong and is right. Nothing may be reported there.
     NoFinding,
     /// A place the check cannot follow (an address put together while the app runs): the run
-    /// must say so there, with a reason, and report nothing (#1663, stricter point 6).
+    /// must say so there with a reason and report nothing (#1663, stricter point 6).
     NotFollowed,
 }
 

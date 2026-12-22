@@ -280,6 +280,24 @@ fn a_row_in_the_server_twin_is_wrong() {
 }
 
 #[test]
+fn a_row_in_the_app_at_the_path_and_line_of_a_server_place_finds_nothing() {
+    // An app and its server often share paths (two `src/index.ts`): the place is the server's.
+    let (_dir, key) = resolved();
+    let rows = vec![row(
+        "acme/acme-w",
+        "routes/orders.js",
+        5,
+        "ARCH-EXAMPLE-1",
+        "medium",
+    )];
+    let result = judge_run("r", &all_four(rows), &[key], 0);
+    let rule = rule_of(&result);
+    assert!(rule.found.is_empty(), "{rule:?}");
+    assert_eq!(rule.wrong.len(), 1, "{rule:?}");
+    assert_eq!(rule.wrong[0].app, "acme-w");
+}
+
+#[test]
 fn a_run_without_the_server_or_its_twin_does_not_judge_the_key() {
     let (_dir, key) = resolved();
     let mut input = all_four(perfect_pair_rows());
@@ -545,5 +563,110 @@ fn a_key_of_one_app_keeps_one_inspection_a_run() {
     assert_eq!(
         super::cli::compare_command_of(&key, &["/runs/1"], "/n.json"),
         super::cli::compare_command(&["/runs/1"], "/n.json")
+    );
+}
+
+// ── A rule two keys share ──────────────────────────────────────────────────────────────────
+
+#[test]
+fn a_case_counts_only_in_the_runs_that_inspected_its_key() {
+    let (_dir, pair) = resolved();
+    let one = super::tests_judge::key();
+    let keys = [one, pair];
+    // Run 1 inspected the pair only, run 2 the single app only; each found all of its own.
+    let pair_run = judge_run("run-1", &all_four(perfect_pair_rows()), &keys, 0);
+    let single = super::tests_judge::both(super::tests_judge::perfect_rows());
+    let single_run = judge_run("run-2", &single, &keys, 3);
+    let v = verdicts(&[pair_run, single_run], &keys, &Default::default(), 1)
+        .into_iter()
+        .find(|v| v.rule == "ARCH-EXAMPLE-1")
+        .unwrap();
+    assert_eq!(v.verdict, Verdict::Passes, "{v:?}");
+    for c in &v.cases {
+        assert_eq!((c.found, c.runs), (1, 1), "{c:?}");
+    }
+    // At a bar of two, each case was judged in one run only.
+    let v = verdicts(
+        &[
+            judge_run("run-1", &all_four(perfect_pair_rows()), &keys, 0),
+            judge_run("run-2", &single, &keys, 3),
+        ],
+        &keys,
+        &Default::default(),
+        2,
+    )
+    .into_iter()
+    .find(|v| v.rule == "ARCH-EXAMPLE-1")
+    .unwrap();
+    assert_eq!(v.verdict, Verdict::NotEnoughRuns { judged: 1, bar: 2 });
+}
+
+#[test]
+fn a_case_of_a_key_no_run_inspected_is_not_judged_and_does_not_hold_the_rule_back() {
+    let (_dir, pair) = resolved();
+    let keys = [super::tests_judge::key(), pair];
+    let single = super::tests_judge::both(super::tests_judge::perfect_rows());
+    let runs = [judge_run("run-1", &single, &keys, 3)];
+    let v = verdicts(&runs, &keys, &Default::default(), 1)
+        .into_iter()
+        .find(|v| v.rule == "ARCH-EXAMPLE-1")
+        .unwrap();
+    assert_eq!(v.verdict, Verdict::Passes, "{v:?}");
+    let pair_case = v
+        .cases
+        .iter()
+        .find(|c| c.case == "removed-address")
+        .unwrap();
+    assert_eq!(pair_case.runs, 0);
+    let out = super::report::text(&runs, &[v], 1);
+    assert!(
+        out.contains("  removed-address not judged: no run inspected its key"),
+        "{out}"
+    );
+}
+
+#[test]
+fn a_compare_judges_the_rules_of_the_keys_its_runs_inspected() {
+    let dir = tempfile::tempdir().unwrap();
+    let apps = dir.path().join("apps");
+    super::tests_key::good_apps(&apps);
+    pair_apps(&apps);
+    let keys = dir.path().join("keys");
+    std::fs::create_dir_all(&keys).unwrap();
+    std::fs::write(keys.join("a.toml"), super::tests_key::GOOD).unwrap();
+    std::fs::write(
+        keys.join("b.toml"),
+        PAIR.replace("ARCH-EXAMPLE-1", "ARCH-EXAMPLE-9"),
+    )
+    .unwrap();
+    let run = dir.path().join("run.json");
+    let rows = json!([
+        { "repo": "acme/acme-x", "path": "src/a.ts", "line": 3, "rule_id": "ARCH-EXAMPLE-1",
+          "severity": "high", "kind": "defect" },
+        { "repo": "acme/acme-x-right", "path": "src/a.ts", "line": 1, "rule_id": "SEC-ONE-1",
+          "severity": "low", "kind": "defect" },
+    ]);
+    std::fs::write(&run, rows.to_string()).unwrap();
+    let done = super::cli::compare(
+        &[run],
+        &keys,
+        &apps,
+        &camerata_rules::RuleSet::default(),
+        1,
+        3,
+    )
+    .unwrap();
+    assert!(done.all_pass, "{}", done.text);
+    assert!(
+        done.json["rules"].get("ARCH-EXAMPLE-9").is_none(),
+        "{}",
+        done.json
+    );
+    // The run is judged on the key it inspected only, so it is not said to have missed the other.
+    assert!(!done.text.contains("did not inspect"), "{}", done.text);
+    assert!(
+        done.text.contains("not judged: no run inspected acme-w"),
+        "{}",
+        done.text
     );
 }

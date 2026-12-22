@@ -64,12 +64,16 @@ pub fn text(runs: &[RunResult], verdicts: &[RuleVerdict], bar: usize) -> String 
             verdict_words(&v.verdict)
         );
         for c in &v.cases {
+            if c.runs == 0 {
+                let _ = writeln!(out, "  {} not judged: no run inspected its key", c.case);
+                continue;
+            }
             let _ = writeln!(
                 out,
                 "  {} found in {} of {} ({})",
                 c.case,
                 c.found,
-                super::runs(v.runs_judged),
+                super::runs(c.runs),
                 c.class.words()
             );
         }
@@ -173,7 +177,7 @@ pub fn json(runs: &[RunResult], verdicts: &[RuleVerdict], bar: &Bar) -> Value {
             .map(|c| {
                 (
                     c.case.clone(),
-                    json!({ "found": c.found, "class": c.class.words() }),
+                    json!({ "found": c.found, "runs": c.runs, "class": c.class.words() }),
                 )
             })
             .collect();
