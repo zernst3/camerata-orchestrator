@@ -89,7 +89,7 @@ async fn money_as_a_whole_number_of_cents_is_exact() {
             "never by binary floating-point",
             "not REAL or DOUBLE",
             "A string is not a substitute",
-            "Code that multiplies or divides every currency by 100 is a fault",
+            "ARCH-CURRENCY-CONSISTENCY-1: that rule, and not this one, reports code that multiplies or divides every currency by 100",
         ],
         gone: &[
             "integer-cents representations are not substitutes",
@@ -473,9 +473,6 @@ async fn a_librarys_default_place_for_the_login_is_one_low_problem() {
     .await;
 }
 
-/// Supabase's cookies are not HttpOnly, so no text may sell them as the cure.
-#[tokio::test]
-async fn the_advice_never_says_that_library_cookies_make_the_login_safe() {
 /// The browser attaches a cookie by itself, so whoever follows the fix needs the next step in the
 /// same text (B3 of PR 1708).
 #[tokio::test]
@@ -509,6 +506,9 @@ async fn the_rotation_rule_cites_the_two_entries_that_replaced_cwe_613() {
     assert!(!urls.iter().any(|u| u.contains("/613.")), "{urls:?}");
 }
 
+/// Supabase's cookies are not HttpOnly, so no text may sell them as the cure.
+#[tokio::test]
+async fn the_advice_never_says_that_library_cookies_make_the_login_safe() {
     let corpus = corpus().await;
     let r = corpus
         .get_by_id("UI-AUTH-TOKEN-STORAGE-1")
@@ -542,9 +542,6 @@ const PLANTED: &[Planted] = &[
         ],
     },
     Planted {
-        rule: "ARCH-TOKEN-REFRESH-ROTATION-1",
-        right_code: include_str!("fixtures/corpus_fix_architecture/rotation_default_right.toml"),
-    Planted {
         rule: "UI-AUTH-TOKEN-STORAGE-1",
         right_code: include_str!(
             "fixtures/corpus_fix_architecture/login_other_library_default_right.ts"
@@ -557,6 +554,9 @@ const PLANTED: &[Planted] = &[
             "cacheLocation: \"localstorage\"",
         )],
     },
+    Planted {
+        rule: "ARCH-TOKEN-REFRESH-ROTATION-1",
+        right_code: include_str!("fixtures/corpus_fix_architecture/rotation_default_right.toml"),
         unsafe_code: include_str!("fixtures/corpus_fix_architecture/rotation_off_unsafe.toml"),
         fault: &[(
             "enable_refresh_token_rotation = false",
@@ -564,17 +564,17 @@ const PLANTED: &[Planted] = &[
         )],
     },
     Planted {
-        rule: "ARCH-EXACT-DECIMALS-1",
+        rule: "ARCH-CURRENCY-CONSISTENCY-1",
         right_code: include_str!("fixtures/corpus_fix_architecture/yen_right.ts"),
         unsafe_code: include_str!("fixtures/corpus_fix_architecture/yen_unsafe.ts"),
         fault: &[
             (
                 "amount * 100",
-                "multiplies or divides every currency by 100",
+                "explicitly branches on whether the currency is zero-decimal",
             ),
             (
                 "amount / 100",
-                "multiplies or divides every currency by 100",
+                "explicitly branches on whether the currency is zero-decimal",
             ),
         ],
     },
