@@ -184,7 +184,11 @@ fn save_the_inspection(project: &SeededProject) {
 
 /// Open the saved inspection's Queue.
 fn open_saved_queue() -> Stack {
-    let stack = Stack::open_app(QUEUE_CONTROLS);
+    open_queue_of(Stack::open_app(QUEUE_CONTROLS))
+}
+
+/// Open the Queue of the saved inspection in `stack`, from the Projects home.
+fn open_queue_of(stack: Stack) -> Stack {
     stack.wait_text(".pg-card-name", "Acme Portal");
     stack.click("[data-test='open-project']", "");
     let before = stack.mark();
@@ -402,7 +406,10 @@ fn an_evidenced_rule_option_row_is_as_tall_as_one_without_evidence() {
 #[test]
 fn false_positive_all_asks_for_a_reason_before_anything_moves() {
     let stack = open_saved_queue();
-    stack.click("[data-control=\"queue-hdr-false-positive-all\"]", "");
+    stack.click(
+        "[data-control=\"queue-hdr-false-positive-all\"]:not([disabled])",
+        "",
+    );
     stack.wait_for("the reason prompt", "T.count('textarea') > 0");
     stack.assert_no_model_calls();
 }
@@ -419,7 +426,43 @@ fn review_stacked_opens_the_stack_and_esc_closes_it() {
 #[test]
 fn confirm_all_on_the_header_moves_the_rules_rows_out_of_unresolved() {
     let stack = open_saved_queue();
-    stack.click("[data-control=\"queue-hdr-confirm-all\"]", "");
+    confirm_all(&stack);
+    stack.assert_no_model_calls();
+}
+
+/// The decision store answers late: the reviewer's first possible **Confirm all** is stored and
+/// stays on the screen, never undone by that answer.
+#[test]
+fn confirm_all_is_kept_and_stored_when_the_decision_store_answers_late() {
+    let late = std::time::Duration::from_secs(2);
+    let stack = open_queue_of(Stack::open_app_holding(QUEUE_CONTROLS, "/decisions", late));
+    confirm_all(&stack);
+    stack.wait_for_store("the three decisions", "decisions", |held| {
+        held["decisions"].as_array().is_some_and(|all| {
+            all.iter()
+                .filter(|d| {
+                    d["state"] == "confirmed"
+                        && d["key"].as_str().is_some_and(|k| k.contains("src/api.rs"))
+                })
+                .count()
+                == 3
+        })
+    });
+    assert!(
+        stack.js_bool("document.body.innerText.includes('Confirmed 3')"),
+        "the decisions stay on the screen: {}",
+        stack.page_text()
+    );
+    stack.assert_no_model_calls();
+}
+
+/// Press **Confirm all** on the API-1 header, once the release gate has answered (the button is
+/// off until then), and wait for its three rows to be in Confirmed.
+fn confirm_all(stack: &Stack) {
+    stack.click(
+        "[data-control=\"queue-hdr-confirm-all\"]:not([disabled])",
+        "",
+    );
     stack.wait_for(
         "the rule's rows left Unresolved",
         "T.count('.queue-hdr[data-rule=\"API-1\"]') === 0",
@@ -430,7 +473,6 @@ fn confirm_all_on_the_header_moves_the_rules_rows_out_of_unresolved() {
         "the Confirmed view counts the three rows: {}",
         stack.page_text()
     );
-    stack.assert_no_model_calls();
 }
 
 /// Click the API-1 header's Option button. The button is scrolled into view first, and what sits

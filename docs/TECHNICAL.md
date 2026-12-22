@@ -10892,6 +10892,33 @@ prompt is the Queue's own `QueueReasonPrompt`, whose
 `ToolbarReasonPrompt` carries the rows by value (snapshotted when the prompt opens). Keys act on
 the checked cards of the page on screen.
 
+*Reads that land late never undo a decision.* The results screen makes its reads side by side (the
+saved review, the open project, the decision store, the release gate) and their answers land in any
+order. Four rules keep a decision safe:
+
+- **The Queue waits for the decision store.** Until the first read answers
+  (`decision_availability` is `None`) the Queue says "Reading your decisions" and draws no table, so
+  a row decided earlier is never offered again and no decision is made before the answer that would
+  replace it.
+- **A decision made while Retry reads the store goes over the answer.** `apply_decision_load` lays
+  what changed on the screen meanwhile (`camerata_ui_core::decisions::changes_since`) over what it
+  read; the write-through then stores it like any other.
+- **The export panel reads the gate of the open project.** `ExportGateHost` mounts one keyed child
+  per project and inspection. The child keeps the reads it mounted with, so without the key a panel
+  drawn before the project was known asked for a blank project's gate for as long as the screen was
+  up and every group decision was refused. `HeldRows::read` (`GateRead`) says how the last read
+  went: while it is `Reading` the header's **Confirm all** and **False positive all** are off; when
+  it is `Failed` a group action is refused aloud and has the gate read again.
+- **Only the newest read of a view is shown.** Every review view (the shell's counts, the gate, the
+  tree and each rule's rows, the Escalations, the Engine Check) is read again after a decision.
+  `camerata_ui_core::latest_read::LatestReads` numbers the reads of a view, and an answer to any but
+  the newest is dropped.
+
+Tests: `crates/ui/src/cockpit/scan/decision_load_tests.rs` (each read held back in turn, over a stub
+store that records what it was sent), `crates/ui/src/cockpit/stale_read_tests.rs` (two decisions, the
+older read lands last) and the click-through
+`confirm_all_is_kept_and_stored_when_the_decision_store_answers_late`.
+
 *The pane's prompt is bound to its row.* The pane's reason prompt commits to whichever row the
 cursor is on, so a table row click while it is open (which moves the cursor) would send the
 sentence typed for row A to row B. `on_row_click` therefore refuses while the pane's prompt is
