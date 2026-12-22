@@ -151,6 +151,7 @@ pub const CAMERATA_CRATES: &[&str] = &[
     "orchestrator",
     "persistence",
     "preview",
+    "process-tree",
     "rules",
     "scaffold",
     "secrets",

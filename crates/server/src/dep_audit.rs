@@ -989,13 +989,18 @@ async fn run_dep_audit_core(
     // lockfiles osv-scanner can be slow, but an unbounded wait blocks the scan
     // (and any test exercising `audit_repos`) indefinitely.  120 s is generous
     // for a real repo; in practice osv-scanner on typical projects takes < 10 s.
+    // Through the process tree (#867): on the timeout the dropped wait kills osv-scanner and
+    // everything it started.
     let mut cmd = tokio::process::Command::new(&bin_str);
     camerata_api_types::claude_cli::scrub_credentials_env(cmd.as_std_mut());
-    cmd.args(osv_args(scan_dir))
-        .env("PATH", path_env)
-        .envs(crate::scan_mirror::git_ceiling_for(scan_dir).map(|c| ("GIT_CEILING_DIRECTORIES", c)))
-        .kill_on_drop(true);
-    let result = tokio::time::timeout(Duration::from_secs(120), cmd.output()).await;
+    cmd.args(osv_args(scan_dir)).env("PATH", path_env).envs(
+        crate::scan_mirror::git_ceiling_for(scan_dir).map(|c| ("GIT_CEILING_DIRECTORIES", c)),
+    );
+    let result = tokio::time::timeout(
+        Duration::from_secs(120),
+        camerata_process_tree::TreeCommand::output_tree(&mut cmd),
+    )
+    .await;
 
     let output = match result {
         Ok(Ok(o)) => o,

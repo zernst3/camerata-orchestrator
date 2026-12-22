@@ -22,6 +22,8 @@ workspace = true
 test-support = []
 
 [dependencies]
+# Every child process starts through the process tree, so a stop reaches what it started (#867).
+camerata-process-tree = { path = "../process-tree" }
 # Pure-serde wire DTOs (Phase A): `LlmResponse`, the credential wire shapes + name
 # consts + `CredentialError`, the registry wire shapes, and `DEFAULT_MODEL`.
 camerata-api-types = { path = "../api-types" }

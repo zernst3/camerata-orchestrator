@@ -69,11 +69,11 @@ pub fn semgrep_unavailable_reason(env: &ToolEnv) -> Option<String> {
 }
 
 /// A command for a program of the semgrep install: the child `PATH`, no user site packages, no
-/// inherited Python settings.
+/// inherited Python settings. Its callers start it through the process tree (#867), so pip and
+/// the processes it starts stop together.
 fn python_child(env: &ToolEnv, program: &Path) -> tokio::process::Command {
     let mut cmd = tokio::process::Command::new(program);
-    cmd.kill_on_drop(true)
-        .env("PATH", env.child_path())
+    cmd.env("PATH", env.child_path())
         .env("PYTHONNOUSERSITE", "1")
         .env_remove("PYTHONHOME")
         .env_remove("PYTHONPATH")
@@ -124,7 +124,8 @@ pub(crate) async fn semgrep_trees_unchanged(env: &ToolEnv) -> Result<(), Provisi
 }
 
 async fn run_step(mut cmd: tokio::process::Command, what: &str) -> Result<(), ProvisionError> {
-    let out = cmd.output().await?;
+    use camerata_process_tree::TreeCommand;
+    let out = cmd.output_tree().await?;
     if out.status.success() {
         return Ok(());
     }
