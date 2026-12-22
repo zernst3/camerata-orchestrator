@@ -75,7 +75,7 @@ name = "clickthrough_run_delete_source"
 path = "tests/clickthrough_run_delete_source.rs"
 required-features = ["liveview-review"]
 
-# #906: the Projects home's list of command line runs outside every project, and Delete source
+# #906: the Projects home's list of runs outside every project, and Delete source
 # from it. Its own binary, for the same reason.
 [[test]]
 name = "clickthrough_outside_runs"
@@ -108,6 +108,13 @@ required-features = ["liveview-review"]
 [[test]]
 name = "clickthrough_det_only_no_key"
 path = "tests/clickthrough_det_only_no_key.rs"
+required-features = ["liveview-review"]
+
+# #1115: from a changed-install refusal, through the Reinstall button, to a clean tools part on
+# resume. Its own binary, so it adds no lines to tests/clickthrough.rs.
+[[test]]
+name = "clickthrough_tool_reinstall"
+path = "tests/clickthrough_tool_reinstall.rs"
 required-features = ["liveview-review"]
 
 [[test]]

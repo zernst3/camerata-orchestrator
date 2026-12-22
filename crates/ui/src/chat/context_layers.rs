@@ -132,8 +132,28 @@ pub(crate) struct GateProvenanceLite {
 pub(super) struct DevelopmentContextResponse {
     #[serde(default)]
     pub(super) ok: bool,
+    /// The active project the units were read for (#1218); `None` when no project is active or
+    /// an older server omits the field.
+    #[serde(default)]
+    pub(super) project_id: Option<String>,
     #[serde(default)]
     pub(super) units_of_work: Vec<UowSnapshot>,
+}
+
+/// Why the development context cannot serve `project_id`, or `None` when it can.
+pub(super) fn context_project_mismatch(project_id: &str, returned: Option<&str>) -> Option<String> {
+    if project_id.is_empty() {
+        return Some("the chat context names no project".to_string());
+    }
+    match returned.filter(|id| !id.is_empty()) {
+        None => Some(format!(
+            "the development context named no project, so {project_id:?} is not confirmed"
+        )),
+        Some(id) if id == project_id => None,
+        Some(id) => Some(format!(
+            "the development context is for {id:?}, not the {project_id:?} the chat context names"
+        )),
+    }
 }
 
 /// Derive a short `gate_status` label from a UoW snapshot for display + prompt injection.
@@ -145,40 +165,46 @@ fn gate_status_label(snap: &UowSnapshot) -> &'static str {
     }
 }
 
-/// Fetch the UoW snapshots of project `project_id` from `GET /api/development/context`.
+/// Fetch the UoW snapshots of project `project_id`.
 ///
-/// The development state is read in two steps: the state itself, then the active project. The
-/// state is added only when the active project is `project_id` (the project the chat context
-/// names), so a switch of the active project between the two reads adds no state rather than
-/// another project's (#1168). A mismatch logs the reason and returns `None`.
+/// The context response's `project_id` is checked in the same read (#1218): a mismatch, or a
+/// missing id, logs the reason and returns `None`. When the context endpoint is unavailable, the
+/// legacy `GET /api/uow` fallback keeps the second read of the active project (#1168, PO ruling
+/// 2026-12-16).
 pub(super) async fn fetch_uow_snapshot(project_id: &str) -> Option<Vec<UowSnapshot>> {
-    let snaps = read_development_state().await?;
+    if let Some(ctx) = read_development_context().await {
+        return match context_project_mismatch(project_id, ctx.project_id.as_deref()) {
+            None => Some(ctx.units_of_work),
+            Some(why) => {
+                eprintln!("[camerata-ui] chat: development state refused: {why}");
+                None
+            }
+        };
+    }
+    let snaps = read_legacy_uow().await?;
     active_project_for("development state", project_id).await?;
     Some(snaps)
 }
 
-/// Read the UoW snapshots from `GET /api/development/context`.
-///
-/// Falls back to `GET /api/uow` when the dedicated context endpoint is not yet
-/// available (server branches merge separately). Both return the same wire
-/// shape for the fields we need.
-async fn read_development_state() -> Option<Vec<UowSnapshot>> {
-    // The dedicated context endpoint returns the OBJECT wrapper
-    // `{"ok": true, "units_of_work": [...]}` — parse it as such (see
-    // `DevelopmentContextResponse`). Parsing it as a bare array was the bug that
-    // silently emptied development-state grounding.
+/// Read `GET /api/development/context`. `None` when the endpoint is unavailable or does not
+/// answer `ok: true`.
+async fn read_development_context() -> Option<DevelopmentContextResponse> {
     let dev_url = format!("{}/api/development/context", crate::bff_base());
-    if let Ok(resp) = reqwest::get(&dev_url).await {
-        if resp.status().is_success() {
-            if let Ok(wrapped) = resp.json::<DevelopmentContextResponse>().await {
-                if wrapped.ok {
-                    return Some(wrapped.units_of_work);
-                }
-            }
-        }
+    let resp = reqwest::get(&dev_url).await.ok()?;
+    if !resp.status().is_success() {
+        return None;
     }
-    // Last-resort fallback: the legacy /api/uow endpoint returns a bare array of
-    // the full UnitOfWork (a superset of UowSnapshot; serde(default) covers extras).
+    let wrapped = resp.json::<DevelopmentContextResponse>().await.ok()?;
+    if wrapped.ok {
+        Some(wrapped)
+    } else {
+        None
+    }
+}
+
+/// Read the legacy `GET /api/uow` bare array of the full UnitOfWork (a superset of `UowSnapshot`;
+/// `serde(default)` covers extras).
+async fn read_legacy_uow() -> Option<Vec<UowSnapshot>> {
     reqwest::get(format!("{}/api/uow", crate::bff_base()))
         .await
         .ok()?

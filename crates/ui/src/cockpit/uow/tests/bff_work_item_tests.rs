@@ -156,14 +156,15 @@ async fn assign_work_item_posts_login_and_returns_updated_assignees() {
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
     let out = super::assign_work_item("github:o/r#20", "octocat").await;
 
-    let result = out.expect("assign result");
+    let result = out.done().expect("assign result");
     assert_eq!(result.assignees, vec!["octocat".to_string()]);
     assert_eq!(result.updated_at, "2026-07-06T08:00:00Z");
 }
 
 #[tokio::test]
 #[serial_test::serial(process_env)]
-async fn assign_work_item_returns_none_when_not_ok() {
+async fn assign_work_item_fails_when_not_ok() {
+    use crate::delivery_notice::Delivery;
     use wiremock::matchers::{method, path};
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
@@ -180,8 +181,36 @@ async fn assign_work_item_returns_none_when_not_ok() {
     let out = super::assign_work_item("github:o/r#20", "octocat").await;
 
     assert!(
-        out.is_none(),
-        "ok:false must map to None so the caller toasts"
+        matches!(out, Delivery::Failed),
+        "ok:false must map to Failed so the caller toasts"
+    );
+}
+
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn assign_work_item_reads_a_delivery_refusal_as_refused() {
+    use crate::delivery_notice::{Delivery, NOTICE};
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/api/workitems/assign"))
+        .respond_with(ResponseTemplate::new(409).set_body_json(serde_json::json!({
+            "ok": false,
+            "refused": "client_delivery",
+            "message": NOTICE,
+            "error": NOTICE,
+        })))
+        .mount(&server)
+        .await;
+
+    let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
+    let out = super::assign_work_item("github:o/r#20", "octocat").await;
+
+    assert!(
+        matches!(out, Delivery::Refused(ref notice) if notice == NOTICE),
+        "a client-delivery refusal carries the server's notice"
     );
 }
 
@@ -511,7 +540,10 @@ async fn post_publish_ok_on_2xx() {
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
     let out = super::post_publish("CAM-1", "o/r").await;
 
-    assert!(matches!(out, PublishOutcome::Ok));
+    assert!(matches!(
+        out,
+        crate::delivery_notice::Delivery::Done(PublishOutcome::Ok)
+    ));
 }
 
 #[tokio::test]
@@ -534,9 +566,47 @@ async fn post_publish_rejected_uses_error_field() {
     let out = super::post_publish("CAM-1", "o/r").await;
 
     match out {
-        PublishOutcome::Rejected(r) => assert_eq!(r, "title required"),
+        crate::delivery_notice::Delivery::Done(PublishOutcome::Rejected(r)) => {
+            assert_eq!(r, "title required")
+        }
         _ => panic!("a 400 must map to Rejected"),
     }
+}
+
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn post_publish_refusal_is_a_delivery_refusal() {
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/api/uow/CAM-1/publish"))
+        .respond_with(
+            ResponseTemplate::new(409)
+                .set_body_json(crate::delivery_notice::click_support::refusal_body()),
+        )
+        .mount(&server)
+        .await;
+
+    let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
+    let out = super::post_publish("CAM-1", "o/r").await;
+
+    match out {
+        crate::delivery_notice::Delivery::Refused(notice) => {
+            assert_eq!(notice, crate::delivery_notice::NOTICE)
+        }
+        _ => panic!("a 409 refusal must map to Delivery::Refused"),
+    }
+}
+
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn post_publish_transport_failure_is_failed() {
+    let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", "http://127.0.0.1:1");
+    let out = super::post_publish("CAM-1", "o/r").await;
+
+    assert!(matches!(out, crate::delivery_notice::Delivery::Failed));
 }
 
 // ── refresh_work_item: unwraps the { item } envelope ────────────────────────
@@ -612,7 +682,7 @@ async fn comment_on_work_item_none_when_not_ok() {
     assert!(out.is_none());
 }
 
-// ── set_work_item_parent: ok → Ok(()), else Err(message) ────────────────────
+// ── set_work_item_parent: ok → Ok(()), refusal → the notice, else Err(message) ──
 #[tokio::test]
 #[serial_test::serial(process_env)]
 async fn set_work_item_parent_ok() {
@@ -633,7 +703,7 @@ async fn set_work_item_parent_ok() {
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
     let out = super::set_work_item_parent("wi-1", "42").await;
 
-    assert!(out.is_ok());
+    assert_eq!(out.done(), Some(Ok(())));
 }
 
 #[tokio::test]
@@ -655,7 +725,41 @@ async fn set_work_item_parent_err_uses_message() {
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
     let out = super::set_work_item_parent("wi-1", "42").await;
 
-    assert_eq!(out.unwrap_err(), "no such parent");
+    assert_eq!(out.done(), Some(Err("no such parent".to_string())));
+}
+
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn set_work_item_parent_refusal_is_the_notice() {
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/api/workitems/set-parent"))
+        .respond_with(
+            ResponseTemplate::new(409)
+                .set_body_json(crate::delivery_notice::click_support::refusal_body()),
+        )
+        .mount(&server)
+        .await;
+
+    let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
+    let out = super::set_work_item_parent("wi-1", "42").await;
+
+    assert_eq!(
+        out,
+        crate::delivery_notice::Delivery::Refused(crate::delivery_notice::NOTICE.to_string())
+    );
+}
+
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn set_work_item_parent_transport_failure_is_failed() {
+    let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", "http://127.0.0.1:1");
+    let out = super::set_work_item_parent("wi-1", "42").await;
+
+    assert_eq!(out, crate::delivery_notice::Delivery::Failed);
 }
 
 // ── fetch_work_item_comments / _assignees: degrade to empty ─────────────────
@@ -808,7 +912,7 @@ async fn mark_investigation_reviewed_false_when_not_ok() {
     assert!(!ok);
 }
 
-// ── wire_ci_rules_tier: POST /api/onboard/ci-rules → Ok(url) / Err(message) ──
+// ── wire_ci_rules_tier: POST /api/onboard/ci-rules → Done(Ok(url)) / Done(Err(message)) / Refused ──
 #[tokio::test]
 #[serial_test::serial(process_env)]
 async fn wire_ci_rules_tier_sends_payload_and_returns_url() {
@@ -840,7 +944,7 @@ async fn wire_ci_rules_tier_sends_payload_and_returns_url() {
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
     let out = super::wire_ci_rules_tier("o/r", "mechanical", rules).await;
 
-    assert_eq!(out.unwrap(), "http://gh/issue/1");
+    assert_eq!(out.done(), Some(Ok("http://gh/issue/1".to_string())));
 }
 
 #[tokio::test]
@@ -862,5 +966,113 @@ async fn wire_ci_rules_tier_err_uses_message() {
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
     let out = super::wire_ci_rules_tier("o/r", "mechanical", Vec::new()).await;
 
-    assert_eq!(out.unwrap_err(), "repo not onboarded");
+    assert_eq!(out.done(), Some(Err("repo not onboarded".to_string())));
+}
+
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn wire_ci_rules_tier_refusal_is_the_delivery_notice() {
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/api/onboard/ci-rules"))
+        .respond_with(
+            ResponseTemplate::new(409)
+                .set_body_json(crate::delivery_notice::click_support::refusal_body()),
+        )
+        .mount(&server)
+        .await;
+
+    let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
+    let out = super::wire_ci_rules_tier("o/r", "mechanical", Vec::new()).await;
+
+    assert_eq!(
+        out,
+        crate::delivery_notice::Delivery::Refused(crate::delivery_notice::NOTICE.to_string())
+    );
+}
+
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn wire_ci_rules_tier_missing_url_is_an_error() {
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/api/onboard/ci-rules"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({ "ok": true })))
+        .mount(&server)
+        .await;
+
+    let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
+    let out = super::wire_ci_rules_tier("o/r", "mechanical", Vec::new()).await;
+
+    assert_eq!(
+        out.done(),
+        Some(Err("server returned ok but no url".to_string()))
+    );
+}
+
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn wire_ci_rules_tier_missing_message_uses_unknown_error() {
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/api/onboard/ci-rules"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({ "ok": false })))
+        .mount(&server)
+        .await;
+
+    let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
+    let out = super::wire_ci_rules_tier("o/r", "mechanical", Vec::new()).await;
+
+    assert_eq!(out.done(), Some(Err("unknown error".to_string())));
+}
+
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn wire_ci_rules_tier_unreadable_answer_keeps_the_reason() {
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/api/onboard/ci-rules"))
+        .respond_with(ResponseTemplate::new(200).set_body_string("not json"))
+        .mount(&server)
+        .await;
+
+    let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
+    let out = super::wire_ci_rules_tier("o/r", "mechanical", Vec::new()).await;
+
+    assert_eq!(
+        out.done(),
+        Some(Err(
+            "invalid response: error decoding response body".to_string()
+        ))
+    );
+}
+
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn wire_ci_rules_tier_send_error_keeps_the_reason() {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind a free port");
+    let port = listener.local_addr().expect("local addr").port();
+    drop(listener);
+    let base = format!("http://127.0.0.1:{port}");
+    let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", &base);
+    let out = super::wire_ci_rules_tier("o/r", "mechanical", Vec::new()).await;
+
+    assert_eq!(
+        out.done(),
+        Some(Err(format!(
+            "request failed: error sending request for url ({base}/api/onboard/ci-rules)"
+        )))
+    );
 }

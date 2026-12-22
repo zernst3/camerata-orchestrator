@@ -23,7 +23,9 @@ pub(super) fn DocsView() -> Element {
     // A link button elsewhere (the delivery notice, #785) asks for a section: show the User Guide
     // and scroll to the heading, once.
     use_effect(move || {
-        if let Some(heading) = *crate::delivery_notice::DOCS_SECTION.read() {
+        // Copied out first: a read held in the `if let` would still be held at the write below.
+        let asked = *crate::delivery_notice::DOCS_SECTION.read();
+        if let Some(heading) = asked {
             tab.set(DocsTab::UserGuide);
             let js = format!(
                 "setTimeout(function() {{ var hs = document.querySelectorAll('.docs-body h1, .docs-body h2, .docs-body h3'); \

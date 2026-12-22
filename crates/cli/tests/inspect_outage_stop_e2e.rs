@@ -130,6 +130,14 @@ struct Provider {
     invent: std::sync::atomic::AtomicBool,
     /// Set once the provider stopped the run ([`Self::stop_after`]).
     stopped: std::sync::atomic::AtomicBool,
+    /// The stage whose first submit is accepted (the batch is recorded) but loses its reply: a
+    /// transport error not marked `not_sent`, as when the connection drops after the request
+    /// reached the provider. Cleared when it fires.
+    lost_submit_reply: Mutex<Option<Stage>>,
+    /// When true, the next poll fails once in transport.
+    fail_next_poll: std::sync::atomic::AtomicBool,
+    /// How many polls failed in transport.
+    failed_polls: std::sync::atomic::AtomicUsize,
 }
 
 impl Provider {
@@ -145,7 +153,37 @@ impl Provider {
             stop_on: Mutex::new(None),
             invent: std::sync::atomic::AtomicBool::new(false),
             stopped: std::sync::atomic::AtomicBool::new(false),
+            lost_submit_reply: Mutex::new(None),
+            fail_next_poll: std::sync::atomic::AtomicBool::new(false),
+            failed_polls: std::sync::atomic::AtomicUsize::new(0),
         }
+    }
+
+    /// Make the next poll fail once in transport; the run's network wait retries it.
+    fn dropping_one_poll(self) -> Self {
+        self.fail_next_poll.store(true, Ordering::SeqCst);
+        self
+    }
+
+    /// Accept and record the first submit of `from`, then return a transport error whose reply
+    /// was lost (not marked `not_sent`).
+    fn losing_one_submit_reply(self, from: Stage) -> Self {
+        *self.lost_submit_reply.lock().unwrap() = Some(from);
+        self
+    }
+
+    fn failed_polls(&self) -> usize {
+        self.failed_polls.load(Ordering::SeqCst)
+    }
+
+    /// The custom ids of each accepted batch, in submission order.
+    fn batch_ids(&self) -> Vec<Vec<String>> {
+        self.batches
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|(_, items)| items.iter().map(|i| i.custom_id.clone()).collect())
+            .collect()
     }
 
     /// The operator's stop on the watched control, once, after the first answered request of the
@@ -380,8 +418,10 @@ fn request_of(item: &camerata_server::llm::BatchItem) -> LlmRequest {
 
 /// The same provider through the Message Batches API. A submit while the network is down is
 /// refused at connect (it never reached the provider, so the run may wait and send it again);
-/// a submit once the run stopped is counted in `after_stop`. Polls and fetches are free and
-/// always answer.
+/// a submit once the run stopped is counted in `after_stop`. With
+/// [`Provider::losing_one_submit_reply`] the batch is accepted and recorded, then the submit
+/// returns a transport error not marked `not_sent`. One poll can fail once in transport
+/// ([`Provider::dropping_one_poll`]).
 #[async_trait]
 impl camerata_server::ai_audit::BatchApi for Provider {
     fn has_api_key(&self) -> bool {
@@ -395,6 +435,28 @@ impl camerata_server::ai_audit::BatchApi for Provider {
     }
     async fn submit(&self, items: Vec<camerata_server::llm::BatchItem>) -> anyhow::Result<String> {
         let first = items.first().map(request_of);
+        let lost_from = *self.lost_submit_reply.lock().unwrap();
+        if let Some(from) = lost_from {
+            if first.as_ref().is_some_and(|r| stage_of(r) == from) {
+                *self.lost_submit_reply.lock().unwrap() = None;
+                let mut batches = self.batches.lock().unwrap();
+                let id = format!("msgbatch_acme_{}", batches.len());
+                batches.push((id.clone(), items));
+                drop(batches);
+                self.calls.lock().unwrap().push((from, false));
+                let mut f = camerata_server::failure::LlmCallFailure::new(
+                    FailureClass::Transport,
+                    "Anthropic API request failed: connection reset by peer after the batch was accepted",
+                );
+                f.retryable = true;
+                f.attempts = vec![camerata_server::failure::AttemptRecord {
+                    message: "error sending request: connection reset by peer".to_string(),
+                    not_sent: false,
+                    ..Default::default()
+                }];
+                return Err(anyhow::Error::new(f));
+            }
+        }
         if let Some(Err(e)) = first.as_ref().map(|r| self.respond(r)) {
             let mut f = camerata_server::failure::LlmCallFailure::new(
                 camerata_server::failure::classify_error(&e),
@@ -413,6 +475,20 @@ impl camerata_server::ai_audit::BatchApi for Provider {
         Ok(id)
     }
     async fn poll(&self, _batch_id: &str) -> anyhow::Result<camerata_server::llm::BatchStatus> {
+        if self.fail_next_poll.swap(false, Ordering::SeqCst) {
+            self.failed_polls.fetch_add(1, Ordering::SeqCst);
+            let mut f = camerata_server::failure::LlmCallFailure::new(
+                FailureClass::Transport,
+                "Anthropic API request failed: connection reset by peer",
+            );
+            f.retryable = true;
+            f.attempts = vec![camerata_server::failure::AttemptRecord {
+                message: "error sending request: connection reset by peer".to_string(),
+                not_sent: true,
+                ..Default::default()
+            }];
+            return Err(anyhow::Error::new(f));
+        }
         Ok(camerata_server::llm::BatchStatus {
             processing_status: "ended".to_string(),
             request_counts: Default::default(),
@@ -698,6 +774,36 @@ async fn reference_with(repos: usize, clones: bool) -> (Vec<String>, usize) {
     );
     assert_eq!(clock.now(), 0, "an uninterrupted run never waits");
     (findings_of(&export), llm.calls_of(Stage::GroupReview))
+}
+
+/// An uninterrupted batch-mode run over `repos` fixture repos: its findings and the custom ids
+/// of each accepted batch, in submission order.
+async fn batch_reference_with(repos: usize, clones: bool) -> (Vec<String>, Vec<Vec<String>>) {
+    let clock = ClockGuard::install();
+    let ws = Workspace::with(repos, clones);
+    let provider = Arc::new(Provider::new(&clock, None));
+    let seam = camerata_server::ai_audit::BatchSeam::new(provider.clone());
+    let control = Arc::new(camerata_server::operator_stop::RunControl::new());
+    provider.watch(&control);
+    let export = ws.export("batch-reference.zip");
+    let mut args = ws.args(&export);
+    args.batch = true;
+    args.realtime = false;
+    let outcome = ws
+        .run_on(&seam, args, control)
+        .await
+        .expect("the reference run completes");
+    assert!(
+        outcome.incomplete_reasons.is_empty(),
+        "{:?}",
+        outcome.incomplete_reasons
+    );
+    assert_eq!(clock.now(), 0, "an uninterrupted run never waits");
+    let batches = provider.batch_ids();
+    assert!(!batches.is_empty(), "the reference run used the batch path");
+    let findings = findings_of(&export);
+    assert!(!findings.is_empty(), "the reference run found something");
+    (findings, batches)
 }
 
 // ── A short drop costs minutes ───────────────────────────────────────────────────────────────
@@ -1319,4 +1425,111 @@ async fn a_long_drop_in_batch_mode_stops_the_run_and_submits_no_batch_after_the_
         "a batch was submitted (or a request sent) after the outage stop"
     );
     assert_eq!(provider.calls_of(Stage::GroupReview), 0);
+}
+
+/// A short drop in batch mode clears inside the network wait: the run finishes like an
+/// uninterrupted batch run, with one batch per submit. A submit whose reply is lost after the
+/// provider accepted the batch is not sent again.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn a_short_drop_in_batch_mode_finishes_like_an_uninterrupted_run_with_one_batch_per_submit() {
+    if !typst("a_short_drop_in_batch_mode") {
+        return;
+    }
+    let _poll = camerata_test_env::EnvGuard::set("CAMERATA_BATCH_POLL_SECS", "1");
+    let (want, want_batches) = batch_reference_with(1, false).await;
+    let clock = ClockGuard::install();
+    let ws = Workspace::new(1);
+    let wait = camerata_server::network_wait::NETWORK_WAIT_TOTAL.as_secs();
+    let drop_secs = wait / 4;
+    assert!(
+        drop_secs < wait,
+        "the drop is shorter than the network wait"
+    );
+    let provider = Arc::new(
+        Provider::new(
+            &clock,
+            Some(Fault::Drop {
+                from: Stage::Fix,
+                secs: drop_secs,
+            }),
+        )
+        .dropping_one_poll(),
+    );
+    let seam = camerata_server::ai_audit::BatchSeam::new(provider.clone());
+    let control = Arc::new(camerata_server::operator_stop::RunControl::new());
+    provider.watch(&control);
+    let export = ws.export("batch-short.zip");
+    let mut args = ws.args(&export);
+    args.batch = true;
+    args.realtime = false;
+    let outcome = ws
+        .run_on(&seam, args, control)
+        .await
+        .expect("the run waits and completes");
+    assert!(provider.refused() > 0, "the drop happened");
+    assert_eq!(
+        provider.failed_polls(),
+        1,
+        "one poll dropped and was retried"
+    );
+    assert!(
+        provider.calls_of(Stage::Fix) > 0,
+        "the drop reached the fix stage"
+    );
+    assert!(
+        clock.now() >= drop_secs,
+        "the run waited out the drop: {} s",
+        clock.now()
+    );
+    assert!(
+        clock.now() < wait,
+        "the drop cleared inside the network wait: {} s",
+        clock.now()
+    );
+    assert!(
+        outcome.incomplete_reasons.is_empty(),
+        "a short drop left the run incomplete: {:?}",
+        outcome.incomplete_reasons
+    );
+    assert!(!outcome.outage_stopped());
+    assert_eq!(outcome.exit_code(), 0);
+    assert_eq!(
+        findings_of(&export),
+        want,
+        "the same output as an uninterrupted run"
+    );
+    assert_eq!(
+        provider.batch_ids(),
+        want_batches,
+        "exactly one batch per submit: no batch was accepted twice"
+    );
+
+    // A submit that reached the provider and was accepted, with only its reply lost, is not
+    // sent again: the batch list still matches the reference, with no second batch for it.
+    let clock = ClockGuard::install();
+    let ws = Workspace::new(1);
+    let provider =
+        Arc::new(Provider::new(&clock, None).losing_one_submit_reply(Stage::GroupReview));
+    let seam = camerata_server::ai_audit::BatchSeam::new(provider.clone());
+    let control = Arc::new(camerata_server::operator_stop::RunControl::new());
+    provider.watch(&control);
+    let export = ws.export("batch-lost-reply.zip");
+    let mut args = ws.args(&export);
+    args.batch = true;
+    args.realtime = false;
+    let outcome = ws
+        .run_on(&seam, args, control)
+        .await
+        .expect("the run ends after the lost reply");
+    assert!(provider.refused() > 0, "the submit's reply was lost");
+    assert_eq!(
+        provider.batch_ids(),
+        want_batches,
+        "a submit that may have been accepted is not sent again"
+    );
+    assert!(
+        !outcome.incomplete_reasons.is_empty(),
+        "the lost reply left the group review incomplete rather than resubmitting it"
+    );
 }

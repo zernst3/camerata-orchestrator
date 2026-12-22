@@ -42,6 +42,8 @@ pub(in crate::cockpit) fn StoryAuthoringPanel(
     let mut message = use_signal(String::new);
     let mut sending = use_signal(|| false);
     let mut publishing = use_signal(|| false);
+    // The delivery notice under the publish button, cleared when it is clicked again (#1097).
+    let mut publish_notice = use_signal(|| Option::<String>::None);
 
     // ── Send model selector (mirrors the investigation control) ─────────────────
     // The model option list (same source the run controls use) and the chosen model for
@@ -325,51 +327,61 @@ pub(in crate::cockpit) fn StoryAuthoringPanel(
                                 option { value: "{r}", "{r}" }
                             }
                         }
-                        button {
-                            class: "btn-run",
-                            disabled: publishing() || !has_draft || target_repo().is_empty(),
-                            onclick: {
-                                let id = uow_id.clone();
-                                move |_| {
-                                    let id = id.clone();
-                                    let repo = target_repo();
-                                    let mut sel = sel;
-                                    let mut uows_refresh = uows_refresh;
-                                    let toasts = toasts;
-                                    publishing.set(true);
-                                    spawn(async move {
-                                        match post_publish(&id, &repo).await {
-                                            PublishOutcome::Ok => {
-                                                crate::toast::push_toast(
-                                                    toasts,
-                                                    crate::toast::ToastKind::Info,
-                                                    "Story published to the board and linked.".to_string(),
-                                                );
-                                                uows_refresh += 1;
-                                                // Re-select the SAME UoW id: it is now a linked UoW,
-                                                // so the dev controls render in place.
-                                                sel.set(GovDevSel::Uow(id.clone()));
+                        div { class: "delivery-control",
+                            button {
+                                class: "btn-run",
+                                "data-control": crate::delivery_notice::CTRL_PUBLISH_UNIT,
+                                disabled: publishing() || !has_draft || target_repo().is_empty(),
+                                onclick: {
+                                    let id = uow_id.clone();
+                                    move |_| {
+                                        let id = id.clone();
+                                        let repo = target_repo();
+                                        let mut sel = sel;
+                                        let mut uows_refresh = uows_refresh;
+                                        let toasts = toasts;
+                                        publishing.set(true);
+                                        publish_notice.set(None);
+                                        spawn(async move {
+                                            match post_publish(&id, &repo).await {
+                                                crate::delivery_notice::Delivery::Done(PublishOutcome::Ok) => {
+                                                    crate::toast::push_toast(
+                                                        toasts,
+                                                        crate::toast::ToastKind::Info,
+                                                        "Story published to the board and linked.".to_string(),
+                                                    );
+                                                    uows_refresh += 1;
+                                                    // Re-select the SAME UoW id: it is now a linked UoW,
+                                                    // so the dev controls render in place.
+                                                    sel.set(GovDevSel::Uow(id.clone()));
+                                                }
+                                                crate::delivery_notice::Delivery::Done(PublishOutcome::Rejected(reason)) => {
+                                                    crate::toast::push_toast(
+                                                        toasts,
+                                                        crate::toast::ToastKind::Warning,
+                                                        reason,
+                                                    );
+                                                }
+                                                crate::delivery_notice::Delivery::Refused(notice) => {
+                                                    publish_notice.set(Some(notice));
+                                                }
+                                                crate::delivery_notice::Delivery::Failed => {
+                                                    crate::toast::push_toast(
+                                                        toasts,
+                                                        crate::toast::ToastKind::Warning,
+                                                        "Could not reach the server to publish.".to_string(),
+                                                    );
+                                                }
                                             }
-                                            PublishOutcome::Rejected(reason) => {
-                                                crate::toast::push_toast(
-                                                    toasts,
-                                                    crate::toast::ToastKind::Warning,
-                                                    reason,
-                                                );
-                                            }
-                                            PublishOutcome::Failed => {
-                                                crate::toast::push_toast(
-                                                    toasts,
-                                                    crate::toast::ToastKind::Warning,
-                                                    "Could not reach the server to publish.".to_string(),
-                                                );
-                                            }
-                                        }
-                                        publishing.set(false);
-                                    });
-                                }
-                            },
-                            if publishing() { "Publishing…" } else { "Push to board & link" }
+                                            publishing.set(false);
+                                        });
+                                    }
+                                },
+                                if publishing() { "Publishing…" } else { "Push to board & link" }
+                            }
+                            if let Some(notice) = publish_notice() {
+                                crate::delivery_notice::DeliveryNotice { notice, control: crate::delivery_notice::CTRL_PUBLISH_UNIT.to_string() }
+                            }
                         }
                     }
                     p { class: "section-hint", "Creates a GitHub issue from the draft and links this Unit of Work to it." }

@@ -653,18 +653,25 @@ pub(in crate::cockpit) async fn post_author_message(
         .ok()
 }
 
-/// The outcome of publishing a drafted story to the board (`POST /api/uow/:id/publish`).
+/// The outcome of publishing a drafted story to the board when the server answered
+/// (`POST /api/uow/:id/publish`). A delivery refusal and a transport failure are told apart by
+/// `delivery_notice::Delivery` (#1097).
 pub(in crate::cockpit) enum PublishOutcome {
     /// Published + linked; the UoW is now a normal linked UoW.
     Ok,
     /// The server rejected the publish (4xx) with a human-readable reason.
     Rejected(String),
-    /// A transport failure.
-    Failed,
 }
 
 /// Publish a drafted story to the board and link the UoW (`POST /api/uow/:id/publish`).
-pub(in crate::cockpit) async fn post_publish(story_id: &str, repo: &str) -> PublishOutcome {
+///
+/// A delivery refusal on a client engagement (#785) is `Delivery::Refused` with the notice to
+/// show under the button (#1097); a transport failure is `Delivery::Failed`.
+pub(in crate::cockpit) async fn post_publish(
+    story_id: &str,
+    repo: &str,
+) -> crate::delivery_notice::Delivery<PublishOutcome> {
+    use crate::delivery_notice::Delivery;
     let url = format!(
         "{}/api/uow/{}/publish",
         crate::bff_base(),
@@ -677,24 +684,22 @@ pub(in crate::cockpit) async fn post_publish(story_id: &str, repo: &str) -> Publ
         .await
     {
         Ok(r) => r,
-        Err(_) => return PublishOutcome::Failed,
+        Err(_) => return Delivery::Failed,
     };
     if resp.status().is_success() {
-        PublishOutcome::Ok
-    } else {
-        // The server returns { "error": "<why>" } for an AppError 4xx/5xx.
-        let reason = resp
-            .json::<serde_json::Value>()
-            .await
-            .ok()
-            .and_then(|v| {
-                v.get("error")
-                    .or_else(|| v.get("message"))
-                    .and_then(|r| r.as_str().map(String::from))
-            })
-            .unwrap_or_else(|| "Could not publish the story.".to_string());
-        PublishOutcome::Rejected(reason)
+        return Delivery::Done(PublishOutcome::Ok);
     }
+    // The server returns { "error": "<why>" } for an AppError 4xx/5xx, or the refusal body on a
+    // client engagement.
+    let v = resp.json::<serde_json::Value>().await.unwrap_or_default();
+    Delivery::from_answer(&v, |v| {
+        let reason = v
+            .get("error")
+            .or_else(|| v.get("message"))
+            .and_then(|r| r.as_str().map(String::from))
+            .unwrap_or_else(|| "Could not publish the story.".to_string());
+        Some(PublishOutcome::Rejected(reason))
+    })
 }
 
 /// Re-pull a single work item (`POST /api/workitems/refresh`).
@@ -725,26 +730,38 @@ pub(in crate::cockpit) async fn fetch_me_login() -> Option<String> {
 }
 
 /// Assign `assignee` (a login) to a work item's source issue (`POST /api/workitems/assign`).
-/// Returns the full [`AssignResult`] (updated assignee logins + `updated_at`) on success,
-/// `None` on any failure (the caller toasts). The UI passes the current user's login for
-/// "assign to me", and uses `updated_at` to re-baseline the change-poll last-seen value so
-/// the assign itself does not flag the item CHANGED on the next poll.
+/// Returns the full [`AssignResult`] (updated assignee logins + `updated_at`) on success, a
+/// delivery refusal with the notice to show under the control on a client engagement (#1282)
+/// or a failure for any other reason (the caller toasts). The UI passes the current user's
+/// login for "assign to me", and uses `updated_at` to re-baseline the change-poll last-seen
+/// value so the assign itself does not flag the item CHANGED on the next poll.
 pub(in crate::cockpit) async fn assign_work_item(
     work_item_id: &str,
     assignee: &str,
-) -> Option<AssignResult> {
-    let res = reqwest::Client::new()
-        .post(format!("{}/api/workitems/assign", crate::bff_base()))
-        .json(&serde_json::json!({ "work_item_id": work_item_id, "assignee": assignee }))
-        .send()
-        .await
-        .ok()?;
-    let parsed = res.json::<AssignResult>().await.ok()?;
-    if parsed.ok {
-        Some(parsed)
-    } else {
-        None
+) -> crate::delivery_notice::Delivery<AssignResult> {
+    use crate::delivery_notice::Delivery;
+    let answer: Option<serde_json::Value> = async {
+        reqwest::Client::new()
+            .post(format!("{}/api/workitems/assign", crate::bff_base()))
+            .json(&serde_json::json!({ "work_item_id": work_item_id, "assignee": assignee }))
+            .send()
+            .await
+            .ok()?
+            .json()
+            .await
+            .ok()
     }
+    .await;
+    let Some(v) = answer else {
+        return Delivery::Failed;
+    };
+    Delivery::from_answer(&v, |v| {
+        if v.get("ok").and_then(|b| b.as_bool()).unwrap_or(false) {
+            serde_json::from_value::<AssignResult>(v.clone()).ok()
+        } else {
+            None
+        }
+    })
 }
 
 /// Background "has anything changed?" probe (`POST /api/workitems/updated-check`). Takes
@@ -809,14 +826,17 @@ pub(in crate::cockpit) async fn comment_on_work_item(
     })
 }
 
-/// Set (link) a parent issue for a work item (`POST /api/workitems/set-parent`). Returns
-/// `Ok(())` on success or `Err(message)` with the server's reason on failure. The number
-/// is sent as a string; the server normalizes `"42"` / `"#42"`.
+/// Set (link) a parent issue for a work item (`POST /api/workitems/set-parent`). The number
+/// is sent as a string; the server normalizes `"42"` / `"#42"`. A delivery refusal on a client
+/// engagement is `Delivery::Refused` with the notice to show under the control (#1097); any
+/// other answer is `Done(Ok(()))` on success or `Done(Err(message))` with the server's reason;
+/// a transport or parse failure is `Failed`.
 pub(in crate::cockpit) async fn set_work_item_parent(
     work_item_id: &str,
     parent_number: &str,
-) -> Result<(), String> {
-    let res = reqwest::Client::new()
+) -> crate::delivery_notice::Delivery<Result<(), String>> {
+    use crate::delivery_notice::Delivery;
+    let Ok(res) = reqwest::Client::new()
         .post(format!("{}/api/workitems/set-parent", crate::bff_base()))
         .json(&serde_json::json!({
             "work_item_id": work_item_id,
@@ -824,17 +844,23 @@ pub(in crate::cockpit) async fn set_work_item_parent(
         }))
         .send()
         .await
-        .map_err(|e| format!("request failed: {e}"))?;
-    let v: serde_json::Value = res.json().await.map_err(|e| format!("bad response: {e}"))?;
-    if v.get("ok").and_then(|b| b.as_bool()).unwrap_or(false) {
-        Ok(())
-    } else {
-        Err(v
-            .get("message")
-            .and_then(|m| m.as_str())
-            .unwrap_or("could not set parent")
-            .to_string())
-    }
+    else {
+        return Delivery::Failed;
+    };
+    let Ok(v) = res.json::<serde_json::Value>().await else {
+        return Delivery::Failed;
+    };
+    Delivery::from_answer(&v, |v| {
+        if v.get("ok").and_then(|b| b.as_bool()).unwrap_or(false) {
+            Some(Ok(()))
+        } else {
+            Some(Err(v
+                .get("message")
+                .and_then(|m| m.as_str())
+                .unwrap_or("could not set parent")
+                .to_string()))
+        }
+    })
 }
 
 /// Read the COMMENTS on a work item (`POST /api/workitems/comments`). Degrades to an
