@@ -129,6 +129,8 @@ fix, where any finding counts as wrong. ARCH-API-DTOS-1 is off unless a project 
 | b8-1 | B8/one_database_function | ARCH-EXPLICIT-TX-1<br>ARCH-WEBHOOK-EVENT-DEDUP-1<br>SUPABASE-FUNC-PRIVILEGED-NO-AUTHZ-1 |  |
 | b8-2 | B8/two_saves_that_belong_together |  | ARCH-EXPLICIT-TX-1 at `src/payments/service.ts:6` |
 | b8-3 | B8/writes_that_stand_alone | ARCH-EXPLICIT-TX-1 |  |
+| b9-1 | B9/the_id_as_the_key | ARCH-SERVER-CLIENT-PROJECTION-1 |  |
+| b9-2 | B9/the_id_of_the_payment_provider |  | ARCH-SERVER-CLIENT-PROJECTION-1 at `app/members/page.tsx:10` |
 | b10-1 | B10/after_the_fix | every rule |  |
 | b10-2 | B10/browser_console | ARCH-NO-LEAKY-ERROR-DETAILS-1<br>ARCH-OBSERVABILITY-SILENT-FAILURE-1<br>JAVASCRIPT-ASYNC-REJECTION-HANDLED-1 |  |
 | b10-3 | B10/logger_removes_the_fields | ARCH-NO-LEAKY-ERROR-DETAILS-1<br>ARCH-OBSERVABILITY-SILENT-FAILURE-1 |  |
