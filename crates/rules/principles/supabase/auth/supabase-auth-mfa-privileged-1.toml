@@ -68,6 +68,8 @@ A password-only session carries `aal1` and does not reach these actions, whether
 has ever enrolled an MFA factor. Which actions count as privileged is this project's judgment
 (own-content edits in a notes app do not need the bar a role grant does) but the bar, once set, is
 enforced by an `aal` check and not by enrollment being available.
+
+A machine has no second factor. A handler that only a machine can call is outside this rule when it checks a signature or a shared secret that no person types. A handler that is limited to the caller's own rows is outside as well, but not where it changes where money is paid to, the sign in address, the second factor itself, a key or the caller's own role.
 """
 remediation = """
 Add a restrictive policy or server-side check requiring `(select auth.jwt()->>'aal') = 'aal2'` before `<action>`

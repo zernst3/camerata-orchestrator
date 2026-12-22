@@ -1,0 +1,23 @@
+entry = "A5"
+
+[[says]]
+rule = "SUPABASE-AUTH-MFA-PRIVILEGED-1"
+in = "finder"
+silent = ["A handler that only a machine can call is outside this rule", "A handler that is limited to the caller's own rows is outside as well"]
+reported = ["a shared secret that no person types", "not where it changes where money is paid to, the sign in address, the second factor itself, a key or the caller's own role"]
+
+[[app]]
+folder = "signed_event"
+silent_for = ["SUPABASE-AUTH-MFA-PRIVILEGED-1"]
+
+[[app]]
+folder = "own_display_name"
+silent_for = ["SUPABASE-AUTH-MFA-PRIVILEGED-1"]
+
+[[app]]
+folder = "own_payout_account"
+
+[[app.report]]
+rule = "SUPABASE-AUTH-MFA-PRIVILEGED-1"
+file = "app/api/payout/route.ts"
+at = "await supabaseAdmin.from(\"payout_accounts\").update(parsed.data)"
