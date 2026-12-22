@@ -459,9 +459,12 @@ async fn a_librarys_default_place_for_the_login_is_one_low_problem() {
             correct_code: &[
                 "at most an hour",
                 "leaves these settings alone or does not mention them conforms",
+                "The app can't change that, so it is no fault here",
+                "that rule reports the setting and this one stays silent about it",
             ],
             still_a_fault: &[
                 "`enable_refresh_token_rotation = false`",
+                "where it isn't, this rule reports it",
                 "revokes every token in that token's family",
             ],
             gone: &["not hours or days"],
