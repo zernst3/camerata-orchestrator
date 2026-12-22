@@ -138,6 +138,7 @@ const COULD_NOT_PARSE_PREFIX: &str = "dependency audit (osv-scanner) could not p
 const ENGINE_REASONS: [&str; 3] = [
     "subprocess timed out after 120 s",
     "it exited normally but produced no output",
+    // Kept for reading older stored notes; no current code writes it.
     "no network",
 ];
 

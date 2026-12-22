@@ -5103,11 +5103,13 @@ workbook) goes through `dep_audit::client_note_text`, which first applies the
 #557 rewrite (`client_note_message`) and then names the note's repository in
 every "did not run" form: "dependency audit (osv-scanner) did not run on
 acme/api", and "did not run on acme/api: no network" for a reason the engine
-owns. A one-repo package names its repository too, as the "found no lockfiles
-in" and "timed out after N s for" notes already do. A note stored before notes
-carried their repository keeps "this repo" in a one-repo package; in a package
-of several it reads "did not run on one of the repos in this inspection", never
-a guessed repository. Pinned by `release_gate/dep_note_repo_tests.rs`.
+owns. The engine list keeps "no network" for reading older stored notes; no
+current code writes it. A one-repo package names its repository too, as the
+"found no lockfiles in" and "timed out after N s for" notes already do. A note
+stored before notes carried their repository keeps "this repo" in a one-repo
+package; in a package of several it reads "did not run on one of the repos in
+this inspection", never a guessed repository. Pinned by
+`release_gate/dep_note_repo_tests.rs`.
 
 The other `osv-scanner` notes name their repository the same way in a package of
 several repositories (#893). A run that did happen can leave three notes that do
@@ -5530,7 +5532,10 @@ comparison logic is production code the export tests call. A refusal is a `GateF
 nothing. The PDF-only route checks `data.json` before Typst runs.
 
 `camerata release-gate <zip>` runs the same checks over a zip on disk (exit 0 clean, 3 blocked, 2
-could not run); build with `--features pdf-text` to check the PDF's rendered text too. The
+could not run); build with `--features pdf-text` to check the PDF's rendered text too. A standalone
+audit (`audit_zip`) and the PDF-only check (`check_pdf_data`) run the operator path check with no
+clone roots, which is fine for a re-audit of a finished package: the run's repo folders are
+handed to the gate only at export. The
 rendered-text check is proved end to end on a real compiled PDF in the normal test gate
 (`release_gate::evasion_tests::a_compiled_pdf_with_a_key_in_its_text_is_refused_by_the_rendered_text_check`,
 #832): a synthetic key planted only in the report data is compiled into the PDF, read back out of
