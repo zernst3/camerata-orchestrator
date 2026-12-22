@@ -1,5 +1,5 @@
 id = "GO-WEB-HANDLER-TIMEOUTS-1"
-version = 4
+version = 5
 title = "Handlers have a per-route or per-group timeout; long-running operations move to background jobs or set explicit context deadlines"
 domain = "go:web"
 layer = "framework"
@@ -20,12 +20,12 @@ title = "Go Code Review Comments: Contexts"
 [decision]
 question = "How should timeouts be enforced on individual HTTP handlers?"
 default = "per-route-timeout-explicit-context"
-why = "A handler without a timeout can hang indefinitely if a downstream service is slow or stuck, blocking the handler goroutine and exhausting the server's goroutine pool. Long enough hangs starve the server of capacity to handle new requests. A per-route or per-group timeout ensures handlers are bounded; operations that exceed the timeout are canceled via the context. Long-running operations (bulk imports, report generation, image processing) do not fit in a typical request-response timeout; they should be enqueued as background jobs that run outside the request cycle. A handler that spawns a background job returns immediately; the job runs asynchronously and the client is notified when it completes."
+why = "A handler without a timeout can hang indefinitely if a downstream service is slow or stuck, holding its goroutine, its connection and whatever it has open downstream. net/http has no goroutine pool, so hung handlers pile up until some resource runs out. A per-route or per-group timeout ensures handlers are bounded; operations that exceed the timeout are canceled via the context. Long-running operations (bulk imports, report generation, image processing) do not fit in a typical request-response timeout; they should be enqueued as background jobs that run outside the request cycle. A handler that spawns a background job returns immediately; the job runs asynchronously and the client is notified when it completes."
 
 [[option]]
 id = "per-route-timeout-explicit-context"
 label = "Routes have explicit timeouts; long-running operations use background jobs"
-directive = "Handlers are wrapped with a timeout middleware (per-route or per-group), or the handler explicitly sets a context deadline with context.WithTimeout. The timeout is appropriate to the operation: a fast API call might be 5 seconds, a database query might be 10 seconds. Operations known to be long (report generation, batch processing) are enqueued as background jobs; the handler enqueues the job and returns immediately with a job ID."
+directive = "Handlers are wrapped with a timeout middleware (per-route or per-group), or the handler explicitly sets a context deadline with context.WithTimeout. Either works only if the handler passes that context on: http.TimeoutHandler answers 503 but does not stop the handler. It does not support Flusher, so it does not fit streaming routes. The timeout is appropriate to the operation: a fast API call might be 5 seconds, a database query might be 10 seconds. Operations known to be long (report generation, batch processing) are enqueued as background jobs; the handler enqueues the job and returns immediately with a job ID."
 remediation = """
 Wrap the handler (or route group) with a timeout middleware, or set an explicit context.WithTimeout deadline inside the handler sized to the operation and move any genuinely long-running work to a background job instead of blocking the request. Verify by making the underlying operation artificially slow and confirming the handler returns a timeout response instead of hanging indefinitely.
 """
