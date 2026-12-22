@@ -71,3 +71,11 @@ correct_text = "or at the seam between major layers, such as a controller spec t
 unsafe = "double(charge: true) in place of a payment client"
 unsafe_text = "When a double is necessary, use a verifying form"
 gone = ["Introduce doubles only at system boundaries:", "it flags plain double("]
+
+[[case]]
+rule = "RUBY-TESTING-UNIT-FILE-LOCATION-1"
+correct = "spec/importers/csv_importer_spec.rb for lib/importers/csv_importer.rb and spec/models/user/authenticate_spec.rb"
+correct_text = "One file per method, such as spec/models/user/authenticate_spec.rb, conforms too."
+unsafe = "spec/user_spec.rb for app/models/user.rb"
+unsafe_text = "app/models/user.rb → spec/models/user_spec.rb"
+gone = ["exactly mirroring", "enforces this automatically", "one-to-one under"]
