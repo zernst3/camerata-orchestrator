@@ -1,10 +1,29 @@
 # Corpus review Q1 2027: universal. Sweep 1, read on 2026-12-22. Proposals only: no rule was changed.
 #
-# COUNTS: 33 rules. CURRENT 19, SHIFTED 3, UNCERTAIN 11
-# (of the UNCERTAIN: 8 need a decision and 3 only wait for a source not reachable from here).
+# COUNTS: 33 rules. CURRENT 19, SHIFTED 4, UNCERTAIN 10
+# (of the UNCERTAIN: 7 need a decision and 3 only wait for a source not reachable from here).
 # CURRENT rules with a side remark: 14.
 #
-# ===== SHIFTED (3) =====
+# ===== SHIFTED (4) =====
+#
+# SEC-NO-AI-REVIEWER-INSTRUCTIONS-1 (v3)
+#   The rule cites the 2025 edition of LLM01. The OWASP LLM Top 10 for 2026 has replaced it. The
+#   new page covers the subject more directly, because it lists text planted in the developer's
+#   own repositories as an injection channel.
+#   Replaced by: LLM01:2026 Prompt Injection, section on trusted surfaces.
+#   Since: OWASP LLM Top 10 for 2026 (page last changed 2026-11-03)
+#   Proposed change, sources, title:
+#     - LLM01:2025
+#     + LLM01:2026
+#   Proposed change, sources, address:
+#     - https://genai.owasp.org/llmrisk/llm01-prompt-injection/
+#     + https://genai.owasp.org/llm2026/llm012026-prompt-injection/
+#   Proposed change, cwe:
+#     - CWE-1427
+#     + (delete)
+#   Also: CWE-1427 is about a product that builds prompts badly. It describes the review tool
+#   and not the client code that carries the text, so a client would be told their product has a
+#   weakness it does not have. No opened page supports the severity range medium to high.
 #
 # SEC-NO-END-OF-LIFE-RUNTIME-1 (v3)
 #   The rule is still right: NIST SP 800-53 control SA-22 asks for components to be replaced
@@ -72,24 +91,13 @@
 #   with FullLoader on an old PyYAML gets no finding, which is a missed code execution hole.
 #   "With no additional preconditions" also overclaims: the attacker must control the input.
 #
-# ===== UNCERTAIN: a decision for the owner (8) =====
+# ===== UNCERTAIN: a decision for the owner (7) =====
 #
 # PROC-CITE-CONVENTION-ID-1 (v3)
 #   This is a convention of this project with no outside standard to compare. No page can
 #   confirm or refute it.
 #   Question: Does this rule belong in an inspection of a client repository that has no
 #   convention ids?
-#
-# SEC-NO-AI-REVIEWER-INSTRUCTIONS-1 (v3)
-#   OWASP LLM01:2025 confirms that instructions hidden in files can change what a model reports.
-#   CWE-1427 is about a product that builds prompts badly, so it describes the review tool and
-#   not the client code that carries the text.
-#   Question: Should the finding keep a CWE at all? As written, a client is told their product
-#   has CWE-1427 because of a comment. No opened page supports the severity range medium to high
-#   either.
-#   Proposed change, cwe:
-#     - CWE-1427
-#     + (delete)
 #
 # SEC-NO-RAW-SQL-CONCAT-1 (v7)
 #   The default option is still the consensus: CWE-89 asks for prepared statements or
@@ -491,13 +499,21 @@ why = "host not allowed by the session's network settings"
 [[entry]]
 rule = "SEC-NO-AI-REVIEWER-INSTRUCTIONS-1"
 rule_version = 3
-verdict = "UNCERTAIN"
-reason = "OWASP LLM01:2025 confirms that instructions hidden in files can change what a model reports. CWE-1427 is about a product that builds prompts badly, so it describes the review tool and not the client code that carries the text."
+verdict = "SHIFTED"
+reason = "The rule cites the 2025 edition of LLM01. The OWASP LLM Top 10 for 2026 has replaced it. The new page covers the subject more directly, because it lists text planted in the developer's own repositories as an injection channel."
+replaced_by = "LLM01:2026 Prompt Injection, section on trusted surfaces."
+since = "OWASP LLM Top 10 for 2026 (page last changed 2026-11-03)"
 
 [[entry.sources]]
-title = "LLM01:2025 Prompt Injection - OWASP Gen AI Security Project"
-address = "https://genai.owasp.org/llmrisk/llm01-prompt-injection/"
-version = "undated"
+title = "LLM01:2026 Prompt Injection - OWASP Gen AI Security Project"
+address = "https://genai.owasp.org/llm2026/llm012026-prompt-injection/"
+version = "2026-10-27"
+read_on = "2026-12-22"
+
+[[entry.sources]]
+title = "LLM 2026 - OWASP Gen AI Security Project"
+address = "https://genai.owasp.org/top-10-for-llm-applications-2026/"
+version = "2026-11-03"
 read_on = "2026-12-22"
 
 [[entry.sources]]
