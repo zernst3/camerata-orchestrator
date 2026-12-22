@@ -691,7 +691,7 @@ fn an_inspection_stopped_at_a_file_limit_is_never_a_whole_answer() {
                  of the repository was read, as Not covered says."
             )
         );
-        assert_eq!(s.map_gaps, [why.clone()]);
+        assert_eq!(s.map_gaps, std::slice::from_ref(&why));
         assert!(s.has_gap());
         let rows = ai_rows(&workbook(&report), v::NOT_CHECKED);
         assert!(rows.iter().any(|r| r[1] == why), "{rows:?}");
