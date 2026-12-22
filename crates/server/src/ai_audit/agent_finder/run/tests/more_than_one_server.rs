@@ -309,3 +309,4 @@ fn problem_where_the_sides_differ(planted: &Files, right: &Files) -> Value {
 mod db_connections;
 mod instance_state;
 mod job_rerun;
+mod message_ends;

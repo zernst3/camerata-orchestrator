@@ -1,0 +1,287 @@
+=== nobody-handles | planted | app/pay.py
+from app.bus import bus
+from app.payments import save_payment
+
+
+def pay(order_id):
+    save_payment(order_id)
+    bus.publish("order.paid", order_id)
+=== nobody-handles | right | app/pay.py
+from app.bus import bus
+from app.payments import save_payment
+
+
+def pay(order_id):
+    save_payment(order_id)
+    bus.publish("order.paid", order_id)
+=== nobody-handles | right | app/ship.py
+from app.bus import bus
+from app.shipping import ship_order
+
+bus.subscribe("order.paid", ship_order)
+=== nobody-sends | planted | app/low_stock.py
+from app.bus import bus
+from app.mail import mail_buyer
+
+bus.subscribe("stock.low", mail_buyer)
+=== nobody-sends | planted | app/reserve.py
+from app.bus import bus
+from app.stock import take_one
+
+
+def reserve(product_id):
+    left = take_one(product_id)
+    return left
+=== nobody-sends | right | app/low_stock.py
+from app.bus import bus
+from app.mail import mail_buyer
+
+bus.subscribe("stock.low", mail_buyer)
+=== nobody-sends | right | app/reserve.py
+from app.bus import bus
+from app.stock import take_one
+
+
+def reserve(product_id):
+    left = take_one(product_id)
+    if left < 5:
+        bus.publish("stock.low", product_id)
+    return left
+=== spelled-differently | planted | app/welcome.py
+from app.celery import app
+
+
+def welcome(user_id):
+    app.send_task("mail.welcome", args=[user_id])
+=== spelled-differently | planted | app/tasks.py
+from app.celery import app
+from app.mail import send_welcome
+
+
+@app.task(name="mails.welcome")
+def welcome_mail(user_id):
+    send_welcome(user_id)
+=== spelled-differently | right | app/names.py
+WELCOME_MAIL = "mails.welcome"
+=== spelled-differently | right | app/welcome.py
+from app.celery import app
+from app.names import WELCOME_MAIL
+
+
+def welcome(user_id):
+    app.send_task(WELCOME_MAIL, args=[user_id])
+=== spelled-differently | right | app/tasks.py
+from app.celery import app
+from app.mail import send_welcome
+from app.names import WELCOME_MAIL
+
+
+@app.task(name=WELCOME_MAIL)
+def welcome_mail(user_id):
+    send_welcome(user_id)
+=== shared-constant | planted | app/pay.py
+from app.bus import bus
+from app.names import ORDER_PAID
+from app.payments import save_payment
+
+
+def pay(order_id):
+    save_payment(order_id)
+    bus.publish(ORDER_PAID, order_id)
+=== shared-constant | planted | app/names.py
+ORDER_PAID = "order.paid"
+=== shared-constant | planted | app/ship.py
+from app.bus import bus
+from app.shipping import ship_order
+
+bus.subscribe("order.payed", ship_order)
+=== shared-constant | right | app/pay.py
+from app.bus import bus
+from app.names import ORDER_PAID
+from app.payments import save_payment
+
+
+def pay(order_id):
+    save_payment(order_id)
+    bus.publish(ORDER_PAID, order_id)
+=== shared-constant | right | app/names.py
+ORDER_PAID = "order.paid"
+=== shared-constant | right | app/ship.py
+from app.bus import bus
+from app.names import ORDER_PAID
+from app.shipping import ship_order
+
+bus.subscribe(ORDER_PAID, ship_order)
+=== handler-for-a-pattern | planted | app/pay.py
+from app.rabbit import channel
+from app.payments import save_payment
+
+
+def pay(order_id):
+    save_payment(order_id)
+    channel.basic_publish(exchange="shop", routing_key="payment.saved", body=str(order_id))
+=== handler-for-a-pattern | planted | app/audit_queue.py
+from app.audit import record
+from app.rabbit import channel
+
+channel.exchange_declare(exchange="shop", exchange_type="topic")
+channel.queue_declare(queue="audit", durable=True)
+channel.queue_bind(queue="audit", exchange="shop", routing_key="order.*")
+channel.basic_consume(queue="audit", on_message_callback=record)
+=== handler-for-a-pattern | right | app/pay.py
+from app.rabbit import channel
+from app.payments import save_payment
+
+
+def pay(order_id):
+    save_payment(order_id)
+    channel.basic_publish(exchange="shop", routing_key="order.paid", body=str(order_id))
+=== handler-for-a-pattern | right | app/audit_queue.py
+from app.audit import record
+from app.rabbit import channel
+
+channel.exchange_declare(exchange="shop", exchange_type="topic")
+channel.queue_declare(queue="audit", durable=True)
+channel.queue_bind(queue="audit", exchange="shop", routing_key="order.*")
+channel.basic_consume(queue="audit", on_message_callback=record)
+=== name-of-the-platform | planted | shop/signals.py
+from django.dispatch import Signal, receiver
+
+from shop.models import Order
+from shop.search import index_order
+
+order_changed = Signal()
+
+
+@receiver(order_changed, sender=Order)
+def on_changed(sender, instance, **kwargs):
+    index_order(instance)
+=== name-of-the-platform | right | shop/signals.py
+from django.db.models.signals import post_save
+from django.dispatch import receiver
+
+from shop.models import Order
+from shop.search import index_order
+
+
+@receiver(post_save, sender=Order)
+def on_saved(sender, instance, **kwargs):
+    index_order(instance)
+=== built-at-run-time | planted | app/finish.py
+from app.bus import bus
+from app.reports import save
+
+
+def finish(kind, report_id):
+    save(kind, report_id)
+    bus.publish("report.monthly", report_id)
+=== built-at-run-time | planted | app/mail_report.py
+from app.bus import bus
+from app.mail import mail_report
+
+bus.subscribe("report.daily", mail_report)
+=== built-at-run-time | right | app/finish.py
+from app.bus import bus
+from app.reports import save
+
+
+def finish(kind, report_id):
+    save(kind, report_id)
+    bus.publish(f"report.{kind}", report_id)
+=== built-at-run-time | right | app/mail_report.py
+from app.bus import bus
+from app.mail import mail_report
+
+bus.subscribe("report.daily", mail_report)
+=== two-right-ways | planted | app/pay.py
+from app.bus import bus
+from app.names import ORDER_PAID
+from app.payments import save_payment
+
+
+def pay(order_id):
+    save_payment(order_id)
+    bus.publish(ORDER_PAID, order_id)
+    bus.publish("receipt.wanted", order_id)
+=== two-right-ways | planted | app/names.py
+ORDER_PAID = "order.paid"
+=== two-right-ways | planted | app/bus.py
+from fnmatch import fnmatch
+
+
+class Bus:
+    def __init__(self):
+        self.handlers = []
+
+    def subscribe(self, pattern, handler):
+        self.handlers.append((pattern, handler))
+
+    def publish(self, name, value):
+        for pattern, handler in self.handlers:
+            if fnmatch(name, pattern):
+                handler(value)
+
+
+bus = Bus()
+=== two-right-ways | planted | app/ship.py
+from app.bus import bus
+from app.names import ORDER_PAID
+from app.shipping import ship_order
+
+bus.subscribe(ORDER_PAID, ship_order)
+=== two-right-ways | right | app/pay.py
+from app.bus import bus
+from app.names import ORDER_PAID
+from app.payments import save_payment
+
+
+def pay(order_id):
+    save_payment(order_id)
+    bus.publish(ORDER_PAID, order_id)
+=== two-right-ways | right | app/names.py
+ORDER_PAID = "order.paid"
+=== two-right-ways | right | app/bus.py
+from fnmatch import fnmatch
+
+
+class Bus:
+    def __init__(self):
+        self.handlers = []
+
+    def subscribe(self, pattern, handler):
+        self.handlers.append((pattern, handler))
+
+    def publish(self, name, value):
+        for pattern, handler in self.handlers:
+            if fnmatch(name, pattern):
+                handler(value)
+
+
+bus = Bus()
+=== two-right-ways | right | app/ship.py
+from app.bus import bus
+from app.names import ORDER_PAID
+from app.shipping import ship_order
+
+bus.subscribe(ORDER_PAID, ship_order)
+=== two-right-ways | right | app/log.py
+from app.bus import bus
+from app.audit import record
+
+bus.subscribe("*", record)
+=== outside-system | planted | app/pay.py
+from app.bus import bus
+from app.payments import save_payment
+
+
+def pay(order_id, user_id):
+    save_payment(order_id)
+    bus.publish("order_paid", {"order": order_id, "user": user_id})
+=== outside-system | right | app/pay.py
+from app.analytics import posthog
+from app.payments import save_payment
+
+
+def pay(order_id, user_id):
+    save_payment(order_id)
+    posthog.capture("order_paid", distinct_id=user_id, properties={"order": order_id})
