@@ -47,10 +47,11 @@ const SAMPLES: [Samples; 3] = [
             ("nested-write", "a nested write or a single save that the library runs in one transaction"),
             ("log-or-counter", "a second write that is only a log entry or a counter"),
             ("repair-step", "a repair step that really runs"),
-        ("unrelated-writes", "writes that don't depend on each other"),
+            ("unrelated-writes", "writes that don't depend on each other"),
             ("passed-transaction", "handed to each call"),
             ("surrounding-transaction", "held in the surrounding context"),
             ("declared-transaction", "declared by a decorator or an annotation"),
+            ("own-records", "in one database transaction or in one database function"),
         ],
     },
     Samples {
@@ -64,6 +65,7 @@ const SAMPLES: [Samples; 3] = [
             ("version-check", "a version check in the write"),
             ("unique-constraint", "a unique constraint whose error is handled"),
             ("isolation-level", "a transaction at an isolation level that stops the conflict and is retried when it fails"),
+            ("value-in-condition", "a write whose condition names the value that was read"),
             ("owner-field", "a field that only its owner edits, where the last change may win"),
         ],
     },
@@ -76,6 +78,9 @@ const SAMPLES: [Samples; 3] = [
             ("two-values", "a status with two values and no order between them"),
             ("database-check", "a check in the database"),
             ("one-function", "one function that every change goes through"),
+            ("first-status", "the first status of a new record when the server sets it"),
+            ("outside-status", "a copy of a status that another system decides"),
+            ("admin-correction", "a correction by an administrator in a path of its own"),
         ],
     },
 ];
@@ -324,7 +329,7 @@ async fn a_case_the_code_does_not_settle_is_held_and_never_asserted() {
 
 /// Each older rule the brief names, the new rule it overlaps, the words that send the finder to
 /// the older one and a made-up file of its stack.
-const OVERLAPS: [(&str, &str, &str, &str, &str); 6] = [
+const OVERLAPS: [(&str, &str, &str, &str, &str); 5] = [
     (
         "GO-GORM-TRANSACTIONS-MULTI-WRITE-1",
         MULTI_WRITE,
@@ -338,13 +343,6 @@ const OVERLAPS: [(&str, &str, &str, &str, &str); 6] = [
         "sqlx",
         "src/orders.rs",
         "pub async fn create(pool: &PgPool, o: &Order) -> sqlx::Result<()> {\n    sqlx::query(\"insert into orders values ($1)\").bind(o.id).execute(pool).await?;\n    sqlx::query(\"insert into items values ($1)\").bind(o.id).execute(pool).await?;\n    Ok(())\n}\n",
-    ),
-    (
-        "RUST-SEAORM-INTRA-AGGREGATE-TX-1",
-        MULTI_WRITE,
-        "SeaORM",
-        "src/orders.rs",
-        "pub async fn create(db: &DatabaseConnection, o: order::ActiveModel, i: item::ActiveModel) -> Result<(), DbErr> {\n    o.insert(db).await?;\n    i.insert(db).await?;\n    Ok(())\n}\n",
     ),
     (
         "CSHARP-EFCORE-EXPLICIT-TRANSACTIONS-1",
@@ -433,6 +431,131 @@ async fn a_place_only_the_new_rule_was_cited_for_is_not_lost_in_an_older_rules_s
         assert!(failed.is_empty(), "{older}: {failed:?}");
         assert_eq!(rows.len(), 1, "{rows:?}");
         assert_eq!(rows[0].rule_id, newer);
+    }
+}
+
+/// `RUST-SEAORM-INTRA-AGGREGATE-TX-1` describes a choice and never reports a fault, so a half saved
+/// order in a SeaORM app belongs to the new rule, also when a project has turned the older one on.
+#[tokio::test]
+async fn a_half_saved_order_in_seaorm_is_reported_by_the_new_rule() {
+    let corpus = shipped().await;
+    let older = "RUST-SEAORM-INTRA-AGGREGATE-TX-1";
+    let path = "src/orders.rs";
+    let code = "    i.insert(db).await?;";
+    let text = format!(
+        "pub async fn create(db: &DatabaseConnection, o: order::ActiveModel, i: item::ActiveModel) -> Result<(), DbErr> {{\n    o.insert(db).await?;\n{code}\n    Ok(())\n}}\n"
+    );
+    let files: Files = vec![(path.to_string(), text)];
+    let rules = rules_named(&corpus, &[older, MULTI_WRITE]);
+    let block = block_of(
+        &checklist::build(&rules, &corpus, &files, true),
+        MULTI_WRITE,
+    );
+    assert!(!block.contains("SeaORM"), "the place is sent away\n{block}");
+    assert!(corpus
+        .get_by_id(older)
+        .unwrap()
+        .options
+        .iter()
+        .all(|o| !o.violates));
+    let (rows, _, _, failed, _, _) = review(
+        &corpus,
+        &rules,
+        &files,
+        vec![problem(1, path, 3, "high", code.trim())],
+        vec![json!({"n": 1, "rule": MULTI_WRITE})],
+        vec![answer_problem(MULTI_WRITE), answer_clean(older, path, 1)],
+    )
+    .await;
+    assert!(failed.is_empty(), "{failed:?}");
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    assert_eq!(rows[0].rule_id, MULTI_WRITE);
+}
+
+/// What the repository's own checkers, the ones that need no model, say about `files`.
+fn checked_by_code(files: &Files) -> Vec<String> {
+    let view = camerata_checks::arch_checker::RepoView { spec: REPO, files };
+    camerata_checks::arch_checker::all_checkers()
+        .iter()
+        .flat_map(|c| c.check(&view))
+        .map(|v| format!("{} {}:{} {}", v.rule_id, v.file, v.line, v.message))
+        .collect()
+}
+
+/// The code after our own fix: a function that signed-in people call and that checks them, one that
+/// only the server calls, one that leaves the table's policies to decide and a condition that names
+/// the value that was read. No checker reports it, and with every default rule on it makes no row
+/// when the finder has nothing to say.
+#[tokio::test]
+async fn the_code_after_our_fix_is_silent_with_every_rule_on() {
+    let corpus = shipped().await;
+    let mut functions = 0;
+    for (samples, case) in [
+        (&SAMPLES[0], "supabase-calls"),
+        (&SAMPLES[0], "own-records"),
+        (&SAMPLES[1], "value-in-condition"),
+    ] {
+        for bundle in samples.bundles {
+            let [_, right] = cases(bundle).remove(case).unwrap();
+            assert_eq!(checked_by_code(&right), Vec::<String>::new(), "{case}");
+            for (path, sql) in right.iter().filter(|(p, _)| p.ends_with(".sql")) {
+                functions += 1;
+                assert!(sql.contains("set search_path = ''"), "{path}");
+                let closed = sql.split("revoke execute").nth(1).expect(path);
+                let closed = closed.split(';').next().unwrap();
+                assert!(
+                    closed.contains("public") && closed.contains("anon"),
+                    "{path}: {closed}"
+                );
+            }
+            let armed = armed_by_default(&corpus, &right);
+            assert!(armed.len() > 50, "every default rule: {}", armed.len());
+            let answers = armed
+                .iter()
+                .map(|r| answer_clean(&r.id, &right[0].0, 1))
+                .collect();
+            let (rows, _, _, failed, _, _) =
+                review(&corpus, &armed, &right, vec![], vec![], answers).await;
+            assert!(failed.is_empty(), "{case}: {failed:?}");
+            // A rule with no file to look at says so in an informational row. That is no finding.
+            let found: Vec<_> = rows
+                .iter()
+                .filter(|r| {
+                    !matches!(
+                        r.kind,
+                        Some(camerata_api_types::audit::FindingKind::NotAssessed(_))
+                    )
+                })
+                .collect();
+            assert!(found.is_empty(), "{case}: {found:?}");
+        }
+    }
+    assert_eq!(functions, 4, "each function was looked at");
+}
+
+/// The silence above means something: the same function without what our fix asks for is reported.
+#[test]
+fn the_function_without_what_our_fix_asks_for_is_reported() {
+    let [_, right] = cases(SAMPLES[0].bundles[0])
+        .remove("supabase-calls")
+        .unwrap();
+    for (from, to, rule) in [
+        (" set search_path = ''", "", "SUPABASE-FUNC-SEARCH-PATH-1"),
+        (
+            "caller uuid := auth.uid();",
+            "caller uuid := gen_random_uuid();",
+            "SUPABASE-FUNC-PRIVILEGED-NO-AUTHZ-1",
+        ),
+    ] {
+        let mut open = right.clone();
+        let sql = &mut open.last_mut().unwrap().1;
+        assert!(sql.contains(from), "{from}");
+        *sql = sql.replace(from, to);
+        let found = checked_by_code(&open);
+        assert!(
+            found.iter().any(|f| f.starts_with(rule)),
+            "{rule}: {found:?}"
+        );
     }
 }
 

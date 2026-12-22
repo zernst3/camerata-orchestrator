@@ -225,3 +225,54 @@ def edit_my_bio(request, bio):
         profile.bio = bio
         profile.save(update_fields=["bio"])
     return profile
+=== value-in-condition | planted | app/routes.py
+from uuid import UUID
+
+from fastapi import APIRouter, Depends, HTTPException
+
+from app.auth import current_customer
+from app.clients import supabase_admin
+
+router = APIRouter(dependencies=[Depends(current_customer)])
+
+
+@router.post("/products/{product_id}/reserve", status_code=204)
+def reserve(product_id: UUID):
+    products = supabase_admin.table("products")
+    found = products.select("stock").eq("id", str(product_id)).execute().data
+    if not found:
+        raise HTTPException(status_code=404, detail="No such product")
+    stock = found[0]["stock"]
+    if stock < 1:
+        raise HTTPException(status_code=409, detail="Sold out")
+    supabase_admin.table("products").update({"stock": stock - 1}).eq("id", str(product_id)).execute()
+=== value-in-condition | right | app/routes.py
+from uuid import UUID
+
+from fastapi import APIRouter, Depends, HTTPException
+
+from app.auth import current_customer
+from app.clients import supabase_admin
+
+router = APIRouter(dependencies=[Depends(current_customer)])
+
+
+@router.post("/products/{product_id}/reserve", status_code=204)
+def reserve(product_id: UUID):
+    products = supabase_admin.table("products")
+    found = products.select("stock").eq("id", str(product_id)).execute().data
+    if not found:
+        raise HTTPException(status_code=404, detail="No such product")
+    stock = found[0]["stock"]
+    if stock < 1:
+        raise HTTPException(status_code=409, detail="Sold out")
+    changed = (
+        supabase_admin.table("products")
+        .update({"stock": stock - 1})
+        .eq("id", str(product_id))
+        .eq("stock", stock)
+        .execute()
+        .data
+    )
+    if not changed:
+        raise HTTPException(status_code=409, detail="Please try again")

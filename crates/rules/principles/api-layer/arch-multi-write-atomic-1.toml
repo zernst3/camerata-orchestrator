@@ -9,7 +9,8 @@ kind = "default_with_exceptions"
 inspectable = true
 # Medium to high, from the work order (#1664). The maximum also decides an overlap: a problem that
 # breaks this rule and an older one is reported under the rule with no maximum, so the transaction
-# rules of GORM, sqlx, SeaORM, EF Core and Spring keep their places.
+# rules of GORM, sqlx, EF Core and Spring keep their places. RUST-SEAORM-INTRA-AGGREGATE-TX-1 is not
+# one of them: it describes a choice and never reports a fault, so SeaORM code is reported here.
 min_severity = "medium"
 max_severity = "high"
 default = true
@@ -30,7 +31,7 @@ title = "PostgREST documentation: Transactions: every request to an API resource
 
 [[sources]]
 url = "https://supabase.com/docs/guides/database/functions"
-title = "Supabase documentation: Database functions: functions live inside the database and are called from the app with rpc()"
+title = "Supabase documentation: Database functions: called from the app with rpc(), security invoker is preferred and any role can call a new function until execute is revoked"
 
 [[sources]]
 url = "https://docs.djangoproject.com/en/5.2/topics/db/transactions/"
@@ -44,12 +45,15 @@ why = "A call to the database can fail at any point: the connection drops, a con
 [[option]]
 id = "related-writes-succeed-or-fail-together"
 label = "Writes that belong together run in one transaction or one database function"
-directive = "When one action writes two or more records that only make sense together (an order and its items, a payment and the balance it changes, a team and its first member), all of those writes run in one database transaction or in one database function, so that a failure at any point leaves none of them behind. It doesn't matter whether the transaction is handed to each call, held in the surrounding context or declared by a decorator or an annotation. Calls outside a transaction are each saved on their own, even when one directly follows the other: several Supabase client calls in a row behave this way, and so do separate commits. The fault is such a group of writes with no transaction, no single database function and no step that repairs the rest when a later write fails. A logged error or an early return is not a repair. These are correct and not a fault: a single write; writes that don't depend on each other; a nested write or a single save that the library runs in one transaction; a second write that is only a log entry or a counter whose loss leaves no record wrong; a repair step that really runs. The audit record of a privileged write is not such a log entry: the convention on audit records covers it. When the code doesn't show whether the writes share a transaction (a helper or a session that is defined somewhere else), the answer is \"not determined\" and no fault is asserted. Where the project also follows the transaction convention of its data library or framework (GORM, sqlx, SeaORM, Entity Framework Core or Spring), that convention covers the code written with it and this one covers the rest."
+directive = "When one action writes two or more records that only make sense together (an order and its items, a payment and the balance it changes, a team and its first member), all of those writes run in one database transaction or in one database function, so that a failure at any point leaves none of them behind. It doesn't matter whether the transaction is handed to each call, held in the surrounding context or declared by a decorator or an annotation. Calls outside a transaction are each saved on their own, even when one directly follows the other: several Supabase client calls in a row behave this way, and so do separate commits. The fault is such a group of writes with no transaction, no single database function and no step that repairs the rest when a later write fails. A logged error or an early return is not a repair. These are correct and not a fault: a single write; writes that don't depend on each other; a nested write or a single save that the library runs in one transaction; a second write that is only a log entry or a counter whose loss leaves no record wrong; a repair step that really runs. The audit record of a privileged write is not such a log entry: the convention on audit records covers it. When the code doesn't show whether the writes share a transaction (a helper or a session that is defined somewhere else), the answer is \"not determined\" and no fault is asserted. Where the project also follows the transaction convention of its data library or framework (GORM, sqlx, Entity Framework Core or Spring), that convention covers the code written with it and this one covers the rest."
 remediation = """
 Put the writes at <path> that belong together into one transaction (for example `session.begin()`
 in SQLAlchemy, `transaction.atomic()` in Django or the transaction call of the library in use).
 The Supabase client saves each call on its own, so move the writes into one database function and
-call it with `rpc()`. If one of the writes can't join the transaction, add a step that undoes the
+call it with `rpc()`. Create it as `security invoker`, so that the table's policies still apply.
+If it has to run with more rights, check the caller inside it, take the right to call it from
+`public` and `anon` and set `search_path`. If only the server calls it, take that right from
+`authenticated` too. If one of the writes can't join the transaction, add a step that undoes the
 others when it fails. Verify by making the second write fail on purpose and confirming that
 nothing of the first one is left in the database.
 """
@@ -64,7 +68,10 @@ directive = "One action writes related records in separate calls, each saved on 
 why = "When a later write fails, the earlier ones stay saved: an order without its items or a payment without its booking. No code expects that state, so pages and reports built on it go wrong, and someone has to find and repair the records by hand."
 remediation = """
 Put the writes at <path> that belong together into one transaction. The Supabase client saves each
-call on its own, so there move them into one database function and call it with `rpc()`. If one of
+call on its own, so there move them into one database function and call it with `rpc()`. Create it
+as `security invoker`, so that the table's policies still apply. If it has to run with more
+rights, check the caller inside it, take the right to call it from `public` and `anon` and set
+`search_path`. If only the server calls it, take that right from `authenticated` too. If one of
 the writes can't join the transaction, add a step that undoes the others when it fails. Verify by
 making the second write fail on purpose and confirming that nothing of the first one is left in
 the database.

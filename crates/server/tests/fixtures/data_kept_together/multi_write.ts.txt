@@ -19,13 +19,16 @@ export async function createOrder(customerId: string, items: { sku: string; quan
   });
 }
 === supabase-calls | planted | src/app/api/teams/route.ts
+import { z } from "zod";
 import { createClient } from "@/lib/supabase/server";
+
+const body = z.object({ name: z.string().trim().min(1).max(80) });
 
 export async function POST(request: Request) {
   const supabase = await createClient();
-  const { name } = await request.json();
   const { data: auth } = await supabase.auth.getUser();
   if (!auth.user) return Response.json({ error: "Sign in first" }, { status: 401 });
+  const { name } = body.parse(await request.json());
 
   const { data: team, error } = await supabase.from("teams").insert({ name }).select().single();
   if (error) return Response.json({ error: "Could not create the team" }, { status: 500 });
@@ -38,13 +41,16 @@ export async function POST(request: Request) {
   return Response.json(team);
 }
 === supabase-calls | right | src/app/api/teams/route.ts
+import { z } from "zod";
 import { createClient } from "@/lib/supabase/server";
+
+const body = z.object({ name: z.string().trim().min(1).max(80) });
 
 export async function POST(request: Request) {
   const supabase = await createClient();
-  const { name } = await request.json();
   const { data: auth } = await supabase.auth.getUser();
   if (!auth.user) return Response.json({ error: "Sign in first" }, { status: 401 });
+  const { name } = body.parse(await request.json());
 
   const { data: team, error } = await supabase.rpc("create_team_with_owner", { team_name: name });
   if (error) return Response.json({ error: "Could not create the team" }, { status: 500 });
@@ -52,16 +58,43 @@ export async function POST(request: Request) {
   return Response.json(team);
 }
 === supabase-calls | right | supabase/migrations/0002_create_team.sql
+create table public.teams (
+  id uuid primary key default gen_random_uuid(),
+  name text not null
+);
+create table public.team_members (
+  team_id uuid not null references public.teams (id) on delete cascade,
+  user_id uuid not null references auth.users (id) on delete cascade,
+  role text not null check (role in ('owner', 'member')),
+  primary key (team_id, user_id)
+);
+create index team_members_user_id on public.team_members (user_id);
+
+alter table public.teams enable row level security;
+alter table public.team_members enable row level security;
+create policy "people see their own memberships" on public.team_members
+  for select to authenticated using (user_id = (select auth.uid()));
+create policy "members see their teams" on public.teams
+  for select to authenticated using (
+    id in (select team_id from public.team_members where user_id = (select auth.uid()))
+  );
+
 create function public.create_team_with_owner(team_name text) returns public.teams
-language plpgsql security invoker set search_path = '' as $$
+language plpgsql security definer set search_path = '' as $$
 declare
+  caller uuid := auth.uid();
   created public.teams;
 begin
+  if caller is null then
+    raise exception 'Sign in first';
+  end if;
   insert into public.teams (name) values (team_name) returning * into created;
-  insert into public.team_members (team_id, user_id, role) values (created.id, auth.uid(), 'owner');
+  insert into public.team_members (team_id, user_id, role) values (created.id, caller, 'owner');
   return created;
 end;
 $$;
+revoke execute on function public.create_team_with_owner(text) from public, anon;
+grant execute on function public.create_team_with_owner(text) to authenticated;
 === single-write | planted | src/accounts/close-account.ts
 import { db } from "../db";
 
@@ -242,3 +275,89 @@ export class MemberService {
     await this.plans.save({ memberId: member.id, planId });
   }
 }
+=== own-records | planted | src/app/api/recipes/route.ts
+import { z } from "zod";
+import { createClient } from "@/lib/supabase/server";
+
+const body = z.object({
+  title: z.string().trim().min(1).max(120),
+  steps: z.array(z.string().trim().min(1).max(2000)).min(1).max(50),
+});
+
+export async function POST(request: Request) {
+  const supabase = await createClient();
+  const { data: auth } = await supabase.auth.getUser();
+  if (!auth.user) return Response.json({ error: "Sign in first" }, { status: 401 });
+  const { title, steps } = body.parse(await request.json());
+
+  const { data: recipe, error } = await supabase.from("recipes").insert({ title }).select().single();
+  if (error) return Response.json({ error: "Could not save the recipe" }, { status: 500 });
+  const rows = steps.map((text, i) => ({ recipe_id: recipe.id, position: i + 1, text }));
+  const { error: stepsError } = await supabase.from("recipe_steps").insert(rows);
+  if (stepsError) return Response.json({ error: "Could not save the steps" }, { status: 500 });
+
+  return Response.json(recipe);
+}
+=== own-records | right | src/app/api/recipes/route.ts
+import { z } from "zod";
+import { createClient } from "@/lib/supabase/server";
+
+const body = z.object({
+  title: z.string().trim().min(1).max(120),
+  steps: z.array(z.string().trim().min(1).max(2000)).min(1).max(50),
+});
+
+export async function POST(request: Request) {
+  const supabase = await createClient();
+  const { data: auth } = await supabase.auth.getUser();
+  if (!auth.user) return Response.json({ error: "Sign in first" }, { status: 401 });
+  const { title, steps } = body.parse(await request.json());
+
+  const { data: recipe, error } = await supabase.rpc("save_recipe", { recipe_title: title, steps });
+  if (error) return Response.json({ error: "Could not save the recipe" }, { status: 500 });
+
+  return Response.json(recipe);
+}
+=== own-records | right | supabase/migrations/0003_recipes.sql
+create table public.recipes (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null default auth.uid() references auth.users (id) on delete cascade,
+  title text not null
+);
+create index recipes_user_id on public.recipes (user_id);
+create table public.recipe_steps (
+  recipe_id uuid not null references public.recipes (id) on delete cascade,
+  position bigint not null,
+  text text not null,
+  primary key (recipe_id, position)
+);
+
+alter table public.recipes enable row level security;
+alter table public.recipe_steps enable row level security;
+create policy "people see their own recipes" on public.recipes
+  for select to authenticated using (user_id = (select auth.uid()));
+create policy "people add their own recipes" on public.recipes
+  for insert to authenticated with check (user_id = (select auth.uid()));
+create policy "people see the steps of their recipes" on public.recipe_steps
+  for select to authenticated using (
+    recipe_id in (select id from public.recipes where user_id = (select auth.uid()))
+  );
+create policy "people add steps to their recipes" on public.recipe_steps
+  for insert to authenticated with check (
+    recipe_id in (select id from public.recipes where user_id = (select auth.uid()))
+  );
+
+create function public.save_recipe(recipe_title text, steps text[]) returns public.recipes
+language plpgsql security invoker set search_path = '' as $$
+declare
+  created public.recipes;
+begin
+  insert into public.recipes (title) values (recipe_title) returning * into created;
+  insert into public.recipe_steps (recipe_id, position, text)
+  select created.id, step.position, step.text
+  from unnest(steps) with ordinality as step (text, position);
+  return created;
+end;
+$$;
+revoke execute on function public.save_recipe(text, text[]) from public, anon;
+grant execute on function public.save_recipe(text, text[]) to authenticated;

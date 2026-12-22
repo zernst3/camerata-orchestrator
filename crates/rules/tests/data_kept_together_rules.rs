@@ -27,11 +27,16 @@ const EXPECTED: [Expected; 3] = [
             "It doesn't matter whether the transaction is handed to each call, held in the surrounding context or declared by a decorator or an annotation.",
             // SQL-PRIVILEGED-WRITE-AUDIT-1 asks for that record in the same transaction.
             "The audit record of a privileged write is not such a log entry: the convention on audit records covers it.",
+            // SeaORM is not on this list: its rule describes a choice and can't report a fault.
+            "(GORM, sqlx, Entity Framework Core or Spring)",
             "These are correct and not a fault: a single write; writes that don't depend on each other; a nested write or a single save that the library runs in one transaction; a second write that is only a log entry or a counter whose loss leaves no record wrong; a repair step that really runs.",
         ],
         fix: &[
             "one transaction",
             "one database function",
+            "Create it as `security invoker`, so that the table's policies still apply.",
+            "check the caller inside it, take the right to call it from `public` and `anon` and set `search_path`",
+            "If only the server calls it, take that right from `authenticated` too.",
             "Verify by making the second write fail on purpose",
         ],
         sources: &["postgresql.org", "OWASP/ASVS", "PostgREST"],
@@ -42,12 +47,15 @@ const EXPECTED: [Expected; 3] = [
         min_severity: "medium",
         directive: &[
             "is checked and changed in one step in the database",
-            "These are correct and not a fault: one conditional update that checks and changes the value; a row lock held from the read to the write; a version check in the write; a unique constraint whose error is handled; a transaction at an isolation level that stops the conflict and is retried when it fails (repeatable read or serializable); a field that only its owner edits, where the last change may win.",
+            "These are correct and not a fault: one conditional update that checks and changes the value; a row lock held from the read to the write; a version check in the write; a write whose condition names the value that was read (`.update({ stock: s - 1 }).eq('id', id).eq('stock', s)`) and that treats zero changed rows as a refusal; a unique constraint whose error is handled; a transaction at an isolation level that stops the conflict and is retried when it fails (repeatable read or serializable); a field that only its owner edits, where the last change may win.",
         ],
         fix: &[
             "use one conditional update",
             "lock the row first",
             "add a unique constraint and handle its error",
+            "The Supabase client can't write `stock = stock - 1`.",
+            "(`.eq('stock', s)`)",
+            "or use a database function: as `security invoker`, or with a check of the caller inside it, with `search_path` set and closed to `public` and `anon`",
             "Verify by sending two requests at the same moment",
         ],
         sources: &["transaction-iso", "explicit-locking", "OWASP/ASVS", "362.html"],
@@ -59,6 +67,9 @@ const EXPECTED: [Expected; 3] = [
         directive: &[
             "changes only along the allowed steps",
             "These are correct and not a fault: a status with two values and no order between them (such as visible and hidden); a check in the database",
+            "It is the same fault when a new record takes its first status from the request.",
+            "the first status of a new record when the server sets it",
+            "a correction by an administrator in a path of its own that checks their role and leaves a record",
             // ARCH-PAYMENT-RECONCILIATION-1 asks for exactly this copy, by event or by a job.
             "a copy of a status that another system decides, such as a subscription status taken from the payment provider's verified event or its API",
             "one function that every change goes through and that decides which steps are allowed",

@@ -6449,15 +6449,27 @@ every repository with a server side language gets them by default. The finder re
 checks them. Each directive holds the list of what is not a fault and says that the answer is "not
 determined" when the code doesn't settle it.
 
-Six older rules cover some of the same places: the transaction rules of GORM, sqlx, SeaORM, Entity
+Five older rules cover some of the same places: the transaction rules of GORM, sqlx, Entity
 Framework Core and Spring, and `ARCH-WEBHOOK-EVENT-DEDUP-1`. Two things keep a place from being
 reported twice:
 
 * the directive says which places belong to the older rule;
 * a problem cited to both becomes one row of the older rule. The first cited rule is the row's rule
   and a rule with no `max_severity` comes first (`reply.rs` `citation_map`). The three rules have
-  `max_severity = "high"` and none of the older six has a maximum. Adding a maximum to one of those
-  six, or taking it from one of the three, moves the row to the wrong rule.
+  `max_severity = "high"` and none of the older five has a maximum. Adding a maximum to one of those
+  five, or taking it from one of the three, moves the row to the wrong rule.
+
+`RUST-SEAORM-INTRA-AGGREGATE-TX-1` is not one of the five. It describes a choice and never reports a
+fault, so the directive sends it nothing and a half saved order in a SeaORM app is reported by the
+new rule. If a model cites both all the same, the row still goes to the older rule, because the
+order above doesn't look at the kind of a rule.
+
+The fixes for the Supabase client end in a database function, and any role can call a new function
+until that right is taken away. So the fix texts ask for `security invoker` first. A function with
+more rights checks its caller, sets `search_path` and is closed to `public` and `anon`, and one that
+only the server calls is closed to `authenticated` too. The test
+`the_code_after_our_fix_is_silent_with_every_rule_on` runs the repository's own checkers over that
+code.
 
 A problem cited only to the new rule is kept under it, in every stack, so no problem is lost
 because an older rule might have covered it. If the model writes one fault as two problems, one for

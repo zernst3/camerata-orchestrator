@@ -176,3 +176,102 @@ def move(subscription_id, to):
     changed = Subscription.objects.filter(id=subscription_id, status=now).update(status=to)
     if changed == 0:
         raise ValueError("Changed by someone else, please try again")
+=== first-status | planted | app/new_order.py
+from typing import Literal
+
+from fastapi import APIRouter, Depends
+from pydantic import BaseModel, Field
+
+from app.auth import current_customer
+from app.db import get_session
+from app.models import Order
+
+router = APIRouter()
+
+
+class NewOrder(BaseModel):
+    product_id: int
+    quantity: int = Field(ge=1, le=20)
+    status: Literal["pending", "paid"]
+
+
+@router.post("/orders", status_code=201)
+def new_order(new: NewOrder, customer=Depends(current_customer), session=Depends(get_session)):
+    order = Order(
+        customer_id=customer.id,
+        product_id=new.product_id,
+        quantity=new.quantity,
+        status=new.status,
+    )
+    session.add(order)
+    session.commit()
+    return {"id": order.id, "status": order.status}
+=== first-status | right | app/new_order.py
+from fastapi import APIRouter, Depends
+from pydantic import BaseModel, Field
+
+from app.auth import current_customer
+from app.db import get_session
+from app.models import Order
+
+router = APIRouter()
+
+
+class NewOrder(BaseModel):
+    product_id: int
+    quantity: int = Field(ge=1, le=20)
+
+
+@router.post("/orders", status_code=201)
+def new_order(new: NewOrder, customer=Depends(current_customer), session=Depends(get_session)):
+    order = Order(
+        customer_id=customer.id,
+        product_id=new.product_id,
+        quantity=new.quantity,
+        status="pending",
+    )
+    session.add(order)
+    session.commit()
+    return {"id": order.id, "status": order.status}
+=== outside-status | planted | app/billing.py
+from app.models import Subscription
+
+
+def refresh_subscription(account_id, body):
+    Subscription.objects.filter(account_id=account_id).update(status=body["status"])
+=== outside-status | right | app/billing.py
+import stripe
+
+from app.models import Subscription
+
+
+def refresh_subscription(account_id):
+    ours = Subscription.objects.get(account_id=account_id)
+    theirs = stripe.Subscription.retrieve(ours.provider_id)
+    Subscription.objects.filter(account_id=account_id).update(status=theirs.status)
+=== admin-correction | planted | app/admin_orders.py
+from app.auth import require_admin
+from app.models import Order
+
+
+def change_status(request, order_id, to):
+    require_admin(request)
+    Order.objects.filter(id=order_id).update(status=to)
+=== admin-correction | right | app/admin_corrections.py
+from django.db import transaction
+
+from app.auth import require_admin
+from app.models import Order, StatusCorrection
+
+
+def correct_status(request, order_id, before, after, reason):
+    admin = require_admin(request)
+    if after not in Order.Status.values:
+        raise ValueError("Unknown status")
+    with transaction.atomic():
+        changed = Order.objects.filter(id=order_id, status=before).update(status=after)
+        if changed == 0:
+            raise ValueError("The status changed, please look again")
+        StatusCorrection.objects.create(
+            order_id=order_id, admin=admin, before=before, after=after, reason=reason
+        )

@@ -23,32 +23,60 @@ def create_order(session, customer_id, items):
             session.add(OrderItem(order_id=order.id, sku=item.sku, quantity=item.quantity))
     return order
 === supabase-calls | planted | app/teams.py
-from app.clients import supabase
+from app.clients import supabase_admin
 
 
 def create_team(user_id, name):
-    team = supabase.table("teams").insert({"name": name}).execute().data[0]
-    supabase.table("team_members").insert(
+    team = supabase_admin.table("teams").insert({"name": name}).execute().data[0]
+    supabase_admin.table("team_members").insert(
         {"team_id": team["id"], "user_id": user_id, "role": "owner"}
     ).execute()
     return team
 === supabase-calls | right | app/teams.py
-from app.clients import supabase
+from app.clients import supabase_admin
 
 
 def create_team(user_id, name):
-    return supabase.rpc("create_team_with_owner", {"team_name": name, "owner": user_id}).execute().data
+    return supabase_admin.rpc(
+        "create_team_with_owner", {"team_name": name, "first_member": user_id}
+    ).execute().data
 === supabase-calls | right | supabase/migrations/0002_create_team.sql
-create function public.create_team_with_owner(team_name text, owner uuid) returns public.teams
+create table public.teams (
+  id uuid primary key default gen_random_uuid(),
+  name text not null
+);
+create table public.team_members (
+  team_id uuid not null references public.teams (id) on delete cascade,
+  user_id uuid not null references auth.users (id) on delete cascade,
+  role text not null check (role in ('owner', 'member')),
+  primary key (team_id, user_id)
+);
+create index team_members_user_id on public.team_members (user_id);
+
+alter table public.teams enable row level security;
+alter table public.team_members enable row level security;
+create policy "people see their own memberships" on public.team_members
+  for select to authenticated using (user_id = (select auth.uid()));
+create policy "members see their teams" on public.teams
+  for select to authenticated using (
+    id in (select team_id from public.team_members where user_id = (select auth.uid()))
+  );
+
+create function public.create_team_with_owner(team_name text, first_member uuid)
+returns public.teams
 language plpgsql security invoker set search_path = '' as $$
 declare
   created public.teams;
 begin
   insert into public.teams (name) values (team_name) returning * into created;
-  insert into public.team_members (team_id, user_id, role) values (created.id, owner, 'owner');
+  insert into public.team_members (team_id, user_id, role)
+  values (created.id, first_member, 'owner');
   return created;
 end;
 $$;
+revoke execute on function public.create_team_with_owner(text, uuid)
+  from public, anon, authenticated;
+grant execute on function public.create_team_with_owner(text, uuid) to service_role;
 === single-write | planted | app/accounts.py
 from django.utils import timezone
 
@@ -221,3 +249,64 @@ from app.models import Member, Plan
 def join(user, plan_id):
     member = Member.objects.create(user=user)
     Plan.objects.create(member=member, plan_id=plan_id)
+=== own-records | planted | app/recipes.py
+from app.clients import client_of
+
+
+def save_recipe(session, title, steps):
+    client = client_of(session)
+    recipe = client.table("recipes").insert({"title": title}).execute().data[0]
+    client.table("recipe_steps").insert(
+        [{"recipe_id": recipe["id"], "position": i, "text": s} for i, s in enumerate(steps, 1)]
+    ).execute()
+    return recipe
+=== own-records | right | app/recipes.py
+from app.clients import client_of
+
+
+def save_recipe(session, title, steps):
+    client = client_of(session)
+    return client.rpc("save_recipe", {"recipe_title": title, "steps": steps}).execute().data
+=== own-records | right | supabase/migrations/0003_recipes.sql
+create table public.recipes (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null default auth.uid() references auth.users (id) on delete cascade,
+  title text not null
+);
+create index recipes_user_id on public.recipes (user_id);
+create table public.recipe_steps (
+  recipe_id uuid not null references public.recipes (id) on delete cascade,
+  position bigint not null,
+  text text not null,
+  primary key (recipe_id, position)
+);
+
+alter table public.recipes enable row level security;
+alter table public.recipe_steps enable row level security;
+create policy "people see their own recipes" on public.recipes
+  for select to authenticated using (user_id = (select auth.uid()));
+create policy "people add their own recipes" on public.recipes
+  for insert to authenticated with check (user_id = (select auth.uid()));
+create policy "people see the steps of their recipes" on public.recipe_steps
+  for select to authenticated using (
+    recipe_id in (select id from public.recipes where user_id = (select auth.uid()))
+  );
+create policy "people add steps to their recipes" on public.recipe_steps
+  for insert to authenticated with check (
+    recipe_id in (select id from public.recipes where user_id = (select auth.uid()))
+  );
+
+create function public.save_recipe(recipe_title text, steps text[]) returns public.recipes
+language plpgsql security invoker set search_path = '' as $$
+declare
+  created public.recipes;
+begin
+  insert into public.recipes (title) values (recipe_title) returning * into created;
+  insert into public.recipe_steps (recipe_id, position, text)
+  select created.id, step.position, step.text
+  from unnest(steps) with ordinality as step (text, position);
+  return created;
+end;
+$$;
+revoke execute on function public.save_recipe(text, text[]) from public, anon;
+grant execute on function public.save_recipe(text, text[]) to authenticated;

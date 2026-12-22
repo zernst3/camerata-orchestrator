@@ -162,3 +162,93 @@ export async function move(subscriptionId: string, to: string) {
   });
   if (changed.count === 0) throw new Error("Changed by someone else, please try again");
 }
+=== first-status | planted | src/app/api/orders/route.ts
+import { z } from "zod";
+import { requireCustomer } from "@/lib/auth";
+import { prisma } from "@/lib/db";
+
+const body = z.object({
+  productId: z.string().uuid(),
+  quantity: z.number().int().min(1).max(20),
+  status: z.enum(["pending", "paid"]),
+});
+
+export async function POST(request: Request) {
+  const customer = await requireCustomer(request);
+  const { productId, quantity, status } = body.parse(await request.json());
+  const order = await prisma.order.create({
+    data: { customerId: customer.id, productId, quantity, status },
+    select: { id: true, status: true },
+  });
+  return Response.json(order, { status: 201 });
+}
+=== first-status | right | src/app/api/orders/route.ts
+import { z } from "zod";
+import { requireCustomer } from "@/lib/auth";
+import { prisma } from "@/lib/db";
+
+const body = z.object({
+  productId: z.string().uuid(),
+  quantity: z.number().int().min(1).max(20),
+});
+
+export async function POST(request: Request) {
+  const customer = await requireCustomer(request);
+  const { productId, quantity } = body.parse(await request.json());
+  const order = await prisma.order.create({
+    data: { customerId: customer.id, productId, quantity, status: "pending" },
+    select: { id: true, status: true },
+  });
+  return Response.json(order, { status: 201 });
+}
+=== outside-status | planted | src/billing/refresh.ts
+import { prisma } from "../db";
+
+export async function refreshSubscription(accountId: string, body: { status: string }) {
+  await prisma.subscription.update({ where: { accountId }, data: { status: body.status } });
+}
+=== outside-status | right | src/billing/refresh.ts
+import { prisma } from "../db";
+import { stripe } from "../stripe";
+
+export async function refreshSubscription(accountId: string) {
+  const ours = await prisma.subscription.findUniqueOrThrow({ where: { accountId } });
+  const theirs = await stripe.subscriptions.retrieve(ours.providerId);
+  await prisma.subscription.update({ where: { accountId }, data: { status: theirs.status } });
+}
+=== admin-correction | planted | src/app/api/admin/orders/[id]/route.ts
+import { z } from "zod";
+import { requireAdmin } from "@/lib/auth";
+import { prisma } from "@/lib/db";
+
+const status = z.enum(["pending", "paid", "shipped", "refunded"]);
+const body = z.object({ status });
+
+export async function PATCH(request: Request, { params }: { params: Promise<{ id: string }> }) {
+  await requireAdmin(request);
+  const { id } = await params;
+  const change = body.parse(await request.json());
+  await prisma.order.update({ where: { id }, data: { status: change.status } });
+  return new Response(null, { status: 204 });
+}
+=== admin-correction | right | src/app/api/admin/orders/[id]/correct-status/route.ts
+import { z } from "zod";
+import { requireAdmin } from "@/lib/auth";
+import { prisma } from "@/lib/db";
+
+const status = z.enum(["pending", "paid", "shipped", "refunded"]);
+const body = z.object({ from: status, to: status, reason: z.string().trim().min(5).max(500) });
+
+export async function POST(request: Request, { params }: { params: Promise<{ id: string }> }) {
+  const admin = await requireAdmin(request);
+  const { id } = await params;
+  const { from, to, reason } = body.parse(await request.json());
+  const corrected = await prisma.$transaction(async (tx) => {
+    const changed = await tx.order.updateMany({ where: { id, status: from }, data: { status: to } });
+    if (changed.count === 0) return false;
+    await tx.statusCorrection.create({ data: { orderId: id, adminId: admin.id, from, to, reason } });
+    return true;
+  });
+  if (!corrected) return Response.json({ error: "The status changed" }, { status: 409 });
+  return new Response(null, { status: 204 });
+}

@@ -217,3 +217,48 @@ export async function editMyBio(sessionUserId: string, bio: string) {
   if (profile.bio === bio) return profile;
   return prisma.profile.update({ where: { userId: sessionUserId }, data: { bio } });
 }
+=== value-in-condition | planted | src/app/api/products/[id]/reserve/route.ts
+import { requireCustomer } from "@/lib/auth";
+import { supabaseAdmin } from "@/lib/supabase-admin";
+
+export async function POST(request: Request, { params }: { params: Promise<{ id: string }> }) {
+  await requireCustomer(request);
+  const { id } = await params;
+  const { data: product, error } = await supabaseAdmin
+    .from("products")
+    .select("stock")
+    .eq("id", id)
+    .single();
+  if (error) return Response.json({ error: "No such product" }, { status: 404 });
+  if (product.stock < 1) return Response.json({ error: "Sold out" }, { status: 409 });
+  const { error: writeError } = await supabaseAdmin
+    .from("products")
+    .update({ stock: product.stock - 1 })
+    .eq("id", id);
+  if (writeError) return Response.json({ error: "Could not reserve it" }, { status: 500 });
+  return new Response(null, { status: 204 });
+}
+=== value-in-condition | right | src/app/api/products/[id]/reserve/route.ts
+import { requireCustomer } from "@/lib/auth";
+import { supabaseAdmin } from "@/lib/supabase-admin";
+
+export async function POST(request: Request, { params }: { params: Promise<{ id: string }> }) {
+  await requireCustomer(request);
+  const { id } = await params;
+  const { data: product, error } = await supabaseAdmin
+    .from("products")
+    .select("stock")
+    .eq("id", id)
+    .single();
+  if (error) return Response.json({ error: "No such product" }, { status: 404 });
+  if (product.stock < 1) return Response.json({ error: "Sold out" }, { status: 409 });
+  const { data: changed, error: writeError } = await supabaseAdmin
+    .from("products")
+    .update({ stock: product.stock - 1 })
+    .eq("id", id)
+    .eq("stock", product.stock)
+    .select("id");
+  if (writeError) return Response.json({ error: "Could not reserve it" }, { status: 500 });
+  if (changed.length === 0) return Response.json({ error: "Please try again" }, { status: 409 });
+  return new Response(null, { status: 204 });
+}
