@@ -6,8 +6,8 @@ use std::ops::Range;
 use super::super::code::{word_boundary, CodeView};
 use super::key_origin::{assigned, is_app_key, keyless_client_of_own_server};
 use super::{
-    auth_header_values, enclosing_call, held, object_at, option_values, reads_public_env,
-    violation, with_bindings, BROWSER_SWITCH, RULE_PUBLIC_ENV_PREFIX, WHOSE_KEY,
+    auth_header_values, enclosing_call, held, object_at, option_values, own_server_message,
+    reads_public_env, violation, with_bindings, BROWSER_SWITCH, RULE_PUBLIC_ENV_PREFIX, WHOSE_KEY,
 };
 use crate::arch_checker::ArchViolation;
 
@@ -30,14 +30,18 @@ pub(super) fn findings(view: &CodeView<'_>, reason: Option<&str>) -> Vec<ArchVio
             continue;
         }
         let object = enclosing_object(view, name.start);
+        let line = view.line_of(name.start);
+        if !lines.insert(line) {
+            continue;
+        }
         if object
             .clone()
             .is_some_and(|o| keyless_client_of_own_server(view, o))
         {
-            continue;
-        }
-        let line = view.line_of(name.start);
-        if !lines.insert(line) {
+            let what = format!(
+                "This AI SDK client is set to run in the browser (`{BROWSER_SWITCH}: true`)."
+            );
+            out.push(held(view.path, line, own_server_message(&what)));
             continue;
         }
         let call = enclosing_call(view, name.start);

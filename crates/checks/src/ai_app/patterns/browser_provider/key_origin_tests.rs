@@ -22,23 +22,31 @@ fn grades(content: &str) -> Vec<ViolationGrade> {
         .collect()
 }
 
-fn assert_all(grade: Option<ViolationGrade>, samples: &[&str]) {
+fn assert_all(grade: ViolationGrade, samples: &[&str]) {
     for sample in samples {
         let got = grades(sample);
-        assert_eq!(
-            got,
-            grade.into_iter().collect::<Vec<_>>(),
-            "expected {grade:?} for:\n{sample}"
-        );
+        assert_eq!(got, vec![grade], "expected {grade:?} for:\n{sample}");
     }
 }
 
-// ── Correct designs: nothing, or held for a person ──────────────────────────────────────────
+// ── Correct designs: held for a person, never accused ───────────────────────────────────────
+
+/// Each sample is one held row that says the rule text calls it correct.
+fn assert_called_correct(samples: &[&str]) {
+    for path in [COMPONENT, "src/lib/ai.ts"] {
+        for sample in samples {
+            let v = rows(path, sample);
+            assert_eq!(v.len(), 1, "{path}: {sample}");
+            assert_eq!(v[0].grade, ViolationGrade::Review, "{path}: {sample}");
+            let said = "The rule text calls this correct because";
+            assert!(v[0].message.contains(said), "{}", v[0].message);
+        }
+    }
+}
 
 #[test]
-fn a_client_of_the_apps_own_server_with_a_stand_in_key_is_quiet() {
-    assert_all(
-        None,
+fn a_client_of_the_apps_own_server_with_a_stand_in_key_is_held_as_correct() {
+    assert_called_correct(
         &[
             "const c = new OpenAI({ baseURL: \"/api/ai\", apiKey: \"unused\", dangerouslyAllowBrowser: true });\n",
             "const c = new OpenAI({ baseURL: `${window.location.origin}/api/ai`, apiKey: \"placeholder\", dangerouslyAllowBrowser: true });\n",
@@ -50,9 +58,8 @@ fn a_client_of_the_apps_own_server_with_a_stand_in_key_is_quiet() {
 }
 
 #[test]
-fn a_model_on_the_visitors_own_computer_is_quiet() {
-    assert_all(
-        None,
+fn a_model_on_the_visitors_own_computer_is_held_as_correct() {
+    assert_called_correct(
         &[
             "const c = new OpenAI({ baseURL: \"http://localhost:11434/v1\", apiKey: \"ollama\", dangerouslyAllowBrowser: true });\n",
             "const c = new OpenAI({ baseURL: \"http://127.0.0.1:1234/v1\", apiKey: \"lm-studio\", dangerouslyAllowBrowser: true });\n",
@@ -63,7 +70,7 @@ fn a_model_on_the_visitors_own_computer_is_quiet() {
 #[test]
 fn a_key_that_visitors_type_in_is_held_not_accused() {
     assert_all(
-        Some(ViolationGrade::Review),
+        ViolationGrade::Review,
         &[
             "export function Chat({ userKey }) {\n  const c = new OpenAI({ apiKey: userKey, dangerouslyAllowBrowser: true });\n}\n",
             "const apiKey = localStorage.getItem(\"openai-api-key\") ?? \"\";\nconst c = new Anthropic({ apiKey, dangerouslyAllowBrowser: true });\n",
@@ -79,7 +86,7 @@ fn a_key_that_visitors_type_in_is_held_not_accused() {
 #[test]
 fn a_short_lived_token_from_the_apps_server_is_held_not_accused() {
     assert_all(
-        Some(ViolationGrade::Review),
+        ViolationGrade::Review,
         &[
             "const data = await (await fetch(\"/session\")).json();\nconst EPHEMERAL_KEY = data.value;\nawait fetch(\"https://api.openai.com/v1/realtime/calls\", { method: \"POST\", body: sdp, headers: { Authorization: `Bearer ${EPHEMERAL_KEY}`, \"Content-Type\": \"application/sdp\" } });\n",
             "import { GoogleGenAI } from \"@google/genai\";\nconst token = await (await fetch(`${import.meta.env.VITE_API_URL}/live-token`)).json();\nconst c = new GoogleGenAI({ apiKey: token.name });\n",
@@ -90,7 +97,7 @@ fn a_short_lived_token_from_the_apps_server_is_held_not_accused() {
 #[test]
 fn a_session_for_the_apps_own_server_is_held_not_accused() {
     assert_all(
-        Some(ViolationGrade::Review),
+        ViolationGrade::Review,
         &[
             "const c = new OpenAI({ baseURL: \"/api/ai\", apiKey: session.access_token, dangerouslyAllowBrowser: true });\n",
             "const c = new OpenAI({ baseURL: `${import.meta.env.VITE_SUPABASE_URL}/functions/v1/ai`, apiKey: import.meta.env.VITE_SUPABASE_ANON_KEY, dangerouslyAllowBrowser: true });\n",
@@ -138,7 +145,7 @@ fn the_switch_in_a_file_whose_runtime_is_not_shown_is_held() {
 #[test]
 fn the_apps_own_key_is_a_defect_however_it_is_bound() {
     assert_all(
-        Some(ViolationGrade::Defect),
+        ViolationGrade::Defect,
         &[
             "const c = new OpenAI({ apiKey: process.env.OPENAI_API_KEY, dangerouslyAllowBrowser: true });\n",
             "const c = new OpenAI({ apiKey: process.env.EXPO_PUBLIC_OPENAI, dangerouslyAllowBrowser: true });\n",
@@ -157,7 +164,7 @@ fn the_apps_own_key_is_a_defect_however_it_is_bound() {
 #[test]
 fn the_apps_own_key_behind_a_correct_looking_design_is_still_a_defect() {
     assert_all(
-        Some(ViolationGrade::Defect),
+        ViolationGrade::Defect,
         &[
             // The visitor's key with the app's key as the fallback.
             "const c = new OpenAI({ apiKey: userKey || import.meta.env.VITE_OPENAI_KEY, dangerouslyAllowBrowser: true });\n",
@@ -167,6 +174,9 @@ fn the_apps_own_key_behind_a_correct_looking_design_is_still_a_defect() {
             "const c = new OpenAI({ baseURL: \"/api/ai\", apiKey: import.meta.env.VITE_OPENAI_KEY, dangerouslyAllowBrowser: true });\n",
             "const c = new OpenAI({ baseURL: \"/api/ai\", apiKey: \"unused\", defaultHeaders: { Authorization: `Bearer ${import.meta.env.VITE_OPENAI_KEY}` }, dangerouslyAllowBrowser: true });\n",
             "const key = import.meta.env.VITE_OPENAI_KEY;\nconst c = new OpenAI({ baseURL: \"/api/ai\", apiKey: key, dangerouslyAllowBrowser: true });\n",
+            // The app's own server, and a real key where the stand-in belongs.
+            "const c = new OpenAI({ baseURL: \"/api/ai\", apiKey: \"sk-proj-abc\", dangerouslyAllowBrowser: true });\n",
+            "const c = new Anthropic({ baseURL: \"http://localhost:8080\", apiKey: \"unused\", authToken: import.meta.env.VITE_ANTHROPIC_KEY, dangerouslyAllowBrowser: true });\n",
             // A key put together from parts, and one hidden in a call.
             "const c = new OpenAI({ apiKey: [\"sk-\", \"abc\", \"def\"].join(\"\"), dangerouslyAllowBrowser: true });\n",
             "const c = new OpenAI({ apiKey: atob(\"c2stcHJvai1hYmNkZWZnaGlqa2xtbm9wcXJzdHV2d3h5ejEy\"), dangerouslyAllowBrowser: true });\n",

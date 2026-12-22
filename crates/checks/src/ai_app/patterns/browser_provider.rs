@@ -42,7 +42,7 @@
 //! and is held for a person when it does not: a key visitors type in and a short-lived token the
 //! provider issued are correct, and a prop or a state value doesn't say which it is. A client
 //! written out whole that points at the app's own server or at the visitor's own computer with a
-//! stand-in key is not reported. The switch in a file whose runtime is not determined is held
+//! stand-in key is held too, with a message that says the rule text calls it correct. The switch in a file whose runtime is not determined is held
 //! too, unless its key is read from a public-prefixed variable.
 //!
 //! A file worth reading (it names the switch, a provider host or a Gemini SDK) that the
@@ -770,6 +770,17 @@ fn auth_header_values(view: &CodeView<'_>, range: Range<usize>) -> Vec<Range<usi
             }),
     );
     out
+}
+
+/// The held row for a client written out whole that points at the app's own server or at the
+/// visitor's own computer, with a stand-in for a key. `what` is the sentence that names it.
+fn own_server_message(what: &str) -> String {
+    format!(
+        "{what} The rule text calls this correct because the client talks to the app's own server \
+         or to a model on the visitor's own computer, and the key written here is only a stand-in. \
+         Confirm that the text in the key is no real provider key. If it is one, every visitor can \
+         read it: rotate it, keep it on the server and re-run the inspection."
+    )
 }
 
 fn call_held_message(host: &str) -> String {

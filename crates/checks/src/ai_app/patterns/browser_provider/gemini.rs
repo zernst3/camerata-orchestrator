@@ -45,7 +45,8 @@
 //!   public-prefixed variable the finding points to `JAVASCRIPT-PUBLIC-ENV-PREFIX-SECRET-1`
 //!   instead of repeating it, as the switch's finding does.
 //! - Browser code, options the file does not show: `NotAssessed` at the constructor, saying so.
-//! - A client written out whole that points at the app's own server with a stand-in key: nothing.
+//! - A client written out whole that points at the app's own server with a stand-in key: held for
+//!   a person, with a message that says the rule text calls it correct.
 //! - Server code (an edge function too), or inside a `pages/` file's server data function:
 //!   nothing.
 //! - A file whose runtime is not determined, a key or options not shown: `NotAssessed` at the
@@ -62,8 +63,8 @@ use std::ops::Range;
 use super::key_origin::{is_app_key, keyless_client_of_own_server};
 use super::shapes::trimmed;
 use super::{
-    held, key_reads_public_env, not_assessed, option_values, server_data_bodies, value_end,
-    violation, with_bindings, RULE_PUBLIC_ENV_PREFIX,
+    held, key_reads_public_env, not_assessed, option_values, own_server_message,
+    server_data_bodies, value_end, violation, with_bindings, RULE_PUBLIC_ENV_PREFIX,
 };
 use crate::ai_app::inventory::Runtime;
 use crate::ai_app::patterns::code::{word_boundary, CodeView};
@@ -98,6 +99,8 @@ enum Key {
     Absent,
     /// The options come from code this file does not show.
     NotShown,
+    /// A stand-in for a key, in a client of the app's own server.
+    StandIn,
 }
 
 /// One Gemini client construction.
@@ -136,6 +139,13 @@ pub(super) fn rows(
                 } else {
                     held(view.path, client.line, key_not_traced_message(client.class))
                 }
+            }
+            (Key::StandIn, _) => {
+                let what = format!(
+                    "A Gemini SDK client (`{}`) is built with a key.",
+                    client.class
+                );
+                held(view.path, client.line, own_server_message(&what))
             }
             (Key::NotShown, true) => not_assessed(
                 view.path,
@@ -192,7 +202,10 @@ fn clients(view: &CodeView<'_>) -> Vec<Client> {
         let key = if unbound {
             Key::NotShown
         } else if class == GENAI_CLIENT && keyless_client_of_own_server(view, options) {
-            Key::Absent
+            match options_key(view, args) {
+                Key::Absent => Key::Absent,
+                _ => Key::StandIn,
+            }
         } else if class == GENAI_CLIENT {
             options_key(view, args)
         } else {
