@@ -29,7 +29,8 @@
 # - CSHARP-SQL-PARAMETERIZED-1 [Fact, high, changes what is reported]
 #   Name the safe EF Core methods, so that correct code is not reported as an injection.
 # - CSHARP-TESTING-XUNIT-CONSTRUCTOR-ISOLATION-1 [Fact, high, changes what is reported]
-#   Limit the fault to xUnit projects, so that MSTest and NUnit projects get no wrong finding.
+#   Limit the fault to xUnit projects, so that MSTest and NUnit projects get no wrong finding. The owner
+#   may also want to say that the package xunit (v2) is deprecated in favour of xunit.v3.
 # - CSHARP-ASPNETCORE-ASYNC-ACTIONS-1 [Fact, medium, changes what is reported]
 #   Change the four texts and keep the default option as it is.
 # - CSHARP-ASPNETCORE-CORS-EXPLICIT-1 [Fact, medium, changes what is reported]
@@ -198,7 +199,7 @@ rule_version = 5
 verdict = "SHIFTED"
 reason = "Changes what is reported. WebApplication adds UseRouting, UseAuthentication and UseAuthorization itself when the app does not call them and the page allows other orders in some cases. The rule has kind defect and asks for every call in one fixed order, so a correct app without those calls can get a finding. UseAntiforgery is missing."
 since = "unknown"
-should_say = "In the directive of `canonical-middleware-order` replace \"Middleware is registered in this order: UseExceptionHandler\" with \"The middleware that the app registers itself follows this order. WebApplication adds UseRouting, UseAuthentication and UseAuthorization when the app does not call them, so a missing call is not a fault. The order: UseExceptionHandler\". In the directive of `canonical-middleware-order` replace \"finally MapControllers / MapEndpoints (or the equivalent endpoint registration)\" with \"finally the Map calls such as MapControllers and MapStaticAssets\". In the directive of `canonical-middleware-order` replace \"No authorization middleware is registered before UseRouting.\" with \"UseAuthorization does not come before an explicit call to UseRouting, unless it is meant to apply only the fallback policy. UseAntiforgery comes after UseAuthentication and UseAuthorization. Forwarded headers may run before the exception handler.\". In the why of `canonical-middleware-order` replace \"the canonical order is the only order where all inter-middleware dependencies are satisfied\" with \"another order is valid where the page of that middleware allows it, for example for static files with CORS, caching, compression and forwarded headers\". In `why` replace \"must appear first so it can catch exceptions from every layer beneath it\" with \"must appear early so it can catch exceptions from every layer beneath it\"."
+should_say = "In the directive of `canonical-middleware-order` replace \"Middleware is registered in this order: UseExceptionHandler\" with \"The middleware that the app registers itself follows this order. WebApplication adds UseRouting, UseAuthentication and UseAuthorization by itself when the app registers the services and does not call them, so a missing call is not a fault. The order: UseExceptionHandler\". In the directive of `canonical-middleware-order` replace \"finally MapControllers / MapEndpoints (or the equivalent endpoint registration)\" with \"finally the Map calls such as MapControllers and MapStaticAssets\". In the directive of `canonical-middleware-order` replace \"No authorization middleware is registered before UseRouting.\" with \"UseAuthorization does not come before an explicit call to UseRouting, unless it is meant to apply only the fallback policy. UseAntiforgery comes after UseAuthentication and UseAuthorization. Forwarded headers may run before the exception handler.\". In the why of `canonical-middleware-order` replace \"the canonical order is the only order where all inter-middleware dependencies are satisfied\" with \"another order is valid where the page of that middleware allows it, for example for static files with CORS, caching, compression and forwarded headers\". In `why` replace \"must appear first so it can catch exceptions from every layer beneath it\" with \"must appear early so it can catch exceptions from every layer beneath it\"."
 seriousness = "high"
 recommend = "Fact. Change the texts so that only a wrong order of calls that exist is a defect."
 
@@ -549,7 +550,7 @@ rule_version = 4
 verdict = "SHIFTED"
 reason = "The why says that lazy loading was the default before EF Core 2.1. It was added in EF Core 2.1 and is off until the app turns it on. The rule also recommends Include without the warning of the cited page: several included collections multiply the rows."
 since = "unknown"
-should_say = "In `why` replace \"the default before EF Core 2.1\" with \"off by default in EF Core and new in version 2.1\". In the directive of `eager-load-or-project` replace \"or projected via Select into a DTO that picks only the needed columns from both tables.\" with \"or projected via Select into a DTO that picks only the needed columns from both tables. A query that includes several collections uses a projection or a split query (AsSplitQuery), because the joins repeat the parent row for every child.\". In the why of `eager-load-or-project` replace \"eliminates unintended round-trips and loads exactly the data required\" with \"eliminates unintended round-trips. A projection loads only the columns it names, an Include loads whole entities\"."
+should_say = "In `why` replace \"the default before EF Core 2.1\" with \"off by default in EF Core and new in version 2.1\". In the directive of `eager-load-or-project` replace \"or projected via Select into a DTO that picks only the needed columns from both tables.\" with \"or projected via Select into a DTO that picks only the needed columns from both tables. A query that includes several collections uses a projection or a split query (AsSplitQuery), because the joins repeat the parent row for every child.\". In the why of `eager-load-or-project` replace \"at the query site, eliminates unintended round-trips and loads exactly the data required\" with \"at the query site and eliminates unintended round-trips. A projection loads only the columns it names, while an Include loads whole entities\"."
 seriousness = "medium"
 recommend = "Wording or source. Correct the history and add split queries. Faults stay."
 
@@ -577,6 +578,14 @@ read_on = "2026-12-22"
 publisher = true
 supports = "partly"
 
+[[entry.sources]]
+title = "Microsoft Learn: Breaking changes in EF Core 11 (EF11): EF Core"
+address = "https://learn.microsoft.com/en-us/ef/core/what-is-new/ef-core-11.0/breaking-changes"
+version = "2026-12-10"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
 [[entry]]
 rule = "CSHARP-EFCORE-PARAMETERIZED-LINQ-1"
 rule_version = 4
@@ -599,6 +608,14 @@ supports = "partly"
 title = "Microsoft Learn: What's New in EF Core 10"
 address = "https://learn.microsoft.com/en-us/ef/core/what-is-new/ef-core-10.0/whatsnew"
 version = "2025-10-02"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "Microsoft: released package Microsoft.EntityFrameworkCore.Relational"
+address = "https://api.nuget.org/v3-flatcontainer/microsoft.entityframeworkcore.relational/11.0.1/microsoft.entityframeworkcore.relational.11.0.1.nupkg"
+version = "11.0.1"
 read_on = "2026-12-22"
 publisher = true
 supports = "yes"
@@ -935,6 +952,14 @@ read_on = "2026-12-22"
 publisher = true
 supports = "no"
 
+[[entry.sources]]
+title = "Microsoft: released package Microsoft.EntityFrameworkCore.Relational"
+address = "https://api.nuget.org/v3-flatcontainer/microsoft.entityframeworkcore.relational/11.0.1/microsoft.entityframeworkcore.relational.11.0.1.nupkg"
+version = "11.0.1"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
 [[entry]]
 rule = "CSHARP-TESTING-AAA-STRUCTURE-1"
 rule_version = 4
@@ -1173,7 +1198,7 @@ reason = "Changes what is reported. The fault `nunit-msstyle-setup-teardown` des
 since = "unknown"
 should_say = "In the directive of `nunit-msstyle-setup-teardown` replace \"Annotate setup methods with [TestInitialize] (MSTest) or [SetUp] (NUnit) and teardown with [TestCleanup]/[TearDown].\" with \"An xUnit project uses setup methods named after [TestInitialize] or [SetUp] that no xUnit attribute calls. MSTest and NUnit projects are out of scope, because these attributes are the documented way there.\". In the why of `nunit-msstyle-setup-teardown` replace \"These attributes don't exist in xUnit; their NUnit/MSTest equivalents produce hidden shared state that breaks test isolation.\" with \"These attributes don't exist in xUnit, so nothing runs the setup before a test.\". In the directive of `constructor-dispose-then-fixture` replace \"Per-test dependencies are instantiated in the test class constructor and disposed in Dispose() or DisposeAsync().\" with \"Per-test dependencies are instantiated in the test class constructor (or in a helper method when tests need different setup) and disposed in Dispose() or DisposeAsync().\". In the directive of `constructor-dispose-then-fixture` replace \"implements IDisposable or IAsyncLifetime (xUnit v2+) as needed\" with \"implements IDisposable, IAsyncLifetime or in xUnit v3 IAsyncDisposable as needed\"."
 seriousness = "high"
-recommend = "Fact. Limit the fault to xUnit projects, so that MSTest and NUnit projects get no wrong finding."
+recommend = "Fact. Limit the fault to xUnit projects, so that MSTest and NUnit projects get no wrong finding. The owner may also want to say that the package xunit (v2) is deprecated in favour of xunit.v3."
 
 [[entry.sources]]
 title = "Microsoft Learn: Best practices for writing unit tests: .NET"
