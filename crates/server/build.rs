@@ -61,12 +61,13 @@ pub const SERVER_CRATES: &[&str] = &[
     "scaffold",
     "secrets",
     "server",
+    "sighup-probe",
     "ui-core",
     "worktracker",
 ];
 
 /// The same for the desktop app (it does not depend on the server crate).
-pub const UI_CRATES: &[&str] = &["api-types", "ui", "ui-core", "worktracker"];
+pub const UI_CRATES: &[&str] = &["api-types", "process-tree", "ui", "ui-core", "worktracker"];
 
 /// The crate folders whose sources can change what package `pkg` is built from; `None` for a
 /// package this build script does not know, which then watches all of `crates/`.

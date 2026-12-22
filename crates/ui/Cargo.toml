@@ -134,6 +134,9 @@ camerata-ui-core = { path = "../ui-core" }
 # lives there (Phase C moved it out so camerata-ui-core's GovDevState can hold it);
 # `cockpit::uow` re-exports it so existing call sites resolve unchanged.
 camerata-api-types = { path = "../api-types" }
+# The stop grace of the server's process trees (#867): the app waits longer than it before it
+# kills its server.
+camerata-process-tree = { path = "../process-tree" }
 # The cockpit deserializes the canonical Story spine (status etc.) from the BFF.
 camerata-worktracker = { path = "../worktracker" }
 anyhow = { workspace = true }

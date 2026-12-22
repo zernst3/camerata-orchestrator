@@ -415,10 +415,12 @@ graph TD
     server --> rules
     server --> scaffold
     server --> secrets
+    server --> sighup_probe
     server --> ui_core
     server --> worktracker
     source_check --> rules
     ui --> api_types
+    ui --> process_tree
     ui --> ui_core
     ui --> worktracker
     ui_core --> api_types
@@ -431,7 +433,7 @@ Notes on reading it:
 - `camerata-ui` does not depend on `camerata-server`: it spawns the `camerata-server` binary as a subprocess.
 - `camerata-check` is the standalone binary that carries the architectural checkers into a client's own CI, with no server in it.
 - `camerata-test-env` is test support only. It is a dev-dependency of the crates that change environment variables in their tests, so it has no arrow here.
-- `camerata-sighup-probe` holds the workspace's one unsafe block: a read-only `sigaction` call the CLI's stop listener uses to see whether SIGHUP was ignored at start. Its own test fails if `unsafe` appears anywhere else.
+- `camerata-sighup-probe` holds the workspace's one unsafe block: a read-only `sigaction` call the CLI's and the server's stop handling use to see whether SIGHUP was ignored at start. Its own test fails if `unsafe` appears anywhere else.
 - `camerata-process-tree` is the one way production code starts a tokio child process (#867): the child leads a process group of its own, and every stop (a dropped owner, a timeout, a cancel, the app's exit) kills the whole group, so what the child started stops with it. A leaf: tokio and rustix only.
 - `corpus-verifier` is the maintainer tool that promotes rules from grounded to verified. No app crate depends on it.
 - `camerata-linter-registry`, `camerata-deploy`, `camerata-maintenance`, `camerata-key-reader`, `camerata-process-tree` and `camerata-sighup-probe` have no workspace dependencies; `camerata-preview` depends only on `camerata-process-tree`. The CLI links `camerata-deploy` and `camerata-maintenance` for the demos.

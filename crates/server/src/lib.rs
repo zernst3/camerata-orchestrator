@@ -173,6 +173,7 @@ pub mod severity_bounds;
 pub mod stage_models;
 pub mod stage_telemetry;
 pub mod stall_sweep;
+pub mod stop_hook;
 #[cfg(any(test, feature = "test-support"))]
 pub mod test_defects;
 /// Fixtures other crates' tests share: the re-inspection sample repository (#426).
@@ -2644,33 +2645,8 @@ pub async fn serve(addr: &str) -> anyhow::Result<()> {
         });
     }
 
-    // Shutdown hook: on Ctrl+C / SIGTERM, reap any in-flight `claude` audit subprocesses and
-    // kill every child's process group (#867: scan tools, git, npm and what they started) before
-    // exiting, so a signal-driven quit never orphans them (`process::exit` runs no destructors,
-    // so no dropped child stops its tree). A hard SIGKILL of the app is uncatchable and not
-    // covered.
-    tokio::spawn(async {
-        let ctrl_c = async {
-            let _ = tokio::signal::ctrl_c().await;
-        };
-        #[cfg(unix)]
-        let terminate = async {
-            if let Ok(mut s) =
-                tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
-            {
-                s.recv().await;
-            }
-        };
-        #[cfg(not(unix))]
-        let terminate = std::future::pending::<()>();
-        tokio::select! {
-            () = ctrl_c => {},
-            () = terminate => {},
-        }
-        crate::llm::kill_inflight_claude();
-        camerata_process_tree::stop_every_tree(camerata_process_tree::STOP_GRACE);
-        std::process::exit(0);
-    });
+    // Ctrl+C, SIGTERM or a closed terminal stop every child's process tree before the exit (#867).
+    stop_hook::install();
 
     let app = router(state);
     let listener = tokio::net::TcpListener::bind(addr).await?;

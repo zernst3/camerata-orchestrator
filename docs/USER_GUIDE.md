@@ -4530,7 +4530,9 @@ Claude Code command line and its tools, the delegate agents a lead agent hands w
 shell and what it runs, cargo and its compilers, npm, pip, git and the scan tools. The same holds
 for every other `camerata` command: Ctrl+C, SIGTERM or closing the terminal stops the programs it
 started before it exits (130, 143 or 129), and a program the app or a scan stops for any reason (a
-timeout, a Stop, a quit) is stopped with everything it started. Each is first asked to stop, then
+timeout, a Stop, a quit) is stopped with everything it started. The same holds when you close
+the terminal the app or its server runs in (a server started with `nohup` keeps SIGHUP ignored).
+Each is first asked to stop, then
 given up to 2 seconds before it is ended, so a stop or an exit can take that long. Nothing is left
 running, or billing, after it, except a background service a build tool starts on purpose to
 outlive it and share with other builds (the sccache server, the Gradle daemon): those keep

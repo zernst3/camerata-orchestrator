@@ -151,7 +151,10 @@ When you run `cargo run -p camerata-ui`:
    health-polls `/api/health` for readiness, reuses an already-healthy server
    already on the port instead of spawning a duplicate and runs a watchdog that
    kills the child process when the desktop app exits (the guard that owns the
-   child reaps the watchdog when it stops the server itself, #82).
+   child reaps the watchdog when it stops the server itself, #82). When the app stops
+   the server itself it sends SIGTERM and waits `SERVER_STOP_WAIT` before SIGKILL: longer
+   than `STOP_GRACE`, the time the server gives its children's trees, so a server is not
+   killed before it has killed a tree that ignores SIGTERM (#867).
    `camerata-ui` no longer has a crate dependency on `camerata-server` at all.
    **Identity before reuse (#566).** `/api/health` reports `commit`, `dirty`,
    `data_dir` (`app_dirs::camerata_dir()`) and `state_dir`
@@ -1083,7 +1086,8 @@ crate for it:
   under `RUSTC_WRAPPER`, Gradle 8.14).
 - `stop_every_tree(grace)` stops every live group at once (SIGTERM and SIGCONT, up to the grace,
   then SIGKILL) and refuses every start after it, for the exits that run no destructors
-  (`std::process::exit`): the server's shutdown hook (Ctrl+C, SIGTERM), the command line's stop
+  (`std::process::exit`): the server's shutdown hook (`crates/server/src/stop_hook.rs`: Ctrl+C,
+  SIGTERM and SIGHUP, the closed terminal; a SIGHUP ignored at start stays ignored), the command line's stop
   listener (#583) on its forced exit and the command line's default stop
   (`crates/cli/src/tree_stop.rs`), each with `STOP_GRACE`, and the gateway with
   `NESTED_STOP_GRACE`. It blocks for the grace while a group is live (an unreaped leader counts
@@ -1091,7 +1095,9 @@ crate for it:
   SIGHUP, so every other command takes those three over in `main`: the first one stops every
   child group and exits with the shell's code (130, 143, 129). Once the inspection's stop listener
   starts it owns the signals, and the default stop leaves them to it. SIGHUP ignored at start
-  (`nohup`) stays ignored.
+  (`nohup`) stays ignored. `crates/server/tests/server_stop_tree_e2e.rs` hangs up the real
+  server's group, and `crates/ui/src/server_process_stop_tests.rs` closes the app on a tree that
+  ignores SIGTERM.
 - It fails closed: on a platform without process groups (anything but unix) a start refuses with a
   sentence instead of starting a child whose tree could not be stopped.
 
