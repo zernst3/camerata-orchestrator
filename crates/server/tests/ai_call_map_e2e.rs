@@ -170,5 +170,8 @@ async fn a_file_the_walk_names_as_not_inspected_is_counted_in_the_saved_statemen
         "{coverage:?}"
     );
     let said = map.coverage().statement();
-    assert!(said.contains("a type the inspection does not read"), "{said}");
+    assert!(
+        said.contains("a type the inspection does not read"),
+        "{said}"
+    );
 }
