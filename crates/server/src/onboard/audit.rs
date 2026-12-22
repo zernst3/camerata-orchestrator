@@ -507,19 +507,18 @@ pub(crate) fn audit_content_with(
     findings
 }
 
-/// The floor's rows against the texts of their rules: a place the text calls correct makes no
-/// row, one it leaves open is held for a reviewer. Wallet key material and a row that is held
-/// already keep what they have.
+/// The floor's rows against the texts of their rules. Every floor rule is about security, so no
+/// row is left out: a place that the text calls correct or leaves open is held for a reviewer.
+/// Wallet key material and a row that is held already keep what they have.
 fn fit_floor_rows(path: &str, content: &str, rows: Vec<Finding>) -> Vec<Finding> {
     if rows.is_empty() {
         return rows;
     }
     let file = camerata_checks::text_fit::FileText::new(path, content);
     rows.into_iter()
-        .filter_map(|row| {
-            let held_already = row.needs_review && !row.in_test;
-            if held_already || row.captures.contains_key("secret-kind") {
-                return Some(row);
+        .map(|row| {
+            if row.needs_review || row.captures.contains_key("secret-kind") {
+                return row;
             }
             let fit = file.floor_row(&row.rule_id, row.line);
             crate::scan_tools::apply_fit(row, fit)

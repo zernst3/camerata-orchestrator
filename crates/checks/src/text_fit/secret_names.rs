@@ -21,7 +21,7 @@ pub(super) fn fit(file: &FileText, line: usize) -> Fit {
     };
     let pairs = pairs_on(file, tree.root_node(), line);
     let judged = judge_line(file, line, &pairs);
-    if file.is_test() && judged != Fit::Correct && !pairs.is_empty() {
+    if file.is_test() && !matches!(judged, Fit::Correct(_)) && !pairs.is_empty() {
         // An invented value in a test is correct; one that looks issued may be a real key.
         return if pairs
             .iter()
@@ -29,7 +29,7 @@ pub(super) fn fit(file: &FileText, line: usize) -> Fit {
         {
             Fit::Unclear("a value in a test; whether it is a working key is not shown")
         } else {
-            Fit::Correct
+            Fit::Correct("it is an invented value in a test")
         };
     }
     judged
@@ -160,19 +160,19 @@ fn judge(pair: &Pair) -> Fit {
     let value = pair.value.trim();
     if !value.chars().any(char::is_alphanumeric) {
         // Empty, or punctuation only (a parser's token).
-        return Fit::Correct;
+        return Fit::Correct("the value is empty or punctuation");
     }
     if is_public_by_design(&pair.name, value) {
-        return Fit::Correct;
+        return Fit::Correct("the value is public by design");
     }
     if looks_issued(value) || carries_a_login(value) {
         return Fit::Fault;
     }
     if is_reference(value) || is_blank_to_fill(value) {
-        return Fit::Correct;
+        return Fit::Correct("the value is a reference or a blank to fill in");
     }
     if names_something_else(&pair.name) && is_label(value) {
-        return Fit::Correct;
+        return Fit::Correct("the name and the value are a label");
     }
     if value.eq_ignore_ascii_case("changeme") || value.starts_with("django-insecure-") {
         return Fit::Unclear(

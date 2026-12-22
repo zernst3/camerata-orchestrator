@@ -28,7 +28,7 @@ fn a_header_without_key_text_is_no_private_key() {
         format!("{h}\n<your key here>\n-----END"),
         format!("{h}\n...\n"),
     ] {
-        assert_eq!(row(&correct), Fit::Correct, "{correct}");
+        assert!(matches!(row(&correct), Fit::Correct(_)), "{correct}");
     }
     let text = key_text();
     let cut: Vec<String> = text
@@ -56,18 +56,18 @@ fn a_vendor_value_is_judged_by_what_it_opens() {
     let google = format!("{}{}", "AI", "zaSyFakeFakeFakeFakeFakeFakeFakeFake123");
     let aws = format!("{}{}", "AK", "IA2FAKEFAKEFAKE4");
     let firebase = format!("const c = {{\n  apiKey: '{google}',\n  authDomain: 'a.firebaseapp.com',\n  projectId: 'a',\n}};");
-    assert_eq!(row(&firebase, 2), Fit::Correct);
-    assert_eq!(
+    assert!(matches!(row(&firebase, 2), Fit::Correct(_)));
+    assert!(matches!(
         row(
             &format!("src = 'https://maps.googleapis.com/maps/api/js?key={google}'"),
             1
         ),
-        Fit::Correct
-    );
-    assert_eq!(
+        Fit::Correct(_)
+    ));
+    assert!(matches!(
         row(&format!("{}{}", "AKIAIOSFODNN7", "EXAMPLE"), 1),
-        Fit::Correct
-    );
+        Fit::Correct(_)
+    ));
     assert!(matches!(row(&format!("id = '{aws}'"), 1), Fit::Low(_)));
     assert!(is_unclear(row(&format!("const k = '{google}';"), 1)));
     for hostile in [
@@ -107,10 +107,13 @@ fn a_file_with_a_secret_name_is_judged_by_its_content() {
         ("certs/ca.pem", "-----BEGIN CERTIFICATE-----\nMIIfake\n"),
         ("android/app/debug.keystore", ""),
     ] {
-        assert_eq!(row(path, correct), Fit::Correct, "{path}: {correct}");
+        assert!(
+            matches!(row(path, correct), Fit::Correct(_)),
+            "{path}: {correct}"
+        );
     }
     // Reported once, under the rule for private keys.
-    assert_eq!(row("server.key", &header()), Fit::Correct);
+    assert!(matches!(row("server.key", &header()), Fit::Correct(_)));
     for (path, hostile) in [
         (".env", "PORT=3000\nJWT_SECRET=hunter2\n"),
         (".env", "export API_KEY='abc123'\n"),
@@ -158,7 +161,7 @@ fn a_secret_in_an_address_is_judged_by_its_value() {
         "`${base}/unsubscribe?token=${token}`",
         "`${base}/v1?key=${publishable_key}`",
     ] {
-        assert_eq!(row(correct), Fit::Correct, "{correct}");
+        assert!(matches!(row(correct), Fit::Correct(_)), "{correct}");
     }
     assert!(is_unclear(row("`${base}/f?signature=${sig}`")));
     assert!(is_unclear(row(
@@ -187,7 +190,7 @@ fn a_public_value_is_no_secret_and_a_secret_is_never_public() {
         format!("posthog.init({{ token: 'phc_{long}' }});"),
         "const tokenUrl = 'https://auth.example.com/oauth2/token/issue/now';".to_string(),
     ] {
-        assert_eq!(row(&correct), Fit::Correct, "{correct}");
+        assert!(matches!(row(&correct), Fit::Correct(_)), "{correct}");
     }
     for hostile in [
         format!("const apiSecret = '{long}';"),

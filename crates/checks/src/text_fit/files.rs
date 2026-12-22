@@ -45,7 +45,7 @@ pub(super) fn private_key(file: &FileText) -> Fit {
     if letters >= KEY_TEXT_LETTERS {
         Fit::Fault
     } else {
-        Fit::Correct
+        Fit::Correct("only the header of a key stands here, without key text")
     }
 }
 
@@ -107,7 +107,9 @@ pub(super) fn vendor_token(file: &FileText, line: usize) -> Fit {
             >= 2;
         let map = near.contains("maps.googleapis.com/maps/api/js") || near.contains("maps/embed");
         return if firebase || map {
-            Fit::Correct
+            Fit::Correct(
+                "the key belongs to a web configuration or a map, which every visitor sees",
+            )
         } else {
             Fit::Unclear("whether the Google key is made for the browser is not shown")
         };
@@ -119,7 +121,7 @@ pub(super) fn vendor_token(file: &FileText, line: usize) -> Fit {
 fn aws_key_id(file: &FileText, line: &str) -> Fit {
     // AWS's own documentation uses this pair everywhere.
     if line.contains("AKIAIOSFODNN7EXAMPLE") && line.matches("AKIA").count() == 1 {
-        return Fit::Correct;
+        return Fit::Correct("it is the example key of the AWS documentation");
     }
     let secret_near = file
         .source
@@ -147,14 +149,14 @@ pub(super) fn secret_file(file: &FileText) -> Fit {
     }
     // Android's debug store has a published password.
     if name == "debug.keystore" {
-        return Fit::Correct;
+        return Fit::Correct("the debug store has a published password");
     }
     if file.source.contains("PRIVATE KEY-----") {
         // Reported once, under SEC-NO-PRIVATE-KEY-1.
-        return Fit::Correct;
+        return Fit::Correct("the private key in the file has a row of its own");
     }
     if file.source.contains("-----BEGIN ") {
-        return Fit::Correct;
+        return Fit::Correct("the file holds certificates and no key");
     }
     Fit::Unclear("only the name of the file is known, not what it holds")
 }
@@ -172,10 +174,11 @@ fn env_file(source: &str) -> Fit {
             // The row carries no content (a file too large or not text).
             Fit::Unclear("only the name of the file is known, not what it holds")
         } else {
-            Fit::Correct
+            Fit::Correct("the file sets no value")
         };
     }
-    Fit::heaviest(entries.iter().map(|(n, v)| env_entry(n, v))).unwrap_or(Fit::Correct)
+    Fit::heaviest(entries.iter().map(|(n, v)| env_entry(n, v)))
+        .unwrap_or(Fit::Correct("the file sets no value"))
 }
 
 fn env_entry(name: &str, value: &str) -> Fit {
@@ -186,7 +189,7 @@ fn env_entry(name: &str, value: &str) -> Fit {
         || value.starts_with("ENC[")
         || is_placeholder(value)
     {
-        return Fit::Correct;
+        return Fit::Correct("the value is empty, encrypted, a reference or a placeholder");
     }
     if let Some((_, rest)) = value.split_once("://") {
         let Some((login, host)) = rest.split('/').next().unwrap_or("").rsplit_once('@') else {
@@ -195,7 +198,7 @@ fn env_entry(name: &str, value: &str) -> Fit {
             } else if rest.contains("token=") || rest.contains("key=") || rest.contains("secret=") {
                 Fit::Fault
             } else {
-                Fit::Correct
+                Fit::Correct("the address holds no login")
             };
         };
         let password = login.split_once(':').map_or("", |(_, p)| p);
@@ -205,14 +208,14 @@ fn env_entry(name: &str, value: &str) -> Fit {
         return if container && !own {
             Fit::Unclear("a login of another container; whether it runs only on the developer's machine is not shown")
         } else if password.is_empty() || own || is_placeholder(password) {
-            Fit::Correct
+            Fit::Correct("the login is for the own machine or a placeholder")
         } else {
             Fit::Fault
         };
     }
     if value.starts_with("eyJ") {
         return if upper.contains("ANON") || upper.contains("PUBLISHABLE") {
-            Fit::Correct
+            Fit::Correct("the key is made for the browser")
         } else {
             Fit::Fault
         };
@@ -242,7 +245,7 @@ fn env_entry(name: &str, value: &str) -> Fit {
                 "a value that looks issued under a name that says nothing about it",
             );
         }
-        return Fit::Correct;
+        return Fit::Correct("the name says nothing of a secret");
     }
     // What a build puts into the page is public, unless its name says secret.
     const FOR_BROWSER: &[&str] = &[
@@ -267,7 +270,7 @@ fn env_entry(name: &str, value: &str) -> Fit {
     let says_secret =
         upper.contains("SECRET") || upper.contains("PASSWORD") || upper.contains("PRIVATE");
     if (for_browser || public_name) && !says_secret {
-        return Fit::Correct;
+        return Fit::Correct("the value is public by its name");
     }
     if matches!(
         value,
@@ -314,6 +317,10 @@ fn names_a_secret(upper: &str) -> bool {
 }
 
 fn is_placeholder(value: &str) -> bool {
+    // `your-key-q8Zt4LmX91v...` is a key with a leftover in front.
+    if super::secret_names::looks_issued(value) {
+        return false;
+    }
     let lower = value.to_ascii_lowercase();
     lower.starts_with('<')
         || lower.starts_with("your")
@@ -372,7 +379,7 @@ fn url_param(line: &str, name: &str, value: &str) -> Fit {
     let variable = value.starts_with(['$', '{', '<', '%', '[']) || value.is_empty();
     // A map key and a publishable key are made for the browser.
     if (name == "key" && line.contains("maps.googleapis.com/maps/")) || value.starts_with("pk.") {
-        return Fit::Correct;
+        return Fit::Correct("the key is made for the browser");
     }
     if (variable
         && [
@@ -384,15 +391,14 @@ fn url_param(line: &str, name: &str, value: &str) -> Fit {
         ]
         .iter()
         .any(|w| value.contains(w)))
-        || value.starts_with('<')
+        || is_placeholder(value)
         || value.starts_with("...")
-        || value.starts_with("your")
         || (value.len() >= 3 && value.chars().all(|c| matches!(c, 'x' | '*' | '.')))
     {
-        return Fit::Correct;
+        return Fit::Correct("the value is an example");
     }
     if line.contains("unsubscribe") && name == "token" && variable {
-        return Fit::Correct;
+        return Fit::Correct("the link lets a person end a subscription");
     }
     if variable && (name.ends_with("signature") || name.ends_with("sig")) {
         return Fit::Unclear("a signed link; how long it lives is not shown");
@@ -420,7 +426,7 @@ pub(super) fn tls_setting(file: &FileText, line: usize) -> Option<Fit> {
             | ".env.development.local"
             | ".env.test.local"
     ) {
-        return Some(Fit::Correct);
+        return Some(Fit::Correct("the setting is for development or tests only"));
     }
     if name == "package.json" {
         let entry = file.line_text(line).trim_start();
@@ -430,7 +436,7 @@ pub(super) fn tls_setting(file: &FileText, line: usize) -> Option<Fit> {
             .map_or("", |(script, _)| script);
         let first = script.split(':').next().unwrap_or("");
         return Some(if matches!(first, "dev" | "develop" | "test") {
-            Fit::Correct
+            Fit::Correct("the script is for development or tests only")
         } else {
             Fit::Fault
         });

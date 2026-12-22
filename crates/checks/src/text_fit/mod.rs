@@ -4,7 +4,9 @@
 //! call some of those places correct (`== null`, a skip with a reason, a statement joined from
 //! constants) and some "not determined". This module reads the file at the reported line and
 //! answers one of three things ([`Fit`]): the row is a fault, the row can't be decided here and
-//! goes to a reviewer, or the code is correct and no row is made.
+//! goes to a reviewer, or the text calls the code correct. What a "correct" does to the row is the
+//! caller's choice: a row about security is held and never dropped, any other makes no row and is
+//! counted.
 //!
 //! Everything here is pure and works on one file's text. It fails towards the row: a file that
 //! does not parse, a rule with no reader and a line with nothing to judge all keep the row.
@@ -23,8 +25,9 @@ use crate::extract::{lang_for_path, SourceLang};
 /// How a reported place stands to the rule's text.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Fit {
-    /// The text calls it correct.
-    Correct,
+    /// The text calls it correct. The words end the sentence "the rule text calls this correct
+    /// because ...": a held security row says them, and the count of places left out names them.
+    Correct(&'static str),
     /// The text calls it "not determined", or only a reader can tell. The note says what is open.
     Unclear(&'static str),
     /// A fault that the text itself calls low at most. The note says why.
@@ -36,7 +39,7 @@ pub enum Fit {
 impl Fit {
     fn rank(self) -> u8 {
         match self {
-            Fit::Correct => 0,
+            Fit::Correct(_) => 0,
             Fit::Unclear(_) => 1,
             Fit::Low(_) => 2,
             Fit::Fault => 3,
@@ -352,5 +355,7 @@ mod tests;
 mod tests_calls;
 #[cfg(test)]
 mod tests_files;
+#[cfg(test)]
+mod tests_hostile;
 #[cfg(test)]
 mod tests_sql;

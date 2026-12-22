@@ -1,5 +1,5 @@
-//! The floor's rows after the rule texts: correct code makes none, a fault stays, an open
-//! question is held. The reasons themselves are tested in `camerata_checks::text_fit`.
+//! The floor's rows after the rule texts: a fault stays, and what a text calls correct or leaves
+//! open is held, never dropped. The reasons themselves are tested in `camerata_checks::text_fit`.
 
 use super::audit_content;
 
@@ -17,10 +17,22 @@ fn rows(path: &str, content: &str) -> Vec<(String, bool)> {
         .collect()
 }
 
-const NONE: [(String, bool); 0] = [];
+/// Each path and content makes exactly one row, held with the reason of the text.
+fn is_held_as_correct(path: &str, content: &str) {
+    let rows = audit_content("me/app", path, content);
+    assert_eq!(rows.len(), 1, "{path}: {content}: {rows:#?}");
+    assert!(rows[0].needs_review, "{path}: {content}");
+    assert!(
+        rows[0]
+            .detail
+            .contains("the rule text calls this correct because"),
+        "{}",
+        rows[0].detail
+    );
+}
 
 #[test]
-fn code_the_texts_call_correct_makes_no_row() {
+fn code_the_texts_call_correct_is_held_and_not_asserted() {
     for (path, content) in [
         ("src/db.ts", "const r = await sql`SELECT * FROM t WHERE id = ${id}`;\n"),
         ("src/db.ts", "const q = `SELECT * FROM t WHERE id IN (${ids.map(() => '?').join(',')})`;\n"),
@@ -32,13 +44,13 @@ fn code_the_texts_call_correct_makes_no_row() {
         ("certs/ca.pem", "-----BEGIN CERTIFICATE-----\nMIIfake\n"),
         ("src/map.ts", "s.src = `https://maps.googleapis.com/maps/api/js?key=${key}`;\n"),
     ] {
-        assert_eq!(rows(path, content), NONE, "{path}: {content}");
+        is_held_as_correct(path, content);
     }
     let header = format!(
         "if (!pem.startsWith('-----BEGIN {} KEY-----')) throw e;\n",
         "PRIVATE"
     );
-    assert_eq!(rows("src/pem.ts", &header), NONE);
+    is_held_as_correct("src/pem.ts", &header);
 }
 
 #[test]

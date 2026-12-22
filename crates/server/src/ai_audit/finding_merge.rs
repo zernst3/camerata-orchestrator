@@ -176,21 +176,26 @@ pub(super) fn category_is_security(category: &str) -> bool {
 /// call site derives class through this function, never by re-deriving its own notion of "is
 /// this security".
 pub(crate) fn finding_class(f: &Finding) -> FindingClass {
-    let id = f.rule_id.to_ascii_uppercase();
-    if id.starts_with("SEC-") || id.starts_with("SUPABASE-") {
-        return FindingClass::Security;
-    }
-    let id_words: Vec<&str> = id.split('-').collect();
-    if SECURITY_RULE_TOKENS
-        .iter()
-        .any(|t| security_token_matches(&id_words, t))
-    {
+    if rule_id_is_security(&f.rule_id) {
         return FindingClass::Security;
     }
     if f.category.as_deref().is_some_and(category_is_security) {
         return FindingClass::Security;
     }
     FindingClass::Hygiene
+}
+
+/// Whether a rule's id alone says that it is about security: signals (1) and (2) of
+/// [`finding_class`].
+pub(crate) fn rule_id_is_security(rule_id: &str) -> bool {
+    let id = rule_id.to_ascii_uppercase();
+    if id.starts_with("SEC-") || id.starts_with("SUPABASE-") {
+        return true;
+    }
+    let id_words: Vec<&str> = id.split('-').collect();
+    SECURITY_RULE_TOKENS
+        .iter()
+        .any(|t| security_token_matches(&id_words, t))
 }
 
 /// Whether `f` is a row of a corpus rule that is a convention and not a security concern: a rule

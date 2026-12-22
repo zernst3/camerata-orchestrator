@@ -841,7 +841,7 @@ pub(super) async fn run_one_tool<'r>(
     // output under `target/`, generated files, and bundled dist directories.
     // The filter is pure and applied here once rather than per-parser so new
     // tool arms inherit it automatically.
-    .map(|(mut findings, gaps)| {
+    .map(|(mut findings, mut gaps)| {
         findings.retain(|f| is_in_repo_scope(dir, &f.path));
         // W21: normalise in the SAME uniform pass, for the reason the comment above gives for
         // filtering here — a new tool arm inherits it automatically instead of each parser
@@ -850,12 +850,22 @@ pub(super) async fn run_one_tool<'r>(
         for f in &mut findings {
             f.path = repo_relative_path(dir, &f.path);
         }
-        // Last, because it reads each file under its repository path: what the rule texts call
-        // correct makes no row, what they leave open is held for a reviewer.
-        let mut findings = fit_rows_to_rule_texts(dir, findings);
+        // Last, because it reads each file under its repository path. Security rows the rule
+        // texts call correct are held; the others make no row, and a note counts them.
+        let corpus_rules: std::collections::HashMap<String, String> = rules
+            .iter()
+            .filter_map(|sr| lookup(&sr.id))
+            .flat_map(|rule| {
+                rule_selectors_for_tool(rule, tool)
+                    .into_iter()
+                    .map(|check| (check, rule.id.0.clone()))
+            })
+            .collect();
+        let (mut findings, mut left_out) = fit_rows_to_rule_texts(dir, findings, &corpus_rules);
         if let Some(count) = const_declarations {
-            findings = keep_const_rows_of_a_mixed_codebase(findings, count);
+            findings = keep_const_rows_of_a_mixed_codebase(findings, count, &mut left_out);
         }
+        gaps.extend(left_out.notes(&corpus_rules));
         (findings, gaps)
     })
 }

@@ -34,16 +34,19 @@ fn a_constant_or_quoted_command_makes_no_row() {
         "q = shlex.quote(name)\nsubprocess.run(f\"grep {q} a.txt\", shell=True)  # <-",
         "subprocess.run(f\"kill {int(request.GET['pid'])}\", shell=True)  # <-",
     ] {
-        assert_eq!(sg("app/a.py", SHELL, correct), Fit::Correct, "{correct}");
+        assert!(
+            matches!(sg("app/a.py", SHELL, correct), Fit::Correct(_)),
+            "{correct}"
+        );
     }
-    assert_eq!(
+    assert!(matches!(
         sg(
             "a.js",
             "exec-injection-js",
             "const REV = 'HEAD';\nexec('git log ' + REV); // <-"
         ),
-        Fit::Correct
-    );
+        Fit::Correct(_)
+    ));
 }
 
 #[test]
@@ -83,14 +86,14 @@ fn a_command_with_an_outside_value_keeps_its_row() {
 #[test]
 fn a_hash_or_an_open_file_is_judged_by_what_it_is_for() {
     let hash = |code: &str| sg("app/a.py", "weak-hash-python", code);
-    assert_eq!(
+    assert!(matches!(
         hash("etag = hashlib.md5(body).hexdigest()  # <-"),
-        Fit::Correct
-    );
-    assert_eq!(
+        Fit::Correct(_)
+    ));
+    assert!(matches!(
         hash("h = hashlib.md5(b, usedforsecurity=False)  # <-"),
-        Fit::Correct
-    );
+        Fit::Correct(_)
+    ));
     assert_eq!(
         hash("h = hashlib.sha1(password.encode()).hexdigest()  # <-"),
         Fit::Fault
@@ -101,10 +104,10 @@ fn a_hash_or_an_open_file_is_judged_by_what_it_is_for() {
     );
     assert!(is_unclear(hash("h = hashlib.md5(body).hexdigest()  # <-")));
     let open = |code: &str| sg("app/a.py", "path-traversal-python", code);
-    assert_eq!(
+    assert!(matches!(
         open("def f(path):\n    with open(path) as f:  # <-\n        pass"),
-        Fit::Correct
-    );
+        Fit::Correct(_)
+    ));
     assert_eq!(
         open("def v(request):\n    return open(\"up/\" + request.GET['n'])  # <-"),
         Fit::Fault
@@ -123,7 +126,7 @@ fn a_log_line_about_a_secret_is_not_the_secret() {
         "logger.info(\"has token: %s\", bool(token))  # <-",
         "logger.info(\"set: %s\", token is not None)  # <-",
     ] {
-        assert_eq!(py(correct), Fit::Correct, "{correct}");
+        assert!(matches!(py(correct), Fit::Correct(_)), "{correct}");
     }
     for correct in [
         "logger.info({ hasSession, maxTokens }); // <-",
@@ -132,7 +135,7 @@ fn a_log_line_about_a_secret_is_not_the_secret() {
         "logger.info('token set', !!token); // <-",
         "if (process.env.NODE_ENV === 'development') {\n  console.log(token); // <-\n}",
     ] {
-        assert_eq!(js(correct), Fit::Correct, "{correct}");
+        assert!(matches!(js(correct), Fit::Correct(_)), "{correct}");
     }
     assert!(is_unclear(js("'use client';\nconsole.log(token); // <-")));
 }
@@ -177,7 +180,7 @@ fn a_redirect_behind_a_fixed_path_makes_no_row() {
         "res.redirect(302, `/orders/${req.params.id}`); // <-",
         "res.redirect(`https://app.example.com/orders/${req.params.id}`); // <-",
     ] {
-        assert_eq!(row(correct), Fit::Correct, "{correct}");
+        assert!(matches!(row(correct), Fit::Correct(_)), "{correct}");
     }
     for hostile in [
         "res.redirect(req.query.next); // <-",
@@ -202,7 +205,7 @@ fn a_loader_is_judged_by_its_kind_and_its_data() {
         "with open(\"config/app.yml\") as f:\n    cfg = yaml.load(f)  # <-",
         "x = 1  # never call pickle.loads(data) here  # <-",
     ] {
-        assert_eq!(py(correct), Fit::Correct, "{correct}");
+        assert!(matches!(py(correct), Fit::Correct(_)), "{correct}");
     }
     for fault in [
         "def v(request):\n    return pickle.loads(request.body)  # <-",
@@ -244,24 +247,24 @@ fn a_switch_for_development_or_for_clients_makes_no_row() {
         "https.createServer({ requestCert: true, rejectUnauthorized: false }, app); // <-",
         "// never set rejectUnauthorized: false here // <-",
     ] {
-        assert_eq!(floor("src/a.ts", TLS, correct), Fit::Correct, "{correct}");
+        assert!(matches!(floor("src/a.ts", TLS, correct), Fit::Correct(_)), "{correct}");
     }
-    assert_eq!(
+    assert!(matches!(
         floor(
             "app/a.py",
             TLS,
             "requests.get(\"https://localhost:8443/x\", verify=False)  # <-"
         ),
-        Fit::Correct
-    );
-    assert_eq!(
+        Fit::Correct(_)
+    ));
+    assert!(matches!(
         floor(
             "package.json",
             TLS,
             "{\n  \"dev\": \"NODE_TLS_REJECT_UNAUTHORIZED=0 next dev\" // <-\n}"
         ),
-        Fit::Correct
-    );
+        Fit::Correct(_)
+    ));
     assert!(is_unclear(floor(
         "app/a.py",
         TLS,

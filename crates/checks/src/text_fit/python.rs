@@ -10,7 +10,7 @@ pub(super) fn fit(file: &FileText, root: Node, lint: &str, line: usize) -> Fit {
     match lint {
         "E722" | "BLE001" => broad_except(file, root, line),
         // PYTHON-TYPE-HINTS-1: a function without hints is never a fault.
-        "ANN001" | "ANN201" => Fit::Correct,
+        "ANN001" | "ANN201" => Fit::Correct("the text never calls a missing hint a fault"),
         _ => Fit::Fault,
     }
 }
@@ -21,7 +21,7 @@ const GOES_ON: &str =
 
 fn broad_except(file: &FileText, root: Node, line: usize) -> Fit {
     if file.is_test() || file.is_not_hand_written() {
-        return Fit::Correct;
+        return Fit::Correct("the file is a test or generated");
     }
     let Some(clause) = collect(root, &|n| n.kind() == "except_clause")
         .into_iter()
@@ -49,10 +49,14 @@ fn broad_except(file: &FileText, root: Node, line: usize) -> Fit {
     let raises = !collect(body, &|n| n.kind() == "raise_statement").is_empty();
     if catches_all {
         // It also catches Ctrl+C and the end of the process: only raising again helps.
-        return if raises { Fit::Correct } else { Fit::Fault };
+        return if raises {
+            Fit::Correct("the handler raises the error again")
+        } else {
+            Fit::Fault
+        };
     }
     if raises {
-        return Fit::Correct;
+        return Fit::Correct("the handler raises the error again");
     }
     let statements: Vec<Node> = named_children(body)
         .into_iter()
@@ -67,7 +71,7 @@ fn broad_except(file: &FileText, root: Node, line: usize) -> Fit {
             .iter()
             .any(|s| file.text(*s).trim() == "return True");
         return match (explained, claims_success) {
-            (true, false) => Fit::Correct,
+            (true, false) => Fit::Correct("a comment explains why the error is dropped"),
             (true, true) => Fit::Unclear("the handler answers that the step worked"),
             (false, _) => Fit::Fault,
         };
@@ -81,13 +85,13 @@ fn broad_except(file: &FileText, root: Node, line: usize) -> Fit {
         || ancestors(clause).any(|n| matches!(n.kind(), "for_statement" | "while_statement"));
     if reports(file, body) {
         return if ends_the_step || explained {
-            Fit::Correct
+            Fit::Correct("the handler reports the error and ends the step")
         } else {
             Fit::Unclear(GOES_ON)
         };
     }
     if returns_a_failure(file, clause, body) {
-        return Fit::Correct;
+        return Fit::Correct("the handler returns a failure");
     }
     Fit::Unclear("the handler neither writes the error down nor drops it; what the caller learns is for a reader")
 }

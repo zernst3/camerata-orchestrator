@@ -48,7 +48,7 @@ pub(super) fn fit(file: &FileText, lang: SourceLang, root: Node, line: usize) ->
             && is_statement(file.text(n))
     });
     if !plain.is_empty() && plain.iter().all(|n| scope.is_never_filled(*n)) {
-        return Fit::Correct;
+        return Fit::Correct("nothing is put into the text");
     }
     Fit::Fault
 }
@@ -150,7 +150,7 @@ impl<'a, 's> Scope<'a, 's> {
             .filter(|p| !self.is_safe(*p, DEPTH))
             .collect();
         if open.is_empty() {
-            return Fit::Correct;
+            return Fit::Correct("every joined part is fixed, a number, a placeholder list or a name from a fixed list");
         }
         let around = self.function_of(built);
         if open.iter().all(|p| self.is_list_checked(*p, built, around)) {

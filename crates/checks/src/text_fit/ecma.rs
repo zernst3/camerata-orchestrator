@@ -50,7 +50,7 @@ fn field_text<'s>(file: &FileText<'s>, node: Node, field: &str) -> &'s str {
 
 fn prefer_const(file: &FileText, root: Node, line: usize) -> Vec<Fit> {
     if file.is_not_hand_written() {
-        return vec![Fit::Correct];
+        return vec![Fit::Correct("nobody writes this file by hand")];
     }
     let mut places = Vec::new();
     for declaration in collect(root, &|n| {
@@ -75,7 +75,7 @@ fn prefer_const(file: &FileText, root: Node, line: usize) -> Vec<Fit> {
                     .iter()
                     .any(|bound| is_assigned(file, root, bound));
             places.push(if compiler_owned || one_changes || value.is_empty() {
-                Fit::Correct
+                Fit::Correct("one of the names changes, gets its first value later or belongs to the framework")
             } else {
                 Fit::Fault
             });
@@ -84,7 +84,7 @@ fn prefer_const(file: &FileText, root: Node, line: usize) -> Vec<Fit> {
     // The lint names the first assignment when it stands after the declaration (`let x; x = 1`).
     let late = on_line(root, line, &["assignment_expression"]);
     if places.is_empty() && !late.is_empty() {
-        places.push(Fit::Correct);
+        places.push(Fit::Correct("the name gets its first value later"));
     }
     places
 }
@@ -125,7 +125,7 @@ fn no_var(file: &FileText, root: Node, line: usize) -> Vec<Fit> {
     if file.is_not_hand_written()
         || crate::dead_code_checker::exclusions::is_declaration_file(file.path)
     {
-        return vec![Fit::Correct];
+        return vec![Fit::Correct("nobody writes this file by hand")];
     }
     let old_script = collect(root, &|n| {
         matches!(
@@ -147,7 +147,7 @@ fn no_var(file: &FileText, root: Node, line: usize) -> Vec<Fit> {
             if ancestors(declaration).any(|n| n.kind() == "ambient_declaration")
                 || is_pasted_snippet(file, declaration)
             {
-                Fit::Correct
+                Fit::Correct("it is a type declaration or a pasted loader snippet")
             } else if old_script {
                 Fit::Unclear(OLD_BROWSER)
             } else {
@@ -204,7 +204,7 @@ enum Side {
 
 fn loose_equality(file: &FileText, root: Node, line: usize) -> Vec<Fit> {
     if file.is_not_hand_written() {
-        return vec![Fit::Correct];
+        return vec![Fit::Correct("nobody writes this file by hand")];
     }
     collect(root, &|n| {
         n.kind() == "binary_expression"
@@ -220,10 +220,10 @@ fn loose_equality(file: &FileText, root: Node, line: usize) -> Vec<Fit> {
             .into_iter()
             .any(|s| matches!(file.text(s), "0" | "''" | "\"\"" | "true" | "false"));
         Some(if a == Side::Nothing || b == Side::Nothing {
-            Fit::Correct
+            Fit::Correct("the comparison with null or undefined covers both")
         } else if a != Side::Unknown && b != Side::Unknown {
             if a == b {
-                Fit::Correct
+                Fit::Correct("both sides have the same type")
             } else {
                 Fit::Fault
             }
@@ -287,7 +287,9 @@ fn explicit_any(file: &FileText, root: Node, line: usize) -> Vec<Fit> {
         || file.is_test()
         || crate::dead_code_checker::exclusions::is_declaration_file(file.path)
     {
-        return vec![Fit::Correct];
+        return vec![Fit::Correct(
+            "the file is a test, a type declaration or generated",
+        )];
     }
     on_line(root, line, &["predefined_type"])
         .into_iter()
@@ -296,10 +298,12 @@ fn explicit_any(file: &FileText, root: Node, line: usize) -> Vec<Fit> {
             if ancestors(any).any(|n| matches!(n.kind(), "ambient_declaration" | "type_parameters"))
                 || in_general_function_type(file, any)
             {
-                return Fit::Correct;
+                return Fit::Correct("the type is a type parameter or a general function type");
             }
             match comment_beside(file, root, any) {
-                Some(said) if has_word(&said, ABOUT_TYPES) => Fit::Correct,
+                Some(said) if has_word(&said, ABOUT_TYPES) => {
+                    Fit::Correct("a comment beside it explains the type")
+                }
                 Some(_) => Fit::Unclear(SAID_BESIDE),
                 None => Fit::Fault,
             }
@@ -394,7 +398,7 @@ fn can_be_missing(file: &FileText, value: Node) -> bool {
 
 fn non_null(file: &FileText, root: Node, line: usize) -> Vec<Fit> {
     if file.is_not_hand_written() || file.is_test() {
-        return vec![Fit::Correct];
+        return vec![Fit::Correct("the file is a test or generated")];
     }
     on_line(root, line, &["non_null_expression"])
         .into_iter()
@@ -408,7 +412,7 @@ fn non_null_place(file: &FileText, root: Node, node: Node) -> Fit {
     };
     let text = file.text(value);
     if is_page_root(file, value) {
-        return Fit::Correct;
+        return Fit::Correct("it is the root element of the page");
     }
     let functions: Vec<Node> = ancestors(node).filter(|n| is_function(*n)).collect();
     if text.starts_with("process.env.")
@@ -416,7 +420,7 @@ fn non_null_place(file: &FileText, root: Node, node: Node) -> Fit {
         || text.starts_with("import.meta.env.")
     {
         return if functions.is_empty() {
-            Fit::Correct
+            Fit::Correct("the setting is read once when the app starts")
         } else {
             Fit::Unclear(
                 "a required setting; whether the app stops at once without it is not shown",
@@ -424,16 +428,18 @@ fn non_null_place(file: &FileText, root: Node, node: Node) -> Fit {
         };
     }
     if was_just_checked(file, node, value) {
-        return Fit::Correct;
+        return Fit::Correct("the value was checked just before");
     }
     match comment_beside(file, root, node) {
-        Some(said) if has_word(&said, SAYS_WHY) => return Fit::Correct,
+        Some(said) if has_word(&said, SAYS_WHY) => {
+            return Fit::Correct("a comment beside it gives the reason")
+        }
         Some(_) => return Fit::Unclear(SAID_BESIDE),
         None => {}
     }
     if text.ends_with(".current") {
         return if functions.len() > 1 {
-            Fit::Correct
+            Fit::Correct("the reference is filled before this function runs")
         } else {
             Fit::Unclear("a ref; whether it is set when this line runs is not shown")
         };
@@ -521,7 +527,9 @@ fn exhaustive_deps(file: &FileText, root: Node, line: usize, message: &str) -> F
         || m.contains("change on every render")
         || m.contains("to change on every")
     {
-        return Fit::Correct;
+        return Fit::Correct(
+            "the list has more than it needs or is left out, which is slower and not wrong",
+        );
     }
     Fit::Unclear(
         "the check could not read the array or the function, so no left out value is shown",
@@ -589,11 +597,11 @@ fn hook_call(file: &FileText, root: Node, line: usize) -> Vec<Fit> {
             let functions: Vec<Node> = ancestors(call).filter(|n| is_function(*n)).collect();
             Some(
                 if name == "use" && functions.iter().any(|f| has_param(file, *f, "use")) {
-                    Fit::Correct
+                    Fit::Correct("it is the function of a test fixture")
                 } else if other_framework && !has_react {
-                    Fit::Correct
+                    Fit::Correct("the file uses another framework")
                 } else if functions.iter().any(|f| is_render_hook_callback(file, *f)) {
-                    Fit::Correct
+                    Fit::Correct("the test helper renders the hook")
                 } else if has_react {
                     Fit::Fault
                 } else {
@@ -632,7 +640,7 @@ fn is_render_hook_callback(file: &FileText, function: Node) -> bool {
 fn disabled_test(file: &FileText, root: Node, line: usize, message: &str) -> Fit {
     // `it('later')` with no body is a todo entry.
     if message.contains("missing function argument") {
-        return Fit::Correct;
+        return Fit::Correct("the test has no body yet and reads like a to-do");
     }
     let Some(call) = on_line(root, line, &["call_expression"]).into_iter().next() else {
         return Fit::Fault;
@@ -652,7 +660,7 @@ fn disabled_test(file: &FileText, root: Node, line: usize, message: &str) -> Fit
         .filter(|n| matches!(n.kind(), "string" | "template_string"))
         .any(|n| gives_a_reason(file.text(*n)));
     if conditional || title_says_why || comment_beside(file, root, call).is_some() {
-        Fit::Correct
+        Fit::Correct("the skip has a condition or a reason")
     } else {
         Fit::Fault
     }
@@ -703,6 +711,6 @@ fn test_title(message: &str) -> Fit {
     if message.contains("empty title") {
         Fit::Fault
     } else {
-        Fit::Correct
+        Fit::Correct("the title is a habit")
     }
 }

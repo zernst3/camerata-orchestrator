@@ -43,7 +43,7 @@ fn typescript_statements_the_text_calls_correct_make_no_row() {
         "const parts = [];\nconst params = [];\nif (a) { params.push(a); parts.push(`a = $${params.length}`); }\ndb.query(`SELECT * FROM t WHERE ${parts.join(' AND ')}`, params);",
         "db.query(\"INSERT INTO t (data) VALUES ('{}')\");",
     ] {
-        assert_eq!(ts(correct), Fit::Correct, "{correct}");
+        assert!(matches!(ts(correct), Fit::Correct(_)), "{correct}");
     }
 }
 
@@ -63,7 +63,7 @@ fn python_statements_the_text_calls_correct_make_no_row() {
         "cur.execute(\"INSERT INTO t (data) VALUES ('{}')\")",
         "ORDER = {\"name\": \"name\", \"age\": \"age\"}\ncur.execute(f\"SELECT * FROM t ORDER BY {ORDER[request.GET['by']]}\")",
     ] {
-        assert_eq!(py(correct), Fit::Correct, "{correct}");
+        assert!(matches!(py(correct), Fit::Correct(_)), "{correct}");
     }
 }
 
@@ -128,7 +128,7 @@ fn a_joined_value_dressed_as_a_safe_one_keeps_its_row() {
         "function Number(x) { return x }\ndb.query(`SELECT * FROM t LIMIT ${Number(n)}`);",
         "const parts = [];\nparts.push(`a = '${a}'`);\ndb.query(`SELECT * FROM t WHERE ${parts.join(' AND ')}`);",
     ] {
-        assert_ne!(ts(hostile), Fit::Correct, "{hostile}");
+        assert!(!matches!(ts(hostile), Fit::Correct(_)), "{hostile}");
     }
     for hostile in [
         "cur.execute(f\"SELECT * FROM t WHERE id IN ({','.join(ids)})\")",
@@ -149,7 +149,7 @@ fn a_joined_value_dressed_as_a_safe_one_keeps_its_row() {
         "with open(p) as TABLE:\n    cur.execute(f\"SELECT * FROM {TABLE}\")",
         "ok, TABLE = load()\ncur.execute(f\"SELECT * FROM {TABLE}\")",
     ] {
-        assert_ne!(py(hostile), Fit::Correct, "{hostile}");
+        assert!(!matches!(py(hostile), Fit::Correct(_)), "{hostile}");
     }
 }
 

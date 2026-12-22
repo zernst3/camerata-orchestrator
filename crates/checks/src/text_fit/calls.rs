@@ -96,7 +96,7 @@ pub(super) fn command(scope: &Scope, line: usize) -> Fit {
             .filter(|p| !scope.is_safe(*p, DEPTH))
             .collect();
         Some(if open.is_empty() || is_quoted(scope, command, &open) {
-            Fit::Correct
+            Fit::Correct("every part of the command is fixed, a number or quoted for the shell")
         } else if in_script {
             Fit::Unclear("a script; its values may come only from the person who runs it")
         } else if open
@@ -142,7 +142,7 @@ pub(super) fn weak_hash(scope: &Scope, line: usize) -> Fit {
         return Fit::Fault;
     };
     if keyword(scope, call, "usedforsecurity").is_some_and(|v| scope.file.text(v) == "False") {
-        return Fit::Correct;
+        return Fit::Correct("the call says that the hash protects nothing");
     }
     let statement = ancestors(call)
         .find(|n| n.kind().ends_with("statement") || n.kind().ends_with("declaration"))
@@ -168,7 +168,7 @@ pub(super) fn weak_hash(scope: &Scope, line: usize) -> Fit {
         "dedup",
         "filename",
     ]) {
-        Fit::Correct
+        Fit::Correct("the hash names a cached or stored thing and protects nothing")
     } else {
         Fit::Unclear("what the hash protects is not shown")
     }
@@ -183,7 +183,7 @@ pub(super) fn file_path(scope: &Scope, line: usize) -> Fit {
             if !scope.is_safe(path, DEPTH) && scope.reads_outside(path, scope.function_of(call)) {
                 Fit::Fault
             } else {
-                Fit::Correct
+                Fit::Correct("the path does not come from a request")
             },
         )
     }))
@@ -219,7 +219,7 @@ pub(super) fn log_line(scope: &Scope, line: usize) -> Fit {
         return Fit::Fault;
     };
     if in_development_branch(scope, call) {
-        return Fit::Correct;
+        return Fit::Correct("the line runs in development only");
     }
     let names: Vec<Node> = collect(args, &|n| {
         matches!(
@@ -228,7 +228,7 @@ pub(super) fn log_line(scope: &Scope, line: usize) -> Fit {
         ) && names_something_secret(scope.file.text(n))
     });
     if !names.is_empty() && names.iter().all(|n| shows_no_secret(scope, *n, args)) {
-        return Fit::Correct;
+        return Fit::Correct("the logged names are counts, limits, lengths or yes-or-no answers and not the secret itself");
     }
     if scope.file.source.trim_start().starts_with("'use client'")
         || scope.file.source.trim_start().starts_with("\"use client\"")
@@ -418,7 +418,7 @@ pub(super) fn redirect(scope: &Scope, line: usize) -> Fit {
             .find(|n| !matches!(n.kind(), "number" | "integer"))?;
         let checked = around(scope, call);
         Some(if stays_on_a_fixed_page(scope, target) {
-            Fit::Correct
+            Fit::Correct("the target stays on a fixed page of the app")
         } else if [
             ".origin ===",
             ".origin !==",
@@ -483,7 +483,7 @@ pub(super) fn deserialize(scope: &Scope, line: usize) -> Fit {
         line,
         &["load", "unserialize", "Formatter", "Serializer"],
     ) {
-        return Fit::Correct;
+        return Fit::Correct("the call stands in a comment or a text");
     }
     let calls = calls_at(scope, line, &|name| {
         matches!(
@@ -514,14 +514,14 @@ pub(super) fn deserialize(scope: &Scope, line: usize) -> Fit {
                     "SafeLoader" | "CSafeLoader" | "BaseLoader" | "CBaseLoader"
                 )
             }) {
-                return Some(Fit::Correct);
+                return Some(Fit::Correct("the loader builds plain values only"));
             }
         }
         if comes_from_outside(scope, data, call) {
             return Some(Fit::Fault);
         }
         Some(if is_yaml && reads_repo_file(scope, data, call) {
-            Fit::Correct
+            Fit::Correct("the file is a fixed one of the project")
         } else {
             Fit::Unclear(WRITER_OPEN)
         })
@@ -638,7 +638,7 @@ pub(super) fn tls_off(scope: &Scope, line: usize) -> Fit {
             "NODE_TLS_REJECT_UNAUTHORIZED",
         ],
     ) {
-        return Fit::Correct;
+        return Fit::Correct("the setting stands in a comment or a text");
     }
     let switches: Vec<Node> = collect(scope.root, &|n| {
         let named = |field: &str, name: &str| {
@@ -657,10 +657,12 @@ pub(super) fn tls_off(scope: &Scope, line: usize) -> Fit {
     });
     Fit::heaviest(switches.into_iter().map(|switch| {
         if in_development_branch(scope, switch) || is_local_call(scope, switch) {
-            return Fit::Correct;
+            return Fit::Correct("the check is off in development or for the own machine only");
         }
         if switch.kind() == "pair" && is_server_option(scope, switch) {
-            return Fit::Correct;
+            return Fit::Correct(
+                "the option belongs to a server that asks clients for certificates",
+            );
         }
         if switch.kind() == "keyword_argument" && !is_http_call(scope, switch) {
             return Fit::Unclear("whether the call opens a connection is not shown");
