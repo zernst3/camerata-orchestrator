@@ -248,7 +248,15 @@ fn a_host_that_the_code_goes_on_with_names_no_service() {
     );
     assert_eq!(
         said(&map, "outside_service"),
-        ["address_built_at_run_time outside_service - @ a.ts:1 x6"]
+        [
+            "address_built_at_run_time outside_service - @ b.py:1 x4",
+            "caller_not_shown outside_service - @ a.ts:4 x1",
+            "caller_not_shown outside_service - @ a.ts:3 x1",
+        ]
+    );
+    assert_eq!(
+        said(&map, "endpoint"),
+        ["address_built_at_run_time endpoint - @ a.ts:1 x2"]
     );
 }
 
