@@ -246,3 +246,24 @@ async fn firebase_functions_auth_counts_a_policy_for_what_it_asks() {
         ],
     );
 }
+
+/// Projects set up today hold a secret key and may never name `service_role`.
+#[tokio::test]
+async fn service_role_bypass_covers_secret_keys_and_the_admin_client() {
+    let rule = rule("SUPABASE-AUTH-SERVICE-ROLE-BYPASS-1").await;
+    let text = required(&rule);
+    // Reported since this correction: the new names of the same power.
+    assert_says(
+        &text,
+        &[
+            "a secret key (`sb_secret_...`) or by the legacy service_role key",
+            "`ctx.supabaseAdmin` from `@supabase/server` included",
+        ],
+    );
+    assert_says(&fault(&rule), &["with no check of who is calling"]);
+    // Correct: the handler checks the caller and the row first.
+    assert_says(
+        &text,
+        &["confirm that user is entitled to the exact row or action requested"],
+    );
+}
