@@ -1,0 +1,2013 @@
+# Corpus review, Q1 2027 sweep, issue #1221 part C, second group. Domain: javascript.
+# Proposals only: no rule was changed. The owner decides. Pages were opened on 2026-12-22.
+#
+# Counts: 56 rules. CURRENT 12, SHIFTED 35, UNCERTAIN 9.
+#
+# SHIFTED (35), most serious first; the exact text proposed is in should_say of each entry:
+# - JAVASCRIPT-ANGULAR-ONPUSH-CHANGE-DETECTION-1 [high]
+#   Accept: on Angular 22 every component without the option would be reported although it conforms.
+# - JAVASCRIPT-ANGULAR-ROUTE-GUARDS-1 [high]
+#   Accept first: a client who follows the text may leave the server open, which is a security hole created
+#   by our own advice.
+# - JAVASCRIPT-ANGULAR-SUBSCRIPTION-CLEANUP-1 [high]
+#   Accept: today a component that cleans up correctly by hand is a defect.
+# - JAVASCRIPT-EXPRESS-VALIDATE-INPUT-1 [high]
+#   Accept: the rule is a defect and reports the publisher's own example.
+# - JAVASCRIPT-NEXT-DUAL-API-1 [high]
+#   Accept: a client who believes that server requests are cached by default gets the load and the bill of
+#   uncached ones. A raw fetch in a client component is a choice, not a defect, for any source opened today.
+# - JAVASCRIPT-NEXT-ROUTE-PLACEMENT-1 [high]
+#   Accept first: a project with only a proxy check passes this rule today, against an explicit warning of
+#   the publisher. A check that looks for middleware.ts also misses proxy.ts.
+# - JAVASCRIPT-REACT-EXHAUSTIVE-DEPS-1 [high]
+#   Accept first and raise the pinned plugin in the scan or drop findings that name a function made by
+#   useEffectEvent: today a correct React 19.2 project gets false findings from the tool itself and the
+#   remediation would break its code.
+# - JAVASCRIPT-TESTING-DETERMINISTIC-1 [high]
+#   Accept: with the present wording a React test suite that uses waitFor as Testing Library documents it
+#   can be reported as a defect.
+# - JAVASCRIPT-TYPESCRIPT-STRICT-MODE-1 [high]
+#   Accept: on TypeScript 6 or 7 a strict project without the line would be reported as not strict.
+# - JAVASCRIPT-VUE-COMPUTED-OVER-METHODS-1 [high]
+#   Accept: a method with an argument is the publisher's own answer for nested lists and is a defect today.
+# - JAVASCRIPT-VUE-PROPS-DOWN-EVENTS-UP-1 [high]
+#   Accept: a component with defineModel() follows the current advice of Vue and would be reported.
+# - JAVASCRIPT-VUE-SCOPED-STYLES-1 [high]
+#   Accept: CSS modules, BEM and component libraries are all reported today against the text of the cited
+#   page.
+# - JAVASCRIPT-ANGULAR-AVOID-LOGIC-IN-TEMPLATES-1 [medium]
+#   Accept: as written the rule steers a client to a deprecated directive and reports short expressions that
+#   the publisher recommends.
+# - JAVASCRIPT-ANGULAR-DI-CONSTRUCTOR-OR-INJECT-1 [medium]
+#   Accept: without the exception the factory from the Angular guide is a defect.
+# - JAVASCRIPT-ANGULAR-NO-DIRECT-DOM-MANIPULATION-1 [medium]
+#   Accept: the remediation sends clients to a rewrite that the publisher says changes nothing and names a
+#   function that no longer exists.
+# - JAVASCRIPT-ANGULAR-REACTIVE-FORMS-1 [medium]
+#   Accept: a new Angular project that follows the current guide fits neither option today.
+# - JAVASCRIPT-ANGULAR-STANDALONE-COMPONENTS-1 [medium]
+#   Accept: a reviewer who looks for the flag would misread every component written since Angular 19.
+# - JAVASCRIPT-ANGULAR-TYPED-HTTPCLIENT-1 [medium]
+#   Accept: a service that returns an httpResource follows the current guide and does not fit the text.
+# - JAVASCRIPT-NEST-DTOS-VALIDATION-PIPE-1 [medium]
+#   Accept: a Nest 12 project with schemas is validated at the framework boundary and fits neither option.
+# - JAVASCRIPT-NEST-GUARDS-FOR-AUTH-1 [medium]
+#   Accept: with the official package there is no APP_GUARD line in the project, so a check that looks for
+#   one would report a protected API as open.
+# - JAVASCRIPT-PUBLIC-ENV-PREFIX-SECRET-1 [medium]
+#   Accept. Separate the second violating option too: it breaks a feature but exposes nothing, so it does
+#   not belong under the severity of a leaked secret.
+# - JAVASCRIPT-REACT-RULES-OF-HOOKS-1 [medium]
+#   Accept: the linter knows the exception, a reviewer who follows our text does not.
+# - JAVASCRIPT-REDUX-NO-EFFECTS-IN-REDUCERS-1 [medium]
+#   Accept: JAVASCRIPT-REDUX-TOOLKIT-DEFAULT-1 has the opposite mismatch, a priority B rule that is a
+#   defect. Decide both together.
+# - JAVASCRIPT-REDUX-TOOLKIT-DEFAULT-1 [medium]
+#   Accept: an older Redux codebase that works would get a defect for code that the publisher still
+#   supports.
+# - JAVASCRIPT-VUE-NO-DIRECT-DOM-1 [medium]
+#   Accept: moving focus to an input is needed for accessibility and has no declarative form in Vue.
+# - UI-REACT-HOOKS-LINT-1 [medium]
+#   Accept the text. For the check: read the ESLint version first and say in the client report that a flat
+#   configuration was not assessed, because silence looks like a pass.
+# - JAVASCRIPT-ASYNC-REJECTION-HANDLED-1 [low]
+#   Accept: only the source and one sentence change, the findings stay the same.
+# - JAVASCRIPT-NO-VAR-1 [low]
+#   Accept: the pattern is common for a cached database client, so a manual review would misreport it.
+# - JAVASCRIPT-REACT-EFFECT-CLEANUP-1 [low]
+#   Accept: two sentences, no change in findings.
+# - JAVASCRIPT-REACT-FUNCTION-COMPONENTS-1 [low]
+#   Accept: our text quotes the recommendation in the source title and then denies it.
+# - JAVASCRIPT-REDUX-SERIALIZABLE-STATE-1 [low]
+#   Accept. The style guide has this in priority A too, so consider `kind` "defect" for state.
+# - JAVASCRIPT-STRICT-EQUALITY-1 [low]
+#   Accept: with "smart" the gate passes comparisons that the text calls a defect.
+# - JAVASCRIPT-TESTING-NO-DISABLED-TESTS-1 [low]
+#   Accept: a team that installs the preset and trusts our text has no gate.
+# - JAVASCRIPT-TESTING-UNIT-COLOCATION-1 [low]
+#   Accept: the text claims a gate that does not exist. For Angular projects the Angular style guide also
+#   asks for tests next to the code and can be added as a source.
+# - JAVASCRIPT-TYPESCRIPT-NO-FLOATING-PROMISES-1 [low]
+#   Accept: a check for parserOptions.project would call a correct modern setup incomplete.
+#
+# UNCERTAIN (9), most serious first; the question for the owner is in recommend of each entry:
+# - JAVASCRIPT-EXPRESS-CENTRAL-ERROR-HANDLER-1 [medium]
+#   Question: which page do we follow? Suggested: keep the central handler for the response shape and the
+#   logging, add "A handler may catch an error it can recover from or translate, as the Express production
+#   page advises" and drop the production page as support for the central handler.
+# - JAVASCRIPT-EXPRESS-THIN-CONTROLLERS-1 [medium]
+#   Question: keep this as our own architecture advice? Suggested: yes, remove the page as a source, because
+#   a client who opens it finds nothing and say in `why` that Express leaves the structure open.
+# - JAVASCRIPT-TESTING-AAA-STRUCTURE-1 [medium]
+#   Question: change `kind` from "defect" to "decision", as in PYTHON-TESTING-AAA-STRUCTURE-1? Suggested:
+#   yes, with the pytest page added as the source of the pattern.
+# - JAVASCRIPT-TESTING-NAMING-1 [medium]
+#   Question: limit the defect to what the two lint rules check and keep the wording as advice? Suggested:
+#   yes, replace "The word 'should' is omitted as redundant" with "Leaving out 'should' is a preference and
+#   not reported".
+# - ARCH-ONE-IMPORT-PATH-1 [low]
+#   Question: confirm this as a policy of our own? Suggested: yes and add to the remediation "Prefer the
+#   defining file unless the barrel is the public entry of a package", with the Vite page as source.
+# - JAVASCRIPT-ANGULAR-SMART-PRESENTATIONAL-PATTERN-1 [low]
+#   Question: keep the container split as our own architecture advice? Suggested: yes, say so in `why` and
+#   write "`input()` or `@Input()`" and "`output()` or `@Output()`" wherever the decorators appear.
+# - JAVASCRIPT-TESTING-INTEGRATION-LOCATION-1 [low]
+#   Question: keep the separate folder as our own default? Suggested: yes, say in `why` that no publisher
+#   asks for it and add the Vitest pages on `exclude` and projects, because the cited page covers only
+#   include.
+# - JAVASCRIPT-TESTING-MOCK-AT-BOUNDARIES-1 [low]
+#   Question: keep "own code is not mocked" as our own reading? Suggested: yes, replace "Jest's own
+#   documentation demonstrates this principle with the axiosmock example" by "Jest's own documentation mocks
+#   an HTTP client for this reason" and name vi.mock() next to jest.mock().
+# - STYLE-NEEDLESS-COMPLEXITY-1 [low]
+#   Question: keep the part on optional props as our own policy? Suggested: yes, name it as such in `why`
+#   and keep the handbook only as an explanation of the syntax.
+#
+# Across this domain:
+# - The scan pins ESLint 9.39.5, eslint-plugin-react-hooks 5.2.0 and eslint-plugin-jest 28.14.0, behind the
+# current 10.17, 7.1 and 29.18. For the hooks plugin this gives false findings on React 19.2, see
+# JAVASCRIPT-REACT-EXHAUSTIVE-DEPS-1.
+# - Versions checked on 2026-12-22: React 19.3, Next.js 16.5, Vue 3.5, Pinia 4.1, Angular 22.3, Nest 12.7,
+# Express 5.3, Redux Toolkit 2.16, TypeScript 7.1, ESLint 10.17, typescript-eslint 8.77, Jest 30.5 and
+# Vitest 5.1.
+# - Three defaults changed under rules that look for an explicit setting: strict in TypeScript 6, OnPush in
+# Angular 22 and standalone in Angular 19. A scan must read the version before it reports a missing line.
+# - Two rules put the security boundary in the wrong place: JAVASCRIPT-ANGULAR-ROUTE-GUARDS-1 in the browser
+# and JAVASCRIPT-NEXT-ROUTE-PLACEMENT-1 in the proxy alone. Both publishers warn against it in plain words.
+# - Contradictions: JAVASCRIPT-VUE-NO-DIRECT-DOM-1 and JAVASCRIPT-VUE-PROPS-DOWN-EVENTS-UP-1 leave no room
+# for template refs, which Vue documents. JAVASCRIPT-TESTING-UNIT-COLOCATION-1 calls a separate tests tree a
+# failure in `qualifies` and allows it as an option. JAVASCRIPT-ANGULAR-SUBSCRIPTION-CLEANUP-1 allows a
+# manual unsubscribe and lists it as the violation.
+# - Contradictions across domains: tests next to the source here against a mirrored tests tree in
+# PYTHON-TESTING-UNIT-LAYOUT-1 (both follow the habit of their language, so say so in the texts). Arrange,
+# Act, Assert is a defect here and a decision in Python.
+# - Severity and kind: in Redux a priority A rule is a decision (NO-EFFECTS-IN-REDUCERS) and a priority B
+# rule is a defect (TOOLKIT-DEFAULT). In testing the wording of a title and the phases of a test are defects
+# without a source.
+# - The testing rules are written for Jest only. Vitest is the default for new Nest projects with ES modules
+# and has its own names (vi) and its own lint plugin.
+# - Four rules on layers (EXPRESS-THIN-CONTROLLERS, ANGULAR-SMART-PRESENTATIONAL-PATTERN and in part
+# NEST-THIN-CONTROLLERS-DELEGATE and NEST-MODULES-PROVIDERS-DI) are our architecture advice. Only Nest
+# supports the idea and in softer words.
+# - The validation page of Nest and the first Angular component page needed a browser to load and were read
+# that way. The documentation of Vue CLI, Gatsby and SvelteKit was not opened, because no rule cites it.
+
+[[entry]]
+rule = "ARCH-ONE-IMPORT-PATH-1"
+rule_version = 4
+verdict = "UNCERTAIN"
+reason = "All three sources are our own files. The rule is honest about that. One outside page touches the subject: the Vite performance guide says to avoid barrel files where possible and to import from the defining file, because a barrel loads more files than needed. The rule treats both homes as equal."
+cause = "no outside source"
+seriousness = "low"
+recommend = "Question: confirm this as a policy of our own? Suggested: yes and add to the remediation \"Prefer the defining file unless the barrel is the public entry of a package\", with the Vite page as source."
+
+[[entry.sources]]
+title = "Performance | Vite"
+address = "https://vite.dev/guide/performance.html"
+version = "Vite 8"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry]]
+rule = "JAVASCRIPT-ANGULAR-AVOID-LOGIC-IN-TEMPLATES-1"
+rule_version = 5
+verdict = "SHIFTED"
+reason = "The advice to move complex logic out of templates is confirmed. Two things are not. `*ngIf` and `*ngFor` are the only forms the rule allows: NgIf is deprecated since Angular 20 and its page announces the removal, the current forms are `@if` and `@for`. The style guide also wants \"relatively straightforward logic directly in template expressions\" and says there is no fixed limit, while the rule bans every comparison and ternary."
+since = "Angular 20, 2025-05-28, for the deprecation"
+should_say = "In the directive replace \"Templates contain only simple property bindings, *ngIf on single boolean conditions and *ngFor on arrays. Complex conditions (AND/OR chains, ternary operators, comparisons), computations, method calls with side effects and derived values are moved\" with \"Templates use `@if` and `@for` (`*ngIf` and `*ngFor` in Angular versions without them) and may hold short expressions such as one comparison or one ternary. Conditions that chain several operators, computations, method calls with side effects and values used more than once are moved\". In the same directive replace \"exposed as properties or getter methods\" with \"exposed as a `computed` signal, a property or a getter\". Make the same change in the remediation."
+seriousness = "medium"
+recommend = "Accept: as written the rule steers a client to a deprecated directive and reports short expressions that the publisher recommends."
+
+[[entry.sources]]
+title = "Style Guide | Angular"
+address = "https://angular.dev/style-guide"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "no-call-expression.ts in angular-eslint/angular-eslint"
+address = "https://github.com/angular-eslint/angular-eslint/blob/main/packages/eslint-plugin-template/src/rules/no-call-expression.ts"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "Control flow | Angular"
+address = "https://angular.dev/guide/templates/control-flow"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "NgIf | Angular"
+address = "https://angular.dev/api/common/NgIf"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry]]
+rule = "JAVASCRIPT-ANGULAR-DI-CONSTRUCTOR-OR-INJECT-1"
+rule_version = 5
+verdict = "SHIFTED"
+reason = "The preference for inject() is confirmed by the style guide and by prefer-inject, which is in the recommended set. Angular 22 added the @Service decorator, a shorthand for @Injectable with providedIn root and the DI guide now defines a service by it. The same guide shows a provider factory that calls `new` on two service classes, which the rule forbids without exception."
+since = "Angular 22, 2026-06-03"
+should_say = "In the first directive replace \"Manually instantiating a service with 'new' is forbidden under either style.\" with \"Manually instantiating a service with 'new' is forbidden under either style, except inside a provider factory (`useFactory` or the `factory` option of `@Service`), where the container still owns the instance.\" In the remediation replace \"Register the service with providedIn: 'root' (or the appropriate provider)\" with \"Register the service with `@Service()` (Angular 22), with `providedIn: 'root'` or with the appropriate provider\"."
+seriousness = "medium"
+recommend = "Accept: without the exception the factory from the Angular guide is a defect."
+
+[[entry.sources]]
+title = "Dependency Injection | Overview | Angular"
+address = "https://angular.dev/guide/di"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "Style Guide | Angular"
+address = "https://angular.dev/style-guide"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "prefer-inject.ts in angular-eslint/angular-eslint"
+address = "https://github.com/angular-eslint/angular-eslint/blob/main/packages/eslint-plugin/src/rules/prefer-inject.ts"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "Creating and using services | Angular"
+address = "https://angular.dev/guide/di/creating-and-using-services"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "Service | Angular"
+address = "https://angular.dev/api/core/Service"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry]]
+rule = "JAVASCRIPT-ANGULAR-LAZY-LOADING-ROUTES-1"
+rule_version = 5
+verdict = "CURRENT"
+reason = "The page on loading strategies says that eager loading is in general for the primary landing pages and that other pages would be lazy loaded, with loadComponent and loadChildren. The cited page no longer explains this and only links to that page, so the source should be changed. Two notes: keeping the login routes eager is our own addition and the page warns that lazy loading nested at several levels can cost performance."
+
+[[entry.sources]]
+title = "Define routes | Angular"
+address = "https://angular.dev/guide/routing/define-routes"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "Route Loading Strategies | Angular"
+address = "https://angular.dev/guide/routing/loading-strategies"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry]]
+rule = "JAVASCRIPT-ANGULAR-NO-DIRECT-DOM-MANIPULATION-1"
+rule_version = 5
+verdict = "SHIFTED"
+reason = "Bindings first and render callbacks for the rest are confirmed. Three points are not. The hook is now called afterEveryRender and the page for afterRender is gone. The cited page limits Renderer2 to two narrow uses (style encapsulation and animations) and says that otherwise \"there is no difference between using Renderer2 and native DOM APIs\", also on the server. Its own example calls native DOM methods on an ElementRef inside a render callback, which the last sentence of the directive forbids."
+since = "Angular 20, 2025-05-28, for the new name"
+should_say = "In the directive replace \"the afterRender or afterNextRender lifecycle hooks (Angular 16+)\" with \"the `afterEveryRender` (called `afterRender` before Angular 20) or `afterNextRender` functions\". Replace \"When accessing elements via ViewChild or ElementRef, only Renderer2 methods or property bindings are used to modify the DOM.\" with \"Elements reached through a view query or ElementRef may be read, focused, measured or passed to a library with native DOM methods inside a render callback. Renderer2 is needed only for elements that must take part in style encapsulation and for synthetic animation properties.\" In the remediation replace \"the Renderer2 service\" with \"a render callback (`afterNextRender` or `afterEveryRender`)\"."
+seriousness = "medium"
+recommend = "Accept: the remediation sends clients to a rewrite that the publisher says changes nothing and names a function that no longer exists."
+
+[[entry.sources]]
+title = "Using DOM APIs | Angular"
+address = "https://angular.dev/guide/components/dom-apis"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "Server-side and hybrid-rendering | Angular"
+address = "https://angular.dev/guide/ssr#why-use-server-side-rendering"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "afterEveryRender | Angular"
+address = "https://angular.dev/api/core/afterEveryRender"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry]]
+rule = "JAVASCRIPT-ANGULAR-ONPUSH-CHANGE-DETECTION-1"
+rule_version = 4
+verdict = "SHIFTED"
+reason = "OnPush is now the default of the framework, so a component without the option already conforms. `ChangeDetectionStrategy.Default` is deprecated and renamed `Eager`. The lint rule now only looks for components that opt out. A signal read in the template also marks the component for a check, which the rule does not list."
+since = "Angular 22, 2026-06-03"
+should_say = "In the first directive replace \"All new components set changeDetection: ChangeDetectionStrategy.OnPush.\" with \"From Angular 22 OnPush is the default and no option is needed. Before Angular 22 all new components set `changeDetection: ChangeDetectionStrategy.OnPush`.\" After \"when its @Input() properties change by reference\" insert \", when a signal read in its template changes\". Replace \"Switching a component to Default change detection requires\" with \"Switching a component to `ChangeDetectionStrategy.Eager` (`Default` before Angular 22) requires\". Rename the second option to \"Eager change detection\". The check must read the Angular version from package.json first."
+seriousness = "high"
+recommend = "Accept: on Angular 22 every component without the option would be reported although it conforms."
+
+[[entry.sources]]
+title = "Skipping component subtrees | Angular"
+address = "https://angular.dev/best-practices/skipping-subtrees"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "@angular-eslint/eslint-plugin"
+address = "https://github.com/angular-eslint/angular-eslint/blob/main/packages/eslint-plugin/README.md"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "ChangeDetectionStrategy | Angular"
+address = "https://angular.dev/api/core/ChangeDetectionStrategy"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "Roadmap | Angular"
+address = "https://angular.dev/roadmap"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry]]
+rule = "JAVASCRIPT-ANGULAR-REACTIVE-FORMS-1"
+rule_version = 4
+verdict = "SHIFTED"
+reason = "The comparison of the two form APIs is confirmed. There is now a third one: Signal Forms came with Angular 21 and the roadmap calls them stable. Their page says that they work best in new applications built with signals and that reactive forms remain a solid choice for an application that uses them."
+since = "Angular 21, 2025-11-19, stable in 2026 according to the roadmap"
+should_say = "In the title replace \"reactive forms (FormBuilder, FormGroup) or template-driven forms\" with \"signal forms, reactive forms (FormBuilder, FormGroup) or template-driven forms\". Add a third option: \"build forms with signal forms\", directive \"Forms are created with `form()` from `@angular/forms/signals` over a signal that holds the data. Validation rules are in a schema. This needs Angular 21 and suits new applications built with signals.\" In `why` replace \"Both are first-class Angular form APIs\" with \"All three are supported Angular form APIs\"."
+seriousness = "medium"
+recommend = "Accept: a new Angular project that follows the current guide fits neither option today."
+
+[[entry.sources]]
+title = "Reactive forms | Angular"
+address = "https://angular.dev/guide/forms/reactive-forms"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "Forms | Overview | Angular"
+address = "https://angular.dev/guide/forms"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "Forms | Overview | Angular"
+address = "https://angular.dev/guide/forms/signals/overview"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry.sources]]
+title = "Roadmap | Angular"
+address = "https://angular.dev/roadmap"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry]]
+rule = "JAVASCRIPT-ANGULAR-ROUTE-GUARDS-1"
+rule_version = 3
+verdict = "SHIFTED"
+reason = "Guards for access checks before a route activates are confirmed. The claim that the guard is \"the sole authorization boundary\" is the opposite of the page, which carries a critical warning: \"Never rely on client-side guards as the sole source of access control.\" Code in the browser can be changed by its user, so the server must check. The page also lists canActivateChild and canMatch, so a child route covered by its parent is protected without a guard of its own."
+since = "unknown (the Angular 22 page says so)"
+should_say = "In the directive replace \"Components do not check authorization in ngOnInit or component methods; the guard is the sole authorization boundary.\" with \"Components do not check authorization in ngOnInit or component methods. The guard only controls navigation in the browser: every request behind the route is also authorized on the server, which is the real boundary.\" Replace \"are protected by a canActivate guard attached to the route configuration in the routing module\" with \"are protected by a `canActivate`, `canActivateChild` or `canMatch` guard on the route or on a parent route\". In `why` replace \"This is an authorization bypass that is invisible\" with \"This shows protected views before the check has run\"."
+seriousness = "high"
+recommend = "Accept first: a client who follows the text may leave the server open, which is a security hole created by our own advice."
+
+[[entry.sources]]
+title = "Control route access with guards | Angular"
+address = "https://angular.dev/guide/routing/route-guards"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "CanActivateFn | Angular"
+address = "https://angular.dev/api/router/CanActivateFn"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry]]
+rule = "JAVASCRIPT-ANGULAR-SMART-PRESENTATIONAL-PATTERN-1"
+rule_version = 5
+verdict = "UNCERTAIN"
+reason = "The style guide only says that code in components should relate to the UI and that code that makes sense without it belongs in other files. It names no split in container and presentational components and no ban on services in the second kind. The directive also knows only @Input() and @Output(), while Angular recommends the input() and output() functions for new projects."
+cause = "inconclusive"
+seriousness = "low"
+recommend = "Question: keep the container split as our own architecture advice? Suggested: yes, say so in `why` and write \"`input()` or `@Input()`\" and \"`output()` or `@Output()`\" wherever the decorators appear."
+
+[[entry.sources]]
+title = "Style Guide | Angular"
+address = "https://angular.dev/style-guide"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "Accepting data with input properties | Angular"
+address = "https://angular.dev/guide/components/inputs"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "Custom events with outputs | Angular"
+address = "https://angular.dev/guide/components/outputs"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry]]
+rule = "JAVASCRIPT-ANGULAR-STANDALONE-COMPONENTS-1"
+rule_version = 3
+verdict = "SHIFTED"
+reason = "Standalone has been the default since Angular 19, so `standalone: true` is redundant and a component without it is standalone. The Angular team now recommends standalone components \"for all new code\" and the lint rule that checks this is in the recommended set. The rule still says that neither form is the presumed winner."
+since = "Angular 19, 2024-11-19"
+should_say = "In the first directive replace \"Components use standalone: true with explicit imports arrays\" with \"Components are standalone (the default from Angular 19, `standalone: true` before it) with explicit imports arrays\". In the remediation replace \"Set standalone: true on the component and add\" with \"Remove `standalone: false` from the component (before Angular 19 set `standalone: true`) and add\". In `why` replace \"the right one follows from the Angular version the project targets and the codebase it already has, not from a presumed winner\" with \"the Angular team recommends standalone components for all new code, while an existing NgModule codebase may stay as it is\"."
+seriousness = "medium"
+recommend = "Accept: a reviewer who looks for the flag would misread every component written since Angular 19."
+
+[[entry.sources]]
+title = "Anatomy of components | Angular"
+address = "https://angular.dev/guide/components"
+cited = "https://angular.dev/guide/components/anatomy-of-components"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "prefer-standalone.ts in angular-eslint/angular-eslint"
+address = "https://github.com/angular-eslint/angular-eslint/blob/main/packages/eslint-plugin/src/rules/prefer-standalone.ts"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "NgModules | Angular"
+address = "https://angular.dev/guide/ngmodules/overview"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry]]
+rule = "JAVASCRIPT-ANGULAR-SUBSCRIPTION-CLEANUP-1"
+rule_version = 5
+verdict = "SHIFTED"
+reason = "takeUntilDestroyed is confirmed. The rule stops at two patterns, but toSignal also unsubscribes by itself. The violating option describes a component that stores each subscription and unsubscribes in ngOnDestroy. That code leaks nothing, no page calls it wrong and the directive itself allows it. The HTTP guide adds that HttpClient requests complete by themselves and carry little risk of a leak."
+since = "unknown (all on the Angular 22 pages)"
+should_say = "In the directive replace \"using one of two patterns\" with \"using one of three patterns\" and add \"(3) `toSignal()`, which unsubscribes when the component or service that called it is destroyed\". Replace the label of the violating option, \"Manual subscribe and unsubscribe as the standard pattern\", with \"Subscriptions without any cleanup\" and its directive with \"Observable subscriptions are opened with .subscribe() and nothing ends them when the component is destroyed: no takeUntilDestroyed(), no async pipe, no toSignal() and no unsubscribe in ngOnDestroy()\"."
+seriousness = "high"
+recommend = "Accept: today a component that cleans up correctly by hand is a defect."
+
+[[entry.sources]]
+title = "Unsubscribing with takeUntilDestroyed | Angular"
+address = "https://angular.dev/ecosystem/rxjs-interop/take-until-destroyed"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "@angular-eslint/eslint-plugin"
+address = "https://github.com/angular-eslint/angular-eslint/blob/main/packages/eslint-plugin/README.md"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "Signals interop | Angular"
+address = "https://angular.dev/ecosystem/rxjs-interop"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "Making requests | Angular"
+address = "https://angular.dev/guide/http/making-requests"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry]]
+rule = "JAVASCRIPT-ANGULAR-TYPED-HTTPCLIENT-1"
+rule_version = 5
+verdict = "SHIFTED"
+reason = "The guide still recommends services that hold the data access, as general advice: HttpClient \"can be injected and used directly from components\". New is httpResource, which returns the answer as signals and is meant for reading data. The rule accepts only Observables. The guide also warns that the type argument of a request is an assertion that nobody checks, so \"typed\" gives no guarantee about the answer."
+since = "Angular 22, 2026 (roadmap: httpResource is stable)"
+should_say = "In the first directive replace \"and expose Observables of typed domain objects to components\" with \"and expose typed domain objects to components, as Observables or, for reads, as an `httpResource`\". After \"(with proper return types and error handling)\" insert \"The type argument is not checked at runtime, so an answer from outside the project is parsed with a schema.\""
+seriousness = "medium"
+recommend = "Accept: a service that returns an httpResource follows the current guide and does not fit the text."
+
+[[entry.sources]]
+title = "Making requests | Angular"
+address = "https://angular.dev/guide/http/making-requests"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "Reactive data fetching with httpResource | Angular"
+address = "https://angular.dev/guide/http/http-resource"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "Roadmap | Angular"
+address = "https://angular.dev/roadmap"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry]]
+rule = "JAVASCRIPT-ASYNC-REJECTION-HANDLED-1"
+rule_version = 3
+verdict = "SHIFTED"
+reason = "The point holds: Node still ends the process on an unhandled rejection by default, browsers send the event and CWE-248 may still be used for mapping. The React source is an archive that \"is no longer updated\". The current page lists one exception that `why` denies: errors thrown inside startTransition from useTransition are caught by error boundaries. The rule already exempts transitions further up."
+since = "React 19, 2024-12-05"
+should_say = "Replace the source https://legacy.reactjs.org/docs/error-boundaries.html with https://react.dev/reference/react/Component#catching-rendering-errors-with-an-error-boundary. In `why` replace \"Error boundaries do not see it, because they only catch errors thrown while rendering.\" with \"Error boundaries do not see it: apart from errors inside a transition or a form action they only catch errors thrown while rendering.\""
+seriousness = "low"
+recommend = "Accept: only the source and one sentence change, the findings stay the same."
+
+[[entry.sources]]
+title = "Error Boundaries: React"
+address = "https://legacy.reactjs.org/docs/error-boundaries.html"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "Process | Node.js v26.15.1 Documentation"
+address = "https://nodejs.org/api/process.html#event-unhandledrejection"
+version = "Node.js v26.15.1"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "Window: unhandledrejection event - Web APIs | MDN"
+address = "https://developer.mozilla.org/en-US/docs/Web/API/Window/unhandledrejection_event"
+version = "2026-10-26"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "no-misused-promises | typescript-eslint"
+address = "https://typescript-eslint.io/rules/no-misused-promises/"
+cited = "https://typescript-eslint.io/rules/no-misused-promises"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "CWE - CWE-248: Uncaught Exception (5.1)"
+address = "https://cwe.mitre.org/data/definitions/248.html"
+version = "CWE 5.1"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "Component: React"
+address = "https://react.dev/reference/react/Component#catching-rendering-errors-with-an-error-boundary"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "useTransition: React"
+address = "https://react.dev/reference/react/useTransition"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "Command-line API | Node.js v26.15.1 Documentation"
+address = "https://nodejs.org/api/cli.html"
+version = "Node.js v26.15.1"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry]]
+rule = "JAVASCRIPT-CONST-DEFAULT-1"
+rule_version = 2
+verdict = "CURRENT"
+reason = "prefer-const still reports a let that is never reassigned and gives the same reason: it tells the reader that the value will not be replaced. The level error is our own requirement, not the page's."
+
+[[entry.sources]]
+title = "prefer-const - ESLint - Pluggable JavaScript Linter"
+address = "https://eslint.org/docs/latest/rules/prefer-const"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry]]
+rule = "JAVASCRIPT-EXPRESS-CENTRAL-ERROR-HANDLER-1"
+rule_version = 5
+verdict = "UNCERTAIN"
+reason = "Two pages of Express disagree. The error handling guide supports error middleware with four arguments, defined last and says that Express 5 forwards rejected promises. The production page, which the rule cites first, says that \"it's best to catch the error in the middleware and handle it without relying on separate error-handling middleware\". The rule lists exactly that as the wrong choice."
+cause = "sources disagree"
+seriousness = "medium"
+recommend = "Question: which page do we follow? Suggested: keep the central handler for the response shape and the logging, add \"A handler may catch an error it can recover from or translate, as the Express production page advises\" and drop the production page as support for the central handler."
+
+[[entry.sources]]
+title = "Production best practices: performance and reliability · Express.js"
+address = "https://expressjs.com/en/advanced/best-practice-performance/"
+cited = "https://expressjs.com/en/advanced/best-practice-performance.html"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "Error Handling · Express.js"
+address = "https://expressjs.com/en/guide/error-handling/"
+cited = "https://expressjs.com/en/guide/error-handling.html"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry]]
+rule = "JAVASCRIPT-EXPRESS-SECURITY-HEADERS-1"
+rule_version = 4
+verdict = "CURRENT"
+reason = "The security page still tells you to use Helmet, lists the headers it sets by default and says that Express sends X-Powered-By. The documentation in the published package Helmet 9.0.0 confirms the defaults the rule names: Content-Security-Policy, Strict-Transport-Security, X-Content-Type-Options, frame protection and the removal of X-Powered-By. A project whose proxy or host sets the same headers for every response is covered by \"or an equivalent\"."
+
+[[entry.sources]]
+title = "Production Best Practices: Security · Express.js"
+address = "https://expressjs.com/en/advanced/best-practice-security/"
+cited = "https://expressjs.com/en/advanced/best-practice-security.html"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "npm: helmet"
+address = "https://registry.npmjs.org/helmet"
+version = "9.0.0"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry]]
+rule = "JAVASCRIPT-EXPRESS-THIN-CONTROLLERS-1"
+rule_version = 5
+verdict = "UNCERTAIN"
+reason = "The cited page has no advice on business logic in route handlers, although the source title says so. The Express FAQ answers the question on structure with \"There is no definitive answer\" and says that Express makes no assumptions about it. The practice may be good, but it is not the advice of the publisher."
+cause = "inconclusive"
+seriousness = "medium"
+recommend = "Question: keep this as our own architecture advice? Suggested: yes, remove the page as a source, because a client who opens it finds nothing and say in `why` that Express leaves the structure open."
+
+[[entry.sources]]
+title = "Production best practices: performance and reliability · Express.js"
+address = "https://expressjs.com/en/advanced/best-practice-performance/"
+cited = "https://expressjs.com/en/advanced/best-practice-performance.html"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry.sources]]
+title = "FAQ · Express.js"
+address = "https://expressjs.com/en/starter/faq/"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry]]
+rule = "JAVASCRIPT-EXPRESS-VALIDATE-INPUT-1"
+rule_version = 5
+verdict = "SHIFTED"
+reason = "Validation of user input is confirmed as a critical requirement. The rule asks for more: a schema library on every route. The page says that the way to validate is the responsibility of the application and its own example checks `req.query.url` by hand with `new URL()` and answers 400. The violating option would report that example."
+since = "unknown (the page for Express 5 says so)"
+should_say = "In the directive replace \"validates and parses that input against an explicit schema (zod, joi, express-validator or equivalent) at the boundary\" with \"validates that input at the boundary, against an explicit schema (zod, joi, express-validator or equivalent) or, for one or two simple fields, with an explicit check of type and allowed values\". In the label of the violating option replace \"without schema validation\" with \"without validation\"."
+seriousness = "high"
+recommend = "Accept: the rule is a defect and reports the publisher's own example."
+
+[[entry.sources]]
+title = "Production Best Practices: Security · Express.js"
+address = "https://expressjs.com/en/advanced/best-practice-security/"
+cited = "https://expressjs.com/en/advanced/best-practice-security.html"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry]]
+rule = "JAVASCRIPT-NEST-DTOS-VALIDATION-PIPE-1"
+rule_version = 4
+verdict = "SHIFTED"
+reason = "The class-based way is still supported. Nest 12 has a second one: StandardSchemaValidationPipe checks requests against a Zod, Valibot or ArkType schema and the page describes both side by side. The rule knows only class-validator or manual checks. The page also shows that ValidationPipe removes unknown fields only with `whitelist: true`, which the rule does not ask for. The cited address now leads to /application/validation."
+since = "Nest 12, 2026-08-27"
+should_say = "Rename the first option to \"Validate with a pipe, from DTO classes or from schemas\" and replace in its directive \"Request DTOs are defined as classes with validation decorators (@IsString, @Min, etc.). The global ValidationPipe (or route-specific pipes) validates incoming payloads against the DTO.\" with \"Request shapes are DTO classes with validation decorators checked by `ValidationPipe` or (from Nest 12) Standard Schema objects such as Zod checked by `StandardSchemaValidationPipe`. With `ValidationPipe` set `whitelist: true`, so that fields without a decorator do not reach the handler.\""
+seriousness = "medium"
+recommend = "Accept: a Nest 12 project with schemas is validated at the framework boundary and fits neither option."
+
+[[entry.sources]]
+title = "Pipes | NestJS - A progressive Node.js framework"
+address = "https://docs.nestjs.com/pipes#class-validator"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "Validation | NestJS - A progressive Node.js framework"
+address = "https://docs.nestjs.com/application/validation"
+cited = "https://docs.nestjs.com/techniques/validation"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "Migration guide - FAQ | NestJS - A progressive Node.js framework"
+address = "https://docs.nestjs.com/migration-guide"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry]]
+rule = "JAVASCRIPT-NEST-GUARDS-FOR-AUTH-1"
+rule_version = 4
+verdict = "SHIFTED"
+reason = "Guards and the closed default are confirmed and stronger than before. The hand written version is no longer what the authentication chapter teaches: the official package @nestjs/authentication now registers the global guard and exports @Public(). For metadata the pages show Reflector.createDecorator() first and call @SetMetadata() the low-level approach. The option with checks inside controllers is open in the rule, while a missed check there is an open route."
+since = "Nest 12 documentation, first release of the package not checked"
+should_say = "In the first directive replace \"Implement a custom @Public() decorator via SetMetadata('isPublic', true) and have the guard's canActivate check that metadata through Reflector to let public routes through.\" with \"Let public routes through with a `@Public()` decorator: the one from `@nestjs/authentication`, whose module registers the global guard itself or your own made with `Reflector.createDecorator()` and read in canActivate.\" Mark the option \"Implement auth logic in controllers\" as violating."
+seriousness = "medium"
+recommend = "Accept: with the official package there is no APP_GUARD line in the project, so a check that looks for one would report a protected API as open."
+
+[[entry.sources]]
+title = "Guards | NestJS - A progressive Node.js framework"
+address = "https://docs.nestjs.com/guards"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "Authentication | NestJS - A progressive Node.js framework"
+address = "https://docs.nestjs.com/security/authentication"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "Execution context | NestJS - A progressive Node.js framework"
+address = "https://docs.nestjs.com/fundamentals/execution-context"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry]]
+rule = "JAVASCRIPT-NEST-INTERCEPTORS-CROSS-CUTTING-1"
+rule_version = 5
+verdict = "CURRENT"
+reason = "The page still describes interceptors as logic bound before and after a method, with logging, changed responses and caching as examples. The exception filter page confirms the division for errors. One note for a review: the page says that the tap() callback does not run when the handler throws, so a log of failures needs more than its example."
+
+[[entry.sources]]
+title = "Interceptors | NestJS - A progressive Node.js framework"
+address = "https://docs.nestjs.com/interceptors"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "Exception filters | NestJS - A progressive Node.js framework"
+address = "https://docs.nestjs.com/exception-filters"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry]]
+rule = "JAVASCRIPT-NEST-MODULES-PROVIDERS-DI-1"
+rule_version = 5
+verdict = "CURRENT"
+reason = "Both pages still describe providers marked with @Injectable(), listed in a module and injected through the constructor by the container. The ban on static properties and on `new` is our reading: the pages describe the container and do not forbid the rest. The rule is a decision and says so with a second option."
+
+[[entry.sources]]
+title = "Modules | NestJS - A progressive Node.js framework"
+address = "https://docs.nestjs.com/modules"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "Providers | NestJS - A progressive Node.js framework"
+address = "https://docs.nestjs.com/providers"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry]]
+rule = "JAVASCRIPT-NEST-THIN-CONTROLLERS-DELEGATE-1"
+rule_version = 5
+verdict = "CURRENT"
+reason = "The providers page still says that controllers handle requests and should \"delegate more complex tasks to providers\" and the controller examples call a service. The total ban on a query or computation in a controller is stricter than the page, which speaks only of complex tasks. The rule is a decision, so the project may choose otherwise."
+
+[[entry.sources]]
+title = "Controllers | NestJS - A progressive Node.js framework"
+address = "https://docs.nestjs.com/controllers"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "Providers | NestJS - A progressive Node.js framework"
+address = "https://docs.nestjs.com/providers"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry]]
+rule = "JAVASCRIPT-NEXT-DUAL-API-1"
+rule_version = 4
+verdict = "SHIFTED"
+reason = "The server-only package is confirmed. The reason given for the server side is not: fetch requests \"are not cached by default\" and memoization \"does not apply in Route Handlers\". The client side has no source at all: no page asks for one shared helper. The guide names two ways to load data in client components, a promise read with use() and a library such as SWR or React Query. The cited ESLint rule covers static imports, so it cannot stop the global fetch."
+since = "Next.js 15, 2024-10-21, for uncached fetch (seen on the Next.js 16.5 pages)"
+should_say = "In `why` replace \"automatic request memoization and caching\" with \"automatic memoization of identical GET requests within one render (not in route handlers) and caching that the code has to ask for,\". In the first directive after \"attaches credentials, handles auth redirects)\" insert \"or through a data library such as SWR or React Query whose fetcher is that helper\". In `qualifies` replace \"no-restricted-imports / no-restricted-globals rule\" with \"no-restricted-globals rule\". Change `kind` from \"defect\" to \"decision\"."
+seriousness = "high"
+recommend = "Accept: a client who believes that server requests are cached by default gets the load and the bill of uncached ones. A raw fetch in a client component is a choice, not a defect, for any source opened today."
+
+[[entry.sources]]
+title = "Server and Client Components"
+address = "https://nextjs.org/docs/app/getting-started/server-and-client-components#preventing-environment-poisoning"
+version = "2026-11-25"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "no-restricted-imports - ESLint - Pluggable JavaScript Linter"
+address = "https://eslint.org/docs/latest/rules/no-restricted-imports"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "fetch"
+address = "https://nextjs.org/docs/app/api-reference/functions/fetch"
+version = "2026-08-18"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry.sources]]
+title = "Fetching Data"
+address = "https://nextjs.org/docs/app/getting-started/fetching-data"
+version = "2026-09-01"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry]]
+rule = "JAVASCRIPT-NEXT-ROUTE-PLACEMENT-1"
+rule_version = 4
+verdict = "SHIFTED"
+reason = "Route groups as organization only are confirmed. The enforcement part is outdated and too weak. Next.js 16 renamed middleware.ts to proxy.ts and deprecated the old name. The authentication guide says that the proxy \"should not be your only line of defense\" and wants most checks close to the data. The rule accepts middleware alone, because it says \"and/or\"."
+since = "Next.js 16, 2025-10-22"
+should_say = "In the first directive replace \"via middleware.ts matching the relevant route patterns, and/or an explicit session/auth check inside the page's server component or data-loading function\" with \"by a session and permission check in the data access layer or in the page's server component. A `proxy.ts` (`middleware.ts` before Next.js 16) that matches the route patterns may redirect early, but never replaces that check\". In the title replace \"auth is enforced in middleware/data layer\" with \"auth is enforced in the data layer\". In the remediation replace \"an explicit auth check in middleware or the data layer\" with \"an explicit auth check in the data layer\". Change the last sentences of `why` in the same way."
+seriousness = "high"
+recommend = "Accept first: a project with only a proxy check passes this rule today, against an explicit warning of the publisher. A check that looks for middleware.ts also misses proxy.ts."
+
+[[entry.sources]]
+title = "Route Groups"
+address = "https://nextjs.org/docs/app/api-reference/file-conventions/route-groups"
+version = "2025-06-16"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "Project structure and organization"
+address = "https://nextjs.org/docs/app/getting-started/project-structure#route-groups"
+version = "2026-07-21"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "How to implement authentication in Next.js"
+address = "https://nextjs.org/docs/app/guides/authentication"
+version = "2026-12-03"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "Proxy"
+address = "https://nextjs.org/docs/app/getting-started/proxy"
+version = "2026-10-29"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "How to upgrade to version 16"
+address = "https://nextjs.org/docs/app/guides/upgrading/version-16"
+version = "2026-12-15"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry]]
+rule = "JAVASCRIPT-NO-VAR-1"
+rule_version = 2
+verdict = "SHIFTED"
+reason = "The rule and its reason are confirmed. One claim is too wide: \"there is no capability var has that let lacks\". The page says that for global variables in TypeScript \"Only using var works for all cases\" and does not report var inside `declare global`. The directive forbids it everywhere."
+since = "unknown (the ESLint 10 page says so)"
+should_say = "In the directive replace \"The var keyword is forbidden everywhere, including in loops\" with \"The var keyword is forbidden, including in loops\" and add at the end \"The one exception is an ambient `var` inside `declare global` in TypeScript, which types a property of `globalThis`.\" In `why` replace \"there is no capability var has that let lacks\" with \"outside ambient global declarations in TypeScript there is no capability var has that let lacks\"."
+seriousness = "low"
+recommend = "Accept: the pattern is common for a cached database client, so a manual review would misreport it."
+
+[[entry.sources]]
+title = "no-var - ESLint - Pluggable JavaScript Linter"
+address = "https://eslint.org/docs/latest/rules/no-var"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry]]
+rule = "JAVASCRIPT-PUBLIC-ENV-PREFIX-SECRET-1"
+rule_version = 5
+verdict = "SHIFTED"
+reason = "Next.js, Vite and Create React App all still embed prefixed variables in the bundle and Vite says that they should not hold API keys. Four details need work. Create React App is deprecated. Next.js replaces an unprefixed variable in client code with an empty string, not with undefined as the second violating option says. CWE marks CWE-200 as discouraged for mapping. The prefixes of Vue CLI, Gatsby and SvelteKit have no source and none was opened today."
+since = "React blog, 2025-02-14, for Create React App"
+should_say = "In the directive of the second violating option replace \"receiving undefined at runtime rather than ever seeing the actual value\" with \"receiving undefined or, in Next.js, an empty string rather than the actual value\". In its label replace \"(reading as undefined at runtime)\" with \"(reading as undefined or empty at runtime)\". Add the documentation of Vue CLI, Gatsby and SvelteKit as sources or limit the title to the three prefixes with a source. In the title of the Create React App source add \"(deprecated since 2025-02-14)\". Keep CWE-200 as background only."
+seriousness = "medium"
+recommend = "Accept. Separate the second violating option too: it breaks a feature but exposes nothing, so it does not belong under the severity of a leaked secret."
+
+[[entry.sources]]
+title = "How to use environment variables in Next.js"
+address = "https://nextjs.org/docs/app/guides/environment-variables#bundling-environment-variables-for-the-browser"
+version = "2026-12-15"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "Env Variables and Modes | Vite"
+address = "https://vite.dev/guide/env-and-mode.html#env-variables"
+version = "Vite 8"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "Adding Custom Environment Variables | Create React App"
+address = "https://create-react-app.dev/docs/adding-custom-environment-variables/"
+version = "2020-05-29"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "CWE - CWE-200: Exposure of Sensitive Information to an Unauthorized Actor (5.1)"
+address = "https://cwe.mitre.org/data/definitions/200.html"
+version = "CWE 5.1"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "Server and Client Components"
+address = "https://nextjs.org/docs/app/getting-started/server-and-client-components"
+version = "2026-11-25"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "Sunsetting Create React App: React"
+address = "https://react.dev/blog/2025/02/14/sunsetting-create-react-app"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry]]
+rule = "JAVASCRIPT-REACT-EFFECT-CLEANUP-1"
+rule_version = 4
+verdict = "SHIFTED"
+reason = "The rule itself is confirmed: subscribe needs unsubscribe and a fetch needs an abort or an ignore flag. One sentence in `qualifies` is outdated: the React Hooks plugin no longer checks \"hook order and dependency arrays only\". Its recommended preset now has more than a dozen rules. None of those on the page reports a missing cleanup, so the conclusion stands. React also mounts twice only with Strict Mode on."
+since = "eslint-plugin-react-hooks 7 (React page opened today)"
+should_say = "In `qualifies` replace \"No off-the-shelf linter rule reports a missing effect cleanup: the React Hooks plugin checks hook order and dependency arrays only.\" with \"No rule of the React Hooks plugin reports a missing effect cleanup.\" In `why` replace \"in development it also mounts every component twice to expose exactly this fault\" with \"in development with Strict Mode it also mounts every component twice to expose exactly this fault\"."
+seriousness = "low"
+recommend = "Accept: two sentences, no change in findings."
+
+[[entry.sources]]
+title = "Synchronizing with Effects: React"
+address = "https://react.dev/learn/synchronizing-with-effects#step-3-add-cleanup-if-needed"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "useEffect: React"
+address = "https://react.dev/reference/react/useEffect"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "JavaScript API Reference | Supabase Docs"
+address = "https://supabase.com/docs/reference/javascript/removechannel"
+version = "2026-12-22"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "CWE - CWE-772: Missing Release of Resource after Effective Lifetime (5.1)"
+address = "https://cwe.mitre.org/data/definitions/772.html"
+version = "CWE 5.1"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "eslint-plugin-react-hooks: React"
+address = "https://react.dev/reference/eslint-plugin-react-hooks"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry]]
+rule = "JAVASCRIPT-REACT-EXHAUSTIVE-DEPS-1"
+rule_version = 5
+verdict = "SHIFTED"
+reason = "Complete dependency arrays are confirmed. React 19.2 added useEffectEvent. The function it returns is read in the effect and must not be in the array: the page says \"ESLint will warn about this\". The rule wants every reactive value listed and does not offer this way to read a recent value without a new run. The page also warns that the hook is not a means to silence the lint rule. Our scan makes this worse: it installs eslint-plugin-react-hooks 5.2.0 (crates/server/src/tool_provisioning.rs). In a test today that version reported a correct Effect Event as a missing dependency and version 7.1.1 did not."
+since = "React 19.2, 2025-10-01"
+should_say = "In the directive after \"every reactive value (props, state, context and values derived from them) that its body reads.\" insert \"A function returned by `useEffectEvent` (React 19.2) is the exception: it is never listed.\" After \"moving values out of the effect or splitting it\" insert \"or moving logic that is really an event into `useEffectEvent`\". In `qualifies` add \"The plugin must know Effect Events (version 7 does, 5.2.0 does not), because older versions ask for them in the array.\""
+seriousness = "high"
+recommend = "Accept first and raise the pinned plugin in the scan or drop findings that name a function made by useEffectEvent: today a correct React 19.2 project gets false findings from the tool itself and the remediation would break its code."
+
+[[entry.sources]]
+title = "exhaustive-deps: React"
+address = "https://react.dev/reference/eslint-plugin-react-hooks/lints/exhaustive-deps"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "Synchronizing with Effects: React"
+address = "https://react.dev/learn/synchronizing-with-effects#step-2-specify-the-effect-dependencies"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "useEffectEvent: React"
+address = "https://react.dev/reference/react/useEffectEvent"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "React 19.2: React"
+address = "https://react.dev/blog/2025/10/01/react-19-2"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry]]
+rule = "JAVASCRIPT-REACT-FUNCTION-COMPONENTS-1"
+rule_version = 4
+verdict = "SHIFTED"
+reason = "The page that the rule cites has a clear preference: class components are still supported, \"but we don't recommend using them in new code\". The rule says that the choice does not follow from a presumed winner and tells a codebase with classes to stay on classes. The exception for error boundaries is confirmed."
+since = "unknown (the React 19 page says so)"
+should_say = "In `why` replace \"the right one follows from the React version and codebase the project targets rather than from a presumed winner\" with \"React recommends functions for all new code, while existing classes keep working and need no rewrite\". In the directive of the second option replace \"The codebase stays on this idiom consistently rather than mixing it with hook-based components for the same concerns.\" with \"Existing classes stay as they are. New components are functions.\""
+seriousness = "low"
+recommend = "Accept: our text quotes the recommendation in the source title and then denies it."
+
+[[entry.sources]]
+title = "Component: React"
+address = "https://react.dev/reference/react/Component"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry]]
+rule = "JAVASCRIPT-REACT-KEYED-LISTS-1"
+rule_version = 5
+verdict = "CURRENT"
+reason = "Both pages still say it: keys come from the data, stay unique among siblings, are not generated while rendering and an index \"often leads to subtle and confusing bugs\". The exception for a list that never changes is ours and safe, because the bug needs an insertion, a deletion or a new order."
+
+[[entry.sources]]
+title = "Rendering Lists: React"
+address = "https://react.dev/learn/rendering-lists#keeping-list-items-in-order-with-key"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "react/no-array-index-key"
+address = "https://github.com/jsx-eslint/eslint-plugin-react/blob/master/docs/rules/no-array-index-key.md"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry]]
+rule = "JAVASCRIPT-REACT-RULES-OF-HOOKS-1"
+rule_version = 4
+verdict = "SHIFTED"
+reason = "The rule is confirmed with one exception, which stands on the first cited page: \"The use hook is different from other React hooks. You can call it conditionally and in loops\". The directive says every hook and names no exception. The second page also adds try, catch and finally blocks to the places where hooks may not be called."
+since = "React 19, 2024-12-05"
+should_say = "In the directive replace \"Hooks are never called inside conditionals, loops, nested functions or after an early return.\" with \"Hooks are never called inside conditionals, loops, nested functions, try/catch/finally blocks or after an early return. The one exception is `use` (React 19), which may be called in conditionals and loops, but not in a try/catch block.\""
+seriousness = "medium"
+recommend = "Accept: the linter knows the exception, a reviewer who follows our text does not."
+
+[[entry.sources]]
+title = "rules-of-hooks: React"
+address = "https://react.dev/reference/eslint-plugin-react-hooks/lints/rules-of-hooks"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "Rules of Hooks: React"
+address = "https://react.dev/reference/rules/rules-of-hooks"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "use: React"
+address = "https://react.dev/reference/react/use"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "React v19: React"
+address = "https://react.dev/blog/2024/12/05/react-19"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry]]
+rule = "JAVASCRIPT-REDUX-NO-EFFECTS-IN-REDUCERS-1"
+rule_version = 4
+verdict = "SHIFTED"
+reason = "The advice is confirmed word for word. The kind is not: the page puts it in priority A, rules to follow \"at all costs\" and the side effects page says that reducers must never contain them. The rule is a decision with \"side effects performed directly in reducers\" as an open choice. The page is milder on one item: it calls console.log a gray area that has no effect in practice, while the directive bans logging."
+since = "unknown (the style guide says so today)"
+should_say = "Change `kind` from \"decision\" to \"defect\" and mark the option \"Side effects performed directly in reducers\" as violating. In the first directive replace \"no random or unique-id generation, no logging\" with \"no random or unique-id generation (a console.log is a gray area and not reported)\"."
+seriousness = "medium"
+recommend = "Accept: JAVASCRIPT-REDUX-TOOLKIT-DEFAULT-1 has the opposite mismatch, a priority B rule that is a defect. Decide both together."
+
+[[entry.sources]]
+title = "Style Guide | Redux"
+address = "https://redux.js.org/style-guide/#reducers-must-not-have-side-effects"
+version = "2026-09-23"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "Side Effects Approaches | Redux"
+address = "https://redux.js.org/usage/side-effects-approaches"
+version = "2026-09-23"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry]]
+rule = "JAVASCRIPT-REDUX-NO-STATE-MUTATION-1"
+rule_version = 4
+verdict = "CURRENT"
+reason = "Still the first rule of priority A in the style guide, with the same reasons (components that do not re-render and time travel that breaks) and the same exception for Immer inside Redux Toolkit."
+
+[[entry.sources]]
+title = "Style Guide | Redux"
+address = "https://redux.js.org/style-guide/#do-not-mutate-state"
+version = "2026-09-23"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry]]
+rule = "JAVASCRIPT-REDUX-SERIALIZABLE-STATE-1"
+rule_version = 5
+verdict = "SHIFTED"
+reason = "The rule is confirmed for state. For actions the page has an exception that the directive lacks: a value that is not serializable may be in an action \"if the action will be intercepted and stopped by a middleware before it reaches the reducers\". The check of Redux Toolkit also has documented options to ignore single actions and paths, which the rule does not mention next to the global switch."
+since = "unknown (both pages say so today)"
+should_say = "In the first directive replace \"The state tree and all action payloads contain only plain serializable values\" with \"The state tree and every action that reaches a reducer contain only plain serializable values\". Add at the end: \"An action that a middleware intercepts and stops may carry another value. A library that needs an exception gets it through `ignoredActions` or `ignoredPaths`, never by turning the check off.\""
+seriousness = "low"
+recommend = "Accept. The style guide has this in priority A too, so consider `kind` \"defect\" for state."
+
+[[entry.sources]]
+title = "Style Guide | Redux"
+address = "https://redux.js.org/style-guide/#do-not-put-non-serializable-values-in-state-or-actions"
+version = "2026-09-23"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "Serializability Middleware | Redux"
+address = "https://redux.js.org/toolkit/api/serializabilityMiddleware"
+cited = "https://redux-toolkit.js.org/api/serializabilityMiddleware"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry]]
+rule = "JAVASCRIPT-REDUX-TOOLKIT-DEFAULT-1"
+rule_version = 4
+verdict = "SHIFTED"
+reason = "Redux Toolkit is still the recommended way. The kind goes too far: the page puts it in priority B and says \"You are not required to use RTK with Redux\". The rule makes hand written reducers a defect, without the limit to new code that its own directive has."
+since = "unknown (the style guide says so today)"
+should_say = "Change `kind` from \"defect\" to \"default_with_exceptions\" and replace the label of the violating option, \"Hand-written action types and switch reducers\", with \"Hand-written action types and switch reducers in new code\". For async flows replace \"createAsyncThunk (or RTK Query) for async flows\" with \"RTK Query for data fetching and createAsyncThunk where it does not fit\"."
+seriousness = "medium"
+recommend = "Accept: an older Redux codebase that works would get a defect for code that the publisher still supports."
+
+[[entry.sources]]
+title = "Style Guide | Redux"
+address = "https://redux.js.org/style-guide/#use-redux-toolkit-for-writing-redux-logic"
+version = "2026-09-23"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "Side Effects Approaches | Redux"
+address = "https://redux.js.org/usage/side-effects-approaches"
+version = "2026-09-23"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry]]
+rule = "JAVASCRIPT-STRICT-EQUALITY-1"
+rule_version = 2
+verdict = "SHIFTED"
+reason = "The rule is confirmed. The setting it names for the null exception is too loose: \"smart\" also accepts == between two literals and with typeof, which the directive forbids. The page has an exact setting for the exception: \"always\" with the option `null: \"ignore\"`."
+since = "unknown (the ESLint 10 page says so)"
+should_say = "In `qualifies` replace \"'smart' if intentional == null checks are sanctioned\" with \"'always' with the option `{ \"null\": \"ignore\" }` if intentional == null checks are sanctioned\"."
+seriousness = "low"
+recommend = "Accept: with \"smart\" the gate passes comparisons that the text calls a defect."
+
+[[entry.sources]]
+title = "eqeqeq - ESLint - Pluggable JavaScript Linter"
+address = "https://eslint.org/docs/latest/rules/eqeqeq"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry]]
+rule = "JAVASCRIPT-TESTING-AAA-STRUCTURE-1"
+rule_version = 5
+verdict = "UNCERTAIN"
+reason = "Neither cited page mentions Arrange, Act, Assert or one act per test. The one page of a publisher that names the pattern is from pytest, a tool for Python. It supports the idea, not a duty for JavaScript tests with blank lines between the phases. The lint rule only covers expect calls behind a condition. The Python rule on the same subject is a decision, this one is a defect."
+cause = "inconclusive"
+seriousness = "medium"
+recommend = "Question: change `kind` from \"defect\" to \"decision\", as in PYTHON-TESTING-AAA-STRUCTURE-1? Suggested: yes, with the pytest page added as the source of the pattern."
+
+[[entry.sources]]
+title = "Globals · Jest"
+address = "https://jestjs.io/docs/api"
+version = "2026-08-28"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry.sources]]
+title = "jest/no-conditional-expect"
+address = "https://github.com/jest-community/eslint-plugin-jest/blob/main/docs/rules/no-conditional-expect.md"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "Anatomy of a test - pytest documentation"
+address = "https://docs.pytest.org/en/stable/explanation/anatomy.html"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry]]
+rule = "JAVASCRIPT-TESTING-DETERMINISTIC-1"
+rule_version = 5
+verdict = "SHIFTED"
+reason = "Fake timers in Jest are confirmed. Four points are not. Testing Library documents waitFor as the way to wait for asynchronous results, while the violating option names waitFor helpers as the wrong pattern. The fake clock starts at the real date by default, not at the epoch. expect-expect is only a warning in the recommended configuration. Every call is written for Jest, while Vitest, the default of new Nest projects with ES modules, uses vi.useFakeTimers()."
+since = "unknown (all four are on the pages opened today)"
+should_say = "In the directive replace \"Unit tests call jest.useFakeTimers() (optionally with a fixed { now } anchor to avoid epoch-0 side effects)\" with \"Unit tests call jest.useFakeTimers() (vi.useFakeTimers() in Vitest), with a fixed `now` when the result depends on the date, because the fake clock starts at the real one,\". Replace \"(both in the recommended config) are configured at error severity\" with \"are configured at error severity (the recommended config only warns for expect-expect)\". Replace the label of the violating option, \"Tests use real timers; time-dependent code is tested with real waits or waitFor helpers\", with \"Time-dependent code is tested with fixed sleeps on the real clock\" and its first sentence to match. State that waitFor and findBy queries for asynchronous UI are not a fault."
+seriousness = "high"
+recommend = "Accept: with the present wording a React test suite that uses waitFor as Testing Library documents it can be reported as a defect."
+
+[[entry.sources]]
+title = "Timer Mocks · Jest"
+address = "https://jestjs.io/docs/timer-mocks"
+version = "2026-08-28"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "jest/no-conditional-expect"
+address = "https://github.com/jest-community/eslint-plugin-jest/blob/main/docs/rules/no-conditional-expect.md"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "README.md in jest-community/eslint-plugin-jest"
+address = "https://github.com/jest-community/eslint-plugin-jest/blob/main/README.md"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "Async Methods | Testing Library"
+address = "https://testing-library.com/docs/dom-testing-library/api-async/"
+version = "2023-01-20"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry.sources]]
+title = "The Jest Object · Jest"
+address = "https://jestjs.io/docs/jest-object"
+version = "2026-08-28"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "Timers | Vitest"
+address = "https://vitest.dev/guide/mocking/timers"
+version = "2026-10-19"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "jest/expect-expect"
+address = "https://github.com/jest-community/eslint-plugin-jest/blob/main/docs/rules/expect-expect.md"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry]]
+rule = "JAVASCRIPT-TESTING-INTEGRATION-LOCATION-1"
+rule_version = 4
+verdict = "UNCERTAIN"
+reason = "The settings are confirmed: Jest has testPathIgnorePatterns and projects and Vitest has include. On where integration tests belong the pages say nothing, so the default is our own opinion. A third point is a trap: the default patterns of both tools find tests in tests/integration/ too, so moving a file separates nothing until the setting is written."
+cause = "inconclusive"
+seriousness = "low"
+recommend = "Question: keep the separate folder as our own default? Suggested: yes, say in `why` that no publisher asks for it and add the Vitest pages on `exclude` and projects, because the cited page covers only include."
+
+[[entry.sources]]
+title = "Configuring Jest · Jest"
+address = "https://jestjs.io/docs/configuration#testpathignorepatterns-arraystring"
+version = "2026-08-31"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "Configuring Jest · Jest"
+address = "https://jestjs.io/docs/configuration#projects-arraystring--projectconfig"
+version = "2026-08-31"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "include | Config | Vitest"
+address = "https://vitest.dev/config/include"
+version = "2026-09-28"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "exclude | Config | Vitest"
+address = "https://vitest.dev/config/exclude"
+version = "2026-09-28"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "Test Projects | Guide | Vitest"
+address = "https://vitest.dev/guide/projects"
+version = "2026-09-28"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry]]
+rule = "JAVASCRIPT-TESTING-MOCK-AT-BOUNDARIES-1"
+rule_version = 5
+verdict = "UNCERTAIN"
+reason = "Jest shows a mocked HTTP client for the reason the rule gives and the guiding principle of Testing Library is quoted correctly. That own code should not be mocked is on neither page. The same Jest page shows a mock of parts of a module of the project itself, so the sentence that Jest demonstrates our principle goes too far."
+cause = "inconclusive"
+seriousness = "low"
+recommend = "Question: keep \"own code is not mocked\" as our own reading? Suggested: yes, replace \"Jest's own documentation demonstrates this principle with the axiosmock example\" by \"Jest's own documentation mocks an HTTP client for this reason\" and name vi.mock() next to jest.mock()."
+
+[[entry.sources]]
+title = "Mock Functions · Jest"
+address = "https://jestjs.io/docs/mock-functions"
+version = "2026-08-28"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "Guiding Principles | Testing Library"
+address = "https://testing-library.com/docs/guiding-principles/"
+version = "2020-11-04"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "README.md in jest-community/eslint-plugin-jest"
+address = "https://github.com/jest-community/eslint-plugin-jest/blob/main/README.md"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry]]
+rule = "JAVASCRIPT-TESTING-NAMING-1"
+rule_version = 5
+verdict = "UNCERTAIN"
+reason = "Unique and valid titles are confirmed: both lint rules are in the recommended set and one of them forbids a title that repeats the name of its block. The rest is ours: no page asks for present tense, for the name of the unit in describe or for leaving out \"should\". The Vitest guide uses a title that starts with \"should\" itself. The rule makes all of it a defect."
+cause = "inconclusive"
+seriousness = "medium"
+recommend = "Question: limit the defect to what the two lint rules check and keep the wording as advice? Suggested: yes, replace \"The word 'should' is omitted as redundant\" with \"Leaving out 'should' is a preference and not reported\"."
+
+[[entry.sources]]
+title = "jest/no-identical-title"
+address = "https://github.com/jest-community/eslint-plugin-jest/blob/main/docs/rules/no-identical-title.md"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "README.md in jest-community/eslint-plugin-jest"
+address = "https://github.com/jest-community/eslint-plugin-jest/blob/main/README.md"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "Globals · Jest"
+address = "https://jestjs.io/docs/api#describename-fn"
+version = "2026-08-28"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "jest/valid-title"
+address = "https://github.com/jest-community/eslint-plugin-jest/blob/main/docs/rules/valid-title.md"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "Writing Tests | Guide | Vitest"
+address = "https://vitest.dev/guide/learn/writing-tests"
+version = "2026-11-06"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry]]
+rule = "JAVASCRIPT-TESTING-NO-DISABLED-TESTS-1"
+rule_version = 5
+verdict = "SHIFTED"
+reason = "Both lint rules exist and are in the recommended set. The level is not what `why` says: no-disabled-tests only warns there, so the preset does not make a disabled test an error. The page for the rule says the same. The directive asks for error, which must be set by hand."
+since = "unknown (eslint-plugin-jest 29.18 says so)"
+should_say = "In `why` replace \"The jest/no-disabled-tests rule (recommended config) makes disabled tests a lint error, so the author\" with \"The jest/no-disabled-tests rule only warns in the recommended config, so set it to error. Then the author\". Add to `qualifies`: \"Vitest and other runners need their own plugin for the same checks.\""
+seriousness = "low"
+recommend = "Accept: a team that installs the preset and trusts our text has no gate."
+
+[[entry.sources]]
+title = "jest/no-disabled-tests"
+address = "https://github.com/jest-community/eslint-plugin-jest/blob/main/docs/rules/no-disabled-tests.md"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "README.md in jest-community/eslint-plugin-jest"
+address = "https://github.com/jest-community/eslint-plugin-jest/blob/main/README.md"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry]]
+rule = "JAVASCRIPT-TESTING-UNIT-COLOCATION-1"
+rule_version = 4
+verdict = "SHIFTED"
+reason = "The patterns are quoted correctly and do find tests next to the source. They do not enforce it: the Jest pattern begins with a __tests__ folder at any depth and both patterns find a file in a separate tests tree. `qualifies` says that conformance fails there, while the second option of the same rule allows it."
+since = "unknown (Jest 30 and Vitest 5 pages)"
+should_say = "In `qualifies` replace \"Enforced by Jest's default testMatch glob\" with \"Supported, not enforced, by Jest's default testMatch glob\". Delete \"; it fails when tests live only in a remote top-level tests/ or __tests__/ tree that is disconnected from the source files\" and add \"No setting reports a test in another place, so this is a review matter.\""
+seriousness = "low"
+recommend = "Accept: the text claims a gate that does not exist. For Angular projects the Angular style guide also asks for tests next to the code and can be added as a source."
+
+[[entry.sources]]
+title = "Configuring Jest · Jest"
+address = "https://jestjs.io/docs/configuration#testmatch-arraystring"
+version = "2026-08-31"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "include | Config | Vitest"
+address = "https://vitest.dev/config/include"
+version = "2026-09-28"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "Style Guide | Angular"
+address = "https://angular.dev/style-guide"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry]]
+rule = "JAVASCRIPT-TYPESCRIPT-NO-EXPLICIT-ANY-1"
+rule_version = 4
+verdict = "CURRENT"
+reason = "The rule is still in the recommended configuration of typescript-eslint and the page still names unknown as the safer type. The narrow, commented exception is ours and in line with it."
+
+[[entry.sources]]
+title = "no-explicit-any | typescript-eslint"
+address = "https://typescript-eslint.io/rules/no-explicit-any/"
+cited = "https://typescript-eslint.io/rules/no-explicit-any"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry]]
+rule = "JAVASCRIPT-TYPESCRIPT-NO-FLOATING-PROMISES-1"
+rule_version = 5
+verdict = "SHIFTED"
+reason = "The rule, the need for type information and the default of ignoreVoid are confirmed. The setup in `qualifies` is dated: since version 8 the documented setting is parserOptions.projectService and the guide on typed linting shows only that one. The rule is in the type checked configurations, not in the plain recommended one."
+since = "typescript-eslint 8, 2024-07-31"
+should_say = "In `qualifies` replace \"(which requires parserOptions.project so the linter has type information)\" with \"(which requires type information: `parserOptions.projectService: true` from typescript-eslint 8, `parserOptions.project` before it; the rule is part of `recommendedTypeChecked`)\"."
+seriousness = "low"
+recommend = "Accept: a check for parserOptions.project would call a correct modern setup incomplete."
+
+[[entry.sources]]
+title = "no-floating-promises | typescript-eslint"
+address = "https://typescript-eslint.io/rules/no-floating-promises/"
+cited = "https://typescript-eslint.io/rules/no-floating-promises"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "Linting with Type Information | typescript-eslint"
+address = "https://typescript-eslint.io/getting-started/typed-linting"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "Announcing typescript-eslint v8 | typescript-eslint"
+address = "https://typescript-eslint.io/blog/announcing-typescript-eslint-v8/"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry]]
+rule = "JAVASCRIPT-TYPESCRIPT-NO-NON-NULL-ASSERTION-1"
+rule_version = 4
+verdict = "CURRENT"
+reason = "The page still describes the rule for the same reason. It is in the strict configuration, not in the recommended one, which fits a default with exceptions. It also warns that a project on its way to strictNullChecks gets many false reports, so switch strict mode on first."
+
+[[entry.sources]]
+title = "no-non-null-assertion | typescript-eslint"
+address = "https://typescript-eslint.io/rules/no-non-null-assertion/"
+cited = "https://typescript-eslint.io/rules/no-non-null-assertion"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry]]
+rule = "JAVASCRIPT-TYPESCRIPT-STRICT-MODE-1"
+rule_version = 4
+verdict = "SHIFTED"
+reason = "The value of strict mode is confirmed and is now the default: \"Since TypeScript 6.0, strict is enabled by default\". A tsconfig without the option is strict from that version on. The rule reads a missing option as a violation, because the directive demands \"strict\": true in the file."
+since = "TypeScript 6.0, 2026-03-23"
+should_say = "In the directive replace \"tsconfig sets \"strict\": true at the root, enabling the full strict family\" with \"The compiler runs with the full strict family. Before TypeScript 6.0 tsconfig sets \"strict\": true at the root. From 6.0 that is the default, so only an explicit \"strict\": false or a disabled member of the family is a violation\". Keep the list in brackets. In the remediation replace \"Set \"strict\": true at the root of tsconfig\" with \"Set \"strict\": true at the root of tsconfig (from TypeScript 6.0 remove \"strict\": false)\". The review must read the TypeScript version first."
+seriousness = "high"
+recommend = "Accept: on TypeScript 6 or 7 a strict project without the line would be reported as not strict."
+
+[[entry.sources]]
+title = "TypeScript: TSConfig Reference - Docs on every TSConfig option"
+address = "https://www.typescriptlang.org/tsconfig/#strict"
+cited = "https://www.typescriptlang.org/tsconfig#strict"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "TypeScript: Documentation - TypeScript 6.0"
+address = "https://www.typescriptlang.org/docs/handbook/release-notes/typescript-6-0.html"
+version = "2026-12-21"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry]]
+rule = "JAVASCRIPT-VUE-COMPOSITION-SCRIPT-SETUP-1"
+rule_version = 4
+verdict = "CURRENT"
+reason = "Vue still supports both styles fully and has no plan to deprecate the Options API. The introduction gives the same criterion as the rule: Options API without build tools or in simple cases, Composition API with single file components for full applications. The page on script setup still calls it the recommended syntax for that combination."
+
+[[entry.sources]]
+title = "Composition API FAQ | Vue.js"
+address = "https://vuejs.org/guide/extras/composition-api-faq"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "<script setup> | Vue.js"
+address = "https://vuejs.org/api/sfc-script-setup"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "vue/component-api-style | eslint-plugin-vue"
+address = "https://eslint.vuejs.org/rules/component-api-style.html"
+version = "2026-11-24"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "Introduction | Vue.js"
+address = "https://vuejs.org/guide/introduction.html"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry]]
+rule = "JAVASCRIPT-VUE-COMPUTED-OVER-METHODS-1"
+rule_version = 4
+verdict = "SHIFTED"
+reason = "Caching as the reason for computed is confirmed. The absolute form is not. The page says that the result of the two is the same and \"In cases where you do not want caching, use a method call instead\". The list guide tells you to use a method where a computed property is not possible, for example inside a nested v-for. The rule reports every derived value from a method as a defect."
+since = "unknown (the Vue 3 pages say so)"
+should_say = "In the directive replace \"Methods are used for event handlers or actions with side effects (API calls, mutations), not for deriving state.\" with \"Methods are used for event handlers, for actions with side effects (API calls, mutations) and for a derived value that takes an argument, such as one per item of a nested v-for or that must not be cached.\" In the violating option add \"although a computed property is possible and the work is repeated on each render\". Change `kind` from \"defect\" to \"default_with_exceptions\"."
+seriousness = "high"
+recommend = "Accept: a method with an argument is the publisher's own answer for nested lists and is a defect today."
+
+[[entry.sources]]
+title = "Computed Properties | Vue.js"
+address = "https://vuejs.org/guide/essentials/computed.html"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "vue/no-side-effects-in-computed-properties | eslint-plugin-vue"
+address = "https://eslint.vuejs.org/rules/no-side-effects-in-computed-properties.html"
+version = "2026-11-24"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "List Rendering | Vue.js"
+address = "https://vuejs.org/guide/essentials/list.html"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry]]
+rule = "JAVASCRIPT-VUE-NO-DIRECT-DOM-1"
+rule_version = 4
+verdict = "SHIFTED"
+reason = "State that drives the view is confirmed as the model. Vue also documents direct access: the page on template refs names focus on mount and the start of a library on an element. The rule allows only measurements for animations and wrapped libraries and its directive permits no element access at all."
+since = "unknown (Vue 3 pages, with useTemplateRef since Vue 3.5)"
+should_say = "In the first directive replace \"No direct DOM access via document, jQuery or element manipulation in component code.\" with \"No access via document or jQuery and no change of an element that Vue renders. An element that needs a DOM method (focus, scroll, measuring, a third party library) is reached through a template ref (`useTemplateRef` from Vue 3.5) after mount.\" In the remediation replace \"no longer references document, jQuery or raw element APIs\" with \"no longer references document or jQuery and uses element methods only through a template ref\". Add the page on template refs as a source."
+seriousness = "medium"
+recommend = "Accept: moving focus to an input is needed for accessibility and has no declarative form in Vue."
+
+[[entry.sources]]
+title = "Reactivity Fundamentals | Vue.js"
+address = "https://vuejs.org/guide/essentials/reactivity-fundamentals.html"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "Ways of Using Vue | Vue.js"
+address = "https://vuejs.org/guide/extras/ways-of-using-vue.html"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "Template Refs | Vue.js"
+address = "https://vuejs.org/guide/essentials/template-refs.html"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry]]
+rule = "JAVASCRIPT-VUE-PROPS-DOWN-EVENTS-UP-1"
+rule_version = 3
+verdict = "SHIFTED"
+reason = "One way data flow and the ban on changed props are confirmed. Two things are too strict or missing. Component refs are \"only used when absolutely needed\", not forbidden and defineExpose exists to offer methods to a parent. For two way binding Vue recommends v-model with the defineModel() macro, whose value the child may change. The rule calls all of it a defect."
+since = "Vue 3.4 for defineModel"
+should_say = "In the directive replace \"Direct parent-to-child method calls (via template refs, .value.$refs, etc.) and co-mutation of state between parent and child are forbidden.\" with \"A parent calls a method of a child only when props and events cannot express it (open a dialog, focus a field) and only one that the child offers with `defineExpose`. `v-model` with `defineModel()` is a prop and an event and conforms. A child never changes an object it received as a prop.\" In the violating option replace \"Parent components call child methods directly via template refs.\" with \"Parent components call child methods via template refs where a prop or an event would do.\""
+seriousness = "high"
+recommend = "Accept: a component with defineModel() follows the current advice of Vue and would be reported."
+
+[[entry.sources]]
+title = "Props | Vue.js"
+address = "https://vuejs.org/guide/components/props.html"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "Component Events | Vue.js"
+address = "https://vuejs.org/guide/components/events.html"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "vue/no-mutating-props | eslint-plugin-vue"
+address = "https://eslint.vuejs.org/rules/no-mutating-props.html"
+version = "2026-10-18"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "Component v-model | Vue.js"
+address = "https://vuejs.org/guide/components/v-model"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "Template Refs | Vue.js"
+address = "https://vuejs.org/guide/essentials/template-refs.html"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry]]
+rule = "JAVASCRIPT-VUE-SCOPED-STYLES-1"
+rule_version = 4
+verdict = "SHIFTED"
+reason = "Scoping as a priority A rule is confirmed. The one way to do it is not: the page says \"It does not require that the scoped attribute be used\" and accepts CSS modules, a class strategy such as BEM or another library. Styles in the App and layout components may be global and component libraries should avoid the attribute. The rule demands the attribute on every style block. The anchor in the source is gone too."
+since = "unknown (the style guide says so today)"
+should_say = "In the directive replace \"Each component's <style> tag includes the scoped attribute, so CSS rules apply only to that component.\" with \"Each component's styles are scoped by the `scoped` attribute, by CSS modules, by a class convention such as BEM or by a library such as a utility framework. Styles of the App and layout components may be global. A component library uses classes, not the attribute.\" In the label of the violating option replace \"Use global CSS for component styles\" with \"Component styles without any scoping\". Change the source to https://vuejs.org/style-guide/rules-essential#use-component-scoped-styling."
+seriousness = "high"
+recommend = "Accept: CSS modules, BEM and component libraries are all reported today against the text of the cited page."
+
+[[entry.sources]]
+title = "Priority A Rules: Essential | Vue.js"
+address = "https://vuejs.org/style-guide/rules-essential#component-style-scoping"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "vue/enforce-style-attribute | eslint-plugin-vue"
+address = "https://eslint.vuejs.org/rules/enforce-style-attribute.html"
+version = "2026-10-20"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry]]
+rule = "JAVASCRIPT-VUE-STORE-PINIA-SHARED-STATE-1"
+rule_version = 2
+verdict = "CURRENT"
+reason = "Vue still recommends Pinia for new applications and keeps Vuex in maintenance and Pinia itself still describes sharing state across components as its purpose. The Vue page also shows a small reactive object as a store for simple cases, which fits between the two options and is no conflict with them."
+
+[[entry.sources]]
+title = "Introduction | Pinia"
+address = "https://pinia.vuejs.org/introduction.html"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "State Management | Vue.js"
+address = "https://vuejs.org/guide/scaling-up/state-management"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry]]
+rule = "STYLE-NEEDLESS-COMPLEXITY-1"
+rule_version = 3
+verdict = "UNCERTAIN"
+reason = "The first half is confirmed: the ESLint rule still covers negated conditions in ternaries. The second half has no support. The handbook page explains how the question mark works and says nothing about props that every caller supplies. The rule is severity low, which fits a matter of style."
+cause = "inconclusive"
+seriousness = "low"
+recommend = "Question: keep the part on optional props as our own policy? Suggested: yes, name it as such in `why` and keep the handbook only as an explanation of the syntax."
+
+[[entry.sources]]
+title = "no-negated-condition - ESLint - Pluggable JavaScript Linter"
+address = "https://eslint.org/docs/latest/rules/no-negated-condition"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "TypeScript: Documentation - Object Types"
+address = "https://www.typescriptlang.org/docs/handbook/2/objects.html#optional-properties"
+version = "2026-12-21"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry]]
+rule = "UI-REACT-HOOKS-LINT-1"
+rule_version = 3
+verdict = "SHIFTED"
+reason = "The two rules and the preset are confirmed. Two details are not. The recommended preset sets exhaustive-deps to `warn` (README of the plugin), so the remediation \"at error severity, by extending the recommended preset\" does not fail a build on a missing dependency. ESLint 10 no longer reads .eslintrc files. The check counts such a file as enabling the rules, although an ESLint 10 project ignores it and it leaves every flat configuration unanswered, which is now the only format."
+since = "ESLint 10, 2026-02-06"
+should_say = "In the directive replace \"(its recommended preset turns on both) at error severity\" with \"at error severity (its recommended preset turns on both, but `exhaustive-deps` only as a warning, so raise that one)\". In the remediation replace \"either by extending the plugin's recommended preset or by listing the two rules\" with \"by listing the two rules after the plugin's recommended preset\". In `qualifies` add \"With ESLint 10 or later a `.eslintrc` file or an `eslintConfig` field is ignored by ESLint and does not count as a configuration.\""
+seriousness = "medium"
+recommend = "Accept the text. For the check: read the ESLint version first and say in the client report that a flat configuration was not assessed, because silence looks like a pass."
+
+[[entry.sources]]
+title = "eslint-plugin-react-hooks: React"
+address = "https://react.dev/reference/eslint-plugin-react-hooks"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "rules-of-hooks: React"
+address = "https://react.dev/reference/eslint-plugin-react-hooks/lints/rules-of-hooks"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "exhaustive-deps: React"
+address = "https://react.dev/reference/eslint-plugin-react-hooks/lints/exhaustive-deps"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "Rules of Hooks: React"
+address = "https://react.dev/reference/rules/rules-of-hooks"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "Migrate to v10.x - ESLint - Pluggable JavaScript Linter"
+address = "https://eslint.org/docs/latest/use/migrate-to-10.0.0"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry.sources]]
+title = "`eslint-plugin-react-hooks`"
+address = "https://github.com/facebook/react/blob/main/packages/eslint-plugin-react-hooks/README.md"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
