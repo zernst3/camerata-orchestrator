@@ -1828,6 +1828,15 @@ review tree has that rule). Press **Held work by Fix** again to fold it. If the 
 panel says so instead of showing an old one. When the inspection did not run to completion, the panel
 says a client package cannot be built and lists each reason in its own words.
 
+**A client export checks the evidence again.** Before it writes a client file, the export checks every
+row against each repository's code at the inspected commit. A row whose cited file is not there, or
+whose quoted code is not near its line, is held and nothing is written: "the evidence re-check held N
+finding(s) for review: ... Decide each one, then export again". Only a decision made on that row by
+name after the hold was found releases it; an earlier one does not. The export is also refused, with
+the reason, when the code cannot be read at that commit: the inspection recorded no commit, it read
+uncommitted changes, the repository has no folder on this machine or its folder is at another commit.
+Check out the inspected commit or inspect again, then export. An internal export is not checked again.
+
 **Rows the engine threw out.** The engine drops some rows (for example a duplicate it folded away).
 They are in no package. They appear in the tree under a node labelled "Thrown out by the engine", and the detail says why.
 A batch decision does not apply to them. Put one back with **Put it back into review**, or confirm
@@ -5815,6 +5824,8 @@ Each entry is a message or symptom the app can show, with its meaning and the ne
 | "Decisions not loaded: the decision store could not be reached... You are seeing your decisions as of the last time it could be..." | The server cannot be reached; changes are saved here and stored when it is reachable. **An export waits until they are.** | Wait for the server; the export button works again afterwards. |
 | "Decisions not loaded: ... so what you have decided on these findings is unknown. It is not shown as Unresolved." | Nothing earlier to show. | Retry once the server is reachable. |
 | "Export blocked: N held rows need a decision." | The release gate refuses held rows (a row a rule raises to critical at export counts) or group decisions with missing records. | Open **Held work by Fix** under the line and work it Fix by Fix: **Go to row** and decide the row, or **Open Fix** and decide its rule groups (§3a). |
+| "the evidence re-check held N finding(s) for review: ..." | The cited file or the quoted code of these rows is not in the code at the inspected commit. | Decide each row by name, then export again (§3a). |
+| "the export was refused because the evidence in the findings could not be re-checked against the inspected code: ..." | A repository's code could not be read at the inspected commit; the message names each one and why. | Check out that commit in the repository's folder, or inspect again, then export. |
 | "A reason is required to move 1 site to “X”." (the Escalations lane says "this place" or "1 site") / "A group decision needs a reason." / "A reason is required to ..." | Ignore, False positive, every batch decision and every correction need a reason. | Type one and commit. |
 | "Nothing to write: every site here is held, an outlier you did not tick, already recorded or kept its own decision." | The batch has nothing it may write. | Tick outliers or decide held rows by name. A row that kept its own decision changes only through **Apply to them too**, which is offered after a group decision that wrote something. |
 | "These rows were thrown out by the engine. Put one back from the Engine Check; a batch decision does not apply." | A batch on a thrown-out node. | Use the Engine Check. |

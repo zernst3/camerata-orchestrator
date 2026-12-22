@@ -52,7 +52,7 @@ pub const MODEL_WRITTEN_CAPTURE: &str = "model_written";
 
 /// The [`EVIDENCE_UNVERIFIED_CAPTURE`] value of a row whose own snippet verified but an absorbed
 /// site's did not.
-const ABSORBED_SITE_REASON: &str =
+pub(crate) const ABSORBED_SITE_REASON: &str =
     "an absorbed site's quoted snippet was not found near its own line";
 
 /// The [`EVIDENCE_UNVERIFIED_CAPTURE`] value of a row whose absorbed place cites a file that is
@@ -61,9 +61,32 @@ const PLACE_FILE_REASON: &str =
     "an absorbed site cites a file that is missing, was not among the admitted files, or is in \
      another repository and could not be checked";
 
+/// Whether `reason`, a scan mark's value on a row cited at `path`, is one of the scan's own
+/// file reasons: the file is missing, was not admitted or an absorbed place's file was the cause.
+/// The export re-check (#559) adds no second hold on a row whose mark already says so.
+pub(crate) fn is_file_reason(reason: &str, path: &str) -> bool {
+    reason == missing_file_text(path)
+        || reason == not_admitted_text(path)
+        || reason == PLACE_FILE_REASON
+}
+
+/// How a mark that says the row's own quote was not found starts.
+const QUOTE_REASON_START: &str = "the quoted snippet was not found within ";
+
+/// The held reason for a quote that is not near the row's line.
+pub(crate) fn quote_reason(line: usize) -> String {
+    format!("{QUOTE_REASON_START}{EVIDENCE_WINDOW_LINES} lines of line {line}")
+}
+
+/// Whether `reason`, a scan mark's value, says the row's own quote was not found near its line.
+pub(crate) fn is_quote_reason(reason: &str) -> bool {
+    reason.starts_with(QUOTE_REASON_START)
+}
+
 /// The largest file the check will open from disk when it was not among the scanned files (for
-/// example a file over the scan's own size cap, or an unchanged file on an incremental run).
-const MAX_EVIDENCE_FILE_BYTES: u64 = 8 * 1024 * 1024;
+/// example a file over the scan's own size cap, or an unchanged file on an incremental run). The
+/// export re-check (#559) reads no larger file from the commit either.
+pub(crate) const MAX_EVIDENCE_FILE_BYTES: u64 = 8 * 1024 * 1024;
 
 /// The kinds of row the check does not apply to. This is the one list: [`exemption`] decides from
 /// it and nothing else does. Every exemption is a row with no quoted line of code to open.
@@ -164,7 +187,7 @@ fn clean_path(path: &str) -> String {
 }
 
 /// One file's text with the byte offset of each line, so a window of lines is a slice.
-struct IndexedFile<'a> {
+pub(crate) struct IndexedFile<'a> {
     text: Cow<'a, str>,
     starts: Vec<usize>,
     /// The file redacted AS A WHOLE, client side then model side, built the first time a window
@@ -204,7 +227,7 @@ fn lines_of<'t>(text: &'t str, starts: &[usize], from: usize, to: usize) -> &'t 
 }
 
 impl<'a> IndexedFile<'a> {
-    fn new(text: Cow<'a, str>) -> Self {
+    pub(crate) fn new(text: Cow<'a, str>) -> Self {
         let starts = line_starts(&text);
         Self {
             text,
@@ -246,7 +269,11 @@ pub fn snippet_near_line(content: &str, snippet: &str, line: usize) -> bool {
     snippet_near_line_indexed(&file, snippet, line)
 }
 
-fn snippet_near_line_indexed(file: &IndexedFile<'_>, snippet: &str, line: usize) -> bool {
+pub(crate) fn snippet_near_line_indexed(
+    file: &IndexedFile<'_>,
+    snippet: &str,
+    line: usize,
+) -> bool {
     let needle = normalise(snippet);
     if needle.is_empty() || line == 0 {
         return false;
@@ -565,12 +592,12 @@ fn file_problem(path: &str, model_written: bool, sources: &Sources<'_>) -> Optio
 }
 
 /// The held reason for a cited file that is not in the scanned tree.
-fn missing_file_text(path: &str) -> String {
+pub(crate) fn missing_file_text(path: &str) -> String {
     format!("the file {path} was not found in the scanned tree")
 }
 
 /// The held reason for a model-written row on a file that exists but was not admitted.
-fn not_admitted_text(path: &str) -> String {
+pub(crate) fn not_admitted_text(path: &str) -> String {
     format!(
         "the file {path} was not among the files this inspection admitted, so a model-written \
          finding on it cannot be checked against its quote"
@@ -614,21 +641,22 @@ fn primary_unverified_reason(f: &mut Finding, sources: &mut Sources<'_>) -> Opti
             if !near {
                 crate::ai_audit::resolve_finding_line(f, &file.text);
             }
-            (!near && !snippet_near_line_indexed(file, &f.snippet, f.line)).then(|| {
-                format!(
-                    "the quoted snippet was not found within {EVIDENCE_WINDOW_LINES} lines of line {}",
-                    f.line
-                )
-            })
+            (!near && !snippet_near_line_indexed(file, &f.snippet, f.line))
+                .then(|| quote_reason(f.line))
         }
     }
 }
 
-/// Whether an absorbed site is one the check applies to: it quotes code (a snippet and a line,
-/// and it is not a consequence whose snippet describes an impact) in the row's own repo, whose
-/// files are the ones in hand.
+/// Whether an absorbed site quotes code: it has a snippet and a line and is not a consequence,
+/// whose snippet describes an impact.
+pub(crate) fn site_quotes_code(site: &crate::onboard::MergedLocation) -> bool {
+    !site.consequence && site.line != 0 && !site.snippet.trim().is_empty()
+}
+
+/// Whether an absorbed site is one the check applies to: it quotes code in the row's own repo,
+/// whose files are the ones in hand.
 fn site_is_checkable(site: &crate::onboard::MergedLocation, row_repo: &str) -> bool {
-    !site.consequence && site.line != 0 && !site.snippet.trim().is_empty() && site.repo == row_repo
+    site_quotes_code(site) && site.repo == row_repo
 }
 
 /// Check every absorbed site of `f` against its own path and line, counting them in `counts`.

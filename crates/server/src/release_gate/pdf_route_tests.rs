@@ -738,6 +738,12 @@ fn every_route_that_writes_a_client_file_calls_the_release_gate() {
             body.contains(gate),
             "{name} writes a client-facing file and must call {gate}"
         );
+        // #559: and only after the evidence re-check over the rows it hands to the gate.
+        let recheck = body.find("recheck_reviewed(");
+        assert!(
+            recheck.is_some() && recheck < body.find(gate),
+            "{name} must call recheck_reviewed( before {gate}"
+        );
         // And neither route compiles a PDF or builds a zip on its own, around the gate.
         for bypass in [
             "compile_pdf_from_data(",
