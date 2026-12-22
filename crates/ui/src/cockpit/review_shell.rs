@@ -21,7 +21,7 @@ use dioxus::prelude::*;
 use super::engine_check::EngineHost;
 use super::queue::{AppliedBudget, QueueHost};
 use super::review_settings::ReviewSettingsHost;
-use super::tree::{DoorRequest, ShellRefresh, TreeHost};
+use super::tree::{DoorRequest, SharedReads, ShellRefresh, TreeHost};
 use camerata_api_types::review_view::EscalationBudgetOutcome;
 use camerata_ui::review_io::ReviewApi;
 use camerata_ui_core::queue::applied_budget_stands;
@@ -217,12 +217,19 @@ fn ShellOnInspection(
         seen_run.set(Some(run));
     });
 
+    let reads = use_hook(SharedReads::default);
     let load = use_callback({
         let api = api;
         move |()| {
             let api = api.clone();
+            let reads = reads.clone();
+            let ticket = reads.borrow_mut().ask("shell");
             spawn(async move {
-                match api.reads.shell().await {
+                let answer = api.reads.shell().await;
+                if !reads.borrow().is_latest(&ticket) {
+                    return;
+                }
+                match answer {
                     Ok(v) => shell.set(ViewStatus::Ready(v)),
                     // A refresh that fails keeps the counts already on screen.
                     Err(e) if shell.peek().ready().is_none() => {

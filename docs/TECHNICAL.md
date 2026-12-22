@@ -7985,7 +7985,7 @@ RUN, FAILED PASSES, then BATCH RUNNER NOTES when there are any; `--verbose` adds
 | Command | What it does | Exit codes |
 |---|---|---|
 | `camerata repeatability --repo <PATH> --max-cost-usd <USD>` | Measure run to run drift: the full AI pass twice with every answer cache bypassed, then the difference by tier, rule and severity and the findings one run reported and the other did not. Prints the pre-flight first and **refuses without `--max-cost-usd`** (each run gets half; refused when one run's estimate is above its half). A `--repo` inside a repository is refused before the key lookup, naming the root, as for `inspect` (#995). Writes no report; on the `cli` backend each run is a saved run that keeps the list of its Claude Code sessions (`camerata run delete-source --run <id>` removes them). Flags: `--backend`, `--model`, `--calibration-model`, `--efficiency` (`result_cache` is always off), `--format text\|json`, `--internal`. | 0 both runs complete, 4 either incomplete |
-| `camerata run outside [--json]` | List the saved command line runs that sit outside every project (#906): no project records or lists them and none was imported. Each gives its id, start, repositories, backend, origin and whether its Claude Code session files remain, then the `camerata run delete-source` and `camerata run import` commands; a run whose record cannot be read but that keeps a session list prints as "run record could not be read" (#997). The list is not counted, searched or filtered (the app's table does that, #1135). Reads only. | 0 listed, 1 the app's data folder cannot be found |
+| `camerata run outside [--json]` | List the saved command line runs that sit outside every project (#906): no project records or lists them and none was imported. Each gives its id, start, repositories, backend, origin and whether its Claude Code session files remain, then the `camerata run delete-source` and `camerata run import` commands. Reads only. | 0 listed, 1 the app's data folder cannot be found |
 | `camerata integrity-gate --ledger <PATH> [--profile graded\|smoke]` | Evaluate a ledger `inspect` wrote: did everything that should run, run. `graded` (default) requires every engine that must run for any repo to have run and treats a scoped-out semantic tier as a blocker. `smoke` checks structure only and cannot catch a dark tier. | 0 pass, 1 degraded, 2 the gate could not run (never a pass) |
 | `camerata release-gate <ZIP>` | The export release gate over a ZIP on disk: the same checks `inspect --export` runs, never printing a secret value. Build with `--features pdf-text` to check the PDF's text too. | 0 clean, 3 blocked, 2 could not run |
 | `camerata count <REPO> [--json]` | Count a repo exactly as the inspection reads it: files and counted lines (the one definition, section 6j) per language, plus what the noise filter excluded. No model, no network. This is the number a quote is priced on. A folder inside a repository is refused, naming the root ("<folder> is inside the repository at <root>, not its root. Run again with camerata count <root>", #995). | |
@@ -9711,12 +9711,12 @@ What still changes an id on purpose: reordering two calls in one function swaps 
 ```json
 "ai_call_map": { "status": "built", "repos": [
   { "repo": "acme/shop", "status": "armed", "map": { "schema_version": 7, ..., "coverage": { "status": "stated", "not_read": [ { "kind": ".vue", "files": 1 }, ... ], "walk_skipped_files": 3 } } },
-  { "repo": "acme/docs", "status": "not armed" } ] }
+  { "repo": "acme/docs", "status": "not_armed" } ] }
 ```
 
 Three states, none of which reads as "no model calls". `AiCallMap::NotBuilt` is the default, so a saved inspection from before the map, a run that read no repository (gated, blocked, a crash report) and a report built by hand all load as "map not built" (`an_older_saved_inspection_loads_as_map_not_built`). `RepoAiMapState::NotArmed` is the existing domain gate: stack detection found no AI use, so there is no map for the repository (a repository, not a run, so the other repositories keep theirs). `Armed` holds the `AiInventory` and its `MapCoverage`. An armed map with no call site is not a statement that no model is called: the coverage says what it did not read.
 
-**The coverage statement (#1132).** The map carries it: `AiInventory::coverage()` (`ai_app/inventory/coverage.rs`), so a map that is exported or read on its own says what it did not read (owner ruling on #1132: inside the map, not beside it). It is `Coverage::Stated(MapCoverage)` or `Coverage::NotStated`. `not_read` always lists, in a fixed order, `.vue`, `.svelte`, `.astro`, `.ipynb` and "test, vendored and built code", each with how many files of that kind the inspection handed to the map (zero says the repository has none; it never says they were read), so a reader never has to guess which kinds the map covers. `walk_skipped_files` is the inspection's own tally of the files its walk named and did not hand over (over the size limit, past the file cap, not text, too long a line, nested too deeply, excluded by agreement, generated, or pruned as build output and dependencies); the map cannot see them, so `audit_repos` adds them with `ModelCallInventory::with_walk_skipped`. `Coverage::statement()` renders one plain paragraph ("This map does not read .vue (1 file), ... A model call in those files has no entry here, so a map with no call listed does not mean no call was made."). The key is `#[serde(default)]` and its default is `NotStated`, never an empty list: a map written before the statement (and a map built by hand) says nothing about what it did not read, and its statement says so ("This map does not say which files it did not read ..."), so it never reads as complete. `model_call_inventory` states coverage from the files it was given, also when the registry refuses the map. The default reads as "complete" in the sense of the bump rule above (an older reader drops the key), so adding it bumps the schema (see Versions).
+**The coverage statement (#1132).** The map carries it: `AiInventory::coverage()` (`ai_app/inventory/coverage.rs`), so a map that is exported or read on its own says what it did not read (owner ruling on #1132: inside the map, not beside it). It is `Coverage::Stated(MapCoverage)` or `Coverage::NotStated`. `not_read` always lists, in a fixed order, `.vue`, `.svelte`, `.astro`, `.ipynb` and "test, vendored and built code", each with how many files of that kind the inspection handed to the map (zero says the repository has none; it never says they were read). Between `.ipynb` and the test and built code it lists, in name order, every other source extension the repository has whose language the map does not read (`.go`, `.rs`, `.java`, `.cs`, `.rb`, shell scripts, SQL and the rest of `container_runner::copy::SOURCE_EXTENSIONS`), with its count, so an app in one of those languages never reads as checked. `walk_skipped_files` is the inspection's own tally of the files its walk named and did not hand over (over the size limit, past the file cap, not text, too long a line, nested too deeply, excluded by agreement, generated, pruned as build output and dependencies, of a type the inspection does not read such as `.razor`, under a name that is not valid text, or a symbolic link); the map cannot see them, so `audit_repos` adds them with `ModelCallInventory::with_walk_skipped`. `Coverage::statement()` renders one plain paragraph ("This map reads JavaScript, TypeScript and Python only. It does not read .vue (1 file), ... A model call in those files has no entry here, so a map with no call listed does not mean no call was made."). The key is `#[serde(default)]` and its default is `NotStated`, never an empty list: a map written before the statement (and a map built by hand) says nothing about what it did not read, and its statement says so ("This map does not say which files it did not read ..."), so it never reads as complete. `model_call_inventory` states coverage from the files it was given, also when the registry refuses the map. The default reads as "complete" in the sense of the bump rule above (an older reader drops the key), so adding it bumps the schema (see Versions).
 
 **Determinism.** `AiInventory::build` sorts entries by file, then line, then column (then by content, for two entries at one position), assigns the ordinals and ids and then sorts and de-duplicates every list inside each entry. Building the same input twice, or in any order, gives byte-identical JSON (`to_json`).
 
@@ -10462,22 +10462,13 @@ use first, so each row is one `delete_run_sessions` finds) and keeps a run start
 line (origin `Cli` or `Repeatability`) that records no project, that no project lists
 (`routes::run_belongs_to_project` false for every project, the inspections list's own test) and
 that `InspectionStore::find_run` does not find. A row carries the date, repositories, recorded
-backend (`backend_label`), origin (`None`, and absent on the wire, for an unreadable run), status
-(`OutsideStatus`: the run's state, or `Unreadable`) and `SessionFiles`: `None` (no list), `Listed { listed,
+backend (`backend_label`), origin, status and `SessionFiles`: `None` (no list), `Listed { listed,
 left }` (`left` counts the listed ids found in `present_session_ids`, which walks the Claude Code
 folder once per list with `purge::find_session_paths`'s rules: real project folders only, a plain
 `<id>.jsonl` file or a real `<id>` sidecar folder; `None` with no Claude Code folder) or
 `Unreadable` (a damaged list, never read as empty), with the one sentence
 (`session_files_line`) the app and the command line both print. `can_delete_source` is a list and
-not live; `can_import` is a `Cli` run not live (a repeatability pass has no report). A run folder
-whose `run.json` cannot be read (damaged, another layout version, or gone) but that keeps a session
-list is listed by `unreadable_row` (#997): id is the folder's name (it must be a run id), `started`,
-`repos` and `backend` are empty, `origin` is `None`, status `Unreadable`, `can_import` false and
-`can_delete_source` true unless a process holds the run; a folder with no list, or one the app
-imported, is left out. `delete_run_sessions` finds such a run (`find_run_dir` accepts a folder with
-a record or a session list) and deletes the sessions its list names; it skips the "belongs to a
-project" check only because the record that would say so cannot be read, and still refuses an
-imported run and a locked one. Dated rows come first, newest first, then the undated. Routes:
+not live; `can_import` is a `Cli` run not live (a repeatability pass has no report). Routes:
 `GET /api/inspections/outside`, and `POST /api/inspections/:id/import` (`import_outside_run`: the
 command line's `run_import::import_cli_run` on the app's own state, the run folder found in the
 same state folders, refusals with their `ImportRefusal::code` in the app's words
@@ -10488,34 +10479,18 @@ advice). The body is read as bytes: empty names no project, anything else must p
 `ImportBody` (`deny_unknown_fields`) or the route answers 400 `bad_request` and writes nothing, so
 a body that names a project is never read as one that names none. `camerata run outside [--json]` prints the same rows
 (`list_outside_runs_here`, `render_text`). The app shows them on the Projects home
-(`crates/ui/src/cockpit/outside_runs.rs`, `OutsideRunsPanel`) in one table (#1135): a
-`CamerataTable` (the console's chorale table, chorale-dioxus 0.3.0 as is) with the columns When,
-Folders or repositories, Status (badge), Backend, Session files (an integer, so it sorts as a
-number) and the actions, 50 rows a page (`view::PAGE_SIZE`, set on the `TableState`), selection on
-and every column but the actions sortable. What the table shows is decided in
-`camerata_ui_core::outside_runs::view` (pure, unit tested, no renderer): `OutsideQuery`
-(search, one status, one backend; the default is the complete runs), `visible` (filter, then newest
-first, undated last), `count_line` ("12 complete runs, 140 in all"), `backend_options`,
-`bulk_delete_plan` (of the selected ids only those still in the shown rows that offer Delete
-source; a selected row with no session is `skipped`), `delete_confirm_line` (one sentence for one
-or many, with the count) and `bulk_result_line`. The panel feeds the table `visible`'s rows with
-`set_rows` whenever the list or the query changes, which also clears the selection, so a row the
-filter hides is never deleted; chorale sorts and pages them. Each row's actions cell is
-`OutsideRowActions`, which reads the panel's `OutsideCtx` (a table cell renderer cannot hold the
-panel's signals): "Delete source" opens the one confirmation above the table (the same block serves
-one row and the bulk button), and `RunImport` (its project choice is reset when it opens and on
-Cancel, and the select is bound to it) is on a complete run only. A confirmed delete posts
-`/api/inspections/:id/delete-source` once per run, one after the other, then reads the list again. A run no project holds can only be refused here; the import that goes
+(`crates/ui/src/cockpit/outside_runs.rs`, `OutsideRunsPanel`), each row with the saved runs'
+`RunDeleteSource` (its `on_removed` makes the panel read the list again, and the row keeps its
+result line) and `RunImport` (its project choice is reset when it opens and on Cancel, and the
+select is bound to it). A run no project holds can only be refused here; the import that goes
 through is on the project's Inspection screen: `InspectionSummary.can_import` (origin `Cli`, not
 live; cleared by `GET /api/inspections` for a run already imported) puts the same `RunImport`, with
 the project fixed to the open one (`SavedInspections.project_id`), on the run's row, under
 **Saved runs with Claude Code session files** or, for a run with no sessions,
 `Offer::importable` ("Command line runs to import into this project"). Tests:
-`client_source/outside_runs_tests.rs`, `client_source/outside_unreadable_tests.rs`,
+`client_source/outside_runs_tests.rs`,
 `run_import/tests/app_import.rs`, `crates/cli/tests/run_outside_e2e.rs`,
-`crates/ui-core/src/outside_runs/view/tests.rs`,
-`crates/ui/src/cockpit/outside_runs/tests.rs` and `crates/ui/tests/clickthrough_outside_runs.rs`
-(the 500-run click-through: default view and count, search, status filter, bulk delete). Each `camerata repeatability` pass on the Claude Code backend is such a
+`crates/ui/src/cockpit/outside_runs/tests.rs` and `crates/ui/tests/clickthrough_outside_runs.rs`. Each `camerata repeatability` pass on the Claude Code backend is such a
 run (#907, origin `Repeatability`).
 `InspectionSummary.can_delete_source` (no project, not live, a list exists; cleared by the route for
 an imported run) drives the row's button in `saved_inspections.rs`. `run_import::import_cli_run`
@@ -10836,6 +10811,33 @@ asks for one. The only toolbar write outside `apply_rows` is the tech-debt bucke
 prompt is the Queue's own `QueueReasonPrompt`, whose
 `ToolbarReasonPrompt` carries the rows by value (snapshotted when the prompt opens). Keys act on
 the checked cards of the page on screen.
+
+*Reads that land late never undo a decision.* The results screen makes its reads side by side (the
+saved review, the open project, the decision store, the release gate) and their answers land in any
+order. Four rules keep a decision safe:
+
+- **The Queue waits for the decision store.** Until the first read answers
+  (`decision_availability` is `None`) the Queue says "Reading your decisions" and draws no table, so
+  a row decided earlier is never offered again and no decision is made before the answer that would
+  replace it.
+- **A decision made while Retry reads the store goes over the answer.** `apply_decision_load` lays
+  what changed on the screen meanwhile (`camerata_ui_core::decisions::changes_since`) over what it
+  read; the write-through then stores it like any other.
+- **The export panel reads the gate of the open project.** `ExportGateHost` mounts one keyed child
+  per project and inspection. The child keeps the reads it mounted with, so without the key a panel
+  drawn before the project was known asked for a blank project's gate for as long as the screen was
+  up and every group decision was refused. `HeldRows::read` (`GateRead`) says how the last read
+  went: while it is `Reading` the header's **Confirm all** and **False positive all** are off; when
+  it is `Failed` a group action is refused aloud and has the gate read again.
+- **Only the newest read of a view is shown.** Every review view (the shell's counts, the gate, the
+  tree and each rule's rows, the Escalations, the Engine Check) is read again after a decision.
+  `camerata_ui_core::latest_read::LatestReads` numbers the reads of a view, and an answer to any but
+  the newest is dropped.
+
+Tests: `crates/ui/src/cockpit/scan/decision_load_tests.rs` (each read held back in turn, over a stub
+store that records what it was sent), `crates/ui/src/cockpit/stale_read_tests.rs` (two decisions, the
+older read lands last) and the click-through
+`confirm_all_is_kept_and_stored_when_the_decision_store_answers_late`.
 
 *The pane's prompt is bound to its row.* The pane's reason prompt commits to whichever row the
 cursor is on, so a table row click while it is open (which moves the cursor) would send the

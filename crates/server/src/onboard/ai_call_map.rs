@@ -7,7 +7,7 @@
 //! ```json
 //! "ai_call_map": { "status": "built", "repos": [
 //!   { "repo": "acme/shop", "status": "armed", "map": { ..., "coverage": { ... } } },
-//!   { "repo": "acme/docs", "status": "not armed" } ] }
+//!   { "repo": "acme/docs", "status": "not_armed" } ] }
 //! ```
 //!
 //! Three states, and none of them reads as "no model calls":

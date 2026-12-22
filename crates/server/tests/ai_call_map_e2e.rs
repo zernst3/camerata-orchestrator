@@ -142,3 +142,36 @@ async fn an_older_saved_inspection_loads_as_map_not_built() {
     assert_eq!(older.ai_call_map, AiCallMap::NotBuilt);
     assert_eq!(older.ai_call_map.repo("acme/shop"), None);
 }
+
+#[tokio::test]
+async fn a_file_the_walk_names_as_not_inspected_is_counted_in_the_saved_statement() {
+    // PR 1156 review: a Blazor page holds the only model call; the walk sets `.razor` aside.
+    let dir = app(&[
+        (
+            "App.csproj",
+            "<Project><ItemGroup><PackageReference Include=\"OpenAI\" Version=\"2.0.0\" /></ItemGroup></Project>\n",
+        ),
+        ("Program.cs", "var x = 1;\n"),
+        ("Pages/Chat.razor", "@code { }\n"),
+    ]);
+    let report = inspect(dir.path()).await;
+    let Some(RepoAiMapState::Armed { map }) = report.ai_call_map.repo("acme/shop") else {
+        panic!("expected an armed map, got {:?}", report.ai_call_map);
+    };
+    assert!(map.call_sites().is_empty());
+    let coverage = map.coverage().stated().expect("stated");
+    // `App.csproj` and `Pages/Chat.razor`: both are types the inspection does not inspect.
+    assert_eq!(coverage.walk_skipped_files, 2, "{coverage:?}");
+    assert!(
+        coverage
+            .not_read
+            .iter()
+            .any(|k| k.kind == ".cs" && k.files == 1),
+        "{coverage:?}"
+    );
+    let said = map.coverage().statement();
+    assert!(
+        said.contains("a type the inspection does not read"),
+        "{said}"
+    );
+}

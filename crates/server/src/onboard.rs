@@ -2891,7 +2891,11 @@ pub async fn audit_repos_with_llm_controlled(
                     + too_deep_on_disk.len()
                     + excluded_by_agreement.len()
                     + generated.len()
-                    + excluded_noise;
+                    + excluded_noise
+                    + not_inspected.len()
+                    + unrecognized.len()
+                    + names_not_text.len()
+                    + symlinks.len();
                 // #924: every file read for the inspection, the reference files and the long-line
                 // files: what a model can be shown.
                 key_values.record_files(spec, &files);
