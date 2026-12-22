@@ -104,6 +104,31 @@ pub struct Moved<S, O> {
     pub focus: Option<FocusTarget>,
 }
 
+/// How far a screen is into showing, the adapter's `data-nav-state`: a screen is drawn as
+/// `entering`, is `shown` once it is in place, and is `leaving` while it animates out. A test
+/// acts on a screen only once it is `shown`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum NavState {
+    /// Just drawn, not in place yet.
+    #[default]
+    Entering,
+    /// In place.
+    Shown,
+    /// On its way out (used once screens animate).
+    Leaving,
+}
+
+impl NavState {
+    /// The `data-nav-state` value.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Entering => "entering",
+            Self::Shown => "shown",
+            Self::Leaving => "leaving",
+        }
+    }
+}
+
 /// One line of the key legend: the keys and what they do on the place showing.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct LegendLine {

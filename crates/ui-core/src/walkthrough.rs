@@ -23,6 +23,8 @@
 
 use std::collections::BTreeSet;
 
+use crate::console_nav::InspectionScreen;
+
 // ── The target ids ───────────────────────────────────────────────────────────────────────
 
 /// The `data-tour` ids. One constant per control a step points at (and the one control a step
@@ -86,8 +88,9 @@ pub enum ExitFocus {
     Block,
 }
 
-/// The screen a step's control lives on. It exists so a test can render each screen and check
-/// the control is there; nothing at run time reads it.
+/// The screen a step's control lives on. A test renders each screen and checks the control is
+/// there, and [`Screen::inspection_screen`] says which screen of the Inspection console the app
+/// opens before it points.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Screen {
     /// The projects home.
@@ -100,6 +103,17 @@ pub enum Screen {
     Scan,
     /// The warning banner for an inspection whose AI review did not run.
     FailedBanner,
+}
+
+impl Screen {
+    /// The Inspection console's screen that holds this one's controls, or `None` when they are
+    /// outside the console (the projects home, the top bar) and it must not move.
+    pub fn inspection_screen(self) -> Option<InspectionScreen> {
+        match self {
+            Self::Projects | Self::ProjectNav => None,
+            Self::Onboard | Self::Scan | Self::FailedBanner => Some(InspectionScreen::Inspection),
+        }
+    }
 }
 
 /// One step of the tour.

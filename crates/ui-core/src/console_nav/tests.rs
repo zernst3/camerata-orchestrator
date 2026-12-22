@@ -420,3 +420,13 @@ fn check_slugs_refuses_every_kind_of_broken_slug() {
         Err(SlugProblem::NoRoundTrip("lost"))
     );
 }
+
+#[test]
+fn the_nav_states_have_the_ruled_names_and_a_screen_starts_entering() {
+    let all = [NavState::Entering, NavState::Shown, NavState::Leaving];
+    assert_eq!(
+        all.map(NavState::as_str),
+        ["entering", "shown", "leaving"]
+    );
+    assert_eq!(NavState::default(), NavState::Entering);
+}

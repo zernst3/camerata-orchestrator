@@ -1047,6 +1047,10 @@ html, body {
 .onboard { max-width: 1180px; margin: 0 auto; padding: 28px 24px; }
 .onboard-sub, .scan-section-sub, .scan-domains-note { max-width: 90ch; }
 .onboard-head { margin-bottom: 18px; }
+.console-screen:focus { outline: none; }
+.console-bar { display: flex; align-items: center; gap: 12px; margin-bottom: 10px; }
+.console-crumbs { font-size: 12px; color: var(--ink-soft); }
+.console-menu { display: inline-flex; gap: 14px; }
 .onboard-title { font-size: 19px; font-weight: 700; color: var(--ink); }
 .onboard-sub { font-size: 13px; color: var(--ink-soft); margin-top: 5px; line-height: 1.5; }
 .onboard-paths { display: flex; gap: 12px; margin-bottom: 16px; }

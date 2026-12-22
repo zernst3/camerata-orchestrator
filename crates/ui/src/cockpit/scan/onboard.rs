@@ -1,6 +1,10 @@
 //! The onboarding view and the greenfield form and result.
 
+use super::super::console_frame::{
+    go, menu_item_id, use_console_esc, ConsoleMenu, ConsoleScreen, MenuItem,
+};
 use super::*;
+use camerata_ui_core::console_nav::{FocusTarget, InspectionNav, InspectionScreen, NavPlace};
 
 /// Which onboarding path the user is setting up.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -181,15 +185,30 @@ pub(in crate::cockpit) async fn scaffold_greenfield_api(
         .ok()
 }
 
-/// The `data-control` mark of the Inspection screen's **Schedule health** view button (#794).
+/// The `data-control` mark of the Inspection menu's **Schedule** item: the mark of the Schedule
+/// health button it replaces (#794, #1178 S3).
 const MARK_SCHEDULE_HEALTH: &str = "inspection-view-schedule-health";
 
 #[component]
 pub(in crate::cockpit) fn OnboardView(connection: Option<ProviderView>) -> Element {
     let toasts = use_context::<Signal<Vec<crate::toast::Toast>>>();
     let mut path = use_signal(|| OnboardPath::Brownfield);
-    // The Schedule health view (#505, #794): shown under the heading while its button is on.
-    let mut show_schedule_health = use_signal(|| false);
+    // Which screen of the console shows (#1178 S3). Everything this component holds outlives a
+    // change of screen; what the results below hold does not, the same as leaving the tab.
+    let nav = use_signal(InspectionNav::new);
+    use_console_esc(nav);
+    // The walkthrough points at a control of the main screen: a new step opens it there first. A
+    // step that stays where it is moves nothing, so the user may still walk away from it.
+    let tour = try_use_context::<crate::walkthrough::TourHandle>();
+    let tour_step = use_memo(move || tour.and_then(|t| t.inspection_screen()));
+    use_effect(move || {
+        if let Some((_, screen)) = tour_step() {
+            if nav.peek().screen() != screen {
+                let moved = nav.peek().clone().open_screen(screen, None);
+                go(nav, moved);
+            }
+        }
+    });
     let mut repo = use_signal(String::new);
     // The scan result lives in app-scope context so it survives leaving + returning to this
     // view (a running audit job keeps going server-side; the scan shouldn't vanish).
@@ -381,25 +400,57 @@ pub(in crate::cockpit) fn OnboardView(connection: Option<ProviderView>) -> Eleme
         ],
     };
 
+    // The breadcrumb: the project, then the console's own levels.
+    let crumbs: Vec<String> = active_project
+        .iter()
+        .map(|p| p.name.clone())
+        .chain(
+            nav.read()
+                .breadcrumb()
+                .iter()
+                .map(|s| s.title().to_string()),
+        )
+        .collect();
+    let screen = nav.read().screen();
+    if screen == InspectionScreen::Schedule {
+        return rsx! {
+            ConsoleScreen {
+                slug: screen.slug(),
+                crumbs,
+                on_back: move |()| {
+                    let moved = nav.peek().clone().back();
+                    go(nav, moved);
+                },
+                super::super::schedule::ScheduleHealthView {}
+            }
+        };
+    }
+    let schedule_item = menu_item_id(InspectionScreen::Schedule);
+
     rsx! {
-        div { class: "onboard",
+        ConsoleScreen { slug: screen.slug(), crumbs,
             div { class: "onboard-head",
                 p { class: "onboard-title", "Inspection" }
                 p { class: "onboard-sub", "Choose rules, inspect, then review and export." }
                 // The inspection's start screen carries the "Guided inspection" switch.
                 crate::walkthrough::GuidedSwitch {}
-                button {
-                    class: if show_schedule_health() { "limits-view-btn selected" } else { "limits-view-btn" },
-                    "data-control": MARK_SCHEDULE_HEALTH,
-                    onclick: move |_| show_schedule_health.toggle(),
-                    "Schedule health"
+                ConsoleMenu {
+                    label: "Inspection",
+                    items: vec![MenuItem {
+                        id: schedule_item.clone(),
+                        label: InspectionScreen::Schedule.title(),
+                        control: MARK_SCHEDULE_HEALTH,
+                        enabled: true,
+                    }],
+                    on_open: move |_| {
+                        let from = FocusTarget::new(schedule_item.clone());
+                        let moved = nav
+                            .peek()
+                            .clone()
+                            .open_screen(InspectionScreen::Schedule, Some(from));
+                        go(nav, moved);
+                    },
                 }
-            }
-
-            // The Schedule health view: the scheduler entry, one per Mac, so every project shows
-            // the same row.
-            if show_schedule_health() {
-                super::super::schedule::ScheduleHealthView {}
             }
 
             // The Inspection settings: the finder, every model, where it runs and the client name,

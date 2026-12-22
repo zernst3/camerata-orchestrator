@@ -31,6 +31,7 @@ use std::collections::BTreeSet;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
+use camerata_ui_core::console_nav::InspectionScreen;
 use camerata_ui_core::walkthrough::{
     guided_word, parse_prefs, place, popup_mode, should_offer, start_gate, tour_gate, ExitFocus,
     Offer, PopupMode, Progress, Rect, Side, StartSource, Tour, TourGate, TourPrefs, Viewport,
@@ -51,9 +52,9 @@ pub(crate) const POPUP_ID: &str = "camerata-tour-popup";
 /// or the command palette. A dialog is any other `.rule-modal-overlay`. The page is asked, not
 /// this code's own state, so a dialog nobody listed is still seen: the review bridge reads the
 /// page the same way for the palette's chord.
-const REASON_SELECTOR: &str = ".queue-reason-prompt, .pane-reason-prompt";
+pub(crate) const REASON_SELECTOR: &str = ".queue-reason-prompt, .pane-reason-prompt";
 const OVERLAY_SELECTOR: &str = ".cv-overlay, .pal-overlay";
-const MODAL_SELECTOR: &str = ".rule-modal-overlay:not(.cv-overlay):not(.pal-overlay)";
+pub(crate) const MODAL_SELECTOR: &str = ".rule-modal-overlay:not(.cv-overlay):not(.pal-overlay)";
 
 /// Install the page-side listeners, once: a click anywhere is noted by the nearest `data-tour`
 /// control it landed in, and Esc is noted when nothing else owns it (no reason prompt, overlay or
@@ -374,6 +375,12 @@ impl TourHandle {
     /// Whether the walkthrough is running.
     pub(crate) fn is_active(&self) -> bool {
         self.tour.read().is_active()
+    }
+
+    /// The step showing and the Inspection screen its control is on, when it is on one.
+    pub(crate) fn inspection_screen(&self) -> Option<(&'static str, InspectionScreen)> {
+        let step = self.tour.read().step()?;
+        Some((step.id, step.screen.inspection_screen()?))
     }
 
     /// Whether the "Guided inspection" switch is on.
