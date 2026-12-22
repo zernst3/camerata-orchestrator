@@ -259,15 +259,30 @@ Read on 2026-12-22 for the list in 2.5:
 | ofetch: `parseResponse`, `onRequest` and `onResponse` | https://github.com/unjs/ofetch |
 | got: `parseJson`, `stringifyJson`, `request`, `handlers` and `hooks` | https://github.com/sindresorhus/got/blob/main/documentation/2-options.md |
 | `fetch-intercept`: `register` changes the page's `fetch` | https://github.com/werk85/fetch-intercept |
+| axios: `transport`, `socketPath`, `env.fetch` and `allowAbsoluteUrls`, `getUri` only builds the address | https://github.com/axios/axios/blob/v1.x/README.md |
+| axios: `toFormData(source, target)` writes into its second argument | https://github.com/axios/axios/blob/v1.x/lib/helpers/toFormData.js |
+| got: `extend` takes several options and instances, a later one is merged over an earlier one | https://github.com/sindresorhus/got/blob/main/source/create.ts |
+| got: `form` is a body | https://github.com/sindresorhus/got/blob/main/documentation/2-options.md |
+| ky: `stop` and `retry` belong to hooks, `create` starts from new defaults, `extend` keeps the old ones | https://github.com/sindresorhus/ky/blob/main/readme.md |
+| supabase-js: `global.fetch` sends every request of the client | https://supabase.com/docs/reference/javascript/initializing |
+| Supabase: a functions client has `invoke` and `setAuth`, and `setAuth` only writes the token | https://github.com/supabase/supabase-js/blob/master/packages/core/functions-js/src/FunctionsClient.ts |
+| React: props are read-only, a state's set function calls a function it gets with the last state | https://react.dev/learn/passing-props-to-a-component and https://react.dev/reference/react/useState |
+| React: `useCallback` returns the function, `useMemo` returns what the function gives | https://react.dev/reference/react/useCallback and https://react.dev/reference/react/useMemo |
+| SWR: `mutate()` without data asks again, with data it writes to the cache. `trigger` gives the data back | https://github.com/vercel/swr-site/blob/main/content/docs/mutation.mdx and https://github.com/vercel/swr/blob/main/src/mutation/index.ts |
+| SWR: `onSuccess`, `use` and `fallbackData` get or replace the data | https://github.com/vercel/swr/blob/main/src/_internal/types.ts |
 
 ### 2.5 What can change a request between the call and the handler
 
 One rule for both sides: when anything can change the address, the method or the fields on the way, the result is "not determined" with the reason. It is never a problem and it is never left out. A use of a client or an object is harmless only when it is one of the forms the code knows (`app/flow/forms.rs`). Any other use counts as a change, so a form nobody thought of is not read as "unchanged".
 
+**Known only when every step is known.** A client, a status and a list of fields are "known" only when the reader has followed every step from the place that makes it to the place that uses it and recognizes each one. A step it does not recognize makes the result "not determined". So new syntax cannot open a hole: it can only make a result less certain. In the code this means that the default branch of every reader is the uncertain one, and that the harmless forms are lists.
+
 **App side.** Each line has a test of its own in `app/tests/on_the_way.rs`, with a twin that looks the same and changes nothing.
 
 | Way | Read as |
 |---|---|
+| The client comes out of a getter, a promise, a class, an instance, a state, a context of the repository or an element's attribute | Followed there, by `app/flow/holders.rs` and `app/flow/react.rs` |
+| A member of a client the library does not have in its documentation | Everything about its requests is not determined |
 | A setup function of the repository gets the client, in the same file or another one | Followed. Only what it changes is not determined |
 | A package, a list, a context or any other code that is not read gets the client | Everything about its requests is not determined. `axios-retry` without `onRetry` is known to change nothing |
 | `defaults`, assigned, through `Object.assign`, taken out by a pattern or with a computed key | The part it names. A key that is not shown is every part |
@@ -282,9 +297,12 @@ One rule for both sides: when anything can change the address, the method or the
 | The body is reached through a field, a list, another object or another file and written there | The list may hold more |
 | `JSON.stringify` with a list, a function or a `toJSON` | The list keeps those names, or may hold more |
 | The app writes to the answer before it reads it | Those names are not read from the server |
-| A condition on the answer: `!res.ok`, `res.status >= 400` and their opposites | Read from the condition. The error side is left out, and any other question about the answer keeps the names and says there may be more |
+| A condition on the answer: `!res.ok`, `res.status >= 400` and their opposites, asked directly, through a name (`const { status } = res`), with `&&`, `||` or `? :` or by a `switch` on the status | Read from the condition. The error side is left out |
+| Any other code between the call and the read that has something to do with the answer: a loop, a `catch`, a jump to a label, `case` with no number, a flag set later | The names are kept and the list may hold more |
+| The answer, or a function that gives it back, goes to code that is not read, or is exported under a name | The list may hold more |
+| `useSWR` with `onSuccess`, `use`, `fallbackData` or a setting that is not shown, also in `SWRConfig` | The list may hold more |
 
-Not looked at: a browser extension, a proxy in front of the app (section 3.2) code a package runs by itself when it is only imported, and an instance of a class of the repository that goes to a package, which could write its fields.
+Not looked at: a browser extension, a proxy in front of the app (section 3.2), code a package runs by itself when it is only imported, the cache of SWR when another component reads the same key, and what a cast (`as const`) hides from the compiler.
 
 ## 3. The matching rules
 

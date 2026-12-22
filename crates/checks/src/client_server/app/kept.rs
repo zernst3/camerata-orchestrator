@@ -6,7 +6,7 @@ use super::flow::{self, Act, Found, Reach, Start, ANY};
 use super::request::settled;
 use super::slot::Slot;
 use crate::client_server::limits::{MAX_SCOPES, MAX_USES};
-use crate::client_server::syntax::module::{Module, Scoped};
+use crate::client_server::syntax::module::{is_function, Binding, Module, Scoped};
 use crate::client_server::syntax::tree::NodeId;
 use crate::client_server::syntax::{plain_key, At, FileId, Program, Value};
 use crate::client_server::text::Piece;
@@ -75,17 +75,36 @@ pub(crate) fn uses_of_name<'s>(
     })
 }
 
+/// Options that hold a text. Code that gets one cannot change it in its place.
+fn is_text(key: &str) -> bool {
+    matches!(
+        key,
+        "method" | "url" | "baseURL" | "baseUrl" | "prefixUrl" | "prefix"
+    )
+}
+
 /// Whether `key` of what the expression at `at` holds may have been changed after it was made.
 /// With no `key`: whether any key of it may have been, or one more added.
 pub(crate) fn is_changed<'s>(program: &Program<'s>, at: At, key: Option<&'s str>) -> bool {
+    is_key_changed(program, at, key, key.is_some_and(is_text))
+}
+
+/// [`is_changed`]. `text` says that the key holds a text.
+fn is_key_changed<'s>(program: &Program<'s>, at: At, key: Option<&'s str>, text: bool) -> bool {
     let Some(module) = program.module(at.file) else {
         return true;
     };
     let node = module.bare(at.node);
-    if let Value::Code(made) = program.value(At { node, ..at }) {
-        if matches!(program.kind(made), "object" | "array" | "new_expression") {
-            return is_made_changed(program, made, key);
+    let made = match program.value(At { node, ..at }) {
+        Value::Code(made)
+            if matches!(program.kind(made), "object" | "array" | "new_expression") =>
+        {
+            Some(made)
         }
+        _ => None,
+    };
+    if made.is_some_and(|made| is_made_changed(program, made, key, text)) {
+        return true;
     }
     // What a parameter brings: every use of its name in the function, and of the keys behind it.
     let Some((root, keys)) = chain(module, node) else {
@@ -94,16 +113,23 @@ pub(crate) fn is_changed<'s>(program: &Program<'s>, at: At, key: Option<&'s str>
     let Some(name) = module.key_of(module.tree.text(root), root) else {
         return false;
     };
+    // A copy of a constant is no constant, and one made by a function is changed by its callers.
+    if matches!(module.binding_at(name), Some(Binding::Value(made))
+        if is_constant(program, At { node: module.bare(*made), ..at }))
+    {
+        return false;
+    }
     let found = uses_of_name(program, at.file, name);
-    changes(program, &found, None, &keys, key)
+    changes(program, &found, made, &keys, key, text)
 }
 
 /// [`is_changed`] for the object made at `made`.
-pub(crate) fn is_made_changed<'s>(program: &Program<'s>, made: At, key: Option<&'s str>) -> bool {
+fn is_made_changed<'s>(program: &Program<'s>, made: At, key: Option<&'s str>, text: bool) -> bool {
     if is_constant(program, made) {
         return false;
     }
-    changes(program, &uses_of_made(program, made), Some(made), &[], key)
+    let found = uses_of_made(program, made);
+    changes(program, &found, Some(made), &[], key, text)
 }
 
 /// What the expression at `at` holds when what it is made from (`made`) may have been given
@@ -130,7 +156,18 @@ pub(crate) fn changed_address<'s>(program: &Program<'s>, at: At, made: At) -> Op
         file: made.file,
         node: object,
     };
-    is_made_changed(program, object, Some(key)).then_some(Piece::Open)
+    // What the code reads it from may be a copy, or what a function made of it.
+    let read_from = program.module(at.file).and_then(|module| {
+        let node = module.bare(at.node);
+        let object = module.tree.child(node, "object")?;
+        Some(At {
+            file: at.file,
+            node: object,
+        })
+    });
+    let changed = is_made_changed(program, object, Some(key), true)
+        || read_from.is_some_and(|from| is_key_changed(program, from, Some(key), true));
+    changed.then_some(Piece::Open)
 }
 
 /// `{ ... } as const`: the compiler forbids to change it.
@@ -155,6 +192,7 @@ fn changes<'s>(
     made: Option<At>,
     inside: &[&'s str],
     key: Option<&'s str>,
+    text: bool,
 ) -> bool {
     let same = |a: &str, b: &str| a == b || a == ANY || b == ANY;
     found.uses.iter().any(|one| {
@@ -168,7 +206,10 @@ fn changes<'s>(
             },
             _ => (path, None),
         };
-        if method.is_some_and(only_reads) {
+        // `form.get("a")`, unless the object has a function of its own by that name.
+        let is_own = |m| made.is_some_and(|at| has_method(program, at, m));
+        let on_it = path.len() == inside.len();
+        if method.is_some_and(|m| only_reads(m) && !(on_it && is_own(m))) {
             return false;
         }
         if !path.iter().zip(inside).all(|(a, b)| same(a, b)) {
@@ -185,10 +226,16 @@ fn changes<'s>(
             None => written,
             Some(key) => {
                 same(first, key)
-                    && (written || (below.is_empty() && !is_plain(program, made, first)))
+                    && (written || (below.is_empty() && !text && !is_plain(program, made, key)))
             }
         }
     })
+}
+
+/// Whether the object or the instance made at `made` has a function of the repository there.
+fn has_method<'s>(program: &Program<'s>, made: At, method: &'s str) -> bool {
+    matches!(program.member_of(program.value(made), method), Value::Code(f)
+        if is_function(program.kind(f)))
 }
 
 /// Whether `method` is a function written in the object that does not touch the object.
@@ -208,18 +255,21 @@ fn is_own_method<'s>(program: &Program<'s>, made: Option<At>, method: &'s str) -
 /// Whether the object holds a text or a number under `key`, which nobody can change in its place.
 fn is_plain<'s>(program: &Program<'s>, made: Option<At>, key: &'s str) -> bool {
     match made.map(|m| program.member_of(Value::Code(m), key)) {
-        Some(Value::Code(at)) => matches!(
-            program.kind(at),
-            "string"
-                | "template_string"
-                | "number"
-                | "true"
-                | "false"
-                | "null"
-                | "undefined"
-                | "binary_expression"
+        Some(Value::Code(at)) => match program.kind(at) {
+            "string" | "template_string" | "number" | "true" | "false" | "null" | "undefined" => {
+                true
+            }
+            // `a + b` is a text or a number, `a || b` is one of them.
+            "binary_expression" => program.module(at.file).is_some_and(|m| {
+                let operator = m.tree.child(at.node, "operator");
+                !operator.is_some_and(|o| matches!(m.tree.text(o), "||" | "&&" | "??"))
+            }),
+            _ => false,
+        },
+        Some(Value::Global(path)) => matches!(
+            path.as_slice(),
+            ["undefined"] | ["process" | "Bun", "env", _] | ["import", "meta", "env", _]
         ),
-        Some(Value::Global(_) | Value::Param(..)) => true,
         _ => false,
     }
 }

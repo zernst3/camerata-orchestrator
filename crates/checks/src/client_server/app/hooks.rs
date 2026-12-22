@@ -6,7 +6,7 @@ use super::flow::{self, Act, Found, Reach, Start, ANY};
 use super::kept::only_reads;
 use super::library::Library;
 use super::request::is_fetch;
-use super::slot::{slot, Slot};
+use super::slot::{setting, slot, Slot};
 use crate::client_server::limits::{MAX_FOLLOW, MAX_USES};
 use crate::client_server::syntax::module::is_function;
 use crate::client_server::syntax::{At, Program, Value};
@@ -74,15 +74,26 @@ impl Changes {
         let mut changes = Changes::default();
         match key {
             ANY => return Changes::REQUEST,
-            "url" | "baseURL" | "baseUrl" | "prefixUrl" | "prefix" => changes.address = true,
+            "url" | "baseURL" | "baseUrl" | "prefixUrl" | "prefix" | "allowAbsoluteUrls" => {
+                changes.address = true;
+            }
             "method" => changes.method = true,
-            "data" | "body" | "json" | "transformRequest" | "stringifyJson" => changes.body = true,
+            "data" | "body" | "json" | "form" | "transformRequest" | "stringifyJson" => {
+                changes.body = true;
+            }
             "params" | "query" | "searchParams" | "paramsSerializer" => changes.query = true,
             "transformResponse" | "parseJson" | "parseResponse" => {
                 changes.answer = AnswerChange::Changed;
             }
             // Code that sends the request itself.
-            "adapter" | "fetch" | "request" | "handlers" => return Changes::ALL,
+            "adapter" | "transport" | "socketPath" | "env" | "fetch" | "request" | "handlers"
+            | "hooks" => {
+                return Changes::ALL;
+            }
+            "onRequest" => return Changes::REQUEST,
+            "onResponse" => return Changes::ANSWER,
+            // The libraries send no other key of the settings on. An app that writes one of its
+            // own reads it in a function that is looked at itself.
             _ => {}
         }
         changes
@@ -96,6 +107,10 @@ pub(crate) fn option_keys(library: Library) -> &'static [&'static str] {
             "transformRequest",
             "transformResponse",
             "adapter",
+            "transport",
+            "socketPath",
+            "env",
+            "allowAbsoluteUrls",
             "paramsSerializer",
         ],
         Library::Ky => &["hooks", "fetch", "parseJson", "stringifyJson"],
@@ -212,8 +227,8 @@ fn keeps_names(program: &Program<'_>, value: &Value<'_>) -> bool {
     };
     let tree = &module.tree;
     if tree.is(at.node, "object") {
-        let serialize = match slot(program, *at, "serialize") {
-            Slot::Absent => return matches!(slot(program, *at, "encode"), Slot::Absent),
+        let serialize = match setting(program, *at, "serialize") {
+            Slot::Absent => return matches!(setting(program, *at, "encode"), Slot::Absent),
             Slot::Code(at) => program.value(at),
             _ => return false,
         };
@@ -492,8 +507,8 @@ pub(super) fn changes_of_request(found: &Found<'_>) -> Changes {
 /// which no code can change in their place, and what lies deeper is no name of its own.
 fn in_its_place(part: &[&str]) -> Changes {
     match part {
-        [] | [ANY] => Changes::REQUEST,
-        [part] => {
+        [] => Changes::REQUEST,
+        [part, ..] => {
             let part = Changes::of_key(part);
             Changes {
                 body: part.body,
@@ -501,7 +516,6 @@ fn in_its_place(part: &[&str]) -> Changes {
                 ..Changes::default()
             }
         }
-        _ => Changes::default(),
     }
 }
 
@@ -515,9 +529,12 @@ pub(crate) fn in_answer<'s>(program: &Program<'s>, handler: &Value<'s>) -> Chang
         _ => return Changes::ANSWER,
     };
     let found = uses_in(program, function);
+    // What the app reads the fields from: the data, and the methods of a response that give it.
+    // Its status, its headers and what the app adds to it are none of them.
     let is_data = |path: &[&str], deep: bool| match inner(path) {
         [] => true,
         ["data" | "_data" | "body" | ANY, below @ ..] => deep || below.is_empty(),
+        ["json" | "text" | "clone" | "blob" | "bytes" | "arrayBuffer" | "formData", ..] => true,
         _ => false,
     };
     let changed = found.uses.iter().any(|one| match one.act {
@@ -533,7 +550,7 @@ pub(crate) fn in_answer<'s>(program: &Program<'s>, handler: &Value<'s>) -> Chang
         Act::Called(_) => one
             .path
             .split_last()
-            .is_some_and(|(method, on)| !only_reads(method) && is_data(on, false)),
+            .is_none_or(|(method, on)| !only_reads(method) && is_data(on, false)),
         Act::Leaves(_) => is_data(&one.path, false),
     });
     if changed {

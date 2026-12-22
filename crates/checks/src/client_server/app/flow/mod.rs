@@ -4,17 +4,25 @@
 //! it is used. One walk answers it for all of them: from the place the value is made it goes to
 //! every name, key and parameter the value is given to, and says what is done with it there. The
 //! rule is one way round only: a use is harmless when it is one of the forms below, and any other
-//! use says [`Act::Leaves`], so a form nobody thought of can never read as "unchanged".
+//! use says [`Act::Leaves`], so a form nobody thought of can never read as "unchanged". The same
+//! holds for what has the value in it: a class, a function that gives it back, a promise, a copy.
+//! Each is followed itself, and when it goes where the walk does not follow the value leaves too.
 
 mod calls;
 mod forms;
+mod holders;
 mod names;
+mod react;
 
 use std::collections::{HashMap, HashSet};
 
-use self::forms::{declares, is_watched, is_wrapper, only_looks};
+pub(crate) use self::forms::only_compares;
+use self::forms::{
+    declares, is_getter, is_given_to_a_tag, is_logical, is_watched, is_wrapper, only_looks,
+};
 use crate::client_server::limits::MAX_SCOPES;
-use crate::client_server::syntax::module::{Export, Module, Scoped};
+use crate::client_server::syntax::module::{Module, Scoped};
+use crate::client_server::syntax::readers::{scoped, Given};
 use crate::client_server::syntax::tree::NodeId;
 use crate::client_server::syntax::{plain_key, At, FileId, Program};
 
@@ -24,8 +32,12 @@ pub(crate) const ANY: &str = "*";
 const ITEM: &str = "[]";
 /// What a function gives when it is called.
 const RESULT: &str = "()";
+/// What a class gives with `new`.
+const INSTANCE: &str = "new";
 /// Keys kept of one path. What is written below them changes the same outer keys.
 const MAX_PATH: usize = 8;
+/// Keys followed from what holds a value to the value. Past them it leaves.
+const MAX_INSIDE: usize = 12;
 
 /// What is done with a value.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -34,7 +46,7 @@ pub(crate) enum Act {
     Written(Option<At>),
     /// The name for it is given another value from here on. Only said when copies are followed.
     Replaced(At),
-    /// The last key of the path is called: the call.
+    /// The last key of the path is called: the call. With no key the value itself is.
     Called(At),
     /// It goes to code that is not followed: the call it goes to, when it is one.
     Leaves(Option<At>),
@@ -80,6 +92,9 @@ struct Held<'s> {
     inside: Vec<&'s str>,
     /// The keys that lead from the value to what is there: `x` in `const x = value.data`.
     path: Vec<&'s str>,
+    /// How many keys of the path are those of a copy, 0 when it is the value itself. What is
+    /// written to a copy stays there, and what lies behind its keys is shared.
+    own: usize,
     via: Via,
 }
 
@@ -90,6 +105,8 @@ enum Open<'s> {
     Place(At, Held<'s>),
     /// Everything called by this key.
     Key(&'s str, Held<'s>),
+    /// A class with the value in it.
+    Class(At, Held<'s>),
     /// A name no file declares: `window.api = api`.
     Global(&'s str, Held<'s>),
 }
@@ -128,6 +145,7 @@ pub(crate) fn uses<'s>(program: &Program<'s>, starts: &[Start<'s>], reach: Reach
             Open::Name(file, name, held) => walk.name(file, name, &held),
             Open::Place(at, held) => walk.place(at, held),
             Open::Key(key, held) => walk.key(key, &held),
+            Open::Class(class, held) => walk.class(class, &held),
             Open::Global(name, held) => walk.global(name, &held),
         }
         if walk.left == 0 {
@@ -160,14 +178,14 @@ impl<'s> Walk<'_, 's> {
         let held = Held {
             inside: Vec::new(),
             path: Vec::new(),
+            own: 0,
             via: Vec::new(),
         };
         match start {
             Start::Made(at) => {
                 self.home = Some(at);
-                for (file, name) in self.program.names_of(at) {
-                    self.open.push(Open::Name(*file, *name, held.clone()));
-                }
+                self.holder_names(at, &held);
+                self.declared(at, &held);
                 self.open.push(Open::Place(at, held));
             }
             Start::Name(file, name) => {
@@ -193,19 +211,34 @@ impl<'s> Walk<'_, 's> {
         self.found(path, Act::Leaves(call));
     }
 
+    /// What is held is used: a copy keeps to itself what happens to its own keys.
+    fn done(&mut self, held: &Held<'s>, act: Act) {
+        let keys = held.path.len();
+        match act {
+            Act::Written(_) | Act::Replaced(_) | Act::Called(_)
+                if held.own > 0 && keys <= held.own => {}
+            Act::Leaves(call) if keys < held.own => {
+                let mut below = held.path.clone();
+                below.push(ANY);
+                self.leaves(&below, call);
+            }
+            act => self.found(&held.path, act),
+        }
+    }
+
+    fn lost(&mut self, held: &Held<'s>, call: Option<At>) {
+        self.done(held, Act::Leaves(call));
+    }
+
     fn name(&mut self, file: FileId, name: Scoped<'s>, held: &Held<'s>) {
         let Some(module) = self.program.module(file) else {
-            return self.leaves(&held.path, None);
+            return self.lost(held, None);
         };
-        if self.reach.everywhere {
-            // `import * as clients` reads it under the name it is exported with.
-            for (key, export) in &module.exports {
-                if matches!(export, Export::Local(local) if *local == name.1)
-                    && name.0 == module.tree.root()
-                {
-                    self.open.push(Open::Key(key, held.clone()));
-                }
-            }
+        if held.inside.len() > MAX_INSIDE {
+            return self.lost(held, None);
+        }
+        if let Some(given) = scoped(self.program, file, name) {
+            self.read_elsewhere(given, held);
         }
         for node in module.places_of(name) {
             if !self.step() {
@@ -257,13 +290,16 @@ impl<'s> Walk<'_, 's> {
     /// An expression that stands for the value, a part of it, or something that holds it.
     fn place(&mut self, at: At, mut held: Held<'s>) {
         let Some(module) = self.program.module(at.file) else {
-            return self.leaves(&held.path, None);
+            return self.lost(&held, None);
         };
         let tree = &module.tree;
         let here = |node| At {
             file: at.file,
             node,
         };
+        if held.inside.len() > MAX_INSIDE {
+            return self.lost(&held, None);
+        }
         let mut node = at.node;
         // `x = other` gives a name for the value another one, and leaves the value as it is.
         let known = held.path.len();
@@ -271,12 +307,13 @@ impl<'s> Walk<'_, 's> {
             if !self.step() {
                 return;
             }
-            if self.reach.copies && held.inside.is_empty() {
+            if self.reach.copies && held.inside.is_empty() && held.own == 0 {
                 let known = self.found.places.entry(here(node)).or_default();
                 if known.is_empty() {
                     *known = held.path.clone();
                 }
             }
+            self.read_elsewhere(Given::Node(here(node)), &held);
             let up = tree.parent(node);
             if up == node {
                 return;
@@ -291,7 +328,12 @@ impl<'s> Walk<'_, 's> {
                     }
                     node = up;
                 }
-                "type_assertion" => node = up,
+                "type_assertion" => {
+                    if tree.children(up).last() != Some(node) {
+                        return;
+                    }
+                    node = up;
+                }
                 "member_expression" | "subscript_expression" => {
                     if !is("object") {
                         return;
@@ -305,26 +347,34 @@ impl<'s> Walk<'_, 's> {
                             _ => ANY,
                         }
                     };
+                    let outer = tree.parent(up);
+                    let called = tree.is(outer, "call_expression")
+                        && tree.child(outer, "function") == Some(up);
+                    if called && self.is_promise(here(outer), key, &held) {
+                        return self.settled(module, here(outer), key, held);
+                    }
                     match held.take(key) {
                         Took::It => node = up,
+                        Took::Another if called => {
+                            return self.holder_called(module, here(outer), key, held);
+                        }
                         Took::Another => {
-                            let call = tree.parent(up);
-                            let called = tree.is(call, "call_expression")
-                                && tree.child(call, "function") == Some(up);
-                            if called {
-                                self.holder_called(module, here(call), key, held);
+                            let written = tree.is(outer, "assignment_expression")
+                                && tree.child(outer, "left") == Some(up);
+                            if !written && !held.is_beside(key) {
+                                self.lost(&held, None);
                             }
                             return;
                         }
-                        Took::Perhaps => return self.leaves(&held.path, None),
+                        Took::Perhaps => return self.lost(&held, None),
                     }
                 }
                 "assignment_expression" if is("left") => {
                     let value = tree.child(up, "right").map(here);
                     if held.inside.is_empty() && held.path.len() > known {
-                        self.found(&held.path, Act::Written(value));
+                        self.done(&held, Act::Written(value));
                     } else if let (true, Some(value)) = (self.reach.copies, value) {
-                        self.found(&held.path, Act::Replaced(value));
+                        self.done(&held, Act::Replaced(value));
                     }
                     return;
                 }
@@ -334,43 +384,56 @@ impl<'s> Walk<'_, 's> {
                     }
                     node = up;
                 }
-                "augmented_assignment_expression" if is("left") => {
-                    if held.inside.is_empty() && held.path.len() > known {
-                        self.found(&held.path, Act::Written(None));
-                    }
-                    return;
-                }
+                // `client ??= axios.create()` gives the client on, whichever side it is.
                 "augmented_assignment_expression" => {
-                    if let Some(target) = tree.child(up, "left") {
-                        self.kept_in(module, here(target), held);
+                    let operator = tree.child(up, "operator").map_or("", |o| tree.text(o));
+                    if is("left") && held.inside.is_empty() && held.path.len() > known {
+                        self.done(&held, Act::Written(None));
                     }
-                    return;
+                    if !is_logical(operator) {
+                        // `x += value` makes a text or a number of it.
+                        return;
+                    }
+                    if let Some(target) = tree.child(up, "left").filter(|left| *left != node) {
+                        self.kept_in(module, here(target), held.clone());
+                    }
+                    node = up;
                 }
                 "update_expression" | "unary_expression" => {
                     let writes = kind == "update_expression" || tree.text(up).starts_with("delete");
                     if writes && held.inside.is_empty() && held.path.len() > known {
-                        self.found(&held.path, Act::Written(None));
+                        self.done(&held, Act::Written(None));
                     }
                     return;
                 }
                 "call_expression" if is("function") => {
-                    if held.inside.first() == Some(&RESULT) {
-                        held.inside.remove(0);
-                        node = up;
-                        continue;
-                    }
-                    if held.inside.is_empty() && !held.path.is_empty() {
-                        self.found(&held.path, Act::Called(here(up)));
+                    match held.inside.first() {
+                        Some(&RESULT) => {
+                            held.inside.remove(0);
+                            node = up;
+                            continue;
+                        }
+                        // A class is not called, and what holds the value is no function.
+                        Some(_) => self.lost(&held, None),
+                        None => self.done(&held, Act::Called(here(up))),
                     }
                     return;
                 }
-                "new_expression" if is("constructor") => return,
+                "new_expression" if is("constructor") => match held.inside.first() {
+                    Some(&INSTANCE) => {
+                        held.inside.remove(0);
+                        node = up;
+                    }
+                    Some(&(RESULT | ITEM)) => return self.lost(&held, None),
+                    // It makes something of its own from a class the value has.
+                    _ => return,
+                },
                 "arguments" => {
                     let call = tree.parent(up);
                     let index = tree.children(up).position(|a| a == node);
                     return match index {
                         Some(index) => self.argument(here(call), here(node), index, held),
-                        None => self.leaves(&held.path, None),
+                        None => self.lost(&held, None),
                     };
                 }
                 "pair" => {
@@ -384,24 +447,28 @@ impl<'s> Walk<'_, 's> {
                     };
                     held.inside.insert(0, key);
                     node = tree.parent(up);
-                    self.holder_names(here(node), &held);
+                    self.holder_is(here(node), &held);
                 }
                 // A method that gives the value back.
                 "object" | "class_body" if tree.is(node, "method_definition") => {
                     let Some(name) = tree.child(node, "name").map(|n| tree.text(n)) else {
-                        return self.leaves(&held.path, None);
+                        return self.lost(&held, None);
                     };
+                    // `get client() { return api; }` is read and not called.
+                    if held.inside.first() == Some(&RESULT) && is_getter(module, node) {
+                        held.inside.remove(0);
+                    }
                     if kind == "class_body" {
-                        return self.open.push(Open::Key(name, held));
+                        return self.member_of_class(module, here(node), name, held);
                     }
                     held.inside.insert(0, name);
                     node = up;
-                    self.holder_names(here(node), &held);
+                    self.holder_is(here(node), &held);
                 }
                 "object" if tree.is(node, "shorthand_property_identifier") => {
                     held.inside.insert(0, tree.text(node));
                     node = up;
-                    self.holder_names(here(node), &held);
+                    self.holder_is(here(node), &held);
                 }
                 "array" => {
                     if is_watched(module, up) {
@@ -409,29 +476,32 @@ impl<'s> Walk<'_, 's> {
                     }
                     held.inside.insert(0, ITEM);
                     node = up;
-                    self.holder_names(here(node), &held);
+                    self.holder_is(here(node), &held);
                 }
                 "spread_element" => {
                     let around = tree.parent(up);
                     match tree.kind(around) {
                         "object" if held.inside.is_empty() => {
-                            self.found(&held.path, Act::Copied);
-                            if !self.reach.copies || !held.path.is_empty() {
-                                return;
+                            self.done(&held, Act::Copied);
+                            if self.reach.copies && held.path.is_empty() {
+                                self.written_beside(module, here(around), up);
+                            } else {
+                                held.copy();
                             }
-                            self.written_beside(module, here(around), up);
                             node = around;
                         }
                         "object" => node = around,
                         "array" if held.inside.first() == Some(&ITEM) => node = around,
                         "jsx_expression" if held.inside.is_empty() => {
-                            return self.found(&held.path, Act::Copied);
+                            self.done(&held, Act::Copied);
+                            held.copy();
+                            return self.spread_in_markup(module, here(around), held);
                         }
                         "arguments" => {
                             let call = here(tree.parent(around));
-                            return self.leaves(&held.path, Some(call));
+                            return self.lost(&held, Some(call));
                         }
-                        _ => return self.leaves(&held.path, None),
+                        _ => return self.lost(&held, None),
                     }
                 }
                 "variable_declarator" => {
@@ -440,13 +510,13 @@ impl<'s> Walk<'_, 's> {
                     }
                     return match tree.child(up, "name") {
                         Some(name) => self.bind(module, at.file, name, held),
-                        None => self.leaves(&held.path, None),
+                        None => self.lost(&held, None),
                     };
                 }
                 "assignment_pattern" | "object_assignment_pattern" if is("right") => {
                     return match tree.child(up, "left") {
                         Some(name) => self.bind(module, at.file, name, held),
-                        None => self.leaves(&held.path, None),
+                        None => self.lost(&held, None),
                     };
                 }
                 "required_parameter" | "optional_parameter" => {
@@ -455,7 +525,7 @@ impl<'s> Walk<'_, 's> {
                     }
                     return match tree.child(up, "pattern") {
                         Some(name) => self.bind(module, at.file, name, held),
-                        None => self.leaves(&held.path, None),
+                        None => self.lost(&held, None),
                     };
                 }
                 "for_in_statement" => {
@@ -466,7 +536,7 @@ impl<'s> Walk<'_, 's> {
                     return match (held.take(ITEM), tree.child(up, "left")) {
                         _ if keys => {}
                         (Took::It, Some(name)) => self.bind(module, at.file, name, held),
-                        _ => self.leaves(&held.path, None),
+                        _ => self.lost(&held, None),
                     };
                 }
                 "public_field_definition" | "field_definition" => {
@@ -477,9 +547,22 @@ impl<'s> Walk<'_, 's> {
                         .child(up, "name")
                         .or_else(|| tree.child(up, "property"));
                     return match name {
-                        Some(name) => self.open.push(Open::Key(tree.text(name), held)),
-                        None => self.leaves(&held.path, None),
+                        Some(name) => self.member_of_class(module, here(up), tree.text(name), held),
+                        None => self.lost(&held, None),
                     };
+                }
+                "extends_clause" | "class_heritage" if held.inside.first() == Some(&INSTANCE) => {
+                    if let Some(below) = self.program.class_of(here(node)) {
+                        held.inside.remove(0);
+                        self.open.push(Open::Class(below, held));
+                    }
+                    return;
+                }
+                // React makes the instance, and calls what it knows of it.
+                "jsx_opening_element" | "jsx_self_closing_element" | "jsx_closing_element"
+                    if matches!(held.inside.first(), Some(&INSTANCE)) =>
+                {
+                    return;
                 }
                 "return_statement" => match module.function_of(up) {
                     Some(function) => return self.returned(module, here(function), held),
@@ -492,16 +575,13 @@ impl<'s> Walk<'_, 's> {
                     return;
                 }
                 "binary_expression" => {
-                    let operator = tree.child(up, "operator").map_or("", |o| tree.text(o));
-                    let gives = match operator {
-                        "||" | "??" => true,
-                        "&&" => is("right"),
-                        _ => false,
-                    };
-                    if !gives {
-                        return;
+                    match tree.child(up, "operator").map_or("", |o| tree.text(o)) {
+                        "||" | "??" => node = up,
+                        "&&" if is("right") => node = up,
+                        "&&" => return,
+                        operator if only_compares(operator) => return,
+                        _ => return self.lost(&held, None),
                     }
-                    node = up;
                 }
                 "ternary_expression" => {
                     if is("condition") {
@@ -518,15 +598,18 @@ impl<'s> Walk<'_, 's> {
                 "jsx_expression" => {
                     return self.in_markup(module, here(up), held);
                 }
+                "template_substitution" if is_given_to_a_tag(module, up) => {
+                    return self.lost(&held, None);
+                }
                 "object_pattern"
                 | "pair_pattern"
                 | "object_assignment_pattern"
                 | "assignment_pattern" => return,
                 kind if only_looks(kind) || declares(kind) => return,
-                _ => return self.leaves(&held.path, None),
+                _ => return self.lost(&held, None),
             }
         }
-        self.leaves(&held.path, None);
+        self.lost(&held, None);
     }
 
     /// The other members of an object the value is spread into are written to the copy.
@@ -555,13 +638,6 @@ impl<'s> Walk<'_, 's> {
                 _ => ANY,
             };
             self.found(&[key], Act::Written(value.map(here)));
-        }
-    }
-
-    /// The names other files have for an object that holds the value.
-    fn holder_names(&mut self, holder: At, held: &Held<'s>) {
-        for (file, name) in self.program.names_of(holder) {
-            self.open.push(Open::Name(*file, *name, held.clone()));
         }
     }
 
@@ -607,6 +683,21 @@ enum Took {
 }
 
 impl<'s> Held<'s> {
+    /// What is held is a copy from here on.
+    fn copy(&mut self) {
+        self.own = self.own.max(self.path.len() + 1);
+    }
+
+    /// Whether `key` of what holds the value is known to lead to something else. A function, a
+    /// list and a class have members of their own that lead back to it.
+    fn is_beside(&self, key: &str) -> bool {
+        match self.inside.first() {
+            Some(&(RESULT | ITEM)) => matches!(key, "length" | "name" | "displayName"),
+            Some(&INSTANCE) => !matches!(key, "prototype"),
+            _ => true,
+        }
+    }
+
     fn take(&mut self, key: &'s str) -> Took {
         let Some(first) = self.inside.first().copied() else {
             if self.path.len() < MAX_PATH {

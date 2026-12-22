@@ -3,6 +3,7 @@
 
 pub(crate) mod module;
 pub(crate) mod programs;
+pub(crate) mod readers;
 pub(crate) mod tree;
 
 use std::cell::Cell;
@@ -11,6 +12,7 @@ use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use self::module::{is_class, is_function, Binding, Export, Module, Origin, Param, Scoped};
 use self::programs::Programs;
+use self::readers::Readers;
 use self::tree::NodeId;
 use super::app::flow::Found;
 use super::limits::{Work, MAX_FOLLOW, MAX_NODES, MAX_VALUE_STEPS};
@@ -127,6 +129,8 @@ pub(crate) struct Program<'s> {
     keys: OnceLock<HashMap<&'s str, Vec<FileId>>>,
     /// Which files run together. Built on first use.
     programs: OnceLock<Programs>,
+    /// Who reads what a file gives out. Built on first use.
+    readers: OnceLock<Readers<'s>>,
     manifests: Vec<(&'s str, &'s str)>,
     pub(crate) work: Work,
 }
@@ -162,6 +166,7 @@ impl<'s> Program<'s> {
             imports: HashMap::new(),
             keys: OnceLock::new(),
             programs: OnceLock::new(),
+            readers: OnceLock::new(),
             manifests: files
                 .iter()
                 .filter(|(path, _)| path.rsplit('/').next() == Some("package.json"))
@@ -261,7 +266,7 @@ impl<'s> Program<'s> {
     }
 
     /// The class of the repository a class extends.
-    fn base_class(&self, class: At) -> Option<At> {
+    pub(crate) fn base_class(&self, class: At) -> Option<At> {
         let base = self.extended(class)?;
         match self.value(base) {
             Value::Code(base) if is_class(self.kind(base)) => Some(base),
@@ -358,6 +363,11 @@ impl<'s> Program<'s> {
             keys
         });
         keys.get(key).map_or(&[], Vec::as_slice)
+    }
+
+    /// Who reads what a file gives out.
+    pub(crate) fn readers(&self) -> &Readers<'s> {
+        self.readers.get_or_init(|| Readers::read(self))
     }
 
     /// Which files run in one program.
@@ -499,19 +509,26 @@ impl<'s> Program<'s> {
         }
     }
 
-    /// The one module behind `export * from` that has the name. Two that differ show nothing.
     fn star_export(&self, file: FileId, name: &'s str, left: Left<'_>) -> Value<'s> {
+        match self.star_source_in(file, name, left) {
+            Some(only) => self.export(only, name, left),
+            None => Value::Unknown,
+        }
+    }
+
+    pub(crate) fn star_source(&self, file: FileId, name: &str) -> Option<FileId> {
+        fresh(|left| self.star_source_in(file, name, left))
+    }
+
+    /// The one module behind `export * from` that has the name. Two that differ show nothing.
+    fn star_source_in(&self, file: FileId, name: &str, left: Left<'_>) -> Option<FileId> {
         let mut seen: HashSet<FileId> = HashSet::from([file]);
         let mut open = vec![file];
         let mut found: Vec<FileId> = Vec::new();
         while let Some(at) = open.pop() {
-            let Some(module) = self.module(at) else {
-                return Value::Unknown;
-            };
+            let module = self.module(at)?;
             for specifier in &module.star_exports {
-                if left.step().is_none() {
-                    return Value::Unknown;
-                }
+                left.step()?;
                 let Some(next) = self.import(at, specifier).filter(|n| seen.insert(*n)) else {
                     continue;
                 };
@@ -526,8 +543,8 @@ impl<'s> Program<'s> {
             }
         }
         match found.as_slice() {
-            [only] => self.export(*only, name, left),
-            _ => Value::Unknown,
+            [only] => Some(*only),
+            _ => None,
         }
     }
 
@@ -638,7 +655,7 @@ impl<'s> Program<'s> {
     }
 
     /// The class whose body holds `at`.
-    fn class_of(&self, at: At) -> Option<At> {
+    pub(crate) fn class_of(&self, at: At) -> Option<At> {
         let module = self.module(at.file)?;
         let mut node = at.node;
         for _ in 0..super::limits::MAX_SCOPES {
@@ -754,7 +771,8 @@ impl<'s> Program<'s> {
                         _ => return Value::Unknown,
                     }
                 }
-                _ => {}
+                "shorthand_property_identifier" | "method_definition" => {}
+                _ => return Value::Unknown,
             }
         }
         Value::Absent

@@ -88,6 +88,8 @@ pub(crate) struct Module<'s> {
     uses: HashMap<&'s str, Vec<NodeId>>,
     /// Every call and `new`, in document order.
     pub(crate) calls: Vec<NodeId>,
+    /// Every `this` and `super`, in document order.
+    owns: Vec<NodeId>,
     /// Every place a member is read or written, by its key: `x.key` and `x["key"]`.
     members: HashMap<&'s str, Vec<NodeId>>,
     /// Every place a pattern takes a key out: `{ key }` and `{ key: name }`, the node that
@@ -148,6 +150,7 @@ impl<'s> Module<'s> {
             star_exports: Vec::new(),
             uses: HashMap::new(),
             calls: Vec::new(),
+            owns: Vec::new(),
             members: HashMap::new(),
             taken: HashMap::new(),
             by_name: OnceLock::new(),
@@ -196,6 +199,7 @@ impl<'s> Module<'s> {
                     self.uses.entry(name).or_default().push(id);
                 }
                 "call_expression" | "new_expression" => self.calls.push(id),
+                "this" | "super" => self.owns.push(id),
                 "member_expression" => {
                     if let Some(key) = self.tree.child(id, "property") {
                         let key = self.tree.text(key);
@@ -485,6 +489,24 @@ impl<'s> Module<'s> {
         self.tree
             .is(first, "string")
             .then(|| unquote(self.tree.text(first)))
+    }
+
+    /// Whether the module a `require` or an `import()` gives is what a declaration names.
+    pub(crate) fn is_declared_module(&self, call: NodeId) -> bool {
+        let mut node = call;
+        for _ in 0..MAX_SCOPES {
+            let up = self.tree.parent(node);
+            match self.tree.kind(up) {
+                "variable_declarator" => return self.tree.child(up, "value") == Some(node),
+                "parenthesized_expression"
+                | "await_expression"
+                | "as_expression"
+                | "satisfies_expression"
+                | "non_null_expression" => node = up,
+                _ => return false,
+            }
+        }
+        false
     }
 
     /// `node` without the wrappers that do not change a value: parentheses, `await`, `as T`,
@@ -844,6 +866,26 @@ impl<'s> Module<'s> {
     /// Whether the file writes `this.<name>` anywhere.
     pub(crate) fn is_field_written(&self, name: &str) -> bool {
         self.fields_written.contains(name)
+    }
+
+    /// What `name` is declared as at the top of the file, whatever it is given later.
+    pub(crate) fn binding_of_file(&self, name: &'s str) -> Option<&Binding<'s>> {
+        self.bindings.get(&(self.tree.root(), name))
+    }
+
+    /// What the name with this key is declared as, whatever it is given later.
+    pub(crate) fn binding_at(&self, name: Scoped<'s>) -> Option<&Binding<'s>> {
+        self.bindings.get(&name)
+    }
+
+    /// Every `this` and `super` inside `node`.
+    pub(crate) fn owns_in(&self, node: NodeId) -> impl Iterator<Item = NodeId> + use<'_, 's> {
+        let (start, end) = self.tree.span(node);
+        let from = self.owns.partition_point(|n| self.tree.span(*n).0 < start);
+        self.owns[from..]
+            .iter()
+            .copied()
+            .take_while(move |n| self.tree.span(*n).1 <= end)
     }
 
     /// Whether `name`, as seen from `at`, is declared at the top of the file.
