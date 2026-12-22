@@ -51,6 +51,8 @@ pub(crate) const CTRL_ASSIGN: &str = "assign-me";
 pub(crate) const CTRL_SET_PARENT: &str = "set-parent";
 /// The parent issue number box beside "Set parent" (#1097).
 pub(crate) const CTRL_SET_PARENT_INPUT: &str = "set-parent-input";
+/// "Create App" on the Projects home (#1097).
+pub(crate) const CTRL_CREATE_APP: &str = "create-app";
 
 /// Whether one repository's result in a per-repository answer (Apply, Open governance PR, Emit
 /// rules locally) is a delivery refusal: the server marks it with `refused` (#814).

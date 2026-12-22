@@ -215,6 +215,20 @@ pub async fn run_create_app(
     transport: &dyn HttpTransport,
     pusher: &dyn RepoPusher,
 ) -> Result<serde_json::Value, String> {
+    run_create_app_error(state, reqs, transport, pusher)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+/// The same flow as [`run_create_app`], keeping the error as an `anyhow::Error` so a delivery
+/// refusal raised later by the pusher stays findable with [`crate::client_delivery::refusal_in`]
+/// and the route can answer its `409` refusal body.
+pub(crate) async fn run_create_app_error(
+    state: &crate::AppState,
+    reqs: camerata_scaffold::AppRequirements,
+    transport: &dyn HttpTransport,
+    pusher: &dyn RepoPusher,
+) -> anyhow::Result<serde_json::Value> {
     match camerata_scaffold::choose_strategy(&reqs) {
         camerata_scaffold::ScaffoldStrategy::FromScratch { reason } => Ok(serde_json::json!({
             "ok": true,
@@ -222,10 +236,23 @@ pub async fn run_create_app(
             "reason": reason,
         })),
         camerata_scaffold::ScaffoldStrategy::Skeleton => {
-            scaffold_and_register(state, reqs, transport, pusher)
-                .await
-                .map_err(|e| e.to_string())
+            scaffold_and_register(state, reqs, transport, pusher).await
         }
+    }
+}
+
+/// The Create App guard (#785): refuses when the active project is a client engagement or when
+/// the project store cannot be read. With no active project and a readable store it passes, so
+/// the app's own internal project can be made.
+pub fn refuse_create_app(state: &crate::AppState) -> Result<(), crate::client_delivery::Refusal> {
+    if state.projects().active().is_some() {
+        crate::client_delivery::refuse_client_delivery(state.projects(), None)
+    } else if state.projects().repo_listing("owner/repo").is_none() {
+        Err(crate::client_delivery::Refusal(
+            crate::governed_push::HoldReason::EngagementUnknown,
+        ))
+    } else {
+        Ok(())
     }
 }
 
@@ -239,14 +266,7 @@ async fn scaffold_and_register(
     // engagement; the pusher checks again before the push.
     // An unreadable project store refuses too: the new project could not be recorded, and the
     // guard could not tell whose repository this is.
-    if state.projects().active().is_some() {
-        crate::client_delivery::refuse_client_delivery(state.projects(), None)?;
-    } else if state.projects().repo_listing("owner/repo").is_none() {
-        return Err(crate::client_delivery::Refusal(
-            crate::governed_push::HoldReason::EngagementUnknown,
-        )
-        .into());
-    }
+    refuse_create_app(state)?;
     let root = state.settings().workspace_root().ok_or_else(|| {
         anyhow::anyhow!(
             "no workspace folder is set. Pick a workspace folder first (Settings → Workspace), then try again."

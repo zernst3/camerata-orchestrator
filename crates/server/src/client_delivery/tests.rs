@@ -1740,6 +1740,66 @@ async fn run_create_app_on_a_client_engagement_sends_nothing_creates_nothing() {
 }
 
 #[tokio::test]
+async fn the_create_app_route_refuses_a_client_engagement_with_the_refusal_body() {
+    let rig = rig();
+    rig.state.projects.set_active(&rig.client);
+    let (status, json) = call(
+        &rig.state,
+        "/api/apps",
+        serde_json::json!({ "name": "New App", "description": "" }),
+    )
+    .await;
+    assert!(is_refusal(status, &json), "{status} {json}");
+    assert_eq!(json["message"], NOTICE, "{json}");
+    assert_eq!(json["error"], NOTICE, "{json}");
+    assert_eq!(rig.state.projects.list().len(), 2, "no project was created");
+}
+
+/// A pusher that refuses the push with a delivery refusal, the way `push_branch` does when the
+/// repository turns out to belong to a client engagement after the early guard passed.
+struct RefusingPusher;
+
+#[async_trait::async_trait]
+impl crate::create_app::RepoPusher for RefusingPusher {
+    async fn init_commit_and_push(
+        &self,
+        _local_dir: &std::path::Path,
+        _repo_full_name: &str,
+        _token: &str,
+    ) -> anyhow::Result<()> {
+        Err(anyhow::Error::new(super::Refusal(
+            HoldReason::ClientEngagement,
+        )))
+    }
+}
+
+#[tokio::test]
+async fn the_create_app_route_answers_a_pusher_refusal_with_the_refusal_body() {
+    let rig = rig();
+    rig.state.projects.set_active(&rig.internal);
+    let transport = create_app_transport("recorded-own6");
+    let pusher = RefusingPusher;
+    let resp =
+        crate::create_app_with(&rig.state, create_app_requirements(), &transport, &pusher).await;
+    let status = resp.status();
+    let bytes = resp.into_body().collect().await.unwrap().to_bytes();
+    let json: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    assert!(is_refusal(status, &json), "{status} {json}");
+    assert_eq!(json["message"], NOTICE, "{json}");
+    assert_eq!(json["error"], NOTICE, "{json}");
+    assert_eq!(
+        rig.state.projects.list().len(),
+        2,
+        "the failed project is gone"
+    );
+    assert_eq!(
+        rig.state.projects.active().unwrap().id,
+        rig.internal,
+        "the operator is back in the project they were in"
+    );
+}
+
+#[tokio::test]
 async fn run_create_app_on_an_unreadable_project_store_refuses_before_any_request() {
     let rig = rig();
     rig.state.projects.poison_for_test();
