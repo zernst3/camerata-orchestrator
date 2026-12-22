@@ -184,7 +184,7 @@ pub(super) fn RunDeleteSource(
     let mut confirming = use_signal(|| false);
     let mut busy = use_signal(|| false);
     let mut result = use_signal(|| Option::<Result<String, String>>::None);
-    let id = run_id.clone();
+    let id = run_id;
     let confirm = move |_| {
         let id = id.clone();
         busy.set(true);

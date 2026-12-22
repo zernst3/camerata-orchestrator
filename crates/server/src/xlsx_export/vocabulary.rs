@@ -2450,7 +2450,7 @@ mod tests {
         );
         strings.extend([
             words.details_intro.clone(),
-            words.skipped_files_more.clone(),
+            words.skipped_files_more,
             // The reasons Coverage gives for a file it did not read (item 31).
             crate::scan_ledger::SkipReason::ExcludedByAgreement.label(),
             crate::scan_ledger::SkipReason::Oversize.label(),

@@ -418,8 +418,8 @@ pub(crate) fn InspectionSettingsHost(
     let models_loading = models.read().is_none();
     let models = models.read().clone().flatten();
 
-    let write_api = api.clone();
-    let write_id = project_id.clone();
+    let write_api = api;
+    let write_id = project_id;
     let handler = EventHandler::new(move |event: InspectionEvent| match event {
         InspectionEvent::ShowUnused => show_unused.set(true),
         InspectionEvent::BackendSaved(_)
@@ -442,7 +442,7 @@ pub(crate) fn InspectionSettingsHost(
                 return;
             };
             let id = if write_id.is_empty() {
-                current.id.clone()
+                current.id
             } else {
                 write_id.clone()
             };

@@ -16,6 +16,8 @@
 //!
 //! Domain types + pure functions live in `camerata_app_core::routine`; this module owns
 //! the `RoutineStore` (Arc<Mutex> + fs persistence + run engine integration).
+// held for #288: keep the routine clones until that refactor lands.
+#![allow(clippy::redundant_clone)]
 
 pub use camerata_app_core::routine::{
     builtin_templates, default_model, instantiate_from_template, resolve_model, scaffold_prompt,

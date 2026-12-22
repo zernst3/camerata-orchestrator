@@ -426,7 +426,7 @@ fn app() -> Element {
             super::super::scan::RuleOptionsHost {
                 project_id: "p".to_string(),
                 proposed_rules: vec![rule("API-1", "Version the API"), rule("CLEAN-1", "A rule nothing violates")],
-                findings: findings.clone(),
+                findings: findings,
                 repos: vec!["me/api".to_string()],
                 recommendations: HashMap::from([
                     ("API-1".to_string(), recommendation()),

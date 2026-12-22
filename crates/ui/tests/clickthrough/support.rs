@@ -893,7 +893,7 @@ impl Stack {
             server,
             project,
             clone,
-            page: page.clone(),
+            page,
             mount,
             log,
             tab,

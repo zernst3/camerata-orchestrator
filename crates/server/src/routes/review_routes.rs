@@ -678,7 +678,7 @@ pub(crate) async fn set_escalation_budget(
     let settings = ReviewSettings {
         escalation_rate_per_kloc: req.rate_per_kloc,
         escalation_floor: req.floor,
-        over_budget_reasons: req.over_budget_reasons.clone(),
+        over_budget_reasons: req.over_budget_reasons,
         ..project.review
     };
     match state.projects.set_review_settings(&id, settings) {

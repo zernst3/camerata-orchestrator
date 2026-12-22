@@ -673,7 +673,7 @@ mod tests {
         let plan = place_plan(&c, &DecisionState::Confirmed, &BTreeSet::new());
         assert_eq!(plan.seen, c.place_members);
         let req = crate::tree::batch::decision_request(&plan, "reviewed", "run-1").unwrap();
-        assert_eq!(req.seen_members, Some(c.place_members.clone()));
+        assert_eq!(req.seen_members, Some(c.place_members));
     }
 
     #[test]

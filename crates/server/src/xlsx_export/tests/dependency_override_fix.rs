@@ -202,7 +202,7 @@ fn a_saved_override_row_states_the_override_with_no_folder() {
     // folder and still states the override, even with the detected text back on the row.
     let dir = project();
     let first = settled(rows(), &sources(&dir));
-    let mut saved = first.findings.clone();
+    let mut saved = first.findings;
     for f in &mut saved {
         f.fix_specific = Some(detected_fix("orphan", "1.1.0"));
     }

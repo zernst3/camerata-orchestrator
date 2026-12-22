@@ -17,6 +17,7 @@ version = "0.0.0"
 unsafe_code = "deny"
 
 [lints.clippy]
+redundant_clone = "deny"
 unwrap_used = "deny"
 
 [target.'cfg(unix)'.dependencies]

@@ -2048,7 +2048,7 @@ fn a_run_saved_with_raw_picks_reads_back_and_resumes() {
     // An explicit raw pick is compared.
     let old_picked = ModelsRecord {
         calibration: "claude-cal".to_string(),
-        ..old.clone()
+        ..old
     };
     let mut now = models();
     assert!(!old_picked.matches_for_resume(&now));
@@ -2947,7 +2947,7 @@ async fn the_model_the_backend_reported_is_stored_beside_the_requested_one() {
     impl LlmPort for Reports {
         async fn complete(&self, req: LlmRequest) -> anyhow::Result<LlmResponse> {
             let mut r = response("{}", 0.05);
-            r.model = req.model.clone();
+            r.model = req.model;
             r.reported_model = Some("claude-opus-5-5".to_string());
             Ok(r)
         }
@@ -3113,7 +3113,7 @@ struct AnswersAsAsked;
 impl LlmPort for AnswersAsAsked {
     async fn complete(&self, req: LlmRequest) -> anyhow::Result<LlmResponse> {
         let mut r = response(GOOD_STAGE2_REPLY, 0.05);
-        r.model = req.model.clone();
+        r.model = req.model;
         Ok(r)
     }
     async fn complete_streaming(

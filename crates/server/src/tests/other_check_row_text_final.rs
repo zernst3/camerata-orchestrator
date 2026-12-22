@@ -464,7 +464,7 @@ fn two_unchecked_repositories_with_one_finding_each_read_the_plural_in_the_parti
             .iter()
             .find(|r| r.rule_id == RULE)
             .map(|r| r.reason.clone()),
-        Some(want.clone()),
+        Some(want),
         "json/inspection.json"
     );
     // Each repository's own row still reads its own finding, in the singular.

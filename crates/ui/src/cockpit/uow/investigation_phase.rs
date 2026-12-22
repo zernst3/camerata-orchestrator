@@ -186,7 +186,7 @@ pub(in crate::cockpit) fn InvestigationPhaseView(
                     uow_refresh,
                     uows_refresh,
                     active_run,
-                    models: models.clone(),
+                    models: models,
                     invest_model,
                 }
             }
@@ -245,7 +245,7 @@ pub(in crate::cockpit) fn InvestigationPhaseView(
                         class: "btn-run",
                         disabled: chat_sending() || chat_input().trim().is_empty(),
                         onclick: {
-                            let sid = story_id.clone();
+                            let sid = story_id;
                             move |_| {
                             let sid = sid.clone();
                             let msg = chat_input().trim().to_string();
@@ -384,7 +384,6 @@ pub(in crate::cockpit) fn InvestigationPhaseView(
                                             key: "{login}",
                                             class: "uow-mention-option",
                                             onclick: {
-                                                let login = login.clone();
                                                 move |_| {
                                                     let next = apply_mention_selection(&invest_comment_body(), &login);
                                                     invest_comment_body.set(next);
@@ -405,7 +404,7 @@ pub(in crate::cockpit) fn InvestigationPhaseView(
                     "data-control": crate::delivery_notice::CTRL_INVEST_POST_COMMENT,
                     disabled: invest_commenting(),
                     onclick: {
-                        let wid = story_work_item_id.clone();
+                        let wid = story_work_item_id;
                         move |_| {
                             let wid = wid.clone();
                             let body = invest_comment_body();

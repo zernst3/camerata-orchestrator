@@ -1879,7 +1879,7 @@ mod tests {
         };
         {
             let mut inner = reg.inner.lock().unwrap();
-            inner.openrouter_cache = Some(vec![fake_entry.clone()]);
+            inner.openrouter_cache = Some(vec![fake_entry]);
         }
         let all = reg.all_entries();
         let or_entries: Vec<_> = all.iter().filter(|e| e.provider == "openrouter").collect();

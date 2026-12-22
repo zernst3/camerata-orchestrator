@@ -675,7 +675,6 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
     {
         let report = report.clone();
         let review_save = review.clone();
-        let save_queue = save_queue.clone();
         let decision_bridge_save = decision_bridge.clone();
         use_effect(move || {
             // Track every persisted slice so the effect re-runs on any change.
@@ -906,7 +905,7 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
                 button {
                     class: "btn-run",
                     onclick: {
-                        let bridge = decision_bridge.clone();
+                        let bridge = decision_bridge;
                         move |_| {
                             let bridge = bridge.clone();
                             spawn(async move {
@@ -1074,13 +1073,13 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
                         &dialog.destination,
                     ),
                 };
-                let typed = dialog.typed.clone();
+                let typed = dialog.typed;
                 let commit_plan = plan.clone();
                 let project_id_commit = project_id.clone();
                 rsx! {
                     ConventionCommitDialog {
                         plan,
-                        typed: typed.clone(),
+                        typed: typed,
                         busy: committing(),
                         on_typed: Callback::new(move |v: String| {
                             if let Some(d) = commit_dialog.write().as_mut() {
@@ -1389,13 +1388,13 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
                 let actual_repo = viewed_repo();
                 let (visible_customs, all_customs, custom_sig) = {
                     let cust = custom_rules.read();
-                    let all_repos = report.repos.clone();
+                    let all_repos = &report.repos;
                     let visible: Vec<ProposedRuleView> = cust
                         .iter()
                         .filter(|c| c.is_global() || c.domain.trim() == actual_repo)
-                        .map(|c| c.to_proposed(&all_repos))
+                        .map(|c| c.to_proposed(all_repos))
                         .collect();
-                    let all: Vec<ProposedRuleView> = cust.iter().map(|c| c.to_proposed(&all_repos)).collect();
+                    let all: Vec<ProposedRuleView> = cust.iter().map(|c| c.to_proposed(all_repos)).collect();
                     let sig = cust.iter().map(|c| format!("{}\u{1}{}", c.name, c.domain)).collect::<Vec<_>>().join("\u{2}");
                     (visible, all, sig)
                 };
@@ -1414,8 +1413,8 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
                         repo_selection,
                         findings: findings.clone(),
                         auditing: auditing(),
-                        scan_block: scan_blocked.clone(),
-                        over_limit: over_limit.clone(),
+                        scan_block: scan_blocked,
+                        over_limit: over_limit,
                         floor_on: checks().flags().1,
                         on_exclude: {
                             let exclude_pid = project_id.clone();
@@ -1529,7 +1528,7 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
                         pending_start.set(None);
                     },
                     run_mode: audit_mode(),
-                    recommended_mode: recommended_mode.clone(),
+                    recommended_mode: recommended_mode,
                     on_run_mode: move |m: String| {
                         audit_mode.set(m);
                         preflight.set(None);
@@ -1700,7 +1699,7 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
                                     // was written at least once).
                                     let cache_active = u.cache_read_input_tokens > 0
                                         || u.cache_creation_input_tokens > 0;
-                                    let est_was = estimate.short.clone();
+                                    let est_was = estimate.short;
                                     rsx! {
                                         div { class: "audit-cost",
                                             div { class: "audit-cost-main",
@@ -1723,7 +1722,7 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
                                     }
                                 }
                             } else {
-                                InspectionEstimate { block: estimate.block.clone() }
+                                InspectionEstimate { block: estimate.block }
                             }
                         }
                     }
@@ -1990,11 +1989,11 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
                                 key: "{audit_stamp}",
                                 project_id: project_id.clone(),
                                 proposed_rules: report.proposed_rules.clone(),
-                                findings: findings.clone(),
+                                findings: findings,
                                 repos: report.repos.clone(),
                                 recommendations,
                                 audit,
-                                conventions: convention_records.clone(),
+                                conventions: convention_records,
                                     // Single-select over the triage tables, each with a live count. The set
                                     // and its order come from `TriageState::all()` and the count from
                                     // `TriageCounts::of`, so a disposition can never exist without a tab or
@@ -2050,18 +2049,18 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
                                                 key: "{triage_view().label()}",
                                                 findings: queue_findings.clone(),
                                                 repos: report.repos.clone(),
-                                                descriptions: descriptions.clone(),
+                                                descriptions: descriptions,
                                                 triage_view: triage_view(),
                                                 dispositions,
                                                 order_preset,
                                                 on_open_hub: Callback::new(move |r: RuleHubRequest| hub_open.set(Some(r))),
                                                 queue_rule_filter,
                                                 audited_shas: sha_choice.shas.clone(),
-                                                sha_conflicts: sha_choice.conflicts.clone(),
+                                                sha_conflicts: sha_choice.conflicts,
                                                 audited_origins: audited_origins(&report, audited.as_ref()),
                                                 project_id: project_id.clone(),
                                                 counts: Some(triage_counts),
-                                                review: Some(review.clone()),
+                                                review: Some(review),
                                                 on_open_stats: {
                                                     let advisory_pid = project_id.clone();
                                                     Callback::new(move |()| {
@@ -2096,7 +2095,7 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
                         only_unopened: unopened_only(),
                         on_clear_filter: Callback::new(move |()| unopened_only.set(false)),
                         on_toggle: {
-                            let rows = findings.clone();
+                            let rows = findings;
                             Callback::new(move |key: String| {
                                 // A convention that differs from the rule's default is off until
                                 // ticked, so the toggle goes through the convention itself.
@@ -2130,7 +2129,7 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
                 } else if kind_view() == KindSurface::NoConvention {
                     NoConventionPanel {
                         findings: findings_on_surface(&findings, KindSurface::NoConvention),
-                        conventions: convention_records.clone(),
+                        conventions: convention_records,
                         rulings_unread,
                         on_ruling: {
                             let project_id = project_id.clone();
@@ -2177,7 +2176,7 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
                     // QUEUE rows only. Process commits dispositions (baseline waivers,
                     // tickets); an informational row has no disposition to commit, and
                     // including one could only produce a waiver for a compliment.
-                    let findings_for_process = queue_findings.clone();
+                    let findings_for_process = queue_findings;
                     rsx! {
                     ProcessGate {
                         counts: triage_counts,
@@ -2410,7 +2409,7 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
                             // Placed at the bottom of the deep-tier panel so it's visible after
                             // reviewing the findings. Project id comes from the active project.
                             {
-                                let pid_export = project_id.clone();
+                                let pid_export = project_id;
                                 rsx! {
                                     DeepReportExportPanel {
                                         project_id: pid_export,

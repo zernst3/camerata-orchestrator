@@ -376,7 +376,7 @@ pub(in crate::cockpit) fn PreflightPanel(
                     } else if key_text.is_some() {
                         PREFLIGHT_KEY_MISSING_ID.to_string()
                     },
-                    title: refusal_text.clone().or(key_text).unwrap_or_default(),
+                    title: refusal_text.or(key_text).unwrap_or_default(),
                     onclick: move |_| {
                         if allowed {
                             on_start.call(());

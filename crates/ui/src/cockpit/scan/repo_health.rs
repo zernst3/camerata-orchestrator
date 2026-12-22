@@ -185,7 +185,7 @@ pub(in crate::cockpit) fn RepoHealthPanel(project_id: String) -> Element {
                                         _ => String::new(),
                                     };
                                     let (use_repo, use_project) = (repo.clone(), project_id.clone());
-                                    let (all_repo, all_project) = (repo.clone(), project_id.clone());
+                                    let (all_repo, all_project) = (repo, project_id.clone());
                                     rsx! {
                                         super::repo_picker::PathNoticeView {
                                             notice: current,
@@ -414,7 +414,7 @@ pub(super) fn FindingCodeContext(
         .unwrap_or("")
         .trim()
         .to_string();
-    let f = finding.clone();
+    let f = finding;
     let ctx_res = use_resource(move || {
         let f = f.clone();
         let expect_line = expect_line.clone();
@@ -583,7 +583,7 @@ pub(super) async fn fetch_finding_fix(rule_id: &str) -> Option<FindingFixView> {
 /// panics.
 #[component]
 pub(super) fn FindingRecommendedFix(rule_id: String) -> Element {
-    let rid = rule_id.clone();
+    let rid = rule_id;
     let fix_res = use_resource(move || {
         let rid = rid.clone();
         async move { fetch_finding_fix(&rid).await }

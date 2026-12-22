@@ -269,7 +269,7 @@ pub(in crate::cockpit) fn RuleOptionsHost(
         pending_count,
     });
 
-    let pid_for_rescan = project_id.clone();
+    let pid_for_rescan = project_id;
     let on_rescan = move |()| {
         // Filtered to rules still in scope.
         let in_scope: Vec<String> = entries
@@ -426,7 +426,7 @@ pub(in crate::cockpit) fn OptionPopover(rule_id: String, group_slug: String) -> 
     // No effect is involved, so nothing re-runs after the popover opens.
     let mut button_el = use_signal(|| None::<std::rc::Rc<MountedData>>);
     let mut place = use_signal(|| (PopoverPlace::below(0.0, 600.0), 0.0_f64));
-    let change_for_click = change_id.clone();
+    let change_for_click = change_id;
     rsx! {
         span {
             class: "queue-opt",
@@ -491,7 +491,7 @@ pub(in crate::cockpit) fn OptionPopover(rule_id: String, group_slug: String) -> 
                     role: "dialog",
                     "aria-label": "Options for {rule_id}",
                     RuleAlternativeControls {
-                        row: row.clone(),
+                        row: row,
                         on_why: Callback::new(move |()| ctx.on_why.call(why_rule.clone())),
                         on_pick: Callback::new(move |picked: String| {
                             ctx.on_pick.call((pick_rule.clone(), picked));
@@ -697,7 +697,7 @@ fn RuleOptionEvidenceCell(rule_id: String) -> Element {
     let Some(row) = ctx.entry(&rule_id) else {
         return rsx! {};
     };
-    let Some(ev) = row.evidence.clone() else {
+    let Some(ev) = row.evidence else {
         return rsx! {};
     };
     rsx! {

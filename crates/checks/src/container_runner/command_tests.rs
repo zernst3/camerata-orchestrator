@@ -162,7 +162,7 @@ fn the_guard_catches_every_way_of_passing_environment() {
 fn the_guard_reads_only_the_options_before_the_image() {
     // `-e` after the image is the client's own shell command, not a container option.
     let args = args(Phase::Test);
-    let mut with_shell_e = args.clone();
+    let mut with_shell_e = args;
     with_shell_e.push("-e".to_string());
     assert_eq!(forbidden_arg(&with_shell_e), None);
 }
@@ -333,7 +333,7 @@ fn the_guard_refuses_an_unlimited_or_missing_process_limit() {
         assert_eq!(forbidden_arg(&args), Some(bad), "{args:?}");
     }
     // An option list with no process limit at all is refused: a fork bomb would stall the engine.
-    let mut args = base.clone();
+    let mut args = base;
     let at = args.iter().position(|a| a == "--pids-limit").unwrap();
     args.drain(at..at + 2);
     assert_eq!(forbidden_arg(&args), Some("--pids-limit"), "{args:?}");

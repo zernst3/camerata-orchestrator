@@ -272,7 +272,7 @@ fn a_ledger_saved_before_the_binary_group_keeps_its_wording() {
     );
     let new = UnrecognizedTypeCount {
         binary: true,
-        ..old.clone()
+        ..old
     };
     assert_eq!(
         type_line_in_group(new.group(), &new.extension, new.files),

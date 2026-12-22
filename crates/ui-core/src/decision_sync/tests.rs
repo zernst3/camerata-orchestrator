@@ -589,7 +589,7 @@ fn the_outcome_says_which_stored_decisions_replaced_a_stale_one() {
         ("k3", disp(TriageState::Confirmed, "")),
     ]);
     let out = sync(&bridge, &store, &screen);
-    let mut posted = out.posted.clone();
+    let mut posted = out.posted;
     posted.sort();
     assert_eq!(
         posted,
