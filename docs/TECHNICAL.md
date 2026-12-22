@@ -2676,10 +2676,12 @@ One place that many parts reach names the first 25 and counts the rest in one en
 is handed on is followed as a whole when it holds functions, so such a connection is `derived` and
 may be more than what runs. When a name can be one of two clients or tables, both are `derived`. A
 job belongs to itself: code that only hands it on, such as the address that serves Inngest, gets
-none of its connections. What runs before a handler belongs to its address: `app.use` and `addHook` as
-far as they are registered before it (`Route::in_front`, 100 for one router and the rest is said) and
-`middleware.ts` or `proxy.ts` of Next.js for each page and address its `matcher` lets through
-(`fronts.rs`). `tests/apps.rs` holds one small app for each of these with everything the
+none of its connections. What runs before a handler belongs to its address: `app.use` as
+far as it is registered before it, `addHook` of Fastify for its whole scope, what a function puts on a
+router that is handed to it (`routers/before.rs`, 100 functions for one router and the rest is said)
+and `middleware.ts` or `proxy.ts` of Next.js for each page and address its `matcher` lets through
+(`fronts.rs`). A second table that only a filter names is not said yet: `where: { items: { some } }` of
+Prisma, `$lookup` of MongoDB and a `findMany(args)` whose `args` are open. `tests/apps.rs` holds one small app for each of these with everything the
 map must give and say. Add an app there first when a new way to hide a call turns up.
 
 - **Nothing is silent.** A language, a framework or a file that is not read, a name that is put

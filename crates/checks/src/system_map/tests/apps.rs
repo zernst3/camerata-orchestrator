@@ -12,6 +12,7 @@ struct App {
 }
 
 const NEXT: (&str, &str) = ("package.json", r#"{ "dependencies": { "next": "15" } }"#);
+const FASTIFY: (&str, &str) = ("package.json", r#"{ "dependencies": { "fastify": "5" } }"#);
 const EXPRESS: (&str, &str) = ("package.json", r#"{ "dependencies": { "express": "4" } }"#);
 const HONO: (&str, &str) = ("package.json", r#"{ "dependencies": { "hono": "4" } }"#);
 /// Code that two parts reach: the plain address keeps the use from being one that nobody reaches.
@@ -1542,4 +1543,111 @@ fn a_document_out_of_a_list_belongs_to_the_model_of_the_query() {
             &["action_not_shown writes store o.deleteOne @ app/api/x/route.ts:4 x1"],
         ),
     ]);
+}
+
+#[test]
+fn what_runs_before_an_address_is_there_beside_another_caller() {
+    const AUTH: (&str, &str) = (
+        "auth.ts",
+        "export async function auth(a, b) { await fetch('https://auth.example/a'); }",
+    );
+    check(&[
+        App {
+            name: "a router with a function in front, beside a login",
+            files: &[
+                EXPRESS,
+                AUTH,
+                (
+                    "server.ts",
+                    "import express from 'express';\nimport { auth } from './auth';\nconst app = express();\n\
+                     const r = express.Router();\nr.use(auth);\nr.get('/a', (q, s) => s.json(1));\n\
+                     app.use('/r', r);\napp.post('/login', auth, (q, s) => s.json(1));\napp.listen(1);",
+                ),
+            ],
+            links: &[
+                "GET /r/a calls auth.example @ auth.ts:1 derived",
+                "POST /login calls auth.example @ auth.ts:1 derived",
+            ],
+            said: &[],
+        },
+        App {
+            name: "a hook of Fastify after its address, and one in a plugin of its own",
+            files: &[
+                FASTIFY,
+                AUTH,
+                (
+                    "server.ts",
+                    "import Fastify from 'fastify';\nimport { auth } from './auth';\nconst app = Fastify();\n\
+                     async function log() { await fetch('https://log.example/a'); }\n\
+                     app.get('/a', async () => 1);\napp.addHook('onRequest', auth);\n\
+                     app.register(async (own) => { own.addHook('preHandler', log); own.get('/b', async () => 1); });\n\
+                     app.listen({ port: 1 });",
+                ),
+            ],
+            links: &[
+                "GET /a calls auth.example @ auth.ts:1 derived",
+                "GET /b calls auth.example @ auth.ts:1 derived",
+                "GET /b calls log.example @ server.ts:4 derived",
+            ],
+            said: &[],
+        },
+        App {
+            name: "a hook of a plugin that fastify-plugin opens to the app",
+            files: &[
+                FASTIFY,
+                AUTH,
+                (
+                    "server.ts",
+                    "import Fastify from 'fastify';\nimport fp from 'fastify-plugin';\nimport { auth } from './auth';\n\
+                     const app = Fastify();\nconst guard = fp(async (own) => { own.addHook('onRequest', auth); });\n\
+                     app.register(guard);\napp.get('/a', async () => 1);\n\
+                     app.post('/login', { preHandler: auth }, async () => 1);\napp.listen({ port: 1 });",
+                ),
+            ],
+            links: &[
+                "GET /a calls auth.example @ auth.ts:1 derived",
+                "POST /login calls auth.example @ auth.ts:1 derived",
+            ],
+            said: &[],
+        },
+        App {
+            name: "a function that sets up the app it gets",
+            files: &[
+                EXPRESS,
+                AUTH,
+                (
+                    "server.ts",
+                    "import express from 'express';\nimport { auth } from './auth';\nconst app = express();\n\
+                     function setup(server) { server.use('/a', auth); }\n\
+                     app.get('/a/early', (q, s) => s.json(1));\nsetup(app);\n\
+                     app.get('/a/b', (q, s) => s.json(1));\napp.get('/c', (q, s) => s.json(1));\n\
+                     app.post('/login', auth, (q, s) => s.json(1));\napp.listen(1);",
+                ),
+            ],
+            links: &[
+                "GET /a/b calls auth.example @ auth.ts:1 derived",
+                "POST /login calls auth.example @ auth.ts:1 derived",
+            ],
+            said: &[],
+        },
+    ]);
+}
+
+#[test]
+fn functions_that_hand_a_router_to_each_other_end_and_are_said() {
+    let mut text = "import express from 'express';\nconst app = express();\n".to_string();
+    for i in 0..30 {
+        let next = (i + 1) % 30;
+        text.push_str(&format!(
+            "function f{i}(a) {{ a.use((q, r, n) => {{ fetch('https://x{i}.example/a'); n(); }}); f{next}(a); f{next}(a); }}\n"
+        ));
+    }
+    text.push_str("f0(app);\napp.get('/a', (q, r) => r.json(1));\napp.listen(1);");
+    let map = map_of(&[EXPRESS, ("server.ts", &text)]);
+    let said = super::gaps(&map);
+    assert!(
+        said.iter()
+            .any(|g| g.starts_with("framework_not_read endpoint Express")),
+        "{said:#?}"
+    );
 }

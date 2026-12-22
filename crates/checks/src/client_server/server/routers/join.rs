@@ -2,7 +2,7 @@
 
 use std::collections::HashSet;
 
-use super::before::{holds, MAX_IN_FRONT};
+use super::before::{holds, MAX_IN_FRONT, MAX_LOOKED_AT};
 use super::effects::Effect;
 use super::forms::is_router_parameter;
 use super::served::only_in_development;
@@ -209,6 +209,7 @@ impl<'s> Routers<'_, 's> {
             server.changes.push((Pattern::default(), Changes::ALL));
         }
         let mut visits = 0;
+        let mut left = MAX_LOOKED_AT;
         while let Some((key, kind, prefix, depth, fronts)) = open.pop() {
             reached.insert(key.clone());
             visits += 1;
@@ -235,20 +236,19 @@ impl<'s> Routers<'_, 's> {
             let calls = self.calls.get(&key).map_or(&[][..], Vec::as_slice);
             let mut own: Vec<(&Registration<'s>, Pattern, At)> = Vec::new();
             for call in calls {
-                let prefix = prefix.join(&call.view.prefix);
-                let more = self.in_front(call, kind).into_iter();
+                let more = self.all_in_front(call, kind, &mut left).into_iter();
                 own.extend(more.map(|(below, at)| (call, prefix.join(&below), at)));
-                if own.len() + fronts.len() > MAX_IN_FRONT {
+                if left == 0 || own.len() + fronts.len() > MAX_IN_FRONT {
                     own.truncate(MAX_IN_FRONT);
                     let place = Some(Place::of(self.program, call.call));
-                    let opening = Opening::new(prefix, OpenReason::NotRead, place);
+                    let opening = Opening::new(prefix.clone(), OpenReason::NotRead, place);
                     server.opens.push(opening);
                     break;
                 }
             }
             for call in calls {
                 let prefix = prefix.join(&call.view.prefix);
-                let earlier = own.iter().filter(|(f, _, _)| self.precedes(f, call));
+                let earlier = own.iter().filter(|(f, _, _)| self.precedes(f, call, kind));
                 let mut fronts = fronts.clone();
                 fronts.extend(earlier.map(|(_, below, at)| (below.clone(), *at)));
                 fronts.truncate(MAX_IN_FRONT);

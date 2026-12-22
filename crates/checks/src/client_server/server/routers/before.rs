@@ -1,11 +1,15 @@
 //! The code that runs before the handler of an address: what `use` and `addHook` put there.
 
+use super::effects::Effect;
 use super::{Kind, Registration, Routers, Shown, What};
+use crate::client_server::limits::MAX_MOUNTS;
 use crate::client_server::server::pattern::{Part, Pattern};
-use crate::client_server::syntax::{At, Program};
+use crate::client_server::syntax::{At, Program, Value};
 
 /// Functions that stand in front of one address.
 pub(super) const MAX_IN_FRONT: usize = 100;
+/// Calls that are looked at for one server to find them.
+pub(super) const MAX_LOOKED_AT: usize = 200_000;
 
 impl<'s> Routers<'_, 's> {
     /// What `app.use("/admin", auth)` or `addHook("onRequest", auth)` puts in front of the
@@ -47,9 +51,70 @@ impl<'s> Routers<'_, 's> {
         out
     }
 
+    /// The same with what a function puts on a router that is handed to it: `setup(app)`, and
+    /// `app.register(fp(plugin))` of Fastify. `left` counts the calls that are looked at.
+    pub(super) fn all_in_front(
+        &self,
+        call: &Registration<'s>,
+        kind: Kind,
+        left: &mut usize,
+    ) -> Vec<(Pattern, At)> {
+        let mut out = Vec::new();
+        let mut open = vec![(call, Pattern::default(), 0)];
+        while let Some((call, prefix, depth)) = open.pop() {
+            let Some(rest) = left.checked_sub(1) else {
+                break;
+            };
+            *left = rest;
+            let prefix = prefix.join(&call.view.prefix);
+            let own = self.in_front(call, kind).into_iter();
+            out.extend(own.map(|(below, at)| (prefix.join(&below), at)));
+            if depth >= MAX_MOUNTS || !self.is_handed(call) {
+                continue;
+            }
+            for effect in self.effects(call, kind) {
+                if let Effect::Mount { below, child } = effect {
+                    let below = prefix.join(&below);
+                    let calls = self.calls.get(&child).into_iter().flatten();
+                    open.extend(calls.rev().map(|c| (c, below.clone(), depth + 1)));
+                }
+            }
+        }
+        out
+    }
+
+    /// Whether the call gives the router itself to a function, and no part of it.
+    fn is_handed(&self, call: &Registration<'s>) -> bool {
+        match call.what {
+            What::Hands(_) => true,
+            What::Member("register") => {
+                let module = self.program.module(call.call.file);
+                let plugin = module.and_then(|m| m.arguments(call.call.node).into_iter().next());
+                plugin.is_some_and(|node| {
+                    let file = call.call.file;
+                    let plugin = self.program.loaded(At { file, node });
+                    matches!(plugin, Value::Code(at) if self.program.kind(at) == "call_expression")
+                })
+            }
+            _ => false,
+        }
+    }
+
     /// Whether `front` is registered before `call`. The last call of a chain stands around the ones
     /// before it, so the end tells. In two files the code does not show it: then it may be.
-    pub(super) fn precedes(&self, front: &Registration<'s>, call: &Registration<'s>) -> bool {
+    /// A hook of Fastify runs for the addresses before it as well.
+    pub(super) fn precedes(
+        &self,
+        front: &Registration<'s>,
+        call: &Registration<'s>,
+        kind: Kind,
+    ) -> bool {
+        if front.call == call.call {
+            return false;
+        }
+        if kind == Kind::Fastify {
+            return true;
+        }
         let end = |at: At| {
             let module = self.program.module(at.file);
             module.map_or(0, |m| m.tree.span(at.node).1)
