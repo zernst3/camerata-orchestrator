@@ -194,6 +194,12 @@ pub(in crate::cockpit) fn OnboardView(connection: Option<ProviderView>) -> Eleme
     // The scan result lives in app-scope context so it survives leaving + returning to this
     // view (a running audit job keeps going server-side; the scan shouldn't vanish).
     let mut scan = use_context::<Signal<Option<ScanReportView>>>();
+    // Whether that scan is the saved inspection the project opened on (#1556). The cockpit
+    // provides it next to the scan; a screen mounted without it (a test harness) keeps its own.
+    let own_opened_on_saved = use_signal(|| false);
+    let mut opened_on_saved = try_use_context::<OpenedOnSavedInspection>()
+        .map(|c| c.0)
+        .unwrap_or(own_opened_on_saved);
     let mut scanning = use_signal(|| false);
     let connected = connection.as_ref().map(|c| c.live).unwrap_or(false);
     // The part of the project's deleted-source block that touches the repos listed to scan.
@@ -272,6 +278,7 @@ pub(in crate::cockpit) fn OnboardView(connection: Option<ProviderView>) -> Eleme
                     active_audit_job.set(Some(jid.clone()));
                     repo.set(repos.join("\n"));
                     if let Some(report) = scan_repos(&repos).await {
+                        opened_on_saved.set(false);
                         scan.set(Some(report));
                     }
                     super::saved_inspections::wait_for_audit_job(&jid).await;
@@ -339,6 +346,7 @@ pub(in crate::cockpit) fn OnboardView(connection: Option<ProviderView>) -> Eleme
                 if repo.peek().trim().is_empty() {
                     repo.set(draft.scan.repos.join("\n"));
                 }
+                opened_on_saved.set(!draft.asks_to_continue());
                 scan.set(Some(draft.scan));
             }
         }
@@ -450,8 +458,10 @@ pub(in crate::cockpit) fn OnboardView(connection: Option<ProviderView>) -> Eleme
 
             // ── Brownfield path: browse existing repos + scan ─────────────────
             if path() == OnboardPath::Brownfield {
-                // A saved inspection to finish comes before starting another.
-                if scan().is_none() {
+                // A saved inspection to finish comes before starting another. A project that
+                // opened on its latest finished inspection (#1556) keeps the panel too: a later
+                // run that was interrupted, or a command line run to import, stays in reach.
+                if scan().is_none() || opened_on_saved() {
                     super::saved_inspections::SavedInspectionsPanel {
                         saved: saved.clone(),
                         plan: saved_plan(),
@@ -519,6 +529,7 @@ pub(in crate::cockpit) fn OnboardView(connection: Option<ProviderView>) -> Eleme
                             scanning.set(true);
                             spawn(async move {
                                 clear_onboarding_draft().await;
+                                opened_on_saved.set(false);
                                 scan.set(scan_repos(&repos).await);
                                 scanning.set(false);
                             });

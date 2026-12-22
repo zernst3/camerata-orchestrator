@@ -352,7 +352,15 @@ A **project** holds its repos, ruleset and onboarded state. From the **Projects*
 - **Create** a project (just a name to start).
 - **Open** one (the project tabs only appear inside a project). If the project has an onboarding
   that was not finished, a dialog called **Onboarding in progress** asks whether to **Continue where
-  you left off** or **Start over** (start over throws away the unfinished draft only).
+  you left off** or **Start over** (start over throws away the unfinished draft only). A project
+  with no onboarding draft but a finished saved inspection (for example one run from the command
+  line, or a data folder from another build) opens straight onto that inspection's results, the
+  latest when there are several: the **Findings** heading, its kind tabs and the **Review** button,
+  with no dialog and no other step (§3a). It goes on opening that way after the review is worked
+  on. A finished inspection is not brought back over a **Start over** made after it finished, and
+  not while an inspection of the project is running. A later run that needs attention (an
+  interrupted run with **Run what remains**, or a command line run to import) is still listed above
+  the results.
 - **Export** the open project: a single, **path-free** `camerata-project-<name>.json` containing
   that project's repos (`owner/repo`), ruleset, which repos are onboarded, its settings and the
   Run limits that travel (§17, Limits). It does **not** include local paths, the operator's
@@ -1508,7 +1516,10 @@ Design rationale: [`decisions/2026-06-15_brownfield_onboarding_flow.md`](decisio
 The review screen is where the operator reads what the inspection found and rules on it. Nothing
 reaches a client package until the operator has done this. Every word below is the screen's own.
 
-**How to open it.** Run a scan (§3, §3c) or open a saved inspection. Under the **Findings** heading
+**How to open it.** Run a scan (§3, §3c) or open a project that has a finished inspection. With no
+onboarding draft it opens on the latest inspection's results with no other step; with a draft of
+the operator's own, **Continue where you left off** comes first (§1, **Open**). Under the
+**Findings** heading
 a row of kind tabs appears (**Queue**, **Conventions**, **No convention**, **Not assessed**, and
 **Patterns across services** for a project of several repos). Beside them a **Review** button
 (hover text: "The tree of groups: decide a whole group at once, with the exceptions listed.") opens

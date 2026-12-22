@@ -307,6 +307,66 @@ fn a_draft_with_no_discard_stamp_still_adopts() {
     assert!(store.adopt_audit("p1", &repos(&["a/b"]), T1, || run(T1)));
 }
 
+// ── opening_draft (#1556): no draft, a finished inspection ──────────────────────────────────
+
+#[test]
+fn a_project_with_no_draft_opens_on_its_finished_inspection() {
+    let store = DraftStore::new();
+    assert_eq!(store.opening_draft("p1", T1, || run(T1)), Some(run(T1)));
+    assert!(store.load("p1").is_none(), "nothing is stored");
+}
+
+#[test]
+fn a_project_with_a_draft_is_not_given_an_opening_draft() {
+    let store = DraftStore::new();
+    store.save("p1", draft_of(&["a/b"]));
+    let built = std::cell::Cell::new(false);
+    assert!(store
+        .opening_draft("p1", T1, || {
+            built.set(true);
+            run(T1)
+        })
+        .is_none());
+    assert!(!built.get(), "the inspection is not even serialized");
+}
+
+#[test]
+fn an_inspection_that_finished_before_a_discard_is_not_opened_and_a_later_one_is() {
+    let store = DraftStore::new();
+    store.clear_at("p1", "2026-11-19T10:30:00Z");
+    assert!(store.opening_draft("p1", T1, || run(T1)).is_none());
+    assert!(
+        store
+            .opening_draft("p1", "unparseable", || run(T1))
+            .is_none(),
+        "no readable time, after a discard"
+    );
+    assert_eq!(store.opening_draft("p1", T2, || run(T2)), Some(run(T2)));
+    // Another project's discard says nothing about this one.
+    assert!(store.opening_draft("p2", T1, || run(T1)).is_some());
+}
+
+#[test]
+fn the_opening_draft_is_the_report_as_both_the_scan_and_the_review() {
+    let mut report = crate::onboard::ScanReport::gated(&["a/b".to_string()]);
+    report.findings = vec![crate::onboard::Finding {
+        repo: "a/b".to_string(),
+        path: "src/x.rs".to_string(),
+        line: 3,
+        rule_id: "R-1".to_string(),
+        ..crate::onboard::Finding::default()
+    }];
+    let draft = super::draft::draft_from_inspection("insp-1", &report);
+    assert_eq!(draft["from_inspection"], "insp-1");
+    assert_eq!(draft["audit_adopted"], true);
+    assert_eq!(draft["audit"]["findings"].as_array().map(Vec::len), Some(1));
+    assert_eq!(draft["scan"]["repos"], serde_json::json!(["a/b"]));
+    // Not trimmed: a scan with no findings, no file read and a message (this one is the gated
+    // report's, as a seeded inspection's is) reads as a refused scan on the screen.
+    assert_eq!(draft["scan"], draft["audit"]);
+    assert_eq!(draft["audit"], serde_json::to_value(&report).unwrap());
+}
+
 fn set_mode(path: &std::path::Path, mode: u32) {
     use std::os::unix::fs::PermissionsExt;
     std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();

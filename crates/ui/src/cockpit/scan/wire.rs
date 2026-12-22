@@ -793,6 +793,22 @@ pub(in crate::cockpit) struct OnboardingDraft {
     /// this build does not know reads as an empty log, so the scan and the dispositions still load.
     #[serde(default)]
     pub review_log: camerata_ui_core::review_timer::SavedReviewLog,
+    /// The saved inspection this draft was opened from (#1556): set by the server when a project
+    /// with a finished inspection and no draft is opened, and kept by the screen when it saves the
+    /// draft while showing that inspection. A draft with it opens straight onto its results: there
+    /// is no unfinished onboarding to continue or throw away. `None` for a draft the operator's own
+    /// scan began. Left out of the saved draft when `None`, so older drafts read the same.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from_inspection: Option<String>,
+}
+
+impl OnboardingDraft {
+    /// Whether opening the project asks "Continue where you left off, or start over?" first. Only
+    /// a draft the operator's own scan began asks; one opened from a saved inspection
+    /// ([`Self::from_inspection`]) opens straight onto that inspection's results (#1556).
+    pub(in crate::cockpit) fn asks_to_continue(&self) -> bool {
+        self.from_inspection.is_none()
+    }
 }
 
 /// Why the saved onboarding draft could not be loaded, in words for the operator.

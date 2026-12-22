@@ -372,6 +372,8 @@ pub fn CockpitApp() -> Element {
     // poll, re-show the scan) when the user returns to Onboard instead of losing it.
     let onboard_scan = use_signal(|| Option::<ScanReportView>::None);
     use_context_provider(|| onboard_scan);
+    let opened_on_saved = OpenedOnSavedInspection(use_signal(|| false));
+    use_context_provider(|| opened_on_saved);
     let active_audit_job = use_signal(|| Option::<String>::None);
     use_context_provider(|| active_audit_job);
     // The rule file the Rules screen opens at (#816): the Start inspection error band's Show sets
