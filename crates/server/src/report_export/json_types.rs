@@ -1122,6 +1122,11 @@ pub struct DependencySnapshotJson {
     pub worst: Vec<DependencyFindingJson>,
     /// "and 12 more in the Dependencies sheet"; empty when none are left out.
     pub more_line: String,
+    /// Each upgrade to make, with its versions, how many advisories it closes and whether to read
+    /// the release notes first (#1609), at most [`PDF_MAX_DEPENDENCY_UPGRADES`].
+    pub upgrades: Vec<String>,
+    /// "and 5 more in the Fix plan sheet"; empty when none are left out.
+    pub upgrades_more_line: String,
     /// Every dependency file (manifest or lockfile) the audit was given, vendored ones marked.
     pub audited_files: Vec<AuditedDependencyFileJson>,
     /// "Dependency files checked: 3. One of them is vendored, ..."; empty when none were checked.

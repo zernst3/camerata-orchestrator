@@ -157,6 +157,21 @@ const SITES: &[Site] = &[
 /// module next to these is scanned.
 const NOT_SENDERS: &[(&str, &str, &[&str])] = &[
     (
+        "crates/api-types/src/env_file.rs",
+        "its unit test lists names a `.env` file may not set, the Claude program among them",
+        &["reqwest::", "Command::new", ".post(", ".spawn(", ".output("],
+    ),
+    (
+        "crates/checks/src/system_map/outside.rs",
+        "the system map's table of outside services: package names and hosts, read as text",
+        &["reqwest::", "Command::new", ".post(", ".spawn(", ".output("],
+    ),
+    (
+        "crates/checks/src/system_map/tests/silent.rs",
+        "test module: sample client code that names a model host, held in strings and only parsed",
+        &["reqwest::", "Command::new", ".spawn(", ".output("],
+    ),
+    (
         "crates/api-types/src/claude_cli.rs",
         "builds a `claude` command in its one unit test, to check the API key is removed from the \
          child's environment; the command is never spawned",
@@ -166,6 +181,19 @@ const NOT_SENDERS: &[(&str, &str, &[&str])] = &[
         "crates/llm/src/llm/stream_tests.rs",
         "the transports' test module that mocks the Messages endpoint with a local server",
         &["reqwest::", "Command::new"],
+    ),
+    (
+        "crates/llm/src/llm/turn_progress_tests.rs",
+        "tests that a streamed turn tells its watcher (#984): scripted stand-ins for `claude` run \
+         from `/bin/sh` and one test serves a local mock Messages endpoint",
+        &["reqwest::", ".post(", "api.anthropic.com"],
+    ),
+    (
+        "crates/server/src/api_agent_driver/anthropic_wire/finder_stream_tests.rs",
+        "test module for the finder's streamed turn (#984): folds scripted bodies and answers one \
+         request from a local listener; the production sender is finder_stream.rs, which sends a \
+         body the transports built",
+        &["Command::new", ".spawn(", "api.anthropic.com"],
     ),
     (
         "crates/llm/src/llm/refusal_ledger_tests.rs",
@@ -204,6 +232,12 @@ const NOT_SENDERS: &[(&str, &str, &[&str])] = &[
         "crates/server/src/cockpit_resume_tests.rs",
         "test module: runs its own fake `claude` script once to warm it, before the server under \
          test calls it through the transports",
+        &["reqwest::", "api."],
+    ),
+    (
+        "crates/server/src/dev_implement_run_change_tests.rs",
+        "test module: points the governed run at its own fake `claude` script, which the run starts \
+         through the transports; it sends nothing itself",
         &["reqwest::", "api."],
     ),
     (
@@ -623,6 +657,18 @@ const NOT_SENDERS: &[(&str, &str, &[&str])] = &[
         "crates/checks/src/ai_app/extractors/tools_and_stores/tests/sample.rs",
         "the tools and stores extractor's tests (#460): client-source fixtures that call \
          model SDKs and vector stores, read as text",
+        &["reqwest::", "Command::new", ".post(", ".spawn(", ".output("],
+    ),
+    (
+        "crates/checks/src/ai_app/patterns/browser_provider/budget_tests.rs",
+        "the browser rule's highlight budget tests (#1023): a client-source fixture that imports \
+         a model SDK, read as text within a budget",
+        &["reqwest::", "Command::new", ".post(", ".spawn(", ".output("],
+    ),
+    (
+        "crates/server/src/onboard/batch_highlight_budget_tests.rs",
+        "the batch highlight budget tests (#1023): a client-source fixture that imports a model \
+         SDK, written to a temp folder and inspected; no model is called",
         &["reqwest::", "Command::new", ".post(", ".spawn(", ".output("],
     ),
     (

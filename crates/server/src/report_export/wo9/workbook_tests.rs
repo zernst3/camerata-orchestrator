@@ -53,6 +53,124 @@ fn client_workbook() -> Vec<u8> {
     workbook_of(&reviewed_mixed().0, false)
 }
 
+/// A report with a two-row place at src/a.rs:10, reviewed with a closing record of each ruling
+/// scope, a closing record on the place and a record with no scope. Returns the reviewed report
+/// and the carrier Row id the place ruling prints.
+fn reviewed_with_ruling_scopes() -> (ReviewedReport, String) {
+    use camerata_api_types::decisions::{RulingScope, Scope};
+    let mut report = mixed_sealed().into_inner();
+    let mut second = sql_row("src/a.rs", 10);
+    second.rule_id = "ARCH-LAYERING-1".to_string();
+    second.severity = "medium".to_string();
+    report.findings.push(second);
+    report.attach_tree();
+    let sealed = report.seal();
+    let place = sealed
+        .tree
+        .as_ref()
+        .unwrap()
+        .places
+        .iter()
+        .find(|p| p.path == "src/a.rs")
+        .expect("the two-row place")
+        .clone();
+    let carrier = crate::report_export::site_id(&place.carrier);
+    let mut this_rule = decision(
+        "dec-000001",
+        &key_at(&sealed, "src/c.rs"),
+        DecisionState::FalsePositive,
+        "the input is a constant",
+    );
+    this_rule.ruling_scope = Some(RulingScope::ThisRule);
+    let mut whole = decision(
+        "dec-000002",
+        &key_at(&sealed, "src/e.rs"),
+        DecisionState::Ignored,
+        "test fixture code",
+    );
+    whole.ruling_scope = Some(RulingScope::WholePlace);
+    let mut place_ruling = decision(
+        "dec-000003",
+        &place.node_id(),
+        DecisionState::FalsePositive,
+        "nothing is wrong at this place",
+    );
+    place_ruling.scope = Scope::Node(place.node_id());
+    place_ruling.ruling_scope = Some(RulingScope::WholePlace);
+    let legacy = decision(
+        "dec-000004",
+        &key_at(&sealed, "src/d.rs"),
+        DecisionState::FalsePositive,
+        "an older record",
+    );
+    let confirmed = decision(
+        "dec-000005",
+        &key_at(&sealed, "src/b.rs"),
+        DecisionState::Confirmed,
+        "real",
+    );
+    let reviewed = apply_overlay(
+        &sealed,
+        &[this_rule, whole, place_ruling, legacy, confirmed],
+        &[],
+        &[],
+    );
+    (reviewed, carrier)
+}
+
+fn decision_row(grid: &[Vec<String>], id: &str) -> usize {
+    (1..grid.len())
+        .find(|r| cell_of(grid, *r, v::H_DECISION_ID) == id)
+        .unwrap_or_else(|| panic!("no Reviewer decisions row for {id}: {grid:?}"))
+}
+
+#[test]
+fn reviewer_decisions_prints_the_ruling_scope_in_client_words_and_blanks_other_records() {
+    let (reviewed, _) = reviewed_with_ruling_scopes();
+    let xlsx = workbook_of(&reviewed, false);
+    let grid = table(&xlsx, v::REVIEWER_DECISIONS);
+    let scope = |id: &str| cell_of(&grid, decision_row(&grid, id), v::H_RULING_SCOPE).to_string();
+    assert_eq!(scope("dec-000001"), "This rule");
+    assert_eq!(scope("dec-000002"), "Whole place");
+    assert_eq!(scope("dec-000003"), "Whole place");
+    assert_eq!(
+        scope("dec-000004"),
+        "",
+        "a record written before the scope existed"
+    );
+    assert_eq!(scope("dec-000005"), "", "a confirm closes nothing");
+}
+
+#[test]
+fn reviewer_decisions_prints_a_closing_place_records_carrier_and_blanks_other_records() {
+    let (reviewed, carrier) = reviewed_with_ruling_scopes();
+    let xlsx = workbook_of(&reviewed, false);
+    let grid = table(&xlsx, v::REVIEWER_DECISIONS);
+    let cell = |id: &str| cell_of(&grid, decision_row(&grid, id), v::H_CARRIER).to_string();
+    assert_eq!(cell("dec-000003"), carrier);
+    let json: serde_json::Value = serde_json::from_slice(
+        &crate::report_export::decisions_file::decisions_json(&reviewed).unwrap(),
+    )
+    .unwrap();
+    let printed = json["decisions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["id"] == "dec-000003")
+        .unwrap()["carrier"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert_eq!(
+        cell("dec-000003"),
+        printed,
+        "the sheet and the file disagree"
+    );
+    for id in ["dec-000001", "dec-000002", "dec-000004", "dec-000005"] {
+        assert_eq!(cell(id), "", "{id} carries no carrier");
+    }
+}
+
 fn sheet_xml(xlsx: &[u8], sheet: &str) -> String {
     let names = xlsx_sheet_names(xlsx).unwrap();
     let at = names
@@ -613,6 +731,8 @@ fn no_dash_or_multiplication_sign_in_the_strings_the_workbook_code_writes() {
         v::H_WITHIN,
         v::H_SOURCE,
         v::H_PLACES_CHECKED,
+        v::H_RULING_SCOPE,
+        v::H_CARRIER,
     ];
     let dash = |t: &str| t.contains(['\u{2014}', '\u{2013}', '\u{00D7}']);
     for (sheet, text) in all_strings(&xlsx, &[v::START_HERE, v::GLOSSARY]) {

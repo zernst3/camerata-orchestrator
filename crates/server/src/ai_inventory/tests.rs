@@ -46,6 +46,7 @@ pub(crate) fn read(repo: &str) -> MapRead<'_> {
         code_left_out: 0,
         stopped_at_limit: false,
         repo,
+        highlight_budget: HighlightBudget::unhurried(),
     }
 }
 

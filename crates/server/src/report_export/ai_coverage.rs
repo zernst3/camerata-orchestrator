@@ -252,9 +252,9 @@ fn repo_statement(
     s.found_in = found_in(stack);
     s.files_not_read = detection_files_not_read(stack);
     let recorded = report
-        .ledger
-        .ai_maps()
-        .iter()
+        .ai_call_map
+        .armed()
+        .into_iter()
         .find(|m| m.repo == stack.repo);
     if let Some(recorded) = recorded {
         s.files_not_read.extend(recorded.unread.iter().map(|u| {

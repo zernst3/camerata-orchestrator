@@ -79,12 +79,14 @@ fn a_site_whose_file_is_missing_is_not_determined() {
     let repo = RepoView {
         spec: "acme/acme-shop",
         files: &owned,
+        highlight_budget: crate::extract::highlight_budget::HighlightBudget::unhurried(),
     };
     let mut map = model_call_inventory(&repo, AiAppDomain::Armed).unwrap().map;
     let empty: Vec<(String, String)> = Vec::new();
     let other = RepoView {
         spec: "acme/acme-shop",
         files: &empty,
+        highlight_budget: crate::extract::highlight_budget::HighlightBudget::unhurried(),
     };
     let readings = crate::ai_app::extractors::prompts::read_calls(&other, &map);
     crate::ai_app::extractors::prompts::fill(&mut map, &readings);

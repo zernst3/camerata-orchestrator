@@ -138,6 +138,12 @@ pub fn symlink_label() -> String {
     "a symbolic link; what it points to is not read through it".to_string()
 }
 
+/// The reason a Git submodule is listed as not read, as Coverage states it: its folder holds no
+/// file, so the inspection never saw the code.
+pub fn submodule_label() -> String {
+    "a Git submodule that was not fetched; none of its files were read".to_string()
+}
+
 /// The reason a tracked file with a name that is not UTF-8 text is not read, as Coverage states
 /// it. Only the name is wrong; the file's contents were never looked at.
 pub fn name_not_text_label() -> String {
@@ -503,8 +509,8 @@ const NOISE_FILES: &[&str] = &[
 ];
 
 /// The TOML dependency files the walk does not read for the inspection but a later stage parses
-/// from disk (#990): the dependency scope's `Cargo.lock` (`dep_scope`), the runtime audit's
-/// `poetry.lock` and `uv.lock` (`runtime_audit::detect`), and the `Pipfile` it opens beside a
+/// from disk (#990): the dependency scope's `Cargo.lock` and `poetry.lock` (`dep_scope`), the runtime
+/// audit's `poetry.lock` and `uv.lock` (`runtime_audit::detect`), and the `Pipfile` it opens beside a
 /// Python lockfile. Two are lockfile noise, `uv.lock` is a type nothing recognizes and `Pipfile`
 /// a type not inspected yet, so none is admitted, and a text nested past the depth limit would be
 /// refused there without a name. The walk checks each such file outside noise folders and names
@@ -576,8 +582,20 @@ const GENERATED_NOISE_SUFFIXES: &[&str] = &[
 ];
 const GENERATED_NOISE_DIRS: &[&str] = &["generated", "__generated__"];
 
-/// True if a path has a code extension (from `CODE_EXTS`) or is a `CODE_BASENAMES` match.
+/// GitHub's workflow dependency lockfile. It fixes the steps it lists to a commit, so
+/// CICD-PIN-THIRD-PARTY-ACTIONS-1 can only be judged with this file next to the workflows. It is
+/// YAML in spite of its name.
+const WORKFLOW_LOCKFILE: &str = ".github/workflows/actions.lock";
+
+/// True if a path has a code extension (from `CODE_EXTS`), is a `CODE_BASENAMES` match or is the
+/// [`WORKFLOW_LOCKFILE`] of the repository (or of a project folder in it).
 pub(crate) fn has_code_ext(path: &str) -> bool {
+    if path
+        .strip_suffix(WORKFLOW_LOCKFILE)
+        .is_some_and(|before| before.is_empty() || before.ends_with('/'))
+    {
+        return true;
+    }
     let basename = path.rsplit('/').next().unwrap_or(path);
     if CODE_BASENAMES
         .iter()
@@ -1315,6 +1333,11 @@ pub struct ExtractedRepo {
     /// have read: not read, not counted, listed by path under Coverage as "excluded by
     /// agreement". Their sizes are in `skipped_sizes`.
     pub excluded_by_agreement: Vec<String>,
+    /// The entries of `excluded_by_agreement` that are submodules that were not fetched, not
+    /// files. The key-value check leaves them out when it compares the list with a saved
+    /// inspection's: an inspection saved before submodules were named (#1738) never listed one,
+    /// and no file of theirs was there to read.
+    pub excluded_submodules: Vec<String>,
     /// Admitted files that declare themselves generated ([`declares_generated`]): not read for
     /// the inspection, not billed, not counted, never sent to a model. The deterministic floor
     /// still searches each for secrets, and `camerata count` and the pre-start check list them
@@ -1342,6 +1365,10 @@ pub struct ExtractedRepo {
     /// Coverage with [`symlink_label`], never dropped silently. A link the project's exclusion
     /// list names is in `excluded_by_agreement` instead, never here.
     pub symlinks: Vec<String>,
+    /// Git submodules that were not fetched ([`super::submodules`]), by path: no file of theirs is
+    /// there to read. Listed under Coverage with [`submodule_label`]. One the project's exclusion
+    /// list names is in `excluded_by_agreement` instead.
+    pub submodules: Vec<String>,
     /// Tracked paths whose name is not UTF-8 text, shown with each invalid byte as an uppercase
     /// hex escape (`caf\xE9.py`), so two different names never read the same: the file is not read. Listed under Coverage with [`name_not_text_label`].
     pub names_not_text: Vec<String>,
@@ -1366,6 +1393,12 @@ pub struct ExtractedRepo {
     /// Files of those classes past [`super::secret_only::MAX_SECRET_ONLY_FILES`]: counted, not
     /// named, checked by name only.
     pub secret_only_unnamed: crate::scan_ledger::SecretOnlyTotals,
+    /// Files of those classes the secret search would reach that the walk leaves out without
+    /// naming them, because the project's exclusion list or `CAMERATA_SCAN_EXCLUDE_DIRS` names
+    /// them (a file of these classes is never listed as excluded by agreement). The key-value
+    /// check refuses on it when the saved inspection kept no class counts to compare
+    /// (`key_values::backfill::WalkReach`). A count only.
+    pub secret_only_left_out: usize,
     /// Why the repository's list of committed files could not be read, when the folder is a git
     /// repository whose index gitoxide could not read (#587). The walk still ran, but files a
     /// `.gitignore` hides were not added: the inspection says so in its coverage notes.
@@ -1434,12 +1467,14 @@ impl ExtractedRepo {
         self.reference_files.sort_by(|a, b| a.0.cmp(&b.0));
         self.excluded_noise_paths.sort();
         self.excluded_by_agreement.sort();
+        self.excluded_submodules.sort();
         self.generated.sort();
         self.not_inspected.sort();
         self.unrecognized.sort();
         self.too_deep_on_disk.sort();
         self.ai_detection_only.sort();
         self.symlinks.sort();
+        self.submodules.sort();
         self.names_not_text.sort();
         self.secret_only.sort_by(|a, b| a.path.cmp(&b.path));
         self
@@ -1627,6 +1662,7 @@ struct WalkSink {
     extra_dirs: Vec<String>,
     scope: RepoScope,
     excluded_by_agreement: Vec<String>,
+    excluded_submodules: Vec<String>,
     matched_patterns: std::collections::BTreeSet<usize>,
     admitted: AdmittedSink,
     excluded_noise_paths: Vec<String>,
@@ -1635,12 +1671,14 @@ struct WalkSink {
     not_inspected: Vec<String>,
     ai_detection_only: Vec<String>,
     symlinks: Vec<String>,
+    submodules: Vec<String>,
     names_not_text: Vec<String>,
     unclassified: std::collections::BTreeMap<String, usize>,
     unrecognized: Vec<String>,
     too_deep_on_disk: Vec<String>,
     secret_only: Vec<super::secret_only::SecretOnlyFile>,
     secret_only_unnamed: crate::scan_ledger::SecretOnlyTotals,
+    secret_only_left_out: usize,
     git_read_failure: Option<String>,
 }
 
@@ -1650,6 +1688,7 @@ impl WalkSink {
             extra_dirs: extra_dirs.to_vec(),
             scope: scope.clone(),
             excluded_by_agreement: Vec::new(),
+            excluded_submodules: Vec::new(),
             matched_patterns: std::collections::BTreeSet::new(),
             admitted: AdmittedSink::new(cap),
             excluded_noise_paths: Vec::new(),
@@ -1658,12 +1697,14 @@ impl WalkSink {
             not_inspected: Vec::new(),
             ai_detection_only: Vec::new(),
             symlinks: Vec::new(),
+            submodules: Vec::new(),
             names_not_text: Vec::new(),
             unclassified: std::collections::BTreeMap::new(),
             unrecognized: Vec::new(),
             too_deep_on_disk: Vec::new(),
             secret_only: Vec::new(),
             secret_only_unnamed: crate::scan_ledger::SecretOnlyTotals::default(),
+            secret_only_left_out: 0,
             git_read_failure: None,
         }
     }
@@ -1700,11 +1741,15 @@ impl WalkSink {
     /// Name a noise file for the secret search ([`super::secret_only`]) when it is one the search
     /// reaches. Past the per-repository list limit the file is only counted. `len` is its size.
     fn secret_only(&mut self, rel: &str, len: impl FnOnce() -> Option<u64>) {
-        // A folder the operator named in `CAMERATA_SCAN_EXCLUDE_DIRS` is never opened.
+        // A folder the operator named in `CAMERATA_SCAN_EXCLUDE_DIRS` is never opened, only
+        // counted when the search would have reached the file.
         if rel
             .split('/')
             .any(|seg| self.extra_dirs.iter().any(|d| d == seg))
         {
+            if super::secret_only::class_of(rel, true).is_some() && len().is_some() {
+                self.secret_only_left_out += 1;
+            }
             return;
         }
         let Some(class) = super::secret_only::class_of(rel, true) else {
@@ -1749,6 +1794,23 @@ impl WalkSink {
     /// three walk bodies and the `git ls-files` union alike.
     fn symlink(&mut self, rel: String) {
         self.classify_inner(rel, std::path::Path::new(""), || None, Walked::Link);
+    }
+
+    /// Name every submodule that was not fetched. `tracked` is what the index says, when there is
+    /// one. The project's exclusion list decides first, as it does for a file.
+    fn submodules(&mut self, root: &std::path::Path, tracked: Option<Vec<String>>) {
+        for rel in super::submodules::not_fetched(root, tracked) {
+            // A pattern for what is in the folder (`app/libs/shared/**`) excludes the folder.
+            let mut hits = self.scope.matching(&rel);
+            hits.extend(self.scope.matching(&format!("{rel}/any")));
+            if hits.is_empty() {
+                self.submodules.push(rel);
+            } else {
+                self.matched_patterns.extend(hits);
+                self.excluded_submodules.push(rel.clone());
+                self.excluded_by_agreement.push(rel);
+            }
+        }
     }
 
     /// Name a tracked path whose bytes are not UTF-8 (`rel` is its displayed form, invalid bytes
@@ -1799,6 +1861,13 @@ impl WalkSink {
                     self.admitted.sizes.insert(rel.clone(), len);
                 }
                 self.excluded_by_agreement.push(rel);
+            } else if noise
+                && walked == Walked::File
+                && super::secret_only::class_of(&rel, noise).is_some()
+                && len().is_some()
+            {
+                // A file the secret search would reach, left out unnamed: counted only.
+                self.secret_only_left_out += 1;
             }
             return;
         }
@@ -1906,6 +1975,7 @@ impl WalkSink {
             not_inspected: self.not_inspected,
             ai_detection_only: self.ai_detection_only,
             symlinks: self.symlinks,
+            submodules: self.submodules,
             names_not_text: self.names_not_text,
             unclassified_types: {
                 let mut tally: Vec<(String, usize)> = self.unclassified.into_iter().collect();
@@ -1919,9 +1989,11 @@ impl WalkSink {
             excluded_noise: self.excluded_noise_paths.len(),
             excluded_noise_paths: self.excluded_noise_paths,
             excluded_by_agreement: self.excluded_by_agreement,
+            excluded_submodules: self.excluded_submodules,
             matched_patterns: self.matched_patterns.into_iter().collect(),
             secret_only: self.secret_only,
             secret_only_unnamed: self.secret_only_unnamed,
+            secret_only_left_out: self.secret_only_left_out,
             git_read_failure: self.git_read_failure,
         }
         .sorted()
@@ -2142,7 +2214,9 @@ fn read_local_repo_files_gitignore(
                 None
             }
         };
-        if let Some(TrackedPaths { text, not_utf8 }) = tracked {
+        let links = tracked.as_ref().map(|t| t.submodules.clone());
+        sink.submodules(root, links);
+        if let Some(TrackedPaths { text, not_utf8, .. }) = tracked {
             // A tracked path whose bytes are not UTF-8 cannot be opened by a text name. It is
             // named as not read (invalid bytes as hex escapes, so it is lossless) instead of
             // dropping the whole list. The displayed name never goes into `seen`: a valid path
@@ -2235,6 +2309,9 @@ pub(crate) fn git_tracked_files(root: &std::path::Path) -> Result<Option<Tracked
         let Some(raw) = raw.strip_prefix(prefix.as_slice()) else {
             continue;
         };
+        if entry.mode.is_submodule() {
+            paths.submodules.push(display_non_utf8_path(raw));
+        }
         match std::str::from_utf8(raw) {
             Ok(s) => paths.text.push(s.replace('\\', "/")),
             Err(_) => paths.not_utf8.push(display_non_utf8_path(raw)),
@@ -2264,6 +2341,9 @@ pub(super) fn display_non_utf8_path(raw: &[u8]) -> String {
 pub(crate) struct TrackedPaths {
     pub(crate) text: Vec<String>,
     pub(crate) not_utf8: Vec<String>,
+    /// The paths that are Git submodules, in the displayed form. Each is in `text` or `not_utf8`
+    /// too, as `git ls-files` lists it.
+    pub(crate) submodules: Vec<String>,
 }
 
 /// Noise-denylist walk (fallback for non-git directories). Iterative DFS so a deep tree
@@ -2325,6 +2405,7 @@ fn read_local_repo_files_noise_denylist(
             sink.classify(rel, &p, || entry.metadata().ok().map(|m| m.len()));
         }
     }
+    sink.submodules(root, None);
     Ok(sink.finish())
 }
 
@@ -4051,6 +4132,7 @@ mod tests {
                 not_inspected_type: extracted.not_inspected.clone(),
                 excluded_never_read: Vec::new(),
                 symlink: Vec::new(),
+                submodule: Vec::new(),
                 name_not_text: Vec::new(),
                 sizes: &extracted.skipped_sizes,
                 file_cap: extracted.file_cap,
@@ -4278,6 +4360,7 @@ mod tests {
                 not_inspected_type: extracted.not_inspected.clone(),
                 excluded_never_read: Vec::new(),
                 symlink: extracted.symlinks.clone(),
+                submodule: extracted.submodules.clone(),
                 name_not_text: extracted.names_not_text.clone(),
                 sizes: &extracted.skipped_sizes,
                 file_cap: extracted.file_cap,
@@ -4486,6 +4569,7 @@ mod tests {
                 not_inspected_type: extracted.not_inspected.clone(),
                 excluded_never_read: Vec::new(),
                 symlink: extracted.symlinks.clone(),
+                submodule: extracted.submodules.clone(),
                 name_not_text: extracted.names_not_text.clone(),
                 sizes: &extracted.skipped_sizes,
                 file_cap: extracted.file_cap,

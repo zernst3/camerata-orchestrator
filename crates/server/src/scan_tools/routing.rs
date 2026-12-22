@@ -2,12 +2,16 @@ use super::*;
 
 /// The coverage note for a selected rule no scan tool is wired for. The one producer of the
 /// note: [`unrouted_note_rule`] reads the rule id back from it, so the two cannot drift.
+///
+/// The note says the rule was not checked. That is only true when the ledger shows the rule as
+/// not run, so [`notes_the_ledger_backs`] drops the note for a rule the ledger shows as run (the
+/// AI review judges every selected rule that no tool answers).
 pub fn unrouted_note(rule_id: &str) -> CoverageNote {
     CoverageNote {
         tool_failed: false,
         repo: None,
-        tool: "unrouted".to_string(),
-        message: format!("{UNROUTED_NOTE_PREFIX}{rule_id}{UNROUTED_NOTE_SUFFIX}"),
+        tool: UNROUTED_TOOL.to_string(),
+        message: format!("{rule_id}{UNROUTED_NOTE_SUFFIX}"),
     }
 }
 
@@ -15,24 +19,79 @@ pub fn unrouted_note(rule_id: &str) -> CoverageNote {
 /// (#198): a count of rules, never of findings.
 pub fn unrouted_progress_reason(rules: usize) -> String {
     format!(
-        "{rules} selected rule{} with no tool here to check {}; each enforces once wired into CI",
+        "{rules} selected rule{} with no tool here to check {}",
         if rules == 1 { "" } else { "s" },
         if rules == 1 { "it" } else { "them" }
     )
 }
 
-const UNROUTED_NOTE_PREFIX: &str = "Could not preview ";
+/// The `tool` of an [`unrouted_note`].
+const UNROUTED_TOOL: &str = "unrouted";
+
 const UNROUTED_NOTE_SUFFIX: &str =
+    " was not checked in this inspection: no tool here checks it and the AI review did not run on it.";
+
+/// The wording a report saved before the note was reworded carries: read back so such a report
+/// is filtered and judged like a new one, never written.
+const LEGACY_NOTE_PREFIX: &str = "Could not preview ";
+const LEGACY_NOTE_SUFFIX: &str =
     " \u{2014} no scan-runnable tool wired for its linter source; it enforces once wired into CI.";
 
 /// The rule id an [`unrouted_note`] names, or `None` for any other note.
 pub fn unrouted_note_rule(note: &CoverageNote) -> Option<&str> {
-    if note.tool != "unrouted" {
+    if note.tool != UNROUTED_TOOL {
         return None;
     }
-    note.message
-        .strip_prefix(UNROUTED_NOTE_PREFIX)?
+    let rule = note
+        .message
         .strip_suffix(UNROUTED_NOTE_SUFFIX)
+        .or_else(|| {
+            note.message
+                .strip_prefix(LEGACY_NOTE_PREFIX)?
+                .strip_suffix(LEGACY_NOTE_SUFFIX)
+        })?;
+    // A rule id is one token: text with a space in it is some other message.
+    (!rule.is_empty() && !rule.contains(char::is_whitespace)).then_some(rule)
+}
+
+/// Whether the ledger shows `rule` as run in `repo`. An entry with no repo belongs to no single
+/// repo and speaks for every one. A note that names no repo (one written before notes named
+/// their repo) is backed when any entry of the rule ran.
+fn ledger_shows_run(
+    ledger: &crate::scan_ledger::ScanLedger,
+    rule: &str,
+    repo: Option<&str>,
+) -> bool {
+    ledger.rules().any(|e| {
+        e.rule_id == rule
+            && e.ran
+            && match repo {
+                Some(repo) => e.repo.is_empty() || e.repo == repo,
+                None => true,
+            }
+    })
+}
+
+/// The notes whose claim the ledger backs. An unrouted note says its rule was not checked in its
+/// repo. A rule with no tool is judged by the model and the ledger records it as run, so the claim
+/// is false for it and the note is dropped. A rule the ledger does not show as run in that repo
+/// (or has no entry for) keeps its note: nothing selected is skipped silently. Every other note
+/// passes through unchanged.
+///
+/// The one filter: the report the app receives ([`crate::onboard::ScanReport::seal`]) and the
+/// client export both use it, so they carry the same notes.
+pub fn notes_the_ledger_backs(
+    notes: &[CoverageNote],
+    ledger: &crate::scan_ledger::ScanLedger,
+) -> Vec<CoverageNote> {
+    notes
+        .iter()
+        .filter(|n| match unrouted_note_rule(n) {
+            Some(rule) => !ledger_shows_run(ledger, rule, n.repo.as_deref()),
+            None => true,
+        })
+        .cloned()
+        .collect()
 }
 
 /// Derive the scan tool a rule's findings would come from, by inspecting its
@@ -205,6 +264,17 @@ pub fn tool_for_linter(linter: &str) -> Option<ScanTool> {
     }
 }
 
+/// Every selector token of `rule`'s linter sources ([`selector_for_linter`]), in source order.
+/// The one place both the run (which selectors a tool is handed) and the ledger reconciliation
+/// (which rule a per-selector note is about, #1099) read a rule's selectors, so they cannot drift.
+pub fn rule_tool_selectors(rule: &Rule) -> Vec<String> {
+    rule.sources
+        .iter()
+        .filter_map(|s| s.linter.as_deref())
+        .filter_map(selector_for_linter)
+        .collect()
+}
+
 /// The tool-specific rule SELECTOR token derived from a `linter` source, used to
 /// build the tool's `--select`/`-W`/`--rule` config so the preview enables exactly
 /// the selected rules. Returns the bit AFTER the tool token (the rule id), trimmed.
@@ -302,6 +372,31 @@ pub fn note_finding(repo: &str, tool: &str, message: impl Into<String>) -> Findi
     finding
 }
 
+/// Whether a rule's detector channel runs on every repo in a deterministic inspection and
+/// records itself in the ledger, so the rule needs no unrouted note.
+///
+/// * `arch_checker` runs in the architectural pass, which records the rule as run or queues its
+///   config-gated or incomplete-scan note.
+/// * `clone_advisory` runs in the clone advisory seam, which records the rule as run or queues
+///   its coverage note.
+/// * `gateway_rule_registry` runs only for a rule in [`crate::onboard::AUDIT_RULES`], which the
+///   floor runs on every repo. A gateway arm outside that list does not run in a scan, so its
+///   rule keeps the note.
+/// * `semgrep` is not here: its tool can be missing, so a semgrep rule keeps the note unless the
+///   ledger shows it ran.
+fn detector_runs_in_every_inspection(
+    rule_id: &str,
+    checker_ids: &HashSet<&str>,
+    semgrep_ids: &HashSet<&str>,
+) -> bool {
+    match crate::mechanical_gate::detector_channel(rule_id, checker_ids, semgrep_ids, None) {
+        Some("arch_checker") => true,
+        Some(ch) if ch == crate::mechanical_gate::CLONE_ADVISORY_CHANNEL => true,
+        Some("gateway_rule_registry") => crate::onboard::AUDIT_RULES.contains(&rule_id),
+        _ => false,
+    }
+}
+
 /// Group the SELECTED mechanical rules by the scan tool that would produce their
 /// findings, dropping `layer3_only` rules (CodeQL / paid tiers never preview) and
 /// any rule whose tool we can't derive. Returns `(by_tool, ungrouped)` where
@@ -328,10 +423,18 @@ pub fn group_by_tool<'a, 'r>(
 ) {
     let mut by_tool: BTreeMap<ScanTool, Vec<&SelectedRule>> = BTreeMap::new();
     let mut ungrouped: Vec<&SelectedRule> = Vec::new();
+    // A rule a channel that runs on every inspection answers is checked even with no scan
+    // tool, so it never gets an unrouted note. No corpus is passed: the preview linter channel
+    // is the routing this function does itself. A rule outside the corpus always keeps the
+    // note: the corpus is what says its enforcement tier and what the ledger records.
+    let checker_ids = camerata_checks::arch_checker::all_checker_rule_ids();
+    let semgrep_ids = crate::mechanical_gate::semgrep_covered_rule_ids();
+    let answered = |id: &str| detector_runs_in_every_inspection(id, &checker_ids, &semgrep_ids);
 
     for sr in selected {
         let Some(rule) = lookup(&sr.id) else {
-            // Not in the corpus — can't derive a tool; let the caller note it.
+            // Not in the corpus: no scan tool can derive a route, so the caller emits the
+            // note. The seal drops it only when the ledger shows the rule ran.
             ungrouped.push(sr);
             continue;
         };
@@ -350,6 +453,7 @@ pub fn group_by_tool<'a, 'r>(
                 // Tool's language is absent from the repo — silently omit (no note,
                 // no false-clean). The stack gates, regardless of rule selection.
             }
+            None if answered(&sr.id) => {}
             None => ungrouped.push(sr),
         }
     }

@@ -37,6 +37,7 @@ fn run(sites: Vec<CallSite>, repo_files: &[(&str, &str)]) -> AiCheckReport {
     let repo = RepoView {
         spec: "acme/acme-ai-sample",
         files: &files,
+        highlight_budget: crate::extract::highlight_budget::HighlightBudget::unhurried(),
     };
     PrivacyNoticeCheck.check(&map, &repo)
 }

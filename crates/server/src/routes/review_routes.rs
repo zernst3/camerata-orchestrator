@@ -15,11 +15,13 @@
 //! - `POST /api/projects/:id/sample-size`.
 //!
 //! Request and response types are in `camerata_api_types::review_view`, shared with the UI. Every
-//! view is composed from the reviewed report by [`crate::review_view::ReviewComposer`]; a handler
-//! only loads the inputs. Every route takes an `inspection` query (#790): without it the latest
-//! inspection is served, with it the inspection it names; an earlier one is read only
-//! ([`crate::served_inspection`]). A `run_id` query that is not the inspection served answers 409
-//! `run_changed`, so a screen never mixes two runs.
+//! view is composed from the reviewed report by [`crate::review_view::ReviewComposer`], over the
+//! review kept between requests ([`crate::kept_review`]). Every route takes an `inspection` query
+//! (#790): without it the latest inspection is served, with it the inspection it names; an earlier
+//! one is read only ([`crate::served_inspection`]). A `run_id` query that is not the inspection
+//! served answers 409 `run_changed`, so a screen never mixes two runs.
+
+use std::sync::Arc;
 
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
@@ -35,9 +37,8 @@ use camerata_api_types::review_view::{
 };
 use serde::Deserialize;
 
-use crate::inspections::InspectionEntry;
-use crate::review_view::{decode_cursor, ReviewComposer, ReviewInputs};
-use crate::served_inspection::{served, writable, InspectionQuery};
+use crate::review_view::{decode_cursor, ReviewComposer};
+use crate::served_inspection::{served_name, writable, InspectionQuery};
 use crate::AppState;
 
 /// The review routes, for the router to merge in.
@@ -119,40 +120,9 @@ fn guard(state: &AppState, id: &str) -> Result<crate::project::Project, Response
     Ok(project)
 }
 
-/// Load what the views are composed from and run `compose` on it, with whether the inspection
-/// served is an earlier one. Refuses with the route's answer when the project, a store or the
-/// inspection is not there, or `run_id` is not the inspection served.
-async fn with_composer(
-    state: &AppState,
-    id: &str,
-    run_id: Option<&str>,
-    inspection: Option<&str>,
-    compose: impl FnOnce(&ReviewComposer<'_>, bool) -> Response,
-) -> Response {
-    // The rules the served inspection ran with; an unknown id is refused below.
-    let corpus = match served(state, id, inspection) {
-        Ok(Some(s)) => load_review_corpus(state, id, &s.entry),
-        _ => None,
-    };
-    with_composer_using(state, id, run_id, inspection, corpus.as_ref(), compose)
-}
-
-/// The rules the review screens, the decision routes and the release gate read for the
-/// inspection `shown` of project `id` (the current one, or an earlier one opened by its id,
-/// #790): the rules it ran with (its run's snapshot, #560), never the live library. The rule's
-/// bounds ride on each row, and an inspection without verified rules shows none (its export
-/// refuses with the reason). One loader, so the screens, the routes and the release gate agree on
-/// which rows are critical at export (#611).
-pub(crate) fn load_review_corpus(
-    state: &AppState,
-    id: &str,
-    shown: &InspectionEntry,
-) -> Option<camerata_rules::RuleSet> {
-    crate::export_rules::rules_for_review(state, id, shown.report.run_id.as_deref())
-}
-
 /// What is wrong with the rules an inspection ran with, in plain words for the reviewer.
-enum CorpusProblem {
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum CorpusProblem {
     /// The rules could not be read (not kept, not verifying against the run's pin) or hold no
     /// rules. The words name the problem only; restoring the rules is the way on.
     Unreadable(String),
@@ -164,20 +134,31 @@ enum CorpusProblem {
 }
 
 impl CorpusProblem {
-    fn into_message(self) -> String {
+    pub(crate) fn into_message(self) -> String {
         match self {
             Self::Unreadable(message) | Self::NotLoaded(message) => message,
         }
     }
 }
 
-/// [`load_review_corpus_checked`] with the kind of problem kept, so each caller words the way on.
-fn review_corpus_with_problem(
+/// The rules the review screens, the decision routes and the release gate read for the inspection
+/// of project `id` made from the run `run_id` (the current one, or an earlier one opened by its
+/// id, #790): the rules it ran with (its run's snapshot, #560), never the live library. And what is
+/// wrong with them when they could not be used: not kept, not verifying against the run's pin,
+/// holding no rules or short of rules that did not load when the inspection started (#628, in the
+/// refusal's own words). A caller whose answer feeds a write must not trust the result when a
+/// problem comes back.
+///
+/// One loader, so the screens, the routes and the release gate agree on which rows are critical at
+/// export (#611). The kept review asks it on every read ([`crate::kept_review`]). A rule's bounds
+/// ride on each row, and an inspection without verified rules shows none (its export refuses with
+/// the reason).
+pub(crate) fn review_corpus_with_problem(
     state: &AppState,
     id: &str,
     run_id: Option<&str>,
-) -> (Option<camerata_rules::RuleSet>, Option<CorpusProblem>) {
-    match crate::export_rules::rules_for_run(state, id, run_id) {
+) -> (Option<Arc<camerata_rules::RuleSet>>, Option<CorpusProblem>) {
+    match crate::export_rules::shared_rules_for_run(state, id, run_id) {
         Ok(set) if set.is_empty() => (
             Some(set),
             Some(CorpusProblem::Unreadable(
@@ -204,32 +185,17 @@ fn review_corpus_with_problem(
     }
 }
 
-/// The rules the inspection of project `id` made from the run `run_id` ran with (as
-/// [`load_review_corpus`] reads them for the current one), and what is wrong with them when they
-/// could not be used: not kept, not verifying against the run's pin, holding no rules or short
-/// of rules that did not load when the inspection started (#628, in the refusal's own words).
-/// Plain words for the reviewer. A caller whose answer feeds a write must not trust the result
-/// when a problem comes back.
-pub(crate) async fn load_review_corpus_checked(
-    state: &AppState,
-    id: &str,
-    run_id: Option<&str>,
-) -> (Option<camerata_rules::RuleSet>, Option<String>) {
-    let (set, problem) = review_corpus_with_problem(state, id, run_id);
-    (set, problem.map(CorpusProblem::into_message))
-}
-
 /// The rules for a decision that must not misjudge which rows the release gate holds: the same
-/// rules as [`load_review_corpus`], but any problem ([`load_review_corpus_checked`]) is an error
-/// in plain words, never a quiet fallback to fewer rules. A group decision made on rules that
-/// read short could overwrite a decision made on a row that a rule raises to critical at export.
+/// rules as [`review_corpus_with_problem`], but any problem is an error in plain words, never a
+/// quiet fallback to fewer rules. A group decision made on rules that read short could overwrite a
+/// decision made on a row that a rule raises to critical at export.
 pub(crate) async fn load_review_corpus_strict(
     state: &AppState,
     id: &str,
     run_id: Option<&str>,
 ) -> Result<camerata_rules::RuleSet, String> {
     match review_corpus_with_problem(state, id, run_id) {
-        (Some(set), None) => Ok(set),
+        (Some(set), None) => Ok(Arc::unwrap_or_clone(set)),
         // The refusal already says what to do (fix the corpus, inspect again); restoring the
         // rules or deciding rows one at a time would not make this inspection exportable.
         (_, Some(CorpusProblem::NotLoaded(problem))) => {
@@ -243,26 +209,25 @@ pub(crate) async fn load_review_corpus_strict(
     }
 }
 
-/// [`with_composer`] with the corpus already in hand.
-fn with_composer_using(
+/// Run `compose` on the review of the inspection served ([`crate::kept_review`]). Refuses with the
+/// route's answer when the project, a store or the inspection is not there, or `run_id` is not the
+/// inspection served.
+fn with_review(
     state: &AppState,
     id: &str,
     run_id: Option<&str>,
     inspection: Option<&str>,
-    corpus: Option<&camerata_rules::RuleSet>,
-    compose: impl FnOnce(&ReviewComposer<'_>, bool) -> Response,
+    compose: impl FnOnce(&ReviewComposer<'_>, Shown) -> Response,
 ) -> Response {
-    let project = match guard(state, id) {
-        Ok(p) => p,
-        Err(r) => return r,
-    };
-    let shown = match served(state, id, inspection) {
+    if let Err(r) = guard(state, id) {
+        return r;
+    }
+    let shown = match served_name(state, id, inspection) {
         Ok(Some(s)) => s,
         Ok(None) => return no_inspection(),
         Err(r) => return r,
     };
     let earlier = shown.earlier;
-    let shown = shown.entry;
     if let Some(wanted) = run_id.filter(|r| !r.is_empty()) {
         if wanted != shown.id {
             let message = if earlier {
@@ -280,44 +245,40 @@ fn with_composer_using(
             return refusal(StatusCode::CONFLICT, "run_changed", message);
         }
     }
-    let (_, reviewed) = crate::edits::routes::review_of(state, id, &shown);
-    let edits = state.edits.active(id);
-    // The verdicts in force for this run: its own, and an earlier run's No that nothing here has
-    // answered (marked `carried_from`), so the lane shows the card as the No it still is.
-    let verdicts = state.engine_check.verdicts_in_force(id, &shown.id);
-    // The one source of the moved links, which the decision routes read too (#1012).
-    let (links, moved) = crate::decisions::stale::moved_sites(state, id, &shown);
-    let second_look = state.engine_check.second_look(id, &shown.id);
-    let inputs = ReviewInputs {
-        run_id: &shown.id,
-        engine_version: env!("CARGO_PKG_VERSION"),
-        reviewed: &reviewed,
-        edits: &edits,
-        settings: &project.review,
-        scan_model: &project.step_models.audit,
-        calibration_model: &project.step_models.calibration,
-        fix_model: &project.step_models.fix,
-        verdicts: &verdicts,
-        moved: &moved,
-        links: &links,
-        second_look_drawn: &second_look,
-        corpus,
+    // The inspection was there a moment ago: it went with its project.
+    let Some(review) = crate::kept_review::review(state, id, &shown.id) else {
+        return no_inspection();
     };
-    let composer = ReviewComposer::new(&inputs);
-    let response = compose(&composer, earlier);
-    // Rows the second look drew now are recorded, so they stay drawn. Never on an earlier
-    // inspection: it is read only, and reading it writes nothing (#790).
-    let added = if earlier {
-        Vec::new()
-    } else {
-        composer.second_look_added()
-    };
+    let corpus_problem = review.corpus_problem();
+    let (response, added) = review.compose(|composer| {
+        let shown = Shown {
+            earlier,
+            corpus_problem,
+        };
+        let response = compose(composer, shown);
+        // Rows the second look drew now are recorded, so they stay drawn. Never on an earlier
+        // inspection: it is read only, and reading it writes nothing (#790).
+        let added = if earlier {
+            Vec::new()
+        } else {
+            composer.second_look_added()
+        };
+        (response, added)
+    });
     if !added.is_empty() {
         if let Err(e) = state.engine_check.add_second_look(id, &shown.id, &added) {
             tracing::warn!(error = %e, "could not record the second look's draw");
         }
     }
     response
+}
+
+/// What a view needs to know about the inspection beside its review.
+struct Shown {
+    /// Whether it is an earlier inspection, read only (#790).
+    earlier: bool,
+    /// What is wrong with the rules it ran with, when they could not be used.
+    corpus_problem: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -335,19 +296,17 @@ pub(crate) async fn get_shell(
     Path(id): Path<String>,
     Query(q): Query<RunQuery>,
 ) -> Response {
-    // The held counts read the rows a rule raises to critical at export, so the corpus is loaded.
-    with_composer(
+    with_review(
         &state,
         &id,
         q.run_id.as_deref(),
         q.inspection.as_deref(),
-        |c, earlier| {
+        |c, shown| {
             let mut shell = c.shell();
-            shell.read_only = earlier;
+            shell.read_only = shown.earlier;
             Json(shell).into_response()
         },
     )
-    .await
 }
 
 /// `GET /api/projects/:id/review/tree`.
@@ -356,14 +315,13 @@ pub(crate) async fn get_tree(
     Path(id): Path<String>,
     Query(q): Query<RunQuery>,
 ) -> Response {
-    with_composer(
+    with_review(
         &state,
         &id,
         q.run_id.as_deref(),
         q.inspection.as_deref(),
         |c, _| Json(c.tree()).into_response(),
     )
-    .await
 }
 
 #[derive(Deserialize)]
@@ -395,7 +353,7 @@ pub(crate) async fn get_sites(
             "The cursor is not one this server returned. Start again from the first page.",
         );
     }
-    with_composer(
+    with_review(
         &state,
         &id,
         q.run_id.as_deref(),
@@ -413,7 +371,6 @@ pub(crate) async fn get_sites(
             ),
         },
     )
-    .await
 }
 
 #[derive(Deserialize)]
@@ -437,7 +394,7 @@ pub(crate) async fn get_queue(
     Path(id): Path<String>,
     Query(q): Query<QueueQuery>,
 ) -> Response {
-    with_composer(
+    with_review(
         &state,
         &id,
         q.run_id.as_deref(),
@@ -451,7 +408,6 @@ pub(crate) async fn get_queue(
             .into_response()
         },
     )
-    .await
 }
 
 /// `GET /api/projects/:id/review/ai`: the AI lane (#759). The section is assembled by the same
@@ -463,7 +419,7 @@ pub(crate) async fn get_ai_lane(
     Path(id): Path<String>,
     Query(q): Query<RunQuery>,
 ) -> Response {
-    with_composer(
+    with_review(
         &state,
         &id,
         q.run_id.as_deref(),
@@ -477,7 +433,6 @@ pub(crate) async fn get_ai_lane(
             ),
         },
     )
-    .await
 }
 
 /// `GET /api/projects/:id/review/engine-check`.
@@ -486,14 +441,13 @@ pub(crate) async fn get_engine_check(
     Path(id): Path<String>,
     Query(q): Query<RunQuery>,
 ) -> Response {
-    with_composer(
+    with_review(
         &state,
         &id,
         q.run_id.as_deref(),
         q.inspection.as_deref(),
         |c, _| Json(c.engine_check()).into_response(),
     )
-    .await
 }
 
 /// `POST /api/projects/:id/review/engine-check/:key`: one Yes or No on one sampled row.
@@ -513,7 +467,7 @@ pub(crate) async fn post_engine_check_verdict(
         return no_inspection();
     };
     // Only a row of the sample can be judged, and with an answer its card takes.
-    let lane_has_it = with_composer_using(&state, &id, Some(&latest.id), None, None, |c, _| {
+    let lane_has_it = with_review(&state, &id, Some(&latest.id), None, |c, _| {
         let lane = c.engine_check();
         let Some(card) = lane.cards.iter().find(|card| card.site.site_key == key) else {
             return refusal(
@@ -559,21 +513,14 @@ pub(crate) async fn get_export_gate(
     // The panel lists the rows the gate holds, including rows a rule raises to critical at export.
     // A screen's group action reads this list to leave those rows alone, so a corpus that did not
     // read in full is reported on the gate itself and the screen waits.
-    let shown_run = match served(&state, &id, q.inspection.as_deref()) {
-        Ok(Some(shown)) => shown.entry.report.run_id,
-        // An unknown id is refused below, before anything is composed.
-        _ => None,
-    };
-    let (corpus, problem) = load_review_corpus_checked(&state, &id, shown_run.as_deref()).await;
-    with_composer_using(
+    with_review(
         &state,
         &id,
         q.run_id.as_deref(),
         q.inspection.as_deref(),
-        corpus.as_ref(),
-        |c, _| {
+        |c, shown| {
             let mut gate = c.export_gate();
-            gate.corpus_problem = problem;
+            gate.corpus_problem = shown.corpus_problem;
             Json(gate).into_response()
         },
     )
@@ -585,12 +532,11 @@ pub(crate) async fn get_settings(
     Path(id): Path<String>,
     Query(q): Query<RunQuery>,
 ) -> Response {
-    with_composer_using(
+    with_review(
         &state,
         &id,
         q.run_id.as_deref(),
         q.inspection.as_deref(),
-        None,
         |c, _| Json(c.settings()).into_response(),
     )
 }
@@ -639,11 +585,10 @@ fn budget_outcome_for(
     req: &EscalationBudgetReq,
     applied: bool,
 ) -> Response {
-    match served(state, id, inspection) {
+    match served_name(state, id, inspection) {
         Err(r) => return r,
         Ok(Some(_)) => {
-            // The line has nothing to say about a rule's severity, so it reads no corpus.
-            return with_composer_using(state, id, None, inspection, None, |c, _| {
+            return with_review(state, id, None, inspection, |c, _| {
                 Json(c.budget_outcome(req, applied)).into_response()
             });
         }

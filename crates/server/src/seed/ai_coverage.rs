@@ -1,10 +1,13 @@
 //! The `ai-coverage` variant (#725): the `clean` project, whose inspection records the AI layer of
 //! its repo the way an inspection that builds the map of model call sites does. The stack comes
 //! from the real stack detection and the map from the inspection's own entry point
-//! ([`crate::ai_inventory::repo_map`]), over the made-up files below, so the
+//! ([`crate::onboard::ai_call_map::for_repo`]), over the made-up files below, so the
 //! click-through test reads an AI coverage statement whose every figure is in the saved record.
 
-use crate::ai_inventory::{repo_map, MapRead};
+use camerata_checks::extract::highlight_budget::HighlightBudget;
+
+use crate::ai_inventory::MapRead;
+use crate::onboard::ai_call_map::for_repo;
 use crate::onboard::propose::detect_stack;
 use crate::onboard::ScanReport;
 
@@ -41,10 +44,9 @@ pub(super) fn record_ai_layer(report: &mut ScanReport) {
             code_left_out: 0,
             stopped_at_limit: false,
             repo: &repo,
+            highlight_budget: HighlightBudget::unhurried(),
         };
-        if let Some(map) = repo_map(&stack, &files, read) {
-            report.ledger.record_ai_map(map);
-        }
+        report.ai_call_map.record(for_repo(&stack, &files, read));
         report.stacks.push(stack);
     }
 }

@@ -298,6 +298,7 @@ fn skipped_core_sentence(totals: &SkippedTotals, hits: &[FileCapHit]) -> Option<
         SkipReason::NotInspectedVersionsOnly,
         SkipReason::SmartContract,
         SkipReason::Symlink,
+        SkipReason::Submodule,
         SkipReason::NameNotText,
         SkipReason::BinaryFile,
         SkipReason::CompiledBuild,
@@ -329,6 +330,12 @@ fn skipped_core_sentence(totals: &SkippedTotals, hits: &[FileCapHit]) -> Option<
                 "symbolic link (not read through)".to_string()
             }
             SkipReason::Symlink => "symbolic links (not read through)".to_string(),
+            SkipReason::Submodule if totals.of(r) == 1 => {
+                "Git submodule that was not fetched (none of its files were read)".to_string()
+            }
+            SkipReason::Submodule => {
+                "Git submodules that were not fetched (none of their files were read)".to_string()
+            }
             // The sentence part says the cause; the label gives the full reason in the table.
             SkipReason::NameNotText => "with a file name that is not UTF-8 text".to_string(),
             _ => in_a_list(&r.label()),

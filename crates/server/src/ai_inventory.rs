@@ -7,7 +7,8 @@
 //! AI surface map ([`camerata_checks::ai_app::inventory::AiInventory`]) with the model call-site
 //! extractor's entry point ([`camerata_checks::model_calls::model_call_inventory`], #458, which
 //! keeps the files it could not read) over the same files the inspection read, whatever its type
-//! (#1132: building the map calls no model), and saves it on the run's ledger as a [`RepoAiMap`]
+//! (#1132: building the map calls no model), and saves it in the report's AI call map
+//! ([`crate::onboard::AiCallMap`]) as a [`RepoAiMap`]
 //! ([`repo_map`]). It is the one map of the run: the map states the kinds of file it does not read
 //! ([`camerata_checks::ai_app::inventory::coverage`]). With it go the lines each call links
 //! findings by: the enclosing function, from the same resolver the finding code context uses, or
@@ -38,6 +39,7 @@ use serde::{Deserialize, Serialize};
 use camerata_checks::ai_app::inventory::{AiInventory, UnreadFile};
 use camerata_checks::arch_checker::RepoView;
 use camerata_checks::extract::enclosing::{enclosing_block, BlockKind};
+use camerata_checks::extract::highlight_budget::HighlightBudget;
 use camerata_checks::model_calls::{model_call_inventory, AiAppDomain};
 
 use crate::onboard::RepoStack;
@@ -46,7 +48,8 @@ use crate::onboard::RepoStack;
 /// builds a map exactly for the repos whose stack carries it.
 pub const AI_APP_FRAMEWORK: &str = "AI app";
 
-/// What the run records about the AI in one repo (on the ledger, [`crate::scan_ledger::ScanLedger`]).
+/// What the run records about the AI in one repo (in the report's one AI call map,
+/// [`crate::onboard::AiCallMap`]).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RepoAiMap {
     /// `owner/repo`, as the run names it.
@@ -60,15 +63,26 @@ pub struct RepoAiMap {
     /// The files that may hold a model call and were not read, with the reason, sorted by path
     /// ([`camerata_checks::model_calls::ModelCallInventory::unread`]). Beside the map, so they
     /// are named even when this build cannot read the map.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(default)]
     pub unread: Vec<UnreadFile>,
     /// Why else the map is not the whole answer (it was not built, the inspection stopped at a
-    /// file limit), one plain sentence each.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    /// file limit), one plain sentence each. Always saved: a map saved before this was recorded
+    /// has no such key and reads as [`gaps_not_recorded`], never as the whole answer.
+    #[serde(default = "gaps_not_recorded")]
     pub incomplete: Vec<String>,
     /// The lines each call links findings by, by entry id.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub call_lines: Vec<CallLines>,
+}
+
+/// What a map saved before its gaps were recorded says about them (#1132's first saved shape held
+/// the map alone).
+fn gaps_not_recorded() -> Vec<String> {
+    vec![
+        "This inspection was saved before the AI call map recorded the files it could not read, so \
+         the map may not be the whole answer."
+            .to_string(),
+    ]
 }
 
 /// The lines one call site links findings by (#759, J7): the enclosing function when the resolver
@@ -130,11 +144,13 @@ pub struct MapRead<'a> {
     pub code_left_out: usize,
     /// The repo, as the run names it.
     pub repo: &'a str,
+    /// The run's Batch highlight budget per file.
+    pub highlight_budget: HighlightBudget,
 }
 
 /// What the run records about the AI in one repo, whatever the inspection's type (#1132: the map
 /// is deterministic and calls no model): `None` when the domain is not armed on it, so a
-/// repo with no AI use records nothing. The scan and the review seed both call this, over the
+/// repo with no AI use has no map. The scan and the review seed both call this, over the
 /// files the inspection read.
 pub fn repo_map(
     stack: &RepoStack,
@@ -145,7 +161,11 @@ pub fn repo_map(
         return None;
     }
     let repo = read.repo;
-    let view = RepoView { spec: repo, files };
+    let view = RepoView {
+        spec: repo,
+        files,
+        highlight_budget: read.highlight_budget,
+    };
     let built =
         model_call_inventory(&view, AiAppDomain::Armed)?.with_walk_skipped(read.walk_skipped);
     let mut incomplete = Vec::new();

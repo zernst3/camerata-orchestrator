@@ -3,12 +3,14 @@
 //! plus the sidecar to save. Nothing here writes to disk or edits a rule; the caller decides.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::path::{Component, Path, PathBuf};
 use std::time::Duration;
 
 use camerata_rules::RuleSet;
 use futures::stream::{self, StreamExt};
 use serde::{Deserialize, Serialize};
 
+use crate::closed_site::is_closed;
 use crate::diff::{diff_sections, DiffLine};
 use crate::fetch::{FetchOutcome, Fetcher};
 use crate::section::{extract_section, hash_text, split_fragment, SectionLookup};
@@ -25,6 +27,8 @@ pub struct CheckConfig {
     pub delay: Duration,
     /// How many different hosts are worked at once. Each host still gets one request at a time.
     pub max_parallel_hosts: usize,
+    /// The repository root that cited repo documents (`AGENTS.md`, `docs/...`) are looked up in.
+    pub repo_root: PathBuf,
 }
 
 /// A rule named in a report list.
@@ -45,7 +49,8 @@ pub struct LinkFinding {
     pub url: String,
     /// Its state.
     pub state: LinkState,
-    /// What happened ("HTTP 404", "timed out"); empty for a plain redirect.
+    /// What happened ("HTTP 404", "timed out"); empty for a plain redirect, set for one that
+    /// lands on a site's home page.
     pub detail: String,
     /// Where a redirect ended up.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -113,10 +118,17 @@ pub struct Counts {
     pub web_urls: usize,
     /// Cited sources that are not web URLs (repo documents) and were not fetched.
     pub internal_sources_skipped: usize,
+    /// Distinct cited repo documents that do not exist in the repository.
+    #[serde(default)]
+    pub internal_sources_missing: usize,
     /// URLs that answered directly.
     pub ok: usize,
     /// URLs that answered after a redirect.
     pub redirected: usize,
+    /// The redirected URLs that land on a site's home page: the cited page is probably gone. A
+    /// project that moved to a site of its own lands here too; cite its new address.
+    #[serde(default)]
+    pub redirected_to_home: usize,
     /// URLs the server says are gone.
     pub dead: usize,
     /// URLs that could not be reached this run (not a verdict on the page).
@@ -148,8 +160,11 @@ pub struct SourceCheckReport {
     pub checked_on: String,
     /// The headline numbers.
     pub counts: Counts,
-    /// URLs the server says are gone.
+    /// URLs the server says are gone, or that are on a site its publisher closed.
     pub dead: Vec<LinkFinding>,
+    /// Cited repo documents that are not files in this repository.
+    #[serde(default)]
+    pub missing_documents: Vec<LinkFinding>,
     /// Sections changed since the last accepted text and not yet reviewed.
     pub changed: Vec<SectionChange>,
     /// Rules with no `[[sources]]` at all (ungrounded).
@@ -167,6 +182,74 @@ pub struct SourceCheckReport {
     pub anchor_missing: Vec<MissingAnchor>,
 }
 
+/// "1 dead link" or "2 dead links": `n` of a thing named by its singular and plural.
+fn count_of(n: usize, one: &str, many: &str) -> String {
+    format!("{n} {}", if n == 1 { one } else { many })
+}
+
+impl SourceCheckReport {
+    /// What keeps this run from showing that every cited source works, one phrase per kind; empty
+    /// when every one answered. A link with no verdict counts, so a run that reached nothing can
+    /// never pass for a corpus with no dead links. A plain redirect does not count: the page
+    /// answered, and the report lists its new address. Sections are counted from the list, not from
+    /// `sections_anchor_missing`, which leaves out a missing section with an unreviewed change.
+    pub fn unresolved(&self) -> Vec<String> {
+        let c = &self.counts;
+        let sections = |reason: AnchorProblem| {
+            self.anchor_missing
+                .iter()
+                .filter(|m| m.reason == reason)
+                .count()
+        };
+        [
+            (c.dead, "dead link", "dead links"),
+            (
+                c.redirected_to_home,
+                "link that lands on a home page",
+                "links that land on a home page",
+            ),
+            (
+                c.internal_sources_missing,
+                "cited repository document that does not exist",
+                "cited repository documents that do not exist",
+            ),
+            (
+                sections(AnchorProblem::NotFound),
+                "cited section not found on its page",
+                "cited sections not found on their page",
+            ),
+            (
+                sections(AnchorProblem::PageTruncated),
+                "cited section not checked (its page is over the size limit)",
+                "cited sections not checked (their page is over the size limit)",
+            ),
+            (
+                c.unreachable + c.refused,
+                "link with no verdict (unreachable or refused)",
+                "links with no verdict (unreachable or refused)",
+            ),
+        ]
+        .into_iter()
+        .filter(|(n, _, _)| *n > 0)
+        .map(|(n, one, many)| count_of(n, one, many))
+        .collect()
+    }
+}
+
+/// Whether a redirect took a deeper page to a site's home page, which is how many sites answer
+/// for a page they removed.
+fn lands_on_home_page(cited: &str, final_url: &str) -> bool {
+    let is_home =
+        |url: &str| reqwest::Url::parse(url).is_ok_and(|u| u.path() == "/" && u.query().is_none());
+    !is_home(cited) && is_home(final_url)
+}
+
+/// Whether `cited` (a repo-relative path, maybe with a `#heading`) is a file inside `root`.
+fn is_repo_file(root: &Path, cited: &str) -> bool {
+    let path = Path::new(split_fragment(cited).0);
+    path.components().all(|c| matches!(c, Component::Normal(_))) && root.join(path).is_file()
+}
+
 /// Whether a cited source is a fetchable web URL.
 fn is_web_url(url: &str) -> bool {
     let lower = url.trim_start().to_ascii_lowercase();
@@ -177,6 +260,8 @@ fn is_web_url(url: &str) -> bool {
 /// internal-source count.
 struct Collected {
     urls: BTreeMap<String, BTreeSet<String>>,
+    /// Every cited repo document mapped to the sorted rule ids citing it.
+    documents: BTreeMap<String, BTreeSet<String>>,
     without_source: Vec<RuleRef>,
     internal_only: Vec<RuleRef>,
     internal_skipped: usize,
@@ -186,6 +271,7 @@ struct Collected {
 fn collect(rules: &RuleSet) -> Collected {
     let mut c = Collected {
         urls: BTreeMap::new(),
+        documents: BTreeMap::new(),
         without_source: Vec::new(),
         internal_only: Vec::new(),
         internal_skipped: 0,
@@ -213,6 +299,10 @@ fn collect(rules: &RuleSet) -> Collected {
                     .insert(rule.id.0.clone());
             } else {
                 c.internal_skipped += 1;
+                c.documents
+                    .entry(url.to_string())
+                    .or_default()
+                    .insert(rule.id.0.clone());
             }
         }
         if !any_web {
@@ -345,10 +435,16 @@ impl Judge<'_> {
                 );
                 if *redirected {
                     self.report.counts.redirected += 1;
+                    let detail = if lands_on_home_page(url, final_url) {
+                        self.report.counts.redirected_to_home += 1;
+                        "lands on the site's home page: the cited page is probably gone"
+                    } else {
+                        ""
+                    };
                     record.redirected_to = Some(final_url.clone());
                     self.report.redirected.push(finding(
                         LinkState::Redirected,
-                        "",
+                        detail,
                         Some(final_url.clone()),
                     ));
                 } else {
@@ -468,6 +564,20 @@ impl Judge<'_> {
     }
 }
 
+/// A page that answers on a site its publisher closed shows a notice and not what the rule cites, so
+/// it counts as gone.
+fn dead_if_closed(cited: &str, outcome: FetchOutcome) -> FetchOutcome {
+    match outcome {
+        FetchOutcome::Ok { final_url, .. } if is_closed(cited) || is_closed(&final_url) => {
+            FetchOutcome::Dead {
+                detail: "its publisher closed this site: the page answers, but only with a notice"
+                    .to_string(),
+            }
+        }
+        other => other,
+    }
+}
+
 fn blank_record(today: &str, link: LinkState) -> SourceRecord {
     SourceRecord {
         last_checked: today.to_string(),
@@ -515,6 +625,19 @@ pub async fn run_check(
     }
     let outcomes = fetch_pages(fetcher, &pages, cfg).await;
 
+    let missing_documents: Vec<LinkFinding> = collected
+        .documents
+        .iter()
+        .filter(|(cited, _)| !is_repo_file(&cfg.repo_root, cited))
+        .map(|(cited, citing)| LinkFinding {
+            url: cited.clone(),
+            state: LinkState::Dead,
+            detail: "no such file in this repository".to_string(),
+            final_url: None,
+            rules: citing.iter().cloned().collect(),
+        })
+        .collect();
+
     let mut judge = Judge {
         prev,
         today: &cfg.today,
@@ -526,8 +649,10 @@ pub async fn run_check(
                 rules_internal_sources_only: collected.internal_only.len(),
                 web_urls: collected.urls.len(),
                 internal_sources_skipped: collected.internal_skipped,
+                internal_sources_missing: missing_documents.len(),
                 ..Counts::default()
             },
+            missing_documents,
             rules_without_source: collected.without_source.clone(),
             rules_internal_sources_only: collected.internal_only.clone(),
             ..SourceCheckReport::default()
@@ -543,7 +668,7 @@ pub async fn run_check(
             .unwrap_or(FetchOutcome::Unreachable {
                 detail: "not fetched".to_string(),
             });
-        judge.judge(url, citing, &outcome);
+        judge.judge(url, citing, &dead_if_closed(url, outcome));
     }
 
     let Judge {

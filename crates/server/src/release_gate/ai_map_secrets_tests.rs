@@ -22,6 +22,7 @@ fn map_json(key: &str) -> serde_json::Value {
     let repo = RepoView {
         spec: "acme/acme-shop",
         files: &files,
+        highlight_budget: camerata_checks::extract::highlight_budget::HighlightBudget::unhurried(),
     };
     let inventory = model_call_inventory(&repo, AiAppDomain::Armed).expect("armed gives a map");
     let site = &inventory.map.call_sites()[0];

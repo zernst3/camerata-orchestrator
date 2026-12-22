@@ -1,13 +1,13 @@
 #![allow(clippy::unwrap_used)]
 //! END-TO-END (#1132): every inspection of a repo with AI use builds the AI call map and saves it
-//! on the run's record, with a statement of the file kinds the map does not read. A made-up repo
+//! with the report, with a statement of the file kinds the map does not read. A made-up repo
 //! per case, in a temp folder. ZERO model calls: the AI review is off.
 
 use std::collections::HashMap;
 
 use camerata_checks::ai_app::inventory::AiInventory;
 use camerata_server::ai_inventory::RepoAiMap;
-use camerata_server::onboard::ScanReport;
+use camerata_server::onboard::{AiCallMap, RepoAiMapState, ScanReport};
 
 const SDK_CALL: &str = "import OpenAI from \"openai\";\nconst client = new OpenAI();\nexport async function ask(q) {\n  return client.chat.completions.create({ model: \"gpt-4o\", messages: [{ role: \"user\", content: q }] });\n}\n";
 const OPENAI_PACKAGE: &str = "{\"name\":\"acme-shop\",\"dependencies\":{\"openai\":\"4.0.0\"}}\n";
@@ -65,9 +65,9 @@ async fn inspect_with(dir: &std::path::Path, deterministic: bool) -> ScanReport 
 /// back, as the saved inspection is.
 fn recorded(report: &ScanReport) -> Option<RepoAiMap> {
     let saved: ScanReport = serde_json::from_value(serde_json::to_value(report).unwrap()).unwrap();
-    let maps = saved.ledger.ai_maps().to_vec();
+    let maps = saved.ai_call_map.armed();
     assert!(maps.len() <= 1, "one map for one repo: {maps:#?}");
-    maps.into_iter().next()
+    maps.into_iter().next().cloned()
 }
 
 /// The saved map of the repo.
@@ -232,10 +232,10 @@ async fn files_the_walk_skipped_are_counted_in_the_saved_statement() {
     assert!(map.coverage().statement().contains("skipped"));
 }
 
-/// A repo with no AI use has no map. Its stack says the AI signals were looked for, which an
+/// A repo with no AI use is saved as not armed, with no map. Its stack says the AI signals were looked for, which an
 /// older run's does not, so the two never read the same.
 #[tokio::test]
-async fn an_app_with_no_ai_use_records_no_map_and_says_what_was_looked_for() {
+async fn an_app_with_no_ai_use_is_saved_as_not_armed_never_as_not_built() {
     let dir = app(&[
         (
             "package.json",
@@ -245,6 +245,15 @@ async fn an_app_with_no_ai_use_records_no_map_and_says_what_was_looked_for() {
     ]);
     let report = inspect(dir.path()).await;
     assert!(recorded(&report).is_none());
+    assert!(
+        matches!(report.ai_call_map, AiCallMap::Built { .. }),
+        "{:?}",
+        report.ai_call_map
+    );
+    assert!(matches!(
+        report.ai_call_map.repo("acme/shop"),
+        Some(RepoAiMapState::NotArmed { .. })
+    ));
     assert!(!report.stacks[0].frameworks.iter().any(|f| f == "AI app"));
     assert!(!report.stacks[0].ai_signals_checked.is_empty());
 }
@@ -252,13 +261,67 @@ async fn an_app_with_no_ai_use_records_no_map_and_says_what_was_looked_for() {
 /// An inspection saved before the map has none: its AI repo has no record, which the coverage
 /// statement reads as "not built", never as "no model calls".
 #[tokio::test]
-async fn an_older_saved_inspection_loads_with_no_map() {
+async fn an_older_saved_inspection_loads_as_map_not_built() {
     let dir = app(&[("package.json", OPENAI_PACKAGE), ("src/ask.ts", SDK_CALL)]);
     let report = inspect(dir.path()).await;
     let mut saved = serde_json::to_value(&report).unwrap();
-    let ledger = saved["ledger"].as_object_mut().unwrap();
-    assert!(ledger.remove("ai_maps").is_some(), "the map is saved");
+    let keys = saved.as_object_mut().unwrap();
+    assert!(keys.remove("ai_call_map").is_some(), "the map is saved");
     let older: ScanReport = serde_json::from_value(saved).unwrap();
-    assert!(older.ledger.ai_maps().is_empty());
+    assert_eq!(older.ai_call_map, AiCallMap::NotBuilt);
+    assert_eq!(older.ai_call_map.repo("acme/shop"), None);
     assert!(older.stacks[0].frameworks.iter().any(|f| f == "AI app"));
+}
+
+/// An inspection saved in the first shape of the record (the map alone, #1132) loads, and says
+/// that what its map could not read was not recorded.
+#[tokio::test]
+async fn a_map_saved_before_its_gaps_were_recorded_never_reads_as_the_whole_answer() {
+    let dir = app(&[("package.json", OPENAI_PACKAGE), ("src/ask.ts", SDK_CALL)]);
+    let report = inspect(dir.path()).await;
+    let mut saved = serde_json::to_value(&report).unwrap();
+    let repo = saved["ai_call_map"]["repos"][0].as_object_mut().unwrap();
+    for key in ["unread", "incomplete", "call_lines"] {
+        repo.remove(key);
+    }
+    let older: ScanReport = serde_json::from_value(saved).unwrap();
+    let kept = recorded(&older).expect("the map is kept");
+    assert_eq!(kept.inventory().unwrap().call_sites().len(), 1);
+    let gaps = kept.gaps();
+    assert!(
+        gaps.iter()
+            .any(|g| g.contains("may not be the whole answer")),
+        "{gaps:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_file_the_walk_names_as_not_inspected_is_counted_in_the_saved_statement() {
+    // PR 1156 review: a Blazor page holds the only model call; the walk sets `.razor` aside.
+    let dir = app(&[
+        (
+            "App.csproj",
+            "<Project><ItemGroup><PackageReference Include=\"OpenAI\" Version=\"2.0.0\" /></ItemGroup></Project>\n",
+        ),
+        ("Program.cs", "var x = 1;\n"),
+        ("Pages/Chat.razor", "@code { }\n"),
+    ]);
+    let report = inspect(dir.path()).await;
+    let map = map(&report);
+    assert!(map.call_sites().is_empty());
+    let coverage = map.coverage().stated().expect("stated");
+    // `App.csproj` and `Pages/Chat.razor`: both are types the inspection does not inspect.
+    assert_eq!(coverage.walk_skipped_files, 2, "{coverage:?}");
+    assert!(
+        coverage
+            .not_read
+            .iter()
+            .any(|k| k.kind == ".cs" && k.files == 1),
+        "{coverage:?}"
+    );
+    let said = map.coverage().statement();
+    assert!(
+        said.contains("a type the inspection does not read"),
+        "{said}"
+    );
 }

@@ -136,6 +136,7 @@ use crate::extract::paths::is_test_path;
 pub use crate::ai_app::inventory::UnreadFile;
 pub use crate::ai_app::inventory::{Coverage, MapCoverage, NotReadKind};
 pub use coverage::NOT_FOLLOWED;
+pub(crate) use ecma::normalize_specifier;
 pub(crate) use resolve::looks_like_secret;
 pub use resolve::MAX_MODEL_ID_CHARS;
 

@@ -62,6 +62,7 @@ use camerata_api_types::review_view::{
     CorrectionRef, EngineCheckError, EngineCheckLane, EngineCheckVerdictReq, ExportGateView,
     HoldReason, ReviewShellView,
 };
+use camerata_checks::extract::highlight_budget::HighlightBudget;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -402,6 +403,10 @@ pub enum Variant {
     /// The clean project with its stack detected and no AI library found: no AI map, no AI lane
     /// (see [`ai`]).
     NoAi,
+    /// The clean project, its inspection saved as a build before #924 saved it: with no record of
+    /// the key values its secret search found, so every export is refused until the key-value
+    /// check of the saved inspection (#1005) makes one.
+    CleanBeforeKeyValues,
 }
 
 /// What the caller asked for besides the two paths.
@@ -499,7 +504,44 @@ pub async fn seed_review(
     std::fs::create_dir_all(&dir)
         .map_err(|e| SeedError::Store(format!("cannot create {}: {e}", dir.display())))?;
     let state = AppState::from_data_dir(&dir);
-    Seeding::new(state, dir, fixture).run(options.variant).await
+    let seeded = Seeding::new(state, dir, fixture)
+        .run(options.variant)
+        .await?;
+    if options.variant == Variant::CleanBeforeKeyValues {
+        forget_key_values(&seeded)?;
+    }
+    Ok(seeded)
+}
+
+/// Take the key-value record out of every saved inspection of the seeded project, in its file, as
+/// a build before #924 saved it (the field is not there).
+fn forget_key_values(seeded: &Seeded) -> Result<(), SeedError> {
+    let path = seeded.store_dir.join("inspections").join(format!(
+        "{}.json",
+        crate::inspections::file_stem(&seeded.project_id)
+    ));
+    let text = std::fs::read_to_string(&path)
+        .map_err(|e| SeedError::Store(format!("cannot read {}: {e}", path.display())))?;
+    let mut file: Value = serde_json::from_str(&text)
+        .map_err(|e| SeedError::Store(format!("{} is not JSON: {e}", path.display())))?;
+    let Some(entries) = file.get_mut("entries").and_then(Value::as_array_mut) else {
+        return Err(SeedError::Store(format!(
+            "{} has no entries",
+            path.display()
+        )));
+    };
+    for entry in entries {
+        if let Some(ledger) = entry
+            .pointer_mut("/report/ledger")
+            .and_then(Value::as_object_mut)
+        {
+            ledger.remove("key_values");
+        }
+    }
+    let text = serde_json::to_string_pretty(&file)
+        .map_err(|e| SeedError::Store(format!("cannot write {}: {e}", path.display())))?;
+    std::fs::write(&path, text)
+        .map_err(|e| SeedError::Store(format!("cannot write {}: {e}", path.display())))
 }
 
 /// Refuse a data directory with anything in it, unless `force`. Never removes anything.
@@ -633,7 +675,7 @@ impl Seeding {
 
         let last_keys = match variant {
             Variant::Base => first.keys,
-            Variant::Clean | Variant::AiCoverage => {
+            Variant::Clean | Variant::AiCoverage | Variant::CleanBeforeKeyValues => {
                 self.apply_clean(&first.keys).await?;
                 first.keys
             }
@@ -844,7 +886,7 @@ impl Seeding {
         };
         let files: Vec<(String, String)> = self.clone_text(sites).into_iter().collect();
         let stack = crate::onboard::propose::detect_stack_with_ai_manifests(repo, &files, &[]);
-        if let Some(map) = crate::ai_inventory::repo_map(
+        let state = crate::onboard::ai_call_map::for_repo(
             &stack,
             &files,
             crate::ai_inventory::MapRead {
@@ -852,10 +894,10 @@ impl Seeding {
                 code_left_out: 0,
                 stopped_at_limit: false,
                 repo,
+                highlight_budget: HighlightBudget::unhurried(),
             },
-        ) {
-            report.ledger.record_ai_map(map);
-        }
+        );
+        report.ai_call_map.record(state);
         report.stacks.push(stack);
     }
 
@@ -1229,9 +1271,12 @@ impl Seeding {
             Variant::Base => &self.fixture.overlays.expected_held.base,
             Variant::Moved => &self.fixture.overlays.expected_held.moved,
             Variant::MovedClean => &self.fixture.overlays.expected_held.moved_clean,
-            Variant::Clean | Variant::AiCoverage | Variant::Pack | Variant::Ai | Variant::NoAi => {
-                &self.fixture.overlays.expected_held.clean
-            }
+            Variant::Clean
+            | Variant::AiCoverage
+            | Variant::Pack
+            | Variant::Ai
+            | Variant::NoAi
+            | Variant::CleanBeforeKeyValues => &self.fixture.overlays.expected_held.clean,
         };
         let mut want: Vec<(String, String)> = Vec::new();
         for h in expected {

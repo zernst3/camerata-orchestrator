@@ -14,6 +14,7 @@ use std::collections::BTreeMap;
 use super::{skipped, source_language};
 use crate::ai_app::inventory::coverage::{MapCoverage, NotReadKind, TEST_AND_BUILT_KIND};
 use crate::arch_checker::RepoView;
+use crate::container_runner::copy::SOURCE_EXTENSIONS;
 
 /// Each kind of code or call the extractor does not read or follow, so a model call there has no
 /// entry in the map.
@@ -28,81 +29,53 @@ pub const NOT_FOLLOWED: &[&str] = &[
     "test code and vendored or built code",
 ];
 
-/// The single-file component and notebook kinds the map does not read, by file extension. Always
-/// listed, with a count of zero when the repository has none.
+/// The single-file component and notebook kinds the map does not read, by file extension.
 const UNREAD_EXTENSIONS: &[&str] = &[".vue", ".svelte", ".astro", ".ipynb"];
 
-/// File types that hold no program code, so a file of one is not listed as not read: documents,
-/// styles, data, settings and a few well-known names. Every other type the map does not read is listed, known or not.
-const NO_CODE: &[&str] = &[
-    "CODEOWNERS",
-    "LICENSE",
-    "NOTICE",
-    ".dockerignore",
-    ".editorconfig",
-    ".gitattributes",
-    ".gitignore",
-    ".cfg",
-    ".conf",
-    ".css",
-    ".csv",
-    ".env",
-    ".ini",
-    ".json",
-    ".json5",
-    ".jsonc",
-    ".less",
-    ".lock",
-    ".md",
-    ".mod",
-    ".properties",
-    ".rst",
-    ".sass",
-    ".scss",
-    ".sum",
-    ".toml",
-    ".tsv",
-    ".txt",
-];
+/// Source extensions beside [`SOURCE_EXTENSIONS`] that can also hold a model call: shell and
+/// PowerShell scripts and SQL.
+const UNREAD_SCRIPT_EXTENSIONS: &[&str] = &["sh", "bash", "zsh", "ps1", "sql"];
 
-/// The kind a file is counted under when the map does not read it for its type: its extension in
-/// lowercase (`.go`), or its name when it has none (`Dockerfile`). `None` for a language the map
-/// reads and for a type that holds no code ([`NO_CODE`]).
-fn unread_kind(path: &str) -> Option<String> {
-    if source_language(path).is_some() {
-        return None;
+/// The source files in a language the map does not read, counted by extension in name order.
+/// Only the languages the repository has are listed: the statement says which three are read, so
+/// an absent one needs no zero.
+fn other_languages(repo: &RepoView<'_>) -> Vec<NotReadKind> {
+    let mut found: BTreeMap<String, usize> = BTreeMap::new();
+    for (path, _) in repo.files {
+        let Some((_, ext)) = path.rsplit_once('.') else {
+            continue;
+        };
+        let ext = ext.to_ascii_lowercase();
+        let source = SOURCE_EXTENSIONS.contains(&ext.as_str())
+            || UNREAD_SCRIPT_EXTENSIONS.contains(&ext.as_str());
+        let kind = format!(".{ext}");
+        if source && source_language(path).is_none() && !UNREAD_EXTENSIONS.contains(&kind.as_str())
+        {
+            *found.entry(kind).or_insert(0) += 1;
+        }
     }
-    let name = path.rsplit(['/', '\\']).next().unwrap_or(path);
-    // `.env.example`: a settings file whose name goes on after its type.
-    if name == ".env" || name.starts_with(".env.") {
-        return None;
-    }
-    let kind = match name.rfind('.') {
-        Some(dot) => name[dot..].to_ascii_lowercase(),
-        None => name.to_string(),
-    };
-    (!NO_CODE.contains(&kind.as_str())).then_some(kind)
+    found
+        .into_iter()
+        .map(|(kind, files)| NotReadKind { kind, files })
+        .collect()
 }
 
-/// The statement for the files the map was given: the component and notebook kinds first, then
-/// every other type of file the map does not read (by name), then the code it leaves out by place.
+/// The statement for the files the map was given. The component and notebook kinds and the test
+/// and built code are listed for every repository, in the same order, whatever their counts; the
+/// other languages are listed between them when the repository has files in them.
 pub(crate) fn coverage_of(repo: &RepoView<'_>) -> MapCoverage {
-    let mut counts: BTreeMap<String, usize> = BTreeMap::new();
-    for kind in repo.files.iter().filter_map(|(path, _)| unread_kind(path)) {
-        *counts.entry(kind).or_default() += 1;
-    }
     let mut not_read: Vec<NotReadKind> = UNREAD_EXTENSIONS
         .iter()
         .map(|ext| NotReadKind {
             kind: (*ext).to_string(),
-            files: counts.remove(*ext).unwrap_or_default(),
+            files: repo
+                .files
+                .iter()
+                .filter(|(path, _)| path.to_ascii_lowercase().ends_with(ext))
+                .count(),
         })
         .collect();
-    not_read.extend(
-        counts
-            .into_iter()
-            .map(|(kind, files)| NotReadKind { kind, files }),
-    );
+    not_read.extend(other_languages(repo));
     not_read.push(NotReadKind {
         kind: TEST_AND_BUILT_KIND.to_string(),
         files: repo

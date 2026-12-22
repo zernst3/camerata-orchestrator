@@ -164,5 +164,5 @@ async fn the_no_ai_seed_detected_its_stack() {
         "{:?}",
         report.stacks
     );
-    assert!(report.ledger.ai_maps().is_empty());
+    assert!(report.ai_call_map.armed().is_empty());
 }

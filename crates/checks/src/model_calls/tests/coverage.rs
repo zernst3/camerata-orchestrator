@@ -99,6 +99,7 @@ fn a_refused_map_still_states_what_it_does_not_read() {
     let repo = RepoView {
         spec: "acme/acme-shop",
         files: &files,
+        highlight_budget: crate::extract::highlight_budget::HighlightBudget::unhurried(),
     };
     let refused = inventory_with(&repo, &[Box::new(ModelCallExtractor), Box::new(Breaks)]);
     assert!(!refused.unread.is_empty(), "the refusal names the file");
@@ -127,40 +128,47 @@ fn a_map_that_states_no_coverage_never_reads_as_complete() {
     assert!(said.contains("does not mean no call was made"), "{said}");
 }
 
-/// A Go app (the cloud review of PR 1156, must-fix 1): each language the map does not read is
-/// named with its count, and the statement says which languages it does read.
 #[test]
-fn a_language_the_map_does_not_read_is_named_with_its_file_count() {
+fn a_go_app_names_go_as_not_read_and_says_which_languages_the_map_reads() {
+    // PR 1156 review: with a call in `main.go` the map was empty and named Go nowhere.
     let inv = inventory(&[
         (
-            "main.go",
-            "package main\nfunc main() { client.CreateChatCompletion(ctx, req) }\n",
+            "go.mod",
+            "module acme/api\nrequire github.com/sashabaranov/go-openai v1.0.0\n",
         ),
-        ("pkg/ask.GO", "package pkg\n"),
-        ("go.mod", "module acme\n"),
-        ("src/lib.rs", "pub fn ask() {}\n"),
-        (
-            "app/models/chat.rb",
-            "OpenAI::Client.new.chat(parameters: {})\n",
-        ),
-        ("Dockerfile", "RUN ask-the-model\n"),
+        ("main.go", "package main\nfunc main() {}\n"),
+        ("cmd/tool.go", "package main\n"),
+        ("src/Main.java", "class Main {}\n"),
         ("README.md", "# acme\n"),
-        ("LICENSE", "All rights reserved.\n"),
-        (".gitignore", "node_modules\n"),
-        ("package.json", "{}\n"),
-        ("src/site.css", "a { color: red }\n"),
-        (".env.example", "OPENAI_API_KEY=\n"),
-        ("src/ok.ts", SDK_CALL),
     ]);
-    let k: Vec<(String, usize)> = kinds(&inv).into_iter().filter(|(_, n)| *n > 0).collect();
-    let want = [(".go", 2), (".rb", 1), (".rs", 1), ("Dockerfile", 1)];
-    let want: Vec<(String, usize)> = want.map(|(kind, n)| (kind.to_string(), n)).to_vec();
-    assert_eq!(k, want);
-    let said = inv.map.coverage().statement();
+    assert!(inv.map.call_sites().is_empty(), "the map does not read Go");
+    let k = kinds(&inv);
+    assert!(k.contains(&(".go".to_string(), 2)), "{k:?}");
+    assert!(k.contains(&(".java".to_string(), 1)), "{k:?}");
     assert!(
-        said.starts_with("This map reads JavaScript, TypeScript and Python only."),
+        !k.iter().any(|(kind, _)| kind == ".md" || kind == ".mod"),
+        "only source files are listed: {k:?}"
+    );
+    let said = inv.map.coverage().statement();
+    assert!(said.contains(".go (2 files)"), "{said}");
+    assert!(
+        said.contains("reads JavaScript, TypeScript and Python only"),
         "{said}"
     );
-    assert!(said.contains(".go (2 files)"), "{said}");
-    assert!(said.contains("Dockerfile (1 file)"), "{said}");
+}
+
+#[test]
+fn a_repo_with_only_languages_the_map_reads_lists_no_other_language() {
+    let inv = inventory(&[("src/ok.ts", SDK_CALL), ("tools/a.py", "x = 1\n")]);
+    let k: Vec<String> = kinds(&inv).into_iter().map(|(kind, _)| kind).collect();
+    assert_eq!(
+        k,
+        [
+            ".vue",
+            ".svelte",
+            ".astro",
+            ".ipynb",
+            "test, vendored and built code"
+        ]
+    );
 }

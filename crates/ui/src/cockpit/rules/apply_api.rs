@@ -392,6 +392,55 @@ pub(in crate::cockpit) fn selection_key(view_repo: &str) -> String {
     }
 }
 
+/// The rule ids ticked for the repo in view: what the lifted map holds for it, or, while the map
+/// holds nothing for it (a first view, or a saved draft not read yet), the recommended ones among
+/// `rules`. An empty entry is a real answer: every rule unticked. The rules table opens with this
+/// set and the Start panel acts on it, so the two cannot disagree. Pure + unit-tested.
+pub(in crate::cockpit) fn ticked_rule_ids(
+    selection: &std::collections::HashMap<String, Vec<String>>,
+    view_repo: &str,
+    rules: &[ProposedRuleView],
+) -> Vec<String> {
+    match selection.get(&selection_key(view_repo)) {
+        Some(ids) => ids.clone(),
+        None => rules
+            .iter()
+            .filter(|r| r.effective_auto_recommended())
+            .map(|r| r.id.clone())
+            .collect(),
+    }
+}
+
+/// The ticked rules with no alternative chosen yet, sorted: `ticked` for the repo in view and, for
+/// a project of several, every other repo's ticks too. Only `rules` (what the table lists) are
+/// named, and the choices read are `chosen_repo`'s. The rules table's warning and the hint on the
+/// Start and Add rules buttons both come from here. Pure + unit-tested.
+pub(in crate::cockpit) fn unresolved_rule_ids(
+    rules: &[ProposedRuleView],
+    selection: &std::collections::HashMap<String, Vec<String>>,
+    view_repo: &str,
+    ticked: &[String],
+    chosen_repo: &str,
+    chosen: &std::collections::HashMap<String, String>,
+) -> Vec<String> {
+    let mut selected: std::collections::HashSet<String> = ticked.iter().cloned().collect();
+    if !view_repo.is_empty() {
+        selected.extend(
+            selection
+                .iter()
+                .filter(|(repo, _)| repo.as_str() != view_repo)
+                .flat_map(|(_, ids)| ids.iter().cloned()),
+        );
+    }
+    let mut ids: Vec<String> = rules_needing_option_chosen(rules, &selected, |rid: &str| {
+        chosen.get(&chosen_key(chosen_repo, rid)).cloned()
+    })
+    .into_iter()
+    .collect();
+    ids.sort();
+    ids
+}
+
 /// Translate the single-repo sentinel out of a `repos` list at the persist / emit boundary.
 ///
 /// [`SINGLE_REPO_SELECTION_KEY`] is a legitimate INTERNAL map key (it's what lets a

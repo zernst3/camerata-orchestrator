@@ -29,6 +29,11 @@
 //! is abandoned (the one-time query compile is not counted) and reports
 //! [`HighlightStatus::Skipped`], so opening a file never waits on a pathological input. Pure
 //! and read-only: no filesystem, no process, no network.
+//!
+//! [`DEFAULT_BUDGET`] is the code viewer's. A checker reads within its run's budget instead
+//! ([`super::highlight_budget`], #1023), through [`highlight_with_clock`]. The clock is the wall
+//! clock in every real read; [`HighlightClock::PerStep`] charges a fixed time per step with no
+//! watchdog, so a test's budget decision is a work count.
 
 use std::ops::Range;
 use std::panic::AssertUnwindSafe;
@@ -147,11 +152,34 @@ pub fn highlight(lang: Option<HighlightLang>, source: &str) -> Highlighted {
 }
 
 /// [`highlight`] with an explicit time budget (a zero budget always reports `Skipped` for a
-/// language that has a highlighter).
+/// language that has a highlighter), measured on the wall clock.
 pub fn highlight_with_budget(
     lang: Option<HighlightLang>,
     source: &str,
     budget: Duration,
+) -> Highlighted {
+    highlight_with_clock(lang, source, budget, HighlightClock::Wall)
+}
+
+/// How a highlight measures the time it has taken against its budget (#1023).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum HighlightClock {
+    /// The wall clock, with the watchdog that cancels tree-sitter inside its parse. What every
+    /// real read uses.
+    #[default]
+    Wall,
+    /// A fixed time charged for each step of the work (a highlight event, or a SQL token), with
+    /// no watchdog: a file takes the same time on any machine, however busy. Tests use it so a
+    /// budget decision is a work count, never a wall time.
+    PerStep(Duration),
+}
+
+/// [`highlight_with_budget`] measured on `clock`. Never panics.
+pub fn highlight_with_clock(
+    lang: Option<HighlightLang>,
+    source: &str,
+    budget: Duration,
+    clock: HighlightClock,
 ) -> Highlighted {
     let ranges = line_ranges(source);
     let plain = |status| Highlighted {
@@ -161,16 +189,12 @@ pub fn highlight_with_budget(
     let Some(lang) = lang else {
         return plain(HighlightStatus::Plain);
     };
-    if let HighlightLang::Source(l) = lang {
-        if max_bracket_depth(l, source) > MAX_HIGHLIGHT_NESTING
-            || longest_line(source) > MAX_HIGHLIGHT_LINE_BYTES
-        {
-            return plain(HighlightStatus::Skipped);
-        }
+    if past_structural_guard(lang, source) {
+        return plain(HighlightStatus::Skipped);
     }
     let spans = std::panic::catch_unwind(AssertUnwindSafe(|| match lang {
-        HighlightLang::Source(l) => tree_sitter_spans(l, source, budget),
-        HighlightLang::Sql => sql::spans(source, Instant::now(), budget),
+        HighlightLang::Source(l) => tree_sitter_spans(l, source, budget, clock),
+        HighlightLang::Sql => sql::spans(source, Meter::start(clock), budget),
     }));
     match spans {
         Ok(Ok(spans)) => Highlighted {
@@ -179,6 +203,47 @@ pub fn highlight_with_budget(
         },
         Ok(Err(Abandon::OverBudget)) => plain(HighlightStatus::Skipped),
         Ok(Err(Abandon::Failed)) | Err(_) => plain(HighlightStatus::Plain),
+    }
+}
+
+/// Whether `source` is skipped before any parse whatever the budget: nested deeper than
+/// [`MAX_HIGHLIGHT_NESTING`] or with a line longer than [`MAX_HIGHLIGHT_LINE_BYTES`]. Only
+/// tree-sitter languages have the guard; the SQL tokenizer is linear.
+pub fn past_structural_guard(lang: HighlightLang, source: &str) -> bool {
+    match lang {
+        HighlightLang::Source(l) => {
+            max_bracket_depth(l, source) > MAX_HIGHLIGHT_NESTING
+                || longest_line(source) > MAX_HIGHLIGHT_LINE_BYTES
+        }
+        HighlightLang::Sql => false,
+    }
+}
+
+/// The time a highlight has taken, read on its [`HighlightClock`].
+enum Meter {
+    Wall(Instant),
+    Steps { per_step: Duration, taken: u32 },
+}
+
+impl Meter {
+    fn start(clock: HighlightClock) -> Self {
+        match clock {
+            HighlightClock::Wall => Meter::Wall(Instant::now()),
+            HighlightClock::PerStep(per_step) => Meter::Steps { per_step, taken: 0 },
+        }
+    }
+
+    /// Take one step of the work; `true` once the time taken is past `budget`.
+    fn past(&mut self, budget: Duration) -> bool {
+        match self {
+            Meter::Wall(started) => started.elapsed() > budget,
+            Meter::Steps { per_step, taken } => {
+                *taken = taken.saturating_add(1);
+                #[cfg(test)]
+                STEPS_TAKEN.with(|n| n.set(n.get() + 1));
+                per_step.saturating_mul(*taken) > budget
+            }
+        }
     }
 }
 
@@ -368,15 +433,27 @@ thread_local! {
     /// watchdog's flag was set, as opposed to the event loop's own clock check (#994): the
     /// watchdog test's proof that the flag did the stopping, with no wall time.
     static STOPPED_BY_THE_FLAG: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// The steps a [`HighlightClock::PerStep`] highlight took on this thread (#1023): what a
+    /// test reads to size a per-step cost so a file takes a chosen time.
+    pub(crate) static STEPS_TAKEN: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-fn tree_sitter_spans(lang: SourceLang, source: &str, budget: Duration) -> Result<Spans, Abandon> {
+fn tree_sitter_spans(
+    lang: SourceLang,
+    source: &str,
+    budget: Duration,
+    clock: HighlightClock,
+) -> Result<Spans, Abandon> {
     #[cfg(test)]
     PARSES_STARTED.with(|n| n.set(n.get() + 1));
     // Compiling a grammar's queries happens once per process and is not the file's cost, so the
     // clock starts after it.
     let config = config_for(lang).ok_or(Abandon::Failed)?;
     let cancel = AtomicUsize::new(0);
+    if clock != HighlightClock::Wall {
+        // A charged clock is the only judge: no watchdog reads the wall clock behind it.
+        return spans_with_cancel(config, source, budget, &cancel, Meter::start(clock));
+    }
     let (done, wait) = mpsc::channel::<()>();
     std::thread::scope(|scope| {
         // The watchdog: when the budget runs out before the work signals it is done (by
@@ -387,7 +464,7 @@ fn tree_sitter_spans(lang: SourceLang, source: &str, budget: Duration) -> Result
                 flag.store(1, Ordering::SeqCst);
             }
         });
-        let result = spans_with_cancel(config, source, budget, flag);
+        let result = spans_with_cancel(config, source, budget, flag, Meter::start(clock));
         drop(done);
         result
     })
@@ -398,8 +475,8 @@ fn spans_with_cancel(
     source: &str,
     budget: Duration,
     cancel: &AtomicUsize,
+    mut meter: Meter,
 ) -> Result<Spans, Abandon> {
-    let started = Instant::now();
     let abandon = |error: tree_sitter_highlight::Error| {
         if cancel.load(Ordering::SeqCst) != 0 {
             #[cfg(test)]
@@ -420,7 +497,7 @@ fn spans_with_cancel(
     let mut spans: Spans = Vec::new();
     let mut stack: Vec<usize> = Vec::new();
     for event in events {
-        if started.elapsed() > budget {
+        if meter.past(budget) {
             return Err(Abandon::OverBudget);
         }
         match event.map_err(abandon)? {
@@ -461,8 +538,8 @@ fn class_of(index: usize, source: &str, start: usize) -> Option<TokenClass> {
 /// The SQL keyword tokenizer. Hand-written (no regex dependency): comments, single-quoted and
 /// dollar-quoted strings, double-quoted identifiers, numbers, keywords, types, operators.
 mod sql {
-    use super::{Abandon, Spans, TokenClass};
-    use std::time::{Duration, Instant};
+    use super::{Abandon, Meter, Spans, TokenClass};
+    use std::time::Duration;
 
     /// Statements, DDL, clauses and the policy words Supabase RLS findings are about.
     const KEYWORDS: &[&str] = &[
@@ -623,14 +700,14 @@ mod sql {
 
     pub(super) fn spans(
         source: &str,
-        started: Instant,
+        mut meter: Meter,
         budget: Duration,
     ) -> Result<Spans, Abandon> {
         let b = source.as_bytes();
         let mut out: Spans = Vec::new();
         let mut i = 0;
         while i < b.len() {
-            if started.elapsed() > budget {
+            if meter.past(budget) {
                 return Err(Abandon::OverBudget);
             }
             let c = b[i];
@@ -923,7 +1000,12 @@ mod tests {
         let src = nested("[", "]", 200_000);
         let stopped_before = STOPPED_BY_THE_FLAG.with(std::cell::Cell::get);
         let t = Instant::now();
-        let r = tree_sitter_spans(SourceLang::JavaScript, &src, Duration::from_millis(100));
+        let r = tree_sitter_spans(
+            SourceLang::JavaScript,
+            &src,
+            Duration::from_millis(100),
+            HighlightClock::Wall,
+        );
         assert!(matches!(r, Err(Abandon::OverBudget)));
         assert_eq!(
             STOPPED_BY_THE_FLAG.with(std::cell::Cell::get),

@@ -67,6 +67,7 @@ fn sample_report() -> (AiInventory, AiCheckReport) {
     let repo = RepoView {
         spec: "acme/acme-ai-sample",
         files: &files,
+        highlight_budget: crate::extract::highlight_budget::HighlightBudget::unhurried(),
     };
     let map = model_call_inventory(&repo, AiAppDomain::Armed)
         .expect("the armed sample app has a map")

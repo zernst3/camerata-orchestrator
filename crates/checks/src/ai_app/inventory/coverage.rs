@@ -37,7 +37,7 @@ pub enum Coverage {
 /// One kind of file the map's reader does not read.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NotReadKind {
-    /// The extension (`.vue`, `.go`), the name of a file with none (`Dockerfile`) or, for code under test, vendored or built paths, the label
+    /// The extension (`.vue`) or, for code under test, vendored or built paths, the label
     /// [`TEST_AND_BUILT_KIND`].
     pub kind: String,
     /// How many files of this kind the inspection handed to the map. Zero says the repository
@@ -56,24 +56,21 @@ impl NotReadKind {
     }
 }
 
-/// The languages the map reads, in one sentence.
-const LANGUAGES_READ: &str = "This map reads JavaScript, TypeScript and Python only.";
-
 /// The label of the one kind that is a place, not an extension: JavaScript, TypeScript and Python
 /// files under test, vendored or built paths.
 pub const TEST_AND_BUILT_KIND: &str = "test, vendored and built code";
 
-/// What the map does not read. The component and notebook kinds and the code left out by place are
-/// always listed, including those with no file in this repository. Every other type of file that
-/// can hold code is listed when the repository has one, so an app in a language the map does not
-/// read never gets an empty map that names nothing.
+/// What the map does not read. The component and notebook kinds and the test and built code are
+/// always listed, including those with no file in this repository; a source file in any other
+/// language the map does not read is listed under its extension when the repository has one.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MapCoverage {
     /// The kinds, in a fixed order.
     pub not_read: Vec<NotReadKind>,
     /// Files the inspection's walk named but did not hand to the map (over the size limit, beyond
-    /// the file cap, not text, nested too deeply, excluded by agreement, generated, of a type the
-    /// inspection does not read, a link, or pruned as build output and dependencies). The walk's own tally, set by the inspection; zero when the
+    /// the file cap, not text, nested too deeply, excluded by agreement, generated, pruned as
+    /// build output and dependencies, of a type the inspection does not read, under a name that
+    /// is not valid text, or a symbolic link). The walk's own tally, set by the inspection; zero when the
     /// map was built outside an inspection.
     #[serde(default)]
     pub walk_skipped_files: usize,
@@ -101,7 +98,7 @@ impl MapCoverage {
     pub fn statement(&self) -> String {
         let kinds: Vec<String> = self.not_read.iter().map(NotReadKind::counted).collect();
         let mut said = format!(
-            "{LANGUAGES_READ} It does not read {}. A model call in those files has no entry here, so a map \
+            "This map reads JavaScript, TypeScript and Python only. It does not read {}. A model call in those files has no entry here, so a map \
              with no call listed does not mean no call was made.",
             kinds.join(", ")
         );
@@ -114,8 +111,9 @@ impl MapCoverage {
             };
             said.push_str(&format!(
                 " The inspection also skipped {files} while it walked the repo (too large, \
-                 not text, past the file limit, excluded, generated, build output, a link or a type \
-                 it does not read), and none of them was read for this map."
+                 not text, past the file limit, excluded, generated, build output, a type the \
+                 inspection does not read, a name that is not valid text or a symbolic link), \
+                 and none of them was read for this map."
             ));
         }
         said

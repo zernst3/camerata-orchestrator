@@ -13,7 +13,7 @@ use super::needs_decision_tests::all_confirmed;
 use super::tests::{client_options, rezip, scan_report};
 use super::*;
 use crate::ai_inventory::tests::{ai_stack, line_of, read, sample_files, AI_REPO, LITERAL_JS};
-use crate::onboard::{Finding, ScanReport};
+use crate::onboard::{Finding, RepoAiMapState, ScanReport};
 use crate::report_export::{build_report_json, render_data_json, ReviewedReport};
 
 const AI_RULE: &str = "AI-APP-NO-BROWSER-PROVIDER-CALLS-1";
@@ -35,7 +35,9 @@ fn ai_run() -> ScanReport {
     report.provenance.audited_rule_ids = vec![AI_RULE.to_string()];
     let m = crate::ai_inventory::repo_map(&ai_stack(AI_REPO), &sample_files(), read(AI_REPO))
         .expect("armed");
-    report.ledger.record_ai_map(m);
+    report
+        .ai_call_map
+        .record(RepoAiMapState::Armed(Box::new(m)));
     report
 }
 

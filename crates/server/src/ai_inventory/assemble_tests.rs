@@ -13,7 +13,7 @@ use crate::ai_inventory::repo_map;
 use crate::ai_inventory::tests::{
     ai_stack, line_of, read, sample_files, AI_REPO, LITERAL_JS, UNRESOLVED_JS,
 };
-use crate::onboard::{ScanReport, SealedReport};
+use crate::onboard::{RepoAiMapState, ScanReport, SealedReport};
 
 const AI_RULE: &str = "AI-APP-NO-BROWSER-PROVIDER-CALLS-1";
 const OTHER_RULE: &str = "SEC-NO-RAW-SQL-CONCAT-1";
@@ -49,7 +49,9 @@ fn ai_run_over(files: &[(String, String)], findings: Vec<Finding>) -> ScanReport
     report.repos = vec![AI_REPO.to_string()];
     report.findings = findings;
     let m = repo_map(&ai_stack(AI_REPO), files, read(AI_REPO)).expect("armed");
-    report.ledger.record_ai_map(m);
+    report
+        .ai_call_map
+        .record(RepoAiMapState::Armed(Box::new(m)));
     report
 }
 
@@ -252,7 +254,9 @@ fn rows_follow_the_run_repo_order() {
     report.repos = vec!["acme/zeta".to_string(), "acme/alpha".to_string()];
     for repo in ["acme/alpha", "acme/zeta"] {
         let m = repo_map(&ai_stack(repo), &sample_files(), read(repo)).expect("armed");
-        report.ledger.record_ai_map(m);
+        report
+            .ai_call_map
+            .record(RepoAiMapState::Armed(Box::new(m)));
     }
     let sealed = report.seal();
     let s = section(&reviewed(&sealed, &HashMap::new()), None).expect("a section");
@@ -279,7 +283,9 @@ fn a_repo_with_an_ai_library_and_no_call_has_a_section_with_no_rows() {
         "export const MODEL = \"acme-flash-2\";\n".to_string(),
     )];
     let m = repo_map(&ai_stack(AI_REPO), &files, read(AI_REPO)).expect("armed");
-    report.ledger.record_ai_map(m);
+    report
+        .ai_call_map
+        .record(RepoAiMapState::Armed(Box::new(m)));
     let sealed = report.seal();
     let s = section(&reviewed(&sealed, &HashMap::new()), None).expect("a section");
     assert!(s.call_sites.is_empty());
@@ -290,15 +296,17 @@ fn a_repo_with_an_ai_library_and_no_call_has_a_section_with_no_rows() {
 fn a_map_not_built_and_a_map_unreadable_are_both_incomplete_never_silent() {
     let mut report = crate::release_gate::tests::scan_report();
     report.repos = vec!["acme/alpha".to_string(), "acme/zeta".to_string()];
-    report
-        .ledger
-        .record_ai_map(crate::ai_inventory::tests::not_saved("acme/alpha"));
+    report.ai_call_map.record(RepoAiMapState::Armed(Box::new(
+        crate::ai_inventory::tests::not_saved("acme/alpha"),
+    )));
     let mut newer =
         repo_map(&ai_stack("acme/zeta"), &sample_files(), read("acme/zeta")).expect("armed");
     if let Some(serde_json::Value::Object(o)) = newer.map.as_mut() {
         o.insert("schema_version".to_string(), serde_json::json!(999));
     }
-    report.ledger.record_ai_map(newer);
+    report
+        .ai_call_map
+        .record(RepoAiMapState::Armed(Box::new(newer)));
     let sealed = report.seal();
     let s = section(&reviewed(&sealed, &HashMap::new()), None).expect("a section");
     assert!(s.call_sites.is_empty());

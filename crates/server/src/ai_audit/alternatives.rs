@@ -147,9 +147,15 @@ pub(super) fn build_alternatives_block(alternatives: &[RuleAlternatives]) -> Str
             } else {
                 ""
             };
+            // #1706: a choice rule's marked option is a fault, not one of the ways to pick.
+            let fault = if o.violates && crate::choice_rules::is_choice_kind(a.kind) {
+                " [ALWAYS WRONG]"
+            } else {
+                ""
+            };
             b.push_str(&format!(
-                "    * option id \"{}\" — {}: {}{}\n      why: {}\n",
-                o.id, o.label, o.directive, marker, o.why
+                "    * option id \"{}\" — {}: {}{}{}\n      why: {}\n",
+                o.id, o.label, o.directive, marker, fault, o.why
             ));
         }
         if a.selected_option_id.is_none() {

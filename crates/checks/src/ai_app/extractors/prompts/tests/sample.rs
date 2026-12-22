@@ -38,6 +38,7 @@ pub(crate) fn sample_inventory() -> ModelCallInventory {
     let repo = RepoView {
         spec: "acme/sample",
         files: &files,
+        highlight_budget: crate::extract::highlight_budget::HighlightBudget::unhurried(),
     };
     model_call_inventory(&repo, AiAppDomain::Armed).unwrap()
 }

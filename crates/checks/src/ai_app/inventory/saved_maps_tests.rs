@@ -50,6 +50,7 @@ fn a_saved_schema_version_3_maps_ids_match_this_builds_map() {
     let repo = RepoView {
         spec: "acme/acme-ai-sample",
         files: &files,
+        highlight_budget: crate::extract::highlight_budget::HighlightBudget::unhurried(),
     };
     let now = model_call_inventory(&repo, AiAppDomain::Armed).unwrap().map;
     assert!(saved.ids_comparable_with(&now));

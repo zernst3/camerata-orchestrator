@@ -96,6 +96,11 @@ fn the_chat_model_precedence_puts_the_project_role_between_the_request_and_the_a
         resolve_chat_model_for_project(None, Some("default"), None),
         crate::llm::DEFAULT_MODEL
     );
+    // A project that chose the router holds no model: the word is never sent to a backend.
+    assert_eq!(
+        resolve_chat_model_for_project(None, Some("router"), Some("app")),
+        "app"
+    );
 }
 
 /// The step-models route sets the project's Chat model role (`step: "chat"`) the way it sets the
@@ -176,11 +181,10 @@ fn the_input_limit_has_a_default_and_is_stored_like_the_other_chat_settings() {
         store.chat_input_token_cap(),
         crate::settings::DEFAULT_CHAT_INPUT_TOKEN_CAP
     );
-    // The default sits above the guides every question carries (about 4 bytes a token).
-    let guides = include_str!("../../../../docs/TECHNICAL.md").len()
-        + include_str!("../../../../docs/USER_GUIDE.md").len();
+    // The default sits well above what the app adds to a question: pieces of the guides within the
+    // chat context budget, never the whole guides (#1136).
     assert!(
-        crate::settings::DEFAULT_CHAT_INPUT_TOKEN_CAP > (guides / 4) as u64,
+        store.chat_input_token_cap() > 2 * store.chat_context_budget(),
         "the default must not refuse every question"
     );
     store.set_chat_input_token_cap(Some(1_000));

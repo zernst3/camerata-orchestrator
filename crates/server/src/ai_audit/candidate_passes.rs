@@ -395,7 +395,10 @@ async fn evaluate(
     match tokio::time::timeout(env.timeout, task).await {
         Ok(Ok(Ok(verdict))) => verdict,
         Ok(Ok(Err(e))) => ChunkVerdict::Fallback(e.to_string()),
-        Ok(Err(join)) => ChunkVerdict::Fallback(format!("the locator failed: {join}")),
+        Ok(Err(join)) => ChunkVerdict::Fallback(format!(
+            "the locator failed: {}",
+            crate::crash_text::of_join(&join)
+        )),
         Err(_) => {
             cancel.store(true, Ordering::Relaxed);
             ChunkVerdict::Fallback(format!(

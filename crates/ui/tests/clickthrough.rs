@@ -19,6 +19,18 @@ mod support;
 #[path = "clickthrough/place_ruling.rs"]
 mod place_ruling;
 
+#[path = "clickthrough/waits.rs"]
+mod waits;
+
+#[path = "clickthrough/seed_copies.rs"]
+mod seed_copies;
+
+#[path = "clickthrough/shared_chrome.rs"]
+mod shared_chrome;
+
+#[path = "clickthrough/cleanup.rs"]
+mod cleanup;
+
 #[path = "clickthrough/held_tree.rs"]
 mod held_tree;
 
@@ -61,9 +73,18 @@ mod saved_subfolder;
 #[path = "clickthrough/limits_settings.rs"]
 mod limits_settings;
 
+/// #1609: a dependency upgrade in Review names its versions, its advisories and a major version.
+#[path = "clickthrough/dependency_upgrade.rs"]
+mod dependency_upgrade;
+
 /// #790: an earlier inspection opened by its id is read only; Open latest shows the latest.
 #[path = "clickthrough/earlier_inspection.rs"]
 mod earlier_inspection;
+
+/// #1005: a saved inspection with no key-value record, checked from the export refusal.
+#[path = "clickthrough/key_value_check.rs"]
+mod key_value_check;
+
 #[path = "clickthrough/not_read_groups.rs"]
 mod not_read_groups;
 /// #800: the Queue's group headers, the Rule options view and the G / Esc keys.
@@ -78,6 +99,12 @@ mod project_import_limits;
 #[path = "clickthrough/import_overwrite_toast.rs"]
 mod import_overwrite_toast;
 
+/// #1558: the chat panel's context list stays bounded; a new chat uses the router.
+#[path = "clickthrough/chat_panel.rs"]
+mod chat_panel;
+/// #1509: every place of the Inspection page opens through `Stack::open_inspection`.
+#[path = "clickthrough/inspection_places.rs"]
+mod inspection_places;
 /// #791: Rescan changes with Also read files that import a changed file ticked.
 #[path = "clickthrough/read_importers.rs"]
 mod read_importers;
@@ -100,6 +127,10 @@ mod coverage_note_repos;
 #[path = "clickthrough/estimate_effort.rs"]
 mod estimate_effort;
 
+/// The pre-flight, the Inspection estimate, the saved offer and the resume plan show one number.
+#[path = "clickthrough/estimate_agreement.rs"]
+mod estimate_agreement;
+
 /// #798 and #799: a fresh decision names the stale one it replaces; nothing that arrives or
 /// leaves after a round trip moves a control under the pointer.
 #[path = "clickthrough/anchor.rs"]
@@ -115,10 +146,20 @@ mod ai_coverage;
 /// on a run with no AI use.
 #[path = "clickthrough/ai_lane.rs"]
 mod ai_lane;
+/// #1591: Start is held and released as before from its own panel; ticks come back per repository.
+#[path = "clickthrough/start_panel.rs"]
+mod start_panel;
 
 /// #1007: the Queue table's undo bar says a decision replaced an earlier one.
 #[path = "clickthrough/queue_replaced.rs"]
 mod queue_replaced;
+
+/// Markdown a person or a model wrote shows as text and links, and builds nothing else.
+#[path = "clickthrough/markdown_text.rs"]
+mod markdown_text;
+/// #927: Start again on this build takes a new spend limit.
+#[path = "clickthrough/restart_limit.rs"]
+mod restart_limit;
 
 use support::{Seed, Stack};
 
@@ -639,7 +680,9 @@ fn lowering_the_line_sends_nothing_but_the_queue_reload() {
     let before_look = stack.mark();
     stack.click(".review-queue-below button", "Show below the line");
     stack.wait_for("the candidates", "T.count('.mark-cand') === 2");
-    std::thread::sleep(std::time::Duration::from_millis(600));
+    // A quiet stretch of the page's own frames (about 600 ms of them at 60 a second), in which a
+    // request the look should not send would have gone out.
+    stack.wait_frames(36);
     assert_eq!(
         stack.requests_since(before_look),
         vec![],
@@ -652,7 +695,7 @@ fn lowering_the_line_sends_nothing_but_the_queue_reload() {
     );
     stack.click(".review-queue-below button", "Hide the candidates");
     stack.wait_for("the candidates to hide", "T.count('.mark-cand') === 0");
-    std::thread::sleep(std::time::Duration::from_millis(300));
+    stack.wait_frames(18);
     assert!(
         stack.requests_since(before_look).is_empty(),
         "hiding them sends nothing either"
@@ -1016,10 +1059,7 @@ fn workbook_sheet_rows(zip_bytes: &[u8], sheet_name: &str) -> Vec<Vec<String>> {
 fn an_export_is_seen_saved_after_its_toast_has_gone() {
     let stack = Stack::open(Seed::Clean);
     let export = start_export(&stack);
-    stack.wait_for(
-        "the saved toast",
-        "T.has('.toast-host', 'Product export saved.')",
-    );
+    stack.wait_toast("Product export saved.");
     stack.wait_for(
         "the saved toast to go",
         "!T.has('.toast-host', 'Product export saved.')",
@@ -1550,15 +1590,11 @@ fn pressing_undo_edit_leaves_a_spent_bar_so_a_double_click_cannot_land_elsewhere
     // Wait for the discard write to land (the edits file holds one more discarded edit) and the
     // reload after it, then check the bar: it still reads "Undone." and is
     // where it was.
-    let start = std::time::Instant::now();
-    while discarded(&stack) <= discarded_before {
-        assert!(
-            start.elapsed() < std::time::Duration::from_secs(30),
-            "the discard never landed: {}",
-            stack.store("edits")
-        );
-        std::thread::sleep(std::time::Duration::from_millis(100));
-    }
+    stack.wait_on_state(
+        "the discard to land in the edits store",
+        || discarded(&stack) > discarded_before,
+        || stack.store("edits").to_string(),
+    );
     // The reload after the write is what drops the head's "edited" chip: wait for that, not for
     // a fixed time, so the checks below read the page after it.
     stack.wait_for(
@@ -1656,17 +1692,13 @@ fn pressing_the_docks_undo_leaves_an_undone_bar_and_the_lane_does_not_move() {
     );
     assert_eq!(stack.js(LIVE_DOCK), 0);
     assert_eq!(stack.js("T.count('.tree-undo-dock .pane-undo.spent')"), 1);
-    // Wait for the revoke to land in the decisions file (a deadline, never a fixed sleep); the
-    // dock still reads "Undone." and the lane is where it was.
-    let start = std::time::Instant::now();
-    while revoked(&stack) <= revoked_before {
-        assert!(
-            start.elapsed() < std::time::Duration::from_secs(30),
-            "the revoke never landed: {}",
-            stack.store("decisions")
-        );
-        std::thread::sleep(std::time::Duration::from_millis(100));
-    }
+    // Wait for the revoke to land in the decisions file; the dock still reads "Undone." and the
+    // lane is where it was.
+    stack.wait_on_state(
+        "the revoke to land in the decisions store",
+        || revoked(&stack) > revoked_before,
+        || stack.store("decisions").to_string(),
+    );
     // The revoke's reload of the queue has landed and nothing is in flight: only now is the lane
     // measured, so a slow reload cannot hide a late move.
     stack.settle(reads, &["/review/queue"]);
@@ -1742,7 +1774,7 @@ fn changing_the_rate_moves_the_budget_sentence_and_the_ledger_block() {
     stack.wait_text(".review-settings-budget", &format!("budget {budget}"));
     let mark = stack.mark();
     stack.click(".review-settings-apply", "");
-    stack.wait_text(".toast-host", "No model call was made.");
+    stack.wait_toast("No model call was made.");
     let posts: Vec<_> = stack
         .requests_since(mark)
         .into_iter()
@@ -1750,7 +1782,7 @@ fn changing_the_rate_moves_the_budget_sentence_and_the_ledger_block() {
         .collect();
     assert_eq!(posts.len(), 1, "one write: {posts:?}");
     assert!(posts[0].path().ends_with("/escalation-budget"), "{posts:?}");
-    let toast = stack.text(".toast-host");
+    let toast = stack.toasts().join("\n");
     assert!(
         toast.contains(&format!(
             "{} candidates moved above the line.",
@@ -1960,7 +1992,12 @@ fn keyboard_descend_opens_the_sub_group_and_focuses_its_first_site() {
         if !then_on.is_empty() {
             stack.wait_for(&format!("the cursor on {then_on}"), &node_is(then_on));
         } else {
-            std::thread::sleep(std::time::Duration::from_millis(250));
+            // Right on a closed node opens it: the cursor stays, its chevron reads open.
+            stack.wait_for(
+                "the node under the cursor to open",
+                "T.find('.tree-node.focused .tree-chevron', '') && \
+                 T.find('.tree-node.focused .tree-chevron', '').getAttribute('aria-expanded') === 'true'",
+            );
         }
     }
     stack.key("ArrowRight");
@@ -2214,13 +2251,12 @@ fn the_add_forms_file_picker_goes_through_the_platform_and_fills_the_path() {
     // A cancelled dialog changes nothing.
     stack.click(".site-detail-add-form .site-detail-pick-path", "");
     stack.wait_for("the second dialog", "true");
-    let calls = loop {
-        let calls = stack.platform_calls();
-        if calls.len() == 2 {
-            break calls;
-        }
-        std::thread::sleep(std::time::Duration::from_millis(50));
-    };
+    stack.wait_on_state(
+        "the platform to have been asked for two paths",
+        || stack.platform_calls().len() == 2,
+        || format!("{:?}", stack.platform_calls()),
+    );
+    let calls = stack.platform_calls();
     assert_eq!(stack.js_string(file_field), "src/reports/weekly.rs");
     assert!(calls.iter().all(|c| c["call"] == "pick_path"), "{calls:?}");
     assert_eq!(calls[0]["answer"], serde_json::json!(picked), "{calls:?}");
@@ -2345,7 +2381,7 @@ fn o_opens_real_code_and_y_copies_the_permalink_through_the_platform() {
 
     // Y copies the permalink: the request goes to the platform, not to the page.
     stack.key("y");
-    stack.wait_for("the copy", "T.has('.toast-host', 'Copied the permalink.')");
+    stack.wait_toast("Copied the permalink.");
     let calls = stack.platform_calls();
     let copies: Vec<_> = calls.iter().filter(|c| c["call"] == "copy_text").collect();
     assert_eq!(copies.len(), 1, "{calls:?}");
@@ -2631,7 +2667,9 @@ fn open_returns_only_after_the_first_tree_read_has_landed() {
         stack.requests()
     );
     let opened = stack.mark();
-    std::thread::sleep(std::time::Duration::from_millis(2000));
+    // Two seconds of the page's own frames (120 at 60 a second): a boot read that was going to
+    // land late has that long to show itself, and a loaded machine draws fewer frames a second.
+    stack.wait_frames(120);
     assert_eq!(
         stack.requests_since(opened),
         vec![],

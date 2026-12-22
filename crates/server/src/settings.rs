@@ -93,12 +93,12 @@ pub struct Settings {
     pub chat_router_model: Option<String>,
 }
 
-/// The built-in per-question input limit of the chat, in estimated tokens (#454). The guides the
-/// chat always carries (the technical reference and the user guide) come to about 400,000 tokens
-/// by the same estimate, so the limit sits above them with room for a project's layers, a focused
+/// The built-in per-question input limit of the chat, in estimated tokens (#454). The chat no
+/// longer sends whole guides (#1136): what the app adds to a question stays within the chat
+/// context budget, so the limit sits well above that budget's default, with room for a focused
 /// finding's code window and a long conversation. The test
-/// `the_input_limit_has_a_default_and_is_stored_like_the_other_chat_settings` fails once the guides
-/// outgrow it, so the default is raised before the chat would refuse every question.
+/// `the_input_limit_has_a_default_and_is_stored_like_the_other_chat_settings` fails when the
+/// default budget would take up half of it.
 pub const DEFAULT_CHAT_INPUT_TOKEN_CAP: u64 = 500_000;
 
 /// Clone-shareable settings store, persisted to a JSON file so the workspace choice

@@ -36,7 +36,7 @@ pub fn section(
         return None;
     }
     let report = reviewed.report();
-    let mut maps: Vec<&RepoAiMap> = report.ledger.ai_maps().iter().collect();
+    let mut maps: Vec<&RepoAiMap> = report.ai_call_map.armed();
     let order = |repo: &str| {
         report
             .repos
@@ -85,7 +85,7 @@ pub fn section(
 /// inspection recorded a map (or why it could not). The review shell shows the AI lane exactly
 /// when this holds, and [`section`] is `None` exactly when it does not.
 pub fn has_section(reviewed: &ReviewedReport) -> bool {
-    !reviewed.report().ledger.ai_maps().is_empty()
+    !reviewed.report().ai_call_map.armed().is_empty()
 }
 
 /// The review screen's AI lane (#759): the same [`section`], and the Findings view's rows (every

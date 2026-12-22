@@ -703,7 +703,11 @@ pub fn settle_by_engine(
         }
         let rules: Vec<(String, String, String)> = shortlist(&id, corpus)
             .into_iter()
-            .map(|r| (r.id_str().to_string(), r.title.clone(), r.summary.clone()))
+            .map(|r| {
+                let summary = crate::choice_rules::Choice::of(r)
+                    .map_or_else(|| r.summary.clone(), |c| c.short_text(&r.summary));
+                (r.id_str().to_string(), r.title.clone(), summary)
+            })
             .collect();
         if rules.is_empty() {
             block.set(RuleFitDecision {

@@ -14,6 +14,9 @@ pub use router::{
     router_prompt, router_system_prompt, strip_followup, Assembled, Followup, RouterFailure,
     RouterPick, FOLLOWUP_FETCH_CAP, FOLLOWUP_MAX_PIECES,
 };
+pub use router::{
+    initial_picker_value, is_router_choice, picker_to_choice, ROUTER_CHOICE, ROUTER_CHOICE_LABEL,
+};
 pub use split::{split_lines, split_markdown};
 
 /// The "Chat context budget" default: the most tokens the app adds to one question.

@@ -9,7 +9,7 @@ use camerata_api_types::ai_inventory::{AiCallSite, AiPrompt, AiSection, NOT_DETE
 
 use super::*;
 use crate::ai_inventory::tests::{ai_stack, line_of, read, sample_files, AI_REPO, LITERAL_JS};
-use crate::onboard::{Finding, ScanReport};
+use crate::onboard::{Finding, RepoAiMapState, ScanReport};
 use crate::report_export::ReviewedReport;
 
 /// The rule whose made-up finding sits inside the literal call.
@@ -73,7 +73,9 @@ pub(crate) fn run_of(files: &[(String, String)]) -> ScanReport {
 fn record(report: &mut ScanReport, files: &[(String, String)]) {
     let map = crate::ai_inventory::repo_map(&ai_stack(AI_REPO), files, read(AI_REPO))
         .expect("the domain is armed");
-    report.ledger.record_ai_map(map);
+    report
+        .ai_call_map
+        .record(RepoAiMapState::Armed(Box::new(map)));
 }
 
 /// The section of `report` as the client package carries it, from the one assembly.

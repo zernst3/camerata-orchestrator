@@ -6,12 +6,13 @@
 use std::collections::HashMap;
 
 use camerata_checks::ai_app::inventory::{Reason, UnreadFile};
+use camerata_checks::extract::highlight_budget::HighlightBudget;
 use camerata_checks::model_calls::NOT_FOLLOWED;
 
 use super::{ai_coverage, AiCoverageJson, AiCoverageState};
 use crate::ai_inventory::{repo_map, MapRead};
 use crate::onboard::propose::detect_stack;
-use crate::onboard::{AiSignalKind, ScanReport};
+use crate::onboard::{AiSignalKind, RepoAiMapState, ScanReport};
 use crate::scan_ledger::RuleTier;
 use crate::xlsx_export::vocabulary as v;
 
@@ -56,38 +57,43 @@ fn report_of(files: &[(&str, &str)]) -> ScanReport {
     report
 }
 
-const READ: MapRead<'static> = MapRead {
-    walk_skipped: 0,
-    code_left_out: 0,
-    stopped_at_limit: false,
-    repo: REPO,
-};
+fn whole_read() -> MapRead<'static> {
+    MapRead {
+        walk_skipped: 0,
+        code_left_out: 0,
+        stopped_at_limit: false,
+        repo: REPO,
+        highlight_budget: HighlightBudget::unhurried(),
+    }
+}
 
 /// A report of a repo that uses AI, with the map the inspection's own entry point records.
 fn mapped_report(files: &[(&str, &str)]) -> ScanReport {
-    recorded_report(files, READ)
+    recorded_report(files, whole_read())
 }
 
 /// [`mapped_report`], for an inspection that read the repo as `read` says.
 fn recorded_report(files: &[(&str, &str)], read: MapRead<'_>) -> ScanReport {
     let mut report = report_of(files);
     let map = repo_map(&report.stacks[0], &owned(files), read).expect("the repo uses AI");
-    report.ledger.record_ai_map(map);
+    report
+        .ai_call_map
+        .record(RepoAiMapState::Armed(Box::new(map)));
     report
 }
 
 /// The same repo, its record with no map and the reason.
 fn not_saved_report() -> ScanReport {
     let mut report = report_of(&ai_app_files());
-    report
-        .ledger
-        .record_ai_map(crate::ai_inventory::tests::not_saved(REPO));
+    report.ai_call_map.record(RepoAiMapState::Armed(Box::new(
+        crate::ai_inventory::tests::not_saved(REPO),
+    )));
     report
 }
 
 /// The record with these files named as not read for model calls.
 fn set_unread(report: &mut ScanReport, files: &[(&str, &str)]) {
-    let mut map = report.ledger.ai_maps()[0].clone();
+    let mut map = report.ai_call_map.armed()[0].clone();
     map.unread = files
         .iter()
         .map(|(file, reason)| UnreadFile {
@@ -95,7 +101,9 @@ fn set_unread(report: &mut ScanReport, files: &[(&str, &str)]) {
             reason: Reason::new(*reason).unwrap(),
         })
         .collect();
-    report.ledger.record_ai_map(map);
+    report
+        .ai_call_map
+        .record(RepoAiMapState::Armed(Box::new(map)));
 }
 
 fn ai_app_files() -> Vec<(&'static str, &'static str)> {
@@ -381,7 +389,7 @@ fn a_report_with_no_stack_recorded_states_nothing_about_ai() {
 #[test]
 fn ai_use_without_a_map_says_the_map_was_not_built_and_states_no_figure() {
     let report = report_of(&ai_app_files());
-    assert!(report.ledger.ai_maps().is_empty());
+    assert!(report.ai_call_map.armed().is_empty());
     let s = one(&report);
     assert_eq!(s.state, AiCoverageState::MapNotBuilt);
     assert_eq!(
@@ -562,7 +570,7 @@ fn changing_the_saved_record_changes_the_text() {
     );
 
     let mut saved = serde_json::to_value(&report).unwrap();
-    let sites = saved["ledger"]["ai_maps"][0]["map"]["call_sites"]
+    let sites = saved["ai_call_map"]["repos"][0]["map"]["call_sites"]
         .as_array_mut()
         .expect("the map's call sites in the saved record");
     sites[0]["model"] = serde_json::json!({
@@ -583,7 +591,7 @@ fn changing_the_saved_record_changes_the_text() {
 
     // One call site fewer in the record, one fewer in the text.
     let mut saved = serde_json::to_value(&changed).unwrap();
-    saved["ledger"]["ai_maps"][0]["map"]["call_sites"]
+    saved["ai_call_map"]["repos"][0]["map"]["call_sites"]
         .as_array_mut()
         .unwrap()
         .pop();
@@ -595,7 +603,7 @@ fn changing_the_saved_record_changes_the_text() {
 
     // Two files not read in the record, then one: the count in the headline follows it.
     let mut saved = serde_json::to_value(&fewer).unwrap();
-    saved["ledger"]["ai_maps"][0]["unread"] = serde_json::json!([
+    saved["ai_call_map"]["repos"][0]["unread"] = serde_json::json!([
         {"file": "src/deep.ts", "reason": "the file is nested too deeply to walk safely"},
         {"file": "worker/jobs.py", "reason": "the extractor stopped unexpectedly"},
     ]);
@@ -606,7 +614,7 @@ fn changing_the_saved_record_changes_the_text() {
          were not read for model calls and are listed under Not covered."
     );
     let mut saved = serde_json::to_value(&two).unwrap();
-    saved["ledger"]["ai_maps"][0]["unread"]
+    saved["ai_call_map"]["repos"][0]["unread"]
         .as_array_mut()
         .unwrap()
         .pop();
@@ -668,7 +676,7 @@ fn no_call_site_with_a_file_not_read_is_never_a_clean_negative() {
 fn an_inspection_stopped_at_a_file_limit_is_never_a_whole_answer() {
     let stopped = MapRead {
         stopped_at_limit: true,
-        ..READ
+        ..whole_read()
     };
     let why = format!(
         "{REPO}: the inspection stopped at a file limit, so files past it were not read for model \
@@ -728,7 +736,7 @@ fn a_map_this_build_cannot_read_says_so_and_states_no_figure() {
         )],
     );
     let mut saved = serde_json::to_value(&report).unwrap();
-    saved["ledger"]["ai_maps"][0]["map"]["schema_version"] = serde_json::json!(999);
+    saved["ai_call_map"]["repos"][0]["map"]["schema_version"] = serde_json::json!(999);
     let newer: ScanReport = serde_json::from_value(saved).unwrap();
     let s = one(&newer);
     assert_eq!(s.state, AiCoverageState::MapNotReadable);
@@ -983,7 +991,7 @@ fn every_string_follows_the_client_text_rules() {
             &ai_app_files(),
             MapRead {
                 stopped_at_limit: true,
-                ..READ
+                ..whole_read()
             },
         ),
     ];
@@ -1061,7 +1069,7 @@ async fn the_pdf_prints_the_statement() {
         &ai_app_files(),
         MapRead {
             stopped_at_limit: true,
-            ..READ
+            ..whole_read()
         },
     );
     // A file the map could not read and an inspection stopped at a limit, so the template's lists

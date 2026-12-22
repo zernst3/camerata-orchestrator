@@ -14,6 +14,7 @@ use camerata_checks::arch_check_runner::{add_named_files, collect_interest_files
 use camerata_checks::arch_checker::{
     all_checker_rule_ids, all_checkers, checker_applies, ArchChecker, ArchViolation, RepoView,
 };
+use camerata_checks::extract::highlight_budget::HighlightBudget;
 use camerata_checks::model_calls::{model_call_inventory, AiAppDomain};
 use serde_json::{json, Value};
 
@@ -91,6 +92,7 @@ fn checker_rows(
     let view = RepoView {
         spec: "acme/calibration-sample",
         files,
+        highlight_budget: HighlightBudget::unhurried(),
     };
     let mut rows: Vec<Row> = checkers
         .iter()
@@ -165,6 +167,7 @@ pub fn map_rows(root: &Path, corpus_ids: &BTreeSet<String>) -> Result<Vec<Row>, 
     let view = RepoView {
         spec: "acme/calibration-sample",
         files: &files,
+        highlight_budget: HighlightBudget::unhurried(),
     };
     let Some(inventory) = model_call_inventory(&view, ai_app_domain(&files)) else {
         return Ok(Vec::new());

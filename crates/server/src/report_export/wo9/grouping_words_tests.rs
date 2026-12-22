@@ -118,7 +118,7 @@ fn rust_files(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
 /// code repo. The log line is for the machine's own log, not a client file. The AI map's prompt
 /// reader (#461) lists `repository` among the words that name a database object
 /// (`userRepository.findOne`), the same data layer pattern.
-const REPOSITORY_STAYS: [(&str, &str); 6] = [
+const REPOSITORY_STAYS: [(&str, &str); 9] = [
     ("architecture_config.rs", "\"repositories\","),
     (
         "architecture_config.rs",
@@ -134,6 +134,10 @@ const REPOSITORY_STAYS: [(&str, &str); 6] = [
     ),
     ("repo_path.rs", "repositories can be opened"),
     ("sources.rs", "\"repository\","),
+    // The field of the system map's records (#1674): a name in code, never a message.
+    ("build.rs", "repository: &self.repo,"),
+    ("build.rs", "repository: self.repo.clone(),"),
+    ("services.rs", "repository: repo.to_string(),"),
 ];
 
 /// The checks crate's finding messages reach the client as the detail of a problem

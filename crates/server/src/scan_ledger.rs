@@ -533,6 +533,27 @@ impl StageLedgerEntry {
     }
 }
 
+/// How many places the ledger names for each repository and kind of exception.
+pub const PLACES_KEPT: usize = 50;
+
+/// How many exceptions of one kind one client repository holds.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SuppressionTotal {
+    pub repo: String,
+    pub kind: crate::client_suppressions::SuppressionKind,
+    /// Exceptions; a baseline file holds many in one place.
+    pub entries: usize,
+    /// Places, those not listed included.
+    pub places: usize,
+}
+
+/// An external tool that ran on one repository.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PreviewToolRan {
+    pub repo: String,
+    pub tool: String,
+}
+
 /// One dependency file (a manifest or a lockfile) the dependency audit was given.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AuditedDependencyFile {
@@ -576,12 +597,6 @@ pub struct ScanLedger {
         deserialize_with = "crate::key_values::lenient"
     )]
     key_values: crate::key_values::KeyValueRecord,
-    /// The AI surface map of each repo whose stack armed the `ai-app` domain (#463), recorded by
-    /// the inspection ([`crate::ai_inventory::repo_map`]) and assembled into the AI section at
-    /// every read ([`crate::ai_inventory::section`]). Empty for a run with no AI use and for one
-    /// saved before the AI layer: such a run has no AI section anywhere.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    ai_maps: Vec<crate::ai_inventory::RepoAiMap>,
     /// Rule ids queued for [`RuleLedgerEntry::coverage_note`] via
     /// [`Self::note_config_gated_rule`], consumed by every subsequent [`Self::record_rule`]
     /// call for the same id. Transient scan-time plumbing only — a rule's settled
@@ -718,10 +733,22 @@ pub struct ScanLedger {
     /// `None` for a full scan.
     #[serde(default)]
     incremental: Option<IncrementalCarry>,
-    /// Waiver comments and baseline entries found in the client's repositories and not honoured
-    /// by this first inspection. Added up over the repos. Printed once, in the counts.
+    /// Waivers and baseline entries an older ledger counted, before the count was kept for each
+    /// repository. New ledgers leave it at zero and use `client_suppression_totals`.
     #[serde(default)]
     client_suppressions_found: usize,
+    /// Waiver comments, tool comments and baseline entries found in the client's repositories,
+    /// one row for each repository and kind. Complete, whatever the list of places leaves out.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    client_suppression_totals: Vec<SuppressionTotal>,
+    /// Where those were found, in the order the files were read: at most [`PLACES_KEPT`] for each
+    /// repository and kind.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    client_suppression_places: Vec<crate::client_suppressions::SuppressionPlace>,
+    /// The external tools with at least one rule that really ran, for each repository. A comment
+    /// written for a tool that did not run was not overruled by this inspection.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    preview_tools_ran: Vec<PreviewToolRan>,
     /// The repos each selected rule is bound to, by upper-cased rule id. An empty list is a
     /// project-level rule, which applies to every repo. A rule with no record here is read as
     /// applying everywhere, so a repo with nothing recorded for it is "not reviewed", never
@@ -786,6 +813,10 @@ pub struct FinderRuleIndexRecord {
     pub not_applicable: usize,
     /// Of those, the ones given without a whole read of the rule's file.
     pub not_applicable_from_index: usize,
+    /// Of those, the rules whose text was not given to the agent (no whole read of the rule's
+    /// file), whatever their answer. A ledger saved before the field existed reads as zero.
+    #[serde(default)]
+    pub rules_text_not_given: usize,
 }
 
 /// One piece's coverage, taken from the tool trace only.
@@ -1397,6 +1428,9 @@ pub struct SkippedTotals {
     /// Symbolic links: never followed, so what one points to is not read through it.
     #[serde(default)]
     pub symlink: usize,
+    /// Git submodules that were not fetched: none of their files were there to read.
+    #[serde(default)]
+    pub submodule: usize,
     /// Tracked files whose NAME is not UTF-8 text: the file is not read, and its contents were
     /// never looked at.
     #[serde(default)]
@@ -1539,6 +1573,7 @@ impl SkippedTotals {
             SkipReason::CompiledBuild => self.compiled_build,
             SkipReason::ExcludedNeverRead => self.excluded_never_read,
             SkipReason::Symlink => self.symlink,
+            SkipReason::Submodule => self.submodule,
             SkipReason::NameNotText => self.name_not_text,
         }
     }
@@ -1561,6 +1596,7 @@ impl SkippedTotals {
             + self.binary_file
             + self.compiled_build
             + self.symlink
+            + self.submodule
             + self.name_not_text
     }
 
@@ -1593,6 +1629,7 @@ impl SkippedTotals {
             SkipReason::CompiledBuild => &mut self.compiled_build,
             SkipReason::ExcludedNeverRead => &mut self.excluded_never_read,
             SkipReason::Symlink => &mut self.symlink,
+            SkipReason::Submodule => &mut self.submodule,
             SkipReason::NameNotText => &mut self.name_not_text,
         }
     }
@@ -1774,6 +1811,8 @@ pub struct RepoSkips<'a> {
     pub excluded_never_read: Vec<String>,
     /// Symbolic links (`onboard::files::symlink_label`): never followed, so never read through.
     pub symlink: Vec<String>,
+    /// Git submodules that were not fetched (`onboard::files::submodule_label`), by path.
+    pub submodule: Vec<String>,
     /// Tracked paths whose name is not UTF-8 text (`onboard::files::name_not_text_label`), shown
     /// with each invalid byte as a hex escape: the file is not read.
     pub name_not_text: Vec<String>,
@@ -1848,6 +1887,7 @@ impl SkippedFileList {
             (smart_contract, SkipReason::SmartContract),
             (skips.excluded_never_read, SkipReason::ExcludedNeverRead),
             (skips.symlink, SkipReason::Symlink),
+            (skips.submodule, SkipReason::Submodule),
             (skips.name_not_text, SkipReason::NameNotText),
             // Last in the repo; `finish` also moves these rows after every other repo's rows.
             (split.binary, SkipReason::BinaryFile),
@@ -2015,6 +2055,9 @@ pub enum SkipReason {
     /// A symbolic link: never followed, so the file or folder it points to (inside the repository,
     /// outside it, or nothing) is not read, billed or counted through it.
     Symlink,
+    /// A Git submodule that was not fetched: its folder holds no file, so none of its code was
+    /// read, billed or searched for secrets.
+    Submodule,
     /// A tracked file whose NAME is not UTF-8 text: the file is not read (its contents were
     /// never looked at), and the name is shown with each invalid byte as a hex escape.
     NameNotText,
@@ -2047,6 +2090,7 @@ impl SkipReason {
                 "excluded by agreement; nothing here is read by default".to_string()
             }
             SkipReason::Symlink => crate::onboard::files::symlink_label(),
+            SkipReason::Submodule => crate::onboard::files::submodule_label(),
             SkipReason::NameNotText => crate::onboard::files::name_not_text_label(),
         }
     }
@@ -2185,17 +2229,6 @@ impl ScanLedger {
     /// Record the key values the run's secret search found (#924).
     pub fn record_key_values(&mut self, record: crate::key_values::KeyValueRecord) {
         self.key_values = record;
-    }
-
-    /// The AI maps the inspection recorded, one per repo that armed the `ai-app` domain (#463).
-    pub fn ai_maps(&self) -> &[crate::ai_inventory::RepoAiMap] {
-        &self.ai_maps
-    }
-
-    /// Record the AI map of one repo (#463). A repo recorded again replaces its earlier map.
-    pub fn record_ai_map(&mut self, map: crate::ai_inventory::RepoAiMap) {
-        self.ai_maps.retain(|m| m.repo != map.repo);
-        self.ai_maps.push(map);
     }
 
     pub fn is_empty(&self) -> bool {
@@ -2403,14 +2436,90 @@ impl ScanLedger {
         self.rerun.as_ref()
     }
 
-    /// Add what one repository held: waiver comments and baseline entries that were not honoured.
+    /// Add to the count an older ledger holds, which names no repository.
+    #[cfg(test)]
     pub fn add_client_suppressions(&mut self, found: usize) {
         self.client_suppressions_found += found;
     }
 
-    /// Waivers and baseline entries found in the client's repositories and not honoured.
+    /// Record what `repo` held, count and places, in place of what was recorded for it before: a
+    /// repository looked at again holds what it holds now, not both. Every place of `places` is
+    /// one of `repo`.
+    pub fn record_client_suppressions(
+        &mut self,
+        repo: &str,
+        places: Vec<crate::client_suppressions::SuppressionPlace>,
+    ) {
+        self.client_suppression_totals.retain(|t| t.repo != repo);
+        self.client_suppression_places.retain(|p| p.repo != repo);
+        let mut totals: Vec<SuppressionTotal> = Vec::new();
+        for place in places {
+            let at = totals.iter().position(|t| t.kind == place.kind);
+            let at = at.unwrap_or_else(|| {
+                totals.push(SuppressionTotal {
+                    repo: repo.to_string(),
+                    kind: place.kind,
+                    entries: 0,
+                    places: 0,
+                });
+                totals.len() - 1
+            });
+            let total = &mut totals[at];
+            total.entries += place.entries;
+            total.places += 1;
+            if total.places <= PLACES_KEPT {
+                self.client_suppression_places.push(place);
+            }
+        }
+        self.client_suppression_totals.extend(totals);
+    }
+
+    /// Record which external tools ran on which repository, in place of what was recorded before.
+    pub fn record_preview_tools_ran(&mut self, ran: Vec<PreviewToolRan>) {
+        self.preview_tools_ran = ran;
+    }
+
+    /// True when the check that `kind` of exception speaks to ran on `repo`: always for Camerata's
+    /// own two, for osv-scanner when it was given a file and for the rest when the tool ran.
+    fn overruled(&self, repo: &str, kind: crate::client_suppressions::SuppressionKind) -> bool {
+        match kind.tool() {
+            None => true,
+            Some(tool) if tool == crate::dep_audit::TOOL_NAME => {
+                self.audited_dependency_files.iter().any(|f| f.repo == repo)
+            }
+            Some(tool) => self
+                .preview_tools_ran
+                .iter()
+                .any(|r| r.repo == repo && r.tool == tool),
+        }
+    }
+
+    /// Where the waivers, tool comments and baseline entries of the client were found, for the
+    /// checks that ran. At most [`PLACES_KEPT`] for each repository and kind; see
+    /// [`Self::client_suppression_places_found`] for how many there are.
+    pub fn client_suppression_places(
+        &self,
+    ) -> impl Iterator<Item = &crate::client_suppressions::SuppressionPlace> {
+        self.client_suppression_places
+            .iter()
+            .filter(|p| self.overruled(&p.repo, p.kind))
+    }
+
+    /// How many places there are, those the ledger does not name included, for the checks that ran.
+    pub fn client_suppression_places_found(&self) -> usize {
+        self.overruled_totals().map(|t| t.places).sum()
+    }
+
+    /// Waivers and baseline entries found in the client's repositories and not honoured, for the
+    /// checks that ran.
     pub fn client_suppressions_found(&self) -> usize {
-        self.client_suppressions_found
+        self.client_suppressions_found + self.overruled_totals().map(|t| t.entries).sum::<usize>()
+    }
+
+    fn overruled_totals(&self) -> impl Iterator<Item = &SuppressionTotal> {
+        self.client_suppression_totals
+            .iter()
+            .filter(|t| self.overruled(&t.repo, t.kind))
     }
 
     /// Record that this run was incremental (H11). Overwrites: one scan, one record.
@@ -5630,6 +5739,7 @@ mod tests {
             not_inspected_type: Vec::new(),
             excluded_never_read: Vec::new(),
             symlink: Vec::new(),
+            submodule: Vec::new(),
             name_not_text: Vec::new(),
             sizes: &sizes,
             file_cap: 20_000,
@@ -5680,6 +5790,7 @@ mod tests {
                 not_inspected_type: Vec::new(),
                 excluded_never_read: Vec::new(),
                 symlink: Vec::new(),
+                submodule: Vec::new(),
                 name_not_text: Vec::new(),
                 sizes: &sizes,
                 file_cap: 20_000,

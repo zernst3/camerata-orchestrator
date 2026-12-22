@@ -43,7 +43,7 @@ fn the_exported_package_states_the_ai_coverage_from_the_run_record() {
         .clone();
     let recorded = &entry["report"]["stacks"][0];
     let repo = recorded["repo"].as_str().expect("the stack's repo");
-    let calls = entry["report"]["ledger"]["ai_maps"][0]["map"]["call_sites"]
+    let calls = entry["report"]["ai_call_map"]["repos"][0]["map"]["call_sites"]
         .as_array()
         .expect("the map's call sites in the record");
     let named = calls

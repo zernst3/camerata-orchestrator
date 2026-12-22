@@ -60,6 +60,8 @@ mod needs_own_tests;
 #[cfg(test)]
 mod promoted_tests;
 #[cfg(test)]
+pub(crate) mod saved_inspection_tests;
+#[cfg(test)]
 mod severity_bounds_tests;
 #[cfg(test)]
 pub(crate) mod test_support;
@@ -99,94 +101,109 @@ pub struct ReviewInputs<'a> {
     pub corpus: Option<&'a camerata_rules::RuleSet>,
 }
 
-/// The composer: indexes built once from [`ReviewInputs`], then one method per view.
-pub struct ReviewComposer<'a> {
-    inputs: &'a ReviewInputs<'a>,
-    report: &'a ScanReport,
-    tree: Option<&'a ReviewTree>,
+/// Where a row sits in the report: its kept findings or the ones the engine threw out.
+#[derive(Debug, Clone, Copy)]
+enum RowAt {
+    Kept(usize),
+    ThrownOut(usize),
+}
+
+/// Everything worked out from [`ReviewInputs`] before a view is composed. It owns what it holds
+/// and names rows, nodes, records and edits by where they sit in the inputs, so it can be kept
+/// beside them between requests ([`crate::kept_review`]). It only means something with the inputs
+/// it was built from.
+pub(crate) struct ReviewIndex {
     /// Every row by site key, kept rows and thrown-out rows.
-    rows: HashMap<&'a str, &'a Finding>,
+    rows: HashMap<String, RowAt>,
     /// Node id to its position in the tree's node list.
-    node_at: HashMap<&'a str, usize>,
+    node_at: HashMap<String, usize>,
     /// Node id to its children's positions, in tree order.
-    children: HashMap<&'a str, Vec<usize>>,
+    children: HashMap<String, Vec<usize>>,
     /// What the decisions say about each site of the run.
     standings: AppliedDecisions,
-    /// The live decision records by id.
-    records: HashMap<&'a str, &'a Decision>,
+    /// The live decision records by id: where each sits in the reviewed report's records.
+    records: HashMap<String, usize>,
     /// The stored candidates marked again with the project's current settings.
     candidates: Vec<EscalationCandidate>,
     budget: EscalationBudget,
     candidate_at: HashMap<String, usize>,
     /// Sites any node lists as an outlier.
-    outliers: HashSet<&'a str>,
+    outliers: HashSet<String>,
     /// Site key to its position in the tree's stored places (a place with two or more problem
     /// rows): the row that carries and the rows it carries.
-    place_at: HashMap<&'a str, usize>,
-    /// Edits by site key.
-    edits_by_key: HashMap<&'a str, Vec<&'a Edit>>,
-    /// Edits the overlay did not apply, by edit id.
-    stale_edits: HashMap<&'a str, &'a StaleEditNote>,
+    place_at: HashMap<String, usize>,
+    /// Edits by site key: where each sits in the inputs' edits.
+    edits_by_key: HashMap<String, Vec<usize>>,
+    /// Edits the overlay did not apply, by edit id: where each sits in the reviewed report's list.
+    stale_edits: HashMap<String, usize>,
     /// The rows the release gate refuses, and why (the first reason a row has).
     gate: ExportGateView,
     held: HashMap<String, HoldReason>,
     /// The site keys of the rows the gate needs a decision on, decided or not.
-    needs_own: std::collections::HashSet<String>,
-    verdicts: HashMap<&'a str, &'a EngineCheckVerdict>,
+    needs_own: HashSet<String>,
+    /// The Engine Check verdicts by site key: where each sits in the inputs' verdicts.
+    verdicts: HashMap<String, usize>,
     /// The engine's reasons to doubt each kept row, worked out once for the report.
     fp: crate::possible_false_positive::FpIndex,
     /// The other causes with a row at the same place as each kept row, worked out once.
     dup: crate::possible_duplicate::DupIndex,
     /// The second look at rows ruled out while flagged, worked out once on first use.
-    second_look: std::cell::OnceCell<lane::SecondLook>,
+    second_look: std::sync::OnceLock<lane::SecondLook>,
+    /// The Task and Fix counts, read from the counts cache once.
+    headline: std::sync::OnceLock<ShellHeadline>,
+}
+
+/// The composer: a [`ReviewIndex`] over its [`ReviewInputs`], then one method per view.
+pub struct ReviewComposer<'a> {
+    inputs: &'a ReviewInputs<'a>,
+    report: &'a ScanReport,
+    tree: Option<&'a ReviewTree>,
+    index: std::sync::Arc<ReviewIndex>,
     /// Where the Fix counts are kept between two reads of one report (the process-wide cache,
     /// unless a test gives its own).
     fix_counts: &'a FixCountsCache,
 }
 
-impl<'a> ReviewComposer<'a> {
-    /// The composer with its own Fix counts cache (a test reads hits and misses from it).
-    #[cfg(test)]
-    pub(crate) fn with_fix_counts_cache(mut self, cache: &'a FixCountsCache) -> Self {
-        self.fix_counts = cache;
-        self
-    }
-
+impl ReviewIndex {
     /// Index the inputs. Linear in the rows, the nodes and the records.
-    pub fn new(inputs: &'a ReviewInputs<'a>) -> Self {
+    pub(crate) fn new(inputs: &ReviewInputs<'_>) -> Self {
         let report = inputs.reviewed.report().as_scan_report();
         let tree = report.tree.as_ref();
-        let mut rows: HashMap<&str, &Finding> =
+        let mut rows: HashMap<String, RowAt> =
             HashMap::with_capacity(report.findings.len() + report.discarded.len());
-        for f in report.discarded.iter().chain(&report.findings) {
-            rows.insert(f.site_key.as_str(), f);
+        for (i, f) in report.discarded.iter().enumerate() {
+            rows.insert(f.site_key.clone(), RowAt::ThrownOut(i));
+        }
+        for (i, f) in report.findings.iter().enumerate() {
+            rows.insert(f.site_key.clone(), RowAt::Kept(i));
         }
 
         let mut node_at = HashMap::new();
-        let mut children: HashMap<&str, Vec<usize>> = HashMap::new();
+        let mut children: HashMap<String, Vec<usize>> = HashMap::new();
         let mut outliers = HashSet::new();
         if let Some(t) = tree {
             for (i, n) in t.nodes.iter().enumerate() {
-                node_at.insert(n.id.as_str(), i);
-                if let Some(p) = n.parent.as_deref() {
-                    children.entry(p).or_default().push(i);
+                node_at.insert(n.id.clone(), i);
+                if let Some(p) = n.parent.as_ref() {
+                    children.entry(p.clone()).or_default().push(i);
                 }
-                outliers.extend(n.outliers.iter().map(|o| o.key.as_str()));
+                outliers.extend(n.outliers.iter().map(|o| o.key.clone()));
             }
         }
 
-        let mut place_at: HashMap<&str, usize> = HashMap::new();
+        let mut place_at: HashMap<String, usize> = HashMap::new();
         if let Some(t) = tree {
             for (i, p) in t.places.iter().enumerate() {
-                place_at.extend(p.members.iter().map(|m| (m.as_str(), i)));
+                place_at.extend(p.members.iter().map(|m| (m.clone(), i)));
             }
         }
 
-        let records: HashMap<&str, &Decision> = inputs
+        let records: HashMap<String, usize> = inputs
             .reviewed
             .records()
             .iter()
-            .map(|d| (d.id.as_str(), d))
+            .enumerate()
+            .map(|(i, d)| (d.id.clone(), i))
             .collect();
         let standings = match tree {
             Some(t) => apply_to(t, inputs.reviewed.records(), inputs.links),
@@ -213,11 +230,12 @@ impl<'a> ReviewComposer<'a> {
             .map(|(i, c)| (c.key.clone(), i))
             .collect();
 
-        let stale_edits: HashMap<&str, &StaleEditNote> = inputs
+        let stale_edits: HashMap<String, usize> = inputs
             .reviewed
             .stale_edits()
             .iter()
-            .map(|s| (s.edit.id.as_str(), s))
+            .enumerate()
+            .map(|(i, s)| (s.edit.id.clone(), i))
             .collect();
         // An edit belongs to the row of its own key. A stale edit whose site is no longer a row
         // belongs to the row the engine found that site moved to (the same old-to-new links the
@@ -228,19 +246,19 @@ impl<'a> ReviewComposer<'a> {
             .filter(|l| l.how == LinkHow::Moved)
             .map(|l| (l.old_key.as_str(), l.new_key.as_str()))
             .collect();
-        let mut edits_by_key: HashMap<&str, Vec<&Edit>> = HashMap::new();
-        for e in inputs.edits {
+        let mut edits_by_key: HashMap<String, Vec<usize>> = HashMap::new();
+        for (i, e) in inputs.edits.iter().enumerate() {
             let own = e.key.as_str();
             let key = if stale_edits.contains_key(e.id.as_str()) && !rows.contains_key(own) {
                 moved_to
                     .get(own)
                     .copied()
-                    .filter(|new| rows.contains_key(new))
+                    .filter(|new| rows.contains_key(*new))
                     .unwrap_or(own)
             } else {
                 own
             };
-            edits_by_key.entry(key).or_default().push(e);
+            edits_by_key.entry(key.to_string()).or_default().push(i);
         }
 
         // What the release gate refuses, from its own refusal functions (the Engine Check's
@@ -266,13 +284,11 @@ impl<'a> ReviewComposer<'a> {
         let verdicts = inputs
             .verdicts
             .iter()
-            .map(|v| (v.key.as_str(), v))
+            .enumerate()
+            .map(|(i, v)| (v.key.clone(), i))
             .collect();
 
         Self {
-            inputs,
-            report,
-            tree,
             rows,
             node_at,
             children,
@@ -295,20 +311,73 @@ impl<'a> ReviewComposer<'a> {
                 &report.findings,
                 report.ledger.duplicate_checks(),
             ),
-            second_look: std::cell::OnceCell::new(),
+            second_look: std::sync::OnceLock::new(),
+            headline: std::sync::OnceLock::new(),
+        }
+    }
+}
+
+impl<'a> ReviewComposer<'a> {
+    /// The composer with its own Fix counts cache (a test reads hits and misses from it).
+    #[cfg(test)]
+    pub(crate) fn with_fix_counts_cache(mut self, cache: &'a FixCountsCache) -> Self {
+        self.fix_counts = cache;
+        self
+    }
+
+    /// Index the inputs ([`ReviewIndex::new`]) and compose over them.
+    pub fn new(inputs: &'a ReviewInputs<'a>) -> Self {
+        Self::over(inputs, std::sync::Arc::new(ReviewIndex::new(inputs)))
+    }
+
+    /// Compose over `inputs` with the index already built from them.
+    pub(crate) fn over(inputs: &'a ReviewInputs<'a>, index: std::sync::Arc<ReviewIndex>) -> Self {
+        let report = inputs.reviewed.report().as_scan_report();
+        Self {
+            inputs,
+            report,
+            tree: report.tree.as_ref(),
+            index,
             fix_counts: &FIX_COUNTS_CACHE,
         }
     }
 
     /// The row with site key `key`, kept or thrown out.
     fn row(&self, key: &str) -> Option<&'a Finding> {
-        self.rows.get(key).copied()
+        Some(match *self.index.rows.get(key)? {
+            RowAt::Kept(i) => &self.report.findings[i],
+            RowAt::ThrownOut(i) => &self.report.discarded[i],
+        })
+    }
+
+    /// The live decision record with this id.
+    fn record(&self, id: &str) -> Option<&'a Decision> {
+        let at = *self.index.records.get(id)?;
+        Some(&self.inputs.reviewed.records()[at])
+    }
+
+    /// The live edits of the row or node with this key, oldest first.
+    fn edits_of(&self, key: &str) -> impl DoubleEndedIterator<Item = &'a Edit> + '_ {
+        let at = self.index.edits_by_key.get(key);
+        at.into_iter().flatten().map(|i| &self.inputs.edits[*i])
+    }
+
+    /// Why the overlay did not apply the edit with this id, when it did not.
+    fn stale_edit(&self, edit_id: &str) -> Option<&'a StaleEditNote> {
+        let at = *self.index.stale_edits.get(edit_id)?;
+        Some(&self.inputs.reviewed.stale_edits()[at])
+    }
+
+    /// The Engine Check verdict in force on the row with this key.
+    fn verdict(&self, key: &str) -> Option<&'a EngineCheckVerdict> {
+        let at = *self.index.verdicts.get(key)?;
+        Some(&self.inputs.verdicts[at])
     }
 
     /// The place a site is a member of, when it shares its place with another problem row.
     fn place_of(&self, key: &str) -> Option<&'a PlaceNode> {
         let tree = self.tree?;
-        self.place_at.get(key).map(|i| &tree.places[*i])
+        self.index.place_at.get(key).map(|i| &tree.places[*i])
     }
 
     /// Whether the decision on a site now takes it off the client's action list (False positive
@@ -341,17 +410,20 @@ impl<'a> ReviewComposer<'a> {
 
     /// The escalation line as it stands under the project's current settings.
     pub fn budget(&self) -> &EscalationBudget {
-        &self.budget
+        &self.index.budget
     }
 
     /// The stored candidates, marked again with the current settings, in global rank order.
     pub fn candidates(&self) -> &[EscalationCandidate] {
-        &self.candidates
+        &self.index.candidates
     }
 
     /// The candidate for a site, when the group reviewer wanted it escalated.
     fn candidate(&self, key: &str) -> Option<&EscalationCandidate> {
-        self.candidate_at.get(key).map(|i| &self.candidates[*i])
+        self.index
+            .candidate_at
+            .get(key)
+            .map(|i| &self.index.candidates[*i])
     }
 
     fn group_reviewed(&self) -> bool {
@@ -387,7 +459,7 @@ impl<'a> ReviewComposer<'a> {
             ..StaleSummary::default()
         };
         for f in &self.report.findings {
-            let standing = self.standings.get(&f.site_key);
+            let standing = self.index.standings.get(&f.site_key);
             match standing.and_then(|s| s.decision.as_ref()).map(|d| &d.state) {
                 None => counts.unresolved += 1,
                 Some(DecisionState::Confirmed) => counts.confirmed += 1,
@@ -406,7 +478,7 @@ impl<'a> ReviewComposer<'a> {
             }
             stale.moved += usize::from(self.inputs.moved.contains_key(&f.site_key));
         }
-        counts.held = self.gate.rows_needing_a_decision();
+        counts.held = self.index.gate.rows_needing_a_decision();
 
         let sample = self.sample();
         let second_look = self.second_look();
@@ -417,7 +489,7 @@ impl<'a> ReviewComposer<'a> {
             counts,
             fixes: headline.fixes,
             tasks: headline.tasks,
-            budget: self.budget,
+            budget: self.index.budget,
             lanes: LaneCounts {
                 tree_undecided: counts.unresolved,
                 escalations: self.queue_groups().iter().filter(|g| g.escalated).count(),
@@ -427,7 +499,7 @@ impl<'a> ReviewComposer<'a> {
                 flat_rows: counts.total,
                 ai: crate::ai_inventory::has_section(self.inputs.reviewed),
             },
-            export_gate: self.gate.clone(),
+            export_gate: self.index.gate.clone(),
             stale,
             group_reviewed: self.group_reviewed(),
             audited_shas: self.audited_shas(),
@@ -448,6 +520,10 @@ impl<'a> ReviewComposer<'a> {
     /// so the answer is kept by what it depends on and worked out again only when a decision, an
     /// edit, a new run or the corpus changes it.
     fn headline(&self) -> ShellHeadline {
+        *self.index.headline.get_or_init(|| self.counted_headline())
+    }
+
+    fn counted_headline(&self) -> ShellHeadline {
         let key = fix_counts_key(
             self.inputs.reviewed,
             self.inputs.corpus,
@@ -483,12 +559,12 @@ impl<'a> ReviewComposer<'a> {
 
     /// `GET /api/projects/:id/review/export-gate`.
     pub fn export_gate(&self) -> ExportGateView {
-        self.gate.clone()
+        self.index.gate.clone()
     }
 
     /// The rows the gate refuses, as the held lookup the row builder reads.
     fn hold_of(&self, key: &str) -> Option<HoldReason> {
-        self.held.get(key).copied()
+        self.index.held.get(key).copied()
     }
 
     // ── section 9: settings ───────────────────────────────────────────────────────────────
@@ -516,8 +592,8 @@ impl<'a> ReviewComposer<'a> {
             escalation: EscalationSettingsView {
                 rate_per_kloc: s.escalation_rate_per_kloc,
                 floor: s.escalation_floor,
-                counted_lines: self.budget.counted_lines,
-                budget: self.budget,
+                counted_lines: self.index.budget.counted_lines,
+                budget: self.index.budget,
                 over_budget_reasons: s.over_budget_reasons.clone(),
             },
             engine_check: EngineCheckSettingsView {
@@ -541,8 +617,11 @@ impl<'a> ReviewComposer<'a> {
         applied: bool,
     ) -> EscalationBudgetOutcome {
         let mut candidates = self.tree.map(|t| t.candidates.clone()).unwrap_or_default();
-        let mut after =
-            EscalationBudget::compute(req.rate_per_kloc, req.floor, self.budget.counted_lines);
+        let mut after = EscalationBudget::compute(
+            req.rate_per_kloc,
+            req.floor,
+            self.index.budget.counted_lines,
+        );
         re_mark(&mut candidates, &mut after, &req.over_budget_reasons);
         let (mut moved_above, mut moved_below) = (0, 0);
         for new in &candidates {
@@ -555,7 +634,7 @@ impl<'a> ReviewComposer<'a> {
         }
         EscalationBudgetOutcome {
             applied,
-            before: self.budget,
+            before: self.index.budget,
             after,
             moved_above,
             moved_below,
