@@ -1,0 +1,20 @@
+rule = "CSHARP-EFCORE-DBCONTEXT-SCOPED-1"
+gone = [
+    "never as a replacement for direct Scoped injection",
+]
+
+[[silent]]
+code = "public MyController(IDbContextFactory<AppDbContext> factory) // using var db = factory.CreateDbContext()"
+because = "any request handler or controller that needs more than one unit of work"
+
+[[silent]]
+code = "services.AddDbContext<AppDbContext>(o => ..., ServiceLifetime.Transient) // Task.WhenAll over contexts"
+because = "A transient registration is used only to give operations that run in parallel a context each"
+
+[[reported]]
+code = "services.AddSingleton<AppDbContext>()"
+because = "No AddSingleton<AppDbContext> call appears"
+
+[[reported]]
+code = "transient context, OrderService and StockService save one order together"
+because = "although services in one request share work through it"

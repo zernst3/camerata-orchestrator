@@ -1,5 +1,5 @@
 id = "CSHARP-EFCORE-DBCONTEXT-SCOPED-1"
-version = 3
+version = 4
 title = "DbContext is registered as Scoped (per-request); never Singleton"
 domain = "csharp:efcore"
 layer = "library"
@@ -12,14 +12,14 @@ verification = "grounded"
 [decision]
 question = "What DI lifetime is used for the application's DbContext?"
 default = "scoped-per-request"
-why = "DbContext is designed to be a unit-of-work: it tracks changes, caches entity instances, and coordinates a single logical operation's database interaction. It is not thread-safe. Registering DbContext as Singleton creates a single instance shared across all concurrent requests. Two simultaneous requests operating on the same DbContext instance produce data corruption: changes tracked for request A are visible to and potentially SaveChanges'd by request B; identity-map cached entities from request A are returned stale to request B; and concurrent access from two threads produces race conditions that EF Core explicitly documents as unsupported. Registering as Transient creates a new instance per injection site: a controller that injects both a DbContext and a service that also injects DbContext within the same request gets two instances with two separate change trackers, so changes made through one are invisible to the other and cannot be included in a single transaction. Scoped (one instance per HTTP request, the AddDbContext<T> default) is the correct lifetime: the same instance flows through all injections within one request, enabling transactions that span multiple service calls, and is disposed at request end, releasing the database connection back to the pool."
+why = "DbContext is designed to be a unit-of-work: it tracks changes, caches entity instances, and coordinates a single logical operation's database interaction. It is not thread-safe. Registering DbContext as Singleton creates a single instance shared across all concurrent requests. Two simultaneous requests operating on the same DbContext instance produce data corruption: changes tracked for request A are visible to and potentially SaveChanges'd by request B; identity-map cached entities from request A are returned stale to request B; and concurrent access from two threads produces race conditions that EF Core explicitly documents as unsupported. Registering as Transient creates a new instance per injection site: a controller that injects both a DbContext and a service that also injects DbContext within the same request gets two instances with two separate change trackers, so changes made through one are invisible to the other and cannot be included in a single transaction. Microsoft documents transient for code that runs operations in parallel and a factory for code that needs several units of work. Scoped (one instance per HTTP request, the AddDbContext<T> default) is the right lifetime for the rest: the same instance flows through all injections within one request, enabling transactions that span multiple service calls, and is disposed at request end, releasing the database connection back to the pool."
 
 [[option]]
 id = "scoped-per-request"
-label = "DbContext registered as Scoped via AddDbContext<T>"
-directive = "DbContext is registered via builder.Services.AddDbContext<AppDbContext>(options => ...) which registers it as Scoped by default. No AddSingleton<AppDbContext> or AddTransient<AppDbContext> call appears. IDbContextFactory<T> (which is registered as Singleton and creates Scoped or Transient contexts on demand) may be used for background services and Blazor Server components that have non-request lifetimes, but never as a replacement for direct Scoped injection in HTTP request handlers."
+label = "DbContext registered as Scoped via AddDbContext<T>, or created through IDbContextFactory<T>"
+directive = "DbContext is registered via builder.Services.AddDbContext<AppDbContext>(options => ...) which registers it as Scoped by default. No AddSingleton<AppDbContext> call appears. IDbContextFactory<T> creates contexts that the calling code disposes; it is used for background services, Blazor Server components and any request handler or controller that needs more than one unit of work. A transient registration is used only to give operations that run in parallel a context each."
 remediation = """
-Change the DbContext registration from AddSingleton or AddTransient to AddDbContext for the context type, which registers it as Scoped (per-request) by default. If multiple DbContext instances are needed within a single request, use a DbContext factory instead of widening the lifetime. Verify by confirming two concurrent requests do not share the same DbContext instance, for example by logging the context's instance id per request.
+Change the DbContext registration from AddSingleton, or from a transient registration whose services share work, to AddDbContext for the context type, which registers it as Scoped (per-request) by default. If multiple DbContext instances are needed within a single request, use a DbContext factory instead of widening the lifetime. Verify by confirming two concurrent requests do not share the same DbContext instance, for example by logging the context's instance id per request.
 """
 why = "Scoped lifetime gives one DbContext instance per HTTP request, allowing transactions to span multiple service-layer calls within the same request, and disposes the connection at request end."
 
@@ -33,9 +33,9 @@ why = "Produces data corruption under concurrent load: shared change tracker, st
 [[option]]
 id = "transient-dbcontext"
 violates = true
-label = "DbContext registered as Transient"
-directive = "DbContext is registered via AddTransient<AppDbContext>(), creating a new instance per injection site within a request."
-why = "Breaks transaction scope: two injection sites within the same request receive two independent change trackers. Changes made through one cannot participate in a transaction with the other. Inappropriate for any scenario that requires cross-service transactionality within a request."
+label = "DbContext registered as Transient while services of one request share work through it"
+directive = "DbContext is registered as transient although services in one request share work through it, so each injection site gets its own instance. A transient registration that gives parallel operations their own context is documented and not meant here."
+why = "Breaks transaction scope: two injection sites within the same request receive two independent change trackers. Changes made through one cannot participate in a transaction with the other. Whatever needs both writes to succeed or fail together breaks."
 
 
 [[sources]]
