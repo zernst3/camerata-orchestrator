@@ -1,0 +1,40 @@
+# Corpus review, Q1 2027, issue #1221 part C, third group. Domain: concurrency.
+# Proposals only: no rule was changed. The owner decides. Pages were opened on 2026-12-22.
+#
+# Counts: 1 rules. CURRENT 0, SHIFTED 0, UNCERTAIN 1.
+#
+# UNCERTAIN (1), most serious first; the question for the owner is in recommend:
+# - PROC-PR-CONCURRENCY-1 [medium, changes what is reported]
+#   Question: may a missing template section be a defect when the rule itself says it is our own policy?
+#   Suggested: no, make the rule a decision, let race detection in CI satisfy it too and in the
+#   remediation replace "cannot be submitted or merged with that section left blank" with "shows the
+#   section in its body, where a reviewer checks that it is filled in".
+
+[[entry]]
+rule = "PROC-PR-CONCURRENCY-1"
+rule_version = 5
+verdict = "UNCERTAIN"
+cause = "no outside source"
+reason = "Changes what is reported. GitHub confirms only the mechanism: the template text appears in the body of a new pull request. No page asks for a concurrency section, yet the rule has kind defect, so a client is told that a missing section is a fault. The remediation also asks to confirm that a pull request cannot be merged with the section left blank and the page describes no such block."
+seriousness = "medium"
+recommend = "Question: may a missing template section be a defect when the rule itself says it is our own policy? Suggested: no, make the rule a decision, let race detection in CI satisfy it too and in the remediation replace \"cannot be submitted or merged with that section left blank\" with \"shows the section in its body, where a reviewer checks that it is filled in\"."
+
+[[entry.sources]]
+title = "GitHub Docs: Creating a pull request template for your repository"
+address = "https://docs.github.com/en/communities/using-templates-to-encourage-useful-issues-and-pull-requests/creating-a-pull-request-template-for-your-repository"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "Go website, released copy: Data Race Detector (doc/articles/race_detector.html)"
+address = "https://proxy.golang.org/golang.org/x/website/@v/v0.0.0-20261221173523-540d4ee795d9.zip"
+version = "2026-12-21"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.not_opened]]
+address = "https://go.dev/doc/articles/race_detector"
+why = "host not allowed by the session's network settings"

@@ -1,0 +1,120 @@
+# Corpus review, Q1 2027, issue #1221 part C, third group. Domain: ai-app.
+# Proposals only: no rule was changed. The owner decides. Pages were opened on 2026-12-22.
+#
+# Counts: 1 rules. CURRENT 0, SHIFTED 1, UNCERTAIN 0.
+#
+# SHIFTED (1), most serious first; the exact text proposed is in should_say of each entry:
+# - AI-APP-NO-BROWSER-PROVIDER-CALLS-1 [medium, changes what is reported]
+#   Accept both. The numbers would name the wrong risk in a client's report and a client who followed
+#   Google's own example should not get a defect.
+#
+# Across this domain:
+# - CWE-522 may be used for findings, but its page asks for a review first because it is a class with
+#   narrower children.
+# - OWASP's 2026 pages: LLM02 keeps its number, LLM10 of 2025 is now LLM06.
+
+[[entry]]
+rule = "AI-APP-NO-BROWSER-PROVIDER-CALLS-1"
+rule_version = 9
+verdict = "SHIFTED"
+reason = "Changes what is reported. The core holds: the released OpenAI, Anthropic and Google packages all warn against keys in browser code and the first two still refuse to run there without the switch. Two parts are out of date. The OWASP list has a 2026 edition in which LLM10 is Improper Output Handling and Unbounded Consumption is LLM06. Google's package documents a browser client built with a short-lived token as `apiKey`, which the rule reports as a defect of severity high and only then tells the reader to dismiss."
+since = "OWASP 2026 edition published 2026-10-27, short-lived tokens: @google/genai 3.12.0 (first version unknown)"
+should_say = "In `why` replace \"LLM02 and LLM10\" with \"LLM02:2026 and LLM06:2026\" and point the two OWASP sources at https://genai.owasp.org/llm2026/llm022026-sensitive-information-disclosure/ and https://genai.owasp.org/llm2026/llm062026-unbounded-consumption/. In `qualifies` replace \"and so is a Gemini client given a short-lived token the app's server minted for the visitor; dismiss the finding with that reason\" with \"dismiss the finding with that reason. A Gemini client whose key is a token and whose httpOptions name the version v1alpha is graded not assessed, because Google documents that form for short-lived tokens\"."
+seriousness = "medium"
+recommend = "Accept both. The numbers would name the wrong risk in a client's report and a client who followed Google's own example should not get a defect."
+
+[[entry.sources]]
+title = "OWASP Top 10 for LLM Applications 2026"
+address = "https://genai.owasp.org/top-10-for-llm-applications-2026/"
+version = "2026, updated 2026-11-03"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry.sources]]
+title = "OWASP LLM02:2026 Sensitive Information Disclosure"
+address = "https://genai.owasp.org/llm2026/llm022026-sensitive-information-disclosure/"
+version = "2026-10-27"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "OWASP LLM06:2026 Unbounded Consumption"
+address = "https://genai.owasp.org/llm2026/llm062026-unbounded-consumption/"
+version = "2026-10-27"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "OWASP LLM02:2025 Sensitive Information Disclosure"
+address = "https://genai.owasp.org/llmrisk/llm022025-sensitive-information-disclosure/"
+version = "2025"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "OWASP LLM10:2025 Unbounded Consumption"
+address = "https://genai.owasp.org/llmrisk/llm102025-unbounded-consumption/"
+version = "2025"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "CWE-522: Insufficiently Protected Credentials (mapping: allowed with review)"
+address = "https://cwe.mitre.org/data/definitions/522.html"
+version = "2026-12-16"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "npm package openai: README, section on supported runtimes"
+address = "https://registry.npmjs.org/openai/-/openai-7.80.0.tgz"
+version = "7.80.0"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "npm package @anthropic-ai/sdk: README, section on supported runtimes"
+address = "https://registry.npmjs.org/@anthropic-ai/sdk/-/sdk-1.24.0.tgz"
+version = "1.24.0"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "npm package @google/genai: README, section Browser and the comments of authTokens.create"
+address = "https://registry.npmjs.org/@google/genai/-/genai-3.12.0.tgz"
+version = "3.12.0"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "npm package @google/generative-ai: README and client source (support ended 2025-08-31)"
+address = "https://registry.npmjs.org/@google/generative-ai/-/generative-ai-0.24.1.tgz"
+version = "0.24.1"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.not_opened]]
+address = "https://github.com/openai/openai-node"
+why = "GitHub access is limited to this project's repository"
+
+[[entry.not_opened]]
+address = "https://github.com/anthropics/anthropic-sdk-typescript"
+why = "GitHub access is limited to this project's repository"
+
+[[entry.not_opened]]
+address = "https://github.com/googleapis/js-genai"
+why = "GitHub access is limited to this project's repository"
+
+[[entry.not_opened]]
+address = "https://github.com/google-gemini/deprecated-generative-ai-js/blob/main/src/gen-ai.ts"
+why = "GitHub access is limited to this project's repository"

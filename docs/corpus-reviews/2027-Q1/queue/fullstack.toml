@@ -1,0 +1,136 @@
+# Corpus review, Q1 2027, issue #1221 part C, third group. Domain: fullstack.
+# Proposals only: no rule was changed. The owner decides. Pages were opened on 2026-12-22.
+#
+# Counts: 3 rules. CURRENT 0, SHIFTED 2, UNCERTAIN 1.
+#
+# SHIFTED (2), most serious first; the exact text proposed is in should_say of each entry:
+# - ARCH-PARALLEL-INDEPENDENT-1 [high, changes what is reported]
+#   Accept before the first inspection: a C# or Python client who follows the finding as written gets
+#   exceptions or damaged data.
+# - ARCH-SERVER-CLIENT-PROJECTION-1 [low]
+#   Accept: a one-sentence repair. The findings do not change.
+#
+# UNCERTAIN (1), most serious first; the question for the owner is in recommend:
+# - ARCH-MONOLITH-FIRST-1 [low]
+#   Open the cited page. Its title argues for one of the three options while the rule says that there is
+#   no presumed winner, so also cite the two Microsoft guides, which weigh all three.
+#
+# Across this domain:
+# - Contradiction: ARCH-PARALLEL-INDEPENDENT-1 asks for parallel repository lookups. Rules for C# and
+#   Python that tie one database context or session to a request make those lookups share it.
+# - CWE-201 describes a payload that carries more than it should better than the cited CWE-213, which is
+#   about a disclosure the developer intended.
+
+[[entry]]
+rule = "ARCH-MONOLITH-FIRST-1"
+rule_version = 4
+verdict = "UNCERTAIN"
+cause = "source not reached"
+reason = "Source not reachable from here: the only outside page the rule cites. Two Microsoft guides opened today support the substance: a single unit is the simplest deployment and serves many smaller applications well, while microservices and messaging bring benefits at the price of complexity. Neither page was cited, so neither can replace the missing one."
+seriousness = "low"
+recommend = "Open the cited page. Its title argues for one of the three options while the rule says that there is no presumed winner, so also cite the two Microsoft guides, which weigh all three."
+
+[[entry.sources]]
+title = "Microsoft Learn: Common web application architectures"
+address = "https://learn.microsoft.com/en-us/dotnet/architecture/modern-web-apps-azure/common-web-application-architectures"
+version = "2026-12-04"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "Microsoft Learn: Microservices architecture style"
+address = "https://learn.microsoft.com/en-us/azure/architecture/guide/architecture-styles/microservices"
+version = "2026-08-06"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "Microsoft Learn: Event-driven architecture style"
+address = "https://learn.microsoft.com/en-us/azure/architecture/guide/architecture-styles/event-driven"
+version = "2026-11-17"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.not_opened]]
+address = "https://martinfowler.com/bliki/MonolithFirst.html"
+why = "host not allowed by the session's network settings"
+
+[[entry]]
+rule = "ARCH-PARALLEL-INDEPENDENT-1"
+rule_version = 4
+verdict = "SHIFTED"
+reason = "Changes what is reported. The default option names \"independent repository lookups in a service\" as calls that must run in parallel. Where the lookups share one EF Core DbContext or one SQLAlchemy AsyncSession this breaks the program: Microsoft says EF Core does not support parallel operations on one context and that undetected use can corrupt data. SQLAlchemy says the same of one AsyncSession. MDN supports the rule for plain requests."
+since = "unknown: not a change in the frameworks but a missing exception (EF Core page of 2026-12-14, SQLAlchemy 2.1.10)"
+should_say = "In the directive of the default option replace \"calls that must be serialized inside the same transaction\" with \"calls that share one database context, session or connection that allows one operation at a time (an EF Core DbContext, a SQLAlchemy AsyncSession), calls inside the same transaction\". In its remediation replace \"Only keep calls sequential when a later call genuinely depends on an earlier call's result.\" with \"Keep calls sequential when a later call depends on an earlier result or when they share one database context or session. Give each parallel call its own context or session if they must run at once.\""
+seriousness = "high"
+recommend = "Accept before the first inspection: a C# or Python client who follows the finding as written gets exceptions or damaged data."
+
+[[entry.sources]]
+title = "MDN: async function"
+address = "https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Statements/async_function"
+version = "2026-12-15"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "Microsoft Learn: DbContext Lifetime, Configuration, and Initialization, section Avoiding DbContext threading issues"
+address = "https://learn.microsoft.com/en-us/ef/core/dbcontext-configuration/"
+version = "2026-12-14"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry.sources]]
+title = "SQLAlchemy 2.1 documentation: Asynchronous I/O (asyncio)"
+address = "https://docs.sqlalchemy.org/en/21/orm/extensions/asyncio.html"
+version = "2.1.10, 2026-12-04"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry]]
+rule = "ARCH-SERVER-CLIENT-PROJECTION-1"
+rule_version = 5
+verdict = "SHIFTED"
+reason = "The rule itself is stronger than before: Next.js now says to pass Client Components \"only the fields they use\" and not the whole object. One sentence of the explanation is wrong: it says the payload never appears in the network tab as a request, while Next.js says it is fetched on client-side navigations."
+since = "unknown (Next.js page updated 2026-11-25)"
+should_say = "In `why` replace \"even though it\nnever appears in the network tab as a traditional XHR\" with \"even though on the first load it is part of the page's HTML and not a separate request\"."
+seriousness = "low"
+recommend = "Accept: a one-sentence repair. The findings do not change."
+
+[[entry.sources]]
+title = "Next.js docs: Server and Client Components"
+address = "https://nextjs.org/docs/app/getting-started/server-and-client-components#how-do-server-and-client-components-work-in-nextjs"
+version = "2026-11-25"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "OWASP API Security Project: API Security Top 10 2023"
+address = "https://owasp.org/projects/api-security-project"
+cited = "https://owasp.org/www-project-api-security/"
+version = "2023"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "CWE-213: Exposure of Sensitive Information Due to Incompatible Policies"
+address = "https://cwe.mitre.org/data/definitions/213.html"
+version = "2026-12-16"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "CWE-201: Insertion of Sensitive Information Into Sent Data"
+address = "https://cwe.mitre.org/data/definitions/201.html"
+version = "2026-12-16"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"

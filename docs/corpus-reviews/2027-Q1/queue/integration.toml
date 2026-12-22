@@ -1,0 +1,103 @@
+# Corpus review, Q1 2027, issue #1221 part C, third group. Domain: integration.
+# Proposals only: no rule was changed. The owner decides. Pages were opened on 2026-12-22.
+#
+# Counts: 3 rules. CURRENT 0, SHIFTED 0, UNCERTAIN 3.
+#
+# UNCERTAIN (3), most serious first; the question for the owner is in recommend:
+# - INTEGRATION-API-CONTRACT-1 [medium]
+#   Question: should handling an extra status code be a finding? Suggested: no, delete "and handles no
+#   status code it never returns" from the directive and the same comparison from the check
+#   (`status_subset` in crates/checks/src/integration/engine.rs). Then open the cited page.
+# - INTEGRATION-EVENT-WIRING-1 [medium, changes what is reported]
+#   Question: is an emitted event without a subscriber a failure? Suggested: keep the failure for a
+#   subscription without an emitter and hold the other direction for a person to judge. Cite the
+#   Microsoft guide.
+# - INTEGRATION-AUTH-SEAM-1 [low]
+#   Open the 2025 page, cite it in place of the 2021 one and add CWE-602 and the Authorization Cheat
+#   Sheet as sources. Then CURRENT.
+#
+# Across this domain:
+# - All three rules are opt in, so none of this reaches a client who did not choose them.
+
+[[entry]]
+rule = "INTEGRATION-API-CONTRACT-1"
+rule_version = 4
+verdict = "UNCERTAIN"
+cause = "source not reached"
+reason = "Source not reachable from here: the only outside page the rule cites. Apart from that, one demand looks wrong: a consumer may not handle a status code the producer never returns. MDN says a gateway or proxy in between produces 502 and 504 itself, so a careful client that handles them would be called faulty. No extractor collects status codes yet, so the check does not report this today."
+seriousness = "medium"
+recommend = "Question: should handling an extra status code be a finding? Suggested: no, delete \"and handles no status code it never returns\" from the directive and the same comparison from the check (`status_subset` in crates/checks/src/integration/engine.rs). Then open the cited page."
+
+[[entry.sources]]
+title = "MDN: 502 Bad Gateway"
+address = "https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Status/502"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry.sources]]
+title = "Microsoft Learn: API design for microservices"
+address = "https://learn.microsoft.com/en-us/azure/architecture/microservices/design/api-design"
+version = "2026-10-23"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.not_opened]]
+address = "https://martinfowler.com/articles/consumerDrivenContracts.html"
+why = "host not allowed by the session's network settings"
+
+[[entry]]
+rule = "INTEGRATION-AUTH-SEAM-1"
+rule_version = 4
+verdict = "UNCERTAIN"
+cause = "source not reached"
+reason = "Source not reachable from here: owasp.org sends the cited page to top10.owasp.org, which is blocked. Two pages opened today support the rule: the OWASP Authorization Cheat Sheet says never to rely on client-side access checks and CWE-602 describes this weakness. The cited edition is 2021. In the 2025 edition Broken Access Control is still number A01."
+seriousness = "low"
+recommend = "Open the 2025 page, cite it in place of the 2021 one and add CWE-602 and the Authorization Cheat Sheet as sources. Then CURRENT."
+
+[[entry.sources]]
+title = "OWASP Cheat Sheet Series: Authorization Cheat Sheet"
+address = "https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "CWE-602: Client-Side Enforcement of Server-Side Security"
+address = "https://cwe.mitre.org/data/definitions/602.html"
+version = "2026-12-16"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "CWE VIEW 1450: Weaknesses in OWASP Top Ten RC1 (2025)"
+address = "https://cwe.mitre.org/data/definitions/1450.html"
+version = "2026-12-16"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.not_opened]]
+address = "https://owasp.org/Top10/A01_2021-Broken_Access_Control/"
+why = "redirects to top10.owasp.org, a host not allowed by the session's network settings"
+
+[[entry]]
+rule = "INTEGRATION-EVENT-WIRING-1"
+rule_version = 4
+verdict = "UNCERTAIN"
+cause = "no outside source"
+reason = "Changes what is reported. The rule cites only this project's own decisions. A subscription that nothing feeds is a clear mistake. An event without a subscriber is not: Microsoft's guide says a producer does not know which consumers are listening, so an event can be meant for another system or a later consumer. The check fails both the same way."
+seriousness = "medium"
+recommend = "Question: is an emitted event without a subscriber a failure? Suggested: keep the failure for a subscription without an emitter and hold the other direction for a person to judge. Cite the Microsoft guide."
+
+[[entry.sources]]
+title = "Microsoft Learn: Event-driven architecture style"
+address = "https://learn.microsoft.com/en-us/azure/architecture/guide/architecture-styles/event-driven"
+version = "2026-11-17"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
