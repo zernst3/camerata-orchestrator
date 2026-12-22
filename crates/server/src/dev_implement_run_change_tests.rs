@@ -556,7 +556,14 @@ async fn a_run_with_no_readable_starting_commit_never_starts_the_agent() {
 #[serial_test::serial(process_env)]
 async fn a_change_git_filters_away_does_not_reach_qa() {
     let rig = Rig::new(&["printf 'OLD NOTES\\n' > docs/old.md\n"]);
-    git(&rig.wt(), &["config", "filter.lower.clean", "tr A-Z a-z"]);
+    // The operator's own filter: one the repository defines is switched off for the run. Written to
+    // the rig's isolated global file by name, never to the file of the machine.
+    let global = std::env::var("GIT_CONFIG_GLOBAL").expect("the rig isolates git's configuration");
+    let lower = ["filter.lower.clean", "tr A-Z a-z"];
+    git(
+        &rig.wt(),
+        &["config", "--file", &global, lower[0], lower[1]],
+    );
     crate::test_git::write_file(&rig.wt(), ".git/info/attributes", "*.md filter=lower\n");
     let run = rig.run(Setup::guarded()).await;
     let RunStatus::Failed { reason } = &run.status else {
