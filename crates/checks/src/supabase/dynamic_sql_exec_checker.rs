@@ -3,7 +3,8 @@
 //! query string built via NON-QUOTING interpolation — `||` string concatenation, or a
 //! `format()` call using the non-escaping `%s` placeholder — rather than `format()`'s own
 //! escaping placeholders (`%L` quotes a literal, `%I` quotes an identifier) or a bound
-//! `EXECUTE '...' USING ...` argument.
+//! `EXECUTE '...' USING ...` argument. A function that `EXECUTE`s one of its own parameters as
+//! the whole statement is the same defect with nothing left to interpolate, and is reported too.
 //!
 //! # Why this is a distinct gap from `SEC-NO-QUERY-GRAMMAR-INJECTION-1`
 //!
@@ -18,7 +19,7 @@
 //!
 //! # The mechanism, precisely
 //!
-//! A finding requires BOTH:
+//! A finding requires an `EXECUTE` of SQL the caller sends (see the next section), or BOTH:
 //! 1. the function body contains an `EXECUTE` statement (plpgsql's dynamic-SQL execution
 //!    statement — covers `EXECUTE '...'`, `EXECUTE format(...)`, and `RETURN QUERY EXECUTE
 //!    ...`, since the search is for the bare keyword wherever it appears), AND
@@ -28,25 +29,30 @@
 //!    paired with at least one NON-LITERAL argument, OR a top-level `||` concatenation chain
 //!    with at least one non-literal segment.
 //!
-//! Mirroring `query_grammar_injection_checker`'s own documented discipline (see that module's
-//! doc comment): this does NOT attempt to prove the non-literal operand is actually
+//! For the second form this does NOT attempt to prove the non-literal operand is actually
 //! request-derived, nor does it require it to textually match one of the function's declared
-//! parameter names. ANY non-literal expression flowing into the executed string through one of
-//! these two non-escaping channels is flagged — the defect is the STRING being built this way
-//! at all, not the specific provenance of the value. A hand-rolled local variable that looks
-//! "internal" today can become caller-derived after the next refactor without this rule's
-//! match-set needing to change, and the fix (use `%L`/`%I`, or bind via `USING`) is the same
-//! either way.
+//! parameter names. ANY expression that is neither fixed text nor quoted and flows into the
+//! executed string through one of these two channels is flagged. A hand-rolled local variable
+//! that looks "internal" today can become caller-derived after the next refactor, and the fix is
+//! the same either way.
 //!
-//! # Severity: the `GRANT` drives it
+//! # SQL the caller sends
 //!
-//! A deterministic-but-not-reachable-from-outside dynamic-SQL function is still a real defect
-//! (HIGH) — but a function additionally reachable by an anonymous/public-facing API caller
-//! (a `GRANT EXECUTE ON FUNCTION ... TO anon|public|authenticated` anywhere in the same scanned
-//! SQL corpus) is CRITICAL: an unauthenticated caller can reach the injection directly. This
-//! mirrors `rls_checker`'s own reachability-driven severity key (see its `SEVERITY_INFO`
-//! doc comment) — the technical defect is identical either way; what changes is who can trigger
-//! it.
+//! `EXECUTE p_sql` runs whatever the caller passes. The statement counts as the caller's when it
+//! is an input parameter of the function (by name, as `$1`, in parentheses, cast or written
+//! `function.parameter`) or a local variable that was only ever set from one. A variable that is
+//! also set from something else is left alone, and so is a parameter the body assigns to first.
+//! The message says to remove the function or give it one single named job, because quoting a
+//! whole statement protects nothing. See [`super::query_text`].
+//!
+//! # Severity: who can call it drives it
+//!
+//! A dynamic-SQL function nobody outside can reach is still a real defect (HIGH), but one an API
+//! caller can reach is CRITICAL: they can use the injection directly. A new function is reachable
+//! until `public`, `anon` and `authenticated` have each lost the right to call it. See
+//! [`super::function_access`]. This mirrors `rls_checker`'s own reachability-driven severity key
+//! (see its `SEVERITY_INFO` doc comment): the technical defect is identical either way and what
+//! changes is who can trigger it.
 //!
 //! # Safe twins — the class boundary
 //!
@@ -54,6 +60,9 @@
 //!   template with no `%s` at all is never flagged, regardless of its arguments.
 //! - `EXECUTE '... $1 ...' USING p` — a bound argument; `USING` is Postgres's own
 //!   parameterized dynamic-SQL form, exactly analogous to a prepared-statement placeholder.
+//! - `'... ' || quote_literal(p)`, and `quote_ident` or `quote_nullable` in its place: the way the
+//!   PostgreSQL manual shows. One operand in the same statement without them still counts.
+//! - A local variable of which every assignment is built from fixed text and quoted values alone.
 //! - A fully static query string with no interpolation at all.
 //! - `format()`/`||` where every operand is a literal (a quoted string, a number, `NULL`) —
 //!   carries no runtime-determined content, so there is nothing to inject.
@@ -78,18 +87,18 @@
 //! checker in this corpus's "a function body is the unit of analysis" convention. As it walks
 //! the body left to right, it maintains a map from local-variable name to that variable's
 //! CURRENT classification (unsafe-with-mechanism, or safe), updated every time an
-//! `<ident> := <expr>;` assignment statement is seen — reusing [`classify_execute_expr`]
+//! `<ident> := <expr>;` assignment statement is seen, reusing [`classify_expr`]
 //! verbatim, so a variable assigned `format('...%s...', p)` or `'...' || p` is marked unsafe
 //! exactly like the inline case, and a later REASSIGNMENT to a safe expression (`format(
 //! '...%L...', p)`, a literal) overwrites that state, matching plpgsql's own "last write wins"
 //! runtime semantics. When the scan later reaches a bare `EXECUTE <ident>;` or
 //! `EXECUTE <ident> USING ...;` / `EXECUTE <ident> INTO ...;` statement whose target is
 //! nothing but that one variable reference, it looks up the variable's CURRENT state at that
-//! point in the scan and fires if it is still unsafe. The existing GRANT-driven CRITICAL/HIGH
-//! severity split is untouched — it is computed once per function after a hit is found,
+//! point in the scan and fires if it is still unsafe. The CRITICAL/HIGH severity split
+//! is untouched: it is computed once per function after a hit is found,
 //! regardless of which scan path (inline or dataflow) produced it.
 //!
-//! Only the `:=` assignment operator is tracked (not PL/pgSQL's alternate bare-`=` assignment
+//! For an unquoted value only the `:=` assignment operator is tracked (not PL/pgSQL's alternate bare-`=` assignment
 //! form) — `=` is also a comparison operator throughout `IF`/`WHEN`/`WHERE` conditions, and
 //! disambiguating "statement-level assignment" from "equality test" from text alone risks
 //! treating a conditional comparison as if it reassigned the variable; `:=` is unambiguous, so
@@ -97,7 +106,8 @@
 //! rather than invent a new false-positive surface. A `DECLARE v_sql text := format(...);`
 //! initializer (the assignment folded into the declaration itself, rather than a separate
 //! statement in the body) is likewise not tracked — same "false negative over false positive"
-//! floor-detector call as every other scope line in this module.
+//! floor-detector call as every other scope line in this module. The caller-SQL and quoted-value
+//! readings do see both forms: missing an assignment there would report a safe function.
 //!
 //! # What this deliberately does NOT do
 //!
@@ -108,7 +118,9 @@
 //! argument alongside ANY `%s` in the template is flagged, even if that particular argument's
 //! position corresponds to a `%L`/`%I` placeholder instead.
 
-use super::splitter::{parse_dollar_tag, split_statements, SqlStatement};
+use super::function_access::{input_parameters, FunctionAccess, Reach, FUNCTION_RULE_GLOBS};
+use super::query_text::{query_expression, Names};
+use super::splitter::{parse_dollar_tag, SqlStatement};
 use crate::arch_checker::{
     ArchChecker, ArchViolation, RepoView, ViolationGrade, SEVERITY_CRITICAL, SEVERITY_HIGH,
 };
@@ -117,17 +129,7 @@ pub const RULE_DYNAMIC_SQL_EXEC_INJECTION: &str = "SUPABASE-FUNC-DYNAMIC-SQL-INJ
 
 const RULE_IDS: &[&str] = &[RULE_DYNAMIC_SQL_EXEC_INJECTION];
 
-/// `.sql` anywhere in the repo — see `search_path_checker`'s identical choice: the
-/// vulnerability is general Postgres, not Supabase-specific, so this is NOT scoped to
-/// `supabase/migrations/*.sql`.
-const INTEREST_GLOBS: &[&str] = &["**/*.sql"];
-
 const DEFAULT_SCHEMA: &str = "public";
-
-/// Roles a `GRANT EXECUTE` to which makes a function reachable by an anonymous or
-/// unauthenticated-by-default API caller. `anon`/`authenticated` are Supabase/PostgREST's own
-/// built-in roles; `public` is Postgres's own pseudo-role meaning "every role."
-const SENSITIVE_GRANT_ROLES: &[&str] = &["anon", "public", "authenticated"];
 
 pub struct DynamicSqlExecInjectionChecker;
 
@@ -137,46 +139,19 @@ impl ArchChecker for DynamicSqlExecInjectionChecker {
     }
 
     fn interest_globs(&self) -> &'static [&'static str] {
-        INTEREST_GLOBS
+        FUNCTION_RULE_GLOBS
     }
 
     fn check(&self, repo: &RepoView<'_>) -> Vec<ArchViolation> {
-        let mut sql_files: Vec<&(String, String)> = repo
-            .files
+        FunctionAccess::read(repo)
+            .functions(parse_create_function_candidate)
             .iter()
-            .filter(|(path, _)| crate::arch_checker::matches_any_glob(INTEREST_GLOBS, path))
-            .collect();
-        // Deterministic iteration order across runs (matches `timeline::build_timeline_from_globs`'s
-        // own filename-sort discipline) — doesn't affect WHICH functions/grants are found (both
-        // maps are keyed by identity, last-write-wins for functions), only finding ORDER.
-        sql_files.sort_by(|a, b| a.0.cmp(&b.0));
-
-        let mut functions: std::collections::BTreeMap<(String, String), CandidateFunction> =
-            std::collections::BTreeMap::new();
-        let mut granted: std::collections::BTreeSet<(String, String)> =
-            std::collections::BTreeSet::new();
-
-        for (path, content) in &sql_files {
-            for stmt in split_statements(content) {
-                if let Some(f) = parse_create_function_candidate(&stmt, path) {
-                    functions.insert((f.schema.clone(), f.name.clone()), f);
-                } else {
-                    for target in parse_grant_execute_sensitive(&stmt.text) {
-                        granted.insert(target);
-                    }
-                }
-            }
-        }
-
-        functions
-            .values()
-            .filter_map(|f| {
-                let hit = unsafe_dynamic_exec(&f.body)?;
-                let key = (f.schema.clone(), f.name.clone());
-                let severity = if granted.contains(&key) {
-                    SEVERITY_CRITICAL
-                } else {
+            .filter_map(|(f, facts)| {
+                let hit = unsafe_dynamic_exec(&f.body, &f.params)?;
+                let severity = if facts.reach == Reach::No {
                     SEVERITY_HIGH
+                } else {
+                    SEVERITY_CRITICAL
                 };
                 Some(ArchViolation {
                     grade: ViolationGrade::Defect,
@@ -185,7 +160,7 @@ impl ArchChecker for DynamicSqlExecInjectionChecker {
                     line: f.line,
                     object: Some(format!("{}.{}", f.schema, f.name)),
                     severity,
-                    message: message_for(f, &hit, severity),
+                    message: message_for(f, &hit, facts.reach),
                 })
             })
             .collect()
@@ -193,13 +168,12 @@ impl ArchChecker for DynamicSqlExecInjectionChecker {
 }
 
 /// One `CREATE [OR REPLACE] FUNCTION`/`PROCEDURE` this checker was able to parse: enough to
-/// scan its body and attribute a finding. Parameter names are deliberately NOT modeled (see
-/// the module doc's "what this deliberately does NOT do") — the body scan flags by SHAPE
-/// (non-literal operand through a non-escaping channel), not by matching a specific declared
-/// parameter name.
+/// scan its body and attribute a finding.
 struct CandidateFunction {
     schema: String,
     name: String,
+    /// The names of its input parameters, `None` for one written as a type alone.
+    params: Vec<Option<String>>,
     /// The dollar-quoted body's verbatim interior text (comments NOT yet stripped — see
     /// [`unsafe_dynamic_exec`], which strips them before scanning).
     body: String,
@@ -207,31 +181,50 @@ struct CandidateFunction {
     line: usize,
 }
 
-fn message_for(f: &CandidateFunction, hit: &str, severity: &'static str) -> String {
+/// Why an `EXECUTE` is reported.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Hit {
+    /// The whole statement is what the caller sends.
+    CallerSql,
+    /// A value is put into the statement without quotes, by this mechanism.
+    Unquoted(String),
+}
+
+fn message_for(f: &CandidateFunction, hit: &Hit, reach: Reach) -> String {
     let name = if f.schema == "public" {
         format!("`{}`", f.name)
     } else {
         format!("`{}.{}`", f.schema, f.name)
     };
-    let reach = if severity == SEVERITY_CRITICAL {
-        " and is GRANTed EXECUTE to an anonymous/public-facing role (anon/public/authenticated) \
-         in this same SQL corpus, so an unauthenticated API caller can trigger it directly"
-    } else {
-        ""
+    let place = format!("Defined at {}:{}.", f.file, f.line);
+    let reach = match reach.sentence() {
+        "" => String::new(),
+        sentence => format!(" {sentence}"),
     };
-    format!(
-        "One of your database functions ({name}) runs a dynamically-assembled query string via \
-         `EXECUTE` built with {hit} rather than an escaping/bound channel{reach}. This is SQL \
-         injection (CWE-89): an attacker-controlled value flowing into this expression can \
-         terminate the intended query and append arbitrary SQL, exactly as string-concatenated \
-         SQL in application code does. Defined at {}:{}. Fix: use `format()`'s escaping \
-         placeholders — `%I` to quote an identifier (table/column name), `%L` to quote a literal \
-         value — instead of `%s`, or pass the value as a bound `USING` argument to `EXECUTE` \
-         instead of concatenating it into the string. This reflects the migration history in this \
-         repo only — confirm the deployed function definition matches before treating this \
-         as settled.",
-        f.file, f.line,
-    )
+    let settled = "This reflects the migration history in this repo only. Confirm the deployed \
+                   function definition and its grants match before treating this as settled.";
+    match hit {
+        Hit::CallerSql => format!(
+            "One of your database functions ({name}) runs any SQL its caller sends: a parameter \
+             holds the whole statement and the body hands it to `EXECUTE`.{reach} This is SQL \
+             injection (CWE-89) with nothing left to break out of, so whoever can call the \
+             function can read, change or delete whatever it is allowed to. {place} Fix: remove \
+             the function, or replace it with one that does one single named job and takes only \
+             the values that job needs. Quoting the parameter does not help, because the \
+             parameter is the statement. {settled}"
+        ),
+        Hit::Unquoted(mechanism) => format!(
+            "One of your database functions ({name}) runs a dynamically-assembled query string \
+             via `EXECUTE` built with {mechanism} rather than an escaping/bound channel.{reach} \
+             This is SQL injection (CWE-89): an attacker-controlled value flowing into this \
+             expression can terminate the intended query and append arbitrary SQL, exactly as \
+             string-concatenated SQL in application code does. {place} Fix: use `format()`'s \
+             escaping placeholders (`%I` to quote an identifier such as a table or column name, \
+             `%L` to quote a literal value) instead of `%s`, wrap the value in `quote_ident` or \
+             `quote_literal`, or pass it as a bound `USING` argument to `EXECUTE` instead of \
+             concatenating it into the string. {settled}"
+        ),
+    }
 }
 
 // ── CREATE FUNCTION / PROCEDURE candidate parsing ───────────────────────────────────────
@@ -429,8 +422,10 @@ fn parse_create_function_candidate(stmt: &SqlStatement, file: &str) -> Option<Ca
     let ((schema, name), after_name) = parse_qualified_name(&raw, i)?;
 
     let mut after_params = skip_ws(&lower, after_name);
+    let mut params = Vec::new();
     if lower.get(after_params) == Some(&'(') {
-        if let Some((_, close_idx)) = extract_paren_inner(&raw, after_params) {
+        if let Some((inner, close_idx)) = extract_paren_inner(&raw, after_params) {
+            params = input_parameters(&inner.iter().collect::<String>());
             after_params = close_idx + 1;
         }
     }
@@ -441,101 +436,11 @@ fn parse_create_function_candidate(stmt: &SqlStatement, file: &str) -> Option<Ca
     Some(CandidateFunction {
         schema,
         name,
+        params,
         body,
         file: file.to_string(),
         line: stmt.line,
     })
-}
-
-// ── GRANT EXECUTE ... TO <sensitive role> parsing ───────────────────────────────────────
-
-/// Parse one statement as `GRANT EXECUTE ON {FUNCTION|PROCEDURE} name1[(...)], name2[(...)],
-/// ... TO role1, role2, ...` and return every named function/procedure identity, IF the role
-/// list contains at least one of [`SENSITIVE_GRANT_ROLES`]. Returns an empty vec for any
-/// other statement shape (including a `GRANT EXECUTE` whose roles are all ordinary,
-/// non-public application roles — that grant exists, but doesn't drive severity up).
-fn parse_grant_execute_sensitive(text: &str) -> Vec<(String, String)> {
-    let raw: Vec<char> = text.chars().collect();
-    let lower: Vec<char> = raw.iter().map(|c| c.to_ascii_lowercase()).collect();
-
-    let i = skip_ws(&lower, 0);
-    let Some(i) = match_kw_seq(&lower, i, &["grant"]) else {
-        return Vec::new();
-    };
-    let i = skip_ws(&lower, i);
-    let Some(i) = match_kw_seq(&lower, i, &["execute"]) else {
-        return Vec::new();
-    };
-    let i = skip_ws(&lower, i);
-    let Some(i) = match_kw_seq(&lower, i, &["on"]) else {
-        return Vec::new();
-    };
-    let i = skip_ws(&lower, i);
-    let Some(mut pos) =
-        match_kw_seq(&lower, i, &["function"]).or_else(|| match_kw_seq(&lower, i, &["procedure"]))
-    else {
-        return Vec::new();
-    };
-    pos = skip_ws(&lower, pos);
-
-    let mut targets = Vec::new();
-    while let Some(((schema, name), after_name)) = parse_qualified_name(&raw, pos) {
-        let mut after = skip_ws(&lower, after_name);
-        if lower.get(after) == Some(&'(') {
-            if let Some((_, close_idx)) = extract_paren_inner(&raw, after) {
-                after = close_idx + 1;
-            }
-        }
-        targets.push((schema, name));
-        let after_ws = skip_ws(&lower, after);
-        if lower.get(after_ws) == Some(&',') {
-            pos = skip_ws(&lower, after_ws + 1);
-            continue;
-        }
-        pos = after_ws;
-        break;
-    }
-    if targets.is_empty() {
-        return Vec::new();
-    }
-
-    let Some(to_end) = match_kw_seq(&lower, pos, &["to"]) else {
-        return Vec::new();
-    };
-    let roles_text: String = raw[to_end..].iter().collect();
-    let roles_lower = roles_text.to_ascii_lowercase();
-    let has_sensitive_role = SENSITIVE_GRANT_ROLES
-        .iter()
-        .any(|r| contains_word(&roles_lower, r));
-
-    if has_sensitive_role {
-        targets
-    } else {
-        Vec::new()
-    }
-}
-
-/// Whether `word` occurs in `haystack` as a standalone token (non-identifier characters, or
-/// the string boundary, on both sides).
-fn contains_word(haystack: &str, word: &str) -> bool {
-    let chars: Vec<char> = haystack.chars().collect();
-    let wchars: Vec<char> = word.chars().collect();
-    if wchars.is_empty() || wchars.len() > chars.len() {
-        return false;
-    }
-    for start in 0..=(chars.len() - wchars.len()) {
-        if chars[start..start + wchars.len()] == wchars[..] {
-            let before_ok =
-                start == 0 || !(chars[start - 1].is_alphanumeric() || chars[start - 1] == '_');
-            let end = start + wchars.len();
-            let after_ok =
-                end == chars.len() || !(chars[end].is_alphanumeric() || chars[end] == '_');
-            if before_ok && after_ok {
-                return true;
-            }
-        }
-    }
-    false
 }
 
 // ── function-body scan: EXECUTE + non-quoting interpolation ────────────────────────────
@@ -644,168 +549,27 @@ fn find_statement_end(chars: &[char], from: usize) -> (usize, usize) {
     (chars.len(), chars.len())
 }
 
-/// Whether `s` (already trimmed) is a pure literal: a single-quoted string, `NULL`
-/// (case-insensitive), or a bare numeric literal. Mirrors
-/// `query_grammar_injection_checker::is_literal_segment`'s discipline, adapted to SQL's own
-/// quoting (`'...'`, not `` `...` ``/`"..."`).
-fn is_literal_segment(s: &str) -> bool {
-    let s = s.trim();
-    if s.is_empty() {
-        return false;
-    }
-    if s.starts_with('\'') && s.ends_with('\'') && s.len() >= 2 {
-        return true;
-    }
-    if s.eq_ignore_ascii_case("null") {
-        return true;
-    }
-    s.chars()
-        .enumerate()
-        .all(|(i, c)| c.is_ascii_digit() || c == '.' || c == '_' || (i == 0 && c == '-'))
-}
-
-/// Split `s` on TOP-LEVEL `||` operators — quote-aware and paren-depth-aware. Mirrors
-/// `query_grammar_injection_checker::split_top_level_plus`'s discipline, for SQL's
-/// concatenation operator instead of `+`.
-fn split_top_level_concat(s: &str) -> Vec<String> {
-    let chars: Vec<char> = s.chars().collect();
-    let mut segments = Vec::new();
-    let mut depth: i32 = 0;
-    let mut quote: Option<char> = None;
-    let mut escaped = false;
-    let mut start = 0usize;
-    let mut i = 0usize;
-    while i < chars.len() {
-        let c = chars[i];
-        if escaped {
-            escaped = false;
-            i += 1;
-            continue;
-        }
-        match quote {
-            Some(q) => {
-                if c == '\\' {
-                    escaped = true;
-                } else if c == q {
-                    quote = None;
-                }
-            }
-            None => match c {
-                '\'' | '"' => quote = Some(c),
-                '(' => depth += 1,
-                ')' => depth -= 1,
-                '|' if depth == 0 && chars.get(i + 1) == Some(&'|') => {
-                    segments.push(
-                        chars[start..i]
-                            .iter()
-                            .collect::<String>()
-                            .trim()
-                            .to_string(),
-                    );
-                    i += 2;
-                    start = i;
-                    continue;
-                }
-                _ => {}
-            },
-        }
-        i += 1;
-    }
-    segments.push(chars[start..].iter().collect::<String>().trim().to_string());
-    segments
-}
-
-/// Split `chars` into top-level comma-separated segments — quote-aware and depth-aware.
-fn split_top_level_commas(chars: &[char]) -> Vec<String> {
-    let mut args = Vec::new();
-    let mut depth: i32 = 0;
-    let mut quote: Option<char> = None;
-    let mut escaped = false;
-    let mut start = 0usize;
-    let mut i = 0usize;
-    while i < chars.len() {
-        let c = chars[i];
-        if escaped {
-            escaped = false;
-            i += 1;
-            continue;
-        }
-        match quote {
-            Some(q) => {
-                if c == '\\' {
-                    escaped = true;
-                } else if c == q {
-                    quote = None;
-                }
-            }
-            None => match c {
-                '\'' | '"' => quote = Some(c),
-                '(' => depth += 1,
-                ')' => depth -= 1,
-                ',' if depth == 0 => {
-                    args.push(
-                        chars[start..i]
-                            .iter()
-                            .collect::<String>()
-                            .trim()
-                            .to_string(),
-                    );
-                    start = i + 1;
-                }
-                _ => {}
-            },
-        }
-        i += 1;
-    }
-    let tail: String = chars[start..].iter().collect::<String>().trim().to_string();
-    if !tail.is_empty() || !args.is_empty() {
-        args.push(tail);
-    }
-    args
-}
-
-/// Whether `template` (a `format()` call's first argument, verbatim including its surrounding
-/// quotes if any) contains the literal, non-escaping `%s` placeholder. `%L`/`%I` are the
-/// ESCAPING placeholders and are deliberately not what this checks for.
-fn template_has_percent_s(template: &str) -> bool {
-    template.contains("%s")
-}
-
-/// Classify one `EXECUTE`'d expression. Returns `Some(mechanism description)` when it is built
-/// via a `format()` call using `%s` with a non-literal argument, or a top-level `||`
-/// concatenation with a non-literal segment; `None` for every safe shape (escaping-only
-/// `format()`, a bound `USING` call, a fully static/literal string).
-fn classify_execute_expr(expr: &str) -> Option<&'static str> {
+/// Classify the query expression of an `EXECUTE`, or what a variable is set to: the unquoted
+/// channel it uses, or `None` for every safe shape (see the module doc's safe twins).
+fn classify_expr(expr: &str, names: &Names) -> Option<&'static str> {
     let chars: Vec<char> = expr.chars().collect();
     let lower: Vec<char> = chars.iter().map(|c| c.to_ascii_lowercase()).collect();
 
-    if let Some(format_kw) = find_word_from(&lower, 0, "format") {
-        let paren_idx = skip_ws(&lower, format_kw + "format".chars().count());
-        if lower.get(paren_idx) == Some(&'(') {
-            if let Some((inner, _close)) = extract_paren_inner(&chars, paren_idx) {
-                let args = split_top_level_commas(&inner);
-                if let Some(template) = args.first() {
-                    if template_has_percent_s(template) {
-                        let has_nonliteral_arg = args[1..].iter().any(|a| !is_literal_segment(a));
-                        if has_nonliteral_arg {
-                            return Some("a `format()` call using the non-escaping `%s` placeholder with a non-literal argument");
-                        }
-                    }
-                }
-            }
-            // A recognized format() call that isn't unsafe by the %s+non-literal test above —
-            // don't ALSO run the `||` check over text that merely surrounds a safe format()
-            // call (e.g. `EXECUTE format('%I', col);` has no top-level `||` anyway, but being
-            // explicit here keeps the two branches mutually exclusive by construction).
-            return None;
+    let mut from = 0;
+    while let Some(format_kw) = find_word_from(&lower, from, "format") {
+        from = format_kw + "format".len();
+        let args = extract_paren_inner(&chars, skip_ws(&lower, from));
+        if args.is_some_and(|(inner, _)| names.format_is_unsafe(&inner.iter().collect::<String>()))
+        {
+            return Some(
+                "a `format()` call using the non-escaping `%s` placeholder with a non-literal \
+                 argument",
+            );
         }
     }
-
-    let segments = split_top_level_concat(expr);
-    if segments.len() > 1 && segments.iter().any(|s| !is_literal_segment(s)) {
-        return Some("string concatenation (`||`)");
-    }
-    None
+    names
+        .concatenates_unquoted(expr)
+        .then_some("string concatenation (`||`)")
 }
 
 /// Parse a bare (unquoted) identifier starting EXACTLY at `lower[pos]`, requiring a real word
@@ -832,61 +596,35 @@ fn parse_bare_ident_at(lower: &[char], pos: usize) -> Option<(String, usize)> {
     Some((lower[pos..i].iter().collect(), i))
 }
 
-/// Whether `expr` (a trimmed `EXECUTE`-statement argument) is NOTHING but a bare variable
-/// reference — optionally followed by `USING ...` or `INTO ...` (plpgsql's own trailing
-/// clauses on a plain `EXECUTE`) — as opposed to an inline expression (`v || p`,
-/// `format(...)`) that [`classify_execute_expr`] already classifies directly. Returns the
-/// lowercased variable name when it matches this shape.
-fn execute_target_variable(expr: &str) -> Option<String> {
-    let trimmed = expr.trim();
-    let chars: Vec<char> = trimmed.chars().collect();
-    let c0 = *chars.first()?;
-    if !(c0.is_alphabetic() || c0 == '_') {
-        return None;
-    }
-    let mut i = 0usize;
-    while i < chars.len() && (chars[i].is_alphanumeric() || chars[i] == '_') {
-        i += 1;
-    }
-    let ident: String = chars[..i].iter().collect::<String>().to_lowercase();
-    let rest: String = chars[i..].iter().collect::<String>();
-    let rest_trimmed = rest.trim_start();
-    if rest_trimmed.is_empty() {
-        return Some(ident);
-    }
-    let rest_lower = rest_trimmed.to_ascii_lowercase();
-    if rest_lower == "using"
-        || rest_lower.starts_with("using ")
-        || rest_lower.starts_with("using(")
-        || rest_lower == "into"
-        || rest_lower.starts_with("into ")
-    {
-        return Some(ident);
-    }
-    None
-}
-
-/// Scan a function body for an unsafe `EXECUTE` — either built INLINE at the `EXECUTE` site
-/// (see [`classify_execute_expr`]), or built in a local variable one or more statements
-/// earlier and `EXECUTE`d by bare reference (see the module doc's "intra-function dataflow"
-/// section). Comments are stripped before scanning (see [`strip_sql_comments`]) so a
-/// `-- EXECUTE format(...)` mention inside a comment is never mistaken for live code.
+/// Scan a function body for an unsafe `EXECUTE`: SQL the caller sends, a statement built INLINE
+/// at the `EXECUTE` site (see [`classify_expr`]) or one built in a local variable one or more
+/// statements earlier (see the module doc's "intra-function dataflow" section). Comments are
+/// stripped before scanning (see [`strip_sql_comments`]) and quoted text is stepped over, so an
+/// `EXECUTE` that is only mentioned is never mistaken for live code.
 ///
 /// Implemented as a SINGLE forward pass over the body: a map of variable name -> current
 /// classification is threaded through the scan and updated in place every time a `name :=
 /// expr;` assignment is encountered, so a variable's state at any `EXECUTE` always reflects
 /// its MOST RECENT assignment at that point in the body, not merely its first one.
-fn unsafe_dynamic_exec(body: &str) -> Option<String> {
+fn unsafe_dynamic_exec(body: &str, params: &[Option<String>]) -> Option<Hit> {
     let stripped = strip_sql_comments(body);
+    let names = Names::read(&stripped, params);
     let chars: Vec<char> = stripped.chars().collect();
     let lower: Vec<char> = chars.iter().map(|c| c.to_ascii_lowercase()).collect();
 
     // Variable name -> current classification (`None` once reassigned to something safe).
     let mut var_state: std::collections::HashMap<String, Option<&'static str>> =
         std::collections::HashMap::new();
+    let mut first_unquoted = None;
 
     let mut pos = 0usize;
     while pos < lower.len() {
+        if matches!(lower[pos], '\'' | '"') {
+            let quote = lower[pos];
+            let end = (pos + 1..lower.len()).find(|&i| lower[i] == quote);
+            pos = end.map_or(lower.len(), |i| i + 1);
+            continue;
+        }
         let Some((ident, after_ident)) = parse_bare_ident_at(&lower, pos) else {
             pos += 1;
             continue;
@@ -894,39 +632,41 @@ fn unsafe_dynamic_exec(body: &str) -> Option<String> {
 
         if ident == "execute" {
             let expr_start = skip_ws(&chars, after_ident);
-            let (expr_end, next_from) = find_statement_end(&chars, expr_start);
-            let expr: String = chars[expr_start..expr_end.max(expr_start)].iter().collect();
-
-            // Inline shape: the expression is built directly at the EXECUTE site.
-            if let Some(hit) = classify_execute_expr(&expr) {
-                return Some(hit.to_string());
+            let (expr_end, _) = find_statement_end(&chars, expr_start);
+            let statement: String = chars[expr_start..expr_end.max(expr_start)].iter().collect();
+            let expr = query_expression(&statement);
+            // SQL the caller sends is the graver of the two, so it is what the finding names
+            // even when an unquoted value comes first in the body.
+            if names.is_caller_sql(expr) {
+                return Some(Hit::CallerSql);
             }
-            // Dataflow shape: EXECUTE references a variable built earlier in this body.
-            if let Some(var_name) = execute_target_variable(&expr) {
-                if let Some(Some(hit)) = var_state.get(&var_name) {
-                    return Some(format!(
-                        "{hit}, assigned to a local variable before being EXECUTEd"
-                    ));
-                }
-            }
-            pos = next_from.max(after_ident);
+            let inline = classify_expr(expr, &names).map(ToString::to_string);
+            let hit = inline.or_else(|| {
+                let state = var_state.get(&expr.to_lowercase()).copied().flatten()?;
+                Some(format!(
+                    "{state}, assigned to a local variable before being EXECUTEd"
+                ))
+            });
+            first_unquoted = first_unquoted.or(hit);
+            // What follows the query (`LOOP` and the first statement of its body) is read too.
+            pos = expr_start + expr.chars().count();
             continue;
         }
 
-        // Assignment? `ident := expr;` — the ONLY assignment form tracked (see module doc).
+        // Assignment? `ident := expr;` is the only form tracked here (see module doc).
         let after_ws = skip_ws(&lower, after_ident);
         if lower.get(after_ws) == Some(&':') && lower.get(after_ws + 1) == Some(&'=') {
             let expr_start = skip_ws(&chars, after_ws + 2);
             let (expr_end, next_from) = find_statement_end(&chars, expr_start);
             let expr: String = chars[expr_start..expr_end.max(expr_start)].iter().collect();
-            var_state.insert(ident, classify_execute_expr(&expr));
+            var_state.insert(ident, classify_expr(&expr, &names));
             pos = next_from.max(after_ws + 2);
             continue;
         }
 
         pos = after_ident;
     }
-    None
+    first_unquoted.map(Hit::Unquoted)
 }
 
 #[cfg(test)]
@@ -973,12 +713,27 @@ mod tests {
     }
 
     #[test]
-    fn format_percent_s_of_a_parameter_without_grant_is_high() {
+    fn format_percent_s_of_a_parameter_without_grant_is_critical() {
         let f = files(vec![(
             "supabase/migrations/0001_fn.sql",
             "create function public.run_report(p text) returns void as $$ \
              begin execute format('select * from reports where name = %s', p); end; \
              $$ language plpgsql;\n",
+        )]);
+        let violations = DynamicSqlExecInjectionChecker.check(&view(&f));
+        let vs = rule_hits(&violations);
+        assert_eq!(vs.len(), 1, "{vs:#?}");
+        assert_eq!(vs[0].severity, SEVERITY_CRITICAL);
+    }
+
+    #[test]
+    fn format_percent_s_of_a_parameter_revoked_from_every_broad_role_is_high() {
+        let f = files(vec![(
+            "supabase/migrations/0001_fn.sql",
+            "create function public.run_report(p text) returns void as $$ \
+             begin execute format('select * from reports where name = %s', p); end; \
+             $$ language plpgsql;\n\
+             revoke execute on function public.run_report(text) from public, anon, authenticated;\n",
         )]);
         let violations = DynamicSqlExecInjectionChecker.check(&view(&f));
         let vs = rule_hits(&violations);
@@ -997,7 +752,7 @@ mod tests {
         let violations = DynamicSqlExecInjectionChecker.check(&view(&f));
         let vs = rule_hits(&violations);
         assert_eq!(vs.len(), 1, "{vs:#?}");
-        assert_eq!(vs[0].severity, SEVERITY_HIGH);
+        assert_eq!(vs[0].severity, SEVERITY_CRITICAL);
     }
 
     #[test]
@@ -1175,6 +930,7 @@ mod tests {
             "create function public.run_report(p text) returns void as $$ \
              begin execute format('select * from reports where name = %s', p); end; \
              $$ language plpgsql;\n\
+             revoke execute on function public.run_report(text) from public, anon, authenticated;\n\
              grant execute on function public.run_report(text) to service_role_internal;\n",
         )]);
         let violations = DynamicSqlExecInjectionChecker.check(&view(&f));
@@ -1194,6 +950,7 @@ mod tests {
              begin execute format('select * from reports where name = %s', p); end; \
              $$ language plpgsql;\n\
              create function public.other_fn() returns void as $$ begin null; end; $$ language plpgsql;\n\
+             revoke execute on function public.run_report(text) from public, anon, authenticated;\n\
              grant execute on function public.other_fn() to anon;\n",
         )]);
         let violations = DynamicSqlExecInjectionChecker.check(&view(&f));
@@ -1295,7 +1052,7 @@ mod tests {
         let violations = DynamicSqlExecInjectionChecker.check(&view(&f));
         let vs = rule_hits(&violations);
         assert_eq!(vs.len(), 1, "{vs:#?}");
-        assert_eq!(vs[0].severity, SEVERITY_HIGH);
+        assert_eq!(vs[0].severity, SEVERITY_CRITICAL);
         assert!(
             vs[0].message.contains("local variable"),
             "the message should name the dataflow mechanism: {}",
