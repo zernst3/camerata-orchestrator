@@ -8101,7 +8101,9 @@ A site decision does not work the reviewed report out (#1103). It asks which sta
 on its row (`kept_review::stale_waiting_on`): a row that did not move has none, which the moved links
 alone answer. A moved row also needs the set of rows the reviewed tree holds. That set is kept under
 what can move a row (`MembersKey`): the sealed report's key, the edits and added findings, the
-rulings on a standard and every decision in force that is not Confirmed or Tech debt. So Confirm all
+rulings on a standard and every decision in force that is not Confirmed or Tech debt. Some of these
+are compared by value and a ruling that is undone brings its value back, so the set is kept only when
+no decision was written while it was read. So Confirm all
 on moved rows works the reviewed report out once. A bulk False positive on moved rows still does so
 for each row, because a false positive can turn what the row carried into rows of its own.
 

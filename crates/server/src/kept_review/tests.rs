@@ -959,3 +959,59 @@ async fn the_decision_waiting_on_one_row_is_the_one_the_screens_show() {
         .expect("written");
     assert_eq!(same("the run imported again without the row"), count - 3);
 }
+
+/// A ruling that lands while the review is built and is undone afterwards leaves nothing behind:
+/// the rows read with it in force are not kept as the rows without it.
+#[tokio::test]
+async fn a_ruling_made_during_a_build_and_undone_leaves_no_row_behind() {
+    let saved = Saved::of(FEW);
+    let latest = saved.state.inspections.latest(&saved.project_id);
+    let latest = latest.expect("saved");
+    let mut report = latest.report;
+    // A false positive on this row makes the other rule it matches a row of its own.
+    let other_rule = report.findings.last().expect("a row").rule_id.clone();
+    let host = &mut report.findings[0];
+    host.also_matches = vec![other_rule];
+    let host = host.site_key.clone();
+    saved
+        .state
+        .inspections
+        .replace_report(&latest.id, report)
+        .expect("written");
+
+    let rows = || {
+        let slot = saved.state.kept_reviews.slot(&saved.project_id, &latest.id);
+        let mut held = super::locked(&slot.held);
+        super::members(&saved.state, &saved.project_id, &latest.id, &mut held)
+            .expect("the rows")
+            .clone()
+    };
+    let project = saved.project_id.clone();
+    let ruling = site(&host, json!("false_positive"), "checked by the caller");
+    *super::locked(&saved.state.kept_reviews.meanwhile) = Some(Box::new(move |state| {
+        let req = serde_json::from_value(ruling).expect("a decision");
+        state
+            .decisions
+            .record_site(
+                &project,
+                &req,
+                crate::decisions::DecisionCtx {
+                    run_id: "run",
+                    engine_version: "1",
+                    now: "2026-12-01T10:00:00Z",
+                },
+            )
+            .expect("recorded");
+    }));
+    let with = rows();
+    let made = saved.state.decisions.active(&saved.project_id);
+    assert_eq!(made.len(), 1, "the other request wrote during the build");
+    let undo = format!("decisions/{}/revoke", made[0].id);
+    saved.send(&undo, json!({})).await;
+
+    let after = rows();
+    saved.state.kept_reviews.forget_project(&saved.project_id);
+    let fresh = rows();
+    assert_ne!(with, fresh, "the ruling moves a row");
+    assert_eq!(after, fresh);
+}
