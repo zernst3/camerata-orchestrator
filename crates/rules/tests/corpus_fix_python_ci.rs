@@ -366,6 +366,20 @@ const FIXES: &[Fix] = &[
             "from the broken tag itself, not from trunk",
         ],
     },
+    Fix {
+        rule: "CICD-SEMGREP-SECURITY-SCAN-1",
+        silent: &[
+            "Semgrep Rules License",
+            "only inside your own business",
+        ],
+        reported: &[
+            "pin an exact version and run it against a pinned config",
+        ],
+        gone: &[
+            "roughly 3,000 community rules",
+            "why = \"Community Edition is free, OSS, and lightweight enough to run at the scan preview and in CI on any repo (public or private) without a license.",
+        ],
+    },
 ];
 
 /// Everything of `rule` that an inspection hands to the model.
