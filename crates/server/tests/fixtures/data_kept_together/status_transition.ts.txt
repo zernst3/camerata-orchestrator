@@ -1,0 +1,164 @@
+=== from-the-request | planted | src/app/api/orders/[id]/route.ts
+import { z } from "zod";
+import { requireStaff } from "@/lib/auth";
+import { prisma } from "@/lib/db";
+
+const body = z.object({ status: z.enum(["pending", "paid", "shipped", "refunded"]) });
+
+export async function PATCH(request: Request, { params }: { params: Promise<{ id: string }> }) {
+  await requireStaff(request);
+  const { id } = await params;
+  const { status } = body.parse(await request.json());
+  const order = await prisma.order.update({ where: { id }, data: { status } });
+  return Response.json(order);
+}
+=== from-the-request | right | src/app/api/orders/[id]/route.ts
+import { z } from "zod";
+import { requireStaff } from "@/lib/auth";
+import { prisma } from "@/lib/db";
+
+const statuses = ["pending", "paid", "shipped", "refunded"] as const;
+type Status = (typeof statuses)[number];
+const body = z.object({ status: z.enum(statuses) });
+const comesFrom: Record<Status, Status[]> = {
+  pending: [],
+  paid: ["pending"],
+  shipped: ["paid"],
+  refunded: ["paid", "shipped"],
+};
+
+export async function PATCH(request: Request, { params }: { params: Promise<{ id: string }> }) {
+  await requireStaff(request);
+  const { id } = await params;
+  const { status } = body.parse(await request.json());
+  const changed = await prisma.order.updateMany({
+    where: { id, status: { in: comesFrom[status] } },
+    data: { status },
+  });
+  if (changed.count === 0) return Response.json({ error: "Not allowed now" }, { status: 409 });
+  return Response.json({ id, status });
+}
+=== several-places | planted | src/bookings/cancel.ts
+import { prisma } from "../db";
+
+export async function cancel(bookingId: string) {
+  await prisma.booking.update({ where: { id: bookingId }, data: { status: "canceled" } });
+}
+=== several-places | planted | src/bookings/confirm.ts
+import { prisma } from "../db";
+
+export async function confirm(bookingId: string) {
+  await prisma.booking.update({ where: { id: bookingId }, data: { status: "confirmed" } });
+}
+=== several-places | right | src/bookings/cancel.ts
+import { prisma } from "../db";
+
+export async function cancel(bookingId: string) {
+  const changed = await prisma.booking.updateMany({
+    where: { id: bookingId, status: { in: ["requested", "confirmed"] } },
+    data: { status: "canceled" },
+  });
+  if (changed.count === 0) throw new Error("This booking can't be canceled now");
+}
+=== several-places | right | src/bookings/confirm.ts
+import { prisma } from "../db";
+
+export async function confirm(bookingId: string) {
+  const changed = await prisma.booking.updateMany({
+    where: { id: bookingId, status: "requested" },
+    data: { status: "confirmed" },
+  });
+  if (changed.count === 0) throw new Error("This booking can't be confirmed now");
+}
+=== two-values | planted | src/approvals/decide.ts
+import { prisma } from "../db";
+
+export async function decide(approvalId: string, status: "waiting" | "approved" | "rejected") {
+  return prisma.approval.update({ where: { id: approvalId }, data: { status } });
+}
+=== two-values | right | src/articles/set-visibility.ts
+import { prisma } from "../db";
+
+export async function setVisibility(articleId: string, status: "visible" | "hidden") {
+  return prisma.article.update({ where: { id: articleId }, data: { status } });
+}
+=== database-check | planted | src/payments/set-status.ts
+import { supabase } from "../supabase";
+
+export async function setPaymentStatus(paymentId: string, status: string) {
+  const { error } = await supabase.from("payments").update({ status }).eq("id", paymentId);
+  if (error) throw error;
+}
+=== database-check | planted | supabase/migrations/0004_payments.sql
+create table payments (
+  id uuid primary key,
+  status text not null check (status in ('open', 'paid', 'refunded'))
+);
+=== database-check | right | src/payments/set-status.ts
+import { supabase } from "../supabase";
+
+export async function setPaymentStatus(paymentId: string, status: string) {
+  const { error } = await supabase.from("payments").update({ status }).eq("id", paymentId);
+  if (error) throw error;
+}
+=== database-check | right | supabase/migrations/0004_payments.sql
+create table payments (
+  id uuid primary key,
+  status text not null check (status in ('open', 'paid', 'refunded'))
+);
+
+create function check_payment_step() returns trigger language plpgsql as $$
+begin
+  if (old.status, new.status) not in (('open', 'paid'), ('paid', 'refunded')) then
+    raise exception 'a payment cannot go from % to %', old.status, new.status;
+  end if;
+  return new;
+end;
+$$;
+
+create trigger payment_step before update of status on payments
+for each row when (old.status is distinct from new.status) execute function check_payment_step();
+=== one-function | planted | src/subscriptions/admin-route.ts
+import { requireAdmin } from "../auth";
+import { prisma } from "../db";
+
+export async function handle(request: Request, subscriptionId: string) {
+  await requireAdmin(request);
+  const { status } = await request.json();
+  await prisma.subscription.update({ where: { id: subscriptionId }, data: { status } });
+  return new Response(null, { status: 204 });
+}
+=== one-function | planted | src/subscriptions/move.ts
+import { prisma } from "../db";
+
+const next: Record<string, string[]> = { trial: ["active", "ended"], active: ["ended"], ended: [] };
+
+export async function move(subscriptionId: string, to: string) {
+  const { status } = await prisma.subscription.findUniqueOrThrow({ where: { id: subscriptionId } });
+  if (!next[status]?.includes(to)) throw new Error("Not allowed now");
+  await prisma.subscription.updateMany({ where: { id: subscriptionId, status }, data: { status: to } });
+}
+=== one-function | right | src/subscriptions/admin-route.ts
+import { requireAdmin } from "../auth";
+import { move } from "./move";
+
+export async function handle(request: Request, subscriptionId: string) {
+  await requireAdmin(request);
+  const { status } = await request.json();
+  await move(subscriptionId, status);
+  return new Response(null, { status: 204 });
+}
+=== one-function | right | src/subscriptions/move.ts
+import { prisma } from "../db";
+
+const next: Record<string, string[]> = { trial: ["active", "ended"], active: ["ended"], ended: [] };
+
+export async function move(subscriptionId: string, to: string) {
+  const { status } = await prisma.subscription.findUniqueOrThrow({ where: { id: subscriptionId } });
+  if (!next[status]?.includes(to)) throw new Error("Not allowed now");
+  const changed = await prisma.subscription.updateMany({
+    where: { id: subscriptionId, status },
+    data: { status: to },
+  });
+  if (changed.count === 0) throw new Error("Changed by someone else, please try again");
+}

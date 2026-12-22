@@ -6440,6 +6440,34 @@ never recorded as verified clean, and the piece fails with the reason "rules not
 not completed". The fail is a failed part (class `content`), so the run is incomplete and a resume
 asks again.
 
+### Three rules on saved data, and the older rules beside them (#1664)
+
+`ARCH-MULTI-WRITE-ATOMIC-1` (related records saved in separate calls), `ARCH-ATOMIC-UPDATE-1` (a
+shared value read, checked in the app and written in a separate step) and
+`ARCH-STATUS-TRANSITION-1` (a status that can jump to any value) are in `principles/api-layer`, so
+every repository with a server side language gets them by default. The finder reads them; no code
+checks them. Each directive holds the list of what is not a fault and says that the answer is "not
+determined" when the code doesn't settle it.
+
+Six older rules cover some of the same places: the transaction rules of GORM, sqlx, SeaORM, Entity
+Framework Core and Spring, and `ARCH-WEBHOOK-EVENT-DEDUP-1`. Two things keep a place from being
+reported twice:
+
+* the directive says which places belong to the older rule;
+* a problem cited to both becomes one row of the older rule. The first cited rule is the row's rule
+  and a rule with no `max_severity` comes first (`reply.rs` `citation_map`). The three rules have
+  `max_severity = "high"` and none of the older six has a maximum. Adding a maximum to one of those
+  six, or taking it from one of the three, moves the row to the wrong rule.
+
+A problem cited only to the new rule is kept under it, in every stack, so no problem is lost
+because an older rule might have covered it. If the model writes one fault as two problems, one for
+each rule, both rows exist and the group review is where they meet.
+
+The samples are in `crates/server/tests/fixtures/data_kept_together/`: for each line of the rule
+texts a planted case and a right twin, in TypeScript and in Python. The test
+(`agent_finder/run/tests/data_kept_together.rs`) proves what the finder is sent and what becomes of
+its answer. It calls no model, so it says nothing about how well a model judges the samples.
+
 ### The rule index (experimental, off by default, #787)
 
 Rules load the way skills load: the agent sees a short index and opens a rule's full text only when

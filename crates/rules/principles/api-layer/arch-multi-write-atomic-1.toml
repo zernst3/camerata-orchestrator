@@ -1,0 +1,72 @@
+id = "ARCH-MULTI-WRITE-ATOMIC-1"
+version = 1
+title = "Writes that only make sense together are saved together or not at all"
+domain = "api-layer"
+layer = "universal"
+enforcement = "structured"
+# One right state with named exceptions (a log entry, a counter, a repair step that runs).
+kind = "default_with_exceptions"
+inspectable = true
+# Medium to high, from the work order (#1664). The maximum also decides an overlap: a problem that
+# breaks this rule and an older one is reported under the rule with no maximum, so the transaction
+# rules of GORM, sqlx, SeaORM, EF Core and Spring keep their places.
+min_severity = "medium"
+max_severity = "high"
+default = true
+verification = "grounded"
+qualifies = "Applies to code that writes two or more related records in one action: an order and its items, a team and its first member, a payment and the balance it changes. The fault is separate writes with no transaction, no single database function and nothing that repairs the rest when a later write fails. Not a fault: a single write, writes that don't depend on each other, a nested write the library runs in one transaction, a second write that is only a log or a counter and a repair step that really runs. Which layer owns the transaction is a separate question. When the code doesn't show whether the writes share a transaction, the answer is \"not determined\". Coverage is by review of the code; there is no mechanical check."
+
+[[sources]]
+url = "https://www.postgresql.org/docs/current/tutorial-transactions.html"
+title = "PostgreSQL documentation: Transactions: a transaction bundles multiple steps into a single, all-or-nothing operation"
+
+[[sources]]
+url = "https://raw.githubusercontent.com/OWASP/ASVS/v5.0.0/5.0/en/0x11-V2-Validation-and-Business-Logic.md"
+title = "OWASP ASVS 5.0.0: V2 Validation and Business Logic, 2.3.3: a business logic operation succeeds in its entirety or is rolled back to the previous correct state"
+
+[[sources]]
+url = "https://raw.githubusercontent.com/PostgREST/postgrest/v13.0.0/docs/references/transactions.rst"
+title = "PostgREST documentation: Transactions: every request to an API resource runs inside a transaction of its own"
+
+[[sources]]
+url = "https://supabase.com/docs/guides/database/functions"
+title = "Supabase documentation: Database functions: functions live inside the database and are called from the app with rpc()"
+
+[[sources]]
+url = "https://docs.djangoproject.com/en/5.2/topics/db/transactions/"
+title = "Django documentation: Database transactions: atomic commits the block of code or rolls its changes back on an exception"
+
+[decision]
+question = "When one action writes several records that belong together, can some of them be saved without the others?"
+default = "related-writes-succeed-or-fail-together"
+why = "A call to the database can fail at any point: the connection drops, a constraint refuses the row, the server is restarted. When an order is saved in one call and its items in the next, a failure between the two leaves an order without items, and no code was written to deal with that. A transaction removes the case: either everything is there or nothing is. Tools that send each call as its own request, such as the Supabase client, save each one on its own, so there the writes belong in one database function."
+
+[[option]]
+id = "related-writes-succeed-or-fail-together"
+label = "Writes that belong together run in one transaction or one database function"
+directive = "When one action writes two or more records that only make sense together (an order and its items, a payment and the balance it changes, a team and its first member), all of those writes run in one database transaction or in one database function, so that a failure at any point leaves none of them behind. It doesn't matter whether the transaction is handed to each call, held in the surrounding context or declared by a decorator or an annotation. Calls outside a transaction are each saved on their own, even when one directly follows the other: several Supabase client calls in a row behave this way, and so do separate commits. The fault is such a group of writes with no transaction, no single database function and no step that repairs the rest when a later write fails. A logged error or an early return is not a repair. These are correct and not a fault: a single write; writes that don't depend on each other; a nested write or a single save that the library runs in one transaction; a second write that is only a log entry or a counter whose loss leaves no record wrong; a repair step that really runs. The audit record of a privileged write is not such a log entry: the convention on audit records covers it. When the code doesn't show whether the writes share a transaction (a helper or a session that is defined somewhere else), the answer is \"not determined\" and no fault is asserted. Where the project also follows the transaction convention of its data library or framework (GORM, sqlx, SeaORM, Entity Framework Core or Spring), that convention covers the code written with it and this one covers the rest."
+remediation = """
+Put the writes at <path> that belong together into one transaction (for example `session.begin()`
+in SQLAlchemy, `transaction.atomic()` in Django or the transaction call of the library in use).
+The Supabase client saves each call on its own, so move the writes into one database function and
+call it with `rpc()`. If one of the writes can't join the transaction, add a step that undoes the
+others when it fails. Verify by making the second write fail on purpose and confirming that
+nothing of the first one is left in the database.
+"""
+effort = "medium"
+why = "A transaction or a database function makes the database keep the promise that related records exist together, whatever fails and whenever it fails."
+
+[[option]]
+id = "related-writes-are-saved-in-separate-calls"
+violates = true
+label = "Records that belong together are saved in separate calls with nothing to undo the first when a later one fails"
+directive = "One action writes related records in separate calls, each saved on its own, with no transaction, no database function that does all of them and no repair when a later call fails."
+why = "When a later write fails, the earlier ones stay saved: an order without its items or a payment without its booking. No code expects that state, so pages and reports built on it go wrong, and someone has to find and repair the records by hand."
+remediation = """
+Put the writes at <path> that belong together into one transaction. The Supabase client saves each
+call on its own, so there move them into one database function and call it with `rpc()`. If one of
+the writes can't join the transaction, add a step that undoes the others when it fails. Verify by
+making the second write fail on purpose and confirming that nothing of the first one is left in
+the database.
+"""
+effort = "medium"

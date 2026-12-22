@@ -1,0 +1,227 @@
+=== read-then-write | planted | app/shop.py
+from app.models import Product
+
+
+def buy(product_id, quantity):
+    product = Product.objects.get(id=product_id)
+    if product.stock < quantity:
+        raise ValueError("Sold out")
+    product.stock -= quantity
+    product.save()
+=== read-then-write | right | app/shop.py
+from django.db.models import F
+
+from app.models import Product
+
+
+def buy(product_id, quantity):
+    changed = Product.objects.filter(id=product_id, stock__gte=quantity).update(
+        stock=F("stock") - quantity
+    )
+    if changed == 0:
+        raise ValueError("Sold out")
+=== look-then-create | planted | app/coupons.py
+from app.models import Redemption
+
+
+def redeem(session, coupon_id, user_id):
+    used = session.query(Redemption).filter_by(coupon_id=coupon_id, user_id=user_id).first()
+    if used:
+        return False
+    session.add(Redemption(coupon_id=coupon_id, user_id=user_id))
+    session.commit()
+    return True
+=== look-then-create | planted | app/models.py
+from sqlalchemy import Column, ForeignKey, Integer
+from sqlalchemy.orm import declarative_base
+
+Base = declarative_base()
+
+
+class Redemption(Base):
+    __tablename__ = "redemptions"
+    id = Column(Integer, primary_key=True)
+    coupon_id = Column(ForeignKey("coupons.id"), nullable=False)
+    user_id = Column(ForeignKey("users.id"), nullable=False)
+=== look-then-create | right | app/coupons.py
+from sqlalchemy.dialects.postgresql import insert
+
+from app.models import Redemption
+
+
+def redeem(session, coupon_id, user_id):
+    added = session.execute(
+        insert(Redemption)
+        .values(coupon_id=coupon_id, user_id=user_id)
+        .on_conflict_do_nothing(index_elements=["coupon_id", "user_id"])
+    )
+    session.commit()
+    return added.rowcount == 1
+=== look-then-create | right | app/models.py
+from sqlalchemy import Column, ForeignKey, Integer, UniqueConstraint
+from sqlalchemy.orm import declarative_base
+
+Base = declarative_base()
+
+
+class Redemption(Base):
+    __tablename__ = "redemptions"
+    __table_args__ = (UniqueConstraint("coupon_id", "user_id"),)
+    id = Column(Integer, primary_key=True)
+    coupon_id = Column(ForeignKey("coupons.id"), nullable=False)
+    user_id = Column(ForeignKey("users.id"), nullable=False)
+=== conditional-update | planted | app/usage.py
+from app.clients import supabase
+
+
+def spend_credit(account_id):
+    row = supabase.table("accounts").select("credits").eq("id", account_id).single().execute().data
+    if row["credits"] < 1:
+        return False
+    supabase.table("accounts").update({"credits": row["credits"] - 1}).eq("id", account_id).execute()
+    return True
+=== conditional-update | right | app/usage.py
+def spend_credit(connection, account_id):
+    with connection, connection.cursor() as cursor:
+        cursor.execute(
+            "UPDATE accounts SET credits = credits - 1 WHERE id = %s AND credits >= 1",
+            (account_id,),
+        )
+        return cursor.rowcount == 1
+=== row-lock | planted | app/wallet.py
+from django.db import transaction
+
+from app.models import Wallet
+
+
+@transaction.atomic
+def withdraw(wallet_id, cents):
+    wallet = Wallet.objects.get(id=wallet_id)
+    if wallet.cents < cents:
+        raise ValueError("Not enough money")
+    wallet.cents -= cents
+    wallet.save()
+=== row-lock | right | app/wallet.py
+from django.db import transaction
+
+from app.models import Wallet
+
+
+@transaction.atomic
+def withdraw(wallet_id, cents):
+    wallet = Wallet.objects.select_for_update().get(id=wallet_id)
+    if wallet.cents < cents:
+        raise ValueError("Not enough money")
+    wallet.cents -= cents
+    wallet.save()
+=== version-check | planted | app/warehouse.py
+from app.models import Shelf
+
+
+def take_from_shelf(shelf_id, amount):
+    shelf = Shelf.objects.get(id=shelf_id)
+    if shelf.amount < amount:
+        raise ValueError("Not enough on the shelf")
+    Shelf.objects.filter(id=shelf_id).update(
+        amount=shelf.amount - amount, version=shelf.version + 1
+    )
+=== version-check | right | app/warehouse.py
+from app.models import Shelf
+
+
+def take_from_shelf(shelf_id, amount):
+    shelf = Shelf.objects.get(id=shelf_id)
+    if shelf.amount < amount:
+        raise ValueError("Not enough on the shelf")
+    changed = Shelf.objects.filter(id=shelf_id, version=shelf.version).update(
+        amount=shelf.amount - amount, version=shelf.version + 1
+    )
+    if changed == 0:
+        raise RuntimeError("The shelf changed, please try again")
+=== unique-constraint | planted | app/handles.py
+from django.db import models
+
+
+class Handle(models.Model):
+    user_id = models.IntegerField()
+    name = models.CharField(max_length=40)
+
+
+def claim_name(user_id, name):
+    if Handle.objects.filter(name=name).exists():
+        return False
+    Handle.objects.create(user_id=user_id, name=name)
+    return True
+=== unique-constraint | right | app/handles.py
+from django.db import IntegrityError, models
+
+
+class Handle(models.Model):
+    user_id = models.IntegerField()
+    name = models.CharField(max_length=40, unique=True)
+
+
+def claim_name(user_id, name):
+    try:
+        Handle.objects.create(user_id=user_id, name=name)
+    except IntegrityError:
+        return False
+    return True
+=== isolation-level | planted | app/events.py
+from sqlalchemy import func, select
+
+from app.db import engine
+from app.tables import events, seats
+
+
+def reserve_seat(event_id, user_id):
+    with engine.begin() as connection:
+        capacity = connection.scalar(select(events.c.capacity).where(events.c.id == event_id))
+        taken = connection.scalar(select(func.count()).where(seats.c.event_id == event_id))
+        if taken >= capacity:
+            raise ValueError("Full")
+        connection.execute(seats.insert().values(event_id=event_id, user_id=user_id))
+=== isolation-level | right | app/events.py
+from sqlalchemy import func, select
+from sqlalchemy.exc import OperationalError
+
+from app.db import engine
+from app.tables import events, seats
+
+
+def reserve_seat(event_id, user_id, attempts=5):
+    strict = engine.execution_options(isolation_level="SERIALIZABLE")
+    for attempt in range(attempts):
+        try:
+            with strict.begin() as connection:
+                capacity = connection.scalar(
+                    select(events.c.capacity).where(events.c.id == event_id)
+                )
+                taken = connection.scalar(select(func.count()).where(seats.c.event_id == event_id))
+                if taken >= capacity:
+                    raise ValueError("Full")
+                connection.execute(seats.insert().values(event_id=event_id, user_id=user_id))
+            return
+        except OperationalError:
+            if attempt == attempts - 1:
+                raise
+=== owner-field | planted | app/groups.py
+from app.models import Group
+
+
+def join(group_id):
+    group = Group.objects.get(id=group_id)
+    if group.members >= group.limit:
+        raise ValueError("The group is full")
+    group.members += 1
+    group.save()
+=== owner-field | right | app/profile.py
+from app.models import Profile
+
+
+def edit_my_bio(request, bio):
+    profile = Profile.objects.get(user=request.user)
+    if profile.bio != bio:
+        profile.bio = bio
+        profile.save(update_fields=["bio"])
+    return profile

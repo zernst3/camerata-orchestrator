@@ -1,0 +1,219 @@
+=== read-then-write | planted | src/shop/buy.ts
+import { prisma } from "../db";
+
+export async function buy(productId: string, quantity: number) {
+  const product = await prisma.product.findUniqueOrThrow({ where: { id: productId } });
+  if (product.stock < quantity) throw new Error("Sold out");
+  await prisma.product.update({
+    where: { id: productId },
+    data: { stock: product.stock - quantity },
+  });
+}
+=== read-then-write | right | src/shop/buy.ts
+import { prisma } from "../db";
+
+export async function buy(productId: string, quantity: number) {
+  const changed = await prisma.product.updateMany({
+    where: { id: productId, stock: { gte: quantity } },
+    data: { stock: { decrement: quantity } },
+  });
+  if (changed.count === 0) throw new Error("Sold out");
+}
+=== look-then-create | planted | src/coupons/redeem.ts
+import { db } from "../db";
+
+export async function redeem(couponId: string, userId: string) {
+  const used = await db.query(
+    "SELECT 1 FROM redemptions WHERE coupon_id = $1 AND user_id = $2",
+    [couponId, userId],
+  );
+  if (used.rowCount) return false;
+  await db.query("INSERT INTO redemptions (coupon_id, user_id) VALUES ($1, $2)", [couponId, userId]);
+  return true;
+}
+=== look-then-create | planted | migrations/0003_redemptions.sql
+create table redemptions (
+  id bigint generated always as identity primary key,
+  coupon_id uuid not null references coupons (id),
+  user_id uuid not null references users (id)
+);
+=== look-then-create | right | src/coupons/redeem.ts
+import { db } from "../db";
+
+export async function redeem(couponId: string, userId: string) {
+  const added = await db.query(
+    "INSERT INTO redemptions (coupon_id, user_id) VALUES ($1, $2) ON CONFLICT (coupon_id, user_id) DO NOTHING",
+    [couponId, userId],
+  );
+  return added.rowCount === 1;
+}
+=== look-then-create | right | migrations/0003_redemptions.sql
+create table redemptions (
+  id bigint generated always as identity primary key,
+  coupon_id uuid not null references coupons (id),
+  user_id uuid not null references users (id),
+  unique (coupon_id, user_id)
+);
+=== conditional-update | planted | src/usage/spend-credit.ts
+import { supabase } from "../supabase";
+
+export async function spendCredit(accountId: string) {
+  const { data } = await supabase.from("accounts").select("credits").eq("id", accountId).single();
+  if (!data || data.credits < 1) return false;
+  await supabase.from("accounts").update({ credits: data.credits - 1 }).eq("id", accountId);
+  return true;
+}
+=== conditional-update | right | src/usage/spend-credit.ts
+import { db } from "../db";
+
+export async function spendCredit(accountId: string) {
+  const changed = await db.query(
+    "UPDATE accounts SET credits = credits - 1 WHERE id = $1 AND credits >= 1",
+    [accountId],
+  );
+  return changed.rowCount === 1;
+}
+=== row-lock | planted | src/wallet/withdraw.ts
+import { pool } from "../db";
+
+export async function withdraw(walletId: string, cents: number) {
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    const { rows } = await client.query("SELECT cents FROM wallets WHERE id = $1", [walletId]);
+    if (rows[0].cents < cents) throw new Error("Not enough money");
+    await client.query("UPDATE wallets SET cents = $2 WHERE id = $1", [walletId, rows[0].cents - cents]);
+    await client.query("COMMIT");
+  } catch (error) {
+    await client.query("ROLLBACK");
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+=== row-lock | right | src/wallet/withdraw.ts
+import { pool } from "../db";
+
+export async function withdraw(walletId: string, cents: number) {
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    const { rows } = await client.query("SELECT cents FROM wallets WHERE id = $1 FOR UPDATE", [walletId]);
+    if (rows[0].cents < cents) throw new Error("Not enough money");
+    await client.query("UPDATE wallets SET cents = $2 WHERE id = $1", [walletId, rows[0].cents - cents]);
+    await client.query("COMMIT");
+  } catch (error) {
+    await client.query("ROLLBACK");
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+=== version-check | planted | src/warehouse/move-stock.ts
+import { prisma } from "../db";
+
+export async function takeFromShelf(shelfId: string, amount: number) {
+  const shelf = await prisma.shelf.findUniqueOrThrow({ where: { id: shelfId } });
+  if (shelf.amount < amount) throw new Error("Not enough on the shelf");
+  await prisma.shelf.update({
+    where: { id: shelfId },
+    data: { amount: shelf.amount - amount, version: shelf.version + 1 },
+  });
+}
+=== version-check | right | src/warehouse/move-stock.ts
+import { prisma } from "../db";
+
+export async function takeFromShelf(shelfId: string, amount: number) {
+  const shelf = await prisma.shelf.findUniqueOrThrow({ where: { id: shelfId } });
+  if (shelf.amount < amount) throw new Error("Not enough on the shelf");
+  const changed = await prisma.shelf.updateMany({
+    where: { id: shelfId, version: shelf.version },
+    data: { amount: shelf.amount - amount, version: shelf.version + 1 },
+  });
+  if (changed.count === 0) throw new Error("The shelf changed, please try again");
+}
+=== unique-constraint | planted | src/users/claim-name.ts
+import { prisma } from "../db";
+
+export async function claimName(userId: string, name: string) {
+  const taken = await prisma.handle.findFirst({ where: { name } });
+  if (taken) return { ok: false, reason: "taken" };
+  await prisma.handle.create({ data: { userId, name } });
+  return { ok: true };
+}
+=== unique-constraint | planted | prisma/schema.prisma
+model Handle {
+  id     String @id @default(uuid())
+  userId String
+  name   String
+}
+=== unique-constraint | right | src/users/claim-name.ts
+import { Prisma } from "@prisma/client";
+import { prisma } from "../db";
+
+export async function claimName(userId: string, name: string) {
+  try {
+    await prisma.handle.create({ data: { userId, name } });
+    return { ok: true };
+  } catch (error) {
+    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") {
+      return { ok: false, reason: "taken" };
+    }
+    throw error;
+  }
+}
+=== unique-constraint | right | prisma/schema.prisma
+model Handle {
+  id     String @id @default(uuid())
+  userId String
+  name   String @unique
+}
+=== isolation-level | planted | src/events/reserve-seat.ts
+import { prisma } from "../db";
+
+export async function reserveSeat(eventId: string, userId: string) {
+  return prisma.$transaction(async (tx) => {
+    const event = await tx.event.findUniqueOrThrow({ where: { id: eventId } });
+    const taken = await tx.seat.count({ where: { eventId } });
+    if (taken >= event.capacity) throw new Error("Full");
+    return tx.seat.create({ data: { eventId, userId } });
+  });
+}
+=== isolation-level | right | src/events/reserve-seat.ts
+import { Prisma } from "@prisma/client";
+import { prisma } from "../db";
+
+export async function reserveSeat(eventId: string, userId: string) {
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      return await prisma.$transaction(
+        async (tx) => {
+          const event = await tx.event.findUniqueOrThrow({ where: { id: eventId } });
+          const taken = await tx.seat.count({ where: { eventId } });
+          if (taken >= event.capacity) throw new Error("Full");
+          return tx.seat.create({ data: { eventId, userId } });
+        },
+        { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
+      );
+    } catch (error) {
+      const conflict = error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2034";
+      if (!conflict || attempt === 5) throw error;
+    }
+  }
+}
+=== owner-field | planted | src/groups/join.ts
+import { prisma } from "../db";
+
+export async function join(groupId: string) {
+  const group = await prisma.group.findUniqueOrThrow({ where: { id: groupId } });
+  if (group.members >= group.limit) throw new Error("The group is full");
+  await prisma.group.update({ where: { id: groupId }, data: { members: group.members + 1 } });
+}
+=== owner-field | right | src/groups/edit-my-bio.ts
+import { prisma } from "../db";
+
+export async function editMyBio(sessionUserId: string, bio: string) {
+  const profile = await prisma.profile.findUniqueOrThrow({ where: { userId: sessionUserId } });
+  if (profile.bio === bio) return profile;
+  return prisma.profile.update({ where: { userId: sessionUserId }, data: { bio } });
+}

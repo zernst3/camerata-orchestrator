@@ -1,0 +1,178 @@
+=== from-the-request | planted | app/orders_api.py
+from typing import Literal
+
+from fastapi import APIRouter, Depends
+from pydantic import BaseModel
+
+from app.auth import require_staff
+from app.db import get_session
+from app.models import Order
+
+router = APIRouter(dependencies=[Depends(require_staff)])
+
+
+class Change(BaseModel):
+    status: Literal["pending", "paid", "shipped", "refunded"]
+
+
+@router.patch("/orders/{order_id}")
+def change_order(order_id: int, change: Change, session=Depends(get_session)):
+    order = session.get(Order, order_id)
+    order.status = change.status
+    session.commit()
+    return {"id": order_id, "status": order.status}
+=== from-the-request | right | app/orders_api.py
+from typing import Literal
+
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel
+from sqlalchemy import update
+
+from app.auth import require_staff
+from app.db import get_session
+from app.models import Order
+
+router = APIRouter(dependencies=[Depends(require_staff)])
+COMES_FROM = {
+    "pending": [],
+    "paid": ["pending"],
+    "shipped": ["paid"],
+    "refunded": ["paid", "shipped"],
+}
+
+
+class Change(BaseModel):
+    status: Literal["pending", "paid", "shipped", "refunded"]
+
+
+@router.patch("/orders/{order_id}")
+def change_order(order_id: int, change: Change, session=Depends(get_session)):
+    changed = session.execute(
+        update(Order)
+        .where(Order.id == order_id, Order.status.in_(COMES_FROM[change.status]))
+        .values(status=change.status)
+    )
+    session.commit()
+    if changed.rowcount == 0:
+        raise HTTPException(status_code=409, detail="Not allowed now")
+    return {"id": order_id, "status": change.status}
+=== several-places | planted | app/bookings/cancel.py
+from app.models import Booking
+
+
+def cancel(booking_id):
+    Booking.objects.filter(id=booking_id).update(status="canceled")
+=== several-places | planted | app/bookings/confirm.py
+from app.models import Booking
+
+
+def confirm(booking_id):
+    Booking.objects.filter(id=booking_id).update(status="confirmed")
+=== several-places | right | app/bookings/cancel.py
+from app.models import Booking
+
+
+def cancel(booking_id):
+    changed = Booking.objects.filter(
+        id=booking_id, status__in=["requested", "confirmed"]
+    ).update(status="canceled")
+    if changed == 0:
+        raise ValueError("This booking can't be canceled now")
+=== several-places | right | app/bookings/confirm.py
+from app.models import Booking
+
+
+def confirm(booking_id):
+    changed = Booking.objects.filter(id=booking_id, status="requested").update(status="confirmed")
+    if changed == 0:
+        raise ValueError("This booking can't be confirmed now")
+=== two-values | planted | app/approvals.py
+from app.models import Approval
+
+STATUSES = {"waiting", "approved", "rejected"}
+
+
+def decide(approval_id, status):
+    if status not in STATUSES:
+        raise ValueError("Unknown status")
+    Approval.objects.filter(id=approval_id).update(status=status)
+=== two-values | right | app/articles.py
+from app.models import Article
+
+STATUSES = {"visible", "hidden"}
+
+
+def set_visibility(article_id, status):
+    if status not in STATUSES:
+        raise ValueError("Unknown status")
+    Article.objects.filter(id=article_id).update(status=status)
+=== database-check | planted | app/payments.py
+from app.clients import supabase
+
+
+def set_payment_status(payment_id, status):
+    supabase.table("payments").update({"status": status}).eq("id", payment_id).execute()
+=== database-check | planted | supabase/migrations/0004_payments.sql
+create table payments (
+  id uuid primary key,
+  status text not null check (status in ('open', 'paid', 'refunded'))
+);
+=== database-check | right | app/payments.py
+from app.clients import supabase
+
+
+def set_payment_status(payment_id, status):
+    supabase.table("payments").update({"status": status}).eq("id", payment_id).execute()
+=== database-check | right | supabase/migrations/0004_payments.sql
+create table payments (
+  id uuid primary key,
+  status text not null check (status in ('open', 'paid', 'refunded'))
+);
+
+create function check_payment_step() returns trigger language plpgsql as $$
+begin
+  if (old.status, new.status) not in (('open', 'paid'), ('paid', 'refunded')) then
+    raise exception 'a payment cannot go from % to %', old.status, new.status;
+  end if;
+  return new;
+end;
+$$;
+
+create trigger payment_step before update of status on payments
+for each row when (old.status is distinct from new.status) execute function check_payment_step();
+=== one-function | planted | app/subscriptions/admin.py
+from app.models import Subscription
+
+
+def change_subscription(request, subscription_id):
+    Subscription.objects.filter(id=subscription_id).update(status=request.POST["status"])
+=== one-function | planted | app/subscriptions/move.py
+from app.models import Subscription
+
+NEXT = {"trial": {"active", "ended"}, "active": {"ended"}, "ended": set()}
+
+
+def move(subscription_id, to):
+    now = Subscription.objects.get(id=subscription_id).status
+    if to not in NEXT[now]:
+        raise ValueError("Not allowed now")
+    Subscription.objects.filter(id=subscription_id, status=now).update(status=to)
+=== one-function | right | app/subscriptions/admin.py
+from app.subscriptions.move import move
+
+
+def change_subscription(request, subscription_id):
+    move(subscription_id, request.POST["status"])
+=== one-function | right | app/subscriptions/move.py
+from app.models import Subscription
+
+NEXT = {"trial": {"active", "ended"}, "active": {"ended"}, "ended": set()}
+
+
+def move(subscription_id, to):
+    now = Subscription.objects.get(id=subscription_id).status
+    if to not in NEXT[now]:
+        raise ValueError("Not allowed now")
+    changed = Subscription.objects.filter(id=subscription_id, status=now).update(status=to)
+    if changed == 0:
+        raise ValueError("Changed by someone else, please try again")

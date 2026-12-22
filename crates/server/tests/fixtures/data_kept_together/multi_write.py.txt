@@ -1,0 +1,223 @@
+=== separate-calls | planted | app/orders.py
+from app.models import Order, OrderItem
+
+
+def create_order(session, customer_id, items):
+    order = Order(customer_id=customer_id, state="open")
+    session.add(order)
+    session.commit()
+    for item in items:
+        session.add(OrderItem(order_id=order.id, sku=item.sku, quantity=item.quantity))
+        session.commit()
+    return order
+=== separate-calls | right | app/orders.py
+from app.models import Order, OrderItem
+
+
+def create_order(session, customer_id, items):
+    with session.begin():
+        order = Order(customer_id=customer_id, state="open")
+        session.add(order)
+        session.flush()
+        for item in items:
+            session.add(OrderItem(order_id=order.id, sku=item.sku, quantity=item.quantity))
+    return order
+=== supabase-calls | planted | app/teams.py
+from app.clients import supabase
+
+
+def create_team(user_id, name):
+    team = supabase.table("teams").insert({"name": name}).execute().data[0]
+    supabase.table("team_members").insert(
+        {"team_id": team["id"], "user_id": user_id, "role": "owner"}
+    ).execute()
+    return team
+=== supabase-calls | right | app/teams.py
+from app.clients import supabase
+
+
+def create_team(user_id, name):
+    return supabase.rpc("create_team_with_owner", {"team_name": name, "owner": user_id}).execute().data
+=== supabase-calls | right | supabase/migrations/0002_create_team.sql
+create function public.create_team_with_owner(team_name text, owner uuid) returns public.teams
+language plpgsql security invoker set search_path = '' as $$
+declare
+  created public.teams;
+begin
+  insert into public.teams (name) values (team_name) returning * into created;
+  insert into public.team_members (team_id, user_id, role) values (created.id, owner, 'owner');
+  return created;
+end;
+$$;
+=== single-write | planted | app/accounts.py
+from django.utils import timezone
+
+from app.models import Account, Card
+
+
+def close_account(account_id):
+    Account.objects.filter(id=account_id).update(closed_at=timezone.now())
+    Card.objects.filter(account_id=account_id).update(active=False)
+=== single-write | right | app/accounts.py
+from django.utils import timezone
+
+from app.models import Account
+
+
+def close_account(account_id):
+    Account.objects.filter(id=account_id).update(closed_at=timezone.now(), active=False)
+=== nested-write | planted | app/invoices.py
+from app.models import Invoice, InvoiceLine
+
+
+def create_invoice(session, customer_id, lines):
+    invoice = Invoice(customer_id=customer_id)
+    session.add(invoice)
+    session.commit()
+    session.add_all([InvoiceLine(invoice_id=invoice.id, **line) for line in lines])
+    session.commit()
+    return invoice
+=== nested-write | right | app/invoices.py
+from app.models import Invoice, InvoiceLine
+
+
+def create_invoice(session, customer_id, lines):
+    invoice = Invoice(customer_id=customer_id, lines=[InvoiceLine(**line) for line in lines])
+    session.add(invoice)
+    session.commit()
+    return invoice
+=== log-or-counter | planted | app/bookings.py
+from app.models import Booking, BookingCharge
+
+
+def create_booking(room, guest, night):
+    booking = Booking.objects.create(room=room, guest=guest, night=night)
+    BookingCharge.objects.create(booking=booking, state="due")
+    return booking
+=== log-or-counter | right | app/bookings.py
+from app.models import ActivityLog, Booking
+
+
+def create_booking(room, guest, night):
+    booking = Booking.objects.create(room=room, guest=guest, night=night)
+    ActivityLog.objects.create(text="booking created", booking_id=booking.id)
+    return booking
+=== repair-step | planted | app/signup.py
+import logging
+
+from app.clients import supabase_admin
+
+log = logging.getLogger(__name__)
+
+
+def register(email, password, company):
+    user = supabase_admin.auth.admin.create_user({"email": email, "password": password}).user
+    try:
+        supabase_admin.table("profiles").insert({"id": user.id, "company": company}).execute()
+    except Exception:
+        log.exception("profile was not saved")
+        return False
+    return True
+=== repair-step | right | app/signup.py
+from app.clients import supabase_admin
+
+
+def register(email, password, company):
+    user = supabase_admin.auth.admin.create_user({"email": email, "password": password}).user
+    try:
+        supabase_admin.table("profiles").insert({"id": user.id, "company": company}).execute()
+    except Exception:
+        supabase_admin.auth.admin.delete_user(user.id)
+        return False
+    return True
+=== unrelated-writes | planted | app/accounts_save.py
+from app.models import Transfer
+
+
+def move_money(from_id, to_id, cents):
+    Transfer.objects.create(account_id=from_id, cents=-cents)
+    Transfer.objects.create(account_id=to_id, cents=cents)
+=== unrelated-writes | right | app/accounts_save.py
+from app.models import Appearance, MailChoice
+
+
+def save_settings(user, theme, newsletter):
+    Appearance.objects.update_or_create(user=user, defaults={"theme": theme})
+    MailChoice.objects.update_or_create(user=user, defaults={"newsletter": newsletter})
+=== passed-transaction | planted | app/order_service.py
+from app.db import engine
+from app.repositories import items, orders
+
+
+def place_order(order, lines):
+    with engine.begin() as connection:
+        order_id = orders.insert(connection, order)
+    with engine.begin() as connection:
+        items.insert_all(connection, order_id, lines)
+    return order_id
+=== passed-transaction | right | app/order_service.py
+from app.db import engine
+from app.repositories import items, orders
+
+
+def place_order(order, lines):
+    with engine.begin() as connection:
+        order_id = orders.insert(connection, order)
+        items.insert_all(connection, order_id, lines)
+    return order_id
+=== surrounding-transaction | planted | app/refunds.py
+from app.db import Session
+from app.models import LedgerEntry, Refund
+
+
+def refund(order_id, cents):
+    session = Session()
+    session.add(Refund(order_id=order_id, cents=cents))
+    session.commit()
+    session.add(LedgerEntry(order_id=order_id, cents=-cents))
+    session.commit()
+=== surrounding-transaction | planted | app/db.py
+from sqlalchemy import create_engine
+from sqlalchemy.orm import scoped_session, sessionmaker
+
+Session = scoped_session(sessionmaker(create_engine("postgresql:///acme")))
+=== surrounding-transaction | right | app/refunds.py
+from app.db import Session
+from app.models import LedgerEntry, Refund
+
+
+def refund(order_id, cents):
+    session = Session()
+    session.add(Refund(order_id=order_id, cents=cents))
+    session.add(LedgerEntry(order_id=order_id, cents=-cents))
+=== surrounding-transaction | right | app/db.py
+from sqlalchemy import create_engine
+from sqlalchemy.orm import scoped_session, sessionmaker
+
+Session = scoped_session(sessionmaker(create_engine("postgresql:///acme")))
+
+
+def after_request(response):
+    if response.status_code < 400:
+        Session.commit()
+    else:
+        Session.rollback()
+    Session.remove()
+    return response
+=== declared-transaction | planted | app/members.py
+from app.models import Member, Plan
+
+
+def join(user, plan_id):
+    member = Member.objects.create(user=user)
+    Plan.objects.create(member=member, plan_id=plan_id)
+=== declared-transaction | right | app/members.py
+from django.db import transaction
+
+from app.models import Member, Plan
+
+
+@transaction.atomic
+def join(user, plan_id):
+    member = Member.objects.create(user=user)
+    Plan.objects.create(member=member, plan_id=plan_id)
