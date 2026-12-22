@@ -50,19 +50,21 @@ well, not to raise them.
 
 Turning lanes on (repository variable `RUNNER_LANES` set to `on`) gives every job of the four check
 workflows a lane: a job-level concurrency group with `queue: max`. A lane runs one job at a time;
-the others wait in order and none is cancelled. There are 11 lanes:
+the others wait in order and none is cancelled. There are 17 lanes (the UI checks run on four
+machines since 2026-12-22, so each class has four UI slots: `-ui-1` for the build and then the
+visual check, `-ui-2` to `-ui-4` for the three click-through shards):
 
-- `lane-people-ci-1` to `-4` and `lane-people-ui` for pushes and pull requests;
-- `lane-auto-ci-1` to `-4` and `lane-auto-ui` for dispatches (agents, the merge gate, hand runs) and
+- `lane-people-ci-1` to `-4` and `lane-people-ui-1` to `-4` for pushes and pull requests;
+- `lane-auto-ci-1` to `-4` and `lane-auto-ui-1` to `-4` for dispatches (agents, the merge gate, hand runs) and
   for CI's run on a push to `feat/gate-*` (the merge gate's own branch);
 - `lane-small`, shared by Script tests and Red first.
 
 With lanes on:
 
-- one CI run holds at most 4 jobs, and one push with its pull request at most 6 (4 CI, 1 UI, 1
-  small): 30% of the pool;
-- the check workflows hold at most 11 jobs at once. With 4 agent builds and the cache warm that is
-  16, so **4 runners are always left for control jobs**. A burst of 14 PR pushes holds at most the 6
+- one CI run holds at most 4 jobs, and one push with its pull request at most 9 (4 CI, 4 UI, 1
+  small): 45% of the pool;
+- the check workflows hold at most 17 jobs at once. With 4 agent builds and the cache warm that is
+  22, which is more than the pool of 20: an open owner decision (2026-12-22), see the UI checks PR. A burst of 14 PR pushes holds at most the 6
   people lanes, whatever its size;
 - a burst of pushes does not queue the merge gate's CI or UI checks. The gate pushes `feat/gate-<sha>`
   and dispatches CI, UI checks and Script tests on it. Its dispatches and CI's run for its push take

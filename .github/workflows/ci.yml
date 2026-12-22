@@ -84,9 +84,9 @@ concurrency:
 # order (none is cancelled). CI has 4 lanes for pushes and pull requests (lane-people-ci-1..4) and 4
 # for dispatches and the merge gate's pushes to feat/gate-* (lane-auto-ci-1..4: agents, the merge
 # gate, hand runs), so one run holds at most 4 jobs and a burst of pushes does not queue the gate's
-# run. With the UI lanes (one per class) and lane-small (Script tests, Red first) the check
-# workflows then hold at most 11 jobs at once; with 4 agent builds and the cache warm that leaves 4
-# runners for the control jobs. Each job keeps its lane for the whole of a run, and the jobs of one
+# run. With the UI lanes (four per class, ui-checks.yml) and lane-small (Script tests, Red first) the check
+# workflows then hold at most 17 jobs at once; with 4 agent builds that is above the pool of 20 (an
+# open owner decision, docs/PIPELINE_MODES.md). Each job keeps its lane for the whole of a run, and the jobs of one
 # lane follow each other inside the run (build then the cold long test, clippy then the warm one), so
 # the critical path stays build and a long test. Any value but `on` (in any letter case), or none,
 # gives every job a group of its own: no shared bound, as before. The cost (docs/PIPELINE_MODES.md) is throughput: a lane
