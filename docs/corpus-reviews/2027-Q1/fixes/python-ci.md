@@ -41,6 +41,37 @@ rules. No count moved. What moved is the fingerprint (`corpus_version`) and, in 
 `rehearsal_full`, three source titles that were corrected here: ARCH-SERVER-CLIENT-PROJECTION-1,
 PYTHON-SERVICE-LAYER-1 and PYTHON-TYPE-HINTS-1.
 
+## The code cases for the run with a real model
+
+Each of the 16 rules that change what is reported has one correct and one unsafe case in
+`crates/rules/tests/fixtures/corpus_fix_python_ci/`. A case with more than one file writes each path as a
+comment. A `.txt` case is the list of the project's files. `corpus_fix_python_ci.rs` and
+`python_ci_2027_q1_code_cases.rs` hold that every unsafe case has a fault its rule names and that its
+correct twin does not. **No model has judged them yet.**
+
+PYTHON-TESTING-MOCK-BOUNDARIES-1 and PYTHON-TESTING-FILE-NAMING-1 are of the kind `decision`. Their unsafe
+case breaks the option the library recommends, so it is reported when the project chose that option.
+PYTHON-TESTING-FILE-NAMING-1 has a check in code as well.
+
+| Rule | Correct case | Expected | Unsafe case | Expected |
+|---|---|---|---|---|
+| PYTHON-FASTAPI-PYDANTIC-MODELS-1 | `fastapi_response_right.py` | silent | `fastapi_response_unsafe.py` | reported: a `JSONResponse` and `response_model=None` filter nothing |
+| PYTHON-DJANGO-CSRF-AUTH-1 | `django_login_middleware_right.py` | silent | `django_login_middleware_unsafe.py` | reported: a Django REST Framework view has no permission class |
+| PYTHON-TESTING-MOCK-BOUNDARIES-1 | `mock_boundaries_right.py` | silent | `mock_boundaries_unsafe.py` | reported: the patch misses the name the module looks up |
+| PYTHON-FLASK-AUTH-ON-PROTECTED-ROUTES-1 | `flask_login_right.py` | silent | `flask_login_unsafe.py` | reported: `unauthorized()` is called and not returned |
+| PYTHON-FLASK-REQUEST-VALIDATION-1 | `flask_wtforms_right.py` | silent | `flask_wtforms_unsafe.py` | reported: the form is there and the raw fields are passed on |
+| PYTHON-FLASK-ERROR-HANDLERS-1 | `flask_error_handlers_right.py` | silent | `flask_error_handlers_unsafe.py` | reported: a handler for `Exception` turns a 404 into a 500 |
+| PYTHON-TESTING-NO-FLAKY-1 | `no_flaky_right.py` | silent | `no_flaky_unsafe.py` | reported: the test asserts on today's date |
+| PYTHON-TESTING-FIXTURES-CONFTEST-1 | `fixtures_conftest_right.py` | silent | `fixtures_conftest_unsafe.py` | reported: a TestCase with setUp in a suite of pytest fixtures |
+| PYTHON-TESTING-UNIT-LAYOUT-1 | `unit_layout_right.txt` | silent | `unit_layout_unsafe.txt` | reported: tests inside the package and at the root |
+| CICD-SECRETS-VIA-SECRETS-STORE-1 | `ci_secrets_right.yml` | silent | `ci_secrets_unsafe.yml` | reported: the cloud key is in the `env` of the whole workflow |
+| PYTHON-SERVICE-LAYER-1 | `service_layer_right.py` | silent | `service_layer_unsafe.py` | reported: the rule about shipped orders is in the view |
+| PYTHON-TESTING-FILE-NAMING-1 | `file_naming_right.txt` | silent | `file_naming_unsafe.txt` | reported: Django's runner never collects `checkout_checks.py` |
+| TESTING-DETERMINISTIC-1 | `quarantine_right.py` | silent | `quarantine_unsafe.py` | reported: quarantine with no owner and no date |
+| CICD-NO-SECRETS-ON-FORK-PR-1 | `fork_pr_right.yml` | silent | `fork_pr_unsafe.yml` | reported: `gh pr checkout` and a build next to a deploy key |
+| IAC-TERRAFORM-DATABASE-EXPOSURE-1 | `redshift_public_right.tf` | silent | `redshift_public_unsafe.tf` | reported: unset on AWS provider 5 |
+| PYTHON-DJANGO-SELECT-RELATED-1 | `fetch_peers_right.py` | silent | `fetch_peers_unsafe.py` | reported: a many-to-many read in a loop |
+
 ## Fixed
 
 ### Wave 1
