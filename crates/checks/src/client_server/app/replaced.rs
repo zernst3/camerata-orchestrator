@@ -3,8 +3,9 @@
 
 use super::flow::{self, Reach, Start};
 use super::hooks::{changes_of_request, keeps_the_request, results, Changes};
-use super::request::is_fetch;
-use crate::client_server::limits::MAX_USES;
+use super::request::{callee, is_fetch, split};
+use super::slot::{setting, Slot};
+use crate::client_server::limits::{MAX_FOLLOW, MAX_USES};
 use crate::client_server::syntax::module::is_function;
 use crate::client_server::syntax::tree::NodeId;
 use crate::client_server::syntax::{plain_key, At, FileId, Program, Value};
@@ -17,13 +18,22 @@ pub(super) fn replaces(program: &Program<'_>, file: FileId, name: &str) -> bool 
         return false;
     };
     let tree = &module.tree;
-    let is_page = |node| matches!(tree.text(node), "window" | "globalThis" | "global" | "self");
+    let here = |node| At { file, node };
+    // `window`, `(window as any)` and `const page = window; page`.
+    let is_page = |node| {
+        matches!(program.value(here(node)), Value::Global(path)
+            if matches!(path.as_slice(), ["window" | "globalThis" | "global" | "self"]))
+    };
     let assigned = |node| {
+        let mut node = node;
+        while module.bare(tree.parent(node)) == module.bare(node) && tree.parent(node) != node {
+            node = tree.parent(node);
+        }
         let up = tree.parent(node);
         let value = tree
             .child(up, "right")
             .filter(|_| tree.child(up, "left") == Some(node));
-        value.is_some_and(|node| !stands_in(program, &program.value(At { file, node })))
+        value.is_some_and(|node| !stands_in(program, &program.value(here(node))))
     };
     let member = module
         .members_called(name)
@@ -32,18 +42,35 @@ pub(super) fn replaces(program: &Program<'_>, file: FileId, name: &str) -> bool 
         .any(|node| assigned(*node));
     // `XMLHttpRequest.prototype.open = ...`.
     let of_all = |node: &NodeId| {
-        tree.child(*node, "object")
-            .is_some_and(|o| tree.text(o).ends_with(name))
-            && assigned(tree.parent(*node))
+        tree.child(*node, "object").is_some_and(
+            |o| matches!(program.value(here(o)), Value::Global(path) if path.last() == Some(&name)),
+        ) && {
+            let mut outer = tree.parent(*node);
+            while module.bare(outer) == *node && tree.parent(outer) != outer {
+                outer = tree.parent(outer);
+            }
+            assigned(outer)
+        }
     };
-    // `Object.defineProperty(window, "fetch", ...)` and `Object.assign(window, { fetch })`.
+    // `Object.defineProperty(window, "fetch", ...)`, `Object.assign(window, { fetch })` and
+    // whatever else gets the page and the name.
     let defined = |call: &NodeId| {
-        let writes = tree
+        let on = tree
             .child(*call, "function")
-            .is_some_and(|f| matches!(tree.text(f), "Object.defineProperty" | "Object.assign"));
-        writes
-            && module.arguments(*call).first().is_some_and(|a| is_page(*a))
-            && tree.text(*call).contains(name)
+            .map_or("", |f| tree.text(f))
+            .split('.')
+            .next();
+        let arguments = module.arguments(*call);
+        matches!(on, Some("Object" | "Reflect"))
+            && arguments.first().is_some_and(|a| is_page(*a))
+            && arguments.iter().skip(1).any(|a| {
+                tree.subtree(*a).any(|n| {
+                    matches!(
+                        tree.kind(n),
+                        "string" | "property_identifier" | "shorthand_property_identifier"
+                    ) && plain_key(tree.text(n)) == name
+                })
+            })
     };
     member
         || module.members_called("prototype").iter().any(of_all)
@@ -98,7 +125,6 @@ fn stands_in(program: &Program<'_>, value: &Value<'_>) -> bool {
     let reach = Reach {
         everywhere: false,
         copies: true,
-        itself: false,
         steps: MAX_USES,
     };
     // `send.apply(this, arguments)`, and nothing else is done with them.
@@ -197,21 +223,62 @@ fn hands_on(program: &Program<'_>, call: At, names: &[&str]) -> bool {
     }
 }
 
-/// Whether the file is a service worker that sends another request than the page made:
-/// `event.respondWith(fetch(new Request(...)))`.
+/// Whether the file is a service worker that may send another request than the page made:
+/// `event.respondWith(fetch(new Request(...)))`. One that only sends the request of the event,
+/// or a file by its written name, changes nothing.
 pub(super) fn answers_for_the_page(program: &Program<'_>, file: FileId) -> bool {
     let Some(module) = program.module(file) else {
         return false;
     };
     let tree = &module.tree;
-    let first = |call: &NodeId| module.arguments(*call).first().map(|a| tree.text(*a));
+    let first = |call: &NodeId| module.arguments(*call).first().map(|a| module.bare(*a));
     let called = |call: &NodeId| tree.child(*call, "function").map_or("", |f| tree.text(f));
     let listens = module.calls.iter().any(|call| {
-        called(call).ends_with("addEventListener")
-            && first(call).is_some_and(|a| plain_key(a) == "fetch")
+        matches!(called(call), "addEventListener" | "self.addEventListener")
+            && first(call).is_some_and(|a| plain_key(tree.text(a)) == "fetch")
     });
+    let sends_it = |call: &NodeId| {
+        let keeps = |options: NodeId| {
+            ["method", "body"].iter().all(|key| {
+                let options = At {
+                    file,
+                    node: options,
+                };
+                matches!(setting(program, options, key), Slot::Absent)
+            })
+        };
+        let options = module.arguments(*call).get(1).copied();
+        first(call).is_some_and(|node| {
+            tree.is(node, "string") || is_request_of_the_page(program, At { file, node })
+        }) && options.is_none_or(keeps)
+    };
     listens
-        && module.calls.iter().any(|call| {
-            called(call) == "fetch" && first(call).is_some_and(|a| a.starts_with("new Request("))
-        })
+        && module
+            .calls
+            .iter()
+            .any(|call| called(call) == "fetch" && !sends_it(call))
+}
+
+/// `event.request`, a name for it, or a clone of it.
+fn is_request_of_the_page(program: &Program<'_>, at: At) -> bool {
+    let mut at = at;
+    for _ in 0..MAX_FOLLOW {
+        match program.value(at) {
+            Value::Param(_, param) => {
+                return param.path.last() == Some(&"request")
+                    || (param.path.is_empty() && program.text(at) == "request");
+            }
+            Value::Code(made) => {
+                let cloned = callee(program, made)
+                    .and_then(|c| split(program, c))
+                    .filter(|(_, method)| *method == "clone");
+                match cloned {
+                    Some((object, _)) => at = object,
+                    None => return false,
+                }
+            }
+            _ => return false,
+        }
+    }
+    false
 }

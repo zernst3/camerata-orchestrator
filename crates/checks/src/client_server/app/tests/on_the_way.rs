@@ -686,7 +686,21 @@ fn a_service_worker_that_sends_another_request_shows_nothing_about_the_calls() {
         with("fetch(new Request('/v2' + event.request.url, event.request))"),
         NOTHING
     );
-    assert_eq!(with("fetch(event.request)"), PLAIN);
+    for other in [
+        "fetch(moved(event.request))",
+        "fetch(event.request, { body: packed })",
+        "fetch(event.request, options)",
+    ] {
+        assert_eq!(with(other), NOTHING, "{other}");
+    }
+    for same in [
+        "fetch(event.request)",
+        "fetch(event.request.clone())",
+        "fetch(event.request, { headers: more })",
+        "fetch('/offline.html')",
+    ] {
+        assert_eq!(with(same), PLAIN, "{same}");
+    }
 }
 
 #[test]

@@ -1,6 +1,7 @@
 //! Where a value goes when it is given to a name, a pattern, a key or a parameter.
 
 use super::{Act, Held, Open, Took, Walk, ANY, ITEM};
+use crate::client_server::syntax::module::is_function;
 use crate::client_server::syntax::module::Module;
 use crate::client_server::syntax::tree::NodeId;
 use crate::client_server::syntax::{plain_key, At, FileId};
@@ -19,13 +20,13 @@ impl<'s> Walk<'_, 's> {
             "identifier" | "shorthand_property_identifier_pattern" => {
                 match module.key_of(tree.text(pattern), pattern) {
                     Some(name) => self.open.push(Open::Name(file, name, held)),
-                    None => self.leaves(&held.path, None),
+                    None => self.lost(&held, None),
                 }
             }
             "assignment_pattern" | "object_assignment_pattern" => {
                 match tree.child(pattern, "left") {
                     Some(left) => self.bind_key(module, file, left, held),
-                    None => self.leaves(&held.path, None),
+                    None => self.lost(&held, None),
                 }
             }
             "object_pattern" => {
@@ -42,12 +43,12 @@ impl<'s> Walk<'_, 's> {
                     if held.take(ITEM) == Took::It && !tree.is(part, "rest_pattern") {
                         self.bind(module, file, part, held);
                     } else {
-                        self.leaves(&held.path, None);
+                        self.lost(&held, None);
                     }
                 }
             }
             // `[x.y] = value`, `({ a: this.b } = value)`.
-            _ => self.leaves(&held.path, None),
+            _ => self.lost(&held, None),
         }
     }
 
@@ -65,43 +66,48 @@ impl<'s> Walk<'_, 's> {
             "object_assignment_pattern" | "assignment_pattern" => {
                 return match tree.child(part, "left") {
                     Some(left) => self.bind_key(module, file, left, held),
-                    None => self.leaves(&held.path, None),
+                    None => self.lost(&held, None),
                 };
             }
             "pair_pattern" => match (tree.child(part, "key"), tree.child(part, "value")) {
                 (Some(key), Some(to)) if tree.is(key, "computed_property_name") => (ANY, to),
                 (Some(key), Some(to)) => (plain_key(tree.text(key)), to),
-                _ => return self.leaves(&held.path, None),
+                _ => return self.lost(&held, None),
             },
             // `...rest` is a new object with the other keys.
             "rest_pattern" if held.inside.is_empty() => {
-                self.found(&held.path, Act::Copied);
-                let name = tree.children(part).next();
-                if let Some(name) = name.filter(|_| self.reach.copies && held.path.is_empty()) {
+                self.done(&held, Act::Copied);
+                if !self.reach.copies || !held.path.is_empty() {
+                    held.copy();
+                }
+                if let Some(name) = tree.children(part).next() {
                     self.bind(module, file, name, held);
                 }
                 return;
             }
             "rest_pattern" => match tree.children(part).next() {
                 Some(name) => return self.bind(module, file, name, held),
-                None => return self.leaves(&held.path, None),
+                None => return self.lost(&held, None),
             },
             "identifier" => return self.bind(module, file, part, held),
-            _ => return self.leaves(&held.path, None),
+            _ => return self.lost(&held, None),
         };
         match held.take(key) {
             Took::It => self.bind(module, file, to, held),
-            Took::Another => {}
-            Took::Perhaps => self.leaves(&held.path, None),
+            Took::Another if held.is_beside(key) => {}
+            Took::Another | Took::Perhaps => self.lost(&held, None),
         }
     }
 
     /// The argument `index` comes into `function`.
     pub(super) fn param(&mut self, function: At, index: usize, mut held: Held<'s>) {
         let Some(module) = self.program.module(function.file) else {
-            return self.leaves(&held.path, None);
+            return self.lost(&held, None);
         };
         let tree = &module.tree;
+        if !is_function(tree.kind(function.node)) {
+            return self.lost(&held, None);
+        }
         let parameters: Vec<NodeId> = match tree.child(function.node, "parameter") {
             Some(single) => vec![single],
             None => tree
@@ -125,7 +131,7 @@ impl<'s> Walk<'_, 's> {
             held.inside.insert(0, ITEM);
             match tree.children(pattern(parameters[rest])).next() {
                 Some(name) => return self.bind(module, function.file, name, held),
-                None => return self.leaves(&held.path, None),
+                None => return self.lost(&held, None),
             }
         }
         let Some(parameter) = parameters.get(index).copied() else {
@@ -134,7 +140,7 @@ impl<'s> Walk<'_, 's> {
                 .subtree(function.node)
                 .any(|n| tree.is(n, "identifier") && tree.text(n) == "arguments");
             if reads_all {
-                self.leaves(&held.path, None);
+                self.lost(&held, None);
             }
             return;
         };
@@ -144,7 +150,7 @@ impl<'s> Walk<'_, 's> {
             .child_of_kind(parameter, "accessibility_modifier")
             .is_some()
         {
-            self.open.push(Open::Key(tree.text(to), held.clone()));
+            self.member_of_class(module, function, tree.text(to), held.clone());
         }
         self.bind(module, function.file, to, held);
     }
@@ -162,7 +168,7 @@ impl<'s> Walk<'_, 's> {
             "member_expression" => {
                 let owner = tree.child(node, "object").map_or("", |o| tree.text(o));
                 let Some(key) = tree.child(node, "property").map(|p| tree.text(p)) else {
-                    return self.leaves(&held.path, None);
+                    return self.lost(&held, None);
                 };
                 match owner {
                     // Whoever imports it is found by its name.
@@ -171,10 +177,15 @@ impl<'s> Walk<'_, 's> {
                         self.open.push(Open::Global(key, held.clone()));
                         self.open.push(Open::Key(key, held));
                     }
-                    _ => self.open.push(Open::Key(key, held)),
+                    _ => match tree.child(node, "object") {
+                        Some(node) => {
+                            self.kept_by(module, At { node, ..target }, key, held);
+                        }
+                        None => self.lost(&held, None),
+                    },
                 }
             }
-            _ => self.leaves(&held.path, None),
+            _ => self.lost(&held, None),
         }
     }
 }

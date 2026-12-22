@@ -35,7 +35,6 @@ pub(crate) struct Front {
 const REACH: Reach = Reach {
     everywhere: false,
     copies: false,
-    itself: false,
     steps: MAX_USES,
 };
 

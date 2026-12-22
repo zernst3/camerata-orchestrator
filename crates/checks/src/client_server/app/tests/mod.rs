@@ -3,6 +3,7 @@
 
 mod bounds;
 mod clients;
+mod every_step;
 mod fields;
 mod on_the_way;
 mod shapes;

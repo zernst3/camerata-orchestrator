@@ -168,6 +168,33 @@ impl Library {
         }
     }
 
+    /// Members that change nothing about a client and nothing about what they get. A member that
+    /// is not known may.
+    pub(crate) fn only_helps(self, member: &str) -> bool {
+        match self {
+            Library::Axios => matches!(
+                member,
+                "getUri"
+                    | "isAxiosError"
+                    | "isCancel"
+                    | "formToJSON"
+                    | "AxiosError"
+                    | "AxiosHeaders"
+                    | "CanceledError"
+                    | "Cancel"
+                    | "CancelToken"
+                    | "HttpStatusCode"
+                    | "VERSION"
+            ),
+            Library::Ky => matches!(
+                member,
+                "stop" | "retry" | "isHTTPError" | "isTimeoutError" | "isKyError"
+            ),
+            Library::Got => matches!(member, "stream" | "paginate"),
+            Library::Ofetch | Library::Fetch | Library::SupabaseFunctions => false,
+        }
+    }
+
     /// The options that hold the base address, and how it joins the address.
     pub(crate) fn bases(self) -> &'static [(&'static str, Joins)] {
         match self {
@@ -186,7 +213,8 @@ impl Library {
     pub(crate) fn body_keys(self) -> &'static [&'static str] {
         match self {
             Library::Axios => &["data"],
-            Library::Ky | Library::Got => &["json", "body"],
+            Library::Ky => &["json", "body"],
+            Library::Got => &["json", "form", "body"],
             _ => &["body"],
         }
     }

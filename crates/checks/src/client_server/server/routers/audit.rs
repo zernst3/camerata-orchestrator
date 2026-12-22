@@ -21,7 +21,6 @@ use crate::client_server::syntax::{At, Value};
 const REACH: Reach = Reach {
     everywhere: true,
     copies: false,
-    itself: true,
     steps: MAX_ROUTER_USES,
 };
 

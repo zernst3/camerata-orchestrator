@@ -14,10 +14,10 @@ use super::kept::only_reads;
 use super::library::{Joins, Library};
 use super::replaced::{answers_for_the_page, replaces};
 use super::request::{callee, client_behind, settled, slot_text, split, Client};
-use super::slot::{slot, Slot};
+use super::slot::{setting, slot, Slot};
 use crate::client_server::fields::Fields;
 use crate::client_server::limits::{MAX_CLIENT_USES, MAX_FOLLOW};
-use crate::client_server::syntax::module::Binding;
+use crate::client_server::syntax::module::{is_function, Binding};
 use crate::client_server::syntax::{At, FileId, Program, Value};
 use crate::client_server::text::{Piece, Reader, Text};
 
@@ -36,7 +36,6 @@ enum Holder {
 const REACH: Reach = Reach {
     everywhere: true,
     copies: false,
-    itself: false,
     steps: MAX_CLIENT_USES,
 };
 
@@ -84,6 +83,10 @@ impl ClientSettings {
             } else if let Some((library, Some(made))) = client_behind(program, &Value::Code(call)) {
                 found.follow(program, (library, Holder::Made(made)), Start::Made(made));
             }
+        }
+        if creates_with_own_fetch(program, file) {
+            let client = (Library::SupabaseFunctions, shared);
+            found.defaulted.insert(client, Changes::ALL);
         }
         let by_worker = answers_for_the_page(program, file);
         if by_worker || replaces(program, file, "fetch") {
@@ -184,8 +187,9 @@ impl ClientSettings {
         };
         match (one.path.as_slice(), one.act) {
             // The settings of got and ky are not kept where axios keeps them.
-            (["defaults", _, ..], Act::Written(_) | Act::Leaves(_))
-                if library != Library::Axios =>
+            (["defaults", inner @ ..], act)
+                if library != Library::Axios
+                    && !matches!((act, inner), (Act::Called(_), [.., m]) if only_reads(m)) =>
             {
                 (true, Changes::ALL)
             }
@@ -212,7 +216,8 @@ impl ClientSettings {
                 [] => (true, Changes::ALL),
                 [key, ..] => (true, default_of(key, None)),
             },
-            (["defaults", ..], _) => (true, Changes::default()),
+            (["defaults", key, ..], Act::Leaves(_)) => (true, default_of(key, None)),
+            (["defaults", ..], Act::Copied | Act::Replaced(_)) => (true, Changes::default()),
             (["interceptors", kind, "use"], Act::Called(call)) => {
                 (false, added(program, call, kind))
             }
@@ -229,11 +234,14 @@ impl ClientSettings {
             ([], Act::Leaves(Some(call))) if leaves_it_alone(program, call) => {
                 (false, Changes::default())
             }
+            // `api({ url })`: a request.
+            ([], Act::Called(_)) => (false, Changes::default()),
             ([], _) => (true, Changes::ALL),
             // `api[method](url)` is a request, `api[part].request.use(...)` may be anything.
             ([ANY], Act::Called(_)) => (false, Changes::default()),
             ([ANY, ..], _) => (true, Changes::ALL),
-            // `api.get = ...` and `axios.Axios.prototype.request = ...`.
+            // `api.get = ...` and `axios.Axios.prototype.request = ...`. A key of the app's own
+            // is no part of the client until something of the client is called with it.
             ([member, ..], Act::Written(_)) => {
                 let sends = library.form(Some(member)).is_some()
                     || library.makes_instance(member)
@@ -247,8 +255,18 @@ impl ClientSettings {
                     },
                 )
             }
-            // A request, a new instance, a helper of the library.
-            _ => (false, Changes::default()),
+            // A request, a new instance, a helper of the library: called, or handed on.
+            ([member], Act::Called(_) | Act::Leaves(_) | Act::Copied | Act::Replaced(_))
+                if library.form(Some(member)).is_some()
+                    || library.makes_instance(member)
+                    || library.only_helps(member) =>
+            {
+                (false, Changes::default())
+            }
+            // `CancelToken.source()`, `HttpStatusCode.Ok`.
+            ([member, _, ..], _) if library.only_helps(member) => (false, Changes::default()),
+            // `ky.get.bind(ky)` and `api.setup(...)`: a member that is not known may do anything.
+            _ => (true, Changes::ALL),
         }
     }
 
@@ -408,11 +426,56 @@ fn added(program: &Program<'_>, call: At, kind: &str) -> Changes {
         file: call.file,
         node: handler,
     });
+    // The request goes on with what the function gives back, and so does the answer.
+    let gives_nothing = matches!(&handler, Value::Code(f)
+        if is_function(program.kind(*f)) && program.returns(*f).is_empty());
     match kind {
+        "request" if gives_nothing => Changes::REQUEST,
+        "response" if gives_nothing => Changes::ANSWER,
         "request" => hooks::in_request(program, &handler, true),
         "response" => hooks::in_answer(program, &handler),
         _ => Changes::ALL,
     }
+}
+
+/// Whether the file makes a Supabase client whose `fetch` is not the page's, or may not be:
+/// `createClient(url, key, { global: { fetch } })`. A client made has no setting of its own that
+/// changes a function call but its token.
+fn creates_with_own_fetch(program: &Program<'_>, file: FileId) -> bool {
+    let Some(module) = program.module(file) else {
+        return false;
+    };
+    module.calls.iter().any(|node| {
+        let call = At { file, node: *node };
+        let makes = callee(program, call).is_some_and(|c| {
+            matches!(program.value(c), Value::Outside(o)
+                if o.specifier.starts_with("@supabase/") && o.path.last()
+                    .is_some_and(|name| name.starts_with("create") && name.ends_with("Client")))
+        });
+        if !makes {
+            return false;
+        }
+        // The packages of a framework take the address and the key from its settings, and the
+        // options may be the only argument.
+        module.arguments(*node).into_iter().any(|node| {
+            let options = At { file, node };
+            let is_text = match program.value(options) {
+                Value::Code(at) => !matches!(program.kind(at), "object" | "spread_element"),
+                Value::Global(_) | Value::Outside(_) | Value::Param(..) | Value::Unknown => {
+                    module.arguments(call.node).iter().position(|n| *n == node) < Some(2)
+                }
+                _ => false,
+            };
+            !is_text
+                && match settled(program, setting(program, options, "global")) {
+                    Slot::Absent => false,
+                    Slot::Code(global) => {
+                        !matches!(setting(program, global, "fetch"), Slot::Absent)
+                    }
+                    _ => true,
+                }
+        })
+    })
 }
 
 /// Packages that get a client and send its requests as they are. `axios-retry` sends the same
@@ -459,16 +522,16 @@ fn makers_of(program: &Program<'_>, made: Option<At>) -> Vec<At> {
 }
 
 /// The options an instance is made with, its own first and then those of the client it extends.
+/// `got.extend(a, b)` takes several, and the last one wins.
 fn options_of(program: &Program<'_>, made: Option<At>) -> Vec<At> {
     makers_of(program, made)
         .into_iter()
-        .filter_map(|made| {
-            let node = program
-                .module(made.file)?
-                .arguments(made.node)
-                .first()
-                .copied()?;
-            Some(At { node, ..made })
+        .flat_map(|made| {
+            let given = program
+                .module(made.file)
+                .map(|m| m.arguments(made.node))
+                .unwrap_or_default();
+            given.into_iter().rev().map(move |node| At { node, ..made })
         })
         .collect()
 }

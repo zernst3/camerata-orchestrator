@@ -184,9 +184,14 @@ fn client<'s>(program: &Program<'s>, call: At) -> Option<Client<'s>> {
     })
 }
 
-/// Whether a call goes to a request library or one of its clients: a request, `axios.create`.
-pub(super) fn is_library_call(program: &Program<'_>, call: At) -> bool {
-    client(program, call).is_some()
+/// Whether a call is one of a request library or of its clients that leaves what it gets as it
+/// is: a request, `axios.create`, `axios.isAxiosError`.
+pub(super) fn is_known_library_call(program: &Program<'_>, call: At) -> bool {
+    client(program, call).is_some_and(|c| {
+        c.library.form(c.member).is_some()
+            || c.member
+                .is_some_and(|m| c.library.makes_instance(m) || c.library.only_helps(m))
+    })
 }
 
 /// The request a call makes, or `None` when the call is no request.
@@ -234,7 +239,14 @@ pub(crate) fn request<'s>(
     }
     let reader = Reader::new(program);
     let options = arguments.get(form.options).copied();
+    // `api.post(url, ...rest)`: what comes behind the list is not shown.
+    let is_list = |at: &At| program.kind(*at) == "spread_element";
+    let listed = arguments.iter().position(is_list);
+    let is_shown = |index: usize| listed.is_none_or(|from| index < from);
     let option = |key: &'static str| {
+        if !is_shown(form.options) {
+            return Slot::Unknown;
+        }
         options
             .iter()
             .chain(&below)
@@ -292,6 +304,7 @@ pub(crate) fn request<'s>(
     };
     let body = match form.body {
         _ if changes.body => Slot::Unknown,
+        Some(index) if !is_shown(index) => Slot::Unknown,
         Some(index) => arguments
             .get(index)
             .map_or(Slot::Absent, |at| kept(program, Slot::Code(*at))),
