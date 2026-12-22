@@ -1,0 +1,12 @@
+rule = "RUST-SQLX-COMPILE-CHECKED-QUERIES-1"
+gone = [
+    "there is no structural defense",
+]
+
+[[silent]]
+code = "let mut q = QueryBuilder::new(\"SELECT id FROM orders WHERE 1 = 1\"); if let Some(s) = status { q.push(\" AND status = \").push_bind(s); }"
+because = "A query whose shape is known only at run time uses `QueryBuilder` with bound values"
+
+[[reported]]
+code = "sqlx::query(&format!(\"SELECT id FROM orders WHERE status = '{status}'\"))"
+because = "Values or unchecked identifiers are inserted directly into the SQL string"
