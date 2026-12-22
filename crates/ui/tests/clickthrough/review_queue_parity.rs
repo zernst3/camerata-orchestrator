@@ -75,7 +75,7 @@ fn wait_flat(stack: &Stack) {
 }
 
 /// Wait until `done` says so, or fail after 30 seconds naming `what`.
-fn until(what: &str, mut done: impl FnMut() -> bool) {
+fn wait_until(what: &str, mut done: impl FnMut() -> bool) {
     let start = std::time::Instant::now();
     while !done() {
         assert!(
@@ -108,7 +108,7 @@ fn the_flat_order_holds_over_a_reload_and_category_first_brings_the_groups_back(
     pick_order(&stack, "flat");
     wait_flat(&stack);
     // The draft is saved before the reload (the order is in it).
-    until("the draft saved", || {
+    wait_until("the draft saved", || {
         stack
             .requests_since(mark)
             .iter()
@@ -161,11 +161,16 @@ fn export_csv_saves_the_rows_shown_and_a_search_narrows_the_file() {
 
     let every = rows_shown(&stack);
     stack.type_into(".review-search", "", "repo.rs");
-    until("the search narrowed the table", || {
-        let n = rows_shown(&stack);
-        n > 0 && n < every
+    // The search is typed key by key and each key narrows the table: wait for the last one.
+    let shown = all
+        .lines()
+        .skip(1)
+        .filter(|l| l.contains("repo.rs"))
+        .count();
+    assert!(shown > 0 && shown < every, "{shown} of {every} rows");
+    wait_until("the search narrowed the table", || {
+        rows_shown(&stack) == shown
     });
-    let shown = rows_shown(&stack);
     let narrowed = export("narrowed.csv");
     let body: Vec<&str> = narrowed.lines().skip(1).collect();
     assert_eq!(body.len(), shown, "the file holds what the search shows");

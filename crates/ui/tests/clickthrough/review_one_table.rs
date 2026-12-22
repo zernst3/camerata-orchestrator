@@ -96,14 +96,13 @@ fn the_possible_duplicate_link_jumps_to_the_finding_and_back_to_returns() {
     );
     let rule = to["rule_id"].as_str().unwrap().to_string();
 
-    // Nothing to go back to before a jump.
-    assert_eq!(stack.js("T.count('#tree-jump-back')").as_u64(), Some(0));
-
     // The pane's "Possible duplicate of RULE at file:line" is a link.
     stack.wait_for(
         "the possible duplicate line",
         "T.count('.site-detail-dup .site-detail-same-place-link') >= 1",
     );
+    // Nothing to go back to before a jump.
+    assert_eq!(stack.js("T.count('#tree-jump-back')").as_u64(), Some(0));
     stack.click(".site-detail-dup .site-detail-same-place-link", &to_place);
 
     // The finding is selected, its pane is open, and it is on screen.
@@ -452,16 +451,48 @@ pub(super) fn handle_in(stack: &Stack, table: &str, label: &str) -> (f64, f64) {
     (x.parse().expect("x"), y.parse().expect("y"))
 }
 
+/// Wait until the header cell that starts with `label` in `table` is `want` pixels wide. A drag
+/// moves the edge in steps and the app draws each one, so a width read before the last step is
+/// too small.
+pub(super) fn wait_width(stack: &Stack, table: &str, label: &str, want: f64) {
+    stack.wait_for(
+        &format!("{label} {want}px wide"),
+        &format!(
+            "Math.abs([...document.querySelectorAll('{table} thead th')]\
+             .find(t => t.textContent.trim().startsWith({})).getBoundingClientRect().width - {want}) < 6",
+            support::js_str(label)
+        ),
+    );
+}
+
+/// Wait until the app's storage keeps a column of `view` at `want` pixels: every step of a drag is
+/// kept, so the first width kept is not the last.
+fn wait_kept(stack: &Stack, view: &str, want: f64) {
+    stack.wait_for(
+        &format!("a width of {want}px kept"),
+        &format!(
+            "Object.values(JSON.parse(localStorage.getItem('camerata.table-widths.{view}') || '{{}}'))\
+             .some(w => Math.abs(w - {want}) < 6)"
+        ),
+    );
+}
+
+/// Wait until nothing is dragged: the Reset widths control is there and has nothing to reset.
+fn wait_nothing_dragged(stack: &Stack) {
+    stack.wait_reads(
+        "nothing dragged, nothing to reset",
+        "(document.querySelector('[data-control=\"reset-widths\"]') || {}).disabled === true",
+        true,
+    );
+}
+
 #[test]
 fn a_dragged_column_width_holds_over_a_reload_and_reset_widths_restores_the_defaults() {
     let stack = open_saved_queue();
     let key = "camerata.table-widths.queue";
     let stored = || stack.js_string(&format!("String(localStorage.getItem('{key}'))"));
     assert_eq!(stored(), "null", "nothing kept before a drag");
-    assert!(
-        stack.js_bool("document.querySelector('[data-control=\"reset-widths\"]').disabled"),
-        "nothing dragged, nothing to reset"
-    );
+    wait_nothing_dragged(&stack);
 
     let default = header_width(&stack, "Kind");
     let (x, y) = handle_of(&stack, "Kind");
@@ -473,19 +504,9 @@ fn a_dragged_column_width_holds_over_a_reload_and_reset_widths_restores_the_defa
         "the drag handle is under the point: {under}"
     );
     stack.drag((x, y), (x + 90.0, y));
-    stack.wait_for(
-        "the column wider",
-        &format!(
-            "[...document.querySelectorAll('.queue-split-table thead th')]\
-             .find(t => t.textContent.trim().startsWith('Kind')).getBoundingClientRect().width > {}",
-            default + 60.0
-        ),
-    );
+    wait_width(&stack, ".queue-split-table", "Kind", default + 90.0);
     let dragged = header_width(&stack, "Kind");
-    stack.wait_for(
-        "the width kept",
-        &format!("localStorage.getItem('{key}') !== null"),
-    );
+    wait_kept(&stack, "queue", dragged);
     assert!(stored().contains("\"kind\""), "{}", stored());
 
     // A reload: the width holds.
@@ -529,26 +550,13 @@ fn the_review_table_keeps_a_dragged_width_over_a_reload_and_resets_it() {
     let key = "camerata.table-widths.review";
     let stored = || stack.js_string(&format!("String(localStorage.getItem('{key}'))"));
     assert_eq!(stored(), "null", "nothing kept before a drag");
-    assert!(
-        stack.js_bool("document.querySelector('[data-control=\"reset-widths\"]').disabled"),
-        "nothing dragged, nothing to reset"
-    );
+    wait_nothing_dragged(&stack);
     let default = header_width_in(&stack, table, "Kind");
     let (x, y) = handle_in(&stack, table, "Kind");
     stack.drag((x, y), (x + 90.0, y));
-    stack.wait_for(
-        "the column wider",
-        &format!(
-            "[...document.querySelectorAll('{table} thead th')]\
-             .find(t => t.textContent.trim().startsWith('Kind')).getBoundingClientRect().width > {}",
-            default + 60.0
-        ),
-    );
+    wait_width(&stack, table, "Kind", default + 90.0);
     let dragged = header_width_in(&stack, table, "Kind");
-    stack.wait_for(
-        "the width kept",
-        &format!("localStorage.getItem('{key}') !== null"),
-    );
+    wait_kept(&stack, "review", dragged);
     stack.reload();
     stack.wait_for(
         "the review table",
@@ -579,6 +587,11 @@ fn the_review_table_keeps_a_dragged_width_over_a_reload_and_resets_it() {
 #[test]
 fn the_queue_has_no_cut_header_at_1440_wide() {
     let stack = open_saved_queue();
+    // With no header drawn there would be none to be cut.
+    stack.wait_for(
+        "the Queue's headers",
+        "T.has('.queue-split-table thead th', 'Kind')",
+    );
     assert_eq!(
         stack.js_string(&cut_headers_js(".queue-split-table")),
         "[]",
@@ -1130,9 +1143,9 @@ fn a_clicked_headline_cell_keeps_its_text_clear_of_the_outline_and_under_its_hea
     let stack = open_the_tree_table();
     at_width(&stack, 1440);
     stack.click(".review-table tbody tr.site-row .col-headline", "");
-    assert_eq!(
-        stack.js_string(
-            r#"(() => {
+    stack.wait_reads(
+        "the clicked headline clear of the outline and under its header",
+        r#"(() => {
   const span = [...document.querySelectorAll('.review-table tbody tr.site-row .col-headline')][0];
   const td = span.closest('td');
   const s = span.getBoundingClientRect(), t = td.getBoundingClientRect();
@@ -1150,9 +1163,8 @@ fn a_clicked_headline_cell_keeps_its_text_clear_of_the_outline_and_under_its_hea
   if (s.right > t.right - outline) bad.push('the text ends ' + (t.right - s.right) + 'px inside the cell');
   if (Math.abs(s.left - h.left) > 1.5) bad.push('the text is ' + Math.round((s.left - h.left) * 10) / 10 + 'px off its header');
   return JSON.stringify(bad);
-})()"#
-        ),
-        "[]"
+})()"#,
+        "[]",
     );
 }
 
@@ -1265,6 +1277,7 @@ fn dragging_the_headline_handle_right_only_grows_the_column() {
     let (x, y) = handle_in(&stack, table, "Headline");
     // Press, then move right in steps: the column is never narrower than where it started.
     stack.drag((x, y), (x + 40.0, y));
+    wait_width(&stack, table, "Headline", start + 40.0);
     let after = header_width_in(&stack, table, "Headline");
     assert!(
         after >= start - 1.0,
@@ -1351,12 +1364,14 @@ fn dragging_the_file_line_handle_right_only_grows_the_column() {
         let start = header_width_in(&stack, table, "File:line");
         let (x, y) = handle_in(&stack, table, "File:line");
         stack.drag((x, y), (x + 30.0, y));
+        wait_width(&stack, table, "File:line", start + 30.0);
         let after = header_width_in(&stack, table, "File:line");
         assert!(
             after >= start - 1.0 && (after - (start + 30.0)).abs() < 6.0,
             "a drag of 30px to the right at {width} wide: File:line was {start}, now {after}"
         );
         stack.click("[data-control=\"reset-widths\"]", "Reset widths");
+        wait_nothing_dragged(&stack);
     }
 }
 
@@ -1378,22 +1393,24 @@ fn a_badge_or_chip_cell_in_the_tree_never_draws_an_ellipsis() {
 
 #[test]
 fn a_long_drag_of_one_flexible_column_leaves_the_other_its_minimum() {
-    let stack = open_the_tree_table();
-    at_width(&stack, 1440);
     let table = ".review-table";
     for (label, other, min) in [
         ("File:line", "Headline", 67.0),
         ("Headline", "File:line", 67.0),
     ] {
+        // A new page for each column: Reset widths does not give a flexible column its own width
+        // back, so the second drag would not start from the default table.
+        let stack = open_the_tree_table();
+        at_width(&stack, 1440);
+        let start = header_width_in(&stack, table, label);
         let (x, y) = handle_in(&stack, table, label);
         stack.drag((x, y), (x + 400.0, y));
+        wait_width(&stack, table, label, start + 400.0);
         let left = header_width_in(&stack, table, other);
         assert!(
             left >= min - 1.0,
             "dragging {label} 400px right left {other} only {left}px (minimum {min})"
         );
-        stack.js("document.querySelector('[data-control=\"reset-widths\"]').scrollIntoView({block: 'center', inline: 'center'})");
-        stack.click("[data-control=\"reset-widths\"]", "Reset widths");
     }
 }
 
@@ -1441,8 +1458,10 @@ fn assert_floors(stack: &Stack, what: &str) {
 fn a_wide_file_line_drag_keeps_both_floors_when_the_window_gets_narrower() {
     let stack = open_the_tree_table();
     at_width(&stack, 1440);
+    let start = header_width_in(&stack, ".review-table", "File:line");
     let (x, y) = handle_in(&stack, ".review-table", "File:line");
     stack.drag((x, y), (x + 400.0, y));
+    wait_width(&stack, ".review-table", "File:line", start + 400.0);
     assert_floors(&stack, "after the drag at 1440");
     at_width(&stack, 1280);
     assert_floors(&stack, "after the window got narrower (1280)");
@@ -1461,12 +1480,11 @@ fn a_wide_file_line_drag_keeps_both_floors_when_the_window_gets_narrower() {
 fn a_saved_file_line_width_keeps_both_floors_after_a_reload_at_1280() {
     let stack = open_the_tree_table();
     at_width(&stack, 1440);
+    let start = header_width_in(&stack, ".review-table", "File:line");
     let (x, y) = handle_in(&stack, ".review-table", "File:line");
     stack.drag((x, y), (x + 400.0, y));
-    stack.wait_for(
-        "the width kept",
-        "localStorage.getItem('camerata.table-widths.review') !== null",
-    );
+    wait_width(&stack, ".review-table", "File:line", start + 400.0);
+    wait_kept(&stack, "review", start + 400.0);
     stack.reload();
     stack.wait_for(
         "the review table",
@@ -1485,12 +1503,14 @@ fn a_saved_file_line_width_keeps_both_floors_after_a_reload_at_1280() {
 fn a_wide_kind_drag_keeps_both_flexible_floors() {
     let stack = open_the_tree_table();
     at_width(&stack, 1440);
+    let start = header_width_in(&stack, ".review-table", "Kind");
     let (x, y) = handle_in(&stack, ".review-table", "Kind");
     stack.drag((x, y), (x + 250.0, y));
     stack.wait_for(
         "the Kind column wider",
         "getComputedStyle(document.querySelector('.review-table table')).minWidth !== '666px'",
     );
+    wait_width(&stack, ".review-table", "Kind", start + 250.0);
     assert_floors(&stack, "after a Kind drag of 250px at 1440");
 }
 
@@ -1514,6 +1534,7 @@ fn at_1280_a_file_line_drag_of_100px_grows_it_and_the_table_scrolls_sideways() {
     let start = header_width_in(&stack, ".review-table", "File:line");
     let (x, y) = handle_in(&stack, ".review-table", "File:line");
     stack.drag((x, y), (x + 100.0, y));
+    wait_width(&stack, ".review-table", "File:line", start + 100.0);
     let (loc, head, scrolls) = flexible_widths(&stack);
     assert!(
         (loc - (start + 100.0)).abs() < 8.0,
@@ -1536,6 +1557,7 @@ fn open_sql_rows(stack: &Stack) -> String {
         &format!("sub:{rule}/0"),
         1,
     );
+    stack.wait_for("the first row's place", "T.count('.site-row .col-loc') > 0");
     stack.js_string("document.querySelector('.site-row .col-loc').textContent.trim()")
 }
 
@@ -1550,6 +1572,7 @@ fn a_row_clipped_by_the_tables_own_scroller_is_scrolled_back_and_pressed() {
     // its scroller on its own (it measures the rows it has just scrolled to): the row is left
     // inside the window and above the scroller's box. The hook does that just before the press.
     stack.click_with(".site-row .col-loc", &place, |s| {
+        // read at once: the press helper has just marked the row, and the script moves it itself.
         let clipped = s.js_string(
             r#"(() => {
               const sc = document.querySelector('.chorale-root > div');
@@ -1597,5 +1620,7 @@ fn a_row_under_something_that_never_moves_is_refused_naming_what_is_on_top() {
             && text.contains("is on top of it"),
         "{text}"
     );
+    // A detail that an earlier try had opened would be on the screen by now.
+    // read at once: the press gave up only after its whole deadline.
     assert_eq!(stack.js("T.count('.site-detail')").as_u64(), Some(0));
 }

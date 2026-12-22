@@ -4,7 +4,7 @@
   scripts/check-clickthrough-early-reads.py [<tests folder>]
 
 A read (`text`, `js_string`, `js_bool`, a count) looks at the page as it is at that moment. After an
-open, a press or a restart the page is still drawing, so a read there passes on a fast machine and
+open, a press, a drag or a restart the page is still drawing, so a read there passes on a fast machine and
 fails on a loaded one. The first look after such a step has to be a wait: `Stack::wait_for`,
 `Stack::wait_text`, `Stack::wait_reads` or another `wait_...`. See docs/UI_TESTING.md, "Reading".
 
@@ -27,7 +27,7 @@ import sys
 ACT, WAIT, READ = "act", "wait", "read"
 # The harness's own calls (`crates/ui/tests/clickthrough/support.rs`).
 CALLS = {
-    ACT: "click click_with click_in key ctrl_key press_at type_into reload load_page load_page_with "
+    ACT: "click click_with click_in key ctrl_key press_at type_into reload drag load_page load_page_with "
     "restart_app close_undo_windows script_platform press_target press press_in_row click_row "
     "click_in_row".split(),
     WAIT: "settle gate gate_exact gate_row gate_on gate_in_row".split(),

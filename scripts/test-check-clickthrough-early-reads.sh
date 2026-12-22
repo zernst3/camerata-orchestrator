@@ -48,6 +48,9 @@ assert_eq!(stack.js("T.count('"'.row'"')"), 1);'
 named "a text after a press" 4 'stack.wait_text(".h1", "Rules");
 stack.click(".tab", "Rules");
 let a = stack.text(".h1");'
+named "a read after a drag" 4 'stack.wait_text(".h1", "Rules");
+stack.drag((1.0, 1.0), (9.0, 1.0));
+let a = stack.js("T.count('"'.row'"')");'
 named "a read after a restart" 3 'let stack = stack.restart_app();
 let a = stack.page_text();'
 named "the strip after an open" 3 'let stack = Stack::open(Seed::Base);

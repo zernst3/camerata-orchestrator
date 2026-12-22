@@ -319,8 +319,8 @@ longer stretch rather than a shorter one. A test that needs a different deadline
 `Stack::wait_for_within`. The short polling interval inside a wait is not a sleep for a result.
 
 **Reading.** `Stack::text`, `js_string`, `js_bool`, `js` and `strip` look at the page once, as it is
-at that moment. After an open, a press or a restart the page is still drawing, so a read there
-passes on a fast machine and reads nothing on a loaded one. An `open_...` helper is no excuse: it
+at that moment. After an open, a press, a drag or a restart the page is still drawing, so a read
+there passes on a fast machine and reads nothing on a loaded one. An `open_...` helper is no excuse: it
 waited for its own sign that the screen is there, and another part of the screen can draw later.
 The first look after such a step is a wait for what the test needs:
 
@@ -328,11 +328,13 @@ The first look after such a step is a wait for what the test needs:
   `assert_eq!`. When the value never comes it fails with the last thing it read and the value
   wanted, so a part that is really gone still fails;
 - a condition or a text: `Stack::wait_for`, `Stack::wait_text`;
+- a value that changes in steps (a dragged width, a search typed key by key): wait for its last
+  value, not for the first change;
 - something that must not be there: first wait for a part that draws with it, then read. A read of
   nothing on an empty page proves nothing.
 
 `scripts/check-clickthrough-early-reads.py` follows each function from top to bottom and names every
-read that comes after an open, a press or a restart with no wait between them. The script tests job
+read that comes after an open, a press, a drag or a restart with no wait between them. The script tests job
 runs it through its own test. A read that must happen at once says why on its line or the line
 above: `// read at once: <why>`. The check cannot see a wait for something else than what is read
 next; that is for the author and the review.

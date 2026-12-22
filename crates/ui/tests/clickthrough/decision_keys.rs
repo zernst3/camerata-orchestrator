@@ -86,6 +86,12 @@ fn wait_saved(stack: &Stack, row: &str, key: &str) {
     panic!("{row} was never saved as {want}: {:?}", live(stack));
 }
 
+/// What the pane says the cursor is on: a group or a finding. The pane is read and not the table,
+/// because the cursor can be on a group the tab hides, which no row shows.
+const CURSOR: &str =
+    "[...document.querySelectorAll('.node-crumb, .site-detail-crumb, .site-detail-where')]\
+     .map(e => e.textContent).join(' | ')";
+
 /// Under `tab`: decide the first plain row, press a second decision key twice (once at once, once when
 /// the row has left the table), then go Down and decide the next plain row.
 fn work_down(stack: &Stack, places: &BTreeSet<String>, tab: &str, first: &str, second: &str) {
@@ -135,11 +141,16 @@ fn work_down(stack: &Stack, places: &BTreeSet<String>, tab: &str, first: &str, s
         // Group rows (and a place's rows) may lie between the two.
         let there = format!("T.count('.site-row.focused .site-loc[data-site=\"{next}\"]') === 1");
         for _ in 0..12 {
-            stack.key("ArrowDown");
-            std::thread::sleep(Duration::from_millis(300));
             if stack.js_bool(&there) {
                 break;
             }
+            // One press, one step: a press made before the last one is drawn would go too far.
+            let at = stack.js_string(CURSOR);
+            stack.key("ArrowDown");
+            stack.wait_for(
+                "the cursor one step down",
+                &format!("{CURSOR} !== {}", support::js_str(&at)),
+            );
         }
         stack.wait_for("the cursor on the next plain row", &there);
         stack.key(second);

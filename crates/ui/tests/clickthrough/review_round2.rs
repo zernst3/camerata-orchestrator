@@ -130,7 +130,10 @@ fn a_group_that_fails_its_first_read_is_named_and_retry_brings_it_in() {
         site["line"].as_u64().unwrap(),
     );
     open_subgroup(&stack, &cat, &rule, &sub, rows);
-    assert!(stack.js("T.count('.site-row')").as_u64().unwrap() >= rows as u64);
+    stack.wait_for(
+        "the rows of the group that failed",
+        &format!("T.count('.site-row') >= {rows}"),
+    );
 }
 
 #[test]
@@ -354,13 +357,13 @@ fn a_jump_to_a_row_in_a_closed_group_under_a_tab_that_hides_it_opens_it_and_back
         "tr:has(.tree-node[data-node=\"{}\"]) .chorale-group-toggle",
         token(&target_path.0)
     );
-    assert_eq!(
-        stack.js_string(&format!(
+    stack.wait_reads(
+        "the target's group closed before the jump",
+        &format!(
             "(document.querySelector({}) || {{getAttribute: () => 'absent'}}).getAttribute('aria-expanded')",
             support::js_str(&toggle)
-        )),
+        ),
         "false",
-        "the target's group is closed before the jump"
     );
     // The Merged tab holds the row on screen and hides the target (it is not merged).
     stack.click("[data-tab=\"merged\"]", "");
