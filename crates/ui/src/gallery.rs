@@ -171,6 +171,7 @@ const SPEC: &[(&str, &str, &[&str])] = &[
             "thrown-out",
             "carrier",
             "carried",
+            "framework-references",
         ],
     ),
     (

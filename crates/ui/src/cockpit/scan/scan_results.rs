@@ -94,7 +94,7 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
     // it and lists what it did not run (the server twin of `camerata inspect --max-cost-usd`).
     let mut audit_spend_limit =
         use_signal(|| camerata_ui_core::scan::DEFAULT_SPEND_LIMIT_TEXT.to_string());
-    // Deep compliance & security tier (#55): opt-in, the most expensive tier.
+    // Deep security review tier (#55): opt-in, the most expensive tier.
     // Runs three extra whole-repo passes (SOC-2 gap analysis, deep security audit,
     // threat model) after the standard audit and attaches the results as `report.deep`.
     // Output is ADVISORY — never a SOC-2 report or a penetration test.
@@ -326,6 +326,12 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
         .as_ref()
         .map(|a| a.findings.clone())
         .unwrap_or_default();
+    // #762: the framework references of the inspection the Queue shows, for its pane, its
+    // full detail modal and the Rule Hub.
+    crate::cockpit::framework_refs::use_provide_snapshot_refs(
+        project_id.clone(),
+        audited.as_ref().and_then(|a| a.run_id.clone()),
+    );
 
     // "High severity" stat covers the top two tiers (critical + high) so the exploitable
     // criticals are never invisible in the summary.
@@ -2405,7 +2411,7 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
                     }
                 }
 
-                // ── Deep compliance & security tier output (#55) ──────────────────────
+                // ── Deep security review tier output (#55) ────────────────────────────
                 // Shown only when the audit ran with deep:true and the server returned the
                 // three-lens report. Everything here is ADVISORY — never a SOC-2 report or
                 // a penetration test. The disclaimer at the top of each lens makes this explicit.
@@ -2419,7 +2425,7 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
                     if let Some(deep) = audited.as_ref().and_then(|a| a.deep.clone()) {
                         rsx! {
                         div { class: "deep-tier-panel",
-                            p { class: "deep-tier-heading", "Deep compliance & security tier (ADVISORY)" }
+                            p { class: "deep-tier-heading", "Deep security review tier (ADVISORY)" }
                             // Tier-level disclaimer — surfaced prominently before any findings.
                             if !deep.disclaimer.is_empty() {
                                 p { class: "deep-tier-disclaimer", "{deep.disclaimer}" }

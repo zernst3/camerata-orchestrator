@@ -1196,6 +1196,16 @@ fresh scan starts a new session; a crash mid-scan just re-runs the scan).
      confirms. The link names a place; it contains no code. When the code on screen is the working
      tree (the amber banner), there is no commit to link to and `Y` says so instead of copying.
 
+   **Framework references.** Under **Recommended fix**, the detail pane, the **Full detail**
+   window and the Rule Hub show the same Framework references block as the review tree's site
+   detail (see "The site detail" in section 3a): the items the finding (in the Rule Hub, the rule)
+   relates to and the disclaimer once, read from the rules the inspection ran with. An unmapped
+   finding or rule shows no block. When the references cannot be read, including when the rules
+   the inspection ran with cannot be used (not kept, not verifying, holding no rules or short of
+   rules that did not load), the pane says so in one sentence ("The framework references of this
+   inspection could not be read." and the reason) rather than showing nothing, so on these
+   screens a missing block always means an unmapped finding.
+
    **Code under the evidence.** In the detail pane, the stored snippet under **Evidence** shows at
    once. When the cursor has rested on a finding for about a sixth of a second, the code around it
    fills in beneath the snippet: the finding's line and three lines either side, with the finding's
@@ -1763,6 +1773,21 @@ server refuses a blank reason either way.
    kept; an `edited` chip shows. A **Kind** edit can only move a row to the kind defect: a deviation
    needs the convention numbers the engine measured, so it cannot be set by hand. A severity must be
    critical, high, medium or low.
+
+   **Framework references.** Under **Fix**, a finding whose rule relates to a published framework
+   item shows a **Framework references** block: one line per item, as the package prints them
+   for the finding ("EU AI Act, Article 50 (relates to)"), then the disclaimer once ("These
+   references name the published framework items each finding relates to. They are material for
+   your own review and say nothing about whether your product or organization follows any
+   framework."). It is read from the rules the inspection ran with, never the current library.
+   The block is per finding, the unit you decide on. The workbook's All problems sheet has one row
+   per place, and its Framework references cell lists the references of every finding at that
+   place: where two mapped rules flag one line, each finding's block lists its own items and the
+   cell lists both. The block is text only: nothing in it can be edited or followed (hover a line
+   for the item's published title). A finding whose rule maps to nothing shows no block at all,
+   not "none". While the rules the inspection ran with cannot be used, no block shows here; an
+   export refuses and names that problem until the rules read. A long fix text, such as a spend
+   finding's "To keep quality:" sentence, is shown in full.
 5. **The severity line.** After the severity the screen may add two notes. First, when the group
    reviewer disagrees with stage 1 on severity: `stage 1 said high; stage 2 disagrees: medium, "why"`.
    Stage 1's value is never overwritten; the disagreement sits beside it. Second, **the rule's severity
@@ -2412,7 +2437,7 @@ This is the order of a paid run, with every control the scan screen shows.
 | **Scan mode** | A select: **Default (batch on the API backend, else parallel)**, **Parallel (real time)**, **Sequential (real time, slower, gentlest)**, **Background job (walk away, default mode)** or **Batch (50% off, async, API key required)**. The app picks for the scan's size and marks it "✓ auto-selected for this scan's size": Background job for more than one repo or more than 150 files, otherwise Default. The agent finder is not batched (each piece is a live conversation). |
 | **Full scan** | Tick **Re-scan every file (ignore the incremental cache)**. Off by default: a re-scan sends only files changed since the last scan and reuses the rest. The first scan is full regardless. It has no effect when the finder is Agent: an Agent run always reviews every file. |
 | **Spend limit (USD)** | Required for a client inspection; optional when **Client engagement** is off, where blank is "no limit". See step 4. A value that is not a positive amount is refused with "The spend limit "x" is not a positive dollar amount. Enter a number such as 25, or clear the field for no limit." A leading `$` and thousands commas are accepted. The pre-flight (step 3a) suggests a limit. |
-| **Deep compliance & security (opt-in)** | Adds about three extra whole-repo passes (SOC-2 gap analysis, deep security audit, threat model). The most expensive option; advisory only (§11). |
+| **Deep security review (opt-in)** | Adds about three extra whole-repo passes (SOC-2 gap analysis, deep security audit, threat model). The most expensive option; advisory only (§11). |
 
 **Inspect code against selected rules** (the button at the rules table) opens the pre-flight (step
 3a); **Start inspection** in the pre-flight sends the inspection, and the button then shows
@@ -4056,7 +4081,7 @@ Both custom types flow through the Rules view editor and the emission system. A 
 
 ## 11. Deep-report Markdown export
 
-When the operator runs an audit with the **Deep compliance and security (opt-in)** checkbox ticked (the line reads "Run SOC-2 gap analysis, deep security review and threat model"), Camerata runs three advanced analysis lenses over each repo:
+When the operator runs an audit with the **Deep security review (opt-in)** checkbox ticked (the line reads "Run SOC-2 gap analysis, deep security review and threat model"), Camerata runs three advanced analysis lenses over each repo:
 
 1. **SOC-2 gap analysis**: maps detectable practices onto SOC-2 Common-Criteria controls and reports **gaps** (what controls appear to lack implementation). This is a **gap analysis, never a compliance report or certification**; it is advisory and model-inferred. **Note:** the SOC-2 lens is behind the `soc2` feature flag, which ships **OFF** (§12); it runs only if the operator re-enables the flag.
 2. **Deep security audit**: a layer deeper than the deterministic floor: authorization on write paths, sensitive-data handling, secret flows, trust boundaries. Findings flow into the same triage + tech-debt workflow as the standard audit.
@@ -4068,7 +4093,7 @@ The deep tier is the **most expensive audit option**: it adds three whole-repo p
 
 ### The deep-report export
 
-After the audit, the **deep report is rendered as structured Markdown**. The panel **Export deep compliance report (internal)** on the findings screen opens it in a viewer titled "Deep compliance report (internal working notes)" with **Save to file** (a `.md` file marked INTERNAL). The panel says the report is internal working notes, not reviewed and not for the client. The markdown includes:
+After the audit, the **deep report is rendered as structured Markdown**. The panel **Export deep security review report (internal)** on the findings screen opens it in a viewer titled "Deep security review report (internal working notes)" with **Save to file** (a `.md` file marked INTERNAL). The panel says the report is internal working notes, not reviewed and not for the client. The markdown includes:
 
 - **Advisory notices**: prominent labels stating the output is model-inferred, a static-code analysis (not a pen test) and not externally validated.
 - **Scoped-scan table**: deterministic security findings from the changed files (hardcoded secrets, raw SQL, etc.), the same floor that gates are enforced on.
@@ -4199,7 +4224,7 @@ models by stage**, every stage of the run that called a model and the model it r
 (with the checks across repositories on a project of several repos), rule matching (the rule fit
 judge, which decides whether a problem the finder named itself matches a library rule), the group
 review, the duplicate check, the clone check, the fix text, calibration, the problem detail, the
-alternative options and the deep compliance and security review. Every stage of the pipeline has a
+alternative options and the deep security review. Every stage of the pipeline has a
 place on the list: the list of stages is derived from the code's own list, and a new stage does not
 build until it has a place. Each line names the reasoning
 effort the stage's calls were sent at next to its model, for example "Finder: acme-scan-model, high
@@ -4394,12 +4419,13 @@ problem once except All source rows. The full list, with the glossary, is in
 | **Glossary** | What every word and column means. It opens with the Key terms diagram: a Task, its Fixes, their problems and each problem's place, set in one step for each level, with the package's own counts ("This report: 14 Tasks covering 31 Fixes. It has 412 problems in all, not counting dependency advisories."). The rows under **Key terms** follow, the few words to know first in plain language; the PDF prints the same list and draws the same diagram, with the same counts, on one page after the executive summary. |
 | **Tasks** | One row per Task: one thing a developer needs to do, with its severity, how many Fixes and places it covers, what to do and the list of its Fixes, with a link to the first on the Fix plan. The rules run in this order: the dependency upgrades of a repository are one Task, the lint a tool fixes by itself is one Task for each repository and tool, the same rule in several Fixes or repositories is one Task (it names every repository and each Fix keeps its own text), and every other Fix is its own Task, titled as its ticket is: the rule, then what the Fix's places share. A Task has the same title here, on the Fix plan, in the PDF, in `json/inspection.json` and on its ticket, and the release gate holds a package where they differ or a title reads only "All". A Task that holds a Fix waiting for a decision reads Needs a decision, never First, and its ticket opens with each such Fix's reason. A ticket of several Fixes gives the true total of the estimate for its places and Fixes. `csv/tickets.csv` has the same rows, one ticket each. |
 | **Fix plan** | One row per fix, in the order to do them: First, Next or Later. **Task** names the Task the fix belongs to and links to its row on the Tasks sheet. A fix is in one repository; the same change in another repository is its own row, named in **Same change in**. **Covers** says what the fix covers, for example "One package upgrade, covers 2,500 advisories in 9 places", counted as the Places column counts (only what is still to fix). |
-| **All problems** | Every problem once, at the place it was seen, with every rule it breaks and what to do there. An **Unclassified** row lands here too, deliberately, so a gap in Camerata shows up among the accusing rows rather than being filed away in an informational tab. |
+| **All problems** | Every problem once, at the place it was seen, with every rule it breaks and what to do there. When the rule of a problem relates to a published framework item, a **Framework references** column names each item ("EU AI Act, Article 50 (relates to)", one per line, read from the rules the inspection ran with), so a client answering a questionnaire can filter for one item; the Fix plan has the same column for each fix, and the machine files carry `framework_references`. The disclaimer sits above the header. A package with no reference shows none of it. An **Unclassified** row lands here too, deliberately, so a gap in Camerata shows up among the accusing rows rather than being filed away in an informational tab. |
 | **Needs a decision** | The problems a reviewer must rule on before the client acts, with why each is waiting. |
 | **Your conventions** | Conventions the codebase already follows consistently, plus the rules where no convention has been adopted. Nothing is wrong at a place here. This is the derived decision set. |
 | **Departures** | One row per RULE, not per place, because the departure numbers are computed per rule. "2 of 47 places depart from URI-versioned endpoints" is adjacent columns (Places departing, Places checked). |
 | **Dependencies** | The dependency audit. |
 | **Rules checked** | Every rule that ran and what it found, clean rules included. |
+| **Framework items** | Only when a problem relates to a published framework item: one row for each such item, with how many problems relate to it and their Row ids. A very long list is cut: the cell shows the first ids, says how many more there are and names `json/inspection.json`, which lists every one. A problem counts once and a ruled-out problem does not count; an item no problem relates to is not listed. The disclaimer and the limits note sit above the header, and the PDF's executive summary adds one sentence for each framework ("Findings in this inspection relate to 3 items of the EU AI Act."). |
 | **Patterns across services** | Only for a project of several repos: how each service follows each rule. |
 | **Ruled out** | Everything a reviewer or the engine ruled out, kept rather than deleted, with the reason. |
 | **Not checked** | What was not checked: rules that could not be completed or did not run, files not read, tools that did not run. A rule whose tool did not run can still have a finding under it from another check. The finding stays among the problems, and the rule stays here, reading "Not reviewed: <pass> did not run. The finding under this rule came from another check, so there may be more." ("The findings under this rule came from other checks" when there are several). The app's Incomplete banner and the PDF's "Not run this inspection" list use the same words. Across several repositories the sheet counts the findings of all of them. The count is the final one: a finding merged into another or ruled out by a reviewer is not counted, so the words always match the findings the report lists. When none is left the rule reads "Not reviewed: <pass> did not run because <reason>.", with the engine's own reason: a setting turned it off, its tool failed, its tool could not run, its tool was not started or the inspection stopped before it ran. When the rule covers several repositories it names a reason only when the reason is the same for all of them; otherwise it reads "Not reviewed: <pass> did not run." and each repository's own line in the PDF's list keeps its reason. An inspection saved before the reason was recorded reads "Not reviewed: <pass> did not run." A rule that had no finding when its tool did not run and later gets one (a finder row filed under the rule) reads the "came from another check" text too. A rule never reads as run because another check filed a finding under its id: if its tool was withheld (a client engagement without Run client tooling) or started and failed, the rule is on this sheet as not run whatever other findings carry its id, and the reason (a setting turned it off, its tool failed) is the one listed when no finding is left. Only a tool that ran with no problem is credited as run, with or without findings. This is decided per repository: a tool that failed on one repository is listed as not run there only, and every repository where it ran keeps its rules credited as run. An eslint rule whose plugin could not be loaded is listed as not run ("its tool could not run"); the other eslint rules, which eslint still checked, are credited as run with their findings. |
@@ -6038,6 +6064,7 @@ Each entry is a message or symptom the app can show, with its meaning and the ne
 | "The project's exclusion list now leaves out <file>, and the inspection named only N of the M files it left out, so the check cannot tell whether the inspection read it. If the exclusion list changed since the inspection, put it back as it was and try again. If it did not change, this inspection cannot be checked; a new inspection can be, and it costs model calls." | The inspection left out more files than it could name, so its record does not say whether it read the named file. The inspection saved the names of the files it left out, not the exclusion list itself, so the check cannot tell a changed list from an unchanged one. Nothing was written. | If the exclusion list changed since the inspection, put it back as it was (Settings, This project) and click **Check this inspection for key values** again. If it did not change, run a new inspection: it makes the record, and it costs model calls. |
 | "The project's exclusion list or CAMERATA_SCAN_EXCLUDE_DIRS now leaves out N files of build output, vendored code or lockfiles, and the inspection saved no count of such files, so the check cannot tell whether the inspection read them. If the exclusion list or CAMERATA_SCAN_EXCLUDE_DIRS changed since the inspection, put it back as it was and try again. If it did not change, this inspection cannot be checked; a new inspection can be, and it costs model calls." | The inspection was run without the deterministic pass (AI review only) or by an older build, so it saved no count of these files, and its model could still open them. The exclusion list or `CAMERATA_SCAN_EXCLUDE_DIRS` now leaves some out, so the check cannot show it reads everything the inspection could. Nothing was written. | If the exclusion list or `CAMERATA_SCAN_EXCLUDE_DIRS` changed since the inspection, put it back as it was (Settings, This project) and click **Check this inspection for key values** again. If it did not change, run a new inspection: it makes the record, and it costs model calls. |
 | "This inspection cannot be checked for key values: it saved no commit for <repo>, so Camerata cannot prove the code here is the code it read. A new inspection of <repo> is the only way to make the record, and it costs model calls." The same sentence with "it read <repo> with uncommitted changes" in place of "it saved no commit for <repo>". | The inspection read a folder with no commit, or read changes that were never committed. What it read cannot be read again, so nothing can show the code here is the code it read. This is the one case the free check cannot cover. | Run a new inspection of the repository. It makes the record, and it costs model calls. |
+| "... the word \"certified\" (a form of \"certified\") in a client file; the package never implies that a client is compliant or certified with a framework (the framework wording contract)" or "\"meets\" (a form of \"meets\") in a sentence that names EU AI Act ..." (on an export, the PDF or `camerata inspect --export`) | Text in the export says a client is compliant, certified, conformant or accredited. Or a sentence that names a framework says the code meets, satisfies, fulfills, passes, adheres to or is aligned with it or that it was approved or audited against it (#487). The client's own names, file paths and quoted code are not held to this. Nothing was written. The message names the file, the row, cell or line and the word. | Edit the named row's text (or rule the row out), then export again. |
 | "Product export failed." / "Export failed." / "Could not export the project JSON." | The export did not complete. | Read the cause in the message; fix and retry. |
 | "Import failed." (project) / "Import failed" (a dash on screen) "check the JSON shape." (ruleset) / "Overwrite project?" | A bad file, or a project of the same name exists. | Check the file; confirm **Overwrite** only if intended. |
 | "Could not save <setting>." toasts | A settings save failed (the server is unreachable or refused it). | Retry; check the server. |
@@ -6118,7 +6145,7 @@ above. A control not listed has its own heading in the section named for its scr
 | Inspection | Per-repo rule table, repo select, "Needs option" filter | 3 |
 | Inspection | **Audit code against selected rules** | 3, 3c |
 | Scan screen | **Client name** | 3c, 11a |
-| Scan screen | **Audit model**, **Calibration model**, **What to scan**, **Scan mode**, **Full scan**, **Spend limit (USD)**, **Deep compliance and security (opt-in)** | 3c |
+| Scan screen | **Audit model**, **Calibration model**, **What to scan**, **Scan mode**, **Full scan**, **Spend limit (USD)**, **Deep security review (opt-in)** | 3c |
 | Scan screen | Estimated cost, **Actual cost** | 3c |
 | Scan screen | **■ Stop scan**, stall warning, progress bar | 3c |
 | Scan screen | **Cost** panel, **Approve and continue**, **Confirm and resume**, **Stop here**, **Back** | 3c |
