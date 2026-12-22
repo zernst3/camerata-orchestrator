@@ -31,6 +31,7 @@ fn main() {
     let repo = RepoView {
         spec: "local/folder",
         files: &files,
+        highlight_budget: camerata_checks::extract::highlight_budget::HighlightBudget::unhurried(),
     };
     let map = app_calls(&repo);
     let servers = server_routes(&repo);

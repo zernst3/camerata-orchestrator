@@ -24,6 +24,7 @@ pub(super) fn side(files: &[(&str, &str)]) -> ServerSide {
     server_routes(&RepoView {
         spec: "acme/shop",
         files: &files,
+        highlight_budget: crate::extract::highlight_budget::HighlightBudget::unhurried(),
     })
 }
 

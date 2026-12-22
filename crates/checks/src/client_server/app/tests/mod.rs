@@ -23,6 +23,7 @@ pub(super) fn map(files: &[(&str, &str)]) -> AppMap {
     app_calls(&RepoView {
         spec: "acme/shop",
         files: &files,
+        highlight_budget: crate::extract::highlight_budget::HighlightBudget::unhurried(),
     })
 }
 
