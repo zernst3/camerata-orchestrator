@@ -663,6 +663,7 @@ pub(crate) fn parity_checklist() -> Checklist {
             directive: "Check the caller.".into(),
             min_severity: None,
             max_severity: None,
+            policy: false,
             options: Vec::new(),
             applies_when: None,
             stacks: Vec::new(),

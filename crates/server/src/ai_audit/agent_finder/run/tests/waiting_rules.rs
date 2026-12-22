@@ -14,6 +14,7 @@ const PARALLEL: &str = "ARCH-PARALLEL-INDEPENDENT-1";
 const RAILS: &str = "RUBY-RAILS-BACKGROUND-JOBS-1";
 const GO_TIMEOUTS: &str = "GO-WEB-HANDLER-TIMEOUTS-1";
 const NPLUSONE: &str = "SQL-DB-NPLUSONE-1";
+const OPTIMIZE: &str = "SPIRIT-OPTIMIZE-1";
 const SEQUENTIAL: &str = "independent-concurrent-calls-in-any-code-path-ar";
 const TOGETHER: &str =
     "independent-concurrent-calls-in-any-code-path-run-in-parallel-not-sequentially";
@@ -432,7 +433,27 @@ async fn a_sign_up_that_sends_the_email_first_is_one_finding_whose_fix_moves_it_
 #[tokio::test]
 async fn a_place_a_neighbor_covers_is_one_row_of_the_neighbor_in_either_order() {
     let library = library().await;
+    let dashboard = cases(JS)
+        .into_iter()
+        .find(|c| c.path == "app/dashboard/page.js")
+        .expect("the dashboard case");
+    // Each framework's own rule on loading related records speaks before the general one.
+    let of_a_framework = [
+        ("RUBY-RAILS-EAGER-LOAD-1", "app/models/report.rb", "orders.each { |order| puts order.items.count }\n"),
+        ("PYTHON-DJANGO-SELECT-RELATED-1", "shop/views.py", "names = [order.customer.name for order in Order.objects.all()]\n"),
+        ("GO-GORM-NO-N-PLUS-ONE-1", "store/orders.go", "for i := range orders { db.Find(&orders[i].Items) }\n"),
+        ("JAVA-SPRING-NO-NPLUS1-FETCH-JOIN-1", "src/Orders.java", "orders.forEach(order -> order.getItems().size());\n"),
+        ("CSHARP-EFCORE-NO-NPLUS1-1", "Orders.cs", "foreach (var order in orders) order.Items = db.Items.Where(i => i.OrderId == order.Id).ToList();\n"),
+    ]
+    .map(|(rule, path, text)| (NPLUSONE, rule, path, 1, text));
     for (ours, neighbor, path, line, text) in [
+        (
+            OPTIMIZE,
+            PARALLEL,
+            dashboard.path.as_str(),
+            dashboard.line,
+            dashboard.text.as_str(),
+        ),
         (
             PARALLEL,
             NPLUSONE,
@@ -466,7 +487,10 @@ async fn a_place_a_neighbor_covers_is_one_row_of_the_neighbor_in_either_order() 
 }
 ",
         ),
-    ] {
+    ]
+    .into_iter()
+    .chain(of_a_framework)
+    {
         // The marker file lets the general rule onto the checklist of the Rails sample too.
         let files = vec![
             (path.to_string(), text.to_string()),
@@ -502,6 +526,74 @@ async fn a_place_a_neighbor_covers_is_one_row_of_the_neighbor_in_either_order() 
             assert!(problems_of(&rows, ours).is_empty(), "{order:?}: {rows:?}");
             assert_eq!(problems_of(&rows, neighbor)[0].severity, "medium");
         }
+    }
+}
+
+/// In the shipped library no rule that is only our own opinion can take a place from a rule with a
+/// source: every such pair, cited in either order.
+#[tokio::test]
+async fn no_policy_rule_of_the_library_leads_a_rule_with_a_source() {
+    use crate::ai_audit::agent_finder::{checklist, reply::citation_map};
+    let library = library().await;
+    let ids: Vec<&str> = library.iter().map(|r| r.id.0.as_str()).collect();
+    let rules: Vec<AuditRule> = ids.iter().map(|id| AuditRule::new(*id, "d")).collect();
+    // One file of each routed language, so every rule is on the list.
+    let files: Vec<(String, String)> = [
+        "rs", "js", "py", "go", "java", "kt", "rb", "php", "cs", "swift", "cpp", "sql",
+    ]
+    .iter()
+    .map(|ext| (format!("src/a.{ext}"), "x\n".to_string()))
+    .collect();
+    let list = checklist::build(&rules, &library, &files, false);
+    assert_eq!(list.rules.len(), ids.len(), "every rule is listed");
+    let (opinions, sourced): (Vec<_>, Vec<_>) = list.rules.iter().partition(|r| r.policy);
+    assert!(opinions.iter().any(|r| r.id == OPTIMIZE));
+    assert!(opinions.len() > 10 && sourced.len() > 300);
+    for opinion in &opinions {
+        for other in &sourced {
+            let cite = |rule: &str| checklist::Citation {
+                problem: 1,
+                rule: rule.to_string(),
+            };
+            let both = [cite(&opinion.id), cite(&other.id)];
+            assert_eq!(
+                citation_map(&list, &both)[&1][0],
+                other.id,
+                "{} takes a place from {}",
+                opinion.id,
+                other.id
+            );
+        }
+    }
+}
+
+/// The unsafe fix the PO named: a check of who is asking stays in front, and only what comes after
+/// it runs together. The case where three reads follow the check is reported at the reads.
+#[tokio::test]
+async fn the_fix_keeps_the_check_of_the_caller_in_front() {
+    let library = library().await;
+    for fixture in [JS, PY] {
+        let after_the_check = cases(fixture)
+            .into_iter()
+            .find(|c| c.planted && c.phrase == "always finishes before the calls it protects")
+            .expect("three reads after the check are planted");
+        let check = after_the_check
+            .text
+            .lines()
+            .position(|l| l.contains("requireUser") || l.contains("require_user"))
+            .expect("the check is in the case")
+            + 1;
+        assert!(check < after_the_check.line, "the finding starts after it");
+    }
+    for option in &library.get_by_id(PARALLEL).unwrap().options {
+        let fix = option.remediation.as_deref().unwrap();
+        assert!(
+            fix.contains(
+                "Keep a check of the caller or of the input first, and run together only what \
+                 comes after it."
+            ),
+            "{fix}"
+        );
     }
 }
 

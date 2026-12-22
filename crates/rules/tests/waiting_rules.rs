@@ -180,6 +180,8 @@ async fn the_parallel_rule_covers_a_page_a_handler_and_a_loop_and_keeps_its_exce
             "two or more calls over the network or to the database",
             "needs the result of an earlier one",
             "same transaction",
+            "A check of the caller, of their rights or of the input always finishes before the calls it protects",
+            "several writes that belong together",
             "whose order matters",
             "with a limit on how many run at once",
             "one query for all rows and never many queries at once (SQL-DB-NPLUSONE-1)",
@@ -194,6 +196,7 @@ async fn the_parallel_rule_covers_a_page_a_handler_and_a_loop_and_keeps_its_exce
             &[
                 "set a limit on how many calls run at once",
                 "one query for all rows",
+"Keep a check of the caller or of the input first, and run together only what comes after it.",
             ],
         );
     }
@@ -208,6 +211,41 @@ async fn the_parallel_rule_covers_a_page_a_handler_and_a_loop_and_keeps_its_exce
             r.resolved_option(Some(gone)).is_none(),
             "{gone} resolves to no other option by accident"
         );
+    }
+}
+
+/// The parallel rule leaves a query for each row to `SQL-DB-NPLUSONE-1`, so that one is offered in
+/// every group the parallel rule is offered in.
+#[tokio::test]
+async fn the_query_for_each_row_rule_is_offered_wherever_the_parallel_rule_is() {
+    let set = corpus().await;
+    let groups = |id: &str| -> std::collections::BTreeSet<String> {
+        let r = rule(&set, id);
+        std::iter::once(r.domain.clone())
+            .chain(r.extra_domains.clone())
+            .collect()
+    };
+    assert!(groups("SQL-DB-NPLUSONE-1").is_superset(&groups(PARALLEL)));
+    assert!(groups("SQL-DB-NPLUSONE-1").contains("sql"));
+}
+
+/// Our own opinion hands over everything that has a rule of its own, and is low at most.
+#[tokio::test]
+async fn the_optimize_rule_hands_over_what_has_a_rule_of_its_own() {
+    let set = corpus().await;
+    let r = rule(&set, "SPIRIT-OPTIMIZE-1");
+    assert_eq!(r.max_severity.as_deref(), Some("low"));
+    for text in [default_directive(r), r.summary.as_str()] {
+        for id in [
+            PARALLEL,
+            "SQL-DB-NPLUSONE-1",
+            "SQL-DB-INDEX-1",
+            "SQL-DB-INDEX-2",
+            "ARCH-HOT-READ-CACHE-1",
+        ] {
+            assert!(set.get_by_id(id).is_some(), "{id} is in the library");
+            assert!(text.contains(id), "{id}: {text}");
+        }
     }
 }
 

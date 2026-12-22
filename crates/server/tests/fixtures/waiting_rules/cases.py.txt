@@ -201,3 +201,30 @@ async def settings():
     theme = await read_theme()
     language = await read_language()
     return {"theme": theme, "language": language}
+//// app/invoices.py | parallel | clean | always finishes before the calls it protects | user = await require_user(request)
+@router.get("/invoices")
+async def list_invoices(request: Request):
+    user = await require_user(request)
+    found = await invoices.recent(limit=50)
+    return {"name": user.name, "invoices": found}
+//// app/announce.py | parallel | clean | always finishes before the calls it protects | await require_admin(request)
+@router.post("/announce", status_code=201)
+async def announce(request: Request, body: AnnouncementIn):
+    await require_admin(request)
+    await announcements.create(text=body.text)
+    return {"ok": True}
+//// app/overview.py | parallel | planted | always finishes before the calls it protects | invoice_count = await invoices.count()
+@router.get("/overview")
+async def overview(request: Request):
+    await require_user(request)
+    invoice_count = await invoices.count()
+    customer_count = await customers.count()
+    product_count = await products.count()
+    return {"invoices": invoice_count, "customers": customer_count, "products": product_count}
+//// app/teams.py | parallel | clean | several writes that belong together | await teams.create(id=team_id, name=body.name)
+@router.post("/teams", status_code=201)
+async def create_team(body: TeamIn, user_id: int = Depends(current_user_id)):
+    team_id = uuid4()
+    await teams.create(id=team_id, name=body.name)
+    await memberships.create(team_id=team_id, user_id=user_id)
+    return {"id": team_id}

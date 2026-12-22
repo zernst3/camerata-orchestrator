@@ -212,3 +212,30 @@ app.get('/settings', async (req, res) => {
   const language = await readLanguage();
   res.json({ theme, language });
 });
+//// server/invoices.js | parallel | clean | always finishes before the calls it protects | const user = await requireUser();
+app.get('/invoices', async (req, res) => {
+  const user = await requireUser();
+  const invoices = await db.invoice.findMany({ take: 50 });
+  res.json({ name: user.name, invoices });
+});
+//// server/announce.js | parallel | clean | always finishes before the calls it protects | await requireAdmin(req);
+app.post('/announce', async (req, res) => {
+  await requireAdmin(req);
+  await db.announcement.create({ data: { text: req.body.text } });
+  res.status(201).json({ ok: true });
+});
+//// server/overview.js | parallel | planted | always finishes before the calls it protects | const invoices = await db.invoice.count();
+app.get('/overview', async (req, res) => {
+  await requireUser();
+  const invoices = await db.invoice.count();
+  const customers = await db.customer.count();
+  const products = await db.product.count();
+  res.json({ invoices, customers, products });
+});
+//// server/teams.js | parallel | clean | several writes that belong together | await db.team.create({ data: { id, name: req.body.name } });
+app.post('/teams', async (req, res) => {
+  const id = randomUUID();
+  await db.team.create({ data: { id, name: req.body.name } });
+  await db.membership.create({ data: { teamId: id, userId: req.userId } });
+  res.status(201).json({ id });
+});

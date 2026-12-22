@@ -748,10 +748,12 @@ pub fn scan_reply(problems: &[Problem], citations: &BTreeMap<u32, Vec<String>>) 
     serde_json::json!({ "findings": findings }).to_string()
 }
 
-/// How strict a rule's severity range is, for ordering a problem's cited rules: a rule with no
-/// maximum before one with a maximum, then the higher minimum, then the id. A rule that is not
-/// on the checklist sorts after every listed one.
-fn strictness_key(rule: &str, checklist: &Checklist) -> (u8, u8, u8, String) {
+/// Which of a problem's cited rules comes first: a rule with a source before one that is only this
+/// library's own policy (#1642: an opinion never takes a place from another rule, whatever its
+/// bounds), then by how strict the severity range is (a rule with no maximum before one with a
+/// maximum, then the higher minimum), then the id. A rule that is not on the checklist sorts after
+/// every listed one.
+fn strictness_key(rule: &str, checklist: &Checklist) -> (u8, u8, u8, u8, String) {
     let min_rank = |s: &Option<String>| match s.as_deref().map(str::to_ascii_lowercase) {
         Some(m) if m == "critical" => 4,
         Some(m) if m == "high" => 3,
@@ -766,19 +768,20 @@ fn strictness_key(rule: &str, checklist: &Checklist) -> (u8, u8, u8, String) {
     {
         Some(r) => (
             0,
+            u8::from(r.policy),
             u8::from(r.max_severity.is_some()),
             5 - min_rank(&r.min_severity),
             rule.to_string(),
         ),
-        None => (1, 0, 0, rule.to_string()),
+        None => (1, 0, 0, 0, rule.to_string()),
     }
 }
 
 /// The citations of a checked piece as `scan_reply` wants them: for each problem the rule ids it
 /// was cited to (uppercase, none twice), strictest first, so the first rule (the finding's rule,
 /// the one `severity_bounds` reads) never depends on the order the model wrote its citations in.
-/// Strictest is: a rule with no maximum before one with a maximum, then the higher minimum, then
-/// the id.
+/// Strictest is: a rule with a source before our own policy, then a rule with no maximum before one
+/// with a maximum, then the higher minimum, then the id ([`strictness_key`]).
 pub fn citation_map(checklist: &Checklist, citations: &[Citation]) -> BTreeMap<u32, Vec<String>> {
     let mut map: BTreeMap<u32, Vec<String>> = BTreeMap::new();
     for c in citations {

@@ -2499,6 +2499,7 @@ mod tests {
             for id in [
                 "ARCH-SLOW-WORK-OUT-OF-REQUEST-1",
                 "ARCH-PARALLEL-INDEPENDENT-1",
+                "SQL-DB-NPLUSONE-1",
             ] {
                 let rule = proposed
                     .iter()
