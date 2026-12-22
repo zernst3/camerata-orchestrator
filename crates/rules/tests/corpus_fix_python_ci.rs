@@ -128,6 +128,19 @@ const FIXES: &[Fix] = &[
             "title = \"Ruff S608: hardcoded-sql-expression\"",
         ],
     },
+    Fix {
+        rule: "PYTHON-SERVICE-LAYER-1",
+        silent: &[
+            "A business rule about one domain object may live on that object, as a method of the domain class or model",
+        ],
+        reported: &[
+            "none of this lives in the view or handler",
+            "Business rules and persistence orchestration are written inside view functions or route handlers",
+        ],
+        gone: &[
+            "All business rules, multi-step workflows and persistence orchestration live in service functions or classes",
+        ],
+    },
 ];
 
 /// Everything of `rule` that an inspection hands to the model.
