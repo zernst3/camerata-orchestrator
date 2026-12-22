@@ -1,0 +1,17 @@
+rule = "CSHARP-NO-SWALLOWED-EXCEPTIONS-1"
+
+[[silent]]
+code = "catch (OperationCanceledException) { // the host is stopping }"
+because = "except for an OperationCanceledException after a requested cancellation"
+
+[[silent]]
+code = "while (!stoppingToken.IsCancellationRequested) { try { ... } catch (Exception ex) { logger.LogError(ex, \"job failed\"); } }"
+because = "the loop of a background service"
+
+[[reported]]
+code = "catch (Exception) { }"
+because = "Empty catch bodies are forbidden"
+
+[[reported]]
+code = "catch (SqlException) { // ignore }"
+because = "the catch body is empty or only contains a comment"

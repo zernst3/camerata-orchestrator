@@ -1,13 +1,13 @@
 id = "CSHARP-NO-SWALLOWED-EXCEPTIONS-1"
-version = 3
-title = "Exceptions are never silently swallowed; catch blocks log, rethrow or transform exceptions; no empty catch bodies"
+version = 4
+title = "Exceptions are never silently swallowed; catch blocks log, rethrow or transform exceptions; no unexplained empty catch bodies"
 domain = "csharp"
 layer = "language"
 enforcement = "mechanical"
 kind = "defect"
 inspectable = true
 default = true
-qualifies = "Enforced by Roslyn analyzer CA1031 (Do not catch general exception types) plus the SonarAnalyzer rules S108 (Nested blocks of code should not be left empty) and S2486 (Generic exceptions should not be ignored), which together flag empty catch bodies and catch-all blocks that neither log nor rethrow. (CA1068 is an unrelated rule about CancellationToken parameter ordering and is not cited as enforcement here.) Conformance holds when these rules run in CI and swallowed exceptions fail the build."
+qualifies = "Enforced by Roslyn analyzer CA1031 (Do not catch general exception types) plus the SonarAnalyzer rules S108 (Nested blocks of code should not be left empty) and S2486 (Generic exceptions should not be ignored), which together flag empty catch bodies and catch-all blocks that neither log nor rethrow. (CA1068 is an unrelated rule about CancellationToken parameter ordering and is not cited as enforcement here.) CA1031 is off by default in .NET 10 and .NET 11, so the project has to turn it on. Conformance holds when these rules run in CI and swallowed exceptions fail the build."
 
 verification = "grounded"
 
@@ -16,8 +16,13 @@ url = "https://learn.microsoft.com/en-us/dotnet/fundamentals/code-analysis/quali
 title = "CA1031: Do not catch general exception types"
 
 [[sources]]
-url = "https://rules.sonarsource.com/csharp/RSPEC-2486/"
-title = "SonarSource: C# Rule S2486: Generic exceptions should not be ignored"
+url = "https://www.nuget.org/packages/SonarAnalyzer.CSharp"
+title = "SonarAnalyzer.CSharp: the publisher's package that holds rules S108 and S2486"
+
+[[sources]]
+url = "https://learn.microsoft.com/en-us/dotnet/core/extensions/queue-service"
+title = "Create a Queue Service: .NET (catches OperationCanceledException with a comment, logs every other exception in the loop) | Microsoft Learn"
+
 [decision]
 question = "What must every catch block do?"
 default = "catch-specific-log-or-rethrow"
@@ -26,9 +31,9 @@ why = "Catching an exception without logging it, rethrowing it, or transforming 
 [[option]]
 id = "catch-specific-log-or-rethrow"
 label = "catch specific exceptions only; every handler logs or rethrows"
-directive = "Exception handlers catch the most specific exception type they can recover from. Every catch block either: (1) logs the full exception (including stack trace) via the application's structured logger, (2) rethrows the exception or a wrapped version via throw or throw new WrappedException(..., ex) or (3) recovers locally with a documented rationale (e.g., \"retrying on transient database timeout\"). Empty catch bodies are forbidden. Catch-all blocks (Exception) are allowed only at top-level application boundaries (request handlers, Main entry point) where they log and transform the error into a structured response."
+directive = "Exception handlers catch the most specific exception type they can recover from. Every catch block either: (1) logs the full exception (including stack trace) via the application's structured logger, (2) rethrows the exception or a wrapped version via throw or throw new WrappedException(..., ex) or (3) recovers locally with a documented rationale (e.g., \"retrying on transient database timeout\"). Empty catch bodies are forbidden, except for an OperationCanceledException after a requested cancellation, with a comment that says so. Catch-all blocks (Exception) are allowed only at top-level application boundaries (request handlers, the loop of a background service, Main entry point) where they log the error and, in a request handler, transform it into a structured response."
 remediation = """
-Change the catch block to catch the most specific exception type it can actually recover from, and have it either log the full exception with stack trace through the application's structured logger or rethrow it (bare throw or a wrapped exception). Remove any empty catch body. Verify by triggering the failure path in a test and confirming the exception appears in the logs or propagates, rather than disappearing silently.
+Change the catch block to catch the most specific exception type it can actually recover from, and have it either log the full exception with stack trace through the application's structured logger or rethrow it (bare throw or a wrapped exception). Remove any empty catch body, apart from one for OperationCanceledException that ends a canceled wait and says so in a comment. Verify by triggering the failure path in a test and confirming the exception appears in the logs or propagates, rather than disappearing silently.
 """
 effort = "medium"
 why = "Every exception surfaces either as a log entry or is propagated to the caller; bugs never silently vanish."
@@ -44,7 +49,7 @@ why = "Hides bugs and makes debugging impossible; failures disappear into logs o
 id = "catch-all-ignore"
 violates = true
 label = "use catch blocks with empty bodies to prevent crashes"
-directive = "Exceptions are caught but not handled, logged or rethrown; the catch body is empty or only contains a comment."
+directive = "Exceptions are caught but not handled, logged or rethrown; the catch body is empty or only contains a comment. A catch of OperationCanceledException that ends a canceled wait and says so in a comment is not part of this option."
 why = "Silently masks all errors, leading to undefined state and invisible failures."
 
 
