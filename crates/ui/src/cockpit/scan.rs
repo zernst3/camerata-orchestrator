@@ -75,6 +75,9 @@ pub(super) use camerata_ui_core::triage::{deviation_groups, rule_group_label, De
 
 pub(super) use camerata_ui_core::triage::{finding_location_label, repo_counts_line};
 
+// Who made a finding: a deterministic check, a preview linter or the model.
+use camerata_ui_core::viewer_find::Authority;
+
 // Pass 2 step 4 (THE DOCKED DETAIL PANE, design §2 + the owner's Q5 ruling in §13). All pure
 // and all in core: the row cursor that arrow keys drive, the SCOPED key handler (the whole of
 // Q5's "only fire while the detail pane holds focus" clause lives in `pane_command`), and the

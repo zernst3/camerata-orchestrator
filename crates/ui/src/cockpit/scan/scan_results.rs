@@ -1147,7 +1147,7 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
                                 span { class: "rule-modal-tag", "{f.status}" }
                                 // Authority: deterministic floor (stable, gateable) vs AI-advisory
                                 // (model-inferred, id/severity may vary run-to-run).
-                                if is_enforced_floor(&f.rule_id) {
+                                if Authority::of(&f, is_enforced_floor(&f.rule_id)) == Authority::Enforced {
                                     span { class: "rule-modal-tag", "enforced · deterministic (stable id)" }
                                 } else {
                                     span { class: "rule-modal-tag", "AI · advisory (id may vary run-to-run)" }

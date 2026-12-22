@@ -116,13 +116,12 @@ pub(in crate::cockpit) fn finding_columns(
         // ("preview — not enforced until wired") AND from an AI-advisory finding (deterministic,
         // not model-inferred). The CI story still has to wire it for the gate to block on it.
         ColumnDef::new(ColumnId("authority"), "Authority", |f: &FindingView| {
-            CellValue::Text(if f.preview {
-                "preview".to_string()
-            } else if is_enforced_floor(&f.rule_id) {
-                "enforced".to_string()
-            } else {
-                "advisory".to_string()
-            })
+            let tier = match Authority::of(f, is_enforced_floor(&f.rule_id)) {
+                Authority::Preview => "preview",
+                Authority::Enforced => "enforced",
+                Authority::Advisory => "advisory",
+            };
+            CellValue::Text(tier.to_string())
         })
         .sortable()
         .filter(FilterKind::MultiSelect {
