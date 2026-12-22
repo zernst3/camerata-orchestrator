@@ -53,6 +53,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::config::named_exposed_schemas;
+use super::harmless_types::is_harmless;
 use super::splitter::{split_statements, SqlStatement};
 use super::sql_parse::{
     contains_kw_seq, first_dollar_quote_start, match_kw_seq, parse_ident, parse_qualified_name,
@@ -663,10 +664,18 @@ impl Stmt<'_> {
     }
 }
 
-/// The input parameters of a function's parameter list, in order: the lower-cased name of each,
-/// or `None` for one written as a type alone. `OUT` parameters carry nothing from the caller and
-/// are left out.
-pub(super) fn input_parameters(list: &str) -> Vec<Option<String>> {
+/// One input parameter of a function.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct Parameter {
+    /// Its lower-cased name, `None` for one written as a type alone.
+    pub(super) name: Option<String>,
+    /// Its type can't carry SQL. See [`super::harmless_types`].
+    pub(super) harmless: bool,
+}
+
+/// The input parameters of a function's parameter list, in order. `OUT` parameters carry nothing
+/// from the caller and are left out.
+pub(super) fn input_parameters(list: &str) -> Vec<Parameter> {
     let mut parts: Vec<&str> = Vec::new();
     let mut depth = 0i32;
     let mut start = 0;
@@ -689,8 +698,8 @@ pub(super) fn input_parameters(list: &str) -> Vec<Option<String>> {
         .collect()
 }
 
-/// `None` for an `OUT` parameter, `Some(None)` for one without a name.
-fn input_parameter(part: &str) -> Option<Option<String>> {
+/// `None` for an `OUT` parameter.
+fn input_parameter(part: &str) -> Option<Parameter> {
     let raw: Vec<char> = part.chars().collect();
     let upper: Vec<char> = raw.iter().map(|c| c.to_ascii_uppercase()).collect();
     let mut i = skip_ws(&upper, 0);
@@ -703,8 +712,18 @@ fn input_parameter(part: &str) -> Option<Option<String>> {
             break;
         }
     }
+    let type_alone = |harmless| {
+        Some(Parameter {
+            name: None,
+            harmless,
+        })
+    };
+    let rest = |from: usize| raw[from..].iter().collect::<String>();
+    if is_harmless(&rest(i)) {
+        return type_alone(true);
+    }
     let Some((name, after)) = parse_ident(&raw, i) else {
-        return Some(None);
+        return type_alone(false);
     };
     // A name is followed by its type. A type alone is followed by nothing, a default, a length,
     // an array mark or the rest of a dotted name.
@@ -713,7 +732,13 @@ fn input_parameter(part: &str) -> Option<Option<String>> {
         .get(next)
         .is_some_and(|c| c.is_alphabetic() || matches!(c, '_' | '"'))
         && match_kw_seq(&upper, next, &["DEFAULT"]).is_none();
-    Some(typed.then_some(name.to_lowercase()))
+    if !typed {
+        return type_alone(false);
+    }
+    Some(Parameter {
+        name: Some(name.to_lowercase()),
+        harmless: is_harmless(&rest(next)),
+    })
 }
 
 /// The schemas that the configuration of `project` names, or that all of them together name when

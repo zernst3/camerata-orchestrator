@@ -41,6 +41,7 @@ pub mod config;
 pub mod cross_tenant_definer_read_checker;
 pub mod dynamic_sql_exec_checker;
 mod function_access;
+mod harmless_types;
 pub mod privileged_no_authz_checker;
 mod query_text;
 pub mod rls_checker;

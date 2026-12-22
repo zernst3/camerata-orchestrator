@@ -10,9 +10,14 @@
 //! - [`Names::quoted`]: the local variables of which every assignment is built from fixed text
 //!   and quoted values alone. One is as safe to concatenate as the pieces it was built from,
 //!   which is how a statement assembled over several lines is written.
+//!
+//! A third set comes before both: [`Names::harmless`], the parameters and local variables whose
+//! type can't carry SQL ([`super::harmless_types`]). Nothing that is assigned to one changes that.
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use super::function_access::Parameter;
+use super::harmless_types::is_harmless;
 use super::sql_quotes::{closing_paren, code_chars, quoted_end};
 
 /// The PostgreSQL functions that make a value safe to put into a query string.
@@ -28,21 +33,42 @@ const STATEMENT_OPENERS: &[&str] = &["begin", "declare", "then", "else", "loop"]
 pub(super) struct Names {
     caller_sql: BTreeSet<String>,
     quoted: BTreeSet<String>,
+    harmless: BTreeSet<String>,
 }
+
+/// Whether every declaration of a variable has a type that can't carry SQL, by its name.
+type Declared = BTreeMap<String, bool>;
 
 /// Every value a variable is given: the expression, or `None` when it comes from a query or loop.
 type Assignments = BTreeMap<String, Vec<Option<String>>>;
 
 impl Names {
-    /// `params` are the input parameters in order, `None` for one without a name.
-    pub(super) fn read(body: &str, params: &[Option<String>]) -> Self {
-        let assignments = assignments(body);
-        let mut names = Self::default();
+    /// `params` are the input parameters in order.
+    pub(super) fn read(body: &str, params: &[Parameter]) -> Self {
+        let (assignments, mut declared) = assignments(body);
+        for param in params {
+            if let Some(name) = &param.name {
+                // A variable of the same name hides the parameter: both have to be harmless.
+                *declared.entry(name.clone()).or_insert(true) &= param.harmless;
+            }
+        }
+        let mut names = Self {
+            harmless: declared
+                .into_iter()
+                .filter_map(|(name, harmless)| harmless.then_some(name))
+                .collect(),
+            ..Self::default()
+        };
         for (index, param) in params.iter().enumerate() {
-            names.caller_sql.insert(format!("${}", index + 1));
-            if let Some(param) = param {
-                if !assignments.contains_key(param) {
-                    names.caller_sql.insert(param.clone());
+            let position = format!("${}", index + 1);
+            if param.harmless {
+                names.harmless.insert(position);
+                continue;
+            }
+            names.caller_sql.insert(position);
+            if let Some(name) = &param.name {
+                if !assignments.contains_key(name) {
+                    names.caller_sql.insert(name.clone());
                 }
             }
         }
@@ -50,6 +76,7 @@ impl Names {
         loop {
             let next = assignments.iter().find(|(name, values)| {
                 !names.caller_sql.contains(*name)
+                    && !names.harmless.contains(*name)
                     && values
                         .iter()
                         .all(|v| v.as_deref().is_some_and(|v| names.is_caller_sql(v)))
@@ -60,7 +87,7 @@ impl Names {
         // Starts with every local variable and shrinks: `v := v || ...` refers to itself.
         names.quoted = assignments
             .keys()
-            .filter(|name| !params.iter().flatten().any(|p| p == *name))
+            .filter(|name| !params.iter().any(|p| p.name.as_ref() == Some(*name)))
             .cloned()
             .collect();
         loop {
@@ -90,17 +117,22 @@ impl Names {
         self.caller_sql.contains(name)
     }
 
-    /// Whether everything `expr` puts into a query string is fixed text or quoted.
+    /// Whether everything `expr` puts into a query string is fixed text, quoted or of a type that
+    /// can't carry SQL.
     pub(super) fn is_quoted(&self, expr: &str) -> bool {
         let segments = split_top_level(expr, "||");
         if segments.len() > 1 {
             return segments.iter().all(|s| self.is_quoted(s));
         }
+        if is_cast_to_harmless(expr) {
+            return true;
+        }
         let inner = unwrap(expr);
         if inner != expr.trim() {
             return self.is_quoted(inner);
         }
-        if is_literal(inner) || self.quoted.contains(&inner.to_lowercase()) {
+        let name = inner.to_lowercase();
+        if is_literal(inner) || self.quoted.contains(&name) || self.harmless.contains(&name) {
             return true;
         }
         let Some((name, args)) = whole_call(inner) else {
@@ -108,12 +140,21 @@ impl Names {
         };
         let name = name.to_lowercase();
         let name = name.strip_prefix("pg_catalog.").unwrap_or(&name);
-        QUOTING_FUNCTIONS.contains(&name) || (name == "format" && !self.format_is_unsafe(args))
+        match name {
+            "format" => !self.format_is_unsafe(args),
+            // It hands back one of its arguments as it is.
+            "coalesce" => split_top_level(args, ",").iter().all(|a| self.is_quoted(a)),
+            _ => QUOTING_FUNCTIONS.contains(&name),
+        }
     }
 
     /// Whether `expr` joins pieces with `||` of which at least one is neither fixed nor quoted.
     pub(super) fn concatenates_unquoted(&self, expr: &str) -> bool {
-        let segments = split_top_level(unwrap(expr), "||");
+        // Split first: a cast at the end belongs to the last piece, not to the whole.
+        let mut segments = split_top_level(expr, "||");
+        if segments.len() == 1 {
+            segments = split_top_level(unwrap(expr), "||");
+        }
         segments.len() > 1 && !segments.iter().all(|s| self.is_quoted(s))
     }
 
@@ -218,6 +259,23 @@ fn unwrap(expr: &str) -> &str {
     }
 }
 
+/// Whether `expr` is one value cast to a type that can't carry SQL (`p_table::regclass`). A cast
+/// binds tighter than every operator, so in `a - b::int` it says nothing about the whole.
+fn is_cast_to_harmless(expr: &str) -> bool {
+    let Some((value, ty)) = expr.trim().rsplit_once("::") else {
+        return false;
+    };
+    let value = value.trim();
+    let is_one_value = value.split('.').all(is_name)
+        || value
+            .strip_prefix('$')
+            .is_some_and(|n| n.bytes().all(|b| b.is_ascii_digit()))
+        || is_text(value)
+        || whole_call(value).is_some()
+        || closing(value, 0) == value.len().checked_sub(1);
+    is_harmless(ty) && is_one_value
+}
+
 /// `name(args)` when that is all of `expr`.
 fn whole_call(expr: &str) -> Option<(&str, &str)> {
     let open = expr.find('(')?;
@@ -283,9 +341,11 @@ fn walk(text: &str, mut visit: impl FnMut(usize, i32, &str) -> bool) {
 }
 
 /// Every assignment of a plpgsql body, by lower-cased variable name: `:=`, the bare `=` at the
-/// start of a statement, the initial value of a declaration, and what `INTO` and `FOR` fill.
-fn assignments(body: &str) -> Assignments {
+/// start of a statement, the initial value of a declaration, and what `INTO` and `FOR` fill. With
+/// them, what the declarations say of the types.
+fn assignments(body: &str) -> (Assignments, Declared) {
     let mut found = Assignments::new();
+    let mut declared = Declared::new();
     let mut declaring = false;
     for statement in statements(body) {
         let mut words: Vec<(usize, String)> = Vec::new();
@@ -305,6 +365,11 @@ fn assignments(body: &str) -> Assignments {
                 declaring = word == "declare" || (declaring && word != "begin");
                 first = index + 1;
             }
+        }
+        if let Some((at, name)) = words.get(first).filter(|_| declaring) {
+            let constant = words.get(first + 1).filter(|(_, word)| word == "constant");
+            let after = constant.map_or(at + name.len(), |(at, word)| at + word.len());
+            *declared.entry(name.clone()).or_insert(true) &= is_harmless(&statement[after..]);
         }
         let default = declaring
             .then(|| {
@@ -350,7 +415,7 @@ fn assignments(body: &str) -> Assignments {
             }
         }
     }
-    found
+    (found, declared)
 }
 
 /// The body cut at every `;` outside quotes and parentheses.

@@ -761,3 +761,175 @@ fn a_comment_is_told_from_code_beside_a_dollar_quoted_text() {
         .replace("$$;", "$body$;");
     assert!(writes(&write).is_empty());
 }
+
+// ── 5. Types whose text can't carry SQL ─────────────────────────────────────────────────────
+
+/// One group of types to a line: whole numbers, other numbers, yes or no, ids, dates and times,
+/// and the names of database objects, which PostgreSQL quotes where they need it.
+const TYPES_WITHOUT_SQL: &[&[&str]] = &[
+    &[
+        "integer",
+        "int",
+        "bigint",
+        "smallint",
+        "int4",
+        "INT8",
+        "pg_catalog.int4",
+        "\"int4\"",
+    ],
+    &[
+        "numeric",
+        "numeric(10,2)",
+        "decimal",
+        "real",
+        "double precision",
+        "float8",
+    ],
+    &["boolean", "bool"],
+    &["uuid", "\"uuid\""],
+    &[
+        "date",
+        "time",
+        "timestamp",
+        "timestamptz",
+        "timestamp with time zone",
+        "timestamp(3) without time zone",
+        "interval",
+    ],
+    &[
+        "regclass",
+        "regtype",
+        "regproc",
+        "regprocedure",
+        "regrole",
+        "regnamespace",
+        "oid",
+    ],
+];
+
+const TYPES_WITH_SQL: &[&str] = &[
+    "text",
+    "varchar(20)",
+    "character varying",
+    "name",
+    "json",
+    "jsonb",
+    "citext",
+    "order_status",
+    "public.int4",
+    "integer[]",
+    "orders.id%type",
+];
+
+#[test]
+fn a_parameter_whose_type_cannot_carry_sql_is_silent() {
+    for group in TYPES_WITHOUT_SQL {
+        for ty in *group {
+            for body in [
+                "execute 'select * from t where a = ' || p;",
+                "execute 'select * from t where a = ' || p::text || ' limit 1';",
+                "execute format('select * from t where a = %s', p);",
+                "v := 'select * from t where a = ' || p; execute v;",
+                "execute 'select * from t where a = ' || $1;",
+            ] {
+                for params in [format!("p {ty}"), format!("p {ty} default null")] {
+                    let vs = dynamic(&plpgsql(&params, "declare v text;", body));
+                    assert!(vs.is_empty(), "({params}) {body}: {vs:#?}");
+                }
+            }
+            let vs = dynamic(&plpgsql(ty, "", "execute 'select ' || $1;"));
+            assert!(vs.is_empty(), "({ty}) without a name: {vs:#?}");
+        }
+    }
+}
+
+#[test]
+fn a_parameter_of_any_other_type_is_still_reported() {
+    for ty in TYPES_WITH_SQL {
+        for body in [
+            "execute 'select * from t where a = ' || p;",
+            "execute format('select * from t where a = %s', p);",
+        ] {
+            let vs = dynamic(&plpgsql(&format!("p {ty}"), "", body));
+            assert_eq!(vs.len(), 1, "(p {ty}) {body}: {vs:#?}");
+            assert_eq!(vs[0].severity, SEVERITY_CRITICAL);
+        }
+    }
+}
+
+#[test]
+fn a_harmless_type_that_is_cast_to_text_and_changed_is_reported() {
+    for group in TYPES_WITHOUT_SQL {
+        let ty = group[0];
+        for body in [
+            "execute 'select * from ' || replace(p::text, '\"', '');",
+            "execute 'select * from ' || trim(both '\"' from p::text);",
+            "execute format('select * from %s', lower(p::text));",
+            "v := replace(p::text, '\"', ''); execute 'select * from ' || v;",
+        ] {
+            let vs = dynamic(&plpgsql(&format!("p {ty}"), "declare v text;", body));
+            assert_eq!(vs.len(), 1, "(p {ty}) {body}: {vs:#?}");
+        }
+    }
+}
+
+#[test]
+fn a_harmless_parameter_hides_neither_its_neighbor_nor_a_variable_of_its_name() {
+    for (declare, body) in [
+        ("", "execute 'select ' || p || q;"),
+        ("", "execute format('select %s, %s', p, q);"),
+        // The inner `p` is another variable, and it holds text.
+        ("declare p text := q;", "execute 'select ' || p;"),
+        ("", "execute q;"),
+        ("declare r record;", "execute 'select ' || r.p;"),
+    ] {
+        let vs = dynamic(&plpgsql("p integer, q text", declare, body));
+        assert_eq!(vs.len(), 1, "{declare} {body}: {vs:#?}");
+    }
+}
+
+#[test]
+fn a_local_variable_follows_its_type_too() {
+    for (declare, reported) in [
+        ("declare v integer;", 0),
+        ("declare v constant bigint not null := 5;", 0),
+        ("declare w text; v regclass := w;", 0),
+        ("declare v text;", 1),
+        ("declare v t.id%type;", 1),
+        ("declare v integer; begin null; end; declare v text;", 1),
+    ] {
+        let body = "select a into v from t; execute 'select ' || v;";
+        let vs = dynamic(&plpgsql("q text", declare, body));
+        assert_eq!(vs.len(), reported, "{declare}: {vs:#?}");
+    }
+}
+
+#[test]
+fn a_cast_to_a_harmless_type_is_as_good_as_a_harmless_parameter() {
+    for (body, reported) in [
+        ("execute 'select * from ' || q::regclass;", 0),
+        ("execute 'select * from t limit ' || ($1)::integer;", 0),
+        ("execute 'select * from ' || (q || c)::regclass;", 0),
+        (
+            "execute format('select * from %s', to_regclass(q)::regclass);",
+            0,
+        ),
+        ("execute 'select * from t limit ' || coalesce(p, 10);", 0),
+        (
+            "execute 'select ' || coalesce(quote_literal(q), 'null');",
+            0,
+        ),
+        ("execute 'select ' || coalesce(q, 'null');", 1),
+        ("execute 'select ' || q::text;", 1),
+        ("execute 'select ' || q::regclass || c;", 1),
+        // The cast is about `c` alone.
+        ("execute 'select ' || (q -> c::int);", 1),
+        (
+            "execute 'select * from ' || replace(q::regclass::text, '\"', '');",
+            1,
+        ),
+    ] {
+        let vs = dynamic(&plpgsql("q text, c text, p integer", "", body));
+        assert_eq!(vs.len(), reported, "{body}: {vs:#?}");
+    }
+}

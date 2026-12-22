@@ -62,6 +62,9 @@
 //!   parameterized dynamic-SQL form, exactly analogous to a prepared-statement placeholder.
 //! - `'... ' || quote_literal(p)`, and `quote_ident` or `quote_nullable` in its place: the way the
 //!   PostgreSQL manual shows. One operand in the same statement without them still counts.
+//! - A parameter or local variable whose type can't carry SQL (a number, a boolean, a uuid, a date
+//!   or time, `regclass` and its relatives), and a value cast to such a type. See
+//!   [`super::harmless_types`]. Once its text is changed it counts again.
 //! - A local variable of which every assignment is built from fixed text and quoted values alone.
 //! - A fully static query string with no interpolation at all.
 //! - `format()`/`||` where every operand is a literal (a text in any of PostgreSQL's quoting forms,
@@ -119,7 +122,9 @@
 //! argument alongside ANY `%s` in the template is flagged, even if that particular argument's
 //! position corresponds to a `%L`/`%I` placeholder instead.
 
-use super::function_access::{functions_of, input_parameters, Reach, FUNCTION_RULE_GLOBS};
+use super::function_access::{
+    functions_of, input_parameters, Parameter, Reach, FUNCTION_RULE_GLOBS,
+};
 use super::query_text::{query_expression, Names};
 use super::splitter::{parse_dollar_tag, SqlStatement};
 use super::sql_quotes::{closing_paren, quoted_end, strip_sql_comments};
@@ -173,8 +178,7 @@ impl ArchChecker for DynamicSqlExecInjectionChecker {
 struct CandidateFunction {
     schema: String,
     name: String,
-    /// The names of its input parameters, `None` for one written as a type alone.
-    params: Vec<Option<String>>,
+    params: Vec<Parameter>,
     /// The dollar-quoted body's verbatim interior text (comments NOT yet stripped — see
     /// [`unsafe_dynamic_exec`], which strips them before scanning).
     body: String,
@@ -473,7 +477,7 @@ fn parse_bare_ident_at(lower: &[char], pos: usize) -> Option<(String, usize)> {
 /// classification is threaded through the scan and updated in place every time a `name :=
 /// expr;` assignment is encountered, so a variable's state at any `EXECUTE` always reflects
 /// its MOST RECENT assignment at that point in the body, not merely its first one.
-fn unsafe_dynamic_exec(body: &str, params: &[Option<String>]) -> Option<Hit> {
+fn unsafe_dynamic_exec(body: &str, params: &[Parameter]) -> Option<Hit> {
     let stripped = strip_sql_comments(body);
     let names = Names::read(&stripped, params);
     let chars: Vec<char> = stripped.chars().collect();

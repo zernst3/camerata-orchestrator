@@ -57,3 +57,23 @@ async fn the_write_rule_cites_the_authorization_chapter_of_asvs_5() {
     assert!(why.contains("8.3.1"), "{why}");
     assert!(!why.contains("(V4)"), "{why}");
 }
+
+#[tokio::test]
+async fn the_dynamic_sql_rule_leaves_out_the_types_that_cannot_carry_sql() {
+    let rule = rule(FUNCTION_RULES[0]).await;
+    let qualifies = rule.qualifies().unwrap_or_default().to_string();
+    assert!(
+        qualifies.contains("a value whose type can't carry SQL (a number, boolean, uuid, date or time, or regclass and its relatives"),
+        "{qualifies}"
+    );
+    let directive = &rule.options[0].directive;
+    assert!(
+        directive
+            .contains("Once such a value is cast\nto text and changed, it counts as text again."),
+        "{directive}"
+    );
+    assert!(rule
+        .sources
+        .iter()
+        .any(|s| s.url == "https://www.postgresql.org/docs/current/datatype-oid.html"));
+}
