@@ -18,6 +18,7 @@ mod scan;
 mod scan_jobs;
 mod scan_plan;
 mod settings_git;
+mod tool_reinstall_route;
 mod uow_routes;
 mod uow_state;
 
@@ -38,5 +39,6 @@ pub use scan::*;
 pub use scan_jobs::*;
 pub use scan_plan::*;
 pub(crate) use settings_git::*;
+pub(crate) use tool_reinstall_route::tool_reinstall_routes;
 pub(crate) use uow_routes::*;
 pub use uow_state::*;
