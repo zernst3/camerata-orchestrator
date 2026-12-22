@@ -417,7 +417,10 @@ macro_rules! checklist_steps {
              (step 1) and write no second problem. If the reason is different, it is a new \
              problem, even at the same place. When you are in doubt whether something is a \
              problem, write it with `sure: unsure`. A problem you add goes into a new problems \
-             file with that rule's id as its `label`.\n\n"
+             file with that rule's id as its `label`. For a rule that describes a choice, a place \
+             that only uses another accepted way is no problem: write none. If you do write one and \
+             see no harm at the place, add `only_another_way: true` to it. Never add it to a \
+             problem that names a harm or a missing safeguard.\n\n"
     };
 }
 

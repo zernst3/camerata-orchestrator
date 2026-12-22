@@ -702,7 +702,7 @@ pub fn settle_by_engine(
             .into_iter()
             .map(|r| {
                 let summary = crate::choice_rules::Choice::of(r)
-                    .map_or_else(|| r.summary.clone(), |c| c.short_text());
+                    .map_or_else(|| r.summary.clone(), |c| c.short_text(&r.summary));
                 (r.id_str().to_string(), r.title.clone(), summary)
             })
             .collect();

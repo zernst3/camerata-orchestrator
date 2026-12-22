@@ -143,7 +143,11 @@ pub(crate) fn rule_section(rule_id: &str, rule: Option<&camerata_rules::Rule>) -
     );
     let choice = crate::choice_rules::Choice::of(rule);
     if choice.is_some() {
-        out.push_str(&format!("{}\n", crate::choice_rules::CHOICE_SENTENCE));
+        out.push_str(&format!(
+            "{} {}\n",
+            crate::choice_rules::CHOICE_SENTENCE,
+            crate::choice_rules::HARM_SENTENCE
+        ));
     }
     if let Some(q) = rule
         .decision_question

@@ -17,10 +17,18 @@ use camerata_rules::{Rule, RuleKind};
 pub const CHOICE_SENTENCE: &str =
     "This rule describes a choice, not a mistake. Every accepted way \
      below is right: code that uses any one of them consistently follows this rule, so never \
-     report it for not using another way.";
+     report it only for not using another way.";
+
+/// The other half of [`CHOICE_SENTENCE`]: a way that is accepted can still do harm at a place, and
+/// that harm is reported like any other.
+pub const HARM_SENTENCE: &str =
+    "Harm that you can see at a place (data lost, somebody let in, a crash, slow at the real \
+     size) is a problem of its own, with its own label and severity, whichever way the place uses.";
 
 /// What is left to report under a choice rule.
-const REPORT_SENTENCE: &str = "Report under this rule only a mix of the ways with no reason for it";
+const REPORT_SENTENCE: &str =
+    "Report under this rule code that needs one of the ways and uses none, a mix of the ways with \
+     no reason for it";
 
 /// Options of rules of kind `decision` that leave a client less safe although the library does
 /// not mark them (the kind permits no mark). Told "every way is right", a reviewer would pass
@@ -57,6 +65,9 @@ pub fn is_choice_kind(kind: Option<RuleKind>) -> bool {
 pub fn is_choice(rule: &Rule) -> bool {
     is_choice_kind(rule.kind()) && rule.options.len() >= 2
 }
+
+/// How much of a rule's summary [`Choice::short_text`] keeps.
+const SHORT_SUMMARY: usize = 110;
 
 /// One way of a choice rule.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -114,8 +125,8 @@ impl Choice {
         match picked {
             Some(way) => out.push_str(&format!(
                 "This rule describes a choice, and this project uses the way `{}`. Report code \
-                 that departs from it. A project may choose any accepted way, so never call the \
-                 way itself a mistake.",
+                 that departs from it and code that needs one of the ways and uses none. A project \
+                 may choose any accepted way, so never call the way itself a mistake.",
                 way.id
             )),
             None => out.push_str(&format!("{CHOICE_SENTENCE} {REPORT_SENTENCE}")),
@@ -127,7 +138,7 @@ impl Choice {
             (true, false) => {}
             (false, false) => out.push('.'),
         }
-        out.push_str(" The ways:");
+        out.push_str(&format!(" {HARM_SENTENCE} The ways:"));
         for w in &self.ways {
             let mark = if w.fault {
                 " (ALWAYS WRONG)"
@@ -146,8 +157,10 @@ impl Choice {
         out
     }
 
-    /// One line for a list of rules with no room for the ways' full text.
-    pub fn short_text(&self) -> String {
+    /// One line for a list of rules with no room for the ways' full text: the start of the rule's
+    /// own `summary`, what a choice rule covers, then the ways. The lists cut a long line, so what
+    /// must not be lost comes first.
+    pub fn short_text(&self, summary: &str) -> String {
         let labels = |fault: bool| -> String {
             self.ways
                 .iter()
@@ -157,9 +170,15 @@ impl Choice {
                 .join("; ")
         };
         let wrong = labels(true);
-        let mut out = String::from(
-            "A choice: each way is right, so a finding that only calls one of them wrong never fits.",
-        );
+        let summary = summary.trim();
+        let mut out: String = summary.chars().take(SHORT_SUMMARY).collect();
+        if summary.chars().count() > SHORT_SUMMARY {
+            out.push_str("...");
+        }
+        if !out.is_empty() {
+            out.push(' ');
+        }
+        out.push_str("A choice: each accepted way is right, using none is not.");
         if !wrong.is_empty() {
             out.push_str(&format!(" Always wrong: {wrong}."));
         }

@@ -109,6 +109,8 @@ fn the_projects_own_way_wins_and_a_fault_or_the_default_is_never_its_way() {
         "{text}"
     );
     assert!(!text.contains(CHOICE_SENTENCE), "{text}");
+    assert!(text.contains(HARM_SENTENCE), "{text}");
+    assert!(text.contains("needs one of the ways and uses none"), "{text}");
     let c = Choice::of(&r).unwrap();
     for directive in [DEFAULT, "Hotlink the image.", "", "Another text"] {
         assert_eq!(c.picked(directive), None, "{directive}");
@@ -210,8 +212,11 @@ async fn every_choice_rule_of_the_library_is_sent_with_all_its_ways() {
             None => bad.push(format!("{id}: not on the checklist of any file")),
         }
         for (path, text) in texts {
-            if !text.contains(CHOICE_SENTENCE) {
-                bad.push(format!("{id}, {path}: the sentence is missing"));
+            // The harm and the place that uses no way stay reportable in every text.
+            for sentence in [CHOICE_SENTENCE, HARM_SENTENCE, REPORT_SENTENCE] {
+                if !text.contains(sentence) {
+                    bad.push(format!("{id}, {path}: a sentence is missing: {sentence}"));
+                }
             }
             for o in &r.options {
                 let mark = if is_fault(id, &o.id, o.violates) {
@@ -266,10 +271,13 @@ async fn each_unmarked_unsafe_option_is_still_needed_and_sent_as_always_wrong() 
 #[test]
 fn the_short_text_keeps_its_meaning_when_a_list_cuts_it() {
     let c = Choice::of(&rule(Some(RuleKind::DecisionWithFloor), true)).unwrap();
-    let text = c.short_text();
-    let first: String = text.chars().take(160).collect();
-    assert!(first.contains("each way is right"), "{first}");
+    // The judge's list cuts each rule at 240 characters.
+    let text = c.short_text(&"How images are drawn. ".repeat(40));
+    let first: String = text.chars().take(240).collect();
+    assert!(first.starts_with("How images are drawn."), "{first}");
+    assert!(first.contains("each accepted way is right, using none is not"), "{first}");
     assert!(first.contains("Always wrong: label of hotlink."), "{first}");
+    assert!(c.short_text("").starts_with("A choice: "));
     assert!(text.ends_with("Ways: label of one-component; label of primitive"));
 }
 
@@ -280,6 +288,7 @@ fn the_chat_is_told_that_the_rule_is_a_choice_and_which_way_is_wrong() {
         Some(&rule(Some(RuleKind::DecisionWithFloor), true)),
     );
     assert!(text.contains(CHOICE_SENTENCE), "{text}");
+    assert!(text.contains(HARM_SENTENCE), "{text}");
     assert!(text.contains("label of primitive (accepted): "), "{text}");
     assert!(text.contains("label of hotlink (always wrong): "), "{text}");
     let other = crate::chat_finding::rule_section(
@@ -310,7 +319,7 @@ fn the_judge_that_fits_invented_findings_is_told_that_the_rule_is_a_choice() {
     assert!(
         items[0].rules[0]
             .2
-            .starts_with("A choice: each way is right"),
+            .contains("A choice: each accepted way is right"),
         "{items:?}"
     );
 }
