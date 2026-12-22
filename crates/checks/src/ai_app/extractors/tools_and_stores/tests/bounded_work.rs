@@ -94,6 +94,28 @@ fn constants_that_hold_each_other_twice_count_once() {
     assert!(wrong.is_empty(), "\n{}", wrong.join("\n"));
 }
 
+/// Six times in each constant instead of twice: the limit on the hops alone would still allow six
+/// to the eighth reads.
+#[test]
+fn constants_that_hold_each_other_six_times_count_once() {
+    let six = |i: usize, name: &str| vec![format!("...{name}{}", i - 1); 6].join(", ");
+    let options = levels(
+        "const S0 = { temperature: 0 };",
+        |i| format!("const S{i} = {{ {} }};", six(i, "S")),
+        12,
+    );
+    let list = levels(
+        "const T0 = [{ type: \"function\", function: { name: \"find\" } }];",
+        |i| format!("const T{i} = [{}];", six(i, "T")),
+        12,
+    );
+    for (constants, given) in [(options, "...S11"), (list, "tools: T11")] {
+        let source = format!("{HEAD}{constants}export const ask = () => openai.chat.completions.create({{ model: \"gpt-4o\", messages: [], {given} }});\n");
+        let (steps, _) = read("src/ask.ts", &source);
+        assert!(steps > 0 && steps < 5_000, "{given}: {steps} steps");
+    }
+}
+
 /// Eight times the calls on the same constants take about eight times the steps at most.
 #[test]
 fn more_calls_do_not_read_the_constants_again() {
