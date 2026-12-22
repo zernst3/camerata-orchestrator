@@ -654,7 +654,7 @@ fn finding_in_a(rule: &str) -> crate::onboard::Finding {
         path: "src/db.rs".to_string(),
         line: 12,
         rule_id: rule.to_string(),
-        severity: "high".to_string(),
+        severity: "medium".to_string(),
         snippet: "let x = 1;".to_string(),
         detail: "the rule is broken here".to_string(),
         ..crate::onboard::Finding::default()
