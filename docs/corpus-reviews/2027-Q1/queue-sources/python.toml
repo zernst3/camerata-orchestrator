@@ -1,0 +1,78 @@
+# Corpus review, Q1 2027, issue #1221. Domain: python. Second look at the sources.
+# Rules whose pages sweep 2 could not open, read again from a machine that reaches them.
+# Proposals only: no rule was changed. The owner decides. Where a record here differs from the first
+# one, this one rests on the cited page itself.
+# Marks: Fact = the rule contradicts the publisher. Choice = the publisher allows more than one way.
+# Wording or source = the findings stay the same.
+#
+# Counts: 2 rules. CURRENT 1, SHIFTED 1, UNCERTAIN 0.
+#
+# SHIFTED (1):
+# - PYTHON-DJANGO-CSRF-AUTH-1 [Fact, high, changes what is reported] was SHIFTED
+#   Accept as sweep 2 proposed.
+#
+# CURRENT: PYTHON-DJANGO-FORMS-SERIALIZERS-VALIDATE-1.
+
+[[entry]]
+rule = "PYTHON-DJANGO-CSRF-AUTH-1"
+rule_version = 2
+verdict = "SHIFTED"
+reason = "Changes what is reported. Was SHIFTED in sweep 2, is SHIFTED here. Confirmed on Django REST Framework's own pages. Its authentication guide has a section on LoginRequiredMiddleware and its source says that all its views are exempt and that users should set IsAuthenticated as the default permission. So the middleware does not protect API views, while the first option reports views that the middleware does protect."
+since = "Django 5.1, 2024-08-07"
+should_say = "In the first directive replace \"Any view that neither declares `@login_required` / `LoginRequiredMixin` nor is explicitly intended to be public\" with \"Any view that has none of `@login_required`, `LoginRequiredMixin`, `LoginRequiredMiddleware` or a Django REST Framework permission class and is not meant to be public\". In the fourth directive add: \"Django REST Framework exempts its own views from this middleware, so those still need `IsAuthenticated` in `DEFAULT_PERMISSION_CLASSES`.\""
+seriousness = "high"
+recommend = "Fact. Accept as sweep 2 proposed."
+
+[[entry.sources]]
+title = "Cross Site Request Forgery protection: Django documentation: Django"
+address = "https://docs.djangoproject.com/en/6.0/ref/csrf/"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "Using the Django authentication system: Django documentation: Django"
+address = "https://docs.djangoproject.com/en/6.0/topics/auth/default/#limiting-access-to-logged-in-users"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "Authentication: Django REST framework"
+address = "https://www.django-rest-framework.org/api-guide/authentication/"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry.sources]]
+title = "Django REST Framework source: rest_framework/views.py"
+address = "https://raw.githubusercontent.com/encode/django-rest-framework/main/rest_framework/views.py"
+version = "main branch"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry]]
+rule = "PYTHON-DJANGO-FORMS-SERIALIZERS-VALIDATE-1"
+rule_version = 4
+verdict = "CURRENT"
+reason = "Was UNCERTAIN, source not reached in sweep 2, is CURRENT here. The serializer page shows is_valid() followed by validated_data, just as Django's page shows is_valid() and cleaned_data. The rule cites nothing for its half on serializers, so that page is worth adding as a source."
+
+[[entry.sources]]
+title = "Working with forms: Django documentation: Django"
+address = "https://docs.djangoproject.com/en/6.0/topics/forms/"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "Serializers: Django REST framework"
+address = "https://www.django-rest-framework.org/api-guide/serializers/"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
