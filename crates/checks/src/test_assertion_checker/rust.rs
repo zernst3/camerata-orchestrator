@@ -168,9 +168,11 @@ pub(super) fn check(source: &str) -> Vec<Finding> {
         .tests
         .iter()
         .filter(|f| {
-            !context.asserts_block(&f.block, HELPER_DEPTH)
-                && !compiles_only(f, &context)
-                && !(calls_something(&f.block) && says_nothing_fails(&f.sig.ident.to_string()))
+            let only_runs =
+                calls_something(&f.block) && says_nothing_fails(&f.sig.ident.to_string());
+            !(only_runs
+                || compiles_only(f, &context)
+                || context.asserts_block(&f.block, HELPER_DEPTH))
         })
         .map(|f| {
             let name = f.sig.ident.to_string();

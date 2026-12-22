@@ -233,10 +233,7 @@ fn violations_in_tree(
 ) -> Vec<ArchViolation> {
     let mut out = Vec::new();
     // Names of the module, which live longer than any component.
-    let mut module_names: HashSet<String> = import_bindings(tree, source)
-        .into_iter()
-        .map(|(local, _)| local)
-        .collect();
+    let mut module_names: HashSet<String> = import_bindings(tree, source).into_keys().collect();
     for statement in named_children(tree.root_node()) {
         for declarator in named_children(statement) {
             if declarator.kind() == "variable_declarator" {

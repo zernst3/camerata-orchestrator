@@ -16,7 +16,7 @@ fn card(path: &str, member: &str, body: &str, value: &str) -> Vec<ArchViolation>
         "interface CardProps {{\n  {member};\n  text: string;\n}}\n\nexport function Card({{ tone, text }}: CardProps) {{\n{body}\n}}\n"
     );
     let caller = |name: &str| {
-        let up = "../".repeat(1);
+        let up = "../";
         let from = path.trim_start_matches("src/").trim_end_matches(".tsx");
         format!("import {{ Card }} from '{up}{from}';\nexport const {name} = () => <Card text=\"a\" tone={value} />;\n")
     };
