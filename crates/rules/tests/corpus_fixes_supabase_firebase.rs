@@ -228,3 +228,21 @@ async fn anon_signin_accepts_the_documented_helper_function() {
         &["none of them reference `is_anonymous` or call a helper that does"],
     );
 }
+
+/// The option of a callable counts as a check of the caller, and only of what it asks.
+#[tokio::test]
+async fn firebase_functions_auth_counts_a_policy_for_what_it_asks() {
+    let rule = rule("FIREBASE-FUNCTIONS-AUTH-1").await;
+    let text = required(&rule);
+    assert_says(&text, &["with an HttpsError or an `authPolicy` option"]);
+    // Unsafe: the documented helper, on a function that takes the user from the input.
+    assert_says(
+        &text,
+        &[
+            "`isSignedIn()` lets in every signed in user, so a function that takes a user's id \
+             from the input also compares it with `request.auth.uid`",
+            "An App Check token shows that the request comes from the app and does not identify \
+             the user",
+        ],
+    );
+}
