@@ -1,5 +1,5 @@
 id = "JAVA-RESOURCE-MANAGEMENT-1"
-version = 4
+version = 5
 title = "Resources (connections, streams, readers) are closed via try-with-resources or finally; never left to garbage collection"
 domain = "java"
 layer = "language"
@@ -7,7 +7,7 @@ enforcement = "mechanical"
 kind = "defect"
 inspectable = true
 default = true
-qualifies = "Enforced by static analysis (SpotBugs, Checkstyle, IntelliJ inspections) that flag unmanaged closeable resources and recommend try-with-resources. Conformance holds when every resource implementing AutoCloseable (Connection, Statement, Stream, Reader, Writer, etc.) is guarded by try-with-resources or an explicit finally close."
+qualifies = "Enforced by static analysis (SpotBugs, Checkstyle, IntelliJ inspections) that flag unmanaged closeable resources and recommend try-with-resources. Conformance holds when every AutoCloseable that holds an external handle and stays in the method that opened it is guarded by try-with-resources or an explicit finally close."
 verification = "grounded"
 
 [decision]
@@ -17,7 +17,7 @@ why = "Database connections, file handles and streams consume finite OS resource
 
 [[sources]]
 url = "https://spotbugs.readthedocs.io/en/stable/bugDescriptions.html#os-method-may-fail-to-close-stream-on-exception-os-open-stream"
-title = "SpotBugs: OS_OPEN_STREAM: Method may fail to close stream on exception"
+title = "SpotBugs: OS_OPEN_STREAM: Method may fail to close stream"
 linter = "SpotBugs: OS_OPEN_STREAM"
 
 [[sources]]
@@ -33,7 +33,7 @@ linter = "Error Prone: StreamResourceLeak"
 [[option]]
 id = "try-with-resources-or-finally"
 label = "close resources via try-with-resources or explicit finally block"
-directive = "Every resource that implements AutoCloseable (java.sql.Connection, java.nio.file.Files, java.io.Reader, etc.) is instantiated inside a try-with-resources statement or explicitly closed in a finally block. Code in a try block is guaranteed to have the resource closed if an exception is thrown. For resources that must outlive the try block, they are explicitly closed in a finally block or wrapped in a lifecycle manager."
+directive = "Every AutoCloseable that holds a file, socket or database handle and that the method opens and keeps (java.sql.Connection, the stream from Files.lines, a file Reader) is instantiated inside a try-with-resources statement or explicitly closed in a finally block. Code in a try block is guaranteed to have the resource closed if an exception is thrown. A resource that is returned, passed on or stored in a field is closed by its new owner. In-memory types such as StringWriter, ByteArrayOutputStream and a java.util.stream.Stream over a collection need no close."
 remediation = """
 Move the resource's instantiation into a try-with-resources statement (or an explicit finally block that closes it) so it is guaranteed to close even if an exception is thrown, rather than relying on an explicit close() call at the end of the method or on garbage collection. Verify by forcing an exception partway through the method and confirming the resource's close() still runs, for example by checking a connection pool does not leak connections under a fault-injection test.
 """

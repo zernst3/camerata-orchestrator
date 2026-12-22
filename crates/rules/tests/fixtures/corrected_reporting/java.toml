@@ -13,3 +13,11 @@ correct_text = "JPA entities, Spring @Configuration classes and beans that Sprin
 unsafe = "public class Money { private BigDecimal amount; private Currency currency; } with no setter and no subclass"
 unsafe_text = "Classes are marked final unless they are designed for extension or a framework has to subclass them."
 gone = ["immutable (unmodifiableList", "unless explicitly designed as base classes", "(Collections.unmodifiableList(...)"]
+
+[[case]]
+rule = "JAVA-RESOURCE-MANAGEMENT-1"
+correct = "String s = names.stream().collect(joining(\",\")); StringWriter w = new StringWriter(); InputStream open() { return new FileInputStream(f); }"
+correct_text = "In-memory types such as StringWriter, ByteArrayOutputStream and a java.util.stream.Stream over a collection need no close."
+unsafe = "Connection c = dataSource.getConnection(); c.prepareStatement(sql).executeUpdate(); c.close();"
+unsafe_text = "Every AutoCloseable that holds a file, socket or database handle and that the method opens and keeps"
+gone = ["java.nio.file.Files,", "Every resource that implements AutoCloseable", "every resource implementing AutoCloseable"]
