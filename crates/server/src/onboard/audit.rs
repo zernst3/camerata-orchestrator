@@ -693,61 +693,36 @@ pub(crate) fn build_rule_alternatives<'a>(
     out
 }
 
-/// What a client repository held that a first inspection does not honour.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub(crate) struct ClientSuppressions {
-    /// Inline `camerata:allow` waiver comments.
-    pub waivers: usize,
-    /// Entries of `.camerata/baseline.json`.
-    pub baseline_entries: usize,
-}
-
-impl ClientSuppressions {
-    /// Waivers plus baseline entries: the one number the package prints.
-    pub(crate) fn total(self) -> usize {
-        self.waivers + self.baseline_entries
-    }
-}
-
 /// A first inspection of a client repository. The baseline file and the waiver comments in that
 /// repository were written by someone else, so nothing in them closes a problem here: every row
 /// stays open (`active`) and the waivers and baseline entries are only counted, for the package
 /// to print. A baseline is honoured only on a re-inspection, and only one Cantus wrote; the
 /// engine puts no mark on a baseline it wrote (`suppression::baseline_entry` stamps the same
 /// fields a person's file has), so no baseline is honoured today. A waiver without a reason is
-/// not reported as a problem of its own: no waiver is read as one.
+/// not reported as a problem of its own: no waiver is read as one. The same holds for the tools'
+/// own comments and settings files ([`crate::client_suppressions`]): the tools were started so
+/// that they do not obey them, and they are counted and named with the rest.
 pub(crate) fn open_every_row_on_first_inspection(
     findings: &mut [Finding],
+    repo: &str,
     files: &[(String, String)],
-) -> ClientSuppressions {
-    use crate::suppression::{parse_inline_waivers, Baseline};
-    let waivers: usize = files
-        .iter()
-        .map(|(path, content)| parse_inline_waivers(path, content).len())
-        .sum();
-    let baseline_entries = files
-        .iter()
-        .find(|(p, _)| p == ".camerata/baseline.json")
-        .and_then(|(_, c)| serde_json::from_str::<Baseline>(c).ok())
-        .map_or(0, |b| b.entries.len());
+) -> Vec<crate::client_suppressions::SuppressionPlace> {
     for f in findings.iter_mut() {
         f.status = crate::finding_status::ACTIVE.to_string();
     }
-    ClientSuppressions {
-        waivers,
-        baseline_entries,
-    }
+    crate::client_suppressions::find(repo, files)
 }
 
-/// The first inspection of one repository: [`open_every_row_on_first_inspection`], and the count
-/// of what it found written to the scan ledger, which the package prints.
+/// The first inspection of one repository: [`open_every_row_on_first_inspection`], and what it
+/// found written to the scan ledger, which the package counts and names.
 pub(crate) fn record_first_inspection(
     findings: &mut [Finding],
+    repo: &str,
     files: &[(String, String)],
     ledger: &mut crate::scan_ledger::ScanLedger,
 ) {
-    let found = open_every_row_on_first_inspection(findings, files);
-    ledger.add_client_suppressions(found.total());
+    let found = open_every_row_on_first_inspection(findings, repo, files);
+    ledger.record_client_suppressions(found);
 }
 
 /// Classify a repo's findings against its suppressions (inline `camerata:allow` waivers
@@ -984,10 +959,19 @@ mod classify_tests {
         // only pass when the function itself reopens them.
         rows[0].status = crate::finding_status::CARRIED_BASELINE.to_string();
         rows[1].status = crate::finding_status::WAIVED_INLINE.to_string();
-        let found = open_every_row_on_first_inspection(&mut rows, &files);
-        assert_eq!(found.waivers, 1, "anti-vacuity: the waiver was parsed");
-        assert_eq!(found.baseline_entries, 1);
-        assert_eq!(found.total(), 2);
+        let found = open_every_row_on_first_inspection(&mut rows, "o/r", &files);
+        let entries = |kind| -> usize {
+            let of_kind = found.iter().filter(|p| p.kind == kind);
+            of_kind.map(|p| p.entries).sum()
+        };
+        use crate::client_suppressions::SuppressionKind;
+        assert_eq!(
+            entries(SuppressionKind::Waiver),
+            1,
+            "anti-vacuity: the waiver was parsed"
+        );
+        assert_eq!(entries(SuppressionKind::Baseline), 1);
+        assert_eq!(found.len(), 2);
         assert!(
             rows.iter().all(|r| r.status == "active"),
             "no client file closes a row on a first inspection: {rows:?}"
@@ -1004,8 +988,45 @@ mod classify_tests {
         let mut rows = vec![finding("R-TWO", "a.rs", 2, &[])];
         let mut ledger = crate::scan_ledger::ScanLedger::new();
         assert_eq!(ledger.client_suppressions_found(), 0);
-        record_first_inspection(&mut rows, &files, &mut ledger);
+        record_first_inspection(&mut rows, "o/r", &files, &mut ledger);
         assert_eq!(ledger.client_suppressions_found(), 1);
+        let named: Vec<String> = ledger
+            .client_suppression_places()
+            .iter()
+            .map(|p| p.named(false))
+            .collect();
+        assert_eq!(named, ["a.rs line 1 (camerata:allow)"]);
+    }
+
+    /// A tool's own comment and a file that steers a tool are counted and named too, over all the
+    /// repositories of the inspection.
+    #[test]
+    fn the_ledger_counts_the_tools_own_comments_and_files_too() {
+        let of = |path: &str, text: &str| vec![(path.to_string(), text.to_string())];
+        let mut ledger = crate::scan_ledger::ScanLedger::new();
+        for (repo, files) in [
+            (
+                "o/api",
+                of("app.py", "import os\nx = eval(y)  # noqa: S307\n"),
+            ),
+            (
+                "o/web",
+                of("osv-scanner.toml", "[[IgnoredVulns]]\nid = \"X\"\n"),
+            ),
+        ] {
+            record_first_inspection(&mut Vec::new(), repo, &files, &mut ledger);
+        }
+        assert_eq!(ledger.client_suppressions_found(), 2);
+        let places = ledger.client_suppression_places();
+        assert_eq!(places.len(), 2);
+        assert!(
+            places[0].named(true).starts_with("o/api: app.py line 2 ("),
+            "{places:?}"
+        );
+        assert!(
+            places[1].named(true).starts_with("o/web: osv-scanner.toml"),
+            "{places:?}"
+        );
     }
 }
 

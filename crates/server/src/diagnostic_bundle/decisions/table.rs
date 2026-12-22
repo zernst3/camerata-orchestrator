@@ -432,6 +432,16 @@ pub(super) fn build_standard() -> DecisionTable {
         ],
     );
     t.insert("ledger.client_suppressions_found", Node::Leaf(Number));
+    t.leaves(
+        "ledger.client_suppression_places[]",
+        &[
+            ("repo", Repo),
+            ("path", Path),
+            ("line", Number),
+            ("kind", Allowed),
+            ("entries", Number),
+        ],
+    );
     // (open) The design calls the values globs; the type holds the repos each rule is bound
     // to, so they get repo labels, and the keys (rule ids) the rule id class.
     t.insert("ledger.rule_scopes", Node::Keys(KeyClass::RuleId));

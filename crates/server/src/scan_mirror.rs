@@ -193,8 +193,9 @@ const CARGO_BUILD_FILES: &[&str] = &[
 ];
 
 /// What the code tools (semgrep, eslint, ruff, clippy) are given: the admitted set plus the Cargo
-/// files the build needs, and nothing else. A finding in any other file cannot exist, so it
-/// cannot reach the report. `Err` when the folder is a git repository whose list of committed
+/// files the build needs, and nothing else, less the files that tell a tool what to leave out
+/// ([`crate::client_suppressions::is_steering_file`]). A finding in any other file cannot exist,
+/// so it cannot reach the report. `Err` when the folder is a git repository whose list of committed
 /// files cannot be read (see [`dependency_files`]).
 pub fn code_tool_paths(
     ex: &ExtractedRepo,
@@ -207,6 +208,7 @@ pub fn code_tool_paths(
             .into_iter()
             .filter(|p| CARGO_BUILD_FILES.contains(&p.rsplit('/').next().unwrap_or(p.as_str()))),
     );
+    all.retain(|p| !crate::client_suppressions::is_steering_file(p));
     all.sort();
     all.dedup();
     Ok(all)
@@ -214,7 +216,8 @@ pub fn code_tool_paths(
 
 /// What osv-scanner is given: the admitted set plus every dependency file (manifest or lockfile),
 /// INCLUDING those inside noise folders such as `vendor/`, because a vulnerable package in a
-/// vendored lockfile must still be found. See [`dependency_files`], whose error it passes on.
+/// vendored lockfile must still be found. A file that tells osv-scanner what to leave out is not
+/// given to it. See [`dependency_files`], whose error it passes on.
 pub fn osv_paths(
     ex: &ExtractedRepo,
     root: &Path,
@@ -222,6 +225,7 @@ pub fn osv_paths(
 ) -> Result<Vec<String>, String> {
     let mut all = admitted_paths(ex);
     all.extend(dependency_files(root, scope)?);
+    all.retain(|p| !crate::client_suppressions::is_steering_file(p));
     all.sort();
     all.dedup();
     Ok(all)
@@ -1138,6 +1142,38 @@ mod tests {
             );
         }
         assert!(walk(m.path()).iter().all(|(_, ft)| !ft.is_symlink()));
+    }
+
+    /// The files that tell a tool what to leave out are in no mirror, in any folder and letter
+    /// case, committed or not. The reader still reads them, so they are counted and named.
+    #[test]
+    fn the_files_that_steer_a_tool_are_in_no_mirror() {
+        for git in [false, true] {
+            let (_outside, repo) = parity_fixture(git);
+            let steering = [
+                ".semgrepignore",
+                "osv-scanner.toml",
+                "web/OSV-Scanner.toml",
+                "web/.semgrepignore",
+            ];
+            for f in steering {
+                write(repo.path(), f, "src/\n");
+            }
+            let ex = extracted(repo.path());
+            for f in steering {
+                assert!(ex.files.iter().any(|(p, _)| p == f), "{f} is read");
+            }
+            let none = RepoScope::none();
+            for held in [
+                code_tool_paths(&ex, repo.path(), &none).unwrap(),
+                osv_paths(&ex, repo.path(), &none).unwrap(),
+            ] {
+                assert!(held.iter().any(|p| p == "src/acme-ok.js"), "{held:?}");
+                for f in steering {
+                    assert!(!held.iter().any(|p| p == f), "{f} held: {held:?}");
+                }
+            }
+        }
     }
 
     /// An outside-pointing link is in no mirror, code tool or osv.

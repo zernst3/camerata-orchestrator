@@ -159,3 +159,31 @@ fn the_package_says_how_many_client_waivers_and_baseline_entries_it_did_not_hono
         "{line}"
     );
 }
+
+#[test]
+fn the_package_names_the_places_of_the_client_exceptions_it_did_not_honour() {
+    let mut report = report_with(
+        vec![finding("SYN-B-1", "src/b.rs", 9, "high")],
+        vec!["SYN-B-1"],
+    );
+    let files: Vec<(String, String)> = (0..12)
+        .map(|n| (format!("src/a{n:02}.py"), "import os  # noqa\n".to_string()))
+        .collect();
+    let places = crate::client_suppressions::find("acme/web", &files);
+    report.ledger.record_client_suppressions(places);
+    let sealed = report.seal();
+    let reviewed = ReviewedReport::unreviewed(&sealed, &HashMap::new());
+    let json = build_report_json(&reviewed, None, &empty_opts());
+    assert_eq!(json.counts.other.client_suppressions_found, 12);
+    assert_eq!(json.counts.other.client_suppression_places.len(), 12);
+    let line = serde_json::to_value(&json.methodology).expect("json")["reconciliation"]
+        .as_str()
+        .unwrap_or_default()
+        .to_string();
+    assert!(
+        line.contains("12 waivers and baseline entries")
+            && line.contains("src/a00.py line 1 (noqa)")
+            && line.contains("and 2 more"),
+        "{line}"
+    );
+}

@@ -236,15 +236,32 @@ pub(crate) fn methodology_line(c: &ReportCounts, state: ReviewState) -> String {
     format!("{core} {review}{}", suppressions_sentence(c))
 }
 
-/// The sentence that says how many waivers and baseline entries the client's repository held and
-/// that none was honoured; empty when it held none.
+/// The sentence that says how many waivers (tool comments such as `noqa` included) and baseline
+/// entries the client's repository held, that none was honoured and where the first ones are;
+/// empty when it held none.
 pub(crate) fn suppressions_sentence(c: &ReportCounts) -> String {
     let found = c.other.client_suppressions_found;
     if found == 0 {
         return String::new();
     }
+    const NAMED: usize = 10;
+    let places = &c.other.client_suppression_places;
+    let mut list = places
+        .iter()
+        .take(NAMED)
+        .cloned()
+        .collect::<Vec<_>>()
+        .join(", ");
+    if places.len() > NAMED {
+        list.push_str(&format!(" and {} more", places.len() - NAMED));
+    }
+    let named = if list.is_empty() {
+        String::new()
+    } else {
+        format!(" Found in: {list}.")
+    };
     format!(
-        " The inspected code held {}; this first inspection did not honour them, so every problem they cover is open.",
+        " The inspected code held {}; this first inspection did not honour them, so every problem they cover is open.{named}",
         noun(found, "waiver or baseline entry", "waivers and baseline entries"),
     )
 }

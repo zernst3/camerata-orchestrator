@@ -51,6 +51,7 @@ pub mod client_lock;
 pub mod client_provenance;
 pub mod client_run_hold;
 pub mod client_source;
+pub mod client_suppressions;
 pub mod client_text;
 pub mod connections;
 /// H5: the three-pass consensus option (off by default).
@@ -1685,7 +1686,7 @@ pub fn router(state: AppState) -> Router {
             "/api/projects/:id/ruleset",
             get(export_project_ruleset).post(import_project_ruleset),
         )
-        .route("/api/projects/:id/reconcile", get(reconcile_project))
+        .route("/api/projects/:id/reconcile", post(reconcile_project))
         .route(
             "/api/projects/:id/emit",
             post(emit_project).layer(delivery_gate.clone()),

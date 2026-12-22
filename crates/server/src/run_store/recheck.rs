@@ -1631,7 +1631,7 @@ fn post_judge_steps(
         rows.len(),
         crate::scan_ledger::StageAccounting::default(),
     );
-    crate::onboard::audit::record_first_inspection(&mut rows, files, &mut report.ledger);
+    crate::onboard::audit::record_first_inspection(&mut rows, repo, files, &mut report.ledger);
     crate::severity_bounds::apply_scan_severity_bounds(&mut rows, corpus);
     crate::onboard::evidence_check::verify_and_record(
         &mut report.ledger,

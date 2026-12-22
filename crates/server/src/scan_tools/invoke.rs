@@ -145,7 +145,8 @@ fn tool_command(tool: ScanTool) -> &'static str {
     }
 }
 
-/// The `cargo clippy` argument vector: the selected lints as warnings, and every lint capped at
+/// The `cargo clippy` argument vector: the selected lints as warnings that no `allow` in the
+/// repository turns off (`--force-warn`, see [`ruff_args`]), and every lint capped at
 /// `warn` so the repository's own `#![deny(warnings)]` or `[lints]` deny settings cannot turn a
 /// lint into a build error. Without the cap such a repository would fail the run and every
 /// finding would be lost, while every lint still reports as a warning with it.
@@ -166,7 +167,7 @@ pub(super) fn clippy_args(selectors: &[String]) -> Vec<String> {
         } else {
             format!("clippy::{sel}")
         };
-        args.push("-W".into());
+        args.push("--force-warn".into());
         args.push(lint);
     }
     args
@@ -285,10 +286,14 @@ pub(super) fn clippy_killed() -> anyhow::Error {
 /// `--isolated`: ruff otherwise reads the client's own `pyproject.toml` / `ruff.toml`, which can
 /// change what the preview checks and which files it skips. Camerata's rule selection is the only
 /// configuration it should see.
+///
+/// `--ignore-noqa`: a `noqa` comment in the client's code hides nothing from an inspection. It is
+/// counted and named instead ([`crate::client_suppressions`]), as is every tool's own comment.
 pub(super) fn ruff_args(select: &str) -> Vec<String> {
     [
         "check",
         "--isolated",
+        "--ignore-noqa",
         "--no-respect-gitignore",
         "--no-cache",
         "--output-format",
@@ -307,10 +312,13 @@ pub(super) fn ruff_args(select: &str) -> Vec<String> {
 ///
 /// `--metrics=off`: semgrep's default sends anonymous usage metrics (rule ids and hashes, no
 /// code) to its vendor, which a client engagement must not do (D2).
+///
+/// `--disable-nosem`: a `nosemgrep` comment in the client's code hides nothing (see [`ruff_args`]).
 pub(super) fn semgrep_args(rules_dir: &str) -> Vec<String> {
     [
         "--sarif",
         "--metrics=off",
+        "--disable-nosem",
         "--no-git-ignore",
         "--config",
         rules_dir,

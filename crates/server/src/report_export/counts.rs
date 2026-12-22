@@ -176,6 +176,9 @@ pub struct OtherCounts {
     /// by a first inspection. The problems they cover are open.
     #[serde(default)]
     pub client_suppressions_found: usize,
+    /// The places of those, named by path, line and kind.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub client_suppression_places: Vec<String>,
 }
 
 /// The one rule for where a problem's severity lands in the counts and in the severity-by-effort
@@ -302,6 +305,12 @@ pub fn report_counts(
             rules_checked: report.provenance.audited_rule_ids.len(),
             rules_with_problems: 0,
             client_suppressions_found: report.ledger.client_suppressions_found(),
+            client_suppression_places: report
+                .ledger
+                .client_suppression_places()
+                .iter()
+                .map(|p| p.named(report.repos.len() > 1))
+                .collect(),
         },
     );
     counts.review.review_budget = report.tree.as_ref().map(|t| t.budget.budget);

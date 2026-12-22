@@ -4201,7 +4201,7 @@ pub async fn audit_repos_with_llm_controlled(
                 // Zach's ruling: a first inspection does not honour a baseline file or waiver
                 // comments found in the client's repository. The rows stay open and the package
                 // prints how many it found.
-                record_first_inspection(&mut repo_findings, &files, &mut pipeline_ledger);
+                record_first_inspection(&mut repo_findings, spec, &files, &mut pipeline_ledger);
                 // Corpus-authored severity bounds (`min_severity` floor, `max_severity` ceiling,
                 // `deviation_ceiling`), applied to the LIVE findings so the triage view shows
                 // the same severity the PDF/xlsx will bill. Before this, the bounds ran only at

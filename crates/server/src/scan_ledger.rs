@@ -712,10 +712,14 @@ pub struct ScanLedger {
     /// `None` for a full scan.
     #[serde(default)]
     incremental: Option<IncrementalCarry>,
-    /// Waiver comments and baseline entries found in the client's repositories and not honoured
-    /// by this first inspection. Added up over the repos. Printed once, in the counts.
+    /// Waiver comments, tool comments and baseline entries found in the client's repositories and
+    /// not honoured by this first inspection. Added up over the repos. Printed once, in the counts.
     #[serde(default)]
     client_suppressions_found: usize,
+    /// Where those were found, in the order the files were read. `serde(default)` so an older
+    /// ledger, which has the count alone, still loads.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    client_suppression_places: Vec<crate::client_suppressions::SuppressionPlace>,
     /// The repos each selected rule is bound to, by upper-cased rule id. An empty list is a
     /// project-level rule, which applies to every repo. A rule with no record here is read as
     /// applying everywhere, so a repo with nothing recorded for it is "not reviewed", never
@@ -2389,6 +2393,20 @@ impl ScanLedger {
     /// Add what one repository held: waiver comments and baseline entries that were not honoured.
     pub fn add_client_suppressions(&mut self, found: usize) {
         self.client_suppressions_found += found;
+    }
+
+    /// Record what one repository held, count and places.
+    pub fn record_client_suppressions(
+        &mut self,
+        places: Vec<crate::client_suppressions::SuppressionPlace>,
+    ) {
+        self.add_client_suppressions(places.iter().map(|p| p.entries).sum());
+        self.client_suppression_places.extend(places);
+    }
+
+    /// Where the waivers, tool comments and baseline entries of the client were found.
+    pub fn client_suppression_places(&self) -> &[crate::client_suppressions::SuppressionPlace] {
+        &self.client_suppression_places
     }
 
     /// Waivers and baseline entries found in the client's repositories and not honoured.

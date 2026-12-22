@@ -2838,6 +2838,16 @@ into one row) looks exactly like a detection miss. Five guarantees were added on
   pair-merges with ANY member; every wrong-fusion guard still applies per pair,
   and group formation stays deterministic (greedy, first-seen order).
 
+**A first inspection obeys no request for silence.** `client_suppressions::find` lists every place in
+the client's repository that asks a check to stay quiet: `camerata:allow` waivers, the baseline file,
+the tools' own comments (`nosemgrep`, `noqa`, `eslint-disable` and `eslint <rule>: ...`,
+`allow(clippy::...)`) and the two files that steer a tool (`.semgrepignore`, `osv-scanner.toml`).
+The tools do not obey them: ruff runs with `--ignore-noqa`, semgrep with `--disable-nosem`, eslint
+with `--no-inline-config` and clippy with `--force-warn`, and the two files are left out of the
+private copy the tools run on. The ledger keeps the count (`client_suppressions_found`) and the
+places (`client_suppression_places`), and the package's counts sentence names the first ten by path,
+line and kind. Semgrep's own built-in ignore list still applies.
+
 **Suppression (the baseline ratchet):** a finding is suppressed when it matches an
 accepted-debt record; only `Active` findings drive gate enforcement. `suppression.rs`
 (`camerata-server`) owns this, and `classify_one(finding, inline_waivers, baseline)`
@@ -5123,6 +5133,16 @@ of the repos in this inspection: " among several. The notes that already name
 their repository ("found no lockfiles in", "timed out after N s for" and the
 #591 "did not run on") get no second name. Pinned by
 `release_gate/other_osv_note_repo_tests.rs`.
+
+**Requirements lines that leave the repository.** A requirements file can include another
+(`-r`, `-c` and their long forms). `dep_audit::outside_includes::blank_in` reads the requirements
+files of the private copy before `osv-scanner` starts, follows the includes that stay inside the
+repository and blanks every line whose file is outside it (a path that climbs past the root, an
+absolute path, a home folder path or a URL with a path). The line stays empty, so line numbers do
+not move, and the checkout is never changed. The audit's note then reads "A requirements file names
+a file outside the repository, which is not read, so the packages listed there were not checked:
+app/requirements.txt.", takes the "In acme/api: " prefix like the notes above and is never read as a
+clean audit. If the files cannot be checked the audit does not run and says so.
 
 The code tools' private-copy note (`scan_mirror::MIRROR_NOTE_TOOL`, the files
 that could not be copied into the private copy semgrep, eslint, ruff and clippy
@@ -13085,7 +13105,7 @@ calls `POST /api/projects/:id/emit-local`, sending the three cascading toggles (
 branch → Push to GitHub → Open a PR). The old separate "Emit ruleset to repos (re-emit)" PR button
 is removed. The label switches to "Emitting..." while in flight.
 
-The Rules view also exposes **"Reconcile with repos"** (`GET /api/projects/:id/reconcile`,
+The Rules view also exposes **"Reconcile with repos"** (`POST /api/projects/:id/reconcile`,
 `reconcile_project`), which reads each repo's emitted gate config (local working copy first, then
 the GitHub governance branch) via `crate::reconcile::reconcile_repos_local`, then `adopt_from_applied`
 mirrors the discovered base selections and merges custom rules back into project state.

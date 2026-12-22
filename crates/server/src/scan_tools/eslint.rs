@@ -173,6 +173,9 @@ pub fn eslint_args_ignoring_links(
         // source, so the baseline cannot reach the output (see also
         // [`keep_selected_eslint_findings`], which enforces the same on what is parsed).
         "--quiet".to_string(),
+        // An `eslint-disable` comment in the client's code hides nothing from an inspection; it is
+        // counted and named instead ([`crate::client_suppressions`]).
+        "--no-inline-config".to_string(),
     ];
     for sel in runnable_selectors {
         args.push("--rule".to_string());
