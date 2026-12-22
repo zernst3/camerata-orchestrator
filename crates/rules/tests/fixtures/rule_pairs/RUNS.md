@@ -103,6 +103,8 @@ fix, where any finding counts as wrong. ARCH-API-DTOS-1 is off unless a project 
 | b11-5 | B11/flask_whole_database_error | PYTHON-FLASK-ERROR-HANDLERS-1<br>PYTHON-NO-BARE-EXCEPT-1 | low ARCH-NO-LEAKY-ERROR-DETAILS-1 at `shop/errors.py:16` |
 | c1-1 | C1/customers_in_the_migration |  | ARCH-EXPAND-CONTRACT-1 at `supabase/migrations/20260901090000_customers.sql:9` |
 | c1-2 | C1/grants_in_the_migration | ARCH-EXPAND-CONTRACT-1<br>PROC-MIGRATION-ROLE-GRANTS-1<br>PROC-PERMISSION-CONFIG-1 |  |
+| c2-1 | C2/grants_in_the_seed_script | PROC-PERMISSION-CONFIG-1<br>PROC-MIGRATION-ROLE-GRANTS-1 |  |
+| c2-2 | C2/role_let_in_by_code |  | PROC-PERMISSION-CONFIG-1 at `lib/refunds.ts:5` |
 | m3-1 | M3/function_everybody_calls |  | SUPABASE-FUNC-PRIVILEGED-NO-AUTHZ-1 at `supabase/migrations/20260901090000_audit.sql:13` |
 | m3-2 | M3/function_only_the_server_calls | SQL-PRIVILEGED-WRITE-AUDIT-1<br>SUPABASE-FUNC-PRIVILEGED-NO-AUTHZ-1<br>ARCH-WEBHOOK-EVENT-DEDUP-1 |  |
 | m3-3 | M3/role_changed_without_a_trace |  | SQL-PRIVILEGED-WRITE-AUDIT-1 at `lib/members.ts:5` |
