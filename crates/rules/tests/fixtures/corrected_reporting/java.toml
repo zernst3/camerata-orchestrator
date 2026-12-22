@@ -38,3 +38,12 @@ correct_text = "or having set batch or subselect fetching for it (@BatchSize, hi
 unsafe = "for (Order o : orders.findAll()) { total += o.getItems().size(); }"
 unsafe_text = "Service or domain code does not traverse a LAZY association in a loop"
 gone = ["via fetch joins or @EntityGraph;", "for @ManyToOne which defaults to EAGER", "OSIV is disabled in this project"]
+
+[[case]]
+rule = "JAVA-SPRING-TRANSACTIONAL-SERVICE-LAYER-1"
+correct = "@Transactional(readOnly = true) interface OrderRepository extends JpaRepository<Order, Long> { } called from a @Transactional service"
+correct_text = "A repository may, as Spring Data's own base class does, but it does not replace the transaction on the service."
+unsafe = "@RestController class OrderController { @Transactional @PostMapping(\"/orders\") Order create() { ... } }"
+unsafe_text = "@Transactional is applied on @RequestMapping methods in @RestController classes."
+unsafe_in = "transactional-on-controller"
+gone = ["@RestController and @Repository classes do not carry", "remove it from the controller and repository", "send a welcome email", "repositories do not own transactions"]
