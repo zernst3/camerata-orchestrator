@@ -1,34 +1,34 @@
 id = "PYTHON-TESTING-FIXTURES-CONFTEST-1"
-version = 3
-title = "Shared test setup lives in conftest.py fixtures, not in setUp helpers or module-level globals"
+version = 4
+title = "Shared pytest setup lives in conftest.py fixtures, not in copied setup code or module-level globals"
 domain = "python:testing"
 layer = "language"
 enforcement = "structured"
 kind = "defect"
 inspectable = true
 default = true
-qualifies = "Conformance holds when reusable test setup is expressed as @pytest.fixture functions in a conftest.py file at the appropriate scope level (top-level for all tests, subdirectory for a subset); fixtures declare their teardown via yield; test functions receive shared setup by naming the fixture as a parameter. Fails when tests copy-paste setup code, use module-level globals for shared state, or call helper functions directly from test bodies in ways that duplicate teardown logic."
+qualifies = "Conformance holds when reusable test setup is expressed as @pytest.fixture functions in a conftest.py file at the appropriate scope level (top-level for all tests, subdirectory for a subset); fixtures declare their teardown via yield; test functions receive shared setup by naming the fixture as a parameter. A suite built on unittest.TestCase or Django TestCase classes, with setUp and tearDown, conforms too: pytest runs it and supports both styles. Fails when tests copy-paste setup code, use module-level globals for shared state, or call helper functions directly from test bodies in ways that duplicate teardown logic."
 verification = "grounded"
 
 [decision]
 question = "How should reusable test setup and teardown be organized across test files?"
 default = "fixtures-in-conftest"
-why = "pytest's fixture system is designed to replace both the manual setUp/tearDown methods of unittest.TestCase and ad-hoc module-level helper functions. Fixtures are explicit (test functions declare what they need as parameters), modular (each fixture has a single responsibility), and composable (fixtures can request other fixtures). The conftest.py file is pytest's mechanism for sharing fixtures across test modules within a directory: any fixture defined in a conftest.py is automatically available to every test file in that directory tree without an import. Fixture scope (function, module, session) controls lifetime: expensive resources are created once at the session or module level and shared safely. Teardown declared after a yield runs in reverse-creation order, preventing resource leaks even when tests fail. Duplicating setup in each test body or using module globals for shared state bypasses all of this, making teardown fragile and setup logic hard to maintain."
+why = "pytest's fixture system offers an alternative to the setUp/tearDown methods of unittest.TestCase and to ad-hoc module-level helper functions. pytest keeps supporting the xunit style and says both styles can be mixed, so a TestCase suite is a valid choice. Fixtures are explicit (test functions declare what they need as parameters), modular (each fixture has a single responsibility), and composable (fixtures can request other fixtures). The conftest.py file is pytest's mechanism for sharing fixtures across test modules within a directory: any fixture defined in a conftest.py is automatically available to every test file in that directory tree without an import. Fixture scope (function, module, session) controls lifetime: expensive resources are created once at the session or module level and shared safely. Teardown declared after a yield runs in reverse-creation order, preventing resource leaks even when tests fail. Duplicating setup in each test body or using module globals for shared state bypasses all of this, making teardown fragile and setup logic hard to maintain."
 
 [[option]]
 id = "fixtures-in-conftest"
 label = "shared fixtures in conftest.py; teardown via yield"
-directive = "All reusable test setup is written as @pytest.fixture functions. Fixtures that are used by tests in more than one module are placed in a conftest.py file at the lowest directory level that contains all consuming tests. Directory-specific fixtures go in that directory's conftest.py; project-wide fixtures go in tests/conftest.py. Teardown code is placed after a yield in the fixture body (not in a try/finally or addfinalizer unless exceptional circumstances require it). Fixtures are scoped to function by default; set scope='module' or scope='session' only for expensive resources that are safe to share. Test functions name their fixtures as parameters; pytest injects the fixture return value automatically."
+directive = "In a suite written for pytest, all reusable test setup is written as @pytest.fixture functions. A suite built on `unittest.TestCase` or Django `TestCase` classes keeps its setUp, tearDown and setUpTestData methods. Fixtures that are used by tests in more than one module are placed in a conftest.py file at the lowest directory level that contains all consuming tests. Directory-specific fixtures go in that directory's conftest.py; project-wide fixtures go in tests/conftest.py. Teardown code is placed after a yield in the fixture body (not in a try/finally or addfinalizer unless exceptional circumstances require it). Fixtures are scoped to function by default; set scope='module' or scope='session' only for expensive resources that are safe to share. Test functions name their fixtures as parameters; pytest injects the fixture return value automatically."
 remediation = """
-Convert the setUp/tearDown method or module-level global into a @pytest.fixture function, using yield for teardown and move it into a conftest.py at the lowest directory level shared by all the tests that use it. Verify by confirming the fixture is available to sibling test modules without an explicit import and that its teardown runs even when the test fails.
+Convert the copied setup code or module-level global into a @pytest.fixture function, using yield for teardown and move it into a conftest.py at the lowest directory level shared by all the tests that use it. Verify by confirming the fixture is available to sibling test modules without an explicit import and that its teardown runs even when the test fails.
 """
 why = "Explicit, modular, composable; teardown is guaranteed; no duplication; fixture scope controls sharing safely."
 
 [[option]]
 id = "setup-teardown-methods"
 violates = true
-label = "setUp / tearDown methods on TestCase classes"
-directive = "Tests are organized as unittest.TestCase subclasses with setUp and tearDown methods for setup and cleanup."
+label = "new setUp / tearDown classes inside a pytest fixture suite"
+directive = "New tests are written as unittest.TestCase subclasses with setUp and tearDown methods in a suite that otherwise shares setup through pytest fixtures."
 why = "setUp and tearDown methods cannot be injected, composed or scoped, so expensive state is rebuilt for every test and sharing between test classes has to be expressed through inheritance rather than by naming a fixture. The methods still run under pytest, so existing tests need not be rewritten, but new tests written this way opt out of the mechanism the rest of the suite depends on."
 
 [[option]]
@@ -45,3 +45,7 @@ title = "pytest: How to use fixtures (conftest.py, scope, yield teardown)"
 [[sources]]
 url = "https://docs.pytest.org/en/stable/explanation/fixtures.html"
 title = "pytest: About fixtures (explicitness, modularity, composability)"
+
+[[sources]]
+url = "https://docs.pytest.org/en/stable/how-to/unittest.html"
+title = "pytest: How to use unittest-based tests with pytest"

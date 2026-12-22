@@ -1,5 +1,5 @@
 id = "PYTHON-TESTING-NO-FLAKY-1"
-version = 4
+version = 5
 title = "Tests are deterministic: no time, random or external-state dependencies without explicit control"
 domain = "python:testing"
 layer = "language"
@@ -7,20 +7,20 @@ enforcement = "structured"
 kind = "defect"
 inspectable = true
 default = true
-qualifies = "Conformance holds when every test either (a) mocks or overrides all sources of non-determinism (datetime.now, random, uuid4, network, filesystem) before acting, or (b) uses deterministic seeding/fakes so the same inputs always produce the same assertions. Fails when a test passes or fails depending on wall-clock time, random values, test execution order or external system state."
+qualifies = "Conformance holds when every test controls every source of non-determinism its assertions depend on (datetime.now, random, uuid4, network, shared files), by a mock, a seed, a fake or state that a fixture creates, so the same inputs always produce the same assertions. A `tmp_path` file, a fixture-made database and a generated value no assertion looks at are fine. Fails when a test passes or fails depending on wall-clock time, random values, test execution order or external system state."
 verification = "grounded"
 
 [decision]
 question = "How must tests handle non-deterministic inputs such as time, randomness and external state?"
 default = "mock-nondeterminism"
-why = "pytest's flaky-test explanation describes a flaky test as one that fails intermittently and seems to behave non-deterministically, passing sometimes and failing sometimes with no clear reason. The documentation identifies the root cause as insufficient environment isolation: the test relies on some system state that is not being appropriately controlled, so the test environment is not sufficiently isolated. Non-deterministic inputs (wall-clock time via datetime.now(), random.random(), uuid4(), network responses and filesystem contents) are by definition uncontrolled external state. A test that asserts on an uncontrolled value can only pass by coincidence. The remedy is to make all non-deterministic sources injectable (pass a clock, a random seed, or a fake repository as a parameter or fixture) and replace them in tests with controlled fakes or mocks. Test ordering is a separate axis: pytest documentation recommends running the suite with pytest-randomly to expose tests that accidentally depend on execution order, indicating hidden shared state."
+why = "pytest's flaky-test explanation describes a flaky test as one that fails intermittently and seems to behave non-deterministically, passing sometimes and failing sometimes with no clear reason. The documentation identifies the root cause as insufficient environment isolation: the test relies on some system state that is not being appropriately controlled, so the test environment is not sufficiently isolated. Non-deterministic inputs (wall-clock time via datetime.now(), random.random(), uuid4(), network responses and the contents of shared files) are uncontrolled external state unless the test sets them up itself. A test that asserts on an uncontrolled value can only pass by coincidence. The remedy is to make all non-deterministic sources injectable (pass a clock, a random seed, or a fake repository as a parameter or fixture) and replace them in tests with controlled fakes or mocks. Test ordering is a separate axis: pytest documentation lists pytest-randomly as a plugin that can help expose tests that accidentally depend on execution order, indicating hidden shared state."
 
 [[option]]
 id = "mock-nondeterminism"
-label = "mock or inject all non-deterministic sources; tests must pass in any order"
-directive = "Do not call datetime.datetime.now(), time.time(), random.random(), uuid.uuid4() or any network or filesystem API directly inside the production code under test without making it injectable. In tests, replace these sources: use monkeypatch or unittest.mock.patch to freeze time, seed random with a fixed value, provide deterministic UUIDs and stub external I/O. Tests must not assume any particular file-system state on CI that is not created by a fixture. Tests must not depend on execution order: each test arranges its own preconditions and cleans up after itself (via fixture teardown or monkeypatch auto-revert). If a test fails intermittently, treat it as a P1 bug: quarantine it (pytest.mark.skip with a tracking-issue reference) rather than ignoring it."
+label = "control every non-deterministic source an assertion depends on; tests must pass in any order"
+directive = "Every source of non-determinism (datetime.datetime.now(), time.time(), random.random(), uuid.uuid4(), a remote service) whose value can change the outcome of an assertion is controlled by the test: use monkeypatch or unittest.mock.patch to freeze time, seed random with a fixed value, provide deterministic UUIDs and stub remote calls. A value that no assertion depends on may stay live. A file under `tmp_path` and a database that a fixture creates and resets are controlled already. An integration test may talk to a real service that its own setup starts, such as a database in a container. Tests must not assume any particular file-system state on CI that is not created by a fixture. Tests must not depend on execution order: each test arranges its own preconditions and cleans up after itself (via fixture teardown or monkeypatch auto-revert). If a test fails intermittently, treat it as a P1 bug: quarantine it (pytest.mark.skip with a tracking-issue reference) rather than ignoring it."
 remediation = """
-Make the production code's non-deterministic call (datetime.now(), random.random(), uuid.uuid4() or a network/filesystem call) injectable and replace it in the test with monkeypatch or unittest.mock.patch so the test controls the value. Verify by running the test suite repeatedly and in a randomized order, confirming no test's outcome depends on wall-clock time, randomness or execution order.
+Find the non-deterministic value the assertion depends on (datetime.now(), random.random(), uuid.uuid4() or a remote call) and control it in the test with monkeypatch, unittest.mock.patch, a seed or a fixture that creates the state. Verify by running the test suite repeatedly and in a randomized order, confirming no test's outcome depends on wall-clock time, randomness or execution order.
 """
 why = "A deterministic suite is a trustworthy suite; intermittent failures erode confidence in CI and obscure real regressions."
 
@@ -28,7 +28,7 @@ why = "A deterministic suite is a trustworthy suite; intermittent failures erode
 id = "allow-nondeterminism"
 violates = true
 label = "allow tests to call live time/random/network without control"
-directive = "Tests may call datetime.now(), random or real network endpoints directly; flaky failures are investigated only when they recur frequently."
+directive = "Tests assert on values that depend on datetime.now(), random or remote network endpoints nobody controls; flaky failures are investigated only when they recur frequently."
 why = "Produces a suite that can and will fail for reasons unrelated to the code under test; erodes CI signal and blocks PRs on noise."
 
 [[sources]]

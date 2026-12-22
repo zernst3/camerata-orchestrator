@@ -1,5 +1,5 @@
 id = "PYTHON-DJANGO-ORM-PARAMETERIZED-1"
-version = 4
+version = 5
 title = "Django ORM queries use parameters; raw SQL with f-strings or .extra() is forbidden"
 domain = "python:django"
 layer = "framework"
@@ -7,7 +7,7 @@ enforcement = "mechanical"
 kind = "defect"
 inspectable = true
 default = true
-qualifies = "Enforced by Bandit (B608), Semgrep, or Ruff (S608) scanning for f-strings, `%`-formatting, `.format()`, or string concatenation feeding a value into `.raw(...)`, `.extra(...)` or `cursor.execute(...)`. Conformance holds when the CI gate runs and any parameterized-via-interpolation SQL site fails; it fails when no SQL-injection lint covers Django-specific raw query APIs."
+qualifies = "Enforced by Bandit, Ruff or Semgrep looking for f-strings, `%`-formatting, `.format()` or string concatenation that builds SQL (Bandit B608, Ruff S608), with separate lints for `.extra()` (B610, S610) and `RawSQL` (B611, S611). Ruff has none of its three on by default, so the project selects them. Conformance holds when the CI gate runs and any parameterized-via-interpolation SQL site fails; it fails when no SQL-injection lint covers Django-specific raw query APIs."
 verification = "grounded"
 
 [decision]
@@ -44,11 +44,23 @@ url = "https://docs.djangoproject.com/en/6.0/topics/db/sql/"
 title = "Django docs: Performing raw SQL queries (params argument, cursor.execute parameterization)"
 
 [[sources]]
-url = "https://docs.astral.sh/ruff/rules/hardcoded-sql-expression/"
-title = "Ruff S608: hardcoded-sql-expression"
+url = "https://docs.astral.sh/ruff/rules/suspicious-sql-string-construction/"
+title = "Ruff S608: suspicious-sql-string-construction"
 linter = "Ruff: S608"
 
 [[sources]]
 url = "https://bandit.readthedocs.io/en/latest/plugins/b608_hardcoded_sql_expressions.html"
 title = "Bandit B608: hardcoded_sql_expressions"
 linter = "Bandit: B608"
+
+[[sources]]
+url = "https://docs.astral.sh/ruff/rules/django-extra/"
+title = "Ruff S610: django-extra"
+
+[[sources]]
+url = "https://docs.astral.sh/ruff/rules/django-raw-sql/"
+title = "Ruff S611: django-raw-sql"
+
+[[sources]]
+url = "https://bandit.readthedocs.io/en/latest/plugins/b610_django_extra_used.html"
+title = "Bandit B610: django_extra_used"

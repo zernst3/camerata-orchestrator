@@ -1,7 +1,7 @@
 //! `BrowserProviderChecker`: deterministic detection of `AI-APP-NO-BROWSER-PROVIDER-CALLS-1`
 //! (#371), a model provider key that ships to the browser because client code calls the provider
 //! itself. Grounded in the OpenAI and Anthropic TypeScript SDK docs (the `dangerouslyAllowBrowser`
-//! option), the Gemini JavaScript SDKs (#810), OWASP LLM02:2025, OWASP LLM10:2025 and CWE-522;
+//! option), the Gemini JavaScript SDKs (#810), OWASP LLM02:2026, OWASP LLM06:2026 and CWE-522;
 //! see `crates/rules/principles/ai-app/ai-app-no-browser-provider-calls-1.toml`.
 //!
 //! # The three cases
