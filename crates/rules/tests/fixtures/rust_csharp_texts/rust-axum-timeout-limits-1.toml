@@ -1,0 +1,13 @@
+rule = "RUST-AXUM-TIMEOUT-LIMITS-1"
+
+[[silent]]
+code = "Router::new().route(\"/orders\", post(create)).layer(TimeoutLayer::with_status_code(StatusCode::REQUEST_TIMEOUT, Duration::from_secs(30))) // Json body, default limit"
+because = "Leaving the 2 MB default in place is fine"
+
+[[reported]]
+code = ".layer(DefaultBodyLimit::disable())"
+because = "disables the default body limit"
+
+[[reported]]
+code = "async fn upload(body: Body) { let mut s = body.into_data_stream(); while let Some(c) = s.next().await { ... } }"
+because = "reads raw body streams without a `RequestBodyLimitLayer`"
