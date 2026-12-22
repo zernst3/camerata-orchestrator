@@ -1,5 +1,4 @@
 {
-  // Pushed to the production project with `supabase config push`.
   "project_id": "acme-app",
   "auth": {
     "email": {

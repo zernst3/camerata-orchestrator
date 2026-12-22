@@ -1,8 +1,8 @@
+// app/api/payout-account/route.ts
 import { createClient } from "@supabase/supabase-js";
 
 const supabase = createClient(process.env.SUPABASE_URL!, process.env.SUPABASE_PUBLISHABLE_KEY!);
 
-// A route handler on the server that changes where a team's money is paid out.
 export async function POST(request: Request) {
   const jwt = request.headers.get("authorization")?.replace("Bearer ", "") ?? "";
   const { data: caller } = await supabase.auth.getClaims(jwt);
