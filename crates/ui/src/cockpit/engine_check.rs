@@ -37,7 +37,7 @@ use camerata_ui_core::triage::{FocusMove, KeyMods, PaneFocus};
 use dioxus::prelude::*;
 
 use super::scan::kind_chip_parts;
-use super::tree::{DoorRequest, ShellRefresh};
+use super::tree::{DoorRequest, SharedReads, ShellRefresh};
 
 /// The DOM id of the lane's focusable region. Tabbing into it arms the keys.
 pub(crate) const ENGINE_REGION_ID: &str = "camerata-engine-region";
@@ -766,13 +766,20 @@ pub(crate) fn EngineHost() -> Element {
         }
     });
 
+    let reads = use_hook(SharedReads::default);
     let reload = use_callback({
         let api = api.clone();
         move |()| {
             let api = api.clone();
+            let reads = reads.clone();
+            let ticket = reads.borrow_mut().ask("engine check");
             loading.set(true);
             spawn(async move {
-                match api.reads.engine_check().await {
+                let answer = api.reads.engine_check().await;
+                if !reads.borrow().is_latest(&ticket) {
+                    return;
+                }
+                match answer {
                     Ok(l) => {
                         lane.set(Some(l));
                         error.set(None);

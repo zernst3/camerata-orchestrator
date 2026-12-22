@@ -1222,6 +1222,19 @@ impl Stack {
         Self::open_with(seed, None, prepare, Mount::App)
     }
 
+    /// [`Self::open_app`], with the proxy holding every request whose path ends with `ends_with`
+    /// for `delay` before it reaches the server, as [`Self::open_holding`] does for the review
+    /// lanes.
+    #[allow(dead_code)]
+    pub fn open_app_holding(seed: Seed, ends_with: &str, delay: Duration) -> Self {
+        Self::open_with(
+            seed,
+            Some((ends_with.to_string(), delay)),
+            |_| {},
+            Mount::App,
+        )
+    }
+
     /// The same as [`Self::open`], with the proxy holding every read whose path ends with
     /// `ends_with` for `delay` before it reaches the server. It makes a boot read land late on
     /// purpose, so a test can show that [`Self::open`] still waits for it.
@@ -1963,6 +1976,17 @@ impl Stack {
             .unwrap_or_else(|e| panic!("cannot read {}: {e}", path.display()));
         serde_json::from_str(&text)
             .unwrap_or_else(|e| panic!("{} is not JSON: {e}", path.display()))
+    }
+
+    /// Wait until the server's own file `name` satisfies `ready`: a write the screen has already
+    /// shown reaches the store in requests of its own.
+    #[allow(dead_code)]
+    pub fn wait_for_store(&self, what: &str, name: &str, ready: impl Fn(&Value) -> bool) {
+        self.wait_on_state(
+            what,
+            || self.try_store(name).is_some_and(|held| ready(&held)),
+            || format!("the {name} store holds {:?}", self.try_store(name)),
+        );
     }
 
     /// [`Self::store`], or `None` when the file is missing or not JSON: for a failure message,

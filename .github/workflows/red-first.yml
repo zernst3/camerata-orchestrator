@@ -55,12 +55,17 @@ concurrency:
 permissions:
   contents: read
 
+# The runner pool (#1569): both jobs also wait in lane-small, shared with Script tests, one job at
+# a time. Only while the repository variable RUNNER_LANES is `on`; see ci.yml.
 jobs:
   # Finds the PR's issue and keeps it only when it has the check:script label. Holds the read-only
   # token for `gh`; checks out no PR code at all, only the grading code (grader/, see below).
   resolve:
     name: Find the check:script spec
     runs-on: ubuntu-latest
+    concurrency:
+      group: ${{ vars.RUNNER_LANES != 'on' && format('free-{0}-resolve', github.run_id) || 'lane-small' }}
+      queue: max
     permissions:
       contents: read
       pull-requests: read
@@ -101,6 +106,9 @@ jobs:
     needs: resolve
     if: ${{ needs.resolve.outputs.applies == 'true' }}
     runs-on: ubuntu-latest
+    concurrency:
+      group: ${{ vars.RUNNER_LANES != 'on' && format('free-{0}-red-first', github.run_id) || 'lane-small' }}
+      queue: max
     timeout-minutes: 120
     permissions:
       contents: read
