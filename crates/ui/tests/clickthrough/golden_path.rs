@@ -4,12 +4,13 @@
 //! judgments answering every model pass.
 //!
 //! The path is a list of named step functions, one per step of the issue, run in order by the one
-//! test. A step that does not work today is not faked: a clearly marked `STEP MARKER` comment sits
-//! where its story adds its own step function and its call. The stories that fill the markers are
-//! #1184 (A0 packaged app), #1186 (A3 clone by URL), #1187 (A4 a failed
-//! Propose rules), #1188 (A7 crash and resume), #1133 (A8 every major problem decided), #1129 (A9a
-//! the client text says "inspection" everywhere), #1159 (A9b a deterministic only inspection
-//! exports with no key) and #1189 (A10 open an earlier inspection after a restart).
+//! test. It adds its repository by GitHub address (A3, #1186), meets a failed Propose rules and its
+//! Retry (A4, #1187), decides every major problem (A8, #1133), reads that the client text never
+//! says "scan" (A9a, #1129) and, after the export, quits the app, opens it again and exports the
+//! same inspection again (A10, #1189). A step this path cannot walk is not faked: a clearly marked
+//! `STEP MARKER` comment says where it is proved instead. Those are #1184 (A0 the packaged app),
+//! #1188 (A7 a crash, which needs a server in a process of its own) and #1159 (A9b a deterministic
+//! only inspection exports with no key).
 //!
 //! The place src/config/storage.rs:6 holds two critical rules, both held. The path merges the one
 //! marked "Possible duplicate" (SEC-NO-VENDOR-TOKEN-1) into its carrier (SEC-NO-HARDCODED-SECRETS-1)
@@ -23,6 +24,10 @@
 
 use serde_json::{json, Value};
 
+use camerata_server::add_by_url::test_remote::{Access, TestRemote};
+use camerata_server::client_source::remote::GitRemotes;
+
+use super::app_server::{give_next_server, NextServer};
 use super::full_app::INSPECTION;
 use super::support::{
     get_json, js_str, made_up_secret, Screen, Seed, SeededProject, Stack, PROJECTS_HOME,
@@ -124,42 +129,35 @@ struct Path {
 
 #[test]
 fn the_golden_path() {
-    let stack = Stack::open_app(Seed::FreshApp);
+    let remote = TestRemote::start(Access::Public);
+    let home = tempfile::tempdir().expect("a home folder");
+    let mut stack = open_the_fresh_app(&remote, home.path());
 
     step_1_open_a_fresh_app(&stack);
-    // STEP MARKER A0 (#1184): the packaged app and its keychain approval. Add
-    // `step_0_the_packaged_app` before step 1.
+    // STEP MARKER A0 (#1184): the packaged app and its keychain approval. A bundle only opens on a
+    // Mac, so `scripts/check-app.sh` proves it there after every build.
     let path = step_2_settings_and_create_the_project(&stack);
     // A1 (#1185) is step 2: the Anthropic key is entered on Settings.
-    step_3_add_a_repository(&stack, &path);
-    // STEP MARKER A3 (#1186): add a repository by GitHub URL and clone it in the app. Add it
-    // beside step 3.
+    step_3_add_a_repository_by_its_address(&stack, &path, &remote, home.path());
     step_4_propose_rules_and_set_the_inspection(&stack);
-    // STEP MARKER A4 (#1187): a failed Propose rules shows its reason and a Retry. Add it beside
-    // step 4.
     step_5_estimate_preflight_and_run(&stack);
-    // STEP MARKER A7 (#1188): a crash mid-inspection, then Run what remains. Add it between
-    // steps 5 and 6.
+    // STEP MARKER A7 (#1188): a crash mid-inspection, then Run what remains. A crash needs the
+    // server in a process of its own, so `clickthrough_crash_resume.rs` proves it.
     step_6_review_and_decide(&stack, &path);
-    // STEP MARKER A8 (#1133): every major problem decided before export; once it lands, step 6
-    // asserts the export refusal while one is open. Add it inside step 6. The gate then holds
-    // high rows too (PR 1123), so `HELD_BEFORE_MERGE`, the decision counts in step 7 and the
-    // "Export blocked: 15 held rows" text change, and `every_critical_and_unsure_decided` is renamed.
     let package = step_7_export_the_client_package(&stack);
-    // STEP MARKER A9a (#1129): the client text says "inspection" and never "scan". Add it inside
-    // step 7 as asserts on the PDF text (`flat`) and the workbook text.
-    // STEP MARKER A9b (#1159): a deterministic only inspection exports with no key. It is a
-    // separate no-key test beside this one (this path saves a key), not a step of this path.
-    // STEP MARKER A10 (#1189): quit the app, reopen it, open this inspection again and export it
-    // again with the same results. Add `step_8_reopen_and_open_the_inspection(&stack, &package)`
-    // here; `package` is the first export to compare with.
-    let _ = package;
+    // STEP MARKER A9b (#1159): a deterministic only inspection exports with no key. This path
+    // saves a key, so `clickthrough_det_only_no_key.rs` proves it.
+    // The server's record of provider reads ends with the server, so it is read before the quit:
+    // the one read that saving the key makes, and nothing else.
+    stack.assert_no_model_calls_except(&[MODEL_LIST_READ]);
+    step_8_reopen_and_export_again(&mut stack, &package);
 
     println!("A11 log ({} points):", A11_LOG.len());
     for line in A11_LOG {
         println!("  {line}");
     }
-    stack.assert_no_model_calls_except(&[MODEL_LIST_READ]);
+    // The app opened again asked no provider for anything.
+    stack.assert_no_model_calls();
 }
 
 /// Step 1: open a fresh app with no project.
@@ -261,24 +259,95 @@ fn step_2_settings_and_create_the_project(stack: &Stack) -> Path {
     Path { project }
 }
 
-/// Step 3: add a repository (a local test remote).
-fn step_3_add_a_repository(stack: &Stack, path: &Path) {
-    let remote = stack.data.path().join("local-remote");
-    stack.script_platform(&json!({ "folders": [remote] }));
-    stack.click("[data-tour='repo-add']", "");
+/// The app with no project, whose GitHub is `remote` for the path's repository and whose home
+/// folder is `home`.
+fn open_the_fresh_app(remote: &TestRemote, home: &std::path::Path) -> Stack {
+    let remotes = GitRemotes::default().with_url(REPO, &remote.url("acme", "portal"));
+    let home = home.to_path_buf();
+    Stack::open_app_with(Seed::FreshApp, move |_| {
+        give_next_server(NextServer {
+            git_remotes: Some(remotes),
+            home: Some(home),
+        });
+    })
+}
+
+/// Every file of the working copy at `dir` (not its `.git`), as path and text.
+fn files_of(dir: &std::path::Path) -> Vec<(String, String)> {
+    let mut found = Vec::new();
+    let mut folders = vec![dir.to_path_buf()];
+    while let Some(folder) = folders.pop() {
+        for entry in std::fs::read_dir(&folder).expect("a folder").flatten() {
+            let path = entry.path();
+            if path.file_name().is_some_and(|n| n == ".git") {
+                continue;
+            }
+            if path.is_dir() {
+                folders.push(path);
+            } else {
+                let name = path.strip_prefix(dir).expect("under the folder");
+                found.push((
+                    name.to_string_lossy().into_owned(),
+                    std::fs::read_to_string(&path).expect("a text file"),
+                ));
+            }
+        }
+    }
+    found.sort();
+    found
+}
+
+/// Step 3 (A3, #1186): add the repository by its GitHub address. The app clones it from the local
+/// test remote into the folder it offers, because no workspace folder is set on a fresh app.
+fn step_3_add_a_repository_by_its_address(
+    stack: &Stack,
+    path: &Path,
+    remote: &TestRemote,
+    home: &std::path::Path,
+) {
+    let files = files_of(&stack.data.path().join("local-remote"));
+    let files: Vec<(&str, &str)> = files
+        .iter()
+        .map(|(name, text)| (name.as_str(), text.as_str()))
+        .collect();
+    remote.add_repo("acme", "portal", &files);
+
+    stack.enter(
+        "[data-control='repo-address-input']",
+        "https://github.com/acme/portal",
+    );
+    stack.wait_for(
+        "Clone from GitHub to be on",
+        "!!document.querySelector(\"[data-control='clone-repo-address']:not([disabled])\")",
+    );
+    stack.click("[data-control='clone-repo-address']", "Clone from GitHub");
+    stack.wait_text(
+        "[data-control='suggested-folder-offer']",
+        "No workspace folder is set yet",
+    );
+    stack.click("[data-control='use-suggested-folder']", "Use this folder");
     stack.wait_text(".onboard-repo-chip-name", REPO);
     assert_eq!(
         stack.js("T.count('.onboard-repo-chip-name')").as_u64(),
         Some(1),
         "one repository is listed"
     );
+    assert!(
+        home.join("Camerata/repos/acme/portal/.git").is_dir(),
+        "the repository was cloned into the folder the app offered"
+    );
     // It is the project's own: the one the app created in step 2.
     assert_eq!(the_project(stack)["id"], path.project.as_str());
 }
 
-/// Step 4: propose rules (recorded answers), see them, and set the inspection settings.
+/// Step 4: propose rules (recorded answers), see them, and set the inspection settings. The first
+/// press fails (A4, #1187): the screen says why, and its Retry proposes the rules.
 fn step_4_propose_rules_and_set_the_inspection(stack: &Stack) {
+    stack.app_server().scan_faults.fail_next(503, "{}");
     stack.click(".onboard-cta", "Propose rules");
+    stack.wait_text(".propose-failure-text", "could not be reached");
+    stack.click(".propose-retry", "Retry");
+    stack.wait_for("the failure to go", "T.count('.propose-failure') === 0");
     stack.wait_text(".onboard", "1. Choose rules");
     // The stack of the repository is read and rules are proposed for it.
     stack.wait_text(".onboard", "JavaScript \u{b7} Rust");
@@ -361,7 +430,7 @@ fn step_6_review_and_decide(stack: &Stack, path: &Path) {
     stack.open_review();
     expand_the_tree(stack);
 
-    // The gate holds the critical rows, and the export says so.
+    // The gate holds every major problem (the critical and the high rows), and the export says so.
     let strip = stack.strip();
     assert_eq!(
         strip.held, HELD_BEFORE_MERGE,
@@ -519,8 +588,9 @@ fn step_6_review_and_decide(stack: &Stack, path: &Path) {
     );
 }
 
-/// How many rows the gate holds before the merge.
-const HELD_BEFORE_MERGE: usize = 15;
+/// How many rows the gate holds before the merge: every major problem (A8, #1133), so the 15 rows
+/// rated critical and the 2 rated high.
+const HELD_BEFORE_MERGE: usize = 17;
 
 /// Open the detail of the row of `rule` at `place` in the opened tree: the rows at one place are
 /// tried in turn until the pane's own stack line shows the rule.
@@ -642,7 +712,7 @@ fn step_7_export_the_client_package(stack: &Stack) -> Vec<u8> {
     );
     assert_eq!(counts["problems"]["by_severity"]["high"], 2, "{counts}");
     assert_eq!(
-        counts["review"]["every_critical_and_unsure_decided"], true,
+        counts["review"]["every_major_and_unsure_decided"], true,
         "{counts}"
     );
     assert_eq!(
@@ -754,7 +824,70 @@ fn step_7_export_the_client_package(stack: &Stack) -> Vec<u8> {
         flat.contains("Prepared for Example Client Co"),
         "the client name is on the PDF"
     );
+    assert!(
+        flat.contains("Every major problem (each one rated critical or high)"),
+        "the report says every major problem was decided (#1133)"
+    );
+
+    // A9a (#1129): the client text says "inspection", never "scan".
+    for (name, text) in [
+        ("the PDF", flat.as_str()),
+        ("README.txt", &member_text(&mut archive, "README.txt")),
+    ] {
+        assert_eq!(scan_words(text), Vec::<String>::new(), "{name} says scan");
+    }
     bytes
+}
+
+/// The words of `text` that call an inspection a scan. A tool's own name (osv-scanner) is not one.
+fn scan_words(text: &str) -> Vec<String> {
+    text.split(|c: char| !c.is_ascii_alphabetic())
+        .map(str::to_ascii_lowercase)
+        .filter(|w| {
+            let w = w.strip_prefix("re").unwrap_or(w);
+            ["scan", "scans", "scanned", "scanning"].contains(&w)
+        })
+        .collect()
+}
+
+/// Step 8 (A10, #1189): quit the app and open it again, find the inspection in the project's saved
+/// inspections, open it and export it again: the package holds the same results.
+fn step_8_reopen_and_export_again(stack: &mut Stack, first: &[u8]) {
+    stack.quit_and_reopen_app();
+    stack.wait_for_screen(&PROJECTS_HOME);
+    // The app kept where the operator was: it asks to continue or to start over.
+    stack.click_in(".pg-card", PROJECT_NAME, "[data-test='open-project']");
+    stack.click(".onboard-leave-actions button", "Start over");
+    stack.wait_text(".history-count", "1 inspection");
+    let row = stack.text(".history-row");
+    assert!(
+        row.contains("Complete") && row.contains(REPO),
+        "the saved inspection says its state and its repository: {row}"
+    );
+    stack.click(".history-row .history-open", "");
+    stack.wait_text(".history-opened-title", "Inspection of");
+    stack.wait_text(".triage-tab", "Tree");
+    let again = super::export_zip(stack);
+    for member in [
+        "json/inspection.json",
+        "json/decisions.json",
+        "json/all-findings.json",
+        "csv/all-findings.csv",
+        "csv/tickets.csv",
+    ] {
+        assert_eq!(
+            results_of(&again, member),
+            results_of(first, member),
+            "{member} says the same after the app was closed and opened again"
+        );
+    }
+}
+
+/// The text of `member` in the package.
+fn results_of(package: &[u8], member: &str) -> String {
+    let bytes = package.to_vec();
+    let mut archive = zip::ZipArchive::new(std::io::Cursor::new(&bytes)).expect("a zip");
+    member_text(&mut archive, member)
 }
 
 /// The one project the server holds, as the project list gives it.

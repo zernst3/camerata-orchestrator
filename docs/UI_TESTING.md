@@ -231,21 +231,22 @@ Two mounts:
 through the app's own delete route after its clone is copied aside as the local test remote, so
 the app lists no project) and runs one named function per step of the client path: open a fresh
 app, Settings (the Anthropic key is typed and saved there) and create the project (a client
-engagement by default), add a repository, propose rules and set the inspection, estimate and
-pre-flight and run, review (merge the "Possible duplicate" row into its carrier, then Confirm every
-row the release gate holds) and export the client package, then check its members. The one
-Confirmed that asks a reason is the carrier's at src/config/storage.rs:6: its place question names
+engagement by default), add the repository by its GitHub address (cloned from a local test remote
+into the folder the app offers), propose rules (the first press fails and **Retry** proposes them) and
+set the inspection, estimate and pre-flight and run, review (merge the "Possible duplicate" row into
+its carrier, then Confirm every row the release gate holds, which is every major problem), export the
+client package and check its members and that its text never says "scan" (A9a), then quit the app,
+open it again, open the inspection from Saved inspections and export it again with the same results.
+The one Confirmed that asks a reason is the carrier's at src/config/storage.rs:6: its place question names
 the carrier's rule and commits with a typed reason, and the path fails if any other row asks.
 Saving the key makes the server read the provider's model list once; the path allows that one read
-(`assert_no_model_calls_except`) and no other.
+(`assert_no_model_calls_except`) and no other, and the app opened again makes none.
 Each step asserts what the operator sees (the text, the counts and the enabled state), and every
 move between screens goes through `Screen`, `open_screen`, `wait_for_screen`, `create_project` and
-`open_review` in `support.rs`. A step that does not work today is not faked: a `STEP MARKER` comment
-sits where the story that builds it adds its own step function and its call (A0 the packaged app,
-A3 clone by URL, A4 a failed Propose rules, A7 crash and resume, A8
-every major problem decided, A9a the client text says "inspection", A9b a no-key deterministic
-inspection exports, A10 open an earlier inspection after a restart). `A11_LOG` in the
-file lists every point where the path asked the operator something with no default, needed the
+`open_review` in `support.rs`. A step this path cannot walk is not faked: a `STEP MARKER` comment
+says where it is proved instead (A0 the packaged app, by `scripts/check-app.sh` on a Mac; A7 a crash
+and resume, by `clickthrough_crash_resume.rs`; A9b a deterministic only inspection exports with no
+key, by `clickthrough_det_only_no_key.rs`). `A11_LOG` in the file lists every point where the path asked the operator something with no default, needed the
 docs or waited without saying why; each becomes a story under #1190. The client engagement refuses
 a build with uncommitted changes, so commit before running it.
 
