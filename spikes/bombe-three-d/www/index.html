@@ -1,0 +1,25 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>three-d spike</title>
+<style>html,body{margin:0;background:#010307;overflow:hidden}canvas{display:block;width:1440px;height:900px}</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<script>
+// Independent count of every requestAnimationFrame call made on this page,
+// installed before the wasm module loads so nothing can slip past it.
+window.__rafCalls = 0;
+const realRaf = window.requestAnimationFrame.bind(window);
+window.requestAnimationFrame = (cb) => { window.__rafCalls++; return realRaf(cb); };
+</script>
+<script type="module">
+import init, * as api from './pkg/bombe_three_d.js';
+await init();
+api.init('c', 1440, 900);
+window.api = api;
+window.ready = true;
+</script>
+</body>
+</html>
