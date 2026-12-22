@@ -426,12 +426,12 @@ fn a_relative_repo_is_saved_as_its_absolute_folder_so_deletion_finds_both_passes
         covering, expected,
         "the checkout's deletion finds both passes"
     );
-    let owned = camerata_server::run_store::runs_of_project(
-        &runs_root,
-        "proj-acme",
-        std::slice::from_ref(&w.repo),
-        &[],
-    );
+    let project = camerata_server::run_store::ownership::ProjectRepos {
+        id: "proj-acme".to_string(),
+        names: Default::default(),
+        dirs: vec![w.repo.clone()],
+    };
+    let owned = camerata_server::run_store::runs_of_project(&runs_root, &project, &[]);
     assert_eq!(owned.mine, expected, "so does the project's own delete");
     let listed: BTreeSet<String> = runs.iter().flat_map(|r| w.listed_ids(r)).collect();
     assert!(!listed.is_empty(), "both passes made calls");

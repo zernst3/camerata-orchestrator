@@ -1,17 +1,93 @@
-//! The saved command line runs that sit outside every project (#906), as the Projects home lists
+//! The saved runs that sit outside every project (#906, #1135, #1557), as the Projects home lists
 //! them (`GET /api/inspections/outside`).
 //!
-//! A run of `camerata inspect` over folders no project holds, or a pass of `camerata
-//! repeatability`, has no row under any project. The Projects home lists each one with when it
-//! started, its repositories, its backend and whether its Claude Code session files remain, and
-//! offers "Delete source" (the run's own) and "Import into a project".
+//! A run no project owns (it records no project and no project imported it) has no row under any
+//! project: a run of `camerata inspect`, a pass of `camerata repeatability`, or an app run saved
+//! without a project (the leftovers of test runs among them). The Projects home lists them in one
+//! table, one page at a time: when each started, its repositories, its status, its backend and its
+//! session files, with "Delete source" (the run's own), "Import into a project" and the selection
+//! for "Delete runs" on each row. [`view`] holds the table's query, count, pages and deletes.
 //!
 //! Pure: the wire shape and the words. No clock, no network. The sentence about the session files
 //! is the server's, so the app and `camerata run outside` say the same thing.
 
 use serde::Deserialize;
 
-use crate::saved_inspections::SavedStatus;
+pub mod view;
+
+/// Where a listed run stands. The first four are the saved run's own state; `Unreadable` is a run
+/// folder whose record (`run.json`) cannot be read but that keeps a list of Claude Code sessions
+/// (#997): it is listed so its sessions can be found and deleted.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum OutsideStatus {
+    Complete,
+    /// Ended with a failed part, a part that did not run, or a refused export.
+    Incomplete,
+    /// Its process is gone before it finished.
+    Interrupted,
+    /// A process works on it right now.
+    Live,
+    /// The run record cannot be read.
+    Unreadable,
+}
+
+impl OutsideStatus {
+    /// Every status, in the order the status filter lists them.
+    pub const ALL: [OutsideStatus; 5] = [
+        Self::Complete,
+        Self::Incomplete,
+        Self::Interrupted,
+        Self::Live,
+        Self::Unreadable,
+    ];
+
+    /// The status as the server names it in a query (`status=incomplete`).
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Complete => "complete",
+            Self::Incomplete => "incomplete",
+            Self::Interrupted => "interrupted",
+            Self::Live => "live",
+            Self::Unreadable => "unreadable",
+        }
+    }
+
+    /// The status in plain words, as the table's cell and the filter show it.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Complete => "complete",
+            Self::Incomplete => "did not finish",
+            Self::Interrupted => "interrupted",
+            Self::Live => "running now",
+            Self::Unreadable => "unreadable",
+        }
+    }
+}
+
+/// The note on a run whose record cannot be read (#997).
+pub const UNREADABLE_NOTE: &str = "run record could not be read";
+
+/// Whether a run's Claude Code session files remain (the server's `SessionFiles`).
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Default)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum SessionFiles {
+    /// The run lists no session.
+    #[default]
+    None,
+    /// The run's list names `listed` sessions; `left` still have a file (`None`: no Claude Code
+    /// folder to look in).
+    Listed {
+        listed: usize,
+        #[serde(default)]
+        left: Option<usize>,
+    },
+    /// The list exists and cannot be read.
+    Unreadable {
+        #[serde(default)]
+        why: String,
+    },
+}
 
 /// One run (one row of `GET /api/inspections/outside`).
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -25,10 +101,14 @@ pub struct OutsideRun {
     /// The backend in plain words ("Claude Code subscription", "API").
     #[serde(default)]
     pub backend_label: String,
-    /// `cli` (`camerata inspect`) or `repeatability`.
+    /// `cli` (`camerata inspect`), `repeatability`, or `cockpit` (an app run saved without a
+    /// project).
     #[serde(default)]
     pub origin: String,
-    pub status: SavedStatus,
+    pub status: OutsideStatus,
+    /// Whether its Claude Code session files remain, as numbers.
+    #[serde(default)]
+    pub session_files: SessionFiles,
     /// Whether its Claude Code session files remain, in one sentence.
     #[serde(default)]
     pub session_files_line: String,
@@ -38,24 +118,38 @@ pub struct OutsideRun {
     /// Whether "Import into a project" is offered: a `camerata inspect` run that is not running.
     #[serde(default)]
     pub can_import: bool,
+    /// Whether "Delete runs" may take it (the server's flag): no process is working on it.
+    #[serde(default)]
+    pub can_delete_run: bool,
 }
 
-/// The body of `GET /api/inspections/outside`.
+/// The body of `GET /api/inspections/outside`: one page of the runs the query matches, newest
+/// first, with the counts the table shows.
 #[derive(Debug, Clone, PartialEq, Deserialize, Default)]
 pub struct OutsideRuns {
+    /// The page.
     #[serde(default)]
     pub runs: Vec<OutsideRun>,
+    /// Every run outside every project.
+    #[serde(default)]
+    pub total: usize,
+    /// The runs the query matches (the page is part of them).
+    #[serde(default)]
+    pub matched: usize,
+    /// Where the page starts among the matches.
+    #[serde(default)]
+    pub offset: usize,
+    /// Every backend among all the runs, in plain words, for the backend filter.
+    #[serde(default)]
+    pub backends: Vec<String>,
 }
 
 /// The heading over the list.
-pub const HEADING: &str = "Command line runs outside every project";
+pub const HEADING: &str = "Runs outside every project";
 
-/// What the list is, under the heading.
-pub const LEDE: &str = "These runs were made on the command line over folders no project holds, \
-    so no project lists them. Delete source removes the Claude Code session files a run left on \
-    this machine. A finished run is imported into a project whose repositories are exactly the \
-    run's: Import into a project says which repositories that is when no project holds them. \
-    Create that project, open it and import the run from its row on the Inspection screen.";
+/// What the list is, under the heading: two short sentences.
+pub const LEDE: &str = "Saved runs that belong to no project, from the command line or the app. \
+    Import a complete command line run into a project with the same repositories.";
 
 /// What "Import into a project" does on a project's Inspection screen, before it is confirmed.
 pub const INTO_THIS_PROJECT: &str = "Camerata will import this run's findings into this project \
@@ -65,33 +159,33 @@ pub const INTO_THIS_PROJECT: &str = "Camerata will import this run's findings in
 pub const MATCHING_PROJECT: &str = "The project whose repositories are the run's";
 
 impl OutsideRun {
-    /// "2026-12-01T10:00:00Z on acme/widget: complete. Claude Code subscription, command line."
-    pub fn line(&self) -> String {
-        let state = match self.status {
-            SavedStatus::Interrupted => "interrupted",
-            SavedStatus::Incomplete => "did not finish",
-            SavedStatus::Live => "running now",
-            SavedStatus::Complete => "complete",
-        };
-        let origin = match self.origin.as_str() {
-            "repeatability" => "repeatability command",
-            _ => "command line",
-        };
-        format!(
-            "{} on {}: {state}. {}, {origin}.",
-            self.started,
-            plain_list(&self.repos),
-            self.backend_label
-        )
+    /// The repositories cell: the names joined with a comma, or the note when the record could
+    /// not be read (it names no repository).
+    pub fn repos_cell(&self) -> String {
+        if self.status == OutsideStatus::Unreadable && self.repos.is_empty() {
+            return UNREADABLE_NOTE.to_string();
+        }
+        self.repos.join(", ")
     }
-}
 
-/// `a and b`, `a, b and c`: a plain list with no serial comma.
-fn plain_list(items: &[String]) -> String {
-    match items {
-        [] => String::new(),
-        [one] => one.clone(),
-        [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
+    /// How many session files remain on this machine: the count the "Session files" column shows
+    /// and sorts on. `None` when it is not known (the list cannot be read, or there is no Claude
+    /// Code folder to look in).
+    pub fn session_files_count(&self) -> Option<usize> {
+        match &self.session_files {
+            SessionFiles::None => Some(0),
+            SessionFiles::Listed { left, .. } => *left,
+            SessionFiles::Unreadable { .. } => None,
+        }
+    }
+
+    /// The origin in plain words.
+    pub fn origin_label(&self) -> &'static str {
+        match self.origin.as_str() {
+            "repeatability" => "repeatability command",
+            "cockpit" => "app",
+            _ => "command line",
+        }
     }
 }
 
@@ -117,30 +211,69 @@ mod tests {
         assert_eq!(body.runs.len(), 1);
         let row = &body.runs[0];
         assert!(row.can_delete_source && row.can_import);
-        assert_eq!(
-            row.line(),
-            "2026-12-01T10:00:00Z on acme/widget: complete. Claude Code subscription, command line."
-        );
+        assert_eq!(row.status, OutsideStatus::Complete);
+        assert_eq!(row.repos_cell(), "acme/widget");
+        assert_eq!(row.origin_label(), "command line");
     }
 
     #[test]
-    fn a_repeatability_pass_over_two_repositories_reads_plainly() {
+    fn a_repeatability_pass_over_three_repositories_reads_plainly() {
         let row = run(serde_json::json!({
             "id": "run-2", "started": "2026-12-02T08:00:00Z",
             "repos": ["acme/one", "acme/two", "acme/three"], "backend_label": "API",
             "origin": "repeatability", "status": "incomplete"
         }));
-        assert_eq!(
-            row.line(),
-            "2026-12-02T08:00:00Z on acme/one, acme/two and acme/three: did not finish. API, \
-             repeatability command."
-        );
+        assert_eq!(row.repos_cell(), "acme/one, acme/two, acme/three");
+        assert_eq!(row.origin_label(), "repeatability command");
+        assert_eq!(row.status.label(), "did not finish");
         assert!(!row.can_delete_source && !row.can_import);
+    }
+
+    /// #997 item 1: a run whose record cannot be read has no repositories, no backend and no
+    /// start; the row says why, in its own words.
+    #[test]
+    fn an_unreadable_run_reads_with_the_note_and_no_repositories() {
+        let row = run(serde_json::json!({
+            "id": "run-3", "status": "unreadable",
+            "session_files_line": "Claude Code session files remain on this machine: 1 of the 1 session listed.",
+            "can_delete_source": true
+        }));
+        assert_eq!(row.status, OutsideStatus::Unreadable);
+        assert_eq!(row.status.label(), "unreadable");
+        assert_eq!(row.repos_cell(), "run record could not be read");
+        assert!(row.can_delete_source && !row.can_import);
+    }
+
+    #[test]
+    fn every_status_has_its_own_label() {
+        let labels: std::collections::BTreeSet<_> =
+            OutsideStatus::ALL.iter().map(|s| s.label()).collect();
+        assert_eq!(labels.len(), OutsideStatus::ALL.len());
+    }
+
+    /// #1135: the intro is two short sentences.
+    #[test]
+    fn the_intro_is_two_short_sentences() {
+        let sentences: Vec<&str> = LEDE
+            .split_inclusive('.')
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .collect();
+        assert_eq!(sentences.len(), 2, "{LEDE}");
+        for sentence in sentences {
+            assert!(sentence.split_whitespace().count() <= 16, "{sentence}");
+        }
     }
 
     #[test]
     fn the_words_have_no_dashes() {
-        for text in [HEADING, LEDE, MATCHING_PROJECT] {
+        for text in [
+            HEADING,
+            LEDE,
+            MATCHING_PROJECT,
+            INTO_THIS_PROJECT,
+            UNREADABLE_NOTE,
+        ] {
             assert!(
                 !text.contains('\u{2014}') && !text.contains('\u{2013}'),
                 "{text}"

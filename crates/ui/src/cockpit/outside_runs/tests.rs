@@ -1,6 +1,9 @@
-//! The Projects home's list of command line runs outside every project (#906), on the real
-//! components: rendered from the server's rows, and clicked the way a person does against a mock
-//! server (wiremock) that stands in for the app's server.
+//! The Projects home's table of runs outside every project (#906, #1135, #1557), on the real
+//! components: rendered from one page of the server's rows, and the import control and "Delete all
+//! matching" clicked the way a person does against a mock server (wiremock) that stands in for the
+//! app's server. The table's search, filters, deletes and pages are clicked in a real browser in
+//! `crates/ui/tests/clickthrough_outside_runs.rs`; the query, counts and plans are unit tested in
+//! `camerata_ui_core::outside_runs::view`, and the filtering itself in the server.
 
 use super::*;
 use dioxus::dioxus_core::{ElementId, Mutation};
@@ -10,71 +13,443 @@ use wiremock::{Mock, MockServer, ResponseTemplate};
 const LISTED: &str =
     "Claude Code session files remain on this machine: 2 of the 2 sessions listed.";
 const NONE_LEFT: &str = "No Claude Code session files are listed for this run.";
-const REMOVED: &str =
-    "The Claude Code session files of run r9 were removed from this machine. Its \
-                       findings, reports and any checkout stay.";
 
-fn row_json(sessions_line: &str, can_delete_source: bool, can_import: bool) -> serde_json::Value {
+fn row_json(
+    id: &str,
+    repo: &str,
+    status: &str,
+    sessions: usize,
+    can_import: bool,
+) -> serde_json::Value {
     serde_json::json!({
-        "id": "r9", "started": "2026-12-01T10:00:00Z", "repos": ["acme/widget"],
+        "id": id, "started": "2026-12-01T10:00:00Z", "repos": [repo],
         "backend": "cli", "backend_label": "Claude Code subscription", "origin": "cli",
-        "status": "complete", "session_files_line": sessions_line,
-        "can_delete_source": can_delete_source, "can_import": can_import
+        "status": status,
+        "session_files": { "state": "listed", "listed": sessions, "left": sessions },
+        "session_files_line": if sessions > 0 { LISTED } else { NONE_LEFT },
+        "can_delete_source": sessions > 0, "can_import": can_import,
+        "can_delete_run": status != "live"
     })
 }
 
-fn row(sessions_line: &str, can_delete_source: bool, can_import: bool) -> OutsideRun {
-    serde_json::from_value(row_json(sessions_line, can_delete_source, can_import)).unwrap()
+fn row(id: &str, repo: &str, status: &str, sessions: usize, can_import: bool) -> OutsideRun {
+    serde_json::from_value(row_json(id, repo, status, sessions, can_import)).unwrap()
+}
+
+/// One page as the server answers: `runs`, `matched` runs for the query and `total` in all.
+fn page(runs: Vec<OutsideRun>, matched: usize, total: usize) -> OutsideRuns {
+    OutsideRuns {
+        runs,
+        total,
+        matched,
+        offset: 0,
+        backends: vec!["Claude Code subscription".to_string()],
+    }
 }
 
 thread_local! {
-    static ROWS: std::cell::RefCell<Vec<OutsideRun>> = const { std::cell::RefCell::new(Vec::new()) };
+    static PAGE: std::cell::RefCell<(OutsideRuns, OutsideQuery, usize)> =
+        std::cell::RefCell::new((OutsideRuns::default(), OutsideQuery::default(), 0));
 }
 
 fn list_app() -> Element {
-    let runs = ROWS.with(|r| r.borrow().clone());
+    let (page, query, offset) = PAGE.with(|p| p.borrow().clone());
     rsx! {
         OutsideRunsList {
-            runs,
+            page,
+            query,
+            offset,
             projects: vec![("p1".to_string(), "Acme".to_string())],
             imported: None,
+            on_query: move |_| {},
             on_changed: move |_| {},
             on_imported: move |_| {},
         }
     }
 }
 
-fn render(runs: Vec<OutsideRun>) -> String {
-    ROWS.with(|r| *r.borrow_mut() = runs);
+fn render_at(page: OutsideRuns, query: OutsideQuery, offset: usize) -> String {
+    PAGE.with(|p| *p.borrow_mut() = (page, query, offset));
     let mut vdom = VirtualDom::new(list_app);
     vdom.rebuild_in_place();
     dioxus_ssr::render(&vdom)
 }
 
-fn panel_app() -> Element {
-    rsx! {
-        OutsideRunsPanel { projects: vec![("p1".to_string(), "Acme".to_string())] }
+fn render_with(page: OutsideRuns, query: OutsideQuery) -> String {
+    render_at(page, query, 0)
+}
+
+fn render(page: OutsideRuns) -> String {
+    render_with(page, OutsideQuery::default())
+}
+
+fn all_statuses() -> OutsideQuery {
+    OutsideQuery {
+        status: None,
+        ..OutsideQuery::default()
     }
 }
 
-/// Pump the virtual DOM for `ms` and return the click listeners its edits created.
-async fn click_listeners_after(vdom: &mut VirtualDom, ms: u64) -> Vec<ElementId> {
-    let mut found = Vec::new();
-    let until = tokio::time::Instant::now() + std::time::Duration::from_millis(ms);
+/// How many table rows the HTML holds.
+fn rows_in(html: &str) -> usize {
+    html.matches("outside-run-row").count()
+}
+
+/// The default view's page (the complete runs the server matched) is drawn with the count above
+/// the table: how many match and how many runs there are in all.
+#[test]
+fn the_default_view_draws_the_servers_page_with_the_count() {
+    let html = render(page(
+        vec![
+            row("r1", "acme/widget", "complete", 2, true),
+            row("r2", "acme/portal", "complete", 0, true),
+        ],
+        2,
+        4,
+    ));
+    assert!(html.contains("Runs outside every project"), "{html}");
+    assert!(html.contains("2 complete runs, 4 in all"), "{html}");
+    assert!(
+        html.contains("acme/widget") && html.contains("acme/portal"),
+        "{html}"
+    );
+    assert_eq!(rows_in(&html), 2, "{html}");
+}
+
+/// Twin: another status's page, each row with its own status, and the count for that status.
+#[test]
+fn the_status_filter_draws_the_runs_that_did_not_finish() {
+    let query = OutsideQuery {
+        status: Some(OutsideStatus::Incomplete),
+        ..OutsideQuery::default()
+    };
+    let html = render_with(
+        page(
+            vec![row("r3", "acme/acme-app", "incomplete", 0, true)],
+            1,
+            2,
+        ),
+        query,
+    );
+    assert!(
+        html.contains("1 run that did not finish, 2 in all"),
+        "{html}"
+    );
+    assert!(
+        html.contains("acme/acme-app") && html.contains("did not finish"),
+        "{html}"
+    );
+}
+
+/// The columns, in the issue's order, and the heading and two-sentence intro above them.
+#[test]
+fn the_table_has_the_columns_and_the_two_sentence_intro() {
+    let html = render(page(
+        vec![row("r1", "acme/widget", "complete", 2, true)],
+        1,
+        1,
+    ));
+    let order = [
+        "When",
+        "Folders or repositories",
+        "Status",
+        "Started from",
+        "Backend",
+        "Session files",
+    ];
+    let mut at = 0;
+    for header in order {
+        let found = html[at..]
+            .find(header)
+            .unwrap_or_else(|| panic!("{header} after {at}: {html}"));
+        at += found + header.len();
+    }
+    assert!(
+        html.contains(camerata_ui_core::outside_runs::LEDE),
+        "{html}"
+    );
+    assert!(html.contains("Search folders and repositories"), "{html}");
+}
+
+/// "Delete source" is on a row that lists sessions, and "Import into a project" on a complete
+/// run only: a run that did not finish keeps neither import nor (with no session) delete.
+#[test]
+fn import_is_offered_on_a_complete_row_only_and_delete_where_sessions_are_listed() {
+    let html = render_with(
+        page(
+            vec![
+                row("r1", "acme/widget", "complete", 2, true),
+                row("r3", "acme/acme-app", "incomplete", 0, true),
+                row("r4", "acme/gadget", "interrupted", 3, true),
+            ],
+            3,
+            3,
+        ),
+        all_statuses(),
+    );
+    assert_eq!(rows_in(&html), 3, "{html}");
+    assert_eq!(html.matches(">Import into a project<").count(), 1, "{html}");
+    assert_eq!(html.matches(">Delete source<").count(), 2, "{html}");
+}
+
+/// #1557: an app run saved without a project is listed here too, said as started from the app.
+#[test]
+fn an_app_run_with_no_project_is_a_row_started_from_the_app() {
+    let mut app_run = row("r5", "acme/app", "incomplete", 0, false);
+    app_run.origin = "cockpit".to_string();
+    let html = render_with(page(vec![app_run], 1, 1), all_statuses());
+    assert_eq!(rows_in(&html), 1, "{html}");
+    assert!(html.contains(">app<"), "{html}");
+    assert!(!html.contains(">Import into a project<"), "{html}");
+}
+
+/// #997 item 1: a run whose record cannot be read shows as "unreadable" with its note, and its
+/// Delete source is offered; it has no import.
+#[test]
+fn an_unreadable_run_is_a_row_with_the_note_and_delete_source() {
+    let query = OutsideQuery {
+        status: Some(OutsideStatus::Unreadable),
+        ..OutsideQuery::default()
+    };
+    let unreadable: OutsideRun = serde_json::from_value(serde_json::json!({
+        "id": "r7", "status": "unreadable",
+        "session_files": { "state": "listed", "listed": 1, "left": 1 },
+        "session_files_line": LISTED, "can_delete_source": true, "can_import": false,
+        "can_delete_run": true
+    }))
+    .unwrap();
+    let html = render_with(page(vec![unreadable], 1, 1), query);
+    assert!(html.contains("1 unreadable run, 1 in all"), "{html}");
+    assert!(html.contains("run record could not be read"), "{html}");
+    assert!(html.contains(">Delete source<"), "{html}");
+    assert!(!html.contains("Import into a project"), "{html}");
+}
+
+/// The scale rule (#1557): the server sends one page of 50 of the 11,323 matches; the table draws
+/// those 50, the line under it says which rows they are, Previous is off on the first page and
+/// Next is on, and "Delete all" names every match, not the page.
+#[test]
+fn one_page_of_many_is_drawn_with_where_it_is_and_the_way_to_the_next() {
+    let runs: Vec<OutsideRun> = (0..PAGE_SIZE)
+        .map(|i| {
+            row(
+                &format!("r{i:03}"),
+                &format!(".tmp{i:04}"),
+                "incomplete",
+                0,
+                false,
+            )
+        })
+        .collect();
+    let query = OutsideQuery {
+        status: Some(OutsideStatus::Incomplete),
+        ..OutsideQuery::default()
+    };
+    let html = render_with(page(runs.clone(), 11_323, 12_276), query.clone());
+    assert!(
+        html.contains("11323 runs that did not finish, 12276 in all"),
+        "{html}"
+    );
+    // The table draws the rows in view of the 50 it holds (chorale virtualizes the page), never
+    // more than the page.
+    let drawn = rows_in(&html);
+    assert!(drawn > 0 && drawn <= PAGE_SIZE, "{drawn} rows: {html}");
+    assert!(html.contains("Rows 1 to 50 of 11,323"), "{html}");
+    assert!(html.contains(">Delete all 11,323 matching<"), "{html}");
+    let previous = html
+        .split("outside-runs-previous")
+        .nth(1)
+        .and_then(|rest| rest.split('>').next())
+        .unwrap_or_default();
+    assert!(previous.contains("disabled=true"), "{previous}");
+    let next = html
+        .split("outside-runs-next")
+        .nth(1)
+        .and_then(|rest| rest.split('>').next())
+        .unwrap_or_default();
+    assert!(!next.contains("disabled=true"), "{next}");
+
+    // The last page: Next is off.
+    let last = render_at(page(runs[..23].to_vec(), 11_323, 12_276), query, 11_300);
+    assert!(last.contains("Rows 11301 to 11323 of 11,323"), "{last}");
+    let next = last
+        .split("outside-runs-next")
+        .nth(1)
+        .and_then(|rest| rest.split('>').next())
+        .unwrap_or_default();
+    assert!(next.contains("disabled=true"), "{next}");
+}
+
+/// The server orders and pages the rows, so no column sorts: a sort of one page would claim an
+/// order the other pages do not follow.
+#[test]
+fn no_column_sorts_a_page_on_its_own() {
+    let columns = outside_columns();
+    assert_eq!(columns.len(), 7);
+    assert!(columns.iter().all(|c| !c.sortable));
+    let state = outside_state(&[row("r1", "acme/widget", "complete", 0, true)]);
+    assert_eq!(state.page_size, PAGE_SIZE);
+}
+
+/// Nothing to list and nothing to say renders nothing.
+#[test]
+fn no_run_renders_nothing() {
+    assert_eq!(render(page(Vec::new(), 0, 0)), "");
+}
+
+/// A list with runs but none complete still shows the table, the count and a way on, and offers
+/// no "Delete all".
+#[test]
+fn a_list_with_no_complete_run_says_so_and_keeps_the_filters() {
+    let html = render(page(Vec::new(), 0, 1));
+    assert!(html.contains("0 complete runs, 1 in all"), "{html}");
+    assert!(html.contains("No run matches"), "{html}");
+    assert!(html.contains("outside-runs-status"), "{html}");
+    assert!(!html.contains("outside-runs-delete-all"), "{html}");
+}
+
+/// The real panel asks the server for the default view's first page (complete runs, 50 from the
+/// start) and draws it with the server's counts.
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn the_panel_asks_the_server_for_the_default_views_first_page() {
+    use wiremock::matchers::query_param;
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/api/inspections/outside"))
+        .and(query_param("status", "complete"))
+        .and(query_param("offset", "0"))
+        .and(query_param("limit", "50"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "runs": [row_json("r1", "acme/widget", "complete", 2, true)],
+            "total": 2, "matched": 1, "offset": 0, "backends": ["Claude Code subscription"]
+        })))
+        .mount(&server)
+        .await;
+    let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
+    let mut vdom = VirtualDom::new(|| {
+        rsx! { OutsideRunsPanel { projects: vec![("p1".to_string(), "Acme".to_string())] } }
+    });
+    vdom.rebuild_in_place();
+    let until = tokio::time::Instant::now() + std::time::Duration::from_millis(800);
     while tokio::time::Instant::now() < until {
         let _ =
             tokio::time::timeout(std::time::Duration::from_millis(10), vdom.wait_for_work()).await;
-        for edit in vdom.render_immediate_to_vec().edits {
-            if let Mutation::NewEventListener { name, id } = edit {
-                if name == "click" {
-                    found.push(id);
-                }
-            }
-        }
+        vdom.render_immediate_to_vec();
     }
-    found
+    let html = dioxus_ssr::render(&vdom);
+    assert!(html.contains("1 complete run, 2 in all"), "{html}");
+    assert!(html.contains("acme/widget"), "{html}");
 }
 
+/// The body of every "Delete runs" request the mock server received.
+async fn delete_bodies(server: &MockServer) -> Vec<serde_json::Value> {
+    server
+        .received_requests()
+        .await
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|r| {
+            r.method.as_str() == "POST" && r.url.path() == "/api/inspections/outside/delete"
+        })
+        .map(|r| serde_json::from_slice(&r.body).unwrap_or_default())
+        .collect()
+}
+
+/// "Delete all matching" asks first, naming the count, and sends nothing until it is confirmed;
+/// confirmed, it sends the view's filter with the count the owner was shown, and shows the
+/// server's count of what was deleted.
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn delete_all_matching_asks_then_sends_the_filter_and_the_confirmed_count() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/api/inspections/outside/delete"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "ok": true, "deleted": 11_323, "refused": []
+        })))
+        .mount(&server)
+        .await;
+    let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
+    dioxus::html::set_event_converter(Box::new(dioxus::html::SerializedHtmlEventConverter));
+    let query = OutsideQuery {
+        status: Some(OutsideStatus::Incomplete),
+        ..OutsideQuery::default()
+    };
+    PAGE.with(|p| {
+        *p.borrow_mut() = (
+            page(
+                vec![row("r3", ".tmpIo1hw2", "incomplete", 0, false)],
+                11_323,
+                12_276,
+            ),
+            query,
+            0,
+        )
+    });
+    // The click listener of "Delete all 11,323 matching": the one whose click shows the
+    // confirmation (no row is selected, so neither bulk button is drawn, and the row has no
+    // action of its own). Each candidate is tried on a fresh build of the same list; asking sends
+    // nothing, so a try that opens the confirmation has sent no request.
+    let built = |vdom: &mut VirtualDom| -> Vec<ElementId> {
+        vdom.rebuild_to_vec()
+            .edits
+            .into_iter()
+            .filter_map(|e| match e {
+                Mutation::NewEventListener { name, id } if name == "click" => Some(id),
+                _ => None,
+            })
+            .collect()
+    };
+    let candidates = built(&mut VirtualDom::new(list_app)).len();
+    let mut found = None;
+    for n in 0..candidates {
+        let mut vdom = VirtualDom::new(list_app);
+        let ids = built(&mut vdom);
+        click(&mut vdom, ids[n]);
+        vdom.render_immediate_to_vec();
+        if dioxus_ssr::render(&vdom).contains("Camerata will delete every run this view matches") {
+            found = Some(n);
+            break;
+        }
+    }
+    let delete_all = found.expect("a click listener opens the Delete all matching confirmation");
+    assert!(
+        delete_bodies(&server).await.is_empty(),
+        "finding the button sent nothing"
+    );
+    let mut vdom = VirtualDom::new(list_app);
+    let ids = built(&mut vdom);
+    click(&mut vdom, ids[delete_all]);
+    let asked = listeners_after(&mut vdom, 200).await;
+    let html = dioxus_ssr::render(&vdom);
+    assert!(
+        html.contains("(11323 runs that did not finish)") && html.contains("cannot be undone"),
+        "{html}"
+    );
+    assert!(
+        delete_bodies(&server).await.is_empty(),
+        "asking sends nothing"
+    );
+    // Cancel, then the confirm button.
+    let clicks = named(&asked, "click");
+    click(&mut vdom, clicks[1]);
+    let _ = listeners_after(&mut vdom, 500).await;
+    assert_eq!(
+        delete_bodies(&server).await,
+        vec![serde_json::json!({
+            "matching": { "status": "incomplete" },
+            "expected": 11_323
+        })]
+    );
+    let html = dioxus_ssr::render(&vdom);
+    assert!(
+        html.contains("11,323 runs were deleted from this machine."),
+        "{html}"
+    );
+}
+
+/// Pump the virtual DOM for `ms` and return the click listeners its edits created.
 fn click(vdom: &mut VirtualDom, id: ElementId) {
     use std::any::Any;
     use std::rc::Rc;
@@ -84,180 +459,11 @@ fn click(vdom: &mut VirtualDom, id: ElementId) {
         .handle_event("click", dioxus::dioxus_core::Event::new(platform, true), id);
 }
 
-async fn mock_list(server: &MockServer, rows: Vec<serde_json::Value>, times: Option<u64>) {
-    let mock = Mock::given(method("GET"))
-        .and(path("/api/inspections/outside"))
-        .respond_with(
-            ResponseTemplate::new(200).set_body_json(serde_json::json!({ "runs": rows })),
-        );
-    match times {
-        Some(n) => mock.up_to_n_times(n).mount(server).await,
-        None => mock.mount(server).await,
-    }
-}
-
-/// A row shows when the run started, its repository, backend and origin, whether its session
-/// files remain, and both actions; no confirmation until the first click.
-#[test]
-fn a_run_outside_every_project_is_listed_with_its_sessions_and_both_actions() {
-    let html = render(vec![row(LISTED, true, true)]);
-    assert!(
-        html.contains("Command line runs outside every project"),
-        "{html}"
-    );
-    assert!(
-        html.contains(
-            "2026-12-01T10:00:00Z on acme/widget: complete. Claude Code subscription, command line."
-        ),
-        "{html}"
-    );
-    assert!(html.contains(LISTED), "{html}");
-    assert!(html.contains(">Delete source<"), "{html}");
-    assert!(html.contains(">Import into a project<"), "{html}");
-    assert!(!html.contains("Delete source code"), "{html}");
-}
-
-/// A run with no session list offers no delete; a run that cannot be imported offers no import;
-/// no run renders nothing.
-#[test]
-fn each_action_shows_only_where_it_applies_and_no_run_renders_nothing() {
-    let html = render(vec![row(NONE_LEFT, false, false)]);
-    assert!(html.contains(NONE_LEFT), "{html}");
-    assert!(!html.contains("saved-run-delete-button"), "{html}");
-    assert!(!html.contains("outside-run-import-button"), "{html}");
-    assert_eq!(render(Vec::new()), "");
-}
-
-/// The real panel, clicked: "Delete source" asks, "Delete source code" sends the run's delete,
-/// the result line shows the server's sentence, and the list is read again so the row says no
-/// session file is listed and offers no delete.
-#[tokio::test(flavor = "current_thread")]
-#[serial_test::serial(process_env)]
-async fn delete_source_on_a_row_asks_deletes_shows_the_result_and_updates_the_row() {
-    let server = MockServer::start().await;
-    mock_list(&server, vec![row_json(LISTED, true, false)], Some(1)).await;
-    mock_list(&server, vec![row_json(NONE_LEFT, false, false)], None).await;
-    Mock::given(method("POST"))
-        .and(path("/api/inspections/r9/delete-source"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(
-            serde_json::json!({ "ok": true, "code": "deleted", "message": REMOVED }),
-        ))
-        .expect(1)
-        .mount(&server)
-        .await;
-    let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-    dioxus::html::set_event_converter(Box::new(dioxus::html::SerializedHtmlEventConverter));
-
-    let mut vdom = VirtualDom::new(panel_app);
-    vdom.rebuild_in_place();
-    let first = click_listeners_after(&mut vdom, 500).await;
-    let html = dioxus_ssr::render(&vdom);
-    assert!(html.contains(LISTED), "{html}");
-    assert_eq!(first.len(), 1, "only Delete source is clickable: {html}");
-
-    click(&mut vdom, first[0]);
-    let confirm = click_listeners_after(&mut vdom, 200).await;
-    let html = dioxus_ssr::render(&vdom);
-    assert!(
-        html.contains("Camerata will remove the Claude Code session files this run left"),
-        "{html}"
-    );
-    let posts = |reqs: Vec<wiremock::Request>| {
-        reqs.into_iter()
-            .filter(|r| r.method.as_str() == "POST")
-            .count()
-    };
-    assert_eq!(
-        posts(server.received_requests().await.unwrap_or_default()),
-        0,
-        "asking sends nothing"
-    );
-    assert_eq!(confirm.len(), 2, "Cancel and Delete source code: {html}");
-    click(&mut vdom, confirm[1]);
-    let _ = click_listeners_after(&mut vdom, 800).await;
-
-    let html = dioxus_ssr::render(&vdom);
-    assert!(html.contains(REMOVED), "the result line: {html}");
-    assert!(html.contains(NONE_LEFT), "the row is read again: {html}");
-    assert!(!html.contains(LISTED), "{html}");
-    assert!(
-        !html.contains(">Delete source<") && !html.contains("Delete source code"),
-        "the action is gone once the sessions are: {html}"
-    );
-    let reads = server
-        .received_requests()
-        .await
-        .unwrap_or_default()
-        .into_iter()
-        .filter(|r| r.method.as_str() == "GET" && r.url.path() == "/api/inspections/outside")
-        .count();
-    assert_eq!(reads, 2, "read on open and after the delete");
-}
-
-/// "Import into a project" offers the choice of project, sends the import (no project named:
-/// the one whose repositories are the run's), shows the result above the list, and the imported
-/// run leaves the list.
-#[tokio::test(flavor = "current_thread")]
-#[serial_test::serial(process_env)]
-async fn import_into_a_project_sends_the_import_and_the_run_leaves_the_list() {
-    let server = MockServer::start().await;
-    mock_list(&server, vec![row_json(NONE_LEFT, false, true)], Some(1)).await;
-    mock_list(&server, Vec::new(), None).await;
-    let said = "Imported run r9 into project Acme (p1) as inspection e1 with 5 findings. Open the \
-                project to review it.";
-    Mock::given(method("POST"))
-        .and(path("/api/inspections/r9/import"))
-        .respond_with(
-            ResponseTemplate::new(200).set_body_json(
-                serde_json::json!({ "ok": true, "code": "imported", "message": said }),
-            ),
-        )
-        .expect(1)
-        .mount(&server)
-        .await;
-    let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-    dioxus::html::set_event_converter(Box::new(dioxus::html::SerializedHtmlEventConverter));
-
-    let mut vdom = VirtualDom::new(panel_app);
-    vdom.rebuild_in_place();
-    let first = click_listeners_after(&mut vdom, 500).await;
-    assert_eq!(first.len(), 1, "{}", dioxus_ssr::render(&vdom));
-    click(&mut vdom, first[0]);
-    let choice = click_listeners_after(&mut vdom, 200).await;
-    let html = dioxus_ssr::render(&vdom);
-    // The apostrophe of "run's" is escaped in the HTML.
-    assert!(
-        html.contains("The project whose repositories are the run"),
-        "{html}"
-    );
-    assert!(html.contains(">Acme<"), "every project is offered: {html}");
-    assert_eq!(choice.len(), 2, "Cancel and Import: {html}");
-    click(&mut vdom, choice[1]);
-    let _ = click_listeners_after(&mut vdom, 800).await;
-
-    let html = dioxus_ssr::render(&vdom);
-    assert!(html.contains(said), "{html}");
-    assert!(
-        !html.contains("outside-run-row"),
-        "the run left the list: {html}"
-    );
-    let sent: Vec<serde_json::Value> = server
-        .received_requests()
-        .await
-        .unwrap_or_default()
-        .into_iter()
-        .filter(|r| r.method.as_str() == "POST")
-        .map(|r| serde_json::from_slice(&r.body).unwrap_or_default())
-        .collect();
-    assert_eq!(sent, vec![serde_json::json!({})], "no project named");
-}
-
 /// A refused import shows the server's reason on the row and keeps the choice open.
 #[tokio::test(flavor = "current_thread")]
 #[serial_test::serial(process_env)]
 async fn a_refused_import_shows_the_reason_on_the_row() {
     let server = MockServer::start().await;
-    mock_list(&server, vec![row_json(NONE_LEFT, false, true)], None).await;
     let why = "No project in the app holds the repositories of run r9 (acme/widget).";
     Mock::given(method("POST"))
         .and(path("/api/inspections/r9/import"))
@@ -269,13 +475,12 @@ async fn a_refused_import_shows_the_reason_on_the_row() {
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
     dioxus::html::set_event_converter(Box::new(dioxus::html::SerializedHtmlEventConverter));
 
-    let mut vdom = VirtualDom::new(panel_app);
-    vdom.rebuild_in_place();
-    let first = click_listeners_after(&mut vdom, 500).await;
-    click(&mut vdom, first[0]);
-    let choice = click_listeners_after(&mut vdom, 200).await;
-    click(&mut vdom, choice[1]);
-    let _ = click_listeners_after(&mut vdom, 500).await;
+    let mut vdom = VirtualDom::new(import_control);
+    let first = first_click(&mut vdom);
+    click(&mut vdom, first);
+    let choice = listeners_after(&mut vdom, 200).await;
+    click(&mut vdom, named(&choice, "click")[1]);
+    let _ = listeners_after(&mut vdom, 500).await;
 
     let html = dioxus_ssr::render(&vdom);
     assert!(html.contains(why), "{html}");

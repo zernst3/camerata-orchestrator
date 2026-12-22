@@ -1,37 +1,54 @@
-//! The Projects home's list of saved command line runs that sit outside every project (#906).
+//! The Projects home's table of saved runs that sit outside every project (#906, #1135, #1557).
 //!
-//! A run of `camerata inspect` over folders no project holds, or a pass of `camerata
-//! repeatability`, has no row under any project, so its Claude Code session files (their prompts
-//! hold the client's source) could be removed only with `camerata run delete-source` for an id
-//! the operator had to know. This panel lists those runs (`GET /api/inspections/outside`): when
-//! each started, its repositories, its backend and whether its session files remain. Each row
-//! offers the run-level "Delete source" (the saved runs' own [`RunDeleteSource`], with the same
-//! confirmation and result line, which match the command line's) and "Import into a project"
-//! (`POST /api/inspections/:id/import`, the command line's import). After a delete the list is
-//! read again, so the row says what is left; an imported run leaves the list and its result line
-//! stays above it. The panel renders nothing when there is no such run or the server cannot be
-//! reached.
+//! A run no project owns (it records no project and no project imported it) has no row under any
+//! project: a run of `camerata inspect` over folders no project holds, a pass of `camerata
+//! repeatability`, or an app run saved without a project (leftovers of test runs among them). Its
+//! Claude Code session files (their prompts hold the client's source) could be removed only with
+//! `camerata run delete-source` for an id the operator had to know. This panel lists those runs
+//! (`GET /api/inspections/outside`) in one table on the console's table ([`CamerataTable`]): when
+//! each started, its repositories, its status, where it was started, its backend, its session
+//! files and the actions.
+//!
+//! The list can hold thousands of runs (the owner's machine held about 12,000), so the server
+//! filters, counts and pages it (#1557) and the app holds one page of 50 at a time: the default
+//! view is the complete runs, newest first, with a count ("12 complete runs, 140 in all"); search
+//! and the status and backend filters narrow it (`camerata_ui_core::outside_runs::view` builds the
+//! query); Previous and Next step through the pages.
+//!
+//! Each row offers the run-level "Delete source" and, on a complete command line run, "Import into
+//! a project" (`POST /api/inspections/:id/import`, the command line's import). Selected rows can be
+//! deleted together ("Delete source" for their session files, "Delete runs" for the whole saved
+//! runs), and "Delete all matching" deletes every run the view matches on every page; each asks
+//! first, with the count, and nothing is deleted automatically. After a delete the page is read
+//! again; an imported run leaves the list and its result line stays above the table. The panel
+//! renders nothing when there is no such run or the server cannot be reached.
 
-use super::saved_inspections::RunDeleteSource;
-use camerata_ui_core::outside_runs::{
-    OutsideRun, OutsideRuns, HEADING, INTO_THIS_PROJECT, LEDE, MATCHING_PROJECT,
+use super::saved_inspections::delete_run_source;
+use super::*;
+use camerata_ui_core::outside_runs::view::{
+    bulk_delete_plan, bulk_result_line, count_line, delete_all_confirm_line, delete_confirm_line,
+    delete_runs_confirm_line, delete_runs_plan, deleted_runs_line, next_offset, page_line,
+    previous_offset, query_pairs, thousands, OutsideQuery, PAGE_SIZE,
 };
-use dioxus::prelude::*;
+use camerata_ui_core::outside_runs::{
+    OutsideRun, OutsideRuns, OutsideStatus, HEADING, INTO_THIS_PROJECT, LEDE, MATCHING_PROJECT,
+};
+use chorale_dioxus::UseTableHandle;
 
-/// The runs outside every project, newest first. Empty when the server cannot be reached or
-/// answers anything else: the panel then shows nothing rather than a false alarm.
-pub(super) async fn fetch_outside_runs() -> Vec<OutsideRun> {
-    let Ok(resp) = reqwest::get(format!("{}/api/inspections/outside", crate::bff_base())).await
-    else {
-        return Vec::new();
-    };
-    if !resp.status().is_success() {
-        return Vec::new();
-    }
-    resp.json::<OutsideRuns>()
+/// One page of the runs outside every project that `query` matches, from `offset`, newest first,
+/// with the counts. `None` when the server cannot be reached or answers anything else: the panel
+/// then keeps what it showed rather than a false alarm.
+pub(super) async fn fetch_outside_runs(query: &OutsideQuery, offset: usize) -> Option<OutsideRuns> {
+    let resp = reqwest::Client::new()
+        .get(format!("{}/api/inspections/outside", crate::bff_base()))
+        .query(&query_pairs(query, offset))
+        .send()
         .await
-        .map(|body| body.runs)
-        .unwrap_or_default()
+        .ok()?;
+    if !resp.status().is_success() {
+        return None;
+    }
+    resp.json::<OutsideRuns>().await.ok()
 }
 
 /// "Import into a project" for the saved run `run_id`: into `project_id`, or into the one project
@@ -172,22 +189,342 @@ pub(super) fn RunImport(
     }
 }
 
-/// The list itself, for the runs `runs`. `on_changed` asks the owner to read the list again;
-/// `imported` is the last import's sentence, shown above the list.
+/// What is waiting for the owner's confirmation: a "Delete source" of some runs, a "Delete runs"
+/// of some runs, or "Delete all matching" with the count he was shown.
+#[derive(Debug, Clone, PartialEq)]
+enum PendingDelete {
+    Source(Vec<String>),
+    Runs(Vec<String>),
+    AllMatching {
+        query: OutsideQuery,
+        expected: usize,
+    },
+}
+
+/// What the row's action cells share with the panel: the delete the confirmation is open for, the
+/// projects an import can go into and what to do with an import's result line.
+#[derive(Clone)]
+struct OutsideCtx {
+    /// The delete a button asked for, until it is confirmed or cancelled.
+    pending: Signal<Option<PendingDelete>>,
+    projects: Signal<Vec<(String, String)>>,
+    on_imported: EventHandler<String>,
+}
+
+/// The actions cell of one row: "Delete source" where the run lists sessions, and "Import into a
+/// project" on a complete command line run only. Reads the panel's [`OutsideCtx`]: a table cell
+/// is drawn by a renderer that cannot hold the panel's signals itself.
+#[component]
+fn OutsideRowActions(run: OutsideRun) -> Element {
+    let ctx = use_context::<OutsideCtx>();
+    let mut pending = ctx.pending;
+    let id = run.id.clone();
+    let importable = run.can_import && run.status == OutsideStatus::Complete;
+    rsx! {
+        div { class: "outside-run-actions",
+            if run.can_delete_source {
+                button {
+                    class: "btn-danger-outline saved-run-delete-button outside-run-delete",
+                    r#type: "button",
+                    title: "Remove the Claude Code session files this run left on this machine. Their prompts hold the client's source.",
+                    onclick: move |_| pending.set(Some(PendingDelete::Source(vec![id.clone()]))),
+                    "Delete source"
+                }
+            }
+            if importable {
+                RunImport {
+                    run_id: run.id.clone(),
+                    projects: ctx.projects.read().clone(),
+                    on_imported: Some(ctx.on_imported),
+                }
+            }
+        }
+    }
+}
+
+/// The table's columns. The server orders the rows (newest first) and pages them, so a column does
+/// not sort: a sort of one page would claim an order the other pages do not follow.
+fn outside_columns() -> Vec<ColumnDef<OutsideRun>> {
+    let status = BadgeVariantMap::new()
+        .with(
+            OutsideStatus::Complete.label(),
+            BadgeVariant::new("complete", "green"),
+        )
+        .with(
+            OutsideStatus::Incomplete.label(),
+            BadgeVariant::new("did not finish", "orange"),
+        )
+        .with(
+            OutsideStatus::Interrupted.label(),
+            BadgeVariant::new("interrupted", "yellow"),
+        )
+        .with(
+            OutsideStatus::Live.label(),
+            BadgeVariant::new("running now", "blue"),
+        )
+        .with(
+            OutsideStatus::Unreadable.label(),
+            BadgeVariant::new("unreadable", "red"),
+        );
+    vec![
+        ColumnDef::new(ColumnId("when"), "When", |r: &OutsideRun| {
+            if r.started.is_empty() {
+                CellValue::Empty
+            } else {
+                CellValue::Text(r.started.clone())
+            }
+        })
+        .initial_width(190.0),
+        ColumnDef::new(
+            ColumnId("repos"),
+            "Folders or repositories",
+            |r: &OutsideRun| CellValue::Text(r.repos_cell()),
+        )
+        .initial_width(280.0),
+        ColumnDef::new(ColumnId("status"), "Status", |r: &OutsideRun| {
+            CellValue::Text(r.status.label().to_string())
+        })
+        .render_kind(RenderKind::Badge(status))
+        .initial_width(130.0),
+        ColumnDef::new(ColumnId("origin"), "Started from", |r: &OutsideRun| {
+            CellValue::Text(r.origin_label().to_string())
+        })
+        .initial_width(130.0),
+        ColumnDef::new(ColumnId("backend"), "Backend", |r: &OutsideRun| {
+            CellValue::Text(r.backend_label.clone())
+        })
+        .initial_width(210.0),
+        ColumnDef::new(ColumnId("sessions"), "Session files", |r: &OutsideRun| {
+            r.session_files_count()
+                .map_or(CellValue::Empty, |n| CellValue::Integer(n as i64))
+        })
+        .initial_width(120.0),
+        ColumnDef::new(ColumnId("actions"), "", |_: &OutsideRun| CellValue::Empty)
+            .initial_width(330.0),
+    ]
+}
+
+/// The table's rows for the page `runs`: one row each, in the server's order.
+fn outside_rows(runs: &[OutsideRun]) -> Vec<(RowId, OutsideRun)> {
+    runs.iter().map(|r| (RowId::new(), r.clone())).collect()
+}
+
+/// The table's state: its columns and the rows of one page. The page is never longer than
+/// [`PAGE_SIZE`], so the table shows it whole.
+fn outside_state(runs: &[OutsideRun]) -> TableState<OutsideRun> {
+    let mut state = TableState::new(outside_rows(runs), outside_columns());
+    state.page_size = PAGE_SIZE;
+    state
+}
+
+/// The ids of the runs selected in the table. Only rows the table holds now count, so a selection
+/// of a page no longer shown is never deleted (the table drops it when the rows change).
+fn selected_run_ids(handle: UseTableHandle<OutsideRun>) -> Vec<String> {
+    let state = handle.signal();
+    let state = state.read();
+    state
+        .rows
+        .iter()
+        .filter(|(id, _)| state.selection.contains(id))
+        .map(|(_, run)| run.id.clone())
+        .collect()
+}
+
+/// `POST /api/inspections/outside/delete` with `body`: the count of runs deleted and the refusals
+/// (run id, reason), or the plain reason nothing was deleted.
+async fn delete_runs_request(
+    body: serde_json::Value,
+) -> Result<(usize, Vec<(String, String)>), String> {
+    let resp = reqwest::Client::new()
+        .post(format!(
+            "{}/api/inspections/outside/delete",
+            crate::bff_base()
+        ))
+        .json(&body)
+        .send()
+        .await
+        .map_err(|e| format!("could not reach the app's server: {e}"))?;
+    let ok = resp.status().is_success();
+    let body: serde_json::Value = resp.json().await.unwrap_or_default();
+    if !ok {
+        return Err(body["message"]
+            .as_str()
+            .unwrap_or("The runs could not be deleted.")
+            .to_string());
+    }
+    let deleted = body["deleted"].as_u64().unwrap_or(0) as usize;
+    let refused = body["refused"]
+        .as_array()
+        .map(|rows| {
+            rows.iter()
+                .map(|r| {
+                    (
+                        r["run_id"].as_str().unwrap_or_default().to_string(),
+                        r["message"].as_str().unwrap_or_default().to_string(),
+                    )
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    Ok((deleted, refused))
+}
+
+/// Carry out `delete` (already confirmed): the session files of some runs, some whole runs, or
+/// every run the query matches. Returns whether nothing was removed, and the line to show.
+async fn carry_out(delete: PendingDelete) -> (bool, String) {
+    match delete {
+        PendingDelete::Source(ids) => {
+            let mut removed = 0usize;
+            let mut refused: Vec<(String, String)> = Vec::new();
+            let mut said = String::new();
+            for id in &ids {
+                match delete_run_source(id).await {
+                    Ok(line) => {
+                        removed += 1;
+                        said = line;
+                    }
+                    Err(why) => refused.push((id.clone(), why)),
+                }
+            }
+            // One run: the server's own sentence, as the command line prints it. Several: the
+            // count and each refusal.
+            let line = if ids.len() == 1 {
+                match refused.pop() {
+                    Some((_, why)) => why,
+                    None => said,
+                }
+            } else {
+                bulk_result_line(removed, &refused)
+            };
+            (removed == 0, line)
+        }
+        PendingDelete::Runs(ids) => {
+            match delete_runs_request(serde_json::json!({ "run_ids": ids })).await {
+                Ok((deleted, refused)) => (deleted == 0, deleted_runs_line(deleted, &refused)),
+                Err(why) => (true, why),
+            }
+        }
+        PendingDelete::AllMatching { query, expected } => {
+            let body = serde_json::json!({
+                "matching": query.filter_json(),
+                "expected": expected,
+            });
+            match delete_runs_request(body).await {
+                Ok((deleted, refused)) => (deleted == 0, deleted_runs_line(deleted, &refused)),
+                Err(why) => (true, why),
+            }
+        }
+    }
+}
+
+/// The confirmation's words and its button, for `delete`.
+fn confirmation(delete: &PendingDelete) -> (String, &'static str) {
+    match delete {
+        PendingDelete::Source(ids) => (delete_confirm_line(ids.len()), "Delete source code"),
+        PendingDelete::Runs(ids) => (delete_runs_confirm_line(ids.len()), "Delete runs"),
+        PendingDelete::AllMatching { query, expected } => (
+            delete_all_confirm_line(*expected, query),
+            "Delete all matching",
+        ),
+    }
+}
+
+/// The table, for one page of the runs outside every project. `query` and `offset` are what the
+/// page was read for; `on_query` asks the owner to read another (a changed filter starts again at
+/// the first page); `on_changed` asks it to read the same page again; `imported` is the last
+/// import's sentence, shown above the table.
 #[component]
 pub(super) fn OutsideRunsList(
-    runs: Vec<OutsideRun>,
+    page: OutsideRuns,
+    query: OutsideQuery,
+    offset: usize,
     projects: Vec<(String, String)>,
     imported: Option<String>,
+    on_query: EventHandler<(OutsideQuery, usize)>,
     on_changed: EventHandler<()>,
     on_imported: EventHandler<String>,
 ) -> Element {
-    // Runs whose sessions this panel removed: their row keeps the result line after the list is
-    // read again, though the run no longer offers the delete.
-    let mut removed = use_signal(std::collections::BTreeSet::<String>::new);
-    if runs.is_empty() && imported.is_none() {
+    let mut pending = use_signal(|| Option::<PendingDelete>::None);
+    let mut busy = use_signal(|| false);
+    // What the last delete said (one sentence), and whether it was refused outright.
+    let mut result = use_signal(|| Option::<(bool, String)>::None);
+    let mut project_list = use_signal(|| projects.clone());
+    use_effect(use_reactive!(|projects| project_list.set(projects)));
+    use_context_provider(|| OutsideCtx {
+        pending,
+        projects: project_list,
+        on_imported,
+    });
+    let handle = {
+        let first = page.runs.clone();
+        use_table(move || outside_state(&first))
+    };
+    // The table holds exactly the page's rows. Changing the rows drops the selection, so a row of
+    // another page is never deleted.
+    let rows = page.runs.clone();
+    use_effect(use_reactive!(|rows| {
+        handle.set_rows(outside_rows(&rows));
+    }));
+    if page.total == 0 && imported.is_none() && result.read().is_none() {
         return rsx! {};
     }
+    let shown = page.runs.clone();
+    let selected = selected_run_ids(handle);
+    let plan = bulk_delete_plan(&selected, &shown);
+    let runs_plan = delete_runs_plan(&selected, &shown);
+    let status_value = query.status.map_or("all", OutsideStatus::label).to_string();
+    let backend_value = query.backend.clone().unwrap_or_default();
+    let search_value = query.search.clone();
+    let count = count_line(page.matched, &query, page.total);
+    let pages = page_line(offset, shown.len(), page.matched);
+    let previous = previous_offset(offset);
+    let next = next_offset(offset, shown.len(), page.matched);
+    let confirm = pending().map(|p| confirmation(&p));
+    let row_renderers = {
+        let mut m = std::collections::HashMap::new();
+        m.insert(
+            ColumnId("actions"),
+            std::sync::Arc::new(|run: &OutsideRun, _: &CellValue| {
+                rsx! { OutsideRowActions { run: run.clone() } }
+            }) as RowCellRenderer<OutsideRun>,
+        );
+        RowCellRenderers::new(m)
+    };
+    let ask_source = {
+        let ids = plan.run_ids.clone();
+        move |_| pending.set(Some(PendingDelete::Source(ids.clone())))
+    };
+    let ask_runs = {
+        let ids = runs_plan.clone();
+        move |_| pending.set(Some(PendingDelete::Runs(ids.clone())))
+    };
+    let ask_all = {
+        let query = query.clone();
+        let expected = page.matched;
+        move |_| {
+            pending.set(Some(PendingDelete::AllMatching {
+                query: query.clone(),
+                expected,
+            }))
+        }
+    };
+    let confirm_delete = move |_| {
+        let Some(delete) = pending() else { return };
+        busy.set(true);
+        spawn(async move {
+            let said = carry_out(delete).await;
+            result.set(Some(said));
+            pending.set(None);
+            handle.deselect_all();
+            busy.set(false);
+            on_changed.call(());
+        });
+    };
+    let search_query = query.clone();
+    let status_query = query.clone();
+    let backend_query = query.clone();
+    let page_query = query.clone();
+    let next_query = query.clone();
     rsx! {
         div { class: "outside-runs",
             h2 { class: "outside-runs-title", "{HEADING}" }
@@ -195,33 +532,152 @@ pub(super) fn OutsideRunsList(
             if let Some(line) = imported {
                 p { class: "onboard-gate-hint outside-run-import-result", "{line}" }
             }
-            ul { class: "saved-inspection-list outside-runs-list",
-                for run in runs.iter() {
-                    {
-                        let id = run.id.clone();
-                        let deletable = run.can_delete_source || removed.read().contains(&id);
-                        rsx! {
-                            li { key: "{run.id}", class: "outside-run-row",
-                                span { class: "outside-run-line", "{run.line()}" }
-                                p { class: "outside-run-sessions", "{run.session_files_line}" }
-                                if deletable {
-                                    RunDeleteSource {
-                                        run_id: run.id.clone(),
-                                        on_removed: move |_| {
-                                            removed.write().insert(id.clone());
-                                            on_changed.call(());
-                                        },
-                                    }
-                                }
-                                if run.can_import {
-                                    RunImport {
-                                        run_id: run.id.clone(),
-                                        projects: projects.clone(),
-                                        on_imported: move |line| on_imported.call(line),
-                                    }
-                                }
-                            }
+            if let Some((refused, line)) = result() {
+                if refused {
+                    p { class: "src-refusal saved-run-delete-refusal", "{line}" }
+                } else {
+                    p { class: "onboard-gate-hint saved-run-delete-result", "{line}" }
+                }
+            }
+            div { class: "findings-toolbar outside-runs-toolbar",
+                input {
+                    class: "outside-runs-search",
+                    r#type: "search",
+                    placeholder: "Search folders and repositories",
+                    "aria-label": "Search folders and repositories",
+                    value: "{search_value}",
+                    oninput: move |e| {
+                        let mut q = search_query.clone();
+                        q.search = e.value();
+                        on_query.call((q, 0));
+                    },
+                }
+                select {
+                    class: "outside-runs-status",
+                    "aria-label": "Status",
+                    value: "{status_value}",
+                    onchange: move |e| {
+                        let value = e.value();
+                        let mut q = status_query.clone();
+                        q.status = OutsideStatus::ALL
+                            .iter()
+                            .copied()
+                            .find(|s| s.label() == value);
+                        on_query.call((q, 0));
+                    },
+                    for status in OutsideStatus::ALL {
+                        option {
+                            key: "{status.label()}",
+                            value: "{status.label()}",
+                            selected: status_value == status.label(),
+                            "{status.label()}"
                         }
+                    }
+                    option { value: "all", selected: status_value == "all", "all statuses" }
+                }
+                select {
+                    class: "outside-runs-backend",
+                    "aria-label": "Backend",
+                    value: "{backend_value}",
+                    onchange: move |e| {
+                        let value = e.value();
+                        let mut q = backend_query.clone();
+                        q.backend = Some(value).filter(|v| !v.is_empty());
+                        on_query.call((q, 0));
+                    },
+                    option { value: "", selected: backend_value.is_empty(), "all backends" }
+                    for backend in page.backends.iter() {
+                        option {
+                            key: "{backend}",
+                            value: "{backend}",
+                            selected: backend_value == *backend,
+                            "{backend}"
+                        }
+                    }
+                }
+                if !plan.run_ids.is_empty() {
+                    button {
+                        class: "btn-danger-outline outside-runs-bulk-delete",
+                        r#type: "button",
+                        onclick: ask_source,
+                        "Delete source ({plan.run_ids.len()})"
+                    }
+                }
+                if !runs_plan.is_empty() {
+                    button {
+                        class: "btn-danger-outline outside-runs-delete-runs",
+                        r#type: "button",
+                        title: "Delete the selected runs from this machine: their saved folders and the Claude Code session files they list.",
+                        onclick: ask_runs,
+                        "Delete runs ({runs_plan.len()})"
+                    }
+                }
+                if page.matched > 0 {
+                    button {
+                        class: "btn-danger-outline outside-runs-delete-all",
+                        r#type: "button",
+                        title: "Delete every run this view matches, on every page, after a confirmation that names the count.",
+                        onclick: ask_all,
+                        "Delete all {thousands(page.matched)} matching"
+                    }
+                }
+            }
+            p { class: "outside-runs-count", "{count}" }
+            if let Some((line, button_label)) = confirm {
+                div { class: "outside-runs-confirm",
+                    p { class: "onboard-gate-b saved-run-delete-confirm", "{line}" }
+                    button {
+                        class: "btn-edit-sm outside-runs-confirm-cancel",
+                        r#type: "button",
+                        disabled: busy(),
+                        onclick: move |_| pending.set(None),
+                        "Cancel"
+                    }
+                    button {
+                        class: "btn-solid-danger saved-run-delete-confirm-button",
+                        r#type: "button",
+                        disabled: busy(),
+                        onclick: confirm_delete,
+                        if busy() { "Deleting\u{2026}" } else { "{button_label}" }
+                    }
+                }
+            }
+            if shown.is_empty() {
+                p { class: "outside-runs-empty", "No run matches. Change the search or a filter." }
+            }
+            div { class: "outside-runs-table",
+                CamerataTable {
+                    handle,
+                    sort_enabled: false,
+                    selection_enabled: true,
+                    row_cell_renderers: row_renderers,
+                    row_class: RowClass::new(|_: &OutsideRun| Some("outside-run-row".to_string())),
+                }
+            }
+            if !pages.is_empty() {
+                div { class: "outside-runs-pager",
+                    button {
+                        class: "btn-edit-sm outside-runs-previous",
+                        r#type: "button",
+                        disabled: previous.is_none(),
+                        onclick: move |_| {
+                            if let Some(at) = previous {
+                                on_query.call((page_query.clone(), at));
+                            }
+                        },
+                        "Previous"
+                    }
+                    span { class: "outside-runs-page", "{pages}" }
+                    button {
+                        class: "btn-edit-sm outside-runs-next",
+                        r#type: "button",
+                        disabled: next.is_none(),
+                        onclick: move |_| {
+                            if let Some(at) = next {
+                                on_query.call((next_query.clone(), at));
+                            }
+                        },
+                        "Next"
                     }
                 }
             }
@@ -229,26 +685,46 @@ pub(super) fn OutsideRunsList(
     }
 }
 
-/// The panel on the Projects home: reads the list on open and after every delete or import.
-/// `projects` are the app's projects (id, name), for the import's choice.
+/// The panel on the Projects home: reads one page of the list on open, on every change of the
+/// filter or the page, and after every delete or import. `projects` are the app's projects (id,
+/// name), for the import's choice.
 #[component]
 pub(super) fn OutsideRunsPanel(projects: Vec<(String, String)>) -> Element {
     let mut refresh = use_signal(|| 0u32);
-    // The last list read, kept while the next read is on its way so the rows (and the result
-    // lines inside them) never blink out.
-    let mut runs = use_signal(Vec::<OutsideRun>::new);
+    let mut query = use_signal(OutsideQuery::default);
+    let mut offset = use_signal(|| 0usize);
+    // The last page read, kept while the next read is on its way so the rows (and the result
+    // lines above them) never blink out.
+    let mut page = use_signal(OutsideRuns::default);
     let mut imported = use_signal(|| Option::<String>::None);
     let _reader = use_resource(move || {
         let _ = refresh();
+        let asked = query();
+        let at = offset();
         async move {
-            runs.set(fetch_outside_runs().await);
+            if let Some(read) = fetch_outside_runs(&asked, at).await {
+                // A slower answer to an older query never replaces a newer one.
+                if *query.peek() == asked && *offset.peek() == at {
+                    // A delete can empty the last page: step back to the page that now is last.
+                    if read.runs.is_empty() && at > 0 && read.matched > 0 {
+                        offset.set((read.matched - 1) / PAGE_SIZE * PAGE_SIZE);
+                    }
+                    page.set(read);
+                }
+            }
         }
     });
     rsx! {
         OutsideRunsList {
-            runs: runs(),
+            page: page(),
+            query: query(),
+            offset: offset(),
             projects,
             imported: imported(),
+            on_query: move |(q, at): (OutsideQuery, usize)| {
+                query.set(q);
+                offset.set(at);
+            },
             on_changed: move |_| refresh += 1,
             on_imported: move |line| {
                 imported.set(Some(line));

@@ -1886,10 +1886,15 @@ pub fn router(state: AppState) -> Router {
             "/api/inspections/:id/delete-source",
             post(delete_run_source),
         )
-        // Command line runs outside every project (#906): listed, and imported from the app.
+        // Runs outside every project (#906, #1557): listed a page at a time, imported from the
+        // app, and deleted when the owner confirms which.
         .route(
             "/api/inspections/outside",
             get(crate::client_source::outside_runs::list_route),
+        )
+        .route(
+            "/api/inspections/outside/delete",
+            post(crate::client_source::outside_runs::delete_route),
         )
         .route(
             "/api/inspections/:id/import",

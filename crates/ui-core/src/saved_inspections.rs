@@ -1,5 +1,8 @@
 //! The saved inspections of the open project, as the scan screen offers them.
 //!
+//! Only the runs the project owns are listed (#1557): the server sends the runs that record the
+//! project's id and the runs it imported, never a run placed by its repositories.
+//!
 //! Every cockpit scan is saved as a run (see the server's run store). When the app is closed or
 //! crashes in the middle of one, or a part failed, the run stays on disk. The scan screen lists
 //! them (`GET /api/inspections`) and offers the newest unfinished one with "Run what remains":
@@ -79,8 +82,14 @@ pub struct SavedInspections {
     /// project is open.
     #[serde(default)]
     pub project_id: Option<String>,
+    /// The project's own saved inspections, newest first: only the runs it owns (#1557), at most
+    /// the server's cap of them.
     #[serde(default)]
     pub inspections: Vec<SavedInspection>,
+    /// How many saved inspections the project owns in all; more than `inspections` holds when the
+    /// server capped the list. An older server's body has none (read as 0).
+    #[serde(default)]
+    pub total: usize,
     /// What the move of saved runs out of the cache folder did on this machine (issue 342).
     #[serde(default)]
     pub state_folder: StateFolder,
@@ -140,6 +149,14 @@ impl RunInBoth {
     pub fn line(&self) -> String {
         format!("{} is in {}", self.run_id, self.locations.join(" and in "))
     }
+}
+
+/// The line under the list when the server listed only the newest `shown` of the project's
+/// `total` saved inspections (#1557). `None` when every one is listed.
+pub fn more_line(shown: usize, total: usize) -> Option<String> {
+    (total > shown).then(|| {
+        format!("Showing the newest {shown} of the {total} saved inspections of this project.")
+    })
 }
 
 /// What the scan screen shows.
@@ -368,6 +385,23 @@ mod tests {
         assert_eq!(ids, ["api"]);
         let deletable: Vec<&str> = offer.deletable.iter().map(|r| r.id.as_str()).collect();
         assert_eq!(deletable, ["sessions"]);
+    }
+
+    /// #1557: the body says how many inspections the project owns in all, and a capped list says
+    /// it shows the newest of them; an older server's body has no total.
+    #[test]
+    fn a_capped_list_says_it_shows_the_newest_of_the_total() {
+        let body: SavedInspections =
+            serde_json::from_str(r#"{"project_id":"p1","inspections":[],"total":250}"#).unwrap();
+        assert_eq!(body.total, 250);
+        let old: SavedInspections = serde_json::from_str(r#"{"inspections":[]}"#).unwrap();
+        assert_eq!(old.total, 0);
+        assert_eq!(
+            more_line(200, 250).as_deref(),
+            Some("Showing the newest 200 of the 250 saved inspections of this project.")
+        );
+        assert_eq!(more_line(3, 3), None);
+        assert_eq!(more_line(3, 0), None);
     }
 
     /// The list's project is read from the body; an older server's body has none.

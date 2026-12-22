@@ -341,6 +341,24 @@ impl InspectionStore {
             .cloned()
     }
 
+    /// Every saved run some project's inspections hold a report of (its report's `run_id`), with
+    /// that project's id: run id to project id, read in one pass so a listing of thousands of
+    /// runs never asks [`Self::find_run`] once per run (#1557). The first project in id order wins
+    /// when two hold the same run, as [`Self::find_run`] finds it.
+    pub fn run_owners(&self) -> std::collections::HashMap<String, String> {
+        let mut owners = std::collections::HashMap::new();
+        for (project_id, list) in self.lock().iter() {
+            for entry in list {
+                if let Some(run_id) = entry.report.run_id.as_deref() {
+                    owners
+                        .entry(run_id.to_string())
+                        .or_insert_with(|| project_id.clone());
+                }
+            }
+        }
+        owners
+    }
+
     /// Replace the report of the entry `entry_id` in place, keeping its id and its place in the
     /// list, and refresh the fields copied from the report. How an import of a rechecked run
     /// replaces the earlier import of the same run. `Ok(false)` when no entry has that id.

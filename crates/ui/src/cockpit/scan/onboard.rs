@@ -225,6 +225,8 @@ pub(in crate::cockpit) fn OnboardView(connection: Option<ProviderView>) -> Eleme
     let saved_body: camerata_ui_core::saved_inspections::SavedInspections =
         saved_res.read().clone().unwrap_or_default();
     let saved = saved_body.inspections;
+    // How many the project owns in all: the server lists the newest of them (#1557).
+    let saved_total = saved_body.total;
     // What the move of saved runs out of the cache folder did (issue 342): shown with the list.
     let state_folder = saved_body.state_folder;
     // The project the list is of: "Import into a project" on a run's row imports into it (#906).
@@ -472,6 +474,7 @@ pub(in crate::cockpit) fn OnboardView(connection: Option<ProviderView>) -> Eleme
                         on_restart: Some(on_saved_restart),
                         state_folder: state_folder.clone(),
                         project_id: saved_project.clone(),
+                        total: saved_total,
                     }
                 }
                 div { class: "onboard-repo-block",

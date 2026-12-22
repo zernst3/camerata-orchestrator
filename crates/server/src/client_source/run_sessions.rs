@@ -100,8 +100,16 @@ pub(crate) fn remove_listed_session_ids(
     }
 }
 
-/// The folder of the saved run `run_id` in the first state folder that has it.
-fn find_run_dir(state: &AppState, run_id: &str) -> Result<Option<PathBuf>, Refusal> {
+/// Whether the run folder `dir` keeps a list of Claude Code sessions (a link or a file: whatever
+/// is there is read, and refused with its reason when it cannot be).
+fn keeps_session_list(dir: &std::path::Path) -> bool {
+    std::fs::symlink_metadata(crate::session_lists::run_list_path(dir)).is_ok()
+}
+
+/// The folder of the saved run `run_id` in the first state folder that has it: one with a record,
+/// or one whose record is gone or unreadable but that keeps a list of sessions (#997), so the
+/// sessions of a run the app cannot read can still be deleted.
+pub(super) fn find_run_dir(state: &AppState, run_id: &str) -> Result<Option<PathBuf>, Refusal> {
     let invalid = |_| {
         Refusal::bad_request(
             "invalid_run_id",
@@ -111,7 +119,7 @@ fn find_run_dir(state: &AppState, run_id: &str) -> Result<Option<PathBuf>, Refus
     for dir in state.storage_roots.state_dirs() {
         let candidate =
             crate::run_import::run_dir_in(&dir.join("runs"), run_id).map_err(invalid)?;
-        if candidate.join("run.json").is_file() {
+        if candidate.join("run.json").is_file() || keeps_session_list(&candidate) {
             return Ok(Some(candidate));
         }
     }
@@ -156,11 +164,11 @@ impl RunSourceDeleted {
     }
 }
 
-/// "Delete source" for one saved run no project owns: remove the Claude Code sessions its list
-/// names (the prompts hold the client's source), then the list. Refuses a run that does not
-/// exist, one that belongs to a project or was imported into one (that project's own "Delete
-/// source" reaches its sessions), and one a process is working on. When a session file cannot be
-/// removed the list stays, so a second attempt finds the rest.
+/// "Delete source" for one saved run no project owns ([`crate::run_store::ownership`]): remove the
+/// Claude Code sessions its list names (the prompts hold the client's source), then the list.
+/// Refuses a run that does not exist, one a project started or imported (that project's own
+/// "Delete source" reaches its sessions) and one a process is working on. When a session file
+/// cannot be removed the list stays, so a second attempt finds the rest.
 pub async fn delete_run_sessions(
     state: &AppState,
     run_id: &str,
@@ -168,13 +176,42 @@ pub async fn delete_run_sessions(
     let dir = find_run_dir(state, run_id)?.ok_or_else(|| {
         Refusal::not_found("unknown_run", format!("No saved run {run_id} was found."))
     })?;
-    let record = crate::run_store::read_record_in(&dir).map_err(|e| {
-        Refusal::conflict(
-            "run_unreadable",
-            format!("Run {run_id} could not be read ({e}), so its sessions were not touched."),
+    // A record that cannot be read does not stop the delete when the run keeps a list of sessions
+    // (#997): the list is what names the files, and the row says the record is unreadable. With
+    // no list there is nothing to delete and no way to tell the run is the caller's to touch.
+    let record = match crate::run_store::read_record_in(&dir) {
+        Ok(record) => Some(record),
+        Err(_) if keeps_session_list(&dir) => None,
+        Err(e) => {
+            return Err(Refusal::conflict(
+                "run_unreadable",
+                format!("Run {run_id} could not be read ({e}), so its sessions were not touched."),
+            ))
+        }
+    };
+    // Whose run it is, by the one ownership rule (`run_store::ownership`): a run that records a
+    // project id over a repository that project does not hold is no project's, and its sessions
+    // are deleted here.
+    let owners = {
+        let reader = state.clone();
+        tokio::task::spawn_blocking(move || crate::routes::run_ownership(&reader))
+            .await
+            .map_err(|e| {
+                Refusal::conflict(
+                    "run_owner_unknown",
+                    format!(
+                        "Which project owns run {run_id} could not be read ({e}), so its \
+                         sessions were not touched."
+                    ),
+                )
+            })?
+    };
+    if record.as_ref().is_some_and(|r| {
+        matches!(
+            owners.owner_of_record(r),
+            Some(crate::run_store::ownership::Owner::Started(_))
         )
-    })?;
-    if record.project_id.is_some() {
+    }) {
         return Err(Refusal::conflict(
             "run_belongs_to_a_project",
             format!(
@@ -182,7 +219,7 @@ pub async fn delete_run_sessions(
             ),
         ));
     }
-    if state.inspections.find_run(run_id).is_some() {
+    if owners.imported(run_id) {
         return Err(Refusal::conflict(
             "run_imported",
             format!(

@@ -679,42 +679,6 @@ async fn get_json(app: axum::Router, uri: &str) -> (StatusCode, serde_json::Valu
     (status, body_json(resp).await)
 }
 
-/// A cockpit run of `dir` named `name`, as the scan job would save it, not finished.
-fn saved_cockpit_run(
-    name: &str,
-    dir: &std::path::Path,
-    args: serde_json::Value,
-) -> Arc<crate::run_store::RunStore> {
-    use crate::run_store as rs;
-    rs::RunStore::create(rs::NewRun {
-        pin: crate::run_store::engine_pin::EnginePin::for_run(None, &Default::default()),
-        rules: None,
-        project_key: "listing-test".to_string(),
-        repos: vec![(name.to_string(), dir.to_path_buf())],
-        models: rs::ModelsRecord {
-            audit: "m".to_string(),
-            calibration: "m".to_string(),
-            fix: String::new(),
-            backend: "cli".to_string(),
-            mode: "parallel".to_string(),
-            resolved: true,
-            group_review: String::new(),
-            finder: String::new(),
-            finder_model: String::new(),
-            scan_exclusions: Vec::new(),
-            finder_rule_index: false,
-        },
-        ai_scan_key: crate::scan_cache::AiScanKey::new("m", Some("m"), &[]),
-        args,
-        estimate_usd: None,
-        include_alternatives: false,
-        origin: rs::RunOrigin::Cockpit,
-        restarted_from: None,
-        project_id: None,
-    })
-    .unwrap()
-}
-
 /// A cockpit run of the repos `repos` (name and folder), started in `project_id` (`None` = saved
 /// before runs recorded their project), not finished.
 fn saved_cockpit_run_in(
@@ -774,8 +738,8 @@ async fn listed_ids(app: &axum::Router, project_id: &str) -> Vec<String> {
 /// [acme/one] and project Y holds [acme/one, acme/two]: Y's scan of acme/one alone is listed in Y
 /// and not in X (the repos alone would offer it to both), and resuming it from X is refused in
 /// words naming both projects, with no job started. A cockpit run saved before runs recorded a
-/// project is placed by its repos only when exactly one project holds them all, and otherwise
-/// listed nowhere (and refused), with the reason in the run listing the command line shows.
+/// project is listed under no project (#1557); resuming it is refused unless exactly one project
+/// holds all its repos, with the reason in the run listing the command line shows.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[serial_test::serial(process_env)]
 async fn a_saved_cockpit_inspection_is_listed_and_resumed_only_in_the_project_that_started_it() {
@@ -858,12 +822,14 @@ async fn a_saved_cockpit_inspection_is_listed_and_resumed_only_in_the_project_th
     assert_eq!(plan.status(), StatusCode::OK);
     assert!(state.projects.set_active(&x.id));
 
-    // An old cockpit run with no project id: acme/two is held by Y alone, so it is placed in Y.
+    // An old cockpit run with no project id is listed under no project (#1557), not even Y, which
+    // alone holds acme/two: no project owns it, so it is listed with the runs outside every
+    // project.
     let old_two = saved_cockpit_run_in(None, &[("acme/two", two.as_path())]).run_id();
-    assert!(listed_ids(&app, &y.id).await.contains(&old_two));
+    assert!(!listed_ids(&app, &y.id).await.contains(&old_two));
     assert!(!listed_ids(&app, &x.id).await.contains(&old_two));
-    // acme/one is held by both projects: the old run is listed nowhere and says why in the run
-    // listing the command line shows.
+    // acme/one is held by both projects: the old run is listed nowhere either and says why in the
+    // run listing the command line shows.
     let old_one = saved_cockpit_run_in(None, &[("acme/one", one.as_path())]).run_id();
     assert!(!listed_ids(&app, &x.id).await.contains(&old_one));
     assert!(!listed_ids(&app, &y.id).await.contains(&old_one));
@@ -1010,23 +976,27 @@ async fn the_inspections_endpoint_lists_the_open_projects_saved_runs() {
     assert_eq!(body["project_id"], project.id.as_str());
     assert_eq!(body["inspections"].as_array().unwrap().len(), 0, "{body}");
 
-    // One interrupted (its holder is gone), one live (still held), one of another project.
-    let args = serde_json::to_value(audit_request()).unwrap();
+    // One interrupted (its holder is gone), one live (still held), one of no project over another
+    // repo, and one of no project over this project's own repo (#1557: no project owns it).
     let interrupted_id = {
-        let store = saved_cockpit_run("acme/one", &repo, args.clone());
+        let store = saved_cockpit_run_in(Some(&project.id), &[("acme/one", &repo)]);
         store.run_id()
     };
-    let live = saved_cockpit_run("acme/one", &repo, args.clone());
+    let live = saved_cockpit_run_in(Some(&project.id), &[("acme/one", &repo)]);
     let live_id = live.run_id();
-    let stranger = saved_cockpit_run("acme/elsewhere", &other_repo, args.clone());
+    let stranger = saved_cockpit_run_in(None, &[("acme/elsewhere", &other_repo)]);
     let stranger_id = stranger.run_id();
+    let unowned_id = saved_cockpit_run_in(None, &[("acme/one", &repo)]).run_id();
 
     let (status, body) = get_json(app.clone(), "/api/inspections").await;
     assert_eq!(status, StatusCode::OK);
     let listed = body["inspections"].as_array().unwrap();
     assert_eq!(listed.len(), 2, "only this project's runs: {body}");
+    assert_eq!(body["total"], 2, "{body}");
     assert!(
-        !listed.iter().any(|r| r["id"] == stranger_id.as_str()),
+        !listed
+            .iter()
+            .any(|r| r["id"] == stranger_id.as_str() || r["id"] == unowned_id.as_str()),
         "{body}"
     );
     let row = |id: &str| {
