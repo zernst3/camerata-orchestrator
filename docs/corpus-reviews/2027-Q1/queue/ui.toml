@@ -1,19 +1,20 @@
 # Corpus review Q1 2027: ui. Sweep 1, read on 2026-12-22. Proposals only: no rule was changed.
 #
 # COUNTS: 7 rules. CURRENT 0, SHIFTED 2, UNCERTAIN 5
-# (of the UNCERTAIN: 3 need a decision and 2 only wait for a source not reachable from here).
+# UNCERTAIN only because a page could not be opened, with no sign of a change: 0.
+# SHIFTED by seriousness: high 0 medium 1 low 1. UNCERTAIN by seriousness: high 2 medium 2 low 1.
 # CURRENT rules with a side remark: 0.
 #
 # ===== SHIFTED (2) =====
 #
-# UI-QUERY-LIBRARY-1 (v5)
-#   The rule sends all reads through a client library. The current Next.js guide fetches in
-#   Server Components first, streams the result to the client and names a client library for
-#   when "Client Components need a shared browser cache". That server path is not among the
-#   options.
-#   Replaced by: Reads on the server by default where the framework has Server Components. A
-#   query library for data that the browser must refresh, poll or share.
+# UI-QUERY-LIBRARY-1 (v5), medium
+#   Changes what is reported. The rule sends all reads through a client library, but the current
+#   Next.js guide fetches in Server Components first and names a client library for data that
+#   the browser must share. That server path is not among the options.
+#   Should say: Data that the browser fetches goes through a query library. Reads that a Server
+#   Component or a server loader performs are outside this rule.
 #   Since: unknown, read in the documentation of Next.js 16.5.3
+#   Recommended: Limit the rule to data that the browser fetches.
 #   Proposed change, title:
 #     - All UI data fetches go through a query library, never ad-hoc fetch and store
 #     + Data that the browser fetches goes through a query library, never ad-hoc fetch and store
@@ -23,14 +24,15 @@
 #   needs to re-read a value". The current guide shows server functions and streaming for that
 #   case.
 #
-# UI-STATE-SHAPE-1 (v2)
-#   One statement is out of date: "No off-the-shelf linter rule reports either shape". The React
-#   Hooks plugin for ESLint now has set-state-in-effect in its recommended set. It reports state
-#   set synchronously in an effect and names derived data as a cause. The two React pages behind
-#   the rule could not be opened.
-#   Replaced by: react-hooks/set-state-in-effect for the second shape. No rule for exclusive
-#   flags was found in the plugin.
+# UI-STATE-SHAPE-1 (v2), low
+#   Both React pages still give the same advice, but the sentence "No off-the-shelf linter rule
+#   reports either shape" is out of date. The React Hooks plugin now has set-state-in-effect in
+#   its recommended set.
+#   Should say: No linter rule was found for exclusive flags. For state copied by an effect the
+#   React Hooks plugin has set-state-in-effect, which is in its recommended set.
 #   Since: unknown, present in version 7.1.1
+#   Recommended: Correct the sentence and tell a client who runs that set that the linter finds
+#   this too.
 #   Proposed change, header or qualifies:
 #     - No off-the-shelf linter rule reports either shape: ESLint core and the React Hooks
 #     - plugin have no rule for exclusive flags or for state copied by an effect.
@@ -40,55 +42,14 @@
 #   Also: A client who runs the recommended set already gets this finding from the linter. Say
 #   so in the report instead of listing it as new.
 #
-# ===== UNCERTAIN: a decision for the owner (3) =====
+# ===== UNCERTAIN: a decision for the owner (5) =====
 #
-# UI-AUTH-TOKEN-STORAGE-1 (v5)
-#   HttpOnly cookies are still advised against theft by scripts (CWE-79, RFC 6265). The flat ban
-#   goes further than one big vendor: Microsoft's MSAL.js keeps tokens in sessionStorage by
-#   default and calls that "secure as long as your application doesn't have cross-site
-#   scripting". Every client who uses it gets a defect.
-#   Question: Report the default of a vendor library as a defect, as a lower finding or not at
-#   all? And add tokens held only in memory as an accepted answer? Microsoft calls that the best
-#   protection of its three options.
-#   Proposed addition, qualifies:
-#     + A login library that stores tokens in sessionStorage by default, such as MSAL.js, is
-#     + reported as a trade-off with its reason and not as a defect in the client's own code. A
-#     + token held only in memory meets this rule.
-#   Also: The cookie protects the value and not the session: a hostile script can still send
-#   requests in the name of the user. The rule should say so. Both OWASP pages could not be
-#   opened.
-#
-# UI-IMAGE-COMPONENT-1 (v5)
-#   The cited lint rule of Next.js replaces a plain img element with the framework's own Image
-#   component. This rule forbids to use that component directly, so its main source recommends
-#   what the second option rejects. Next.js also offers one loader file that sets delivery
-#   policy for every image without a wrapper.
-#   Question: Keep this as a house preference that is not reported to clients? The advice
-#   against plain img elements is sourced. The advice against next/image is not.
-#   Proposed change, option default, directive:
-#     - Direct use of framework image primitives (next/image, Image from Vue, raw <img>,
-#     - platform-native Image widgets) in feature code is forbidden and enforced with a
-#     - no-restricted-imports or equivalent lint rule.
-#     + A framework image component with one central configuration (for example a loader file)
-#     + meets this rule. Raw <img> in feature code does not.
-#
-# UI-UTC-DATES-1 (v5)
-#   UTC for exchange is confirmed by RFC 3339, section 4.1. The rest is marked as policy and has
-#   no source: one helper, display in local time and the ban on direct formatting calls.
-#   Question: Add an exception for future local events? RFC 3339 itself warns that local rules
-#   can change "at unpredictable times". A meeting at nine in the morning next year needs its
-#   local time and zone and not only a UTC value.
-#   Proposed addition, option default, directive, last sentence:
-#     + Future events that people agreed on in local time also keep that local time and the name
-#     + of the time zone.
-#
-# ===== UNCERTAIN: source not reachable from here (2) =====
-#
-# UI-CONSENT-GATED-1 (v4)
-#   Source not reachable from here: the EDPB guidelines and the amended text of the ePrivacy
-#   directive. The original directive of 2002 could be opened. Its Article 5(3) gives only "the
-#   right to refuse", so the consent duty rests on an amendment that nobody has checked in this
-#   sweep. The GDPR text confirms what valid consent is.
+# UI-CONSENT-GATED-1 (v4), high
+#   Neither the EDPB guidelines nor the amended ePrivacy directive could be opened. The original
+#   text of 2002 gives only "the right to refuse", so the duty to ask first rests on an
+#   amendment that nobody has checked here.
+#   Recommended: Have a lawyer read this rule before a client sees it, because it calls a
+#   finding "a compliance violation".
 #   Proposed change, decision.why:
 #     - A single tracker firing before consent is a compliance violation, not a UX paper cut.
 #     + A tracker that fires before consent can break these rules. Whether it does in a given
@@ -97,11 +58,50 @@
 #   cookie rules in its Digital Omnibus and that nothing is adopted yet. Look at this rule again
 #   each quarter.
 #
-# UI-SHARED-PRIMITIVE-1 (v6)
-#   Source not reachable from here: the only source is a page on react.dev. No opened page
-#   supports or contradicts the rule.
-#   Also: By its title the source covers logic in custom Hooks. Shared spinners, retry buttons
-#   and empty states are visual components, so the text claims more than that title.
+# UI-IMAGE-COMPONENT-1 (v5), high
+#   Changes what is reported. The cited Next.js page tells developers to use the framework's
+#   Image component, while this rule forbids to use that component directly. The advice against
+#   a plain img element is sourced and the advice against next/image is not.
+#   Recommended: Accept a framework image component and report only a plain img element.
+#   Proposed change, option default, directive:
+#     - Direct use of framework image primitives (next/image, Image from Vue, raw <img>,
+#     - platform-native Image widgets) in feature code is forbidden and enforced with a
+#     - no-restricted-imports or equivalent lint rule.
+#     + A framework image component with one central configuration (for example a loader file)
+#     + meets this rule. Raw <img> in feature code does not.
+#
+# UI-AUTH-TOKEN-STORAGE-1 (v5), medium
+#   Changes what is reported. OWASP still says "do not store session identifiers in local
+#   storage" and prefers HttpOnly cookies. Microsoft's MSAL.js keeps tokens in sessionStorage by
+#   default, so every client who uses it gets a defect.
+#   Recommended: Report the default of a login library as a trade-off with its reason and accept
+#   tokens held only in memory.
+#   Proposed addition, qualifies:
+#     + A login library that stores tokens in sessionStorage by default, such as MSAL.js, is
+#     + reported as a trade-off with its reason and not as a defect in the client's own code. A
+#     + token held only in memory meets this rule.
+#   Also: The cookie protects the value and not the session: a hostile script can still send
+#   requests in the name of the user. The rule should say so.
+#
+# UI-UTC-DATES-1 (v5), medium
+#   Changes what is reported. UTC for exchange is confirmed by a copy of RFC 3339, which could
+#   not be opened at its publisher. The rest is policy without a source and an agreed local time
+#   in the future, such as a meeting, needs its time zone too.
+#   Recommended: Add an exception for future events that people agreed on in local time.
+#   Proposed addition, option default, directive, last sentence:
+#     + Future events that people agreed on in local time also keep that local time and the name
+#     + of the time zone.
+#
+# UI-SHARED-PRIMITIVE-1 (v6), low
+#   The React page still recommends a custom Hook for logic that components repeat, but it adds
+#   that "some duplication is fine" and does not cover shared visual parts. The rule asks for
+#   one shared version of spinners, retry controls and empty states as well.
+#   Recommended: Keep the rule at its maximum of low and say in the text that a few repeated
+#   lines are fine.
+#   Also: The search already skips stretches of fewer than 40 tokens, which fits the page.
+#
+# ===== UNCERTAIN: only a page that could not be opened (0) =====
+# none
 #
 # ===== REMARKS ON CURRENT RULES: overclaims, severities, contradictions (0) =====
 # none
@@ -111,69 +111,100 @@
 rule = "UI-AUTH-TOKEN-STORAGE-1"
 rule_version = 5
 verdict = "UNCERTAIN"
-reason = "HttpOnly cookies are still advised against theft by scripts (CWE-79, RFC 6265). The flat ban goes further than one big vendor: Microsoft's MSAL.js keeps tokens in sessionStorage by default and calls that \"secure as long as your application doesn't have cross-site scripting\". Every client who uses it gets a defect."
-
-[[entry.sources]]
-title = "MITRE CWE-79: Improper Neutralization of Input During Web Page Generation"
-address = "https://cwe.mitre.org/data/definitions/79.html"
-version = "CWE 5.1"
-read_on = "2026-12-22"
+reason = "Changes what is reported. OWASP still says \"do not store session identifiers in local storage\" and prefers HttpOnly cookies. Microsoft's MSAL.js keeps tokens in sessionStorage by default, so every client who uses it gets a defect."
+cause = "sources disagree"
+seriousness = "medium"
+recommend = "Report the default of a login library as a trade-off with its reason and accept tokens held only in memory."
 
 [[entry.sources]]
 title = "MITRE CWE-522: Insufficiently Protected Credentials"
 address = "https://cwe.mitre.org/data/definitions/522.html"
 version = "CWE 5.1"
 read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "OWASP Session Management Cheat Sheet"
+address = "https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "OWASP HTML5 Security Cheat Sheet"
+address = "https://cheatsheetseries.owasp.org/cheatsheets/HTML5_Security_Cheat_Sheet.html"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+cited = "https://cheatsheetseries.owasp.org/cheatsheets/HTML5_Security_Cheat_Sheet.html#local-storage"
+
+[[entry.sources]]
+title = "MITRE CWE-79: Improper Neutralization of Input During Web Page Generation"
+address = "https://cwe.mitre.org/data/definitions/79.html"
+version = "CWE 5.1"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
 
 [[entry.sources]]
 title = "IETF RFC 6265: 4.1.2.6 The HttpOnly Attribute (read from the doc-rfc-std-proposed package)"
 address = "https://archive.ubuntu.com/ubuntu/pool/multiverse/d/doc-rfc/doc-rfc-std-proposed_20230121-1_all.deb"
 version = "2011-04"
 read_on = "2026-12-22"
+publisher = false
+supports = "partly"
 
 [[entry.sources]]
 title = "Microsoft Learn: Caching in MSAL.js"
 address = "https://learn.microsoft.com/en-us/entra/msal/javascript/browser/caching"
 version = "2026-10-23"
 read_on = "2026-12-22"
+publisher = true
+supports = "no"
 
 [[entry.sources]]
 title = "Microsoft Learn: Secure an ASP.NET Core Blazor Web App with OpenID Connect (OIDC)"
 address = "https://learn.microsoft.com/en-us/aspnet/core/blazor/security/blazor-web-app-with-oidc?view=aspnetcore-11.0"
 version = "2026-12-02"
 read_on = "2026-12-22"
+publisher = true
+supports = "partly"
 
 [[entry.sources]]
 title = "Microsoft Learn: Work with SameSite cookies in ASP.NET Core"
 address = "https://learn.microsoft.com/en-us/aspnet/core/security/samesite?view=aspnetcore-11.0"
 version = "2026-12-04"
 read_on = "2026-12-22"
-
-[[entry.not_opened]]
-address = "https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html"
-why = "host not allowed by the session's network settings"
-
-[[entry.not_opened]]
-address = "https://cheatsheetseries.owasp.org/cheatsheets/HTML5_Security_Cheat_Sheet.html#local-storage"
-why = "host not allowed by the session's network settings"
+publisher = true
+supports = "partly"
 
 [[entry]]
 rule = "UI-CONSENT-GATED-1"
 rule_version = 4
 verdict = "UNCERTAIN"
-reason = "Source not reachable from here: the EDPB guidelines and the amended text of the ePrivacy directive. The original directive of 2002 could be opened. Its Article 5(3) gives only \"the right to refuse\", so the consent duty rests on an amendment that nobody has checked in this sweep. The GDPR text confirms what valid consent is."
+reason = "Neither the EDPB guidelines nor the amended ePrivacy directive could be opened. The original text of 2002 gives only \"the right to refuse\", so the duty to ask first rests on an amendment that nobody has checked here."
+cause = "source not reached"
+seriousness = "high"
+recommend = "Have a lawyer read this rule before a client sees it, because it calls a finding \"a compliance violation\"."
 
 [[entry.sources]]
-title = "EUR-Lex - 32002L0058 - EN"
+title = "EUR-Lex: Directive 2002/58/EC (ePrivacy), original text of 2002"
 address = "https://eur-lex.europa.eu/legal-content/EN/TXT/HTML/?uri=CELEX:32002L0058"
-version = "undated"
+version = "2002-07-12"
 read_on = "2026-12-22"
+publisher = true
+supports = "no"
 
 [[entry.sources]]
-title = "L_2016119EN.01000101.xml"
+title = "EUR-Lex: Regulation (EU) 2016/679 (GDPR)"
 address = "https://eur-lex.europa.eu/legal-content/EN/TXT/HTML/?uri=CELEX:32016R0679"
-version = "undated"
+version = "2016-04-27"
 read_on = "2026-12-22"
+publisher = true
+supports = "partly"
 
 [[entry.not_opened]]
 address = "https://www.edpb.europa.eu/our-work-tools/our-documents/guidelines/guidelines-052020-consent-under-regulation-2016679_en"
@@ -183,23 +214,26 @@ why = "host not allowed by the session's network settings"
 rule = "UI-IMAGE-COMPONENT-1"
 rule_version = 5
 verdict = "UNCERTAIN"
-reason = "The cited lint rule of Next.js replaces a plain img element with the framework's own Image component. This rule forbids to use that component directly, so its main source recommends what the second option rejects. Next.js also offers one loader file that sets delivery policy for every image without a wrapper."
+reason = "Changes what is reported. The cited Next.js page tells developers to use the framework's Image component, while this rule forbids to use that component directly. The advice against a plain img element is sourced and the advice against next/image is not."
+cause = "sources disagree"
+seriousness = "high"
+recommend = "Accept a framework image component and report only a plain img element."
 
 [[entry.sources]]
-title = "npm package next: docs/app/api-reference/components/image.md, loader and loaderFile"
-address = "https://registry.npmjs.org/next/-/next-16.5.3.tgz"
-version = "16.5.3"
-read_on = "2026-12-22"
-
-[[entry.sources]]
-title = "npm package next: docs/app/api-reference/config/eslint.md, no-img-element"
-address = "https://registry.npmjs.org/next/-/next-16.5.3.tgz"
-version = "16.5.3"
-read_on = "2026-12-22"
-
-[[entry.not_opened]]
+title = "Next.js documentation: No img element"
 address = "https://nextjs.org/docs/messages/no-img-element"
-why = "host not allowed by the session's network settings"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry.sources]]
+title = "npm package next: docs/app/api-reference/components/image.md, loader and loaderFile and docs/app/api-reference/config/eslint.md, no-img-element"
+address = "https://registry.npmjs.org/next/-/next-16.5.3.tgz"
+version = "16.5.3"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
 
 [[entry.not_opened]]
 address = "https://web.dev/articles/optimize-cls"
@@ -209,86 +243,113 @@ why = "host not allowed by the session's network settings"
 rule = "UI-QUERY-LIBRARY-1"
 rule_version = 5
 verdict = "SHIFTED"
-reason = "The rule sends all reads through a client library. The current Next.js guide fetches in Server Components first, streams the result to the client and names a client library for when \"Client Components need a shared browser cache\". That server path is not among the options."
-replaced_by = "Reads on the server by default where the framework has Server Components. A query library for data that the browser must refresh, poll or share."
+reason = "Changes what is reported. The rule sends all reads through a client library, but the current Next.js guide fetches in Server Components first and names a client library for data that the browser must share. That server path is not among the options."
 since = "unknown, read in the documentation of Next.js 16.5.3"
-
-[[entry.sources]]
-title = "npm package next: docs/app/getting-started/fetching-data.md"
-address = "https://registry.npmjs.org/next/-/next-16.5.3.tgz"
-version = "16.5.3"
-read_on = "2026-12-22"
-
-[[entry.sources]]
-title = "npm package next: docs/app/guides/client-side-data-fetching/index.md"
-address = "https://registry.npmjs.org/next/-/next-16.5.3.tgz"
-version = "16.5.3"
-read_on = "2026-12-22"
+should_say = "Data that the browser fetches goes through a query library. Reads that a Server Component or a server loader performs are outside this rule."
+seriousness = "medium"
+recommend = "Limit the rule to data that the browser fetches."
 
 [[entry.sources]]
 title = "npm package @tanstack/react-query: README"
 address = "https://registry.npmjs.org/@tanstack/react-query/-/react-query-5.108.9.tgz"
 version = "5.108.9"
 read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+cited = "https://tanstack.com/query/latest/docs/framework/react/overview"
 
-[[entry.not_opened]]
-address = "https://tanstack.com/query/latest/docs/framework/react/overview"
-why = "host not allowed by the session's network settings"
+[[entry.sources]]
+title = "npm package next: docs/app/getting-started/fetching-data.md and docs/app/guides/client-side-data-fetching/index.md"
+address = "https://registry.npmjs.org/next/-/next-16.5.3.tgz"
+version = "16.5.3"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
 
 [[entry]]
 rule = "UI-SHARED-PRIMITIVE-1"
 rule_version = 6
 verdict = "UNCERTAIN"
-reason = "Source not reachable from here: the only source is a page on react.dev. No opened page supports or contradicts the rule."
+reason = "The React page still recommends a custom Hook for logic that components repeat, but it adds that \"some duplication is fine\" and does not cover shared visual parts. The rule asks for one shared version of spinners, retry controls and empty states as well."
+cause = "inconclusive"
+seriousness = "low"
+recommend = "Keep the rule at its maximum of low and say in the text that a few repeated lines are fine."
 
-[[entry.not_opened]]
+[[entry.sources]]
+title = "React documentation: Reusing Logic with Custom Hooks"
 address = "https://react.dev/learn/reusing-logic-with-custom-hooks"
-why = "host not allowed by the session's network settings"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
 
 [[entry]]
 rule = "UI-STATE-SHAPE-1"
 rule_version = 2
 verdict = "SHIFTED"
-reason = "One statement is out of date: \"No off-the-shelf linter rule reports either shape\". The React Hooks plugin for ESLint now has set-state-in-effect in its recommended set. It reports state set synchronously in an effect and names derived data as a cause. The two React pages behind the rule could not be opened."
-replaced_by = "react-hooks/set-state-in-effect for the second shape. No rule for exclusive flags was found in the plugin."
+reason = "Both React pages still give the same advice, but the sentence \"No off-the-shelf linter rule reports either shape\" is out of date. The React Hooks plugin now has set-state-in-effect in its recommended set."
 since = "unknown, present in version 7.1.1"
+should_say = "No linter rule was found for exclusive flags. For state copied by an effect the React Hooks plugin has set-state-in-effect, which is in its recommended set."
+seriousness = "low"
+recommend = "Correct the sentence and tell a client who runs that set that the linter finds this too."
+
+[[entry.sources]]
+title = "React documentation: Choosing the State Structure"
+address = "https://react.dev/learn/choosing-the-state-structure"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "React documentation: You Might Not Need an Effect"
+address = "https://react.dev/learn/you-might-not-need-an-effect"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
 
 [[entry.sources]]
 title = "npm package eslint-plugin-react-hooks: README and rule list, set-state-in-effect"
 address = "https://registry.npmjs.org/eslint-plugin-react-hooks/-/eslint-plugin-react-hooks-7.1.1.tgz"
 version = "7.1.1"
 read_on = "2026-12-22"
-
-[[entry.not_opened]]
-address = "https://react.dev/learn/choosing-the-state-structure"
-why = "host not allowed by the session's network settings"
-
-[[entry.not_opened]]
-address = "https://react.dev/learn/you-might-not-need-an-effect"
-why = "host not allowed by the session's network settings"
+publisher = true
+supports = "no"
 
 [[entry]]
 rule = "UI-UTC-DATES-1"
 rule_version = 5
 verdict = "UNCERTAIN"
-reason = "UTC for exchange is confirmed by RFC 3339, section 4.1. The rest is marked as policy and has no source: one helper, display in local time and the ban on direct formatting calls."
+reason = "Changes what is reported. UTC for exchange is confirmed by a copy of RFC 3339, which could not be opened at its publisher. The rest is policy without a source and an agreed local time in the future, such as a meeting, needs its time zone too."
+cause = "source not reached"
+seriousness = "medium"
+recommend = "Add an exception for future events that people agreed on in local time."
+
+[[entry.sources]]
+title = "MDN: Intl.DateTimeFormat"
+address = "https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Intl/DateTimeFormat"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
 
 [[entry.sources]]
 title = "IETF RFC 3339: 4.1 Coordinated Universal Time (UTC) (read from the doc-rfc-std-proposed package)"
 address = "https://archive.ubuntu.com/ubuntu/pool/multiverse/d/doc-rfc/doc-rfc-std-proposed_20230121-1_all.deb"
 version = "2002-07"
 read_on = "2026-12-22"
+publisher = false
+supports = "partly"
 
 [[entry.sources]]
 title = "npm package next: docs/messages/blocking-prerender-current-time-client.md"
 address = "https://registry.npmjs.org/next/-/next-16.5.3.tgz"
 version = "16.5.3"
 read_on = "2026-12-22"
+publisher = true
+supports = "partly"
 
 [[entry.not_opened]]
 address = "https://www.rfc-editor.org/rfc/rfc3339#section-4.1"
-why = "host not allowed by the session's network settings"
-
-[[entry.not_opened]]
-address = "https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Intl/DateTimeFormat"
 why = "host not allowed by the session's network settings"
