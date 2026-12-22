@@ -13,3 +13,12 @@ correct_text = "The older form still conforms and so does `params.permit(...)` f
 unsafe = "User.create(params[:user])"
 unsafe_text = "Passing `params`, `params[:model]` or any unfiltered slice to `.new`, `.create` or `.update` is forbidden."
 gone = ["update_attributes", "calls `.require(:resource_name).permit(", "calls `.require(...)` and `.permit(...)`"]
+
+[[case]]
+rule = "RUBY-RAILS-NO-STRING-SQL-1"
+correct = "Order.joins(Order.sanitize_sql_array([\"JOIN notes ON notes.kind = ?\", kind]))"
+correct_text = "except for the result of `sanitize_sql_array`, of its relatives in array form or of `connection.quote`"
+unsafe = "User.where(\"name = '#{params[:name]}'\")"
+unsafe_text = "String interpolation (`\"#{variable}\"`) and string concatenation (`'col = ' + value`) inside any SQL fragment are forbidden"
+not_a_fault = "sanitize-sql-for-conditions"
+gone = ["where('status = ? AND role = :role'", "Rubocop-Rails rule", "manually sanitize"]
