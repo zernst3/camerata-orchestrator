@@ -156,7 +156,7 @@ impl Imports {
 }
 
 /// The module of `require("m")` or `import("m")`.
-fn required_module(call: Node<'_>, source: &str) -> Option<String> {
+pub(super) fn required_module(call: Node<'_>, source: &str) -> Option<String> {
     if call.kind() != "call_expression" {
         return None;
     }
@@ -196,8 +196,27 @@ enum Base<'t> {
     Name(String),
     /// `this`.
     This,
-    /// An inline construction or call: `new OpenAI().chat...`.
+    /// Anything else: an inline construction or call (`new OpenAI().chat...`), an inline loader
+    /// (`require("ai").f(...)`), a computed subscript (`clients[name].chat...`), a fallback.
     Inline(Node<'t>),
+}
+
+/// The property a subscript with a string literal names: `client["chat"]` is `client.chat`.
+fn literal_subscript<'s>(subscript: Node<'_>, source: &'s str) -> Option<&'s str> {
+    let index = unwrap(subscript.child_by_field_name("index")?);
+    (index.kind() == "string").then(|| unquote(text(index, source)))
+}
+
+/// Whether a callee reads a subscript on the way to its method.
+fn reads_a_subscript(callee: Node<'_>) -> bool {
+    let mut node = unwrap(callee);
+    while node.kind() == "member_expression" {
+        let Some(object) = node.child_by_field_name("object") else {
+            return false;
+        };
+        node = unwrap(object);
+    }
+    node.kind() == "subscript_expression"
 }
 
 /// A callee as its base and the property names after it: `this.client.chat.completions.create`
@@ -216,6 +235,17 @@ fn chain<'t>(node: Node<'t>, source: &str) -> (Base<'t>, Vec<String>) {
             };
             let (base, mut segments) = chain(object, source);
             segments.push(text(property, source).to_string());
+            (base, segments)
+        }
+        "subscript_expression" => {
+            let (Some(object), Some(property)) = (
+                node.child_by_field_name("object"),
+                literal_subscript(node, source),
+            ) else {
+                return (Base::Inline(node), Vec::new());
+            };
+            let (base, mut segments) = chain(object, source);
+            segments.push(property.to_string());
             (base, segments)
         }
         _ => (Base::Inline(node), Vec::new()),
@@ -248,13 +278,15 @@ struct File<'s, 't> {
 const MAX_RETURN_HOPS: usize = 4;
 
 impl<'s, 't> File<'s, 't> {
-    /// What a name resolves to through the file's imports, following module-level `const`
-    /// aliases of an imported name or namespace (`const Aws = AnthropicAws`).
+    /// What a callee resolves to through the file's imports, following module-level `const`
+    /// aliases of an imported name or namespace (`const Aws = AnthropicAws`). A module loaded
+    /// inline (`require("ai").f`, `(await import("ai")).f`) is that module whole (#1106).
     fn qualify(&self, base: &Base<'_>, segments: &[String]) -> Option<Qualified> {
-        let Base::Name(name) = base else {
-            return None;
+        let (module, path) = match base {
+            Base::Name(name) => self.import_of(name)?,
+            Base::Inline(loader) => (required_module(*loader, self.source)?, Vec::new()),
+            Base::This => return None,
         };
-        let (module, path) = self.import_of(name)?;
         let mut full = path;
         full.extend(segments.iter().cloned());
         Some((module, full))
@@ -473,8 +505,19 @@ impl<'s, 't> File<'s, 't> {
             })
     }
 
-    /// The call site `node` is, if it is one.
+    /// The call site `node` is, if it is one. What a subscript reads out of an object
+    /// (`clients["openai"]`) may be an SDK client whatever the object's own class is, so a call
+    /// through one that is no entry otherwise is still open to the shape rule (#1061).
     fn recognize(&self, node: Node<'t>) -> Option<Recognized> {
+        self.recognize_callee(node).or_else(|| {
+            let callee = node.child_by_field_name("function")?;
+            reads_a_subscript(callee)
+                .then(|| self.by_shape(node, &chain(callee, self.source).1))
+                .flatten()
+        })
+    }
+
+    fn recognize_callee(&self, node: Node<'t>) -> Option<Recognized> {
         if node.kind() == "new_expression" {
             let callee = node.child_by_field_name("constructor")?;
             let (base, segments) = chain(callee, self.source);
@@ -506,13 +549,11 @@ impl<'s, 't> File<'s, 't> {
                     "call_expression" => self.returned(*inline, 0),
                     _ => self.held_of(*inline).into_iter().collect(),
                 };
-                // A call whose result the file does not show (a function from another file) is
-                // read by the call's shape, as when its result is stored in a variable first.
-                if held.is_empty() && inline.kind() == "call_expression" {
-                    return self.by_shape(node, &segments);
-                }
+                // A receiver the file does not settle (the result of a function from another
+                // file, a computed subscript, a fallback) is read by the call's shape, as when
+                // it is stored in a variable first (#1061).
                 if held.is_empty() {
-                    return None;
+                    return self.by_shape(node, &segments);
                 }
                 let path = segments.join(".");
                 return match self.client_method(node, &held, &path) {
@@ -800,13 +841,29 @@ fn assigned_key(node: Node<'_>, source: &str) -> Option<String> {
             .map(|n| text(n, source).to_string()),
         "assignment_expression" if is("right") => parent
             .child_by_field_name("left")
-            .map(|l| text(l, source).split_whitespace().collect::<String>()),
+            .map(|l| assignment_key(l, source)),
         "public_field_definition" | "field_definition" if is("value") => parent
             .child_by_field_name("name")
             .or_else(|| parent.child_by_field_name("property"))
             .map(|n| format!("this.{}", text(n, source))),
         _ => None,
     }
+}
+
+/// The key of an assignment's left side, spelled as [`chain`] spells a receiver, so
+/// `clients["main"] = ...` and `clients.main` are one key.
+fn assignment_key(left: Node<'_>, source: &str) -> String {
+    let (base, segments) = chain(left, source);
+    let mut key = match base {
+        Base::Name(name) => name,
+        Base::This => "this".to_string(),
+        Base::Inline(_) => return text(left, source).split_whitespace().collect(),
+    };
+    for segment in segments {
+        key.push('.');
+        key.push_str(&segment);
+    }
+    key
 }
 
 /// Whether `value` is one of the result branches of a ternary expression or a logical fallback

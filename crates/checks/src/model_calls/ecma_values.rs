@@ -405,18 +405,31 @@ fn ai_sdk_model_hops(
                 return (resolve::computed(), unknown());
             };
             let callee_text: String = text(callee, ctx.source).split_whitespace().collect();
-            let base = callee_text.split('.').next().unwrap_or_default();
-            let provider = provider_function(base, ctx, factories);
+            let loaded = loaded_maker(callee, ctx.source);
+            let base = match &loaded {
+                Some((_, maker)) => maker.as_str(),
+                None => callee_text.split('.').next().unwrap_or_default(),
+            };
+            let provider = match &loaded {
+                Some((module, _)) => module_provider(module),
+                None => provider_function(base, ctx, factories),
+            };
             let first_arg = value
                 .child_by_field_name("arguments")
                 .and_then(|a| named_children(a).into_iter().next());
             match (provider, first_arg) {
                 (Some(provider), Some(arg)) => (ctx.value(arg, hops), provider),
                 (Some(provider), None) => (resolve::no_model_named(), provider),
-                (None, _) => match outside_module(base, value, ctx) {
-                    Some(module) => resolve::outside_model_value(base, &module),
-                    None => (resolve::computed(), unknown()),
-                },
+                (None, _) => {
+                    let outside = match &loaded {
+                        Some((module, _)) => unlisted_module(module.clone()),
+                        None => outside_module(base, value, ctx),
+                    };
+                    match outside {
+                        Some(module) => resolve::outside_model_value(base, &module),
+                        None => (resolve::computed(), unknown()),
+                    }
+                }
             }
         }
         _ => (ctx.value(value, hops), unknown()),
@@ -440,9 +453,26 @@ fn provider_function(
             sdk.provider.map(resolve::provider).unwrap_or_default()
         });
     }
-    let module = ctx.names.imported.get(name)?;
+    module_provider(ctx.names.imported.get(name)?)
+}
+
+/// The module and first exported name of a model value's maker loaded inline
+/// (`require("@ai-sdk/openai").openai(...)`, #1106).
+fn loaded_maker(callee: Node<'_>, source: &str) -> Option<(String, String)> {
+    let mut node = unwrap(callee);
+    let mut maker = String::new();
+    while node.kind() == "member_expression" {
+        maker = text(node.child_by_field_name("property")?, source).to_string();
+        node = unwrap(node.child_by_field_name("object")?);
+    }
+    let module = super::ecma::required_module(node, source)?;
+    (!maker.is_empty()).then_some((module, maker))
+}
+
+/// The provider of a module whose exports are Vercel AI SDK provider functions.
+fn module_provider(module: &str) -> Option<Fact<String>> {
     table::sdks_for(SdkLang::Ecma)
-        .filter(|sdk| sdk.modules.contains(&module.as_str()))
+        .filter(|sdk| sdk.modules.contains(&module))
         .find(|sdk| !sdk.provider_functions.is_empty())
         .and_then(|sdk| sdk.provider)
         .map(resolve::provider)
@@ -469,6 +499,11 @@ fn outside_module(name: &str, at: Node<'_>, ctx: &Ctx<'_, '_>) -> Option<String>
             ctx.names.imported.get(maker)?.clone()
         }
     };
+    unlisted_module(module)
+}
+
+/// `module` when no table row lists it.
+fn unlisted_module(module: String) -> Option<String> {
     let listed = table::sdks_for(SdkLang::Ecma).any(|sdk| sdk.modules.contains(&module.as_str()));
     (!listed).then_some(module)
 }

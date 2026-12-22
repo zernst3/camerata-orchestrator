@@ -19,7 +19,7 @@ use std::collections::{BTreeMap, HashMap};
 use camerata_ai_detect::{may_name_provider_host, provider_host_of, ProviderHost, RUNTIME_PART};
 use tree_sitter::Node;
 
-use super::ecma::{function_declares, unwrap, Imports};
+use super::ecma::{function_declares, required_module, unwrap, Imports};
 use super::ecma_values::{self as values, Names};
 use super::http::{self, Reached, Use};
 use super::resolve::{self, MAX_CONSTANT_HOPS};
@@ -55,6 +55,9 @@ const GLOBALS: &[(&str, &str)] = &[
     ("ofetch", "ofetch"),
     ("$fetch", "ofetch"),
 ];
+
+/// The exports of an HTTP client module that are the client function itself.
+const OWN_FUNCTIONS: &[&str] = &["ofetch", "$fetch", "fetch"];
 
 /// The global objects `fetch` is called on.
 const GLOBAL_OBJECTS: &[&str] = &["window", "globalThis", "self"];
@@ -379,7 +382,26 @@ impl<'r, 't> Reader<'r, 't> {
         let Some((base, props)) = callee.and_then(|c| chain(c, self.source)) else {
             return Kind::Unread;
         };
-        let (library, path) = match self.imports.get(&base) {
+        // What the call's module and the name it exports are: an import, or a module loaded
+        // inline with the first property read from it (`require("axios").post`, #1106).
+        let (base, imported, props) = match base {
+            Root::Name(name) => {
+                let imported = self.imports.get(&name).cloned();
+                (name, imported, props)
+            }
+            Root::Module(module) => {
+                let exported = props
+                    .first()
+                    .is_some_and(|p| p == "default" || OWN_FUNCTIONS.contains(&p.as_str()));
+                let (origin, rest) = props.split_at(usize::from(exported));
+                (
+                    String::new(),
+                    Some((module, origin.to_vec())),
+                    rest.to_vec(),
+                )
+            }
+        };
+        let (library, path) = match &imported {
             Some((module, _)) if is_sdk_module(module) => return Kind::Sdk,
             Some((module, origin)) => {
                 let Some((_, library)) = HTTP_MODULES.iter().find(|(m, _)| m == module) else {
@@ -392,7 +414,7 @@ impl<'r, 't> Reader<'r, 't> {
                     .collect();
                 // A named import of a module's own function (`{ ofetch }`, `{ fetch }` from
                 // undici) is that function.
-                if path.len() == 1 && matches!(path[0].as_str(), "ofetch" | "$fetch" | "fetch") {
+                if path.len() == 1 && OWN_FUNCTIONS.contains(&path[0].as_str()) {
                     path.clear();
                 }
                 path.extend(props);
@@ -656,12 +678,19 @@ fn position_in(arguments: Node<'_>, arg: Node<'_>) -> usize {
         .unwrap_or(usize::MAX)
 }
 
-/// A callee as its base name and the property names after it (`axios.post` is `("axios",
-/// ["post"])`); `None` when its base is not a name.
-fn chain(node: Node<'_>, source: &str) -> Option<(String, Vec<String>)> {
+/// The base of a callee: a name, or the module an inline loader loads.
+enum Root {
+    Name(String),
+    Module(String),
+}
+
+/// A callee as its base and the property names after it (`axios.post` is `("axios", ["post"])`,
+/// and so is `require("axios").post`); `None` when its base is neither a name nor a loader.
+fn chain(node: Node<'_>, source: &str) -> Option<(Root, Vec<String>)> {
     let node = unwrap(node);
     match node.kind() {
-        "identifier" => Some((text(node, source).to_string(), Vec::new())),
+        "identifier" => Some((Root::Name(text(node, source).to_string()), Vec::new())),
+        "call_expression" => Some((Root::Module(required_module(node, source)?), Vec::new())),
         "member_expression" => {
             let (base, mut props) = chain(node.child_by_field_name("object")?, source)?;
             props.push(text(node.child_by_field_name("property")?, source).to_string());

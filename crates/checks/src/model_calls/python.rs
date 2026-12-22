@@ -159,7 +159,8 @@ fn compact(text: &str) -> String {
 enum Base<'t> {
     /// A name: an import, a client variable, `self`, anything.
     Name(String),
-    /// An inline call: `OpenAI().chat...`.
+    /// Anything else: an inline call (`OpenAI().chat...`), a subscript (`clients[name].chat...`),
+    /// a fallback.
     Inline(Node<'t>),
 }
 
@@ -401,15 +402,16 @@ impl<'s, 't> File<'s, 't> {
         let receiver = match &base {
             Base::Name(name) => name.clone(),
             Base::Inline(inline) => {
-                if inline.kind() != "call" {
-                    return None;
-                }
-                let held: Vec<Held> = match self.held_of(*inline) {
-                    Some(h) => vec![h],
-                    None => self.returned(*inline, 0),
+                let held: Vec<Held> = match inline.kind() {
+                    "call" => match self.held_of(*inline) {
+                        Some(h) => vec![h],
+                        None => self.returned(*inline, 0),
+                    },
+                    _ => Vec::new(),
                 };
-                // A call whose result the file does not settle (a same-file function that returns
-                // something else) is read by the call's shape, as when it is stored first.
+                // A receiver the file does not settle (a same-file function that returns
+                // something else, a subscript, a fallback) is read by the call's shape, as when
+                // it is stored first (#1061).
                 if held.is_empty() {
                     return self.by_shape(call, &segments);
                 }
