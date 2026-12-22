@@ -15,8 +15,11 @@
 //!   `[db]`) with a Rust AND a TypeScript HANDLER file that each call a `db` handle directly
 //!   (forbidden), a SERVICE that wraps a repository call in `db.transaction(...)` (the rule's
 //!   own exemption — compliant), and a REPOSITORY that queries `db` directly (`allowed_in` —
-//!   compliant). Both violating files must fire BOTH rule ids at `high` severity (config
-//!   makes handler classification and the DB-handle marker list fully deterministic).
+//!   compliant). Both checkers fire on both violating files at `high` severity (config makes
+//!   handler classification and the DB-handle marker list fully deterministic), and the report
+//!   carries ONE row per place, under `ARCH-STRICT-LAYERING-1`, with the other rule kept in
+//!   `flagged_by` (owner's ruling, 2026-12-22, #1221: at most one of the five layer rules
+//!   reports a place).
 //! - `tests/fixtures/handler_no_db_unconfigured_repo/` — the IDENTICAL TS handler shape (same
 //!   `listOrders`/`db.query` content) but with NO `.camerata/architecture.toml` at all: since
 //!   the function name carries no handler-ish marker either, this repo gets ZERO findings for
@@ -124,7 +127,7 @@ async fn run_fixture_scan(repo_dir: &Path, repo_spec: &str) -> onboard::ScanRepo
 }
 
 #[tokio::test]
-async fn configured_repo_fires_both_rule_ids_on_both_language_handlers() {
+async fn configured_repo_reports_each_handler_once_and_keeps_both_rule_ids() {
     let repo_spec = "e2e/handler-no-db-configured".to_string();
     let repo_dir = tempfile::tempdir().expect("create temp dir for the fixture git repo");
     stage_fixture_as_git_repo("handler_no_db_repo", repo_dir.path());
@@ -133,44 +136,58 @@ async fn configured_repo_fires_both_rule_ids_on_both_language_handlers() {
     assert!(!report.gated);
     assert_eq!(report.repos, vec![repo_spec.clone()]);
 
-    for rule in [RULE_HANDLER_NO_DB, RULE_STRICT_LAYERING] {
-        let hits: Vec<&onboard::Finding> = report
-            .findings
-            .iter()
-            .filter(|f| f.rule_id == rule)
-            .collect();
-        assert_eq!(
-            hits.len(),
-            2,
-            "{rule}: exactly one finding per language (Rust + TS handler calling db directly), \
-             the compliant service (tx-wrapped) and repository (allowed_in) must stay silent: {:?}",
-            report.findings
-        );
-        for hit in &hits {
-            assert_eq!(
-                hit.severity, "high",
-                "{rule} deterministic mode must be high severity: {hit:?}"
-            );
-            assert!(
-                !hit.detail.contains("[needs review"),
-                "{rule} must not be needs-review: {}",
-                hit.detail
-            );
-            assert!(
-                hit.preview,
-                "an architectural finding uses the existing preview mechanism"
-            );
-            assert_eq!(hit.preview_tool.as_deref(), Some("camerata-arch"));
-        }
+    let hits: Vec<&onboard::Finding> = report
+        .findings
+        .iter()
+        .filter(|f| f.rule_id == RULE_STRICT_LAYERING)
+        .collect();
+    assert_eq!(
+        hits.len(),
+        2,
+        "exactly one finding per language (Rust + TS handler calling db directly), the compliant \
+         service (tx-wrapped) and repository (allowed_in) must stay silent: {:?}",
+        report.findings
+    );
+    for path in ["src/routes/orders.rs", "src/routes/orders.ts"] {
         assert!(
-            hits.iter().any(|f| f.path == "src/routes/orders.rs"),
-            "{rule}: missing Rust hit: {hits:#?}"
-        );
-        assert!(
-            hits.iter().any(|f| f.path == "src/routes/orders.ts"),
-            "{rule}: missing TS hit: {hits:#?}"
+            hits.iter().any(|f| f.path == path),
+            "missing hit in {path}: {hits:#?}"
         );
     }
+    for hit in &hits {
+        assert_eq!(
+            hit.severity, "high",
+            "deterministic mode must be high severity: {hit:?}"
+        );
+        assert!(
+            !hit.detail.contains("[needs review"),
+            "must not be needs-review: {}",
+            hit.detail
+        );
+        assert!(
+            hit.preview,
+            "an architectural finding uses the existing preview mechanism"
+        );
+        assert_eq!(hit.preview_tool.as_deref(), Some("camerata-arch"));
+        let sources: Vec<(&str, usize)> = hit
+            .flagged_by
+            .iter()
+            .map(|s| (s.rule_id.as_str(), s.line))
+            .collect();
+        assert_eq!(
+            sources,
+            vec![(RULE_HANDLER_NO_DB, hit.line)],
+            "the other checker fired at the same place and stays listed: {hit:?}"
+        );
+    }
+    assert!(
+        report
+            .findings
+            .iter()
+            .all(|f| f.rule_id != RULE_HANDLER_NO_DB),
+        "one place is reported once: {:?}",
+        report.findings
+    );
 
     // The compliant files must never appear under either rule id.
     for compliant_path in [
