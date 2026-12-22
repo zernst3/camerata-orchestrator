@@ -12,6 +12,7 @@ mod funnel;
 mod judge;
 mod naming;
 mod primitive;
+mod rule_text;
 mod single_source;
 
 pub(super) fn files(pairs: &[(&str, &str)]) -> Vec<(String, String)> {

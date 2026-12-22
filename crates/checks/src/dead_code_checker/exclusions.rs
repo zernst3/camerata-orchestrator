@@ -175,7 +175,7 @@ pub(super) fn is_test_support(path: &str) -> bool {
 
 /// Ready-made components a tool such as shadcn/ui copies into `components/ui`: a set of them is
 /// kept although not every one is used yet.
-pub(super) fn is_copied_component(path: &str) -> bool {
+pub(crate) fn is_copied_component(path: &str) -> bool {
     let segments: Vec<&str> = path.split('/').collect();
     segments
         .windows(3)

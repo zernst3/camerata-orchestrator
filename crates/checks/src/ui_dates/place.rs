@@ -6,7 +6,7 @@ use crate::dead_code_checker::manifests::Packages;
 use crate::extract::ecma_walk::{function_name, import_bindings, is_function_like, text};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub(super) enum Place {
+pub(crate) enum Place {
     Server,
     Browser,
     Unknown,
@@ -79,19 +79,25 @@ const NEXT_SERVER_FILES: &[&str] = &["page", "layout", "template", "loading", "n
 /// The hooks whose callback runs in the browser, after loading.
 const EFFECT_HOOKS: &[&str] = &["useEffect", "useLayoutEffect", "onMounted", "onMount"];
 
-pub(super) fn of_file(path: &str, source: &str, tree: &Tree, packages: &Packages) -> Place {
+fn has_directive(source: &str, directive: &str) -> bool {
+    source
+        .lines()
+        .take(20)
+        .any(|l| l.trim().trim_end_matches(';').trim_matches(['"', '\'']) == directive)
+}
+
+/// Whether the file opts into the browser with `'use client'`. The server may still render it
+/// first.
+pub(crate) fn is_client_component(source: &str) -> bool {
+    has_directive(source, "use client")
+}
+
+pub(crate) fn of_file(path: &str, source: &str, tree: &Tree, packages: &Packages) -> Place {
     let package = packages.nearest(path);
     let depends = |names: &[&str]| package.is_some_and(|p| p.depends_on(|d| names.contains(&d)));
     let segments: Vec<&str> = path.split('/').collect();
     let (base, folders) = segments.split_last().unwrap_or((&"", &[]));
     let stem = base.split('.').next().unwrap_or(base);
-    let has_directive = |directive: &str| {
-        source
-            .lines()
-            .take(20)
-            .any(|l| l.trim().trim_end_matches(';').trim_matches(['"', '\'']) == directive)
-    };
-
     if folders.contains(&"public") {
         return Place::Browser;
     }
@@ -107,10 +113,10 @@ pub(super) fn of_file(path: &str, source: &str, tree: &Tree, packages: &Packages
                 || b.specifier.starts_with("@react-email/")
         })
     };
-    if !has_directive("use client")
+    if !is_client_component(source)
         && (is_next_api
             || is_function
-            || has_directive("use server")
+            || has_directive(source, "use server")
             || base.contains(".server.")
             || folders.iter().any(|f| SERVER_FOLDERS.contains(f))
             || imports_server_code()

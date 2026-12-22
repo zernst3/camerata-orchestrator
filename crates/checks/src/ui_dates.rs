@@ -23,7 +23,7 @@
 //! `Intl.DateTimeFormat().resolvedOptions()`, which only reads the viewer's zone; tests, stories
 //! and build output.
 
-mod place;
+pub(crate) mod place;
 #[cfg(test)]
 mod tests;
 
