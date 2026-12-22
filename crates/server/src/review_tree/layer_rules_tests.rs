@@ -63,14 +63,39 @@ fn the_order_decides_when_the_first_rule_is_silent() {
 
 #[test]
 fn a_row_about_the_whole_function_and_one_about_the_call_in_it_are_one_place() {
-    // Of two rules, and of one rule that two reviewers place differently.
-    for whole in ["ARCH-REPO-PER-AGGREGATE-1", "ARCH-STRICT-LAYERING-1"] {
-        let rows = collapsed(vec![
-            over(whole, 10, 40),
-            row("ARCH-STRICT-LAYERING-1", 31, "medium"),
-        ]);
-        assert_eq!(at(&rows), vec![("ARCH-STRICT-LAYERING-1", 31)], "{whole}");
-    }
+    let rows = collapsed(vec![
+        over("ARCH-REPO-PER-AGGREGATE-1", 10, 40),
+        row("ARCH-STRICT-LAYERING-1", 31, "medium"),
+    ]);
+    assert_eq!(at(&rows), vec![("ARCH-STRICT-LAYERING-1", 31)]);
+}
+
+/// The pattern check for a call to the database had a rule of its own until it was merged into
+/// ARCH-STRICT-LAYERING-1 (December 2026). The check names the call and the model the function
+/// around it: still one row, and never one row for two calls.
+#[test]
+fn the_check_and_the_model_report_one_place_of_one_rule_once() {
+    const RULE: &str = "ARCH-STRICT-LAYERING-1";
+    let by_the_model = || {
+        let mut f = over(RULE, 10, 40);
+        f.confidence = Some("high".to_string());
+        f
+    };
+    let rows = collapsed(vec![by_the_model(), row(RULE, 31, "medium")]);
+    assert_eq!(at(&rows), vec![(RULE, 31)]);
+    assert_eq!(rows[0].flagged_by.len(), 1, "the model's row stays listed");
+
+    let rows = collapsed(vec![
+        by_the_model(),
+        row(RULE, 20, "medium"),
+        row(RULE, 31, "medium"),
+    ]);
+    assert_eq!(at(&rows), vec![(RULE, 20), (RULE, 31)]);
+
+    // Two rows of the model are two statements.
+    let mut inner = row(RULE, 31, "medium");
+    inner.confidence = Some("high".to_string());
+    assert_eq!(collapsed(vec![by_the_model(), inner]).len(), 2);
 }
 
 #[test]
