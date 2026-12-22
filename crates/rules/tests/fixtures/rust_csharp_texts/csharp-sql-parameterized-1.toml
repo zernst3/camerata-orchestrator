@@ -1,0 +1,17 @@
+rule = "CSHARP-SQL-PARAMETERIZED-1"
+gone = [
+    "forbidden anywhere a value flows into query execution",
+    "or LINQ query context",
+]
+
+[[silent]]
+code = "db.Users.FromSql($\"SELECT * FROM Users WHERE Name = {name}\")"
+because = "is safe, because EF Core turns each value into a parameter"
+
+[[reported]]
+code = "db.Users.FromSqlRaw($\"SELECT * FROM Users WHERE Name = '{name}'\")"
+because = "FromSqlRaw, ExecuteSqlRaw and SqlQueryRaw"
+
+[[reported]]
+code = "new SqlCommand(\"SELECT * FROM Users WHERE Id = \" + id, conn)"
+because = "where the result is a plain string that is executed: SqlCommand and CommandText"

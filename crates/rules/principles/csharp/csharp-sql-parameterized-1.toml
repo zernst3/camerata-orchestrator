@@ -1,5 +1,5 @@
 id = "CSHARP-SQL-PARAMETERIZED-1"
-version = 3
+version = 4
 title = "SQL queries use parameterized queries via SqlParameter or Entity Framework parameters; string concatenation is forbidden"
 domain = "csharp"
 layer = "language"
@@ -13,20 +13,20 @@ enforcement = "structured"
 kind = "defect"
 inspectable = true
 default = true
-qualifies = "Enforced by static analysis (Roslyn analyzers, Semgrep) that detect string concatenation or string interpolation in SQL queries flowing to execution. Conformance holds when the gate runs in CI and concatenated queries fail the build."
+qualifies = "Enforced by static analysis (Roslyn analyzers, Semgrep) that detect string concatenation or string interpolation in SQL strings flowing to execution, apart from the EF Core methods that turn an interpolated string into parameters. Conformance holds when the gate runs in CI and concatenated queries fail the build."
 
 verification = "grounded"
 [decision]
 question = "How are dynamic values incorporated into SQL queries?"
 default = "parameterized-queries"
-why = "Concatenating or interpolating user input directly into a SQL string is the canonical SQL-injection vulnerability. Parameterized queries send the SQL text and values to the database as separate entities via SqlParameter objects or Entity Framework query parameters, so a value can never be parsed as SQL grammar regardless of its content. This prevents the entire class of SQL-injection bugs with zero performance cost. String concatenation or string interpolation ($ strings) flowing into SqlCommand.ExecuteReader or LINQ query context are the failure modes to detect."
+why = "Concatenating or interpolating user input directly into a SQL string is the canonical SQL-injection vulnerability. Parameterized queries send the SQL text and values to the database as separate entities via SqlParameter objects or Entity Framework query parameters, so a value can never be parsed as SQL grammar regardless of its content. This prevents the entire class of SQL-injection bugs with zero performance cost. String concatenation or string interpolation ($ strings) that builds SqlCommand.CommandText or the argument of an EF Core Raw method is the failure mode. An interpolated string handed straight to FromSql, ExecuteSql or SqlQuery is not, because EF Core receives the values apart from the SQL text and binds each one as a parameter."
 
 [[option]]
 id = "parameterized-queries"
-label = "use SqlParameter or Entity Framework parameter syntax"
-directive = "Every dynamic value in a SQL statement is passed as a SqlParameter (using SqlCommand.Parameters.Add()) or as a parameter in a parameterized LINQ/EF query (Where(x => x.Id == paramValue)). String concatenation, string interpolation or string.Format() are forbidden anywhere a value flows into query execution. Table or column names that must be dynamic come from a fixed allow-list, never from request input."
+label = "use SqlParameter, LINQ or the EF Core methods that parameterize an interpolated string"
+directive = "Every dynamic value in a SQL statement is passed as a SqlParameter (using SqlCommand.Parameters.Add()) or as a parameter in a parameterized LINQ/EF query (Where(x => x.Id == paramValue)). String concatenation, string interpolation or string.Format() are forbidden where the result is a plain string that is executed: SqlCommand and CommandText, FromSqlRaw, ExecuteSqlRaw and SqlQueryRaw. An interpolated string passed directly to EF Core's FromSql, FromSqlInterpolated, ExecuteSql, ExecuteSqlInterpolated or SqlQuery is safe, because EF Core turns each value into a parameter. Table or column names that must be dynamic come from a fixed allow-list, never from request input."
 remediation = """
-Replace the string-concatenated or interpolated SQL with a parameterized query, passing the dynamic value as a SqlParameter or through EF Core's parameterized LINQ syntax. Remove any manual escaping logic, since parameter binding replaces it. Verify by passing a value containing a single quote or SQL metacharacter through the query and confirming it is treated as data, not executable SQL.
+Replace the string-concatenated or interpolated SQL with a parameterized query, passing the dynamic value as a SqlParameter, through EF Core's parameterized LINQ syntax or as an interpolated string directly in FromSql, ExecuteSql or SqlQuery. Remove any manual escaping logic, since parameter binding replaces it. Verify by passing a value containing a single quote or SQL metacharacter through the query and confirming it is treated as data, not executable SQL.
 """
 effort = "low"
 why = "Parameterization prevents SQL injection entirely by sending SQL and values to the database separately."
@@ -47,3 +47,7 @@ linter = "CA2100"
 [[sources]]
 url = "https://learn.microsoft.com/en-us/dotnet/framework/data/adonet/configuring-parameters-and-parameter-data-types"
 title = "Configuring parameters and parameter data types: ADO.NET | Microsoft Learn"
+
+[[sources]]
+url = "https://learn.microsoft.com/en-us/ef/core/querying/sql-queries"
+title = "SQL Queries: EF Core (FromSql, ExecuteSql and SqlQuery pass each value as a parameter) | Microsoft Learn"
