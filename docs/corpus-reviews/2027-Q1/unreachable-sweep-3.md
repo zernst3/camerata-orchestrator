@@ -1,6 +1,6 @@
 # Addresses that sweep 3 could not reach, Q1 2027
 
-From the third sweep of issue #1221 on 2026-12-22: 81 addresses on 29 hosts. **None of them is called dead.** The
+From the third sweep of issue #1221 on 2026-12-22: 160 addresses on 41 hosts. **None of them is called dead.** The
 session's network settings refuse the host, so nothing is known about the page itself. For most rules a
 released package of the same publisher was read instead and is named in the rule's record.
 
@@ -10,33 +10,45 @@ An address of owasp.org/Top10 is allowed itself but redirects to top10.owasp.org
 
 | Host | Addresses | Rules |
 |---|---|---|
+| docs.rs | 25 | 23 |
+| doc.rust-lang.org | 17 | 13 |
+| github.com | 11 | 7 |
 | guides.rubyonrails.org | 11 | 12 |
-| github.com | 10 | 6 |
+| dioxuslabs.com | 9 | 8 |
 | docs.spring.io | 7 | 9 |
+| www.sea-ql.org | 7 | 11 |
+| martinfowler.com | 6 | 6 |
 | pmd.github.io | 6 | 6 |
+| rust-lang.github.io | 6 | 7 |
 | brakemanscanner.org | 4 | 3 |
 | spotbugs.readthedocs.io | 4 | 3 |
+| tokio.rs | 4 | 4 |
 | www.rubydoc.info | 4 | 3 |
 | checkstyle.org | 3 | 2 |
 | find-sec-bugs.github.io | 3 | 2 |
-| martinfowler.com | 3 | 3 |
 | maven.apache.org | 3 | 2 |
 | docs.junit.org | 2 | 4 |
 | docs.rubocop.org | 2 | 4 |
+| nexte.st | 2 | 1 |
 | rspec.info | 2 | 3 |
 | rubystyle.guide | 2 | 2 |
 | www.fastruby.io | 2 | 2 |
 | api.rubyonrails.org | 1 | 1 |
 | assertj.github.io | 1 | 1 |
+| atomicdesign.bradfrost.com | 1 | 1 |
 | docs.oracle.com | 1 | 1 |
 | errorprone.info | 1 | 1 |
 | evilmartians.com | 1 | 1 |
+| github.blog | 1 | 1 |
 | go.dev | 1 | 1 |
 | google.github.io | 1 | 1 |
+| guide.elm-lang.org | 1 | 1 |
 | javadoc.io | 1 | 1 |
+| lexi-lambda.github.io | 1 | 1 |
 | owasp.org | 1 | 1 |
 | rspec.rubystyle.guide | 1 | 2 |
 | site.mockito.org | 1 | 1 |
+| tanstack.com | 1 | 1 |
 | www.betterspecs.org | 1 | 4 |
 | www.codewithjason.com | 1 | 1 |
 
@@ -44,6 +56,7 @@ An address of owasp.org/Top10 is allowed itself but redirects to top10.owasp.org
 
 - <https://api.rubyonrails.org/classes/ActiveSupport/Concern.html>: RUBY-CONCERNS-JUDICIOUSLY-1
 - <https://assertj.github.io/doc/>: JAVA-TESTING-ASSERTIONS-ASSERTJ-1
+- <https://atomicdesign.bradfrost.com/chapter-2/>: RUST-DIOXUS-14
 - <https://brakemanscanner.org/docs/warning_types/dangerous_eval/>: RUBY-AVOID-EVAL-SEND-1
 - <https://brakemanscanner.org/docs/warning_types/dangerous_send/>: RUBY-AVOID-EVAL-SEND-1
 - <https://brakemanscanner.org/docs/warning_types/mass_assignment/>: RUBY-RAILS-STRONG-PARAMS-1
@@ -51,9 +64,60 @@ An address of owasp.org/Top10 is allowed itself but redirects to top10.owasp.org
 - <https://checkstyle.org/checks/blocks/emptycatchblock.html>: JAVA-EXCEPTION-HANDLING-1
 - <https://checkstyle.org/checks/design/finalclass.html>: JAVA-IMMUTABILITY-FINAL-1
 - <https://checkstyle.org/checks/design/visibilitymodifier.html>: JAVA-IMMUTABILITY-FINAL-1
+- <https://dioxuslabs.com/learn/0.6/essentials/async/>: RUST-DIOXUS-6
+- <https://dioxuslabs.com/learn/0.6/essentials/state/>: RUST-DIOXUS-3
+- <https://dioxuslabs.com/learn/0.6/guides/fullstack/>: RUST-DIOXUS-11
+- <https://dioxuslabs.com/learn/0.6/guides/fullstack/server_functions>: RUST-DIOXUS-9
+- <https://dioxuslabs.com/learn/0.6/reference/components>: RUST-DIOXUS-2
+- <https://dioxuslabs.com/learn/0.6/reference/context>: RUST-DIOXUS-4
+- <https://dioxuslabs.com/learn/0.6/reference/event_handlers>: RUST-DIOXUS-7
+- <https://dioxuslabs.com/learn/0.6/reference/rsx>: RUST-DIOXUS-8
+- <https://dioxuslabs.com/learn/0.6/reference/use_resource>: RUST-DIOXUS-6
+- <https://doc.rust-lang.org/book/ch07-00-managing-growing-projects-with-packages-crates-and-modules.html>: RUST-DOMAIN-1
+- <https://doc.rust-lang.org/book/ch09-02-recoverable-errors-with-result.html>: RUST-DOMAIN-4, RUST-DOMAIN-6
+- <https://doc.rust-lang.org/book/ch09-03-to-panic-or-not-to-panic.html>: RUST-NO-UNWRAP-1
+- <https://doc.rust-lang.org/book/ch10-02-traits.html>: RUST-TESTING-5
+- <https://doc.rust-lang.org/book/ch11-01-writing-tests.html>: RUST-TESTING-3, RUST-TESTING-4
+- <https://doc.rust-lang.org/book/ch11-02-running-tests.html>: RUST-TESTING-6
+- <https://doc.rust-lang.org/book/ch11-03-test-organization.html>: RUST-TESTING-1, RUST-TESTING-2
+- <https://doc.rust-lang.org/book/ch14-02-publishing-to-crates-io.html#making-useful-documentation-comments>: RUST-TESTING-7
+- <https://doc.rust-lang.org/book/ch17-00-async-await.html>: RUST-DOMAIN-5
+- <https://doc.rust-lang.org/clippy/lint_configuration.html>: RUST-NO-UNWRAP-1
+- <https://doc.rust-lang.org/reference/attributes/testing.html>: RUST-TESTING-1
+- <https://doc.rust-lang.org/reference/items/modules.html>: RUST-DOMAIN-1
+- <https://doc.rust-lang.org/rust-by-example/generics/new_types.html>: RUST-DOMAIN-2
+- <https://doc.rust-lang.org/rust-by-example/testing/doc_testing.html>: RUST-TESTING-7
+- <https://doc.rust-lang.org/rust-by-example/testing/integration_testing.html>: RUST-TESTING-2
+- <https://doc.rust-lang.org/rust-by-example/testing/unit_testing.html>: RUST-TESTING-1, RUST-TESTING-4
+- <https://doc.rust-lang.org/rustdoc/write-documentation/documentation-tests.html>: RUST-TESTING-7
 - <https://docs.junit.org/5.14.1/writing-tests/annotations.html>: JAVA-TESTING-AAA-STRUCTURE-1, JAVA-TESTING-DETERMINISTIC-1, JAVA-TESTING-INTEGRATION-TEST-LOCATION-1
 - <https://docs.junit.org/6.0.2/writing-tests/display-names.html>: JAVA-TESTING-NAMING-1
 - <https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/Optional.html>: JAVA-OPTIONAL-OVER-NULL-1
+- <https://docs.rs/axum/latest/axum/>: RUST-AXUM-HANDLERS-THIN-DELEGATE-1
+- <https://docs.rs/axum/latest/axum/extract/index.html>: RUST-AXUM-EXTRACTORS-VALIDATE-1
+- <https://docs.rs/axum/latest/axum/extract/index.html#building-extractors-that-rely-on-other-extractors>: RUST-AXUM-EXTRACTORS-VALIDATE-1
+- <https://docs.rs/axum/latest/axum/extract/struct.DefaultBodyLimit.html>: RUST-AXUM-TIMEOUT-LIMITS-1
+- <https://docs.rs/axum/latest/axum/extract/struct.State.html>: RUST-AXUM-STATE-SHARED-DEPS-1
+- <https://docs.rs/axum/latest/axum/middleware/index.html>: RUST-AXUM-MIDDLEWARE-TOWER-1
+- <https://docs.rs/axum/latest/axum/response/index.html>: RUST-AXUM-TYPED-ERROR-RESPONSE-1
+- <https://docs.rs/axum/latest/axum/struct.Router.html>: RUST-AXUM-STATE-SHARED-DEPS-1
+- <https://docs.rs/dioxus/latest/dioxus/prelude/fn.use_effect.html>: RUST-DIOXUS-5
+- <https://docs.rs/mockall/latest/mockall/>: RUST-TESTING-5
+- <https://docs.rs/sea-orm/latest/sea_orm/>: RUST-SEAORM-RAW-SQL-ESCAPE-1
+- <https://docs.rs/sea-orm/latest/sea_orm/derive.DeriveActiveEnum.html>: RUST-ENTITIES-12
+- <https://docs.rs/sea-orm/latest/sea_orm/derive.DeriveEntityModel.html>: RUST-ENTITIES-1, RUST-ENTITIES-13, RUST-ENTITIES-2
+- <https://docs.rs/sqlx/latest/sqlx/macro.migrate.html>: RUST-SQLX-MIGRATIONS-CHECKED-IN-1
+- <https://docs.rs/sqlx/latest/sqlx/macro.query.html>: RUST-SQLX-COMPILE-CHECKED-QUERIES-1
+- <https://docs.rs/sqlx/latest/sqlx/pool/struct.Pool.html>: RUST-SQLX-CONNECTION-POOL-SIZED-1
+- <https://docs.rs/sqlx/latest/sqlx/pool/struct.PoolOptions.html>: RUST-SQLX-CONNECTION-POOL-SIZED-1
+- <https://docs.rs/sqlx/latest/sqlx/struct.Transaction.html>: RUST-SQLX-TRANSACTIONS-MULTI-WRITE-1
+- <https://docs.rs/thiserror/latest/thiserror/>: RUST-DOMAIN-4
+- <https://docs.rs/tokio/latest/tokio/macro.select.html>: RUST-TOKIO-CANCELLATION-SAFE-SELECTS-1
+- <https://docs.rs/tokio/latest/tokio/sync/mpsc/index.html>: RUST-TOKIO-BOUNDED-CHANNELS-1
+- <https://docs.rs/tokio/latest/tokio/sync/struct.Mutex.html>: RUST-TOKIO-NO-STD-MUTEX-ACROSS-AWAIT-1
+- <https://docs.rs/tokio/latest/tokio/task/fn.spawn_blocking.html>: RUST-TOKIO-NO-BLOCKING-IN-ASYNC-1
+- <https://docs.rs/tokio/latest/tokio/task/struct.JoinSet.html>: RUST-TOKIO-STRUCTURED-CONCURRENCY-JOINSET-1
+- <https://docs.rs/tower-http/latest/tower_http/timeout/index.html>: RUST-AXUM-TIMEOUT-LIMITS-1
 - <https://docs.rubocop.org/rubocop-rspec/latest/cops_rspec.html>: RUBY-TESTING-AAA-STRUCTURE-1, RUBY-TESTING-DESCRIBE-NAMING-1, RUBY-TESTING-DETERMINISTIC-NO-FLAKY-1
 - <https://docs.rubocop.org/rubocop/cops_metrics.html#metricsmethodlength>: RUBY-SMALL-METHODS-1
 - <https://docs.spring.io/spring-boot/reference/features/external-config.html#features.external-config.typesafe-configuration-properties>: JAVA-SPRING-CONFIGURATION-PROPERTIES-1
@@ -68,11 +132,13 @@ An address of owasp.org/Top10 is allowed itself but redirects to top10.owasp.org
 - <https://find-sec-bugs.github.io/bugs.htm#HARD_CODE_KEY>: JAVA-NO-HARDCODED-SECRETS-1
 - <https://find-sec-bugs.github.io/bugs.htm#HARD_CODE_PASSWORD>: JAVA-NO-HARDCODED-SECRETS-1
 - <https://find-sec-bugs.github.io/bugs.htm#SQL_INJECTION_JDBC>: JAVA-SQL-PARAMETERIZED-1
+- <https://github.blog/engineering/architecture-optimization/delivering-octicons-with-svg/>: RUST-DIOXUS-12
 - <https://github.com/anthropics/anthropic-sdk-typescript>: AI-APP-NO-BROWSER-PROVIDER-CALLS-1
 - <https://github.com/flyerhzm/bullet>: RUBY-RAILS-EAGER-LOAD-1
 - <https://github.com/gitleaks/gitleaks>: RUBY-RAILS-NO-SECRETS-IN-CODE-1
 - <https://github.com/google-gemini/deprecated-generative-ai-js/blob/main/src/gen-ai.ts>: AI-APP-NO-BROWSER-PROVIDER-CALLS-1
 - <https://github.com/googleapis/js-genai>: AI-APP-NO-BROWSER-PROVIDER-CALLS-1
+- <https://github.com/launchbadge/sqlx/blob/main/README.md>: RUST-SQLX-COMPILE-CHECKED-QUERIES-1
 - <https://github.com/openai/openai-node>: AI-APP-NO-BROWSER-PROVIDER-CALLS-1
 - <https://github.com/rspec/rspec-mocks>: RUBY-TESTING-MOCK-AT-BOUNDARY-1
 - <https://github.com/rubocop/rubocop/blob/master/lib/rubocop/cop/style/frozen_string_literal_comment.rb>: RUBY-FROZEN-STRING-LITERAL-1
@@ -80,6 +146,7 @@ An address of owasp.org/Top10 is allowed itself but redirects to top10.owasp.org
 - <https://github.com/thoughtbot/factory_bot/blob/main/GETTING_STARTED.md>: RUBY-TESTING-FACTORIES-OVER-FIXTURES-1
 - <https://go.dev/doc/articles/race_detector>: PROC-PR-CONCURRENCY-1
 - <https://google.github.io/styleguide/javaguide.html#s6.2-caught-exceptions>: JAVA-EXCEPTION-HANDLING-1
+- <https://guide.elm-lang.org/architecture/>: RUST-PURE-STATE-TRANSITIONS-1
 - <https://guides.rubyonrails.org/action_controller_overview.html>: RUBY-RAILS-SKINNY-CONTROLLERS-1
 - <https://guides.rubyonrails.org/action_controller_overview.html#strong-parameters>: RUBY-RAILS-MODEL-VALIDATIONS-1, RUBY-RAILS-STRONG-PARAMS-1
 - <https://guides.rubyonrails.org/active_job_basics.html>: RUBY-RAILS-BACKGROUND-JOBS-1
@@ -92,12 +159,18 @@ An address of owasp.org/Top10 is allowed itself but redirects to top10.owasp.org
 - <https://guides.rubyonrails.org/security.html#sql-injection>: RUBY-RAILS-NO-STRING-SQL-1
 - <https://guides.rubyonrails.org/testing.html>: RUBY-TESTING-INTEGRATION-LOCATION-1, RUBY-TESTING-UNIT-FILE-LOCATION-1
 - <https://javadoc.io/doc/org.mockito/mockito-core/latest/org/mockito/Mockito.html>: JAVA-TESTING-MOCK-BOUNDARIES-1
+- <https://lexi-lambda.github.io/blog/2019/11/05/parse-don-t-validate/>: RUST-DIOXUS-13
 - <https://martinfowler.com/articles/consumerDrivenContracts.html>: INTEGRATION-API-CONTRACT-1
 - <https://martinfowler.com/articles/nonDeterminism.html>: JAVA-TESTING-DETERMINISTIC-1
 - <https://martinfowler.com/bliki/MonolithFirst.html>: ARCH-MONOLITH-FIRST-1
+- <https://martinfowler.com/eaaCatalog/dataMapper.html>: RUST-MAPPER-1
+- <https://martinfowler.com/eaaCatalog/unitOfWork.html>: RUST-DOMAIN-7
+- <https://martinfowler.com/eaaDev/PresentationModel.html>: RUST-HEADLESS-CORE-1
 - <https://maven.apache.org/guides/introduction/introduction-to-the-standard-directory-layout.html>: JAVA-TESTING-UNIT-TEST-LOCATION-1
 - <https://maven.apache.org/surefire/maven-failsafe-plugin/examples/inclusion-exclusion.html>: JAVA-TESTING-INTEGRATION-TEST-LOCATION-1
 - <https://maven.apache.org/surefire/maven-surefire-plugin/examples/inclusion-exclusion.html>: JAVA-TESTING-UNIT-TEST-LOCATION-1
+- <https://nexte.st/book/how-it-works.html>: RUST-TESTING-6
+- <https://nexte.st/book/retries.html>: RUST-TESTING-6
 - <https://owasp.org/Top10/A01_2021-Broken_Access_Control/>: INTEGRATION-AUTH-SEAM-1
 - <https://pmd.github.io/pmd/pmd_rules_java_bestpractices.html#systemprintln>: JAVA-LOGGING-STRUCTURED-1
 - <https://pmd.github.io/pmd/pmd_rules_java_bestpractices.html#unittestcontainstoomanyasserts>: JAVA-TESTING-AAA-STRUCTURE-1
@@ -110,11 +183,22 @@ An address of owasp.org/Top10 is allowed itself but redirects to top10.owasp.org
 - <https://rspec.rubystyle.guide/>: RUBY-TESTING-AAA-STRUCTURE-1, RUBY-TESTING-DESCRIBE-NAMING-1
 - <https://rubystyle.guide/#magic-comments>: RUBY-FROZEN-STRING-LITERAL-1
 - <https://rubystyle.guide/#short-methods>: RUBY-SMALL-METHODS-1
+- <https://rust-lang.github.io/api-guidelines/dependability.html>: RUST-DOMAIN-3
+- <https://rust-lang.github.io/api-guidelines/interoperability.html>: RUST-DOMAIN-4, RUST-DOMAIN-6
+- <https://rust-lang.github.io/api-guidelines/naming.html>: RUST-TESTING-3
+- <https://rust-lang.github.io/api-guidelines/type-safety.html>: RUST-DIOXUS-13, RUST-DOMAIN-2, RUST-DOMAIN-3
+- <https://rust-lang.github.io/rust-clippy/master/index.html#tests_outside_test_module>: RUST-TESTING-3
+- <https://rust-lang.github.io/rust-clippy/master/index.html#unwrap_used>: RUST-NO-UNWRAP-1
 - <https://site.mockito.org/javadoc/current/org/mockito/Mockito.html>: JAVA-TESTING-MOCK-BOUNDARIES-1
 - <https://spotbugs.readthedocs.io/en/stable/bugDescriptions.html#de-method-might-ignore-exception-de-might-ignore>: JAVA-EXCEPTION-HANDLING-1
 - <https://spotbugs.readthedocs.io/en/stable/bugDescriptions.html#iju-assert-method-invoked-from-run-method>: JAVA-TESTING-DETERMINISTIC-1
 - <https://spotbugs.readthedocs.io/en/stable/bugDescriptions.html#odr-method-may-fail-to-close-database-resource-on-exception-odr-open-database-resource>: JAVA-RESOURCE-MANAGEMENT-1
 - <https://spotbugs.readthedocs.io/en/stable/bugDescriptions.html#os-method-may-fail-to-close-stream-on-exception-os-open-stream>: JAVA-RESOURCE-MANAGEMENT-1
+- <https://tanstack.com/table/latest/docs/introduction>: RUST-HEADLESS-CORE-1
+- <https://tokio.rs/tokio/tutorial>: RUST-DOMAIN-5
+- <https://tokio.rs/tokio/tutorial/channels>: RUST-TOKIO-BOUNDED-CHANNELS-1
+- <https://tokio.rs/tokio/tutorial/select>: RUST-TOKIO-CANCELLATION-SAFE-SELECTS-1
+- <https://tokio.rs/tokio/tutorial/shared-state>: RUST-TOKIO-NO-STD-MUTEX-ACROSS-AWAIT-1
 - <https://www.betterspecs.org/>: RUBY-TESTING-AAA-STRUCTURE-1, RUBY-TESTING-DESCRIBE-NAMING-1, RUBY-TESTING-FACTORIES-OVER-FIXTURES-1, RUBY-TESTING-MOCK-AT-BOUNDARY-1
 - <https://www.codewithjason.com/difference-system-specs-feature-specs/>: RUBY-TESTING-INTEGRATION-LOCATION-1
 - <https://www.fastruby.io/blog/rspec/debug/how-to-debug-non-deterministic-specs.html>: RUBY-TESTING-DETERMINISTIC-NO-FLAKY-1
@@ -123,3 +207,10 @@ An address of owasp.org/Top10 is allowed itself but redirects to top10.owasp.org
 - <https://www.rubydoc.info/gems/rubocop-rspec/RuboCop/Cop/RSpec/DescribeClass>: RUBY-TESTING-DESCRIBE-NAMING-1
 - <https://www.rubydoc.info/gems/rubocop-rspec/RuboCop/Cop/RSpec/SpecFilePathFormat>: RUBY-TESTING-UNIT-FILE-LOCATION-1
 - <https://www.rubydoc.info/gems/rubocop-rspec/RuboCop/Cop/RSpec/VerifiedDoubles>: RUBY-TESTING-MOCK-AT-BOUNDARY-1
+- <https://www.sea-ql.org/SeaORM/docs/advanced-query/custom-joins/>: RUST-ENTITIES-11
+- <https://www.sea-ql.org/SeaORM/docs/advanced-query/transaction/>: RUST-SEAORM-INTRA-AGGREGATE-TX-1
+- <https://www.sea-ql.org/SeaORM/docs/generate-entity/entity-format/>: RUST-ENTITIES-1, RUST-ENTITIES-3, RUST-ENTITIES-5, RUST-ENTITIES-6, RUST-ENTITIES-7
+- <https://www.sea-ql.org/SeaORM/docs/generate-entity/enumeration/>: RUST-ENTITIES-12
+- <https://www.sea-ql.org/SeaORM/docs/relation/complex-relations/>: RUST-ENTITIES-11, RUST-ENTITIES-9
+- <https://www.sea-ql.org/SeaORM/docs/relation/one-to-many/>: RUST-ENTITIES-10, RUST-ENTITIES-4
+- <https://www.sea-ql.org/SeaORM/docs/relation/one-to-one/>: RUST-ENTITIES-4

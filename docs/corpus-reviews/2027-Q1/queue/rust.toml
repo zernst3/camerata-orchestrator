@@ -1,0 +1,2076 @@
+# Corpus review, Q1 2027, issue #1221 part C, third group. Domain: rust.
+# Proposals only: no rule was changed. The owner decides. Pages were opened on 2026-12-22.
+# Marks: Fact = the rule contradicts the publisher and following it does harm or reports correct code.
+# Choice = the publisher allows more than one way. Wording or source = the findings stay the same.
+#
+# Counts: 60 rules. CURRENT 0, SHIFTED 42, UNCERTAIN 18.
+#
+# SHIFTED (42); facts first, then choices, then wording; the exact text proposed is in should_say of each entry:
+# - RUST-AXUM-MIDDLEWARE-TOWER-1 [Fact, high, changes what is reported]
+#   Accept. A route that forgets the extractor is still a real gap, but it belongs to a rule on missing
+#   authentication.
+# - RUST-DOMAIN-6 [Fact, high, changes what is reported]
+#   Accept. Today a client who does what RUST-DOMAIN-4 recommends gets a fault from this rule. A crate
+#   with one small enum is normal.
+# - RUST-ENTITIES-9 [Fact, high, changes what is reported]
+#   Turn the rule around as described and rewrite the options, the remediation and the ids to match. On
+#   1.x keep the single belongs_to and traverse with `Linked`.
+# - RUST-NO-UNWRAP-1 [Fact, high, changes what is reported]
+#   Accept. The first point matters most: a crate that does not inherit the lints passes as conforming
+#   today.
+# - RUST-SQLX-COMPILE-CHECKED-QUERIES-1 [Fact, high, changes what is reported]
+#   Accept. Without it a client who uses `QueryBuilder` with bound values may get an injection finding.
+#   Then open the two cited pages.
+# - RUST-TOKIO-NO-STD-MUTEX-ACROSS-AWAIT-1 [Fact, high, changes what is reported]
+#   Accept. A client who follows Tokio's advice would get a defect today. Then open the two cited pages.
+# - RUST-TOKIO-STRUCTURED-CONCURRENCY-JOINSET-1 [Fact, high, changes what is reported]
+#   Accept. The wrong path does not compile and awaited handles would be reported as orphaned tasks. Then
+#   open the cited page.
+# - RUST-AXUM-TIMEOUT-LIMITS-1 [Fact, medium, changes what is reported]
+#   Accept. `TimeoutLayer::new` has been deprecated since tower-http 0.6.7, so the text should name
+#   `with_status_code`.
+# - RUST-DIOXUS-12 [Fact, medium, changes what is reported]
+#   Change the text and remove VIOLATES from the icon crate option, so that a crate with one type per
+#   icon is no longer a fault. Nobody measured a binary for this review.
+# - RUST-DIOXUS-3 [Fact, medium, changes what is reported]
+#   Accept every documented way to write a signal, and stores. Without that, normal Dioxus code is
+#   reported.
+# - RUST-DIOXUS-4 [Fact, medium, changes what is reported]
+#   Accept `GlobalSignal` and stores and keep the fault for hand-made statics and for one signal around
+#   everything.
+# - RUST-DIOXUS-5 [Fact, medium, changes what is reported]
+#   Change the text. The cleanup sentence can leave listeners and timers running, so fix that first.
+# - RUST-DIOXUS-6 [Fact, medium, changes what is reported]
+#   Accept the four hooks. Without that, correct 0.7 fullstack code can be reported.
+# - RUST-DIOXUS-7 [Fact, medium, changes what is reported]
+#   Accept `Callback` props and correct the two reasons.
+# - RUST-DIOXUS-9 [Fact, medium, changes what is reported]
+#   Name the method macros and note that they give an endpoint a stable path that other consumers can
+#   call too, so the choice is less strict than the rule says.
+# - RUST-ENTITIES-12 [Fact, medium, changes what is reported]
+#   Accept both forms and exempt the generated enum file.
+# - RUST-ENTITIES-3 [Fact, medium, changes what is reported]
+#   Accept the generator's own files in the first option.
+# - RUST-ENTITIES-4 [Fact, medium, changes what is reported]
+#   Change the text and add the two exceptions, so that one rule does not report what the other asks for.
+# - RUST-ENTITIES-6 [Fact, medium, changes what is reported]
+#   Add the two exceptions. The convention itself is a project choice.
+# - RUST-SEAORM-RAW-SQL-ESCAPE-1 [Fact, medium, changes what is reported]
+#   Correct the examples and the claim and add the bound values.
+# - RUST-TESTING-1 [Fact, medium, changes what is reported]
+#   Accept a child module in a file of its own as equal to the inline block.
+# - RUST-TESTING-2 [Fact, medium, changes what is reported]
+#   Accept tests that run the binary.
+# - RUST-TESTING-5 [Fact, medium, changes what is reported]
+#   Accept mocked structs under cfg(test). The words in brackets go because faux does not assume a trait.
+# - RUST-TESTING-6 [Fact, medium, changes what is reported]
+#   Accept one-at-a-time runs under the condition in the new directive. Wall-clock time and unseeded
+#   randomness stay faults.
+# - RUST-TOKIO-CANCELLATION-SAFE-SELECTS-1 [Fact, medium, changes what is reported]
+#   Accept and link Tokio's list of safe and unsafe methods. Then open the two cited pages.
+# - RUST-TOKIO-NO-BLOCKING-IN-ASYNC-1 [Fact, medium, changes what is reported]
+#   Accept. Otherwise a short std mutex in async code may be reported here. Then open the cited page.
+# - RUST-DIOXUS-2 [Fact, low, changes what is reported]
+#   Make the text agree with itself and stop reporting inline props at all.
+# - RUST-ENTITIES-1 [Wording or source, medium]
+#   Add the 2.0 format next to the 1.x format. Both must pass, because the CLI still writes the compact
+#   format by default.
+# - RUST-ENTITIES-11 [Wording or source, medium]
+#   Add the entity loader. The macro writes no `Related` impl when two fields point at one entity, so the
+#   hand-written impl the rule asks for is still needed.
+# - RUST-SQLX-CONNECTION-POOL-SIZED-1 [Wording or source, medium]
+#   Accept. Also add a source for the rule of thumb on CPU cores, because neither cited page carries it.
+# - RUST-TESTING-3 [Wording or source, medium]
+#   Correct the lint level (also in the note of the first source) and drop the claim about the Book.
+# - RUST-AXUM-EXTRACTORS-VALIDATE-1 [Wording or source, low]
+#   Accept. Then open the cited page and point the second source at the section on accessing other
+#   extractors, which replaced the old one.
+# - RUST-AXUM-STATE-SHARED-DEPS-1 [Wording or source, low]
+#   Accept. Then open the two cited pages.
+# - RUST-DIOXUS-8 [Wording or source, low]
+#   Change the reason and keep the rule. The publisher's own small examples leave out the key, so grade a
+#   list that never changes order as low.
+# - RUST-DOMAIN-1 [Wording or source, low]
+#   Accept, then open the two cited pages.
+# - RUST-DOMAIN-4 [Wording or source, low]
+#   Accept: a client who uses anyhow would rightly object to the present text. Then open the three cited
+#   pages.
+# - RUST-DOMAIN-5 [Wording or source, low]
+#   Accept. SeaORM presents the sync package as ideal for small command line programs, so the default can
+#   stay. Then open the two cited pages.
+# - RUST-ENTITIES-10 [Wording or source, low]
+#   Correct the reason. The findings stay the same.
+# - RUST-ENTITIES-2 [Wording or source, low]
+#   Correct the claim. The rule stays a project choice that the SeaORM docs do not share.
+# - RUST-ENTITIES-5 [Wording or source, low]
+#   Correct the reason. The findings stay the same.
+# - RUST-ENTITIES-7 [Wording or source, low]
+#   Correct the wording. The findings stay the same.
+# - RUST-TESTING-7 [Wording or source, low]
+#   Correct the wording. Ask the owner whether VIOLATES on prose-only docs should stay, because rustdoc
+#   words it as a recommendation.
+#
+# UNCERTAIN (12); facts first, then choices, then wording; the question for the owner is in recommend:
+# - RUST-SQLX-MIGRATIONS-CHECKED-IN-1 [Choice, medium, changes what is reported]
+#   Question: is a pre-deploy step with checked-in migrations conforming? Suggested: yes, add it as an
+#   option and keep startup for services with one instance or a small team. Mention that new files need a
+#   build script with `cargo:rerun-if-changed=migrations`.
+# - RUST-SQLX-TRANSACTIONS-MULTI-WRITE-1 [Choice, medium, changes what is reported]
+#   Question: which rule wins? Suggested: this one. In option `no-explicit-transactions` add to the
+#   directive: "A design that documents how it reconciles intermediate states, as
+#   RUST-SEAORM-INTRA-AGGREGATE-TX-1 allows, is not this option." Then open the cited page.
+# - RUST-TOKIO-BOUNDED-CHANNELS-1 [Choice, medium, changes what is reported]
+#   Question: is every unbounded channel a defect? Suggested: no. In option `use-unbounded-channels`
+#   replace "to avoid backpressure and allow senders to proceed without waiting" with "to avoid
+#   backpressure, although nothing else limits how many messages can pile up. A sender that is limited in
+#   another way is not this option and neither is sync code that must not block". Then open the two cited
+#   pages.
+# - RUST-DIOXUS-1 [Choice, low]
+#   Keep it as a project choice with no presumed answer.
+# - RUST-DIOXUS-14 [Choice, low]
+#   Open the cited page, then CURRENT if it matches. Consider naming the Dioxus component registry: `dx
+#   components add` copies ready-made primitives into the project, which sits between the first and the
+#   third option.
+# - RUST-ENTITIES-13 [Choice, low]
+#   Keep it as a project choice with no presumed answer.
+# - RUST-AXUM-HANDLERS-THIN-DELEGATE-1 [Wording or source, low]
+#   Question: may the rule keep a page that says the opposite as its only source? Suggested: keep the
+#   rule as our own choice, say in `why` that axum leaves the layering open and add the Microsoft guide
+#   as the source for thin handlers.
+# - RUST-DIOXUS-13 [Wording or source, low]
+#   Open the cited page, then CURRENT if it matches.
+# - RUST-DOMAIN-3 [Wording or source, low]
+#   Open the two cited pages, then CURRENT if they match. Also cite chapter 9.3 of The Book.
+# - RUST-DOMAIN-7 [Wording or source, low]
+#   Open the cited page, then CURRENT if it matches. Also cite the Microsoft guide.
+# - RUST-MAPPER-1 [Wording or source, low]
+#   Open the cited page. Suggested addition to the first option: say that its mappers are functions or a
+#   local trait because of the orphan rule.
+# - RUST-PURE-STATE-TRANSITIONS-1 [Wording or source, low]
+#   Open the Elm guide, then CURRENT if it matches.
+#
+# UNCERTAIN only because the cited page is on a blocked host (6). The publisher's released copy of the
+# same text or code supports each rule. Nothing to decide: open the page, then CURRENT if it matches.
+#   RUST-TESTING-4, RUST-AXUM-TYPED-ERROR-RESPONSE-1, RUST-DIOXUS-11, RUST-DOMAIN-2,
+#   RUST-HEADLESS-CORE-1, RUST-SEAORM-INTRA-AGGREGATE-TX-1
+#
+# Across this domain:
+# - Rules that contradict each other: RUST-DOMAIN-4 recommends one enum per crate and RUST-DOMAIN-6
+#   reports it. RUST-TOKIO-NO-STD-MUTEX-ACROSS-AWAIT-1 bans the std mutex from async code and the `why`
+#   of RUST-TOKIO-NO-BLOCKING-IN-ASYNC-1 allows it for short sections.
+# - RUST-SQLX-TRANSACTIONS-MULTI-WRITE-1 reports as a defect what RUST-SEAORM-INTRA-AGGREGATE-TX-1
+#   accepts as its option `no-repository-transaction-boundaries`.
+# - RUST-SQLX-MIGRATIONS-CHECKED-IN-1 runs migrations at startup by default and the EF Core rule in the
+#   C# corpus runs them as a deploy step.
+# - RUST-AXUM-TYPED-ERROR-RESPONSE-1 puts `IntoResponse` on the domain error. By Rust's orphan rule the
+#   domain crate would then depend on axum, against the layering of RUST-DOMAIN-4.
+# - In RUST-DOMAIN-6 the `remediation` of the fault option tells the reader to merge the good enums into
+#   one mixed enum. If `violates = true` stays, that text must go.
+# - RUST-ENTITIES-4 asks for a relation on both sides and RUST-ENTITIES-10 keeps audit foreign keys on
+#   the child side. Both report the other one's default.
+# - The Dioxus rules were written for 0.6 and the entity rules for SeaORM 1.x. Newest today: Dioxus
+#   0.7.10 and SeaORM 2.0.4.
+# - No cited Rust address could be opened except one MDN page and one Redux page. The verdicts rest on
+#   released packages and on the documentation archive of Rust 1.100.1.
+
+[[entry]]
+rule = "RUST-AXUM-EXTRACTORS-VALIDATE-1"
+rule_version = 4
+verdict = "SHIFTED"
+reason = "The default option names `RawBody` as a built-in extractor, but axum removed it in 0.7.0. The rest holds: axum documents a custom extractor that validates before the handler runs. Built-in extractors also answer 413 and 415, not only 400 and 422. The section that the second source points at has another heading now."
+since = "axum 0.7.0, 2023-11-27"
+should_say = "In option `use-extractors-for-validation`, `directive` replace \"(Path, Query, Json, RawBody)\" with \"(Path, Query, Json, Bytes)\". In `why` replace \"with a 400 or 422 before any business logic runs\" with \"with a client error (400 or 422, 413 for a body over the limit, 415 for a wrong content type) before any business logic runs\"."
+seriousness = "low"
+recommend = "Wording or source. Accept. Then open the cited page and point the second source at the section on accessing other extractors, which replaced the old one."
+
+[[entry.sources]]
+title = "axum 0.8.9, released crate: extractor guide, rejection types and changelog"
+address = "https://static.crates.io/crates/axum/axum-0.8.9.crate"
+version = "0.8.9"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "axum-core 0.5.6, released crate: body rejection types"
+address = "https://static.crates.io/crates/axum-core/axum-core-0.5.6.crate"
+version = "0.5.6"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.not_opened]]
+address = "https://docs.rs/axum/latest/axum/extract/index.html"
+why = "host not allowed by the session's network settings"
+
+[[entry.not_opened]]
+address = "https://docs.rs/axum/latest/axum/extract/index.html#building-extractors-that-rely-on-other-extractors"
+why = "host not allowed by the session's network settings"
+
+[[entry]]
+rule = "RUST-AXUM-HANDLERS-THIN-DELEGATE-1"
+rule_version = 5
+verdict = "UNCERTAIN"
+cause = "sources disagree"
+reason = "Cited page not reachable from here. Its released copy does not support the rule: axum says that handlers are where the application logic lives and never asks for a service layer. Microsoft's architecture guide for web apps does support it: the web project should hold no business logic and no data access details."
+seriousness = "low"
+recommend = "Wording or source. Question: may the rule keep a page that says the opposite as its only source? Suggested: keep the rule as our own choice, say in `why` that axum leaves the layering open and add the Microsoft guide as the source for thin handlers."
+
+[[entry.sources]]
+title = "axum 0.8.9, released crate: crate overview and handler introduction"
+address = "https://static.crates.io/crates/axum/axum-0.8.9.crate"
+version = "0.8.9"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry.sources]]
+title = "Microsoft Learn: Develop ASP.NET Core MVC apps"
+address = "https://learn.microsoft.com/en-us/dotnet/architecture/modern-web-apps-azure/develop-asp-net-core-mvc-apps"
+version = "2026-12-04"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.not_opened]]
+address = "https://docs.rs/axum/latest/axum/"
+why = "host not allowed by the session's network settings"
+
+[[entry]]
+rule = "RUST-AXUM-MIDDLEWARE-TOWER-1"
+rule_version = 5
+verdict = "SHIFTED"
+reason = "Changes what is reported. axum itself documents authentication as an extractor that the handler names in its signature and says that one type may serve as an extractor and as middleware. The rule has kind defect and its text allows only middleware, so a client who follows axum's own guide gets a fault. For logging, tracing, CORS and compression the rule holds."
+since = "unknown"
+should_say = "In `why` replace \"should live as middleware in the tower ecosystem\" with \"should live as middleware in the tower ecosystem (authentication and authorization may also live in an extractor that the handler names)\". In option `tower-middleware-for-cross-cutting-concerns`, `directive` replace \"Handlers do not contain inline implementations of these concerns.\" with \"Handlers do not contain inline implementations of these concerns. An extractor in the handler's signature that rejects the request also satisfies the rule for authentication and authorization.\". In option `cross-cutting-concerns-inline-in-handlers`, `directive` replace \"directly in the handler body or by calling helper functions from the handler\" with \"directly in the handler body or by calling helper functions from the handler. A check made by an extractor in the handler's signature is not this option\"."
+seriousness = "high"
+recommend = "Fact. Accept. A route that forgets the extractor is still a real gap, but it belongs to a rule on missing authentication."
+
+[[entry.sources]]
+title = "axum 0.8.9, released crate: middleware guide, extractor guide and from_extractor"
+address = "https://static.crates.io/crates/axum/axum-0.8.9.crate"
+version = "0.8.9"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.not_opened]]
+address = "https://docs.rs/axum/latest/axum/middleware/index.html"
+why = "host not allowed by the session's network settings"
+
+[[entry]]
+rule = "RUST-AXUM-STATE-SHARED-DEPS-1"
+rule_version = 5
+verdict = "SHIFTED"
+reason = "The rule names only lazy_static and once_cell as ways to build a global. The standard library has had `OnceLock` since 1.70 and `LazyLock` since 1.80, so new code uses those and a reader may think they are allowed. The advice itself holds: axum recommends State and warns that a missing Extension is a 500 at run time."
+since = "Rust 1.80.0, 2024-07-25"
+should_say = "In option `use-state-for-shared-dependencies`, `directive` replace \"Global static variables or lazy_static initialization is not used for application dependencies.\" with \"Global static variables (`LazyLock`, `OnceLock`, once_cell or lazy_static) are not used for application dependencies.\". In its `remediation` replace \"(lazy_static, once_cell or manual startup init)\" with \"(`LazyLock`, `OnceLock`, once_cell, lazy_static or manual startup init)\". In option `use-global-statics-for-dependencies`, `directive` replace \"(using lazy_static, once_cell or manual initialization on startup)\" with \"(using `LazyLock`, `OnceLock`, once_cell, lazy_static or manual initialization on startup)\"."
+seriousness = "low"
+recommend = "Wording or source. Accept. Then open the two cited pages."
+
+[[entry.sources]]
+title = "axum 0.8.9, released crate: crate overview, State and Router::with_state"
+address = "https://static.crates.io/crates/axum/axum-0.8.9.crate"
+version = "0.8.9"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "Rust documentation, released copy: Standard library, LazyLock and OnceLock; release notes"
+address = "https://static.rust-lang.org/dist/rust-docs-1.100.1-x86_64-unknown-linux-gnu.tar.xz"
+version = "1.100.1, 2026-11-27"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.not_opened]]
+address = "https://docs.rs/axum/latest/axum/extract/struct.State.html"
+why = "host not allowed by the session's network settings"
+
+[[entry.not_opened]]
+address = "https://docs.rs/axum/latest/axum/struct.Router.html"
+why = "host not allowed by the session's network settings"
+
+[[entry]]
+rule = "RUST-AXUM-TIMEOUT-LIMITS-1"
+rule_version = 4
+verdict = "SHIFTED"
+reason = "Changes what is reported. No layer wraps the Router: the 2 MB limit is applied inside the `Bytes` extractor and those built on it. An axum service that sets nothing is therefore already limited for Bytes, String, Json and Form, yet the fault option reports it for a missing body limit. A handler that reads the raw body stream gets no limit at all, which the rule does not say."
+since = "axum 0.6.0-rc.2, 2022-09-10"
+should_say = "In `why` replace \"the Router's json/bytes/string extractors are wrapped with tower_http's/axum's DefaultBodyLimit layer, which rejects bodies over 2 MB\" with \"the Bytes extractor and those built on it (String, Json and Form) refuse bodies over 2 MB by themselves, while code that reads the raw body stream gets no limit. The 2 MB limit holds\". In option `configure-timeouts-and-body-limits`, `directive` replace \"(via middleware or by wrapping handlers in tokio::time::timeout)\" with \"(via tower_http's `TimeoutLayer::with_status_code` or by wrapping handlers in tokio::time::timeout)\". In option `no-timeout-or-limit-configuration`, `directive` replace \"The application does not configure request timeouts or body size limits, relying on the OS and network layer to eventually close connections.\" with \"The application configures no request timeout, disables the default body limit or reads raw body streams without a `RequestBodyLimitLayer`. Leaving the 2 MB default in place is not this option.\"."
+seriousness = "medium"
+recommend = "Fact. Accept. `TimeoutLayer::new` has been deprecated since tower-http 0.6.7, so the text should name `with_status_code`."
+
+[[entry.sources]]
+title = "axum-core 0.5.6, released crate: DefaultBodyLimit and RequestExt"
+address = "https://static.crates.io/crates/axum-core/axum-core-0.5.6.crate"
+version = "0.5.6"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "axum 0.8.9, released crate: changelog"
+address = "https://static.crates.io/crates/axum/axum-0.8.9.crate"
+version = "0.8.9"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "tower-http 0.7.1, released crate: timeout module and changelog"
+address = "https://static.crates.io/crates/tower-http/tower-http-0.7.1.crate"
+version = "0.7.1"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.not_opened]]
+address = "https://docs.rs/axum/latest/axum/extract/struct.DefaultBodyLimit.html"
+why = "host not allowed by the session's network settings"
+
+[[entry.not_opened]]
+address = "https://docs.rs/tower-http/latest/tower_http/timeout/index.html"
+why = "host not allowed by the session's network settings"
+
+[[entry]]
+rule = "RUST-AXUM-TYPED-ERROR-RESPONSE-1"
+rule_version = 4
+verdict = "UNCERTAIN"
+cause = "source not reached"
+reason = "Cited page not reachable from here. The publisher's released copy supports the rule: anything that implements IntoResponse can be returned from a handler and axum advises an error type of your own that converts into a response instead of a bare status code."
+seriousness = "low"
+recommend = "Wording or source. Open the cited page, then CURRENT if it matches."
+
+[[entry.sources]]
+title = "axum 0.8.9, released crate: response guide and error handling guide"
+address = "https://static.crates.io/crates/axum/axum-0.8.9.crate"
+version = "0.8.9"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.not_opened]]
+address = "https://docs.rs/axum/latest/axum/response/index.html"
+why = "host not allowed by the session's network settings"
+
+[[entry]]
+rule = "RUST-DIOXUS-1"
+rule_version = 3
+verdict = "UNCERTAIN"
+cause = "no outside source"
+reason = "The rule cites nothing and presumes no layout. The Dioxus packages fix none either: the router uses a Routable enum as the rule says. The `dx components` command puts shared components in src/components by default."
+seriousness = "low"
+recommend = "Choice. Keep it as a project choice with no presumed answer."
+
+[[entry.sources]]
+title = "dioxus-router 0.7.10: released crate"
+address = "https://static.crates.io/crates/dioxus-router/dioxus-router-0.7.10.crate"
+version = "0.7.10"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "dioxus-cli 0.7.12: released crate"
+address = "https://static.crates.io/crates/dioxus-cli/dioxus-cli-0.7.12.crate"
+version = "0.7.12"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry]]
+rule = "RUST-DIOXUS-11"
+rule_version = 3
+verdict = "UNCERTAIN"
+cause = "source not reached"
+reason = "Cited page not reachable from here. The publisher's released copy supports the rule: dioxus-server 0.7.10 serves the static client files, renders the app on the server and registers the server functions on one axum router."
+seriousness = "low"
+recommend = "Wording or source. Open the cited page, then CURRENT if it matches. When you edit the text, add a pointer to RUST-DIOXUS-9 and mention that `dx` can pre-render static pages with `--ssg`."
+
+[[entry.sources]]
+title = "dioxus-server 0.7.10: released crate"
+address = "https://static.crates.io/crates/dioxus-server/dioxus-server-0.7.10.crate"
+version = "0.7.10"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "dioxus-cli 0.7.12: released crate"
+address = "https://static.crates.io/crates/dioxus-cli/dioxus-cli-0.7.12.crate"
+version = "0.7.12"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.not_opened]]
+address = "https://dioxuslabs.com/learn/0.6/guides/fullstack/"
+why = "host not allowed by the session's network settings"
+
+[[entry]]
+rule = "RUST-DIOXUS-12"
+rule_version = 4
+verdict = "SHIFTED"
+reason = "Changes what is reported. The option `icons-come-from-a-rust-icon-library-crate-that-b` says such a crate puts the full icon set in the binary with no way out. In the released Dioxus icon crate each icon is a type of its own behind a feature per set, and rustc removes unused code by default."
+since = "unknown"
+should_say = "In `why` replace \"grows the binary by the size of the full set, most of which the application never uses, with no easy path to tree-shake the unused icons out\" with \"adds a dependency to keep up to date. It puts the full set in the binary only if the code looks icons up by name at runtime. A crate with one type per icon does not, because rustc removes unused code by default\". In option `icons-come-from-a-rust-icon-library-crate-that-b`, why replace \"Grows the binary by the size of the full icon set regardless of how many icons the application actually uses, with no easy path to tree-shake unused icons out; the resulting binary is larger than necessary and the crate becomes\" with \"With one type per icon only the icons in use reach the binary; the crate becomes\". In option `icons-render-as-inline-svg-from-static-string-constants`, remediation replace \"sprite sheet or full icon-library crate and into\" with \"sprite sheet or a crate that looks icons up by name at runtime and into\". Remove VIOLATES from the option `icons-come-from-a-rust-icon-library-crate-that-b`."
+seriousness = "medium"
+recommend = "Fact. Change the text and remove VIOLATES from the icon crate option, so that a crate with one type per icon is no longer a fault. Nobody measured a binary for this review."
+
+[[entry.sources]]
+title = "dioxus-free-icons 0.10.0: released crate"
+address = "https://static.crates.io/crates/dioxus-free-icons/dioxus-free-icons-0.10.0.crate"
+version = "0.10.0"
+read_on = "2026-12-22"
+publisher = false
+supports = "no"
+
+[[entry.sources]]
+title = "Rust documentation, release 1.100.1: rustc book, codegen options"
+address = "https://static.rust-lang.org/dist/rust-docs-1.100.1-x86_64-unknown-linux-gnu.tar.xz"
+version = "1.100.1"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry.sources]]
+title = "GitHub: @primer/octicons 19.44.0, npm package"
+address = "https://registry.npmjs.org/@primer/octicons/-/octicons-19.44.0.tgz"
+version = "19.44.0"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.not_opened]]
+address = "https://github.blog/engineering/architecture-optimization/delivering-octicons-with-svg/"
+why = "host not allowed by the session's network settings"
+
+[[entry]]
+rule = "RUST-DIOXUS-13"
+rule_version = 4
+verdict = "UNCERTAIN"
+cause = "source not reached"
+reason = "Source not reachable from here. Neither cited page has a released copy in the registries. The Rust Book, another page of the Rust project, supports the core: put the validation in the function that creates the type."
+seriousness = "low"
+recommend = "Wording or source. Open the cited page, then CURRENT if it matches."
+
+[[entry.sources]]
+title = "Rust documentation, release 1.100.1: The Rust Book, chapter 9.3"
+address = "https://static.rust-lang.org/dist/rust-docs-1.100.1-x86_64-unknown-linux-gnu.tar.xz"
+version = "1.100.1"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.not_opened]]
+address = "https://lexi-lambda.github.io/blog/2019/11/05/parse-don-t-validate/"
+why = "host not allowed by the session's network settings"
+
+[[entry.not_opened]]
+address = "https://rust-lang.github.io/api-guidelines/type-safety.html"
+why = "host not allowed by the session's network settings"
+
+[[entry]]
+rule = "RUST-DIOXUS-14"
+rule_version = 4
+verdict = "UNCERTAIN"
+cause = "source not reached"
+reason = "Source not reachable from here. The rule presumes no answer, so nothing it reports depends on the page."
+seriousness = "low"
+recommend = "Choice. Open the cited page, then CURRENT if it matches. Consider naming the Dioxus component registry: `dx components add` copies ready-made primitives into the project, which sits between the first and the third option."
+
+[[entry.sources]]
+title = "dioxus 0.7.10: released crate"
+address = "https://static.crates.io/crates/dioxus/dioxus-0.7.10.crate"
+version = "0.7.10"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "dioxus-cli 0.7.12: released crate"
+address = "https://static.crates.io/crates/dioxus-cli/dioxus-cli-0.7.12.crate"
+version = "0.7.12"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.not_opened]]
+address = "https://atomicdesign.bradfrost.com/chapter-2/"
+why = "host not allowed by the session's network settings"
+
+[[entry]]
+rule = "RUST-DIOXUS-2"
+rule_version = 5
+verdict = "SHIFTED"
+reason = "Changes what is reported. The remediation tells the reader to convert inline function argument props, while the directive accepts them at any count. The component macro's own docs call the function with arguments the recommended way for most components."
+since = "unknown"
+should_say = "In option `components-are-free-functions-returning-element`, remediation replace \"(or one using an untyped value bag or inline function-argument props)\" with \"(or one using an untyped value bag)\". In option `components-are-free-functions-returning-element`, remediation replace \"with a dedicated Props struct deriving Props, Clone and PartialEq when it takes more than a couple of arguments\" with \"with typed props, as function arguments or as a dedicated Props struct\". In option `components-are-free-functions-returning-element`, remediation replace \"as a plain annotated function with a typed Props struct, not\" with \"as a plain annotated function with typed props, not\". In option `components-are-free-functions-returning-element`, directive replace \"flag its absence only as a low-severity readability suggestion, never as a correctness or performance defect\" with \"never flag its absence, because arguments are the form the component macro's own docs recommend for most components\"."
+seriousness = "low"
+recommend = "Fact. Make the text agree with itself and stop reporting inline props at all."
+
+[[entry.sources]]
+title = "dioxus-core-macro 0.7.10: released crate"
+address = "https://static.crates.io/crates/dioxus-core-macro/dioxus-core-macro-0.7.10.crate"
+version = "0.7.10"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "dioxus-core 0.7.10: released crate"
+address = "https://static.crates.io/crates/dioxus-core/dioxus-core-0.7.10.crate"
+version = "0.7.10"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.not_opened]]
+address = "https://dioxuslabs.com/learn/0.6/reference/components"
+why = "host not allowed by the session's network settings"
+
+[[entry]]
+rule = "RUST-DIOXUS-3"
+rule_version = 4
+verdict = "SHIFTED"
+reason = "Changes what is reported. The title and the directive allow only `set` and `with_mut`. The Dioxus docs write a signal with `count += 1` and with `write()`, and 0.7 adds stores for nested state."
+since = "0.7.0, 2025-10-31 for stores, unknown for the operators and `write`"
+should_say = "In `title` replace \"written via set or with_mut\" with \"written via set, write, with_mut or an operator such as +=\". In option `local-component-state-is-a-signal-read-via-call`, directive replace \"in-place mutation of a contained collection uses with_mut\" with \"in-place mutation uses with_mut, `write()` or an operator such as `count += 1`. Nested state can live in a store (`use_store`)\". In option `local-component-state-is-a-signal-read-via-call`, remediation replace \"writing via set/with_mut\" with \"writing via set, write, with_mut or an operator\". In option `local-component-state-uses-the-legacy-hook-based`, why replace \"because they may fail silently on framework upgrade\" with \"because they no longer exist in 0.7 and the code does not compile\"."
+seriousness = "medium"
+recommend = "Fact. Accept every documented way to write a signal, and stores. Without that, normal Dioxus code is reported."
+
+[[entry.sources]]
+title = "dioxus-signals 0.7.10: released crate"
+address = "https://static.crates.io/crates/dioxus-signals/dioxus-signals-0.7.10.crate"
+version = "0.7.10"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry.sources]]
+title = "dioxus-stores 0.7.10: released crate"
+address = "https://static.crates.io/crates/dioxus-stores/dioxus-stores-0.7.10.crate"
+version = "0.7.10"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry.sources]]
+title = "dioxus 0.7.10: released crate"
+address = "https://static.crates.io/crates/dioxus/dioxus-0.7.10.crate"
+version = "0.7.10"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry.not_opened]]
+address = "https://dioxuslabs.com/learn/0.6/essentials/state/"
+why = "host not allowed by the session's network settings"
+
+[[entry]]
+rule = "RUST-DIOXUS-4"
+rule_version = 4
+verdict = "SHIFTED"
+reason = "Changes what is reported. The rule faults every global static and every single context. A `GlobalSignal` is a framework static with tracked reads, and a 0.7 store tracks each field, so neither has the fault the rule describes."
+since = "0.7.0, 2025-10-31 for stores, `GlobalSignal` was already in 0.6.3"
+should_say = "In `why` replace \"Holding cross-tree state in global statics inside a thread-safe wrapper\" with \"Holding cross-tree state in a hand-made global static inside a thread-safe wrapper (not the framework's `GlobalSignal`, which is tracked)\". In option `cross-tree-state-lives-in-named-per-concern-contexts`, directive replace \"A single mega-context that holds every concern at once is forbidden because it forces every reader to re-render on every change, regardless of which concern actually moved.\" with \"A single mega-context behind one signal is forbidden because every reader re-renders on every change. A store (0.7) and a struct of separate signals track each field, so they do not have that fault. A `GlobalSignal` is accepted for state that is truly app-wide.\". In option `cross-tree-state-lives-in-named-per-concern-contexts`, remediation replace \"out of a global static, a single super-context struct\" with \"out of a hand-made global static, a super-context behind one signal\". In option `every-cross-tree-concern-lives-on-a-single-super`, why replace \"Forces every component that reads any field to re-render on every change to any field in the super-context, regardless of which concern actually moved;\" with \"If the struct sits behind one signal, every component that reads any field re-renders on every change to any field;\"."
+seriousness = "medium"
+recommend = "Fact. Accept `GlobalSignal` and stores and keep the fault for hand-made statics and for one signal around everything."
+
+[[entry.sources]]
+title = "dioxus-signals 0.7.10: released crate"
+address = "https://static.crates.io/crates/dioxus-signals/dioxus-signals-0.7.10.crate"
+version = "0.7.10"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry.sources]]
+title = "dioxus-stores 0.7.10: released crate"
+address = "https://static.crates.io/crates/dioxus-stores/dioxus-stores-0.7.10.crate"
+version = "0.7.10"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry.not_opened]]
+address = "https://dioxuslabs.com/learn/0.6/reference/context"
+why = "host not allowed by the session's network settings"
+
+[[entry]]
+rule = "RUST-DIOXUS-5"
+rule_version = 3
+verdict = "SHIFTED"
+reason = "Changes what is reported. Two claims are wrong. Dioxus itself documents `use_reactive` for listing non-reactive dependencies such as plain props, and state captured by the effect is not dropped when a tracked signal changes."
+since = "unknown, `use_reactive` was already in dioxus-hooks 0.6.2"
+should_say = "In `why` replace \"Passing a manual dependency array to the effect hook is an anti-pattern the framework actively wants the code not to use, since the framework's auto-tracking already handles the dependency question correctly and the manual array reintroduces the forget-a-dependency bug.\" with \"Signals need no dependency list. Values that are not reactive (such as plain props) do need one. The framework offers `use_reactive` for that. A hand-kept list of signals only brings back the forget-a-dependency bug.\". In option `side-effects-run-inside-use-effect-dependencies`, directive replace \"there is no manual dependency array\" with \"signals need no dependency list, and values that are not reactive are listed with `use_reactive`\". In option `side-effects-run-inside-use-effect-dependencies`, directive replace \"Cleanup runs through the drop implementation of state captured by the closure, the same way the framework cleans up any other state when a tracked signal changes.\" with \"Cleanup when the component goes away runs in `use_drop`. The closure is kept between runs, so undo the work of the previous run at the start of the next one.\". In option `side-effects-run-inside-use-effect-dependencies`, remediation replace \"(or driven by a manually-maintained dependency array)\" with \"(or driven by a hand-kept list of signals)\". In option `side-effects-use-the-framework-s-effect-hook-wit`, directive replace \"with a manually maintained dependency array\" with \"with a hand-kept list of signals (`use_reactive` for plain props is fine)\"."
+seriousness = "medium"
+recommend = "Fact. Change the text. The cleanup sentence can leave listeners and timers running, so fix that first."
+
+[[entry.sources]]
+title = "dioxus-hooks 0.7.10: released crate"
+address = "https://static.crates.io/crates/dioxus-hooks/dioxus-hooks-0.7.10.crate"
+version = "0.7.10"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry.sources]]
+title = "dioxus-core 0.7.10: released crate"
+address = "https://static.crates.io/crates/dioxus-core/dioxus-core-0.7.10.crate"
+version = "0.7.10"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry.not_opened]]
+address = "https://docs.rs/dioxus/latest/dioxus/prelude/fn.use_effect.html"
+why = "host not allowed by the session's network settings"
+
+[[entry]]
+rule = "RUST-DIOXUS-6"
+rule_version = 4
+verdict = "SHIFTED"
+reason = "Changes what is reported. The rule knows only one resource hook and `spawn`. Dioxus 0.7 also has `use_loader` and `use_server_future` for data that must be in the server HTML and `use_action`, which its docs call the right choice for mutations."
+since = "0.7 for `use_loader` and `use_action`, both absent from the 0.6 packages"
+should_say = "In option `async-ui-data-goes-through-the-resource-hook`, directive replace \"is acquired through the framework's resource hook.\" with \"is acquired through one of the framework's data hooks: `use_resource`, or `use_loader` and `use_server_future` when the data must be in the server-rendered HTML.\". In option `async-ui-data-goes-through-the-resource-hook`, directive replace \"The result is a three-state value (loading, success, failure) that the UI matches on directly.\" with \"`use_resource` gives an Option: None while it loads, then the value of the future. Failure shows only if the future returns a Result.\". In option `async-ui-data-goes-through-the-resource-hook`, directive replace \"(analytics, audit log entry, send-and-forget mutation) uses the spawn primitive.\" with \"(analytics, audit log entry) uses the spawn primitive. A mutation whose pending state or error the UI shows uses `use_action`.\". In option `async-ui-data-goes-through-the-resource-hook`, remediation replace \"into the framework's resource hook, which tracks its own loading/error/success state automatically\" with \"into one of the framework's data hooks, which track the loading state automatically\"."
+seriousness = "medium"
+recommend = "Fact. Accept the four hooks. Without that, correct 0.7 fullstack code can be reported."
+
+[[entry.sources]]
+title = "dioxus-hooks 0.7.10: released crate"
+address = "https://static.crates.io/crates/dioxus-hooks/dioxus-hooks-0.7.10.crate"
+version = "0.7.10"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "dioxus-fullstack-core 0.7.10: released crate"
+address = "https://static.crates.io/crates/dioxus-fullstack-core/dioxus-fullstack-core-0.7.10.crate"
+version = "0.7.10"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.not_opened]]
+address = "https://dioxuslabs.com/learn/0.6/essentials/async/"
+why = "host not allowed by the session's network settings"
+
+[[entry.not_opened]]
+address = "https://dioxuslabs.com/learn/0.6/reference/use_resource"
+why = "host not allowed by the session's network settings"
+
+[[entry]]
+rule = "RUST-DIOXUS-7"
+rule_version = 4
+verdict = "SHIFTED"
+reason = "Changes what is reported. The rule accepts only `EventHandler`, but that is an alias of `Callback`, which also returns a value. It says function pointers break the prop derives, while the Rust docs list Clone and PartialEq for them. A boxed closure has neither, so it stops the build and does not slow the diff."
+since = "unknown, the alias was already in dioxus-core 0.6.3"
+should_say = "In `title` replace \"callback props use the framework EventHandler type\" with \"callback props use the framework EventHandler or Callback type\". In `why` replace \"breaks the equality derive on the props struct, and component diffing degrades to always-re-render every time the parent updates\" with \"breaks the equality derive on the props struct, so the code does not compile\". In option `event-handlers-are-move-closures-in-templates`, directive replace \"Bare function-trait closures, boxed function-trait objects and bare function pointers in props are forbidden because they break the prop derives that the diffing pipeline depends on.\" with \"`Callback<Args, Ret>` is the same type with a return value and is accepted. Bare function-trait closures and boxed function-trait objects in props are forbidden because they have no PartialEq and the derive fails. A bare function pointer compiles, but it captures no state and comparing it is unreliable.\". In option `event-handlers-are-move-closures-in-templates`, remediation replace \"type signature uses EventHandler and\" with \"type signature uses EventHandler or Callback and\". In option `callback-props-are-typed-as-a-boxed-function-tra`, why replace \"so component diffing degrades to always-re-render every time the parent updates regardless of whether the callback actually changed, producing a hidden performance regression\" with \"so the props struct does not compile with the PartialEq derive\"."
+seriousness = "medium"
+recommend = "Fact. Accept `Callback` props and correct the two reasons."
+
+[[entry.sources]]
+title = "dioxus-core 0.7.10: released crate"
+address = "https://static.crates.io/crates/dioxus-core/dioxus-core-0.7.10.crate"
+version = "0.7.10"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "dioxus-core-macro 0.7.10: released crate"
+address = "https://static.crates.io/crates/dioxus-core-macro/dioxus-core-macro-0.7.10.crate"
+version = "0.7.10"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "Rust documentation, release 1.100.1: std, primitive type fn"
+address = "https://static.rust-lang.org/dist/rust-docs-1.100.1-x86_64-unknown-linux-gnu.tar.xz"
+version = "1.100.1"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry.not_opened]]
+address = "https://dioxuslabs.com/learn/0.6/reference/event_handlers"
+why = "host not allowed by the session's network settings"
+
+[[entry]]
+rule = "RUST-DIOXUS-8"
+rule_version = 5
+verdict = "SHIFTED"
+reason = "The advice to use a stable key holds, but the reason is wrong. Without keys Dioxus does not remount the rows: it matches old and new rows by position and updates them in place, so state stays at its place and shows next to the wrong row."
+since = "unknown"
+should_say = "In option `templates-use-native-control-flow-iterated-children-must-carry-a-stable-key`, directive replace \"Without a stable key, the framework cannot diff list reorders and every row remounts, destroying child state.\" with \"Without a stable key, the framework matches rows by position, so after a reorder the state of a row stays at its old place and shows next to the wrong data.\". In `why` replace \"but reorders silently rebuild every row's children, losing focus state, scroll position and any in-progress input\" with \"but after a reorder focus, scroll position and any in-progress input stay at the old place and belong to the wrong row\". In `why` replace \"at which point child state vanishes silently and\" with \"at which point child state sits on the wrong row and\". In option `lists-rendered-in-templates-omit-the-key-attribu`, why replace \"but reorders silently rebuild every row's children, losing focus state, scroll position and any in-progress input\" with \"but after a reorder focus, scroll position and any in-progress input stay at the old place and belong to the wrong row\"."
+seriousness = "low"
+recommend = "Wording or source. Change the reason and keep the rule. The publisher's own small examples leave out the key, so grade a list that never changes order as low."
+
+[[entry.sources]]
+title = "dioxus-core 0.7.10: released crate"
+address = "https://static.crates.io/crates/dioxus-core/dioxus-core-0.7.10.crate"
+version = "0.7.10"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "dioxus-rsx 0.7.10: released crate"
+address = "https://static.crates.io/crates/dioxus-rsx/dioxus-rsx-0.7.10.crate"
+version = "0.7.10"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "dioxus-core-macro 0.7.10: released crate"
+address = "https://static.crates.io/crates/dioxus-core-macro/dioxus-core-macro-0.7.10.crate"
+version = "0.7.10"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.not_opened]]
+address = "https://dioxuslabs.com/learn/0.6/reference/rsx"
+why = "host not allowed by the session's network settings"
+
+[[entry]]
+rule = "RUST-DIOXUS-9"
+rule_version = 5
+verdict = "SHIFTED"
+reason = "Changes what is reported. The rule knows only `#[server]`. Dioxus 0.7 adds `#[get]`, `#[post]`, `#[put]`, `#[patch]` and `#[delete]`, which generate the same client and server pair on a fixed method and path."
+since = "0.7, absent from dioxus_server_macro 0.6.2"
+should_say = "In `why` replace \"(the `#[server]` macro)\" with \"(the `#[server]` macro and, since 0.7, `#[get]`, `#[post]` and the other method macros)\". In option `server-to-client-calls-use-server-functions-not`, directive replace \"the framework's server-function macro (`#[server]`) is used to declare them\" with \"a framework server-function macro is used to declare them (`#[server]`, or since 0.7 `#[get]`, `#[post]`, `#[put]`, `#[patch]` or `#[delete]` with a fixed path)\". In option `server-to-client-calls-use-server-functions-not`, remediation replace \"a function declared using the framework's #[server] macro\" with \"a function declared using a framework server-function macro (#[server] or a method macro such as #[get])\". In option `server-to-client-calls-go-through-a-typed-rpc-la`, remediation replace \"not the #[server] macro or a hand-rolled HTTP client\" with \"not a framework server-function macro or a hand-rolled HTTP client\"."
+seriousness = "medium"
+recommend = "Fact. Name the method macros and note that they give an endpoint a stable path that other consumers can call too, so the choice is less strict than the rule says."
+
+[[entry.sources]]
+title = "dioxus-fullstack-macro 0.7.10: released crate"
+address = "https://static.crates.io/crates/dioxus-fullstack-macro/dioxus-fullstack-macro-0.7.10.crate"
+version = "0.7.10"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "MDN: HTTP: Hypertext Transfer Protocol"
+address = "https://developer.mozilla.org/en-US/docs/Web/HTTP"
+version = "2026-10-21"
+read_on = "2026-12-22"
+publisher = false
+supports = "yes"
+
+[[entry.not_opened]]
+address = "https://dioxuslabs.com/learn/0.6/guides/fullstack/server_functions"
+why = "host not allowed by the session's network settings"
+
+[[entry]]
+rule = "RUST-DOMAIN-1"
+rule_version = 4
+verdict = "SHIFTED"
+reason = "The first option says that the compiler does not enforce boundaries between modules. It does enforce privacy: items are private to their module and its descendants by default. What it does not stop is a dependency in the wrong direction on items that are visible in the whole crate. The choice between the three options is not affected."
+since = "unknown"
+should_say = "In option `single-domain-crate-modules-by-bounded-context`, `why` replace \"the compiler does not enforce the context boundaries, so they hold by convention rather than by build structure\" with \"the compiler enforces only item privacy between the contexts: any context may use what another one makes visible in the crate, so the direction of dependencies holds by convention\"."
+seriousness = "low"
+recommend = "Wording or source. Accept, then open the two cited pages."
+
+[[entry.sources]]
+title = "Rust documentation, released copy: The Book, chapters 7 and 7.3; The Reference, Visibility and privacy"
+address = "https://static.rust-lang.org/dist/rust-docs-1.100.1-x86_64-unknown-linux-gnu.tar.xz"
+version = "1.100.1, 2026-11-27"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.not_opened]]
+address = "https://doc.rust-lang.org/book/ch07-00-managing-growing-projects-with-packages-crates-and-modules.html"
+why = "host not allowed by the session's network settings"
+
+[[entry.not_opened]]
+address = "https://doc.rust-lang.org/reference/items/modules.html"
+why = "host not allowed by the session's network settings"
+
+[[entry]]
+rule = "RUST-DOMAIN-2"
+rule_version = 4
+verdict = "UNCERTAIN"
+cause = "source not reached"
+reason = "Cited page not reachable from here. The publisher's released copy supports the rule: Rust By Example says that the newtype idiom guarantees at compile time that the right type of value is supplied. Its page on phantom types confirms the third option. The API Guidelines page has no released copy and was not read."
+seriousness = "low"
+recommend = "Wording or source. Open the cited pages, then CURRENT if they match."
+
+[[entry.sources]]
+title = "Rust documentation, released copy: Rust By Example, New Type Idiom and Phantom type parameters"
+address = "https://static.rust-lang.org/dist/rust-docs-1.100.1-x86_64-unknown-linux-gnu.tar.xz"
+version = "1.100.1, 2026-11-27"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.not_opened]]
+address = "https://rust-lang.github.io/api-guidelines/type-safety.html"
+why = "host not allowed by the session's network settings"
+
+[[entry.not_opened]]
+address = "https://doc.rust-lang.org/rust-by-example/generics/new_types.html"
+why = "host not allowed by the session's network settings"
+
+[[entry]]
+rule = "RUST-DOMAIN-3"
+rule_version = 4
+verdict = "UNCERTAIN"
+cause = "source not reached"
+reason = "Source not reachable from here: both cited pages are from the Rust API Guidelines, which have no released copy. Chapter 9.3 of The Book, opened from the Rust release, supports the first option with a type whose constructor checks the value."
+seriousness = "low"
+recommend = "Wording or source. Open the two cited pages, then CURRENT if they match. Also cite chapter 9.3 of The Book."
+
+[[entry.sources]]
+title = "Rust documentation, released copy: The Book, chapter 9.3, Custom Types for Validation"
+address = "https://static.rust-lang.org/dist/rust-docs-1.100.1-x86_64-unknown-linux-gnu.tar.xz"
+version = "1.100.1, 2026-11-27"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.not_opened]]
+address = "https://rust-lang.github.io/api-guidelines/type-safety.html"
+why = "host not allowed by the session's network settings"
+
+[[entry.not_opened]]
+address = "https://rust-lang.github.io/api-guidelines/dependability.html"
+why = "host not allowed by the session's network settings"
+
+[[entry]]
+rule = "RUST-DOMAIN-4"
+rule_version = 3
+verdict = "SHIFTED"
+reason = "The case against anyhow claims too much. A caller does not have to inspect strings: anyhow supports downcasting to the original error type and shows a match on it. What is lost is the check by the compiler that every case is handled. The advice itself is what both crates say: thiserror for libraries, anyhow for applications."
+since = "unknown"
+should_say = "In `why` replace \"callers cannot match on specific failure modes and the type system stops helping\" with \"callers can only downcast to a type they guess and the type system stops helping\". In option `every-layer-uses-anyhow-for-its-error-type-rathe`, `why` replace \"callers cannot match on specific failure modes, the type system stops helping\" with \"callers can only downcast to a type they guess, the type system stops helping\" and replace \"a type-erased trace that requires string inspection rather than exhaustive match\" with \"a type-erased value that no exhaustive match can cover\"."
+seriousness = "low"
+recommend = "Wording or source. Accept: a client who uses anyhow would rightly object to the present text. Then open the three cited pages."
+
+[[entry.sources]]
+title = "thiserror 2.0.21, released crate: README"
+address = "https://static.crates.io/crates/thiserror/thiserror-2.0.21.crate"
+version = "2.0.21"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "anyhow 1.0.105, released crate: README"
+address = "https://static.crates.io/crates/anyhow/anyhow-1.0.105.crate"
+version = "1.0.105"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "Rust documentation, released copy: The Book, chapter 9.2"
+address = "https://static.rust-lang.org/dist/rust-docs-1.100.1-x86_64-unknown-linux-gnu.tar.xz"
+version = "1.100.1, 2026-11-27"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.not_opened]]
+address = "https://rust-lang.github.io/api-guidelines/interoperability.html"
+why = "host not allowed by the session's network settings"
+
+[[entry.not_opened]]
+address = "https://docs.rs/thiserror/latest/thiserror/"
+why = "host not allowed by the session's network settings"
+
+[[entry.not_opened]]
+address = "https://doc.rust-lang.org/book/ch09-02-recoverable-errors-with-result.html"
+why = "host not allowed by the session's network settings"
+
+[[entry]]
+rule = "RUST-DOMAIN-5"
+rule_version = 5
+verdict = "SHIFTED"
+reason = "Two statements are out of date. Calling Tokio's `block_on` inside an async context panics, so it is not a subtle pinning bug. SeaORM 2.0 now offers `sea-orm-sync`, so a sync path exists in the ecosystem that the rule names. The default also omits that a repo trait with async methods cannot be used as `dyn`, which RUST-TESTING-5 allows for test doubles."
+since = "SeaORM 2.0.0, 2026-07-19 (the panic: version unknown)"
+should_say = "In `why` replace \"creates the runtime-pinning bugs that block_on-inside-an-async-context is famous for\" with \"panics as soon as Tokio's block_on is called inside an async context\". In option `the-project-s-i-o-functions-repo-traits-service`, `why` replace \"block_on inside an async context produces the runtime-pinning bugs the rule exists to prevent\" with \"Tokio's block_on panics when it is called inside an async context\". In option `async-all-the-way-down`, `directive` replace \"no block_on in layered code.\" with \"no block_on in layered code. A repo trait that is used as `dyn` needs the async-trait macro or methods that return a boxed future.\"."
+seriousness = "low"
+recommend = "Wording or source. Accept. SeaORM presents the sync package as ideal for small command line programs, so the default can stay. Then open the two cited pages."
+
+[[entry.sources]]
+title = "tokio 1.55.0, released crate: Runtime::block_on, Handle::block_on and block_in_place"
+address = "https://static.crates.io/crates/tokio/tokio-1.55.0.crate"
+version = "1.55.0"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "sea-orm 2.0.4, released crate: README and changelog"
+address = "https://static.crates.io/crates/sea-orm/sea-orm-2.0.4.crate"
+version = "2.0.4"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "async-trait 0.1.92, released crate: README"
+address = "https://static.crates.io/crates/async-trait/async-trait-0.1.92.crate"
+version = "0.1.92"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "Rust documentation, released copy: The Book, chapter 17; The Reference, dyn compatibility"
+address = "https://static.rust-lang.org/dist/rust-docs-1.100.1-x86_64-unknown-linux-gnu.tar.xz"
+version = "1.100.1, 2026-11-27"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.not_opened]]
+address = "https://doc.rust-lang.org/book/ch17-00-async-await.html"
+why = "host not allowed by the session's network settings"
+
+[[entry.not_opened]]
+address = "https://tokio.rs/tokio/tutorial"
+why = "host not allowed by the session's network settings"
+
+[[entry]]
+rule = "RUST-DOMAIN-6"
+rule_version = 4
+verdict = "SHIFTED"
+reason = "Changes what is reported. The fault option `Single error enum mixing every failure category` reports what the default of RUST-DOMAIN-4 asks for (one thiserror enum per crate) and what the first example in thiserror's README shows: one enum with an IO failure, a missing key and an invalid header. A match on the variant tells them apart and the compiler checks it. The fault on boxed errors also claims that a failure cannot be recovered, though downcasting does that. It does not exempt application crates."
+since = "unknown"
+should_say = "In option `the-crate-exposes-a-single-error-enum-that-mixes` remove `violates = true`. In its `why` replace \"callers cannot distinguish a validation failure from a persistence failure without inspecting the variant\" with \"callers tell a validation failure from a persistence failure only by the variant\". In the rule's `why` replace \"collapsing every category into one grab-bag enum\" with \"re-exporting a framework's error type\" and replace \"erasing types through Box of dyn Error / anyhow or re-exporting a framework's error type\" with \"returning Box of dyn Error or anyhow from a library crate\" and replace \"Both defeat exhaustive matching and a stable public surface.\" with \"The first ties the public surface to the framework's releases and the second defeats exhaustive matching.\". In option `the-crate-s-public-functions-return-box-of-dyn-e`, `directive` replace \"the crate's public functions return\" with \"a library crate's public functions return\". In its `why` replace \"consumers cannot recover specific failure modes\" with \"consumers can only downcast to a type they guess\"."
+seriousness = "high"
+recommend = "Fact. Accept. Today a client who does what RUST-DOMAIN-4 recommends gets a fault from this rule. A crate with one small enum is normal."
+
+[[entry.sources]]
+title = "thiserror 2.0.21, released crate: README"
+address = "https://static.crates.io/crates/thiserror/thiserror-2.0.21.crate"
+version = "2.0.21"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry.sources]]
+title = "anyhow 1.0.105, released crate: README"
+address = "https://static.crates.io/crates/anyhow/anyhow-1.0.105.crate"
+version = "1.0.105"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "Rust documentation, released copy: The Book, chapter 9.2; std Error::downcast_ref; Cargo SemVer guide"
+address = "https://static.rust-lang.org/dist/rust-docs-1.100.1-x86_64-unknown-linux-gnu.tar.xz"
+version = "1.100.1, 2026-11-27"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.not_opened]]
+address = "https://rust-lang.github.io/api-guidelines/interoperability.html"
+why = "host not allowed by the session's network settings"
+
+[[entry.not_opened]]
+address = "https://doc.rust-lang.org/book/ch09-02-recoverable-errors-with-result.html"
+why = "host not allowed by the session's network settings"
+
+[[entry]]
+rule = "RUST-DOMAIN-7"
+rule_version = 4
+verdict = "UNCERTAIN"
+cause = "source not reached"
+reason = "Source not reachable from here: the only cited page. A Microsoft guide opened today supports the pattern in general: a unit of work is one transaction over several inserts, updates or deletes. The released sqlx and SeaORM code has no Clone for its transaction types, as the third option says."
+seriousness = "low"
+recommend = "Wording or source. Open the cited page, then CURRENT if it matches. Also cite the Microsoft guide."
+
+[[entry.sources]]
+title = "Microsoft Learn: Designing the infrastructure persistence layer"
+address = "https://learn.microsoft.com/en-us/dotnet/architecture/microservices/microservice-ddd-cqrs-patterns/infrastructure-persistence-layer-design"
+version = "2023-02-21"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "sqlx-core 0.9.1, released crate: Transaction"
+address = "https://static.crates.io/crates/sqlx-core/sqlx-core-0.9.1.crate"
+version = "0.9.1"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "sea-orm 2.0.4, released crate: DatabaseTransaction"
+address = "https://static.crates.io/crates/sea-orm/sea-orm-2.0.4.crate"
+version = "2.0.4"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.not_opened]]
+address = "https://martinfowler.com/eaaCatalog/unitOfWork.html"
+why = "host not allowed by the session's network settings"
+
+[[entry]]
+rule = "RUST-ENTITIES-1"
+rule_version = 4
+verdict = "SHIFTED"
+reason = "The title still holds, but SeaORM 2.0 adds `#[sea_orm::model]` on the struct and declares relations as model fields. The rule describes only the 1.x shape, and its claim about regeneration no longer fits the CLI."
+since = "2.0.0, 2026-07-19"
+should_say = "In option `use-the-deriveentitymodel-macro-path`, directive replace \"Entities are defined with the DeriveEntityModel macro, not hand-rolled Entity/Column/PrimaryKey impls.\" with \"Entities are defined with the DeriveEntityModel macro, not hand-rolled Entity/Column/PrimaryKey impls. On SeaORM 2.0 add `#[sea_orm::model]` and declare relations as fields of the Model. The compact format with a Relation enum is still valid.\". In option `every-entity-is-generated-by-the-seaorm-cli-gene`, why replace \"making future regeneration risky because it may silently overwrite deliberate customizations\" with \"making future regeneration risky: the CLI keeps only extra derives, attributes and ActiveModelBehavior impls (behind an experimental flag)\"."
+seriousness = "medium"
+recommend = "Wording or source. Add the 2.0 format next to the 1.x format. Both must pass, because the CLI still writes the compact format by default."
+
+[[entry.sources]]
+title = "sea-orm 2.0.4: released crate"
+address = "https://static.crates.io/crates/sea-orm/sea-orm-2.0.4.crate"
+version = "2.0.4"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "sea-orm-macros 2.0.4: released crate"
+address = "https://static.crates.io/crates/sea-orm-macros/sea-orm-macros-2.0.4.crate"
+version = "2.0.4"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "sea-orm-codegen 2.0.4: released crate"
+address = "https://static.crates.io/crates/sea-orm-codegen/sea-orm-codegen-2.0.4.crate"
+version = "2.0.4"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "sea-orm-cli 2.0.4: released crate"
+address = "https://static.crates.io/crates/sea-orm-cli/sea-orm-cli-2.0.4.crate"
+version = "2.0.4"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.not_opened]]
+address = "https://docs.rs/sea-orm/latest/sea_orm/derive.DeriveEntityModel.html"
+why = "host not allowed by the session's network settings"
+
+[[entry.not_opened]]
+address = "https://www.sea-ql.org/SeaORM/docs/generate-entity/entity-format/"
+why = "host not allowed by the session's network settings"
+
+[[entry]]
+rule = "RUST-ENTITIES-10"
+rule_version = 5
+verdict = "SHIFTED"
+reason = "The advice holds: the generator itself writes no reverse relation for a second foreign key to one parent. The reason is wrong, because `find_related` serves one relation per pair of entities, so an audit column never had it."
+since = "unknown"
+should_say = "In `why` replace \"SeaORM's compile-time-checked traversal (find_related, joins expressed through the relation) stops working for them\" with \"joins expressed through the relation stop working for them (`find_related` already serves only the owner foreign key)\". In option `the-entity-stores-its-audit-relationships-create`, why replace \"loses SeaORM's type-checked relation traversal (find_related, relation-driven joins) for those columns\" with \"loses SeaORM's type-checked relation traversal (relation-driven joins, the entity loader) for those columns\"."
+seriousness = "low"
+recommend = "Wording or source. Correct the reason. The findings stay the same."
+
+[[entry.sources]]
+title = "sea-orm 2.0.4: released crate"
+address = "https://static.crates.io/crates/sea-orm/sea-orm-2.0.4.crate"
+version = "2.0.4"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "sea-orm-codegen 2.0.4: released crate"
+address = "https://static.crates.io/crates/sea-orm-codegen/sea-orm-codegen-2.0.4.crate"
+version = "2.0.4"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.not_opened]]
+address = "https://www.sea-ql.org/SeaORM/docs/relation/one-to-many/"
+why = "host not allowed by the session's network settings"
+
+[[entry]]
+rule = "RUST-ENTITIES-11"
+rule_version = 4
+verdict = "SHIFTED"
+reason = "The directive sends the secondary roles to filtered queries. Since 2.0 the entity loader takes the relation variant itself, so every role can be loaded by name."
+since = "2.0.0, 2026-07-19"
+should_say = "In option `two-or-more-business-fks-to-the-same-parent-both`, directive replace \"secondary directions use filtered queries\" with \"secondary directions load through the entity loader with the relation variant, for example `.with(worker::Relation::BakeryManager)`, or through filtered queries on 1.x\". In `why` replace \"loses SeaORM's relation-based traversal (find_related, relation-driven joins) for the second role\" with \"loses SeaORM's relation-based traversal (relation-driven joins, the entity loader) for the second role\"."
+seriousness = "medium"
+recommend = "Wording or source. Add the entity loader. The macro writes no `Related` impl when two fields point at one entity, so the hand-written impl the rule asks for is still needed."
+
+[[entry.sources]]
+title = "sea-orm 2.0.4: released crate"
+address = "https://static.crates.io/crates/sea-orm/sea-orm-2.0.4.crate"
+version = "2.0.4"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "sea-orm-macros 2.0.4: released crate"
+address = "https://static.crates.io/crates/sea-orm-macros/sea-orm-macros-2.0.4.crate"
+version = "2.0.4"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.not_opened]]
+address = "https://www.sea-ql.org/SeaORM/docs/relation/complex-relations/"
+why = "host not allowed by the session's network settings"
+
+[[entry.not_opened]]
+address = "https://www.sea-ql.org/SeaORM/docs/advanced-query/custom-joins/"
+why = "host not allowed by the session's network settings"
+
+[[entry]]
+rule = "RUST-ENTITIES-12"
+rule_version = 4
+verdict = "SHIFTED"
+reason = "Changes what is reported. The directive asks for an explicit rs_type and a string_value per variant. For native enums `rs_type` is now optional and `rename_all` can replace the values. The generator also puts all enums in one shared file, which the last option calls premature."
+since = "2.0.0, 2026-07-19 for `rs_type`, `rename_all` was already in 1.1.19"
+should_say = "In option `postgres-pgenum-columns-map-to-typed-rust-enums`, directive replace \"with explicit rs_type, db_type, enum_name and a string_value per variant\" with \"with a `db_type` of Enum, the `enum_name` of the Postgres type and a `string_value` per variant or a `rename_all` rule (`rs_type` is optional on 2.0)\". In option `postgres-pgenum-columns-map-to-typed-rust-enums`, remediation replace \"with explicit rs_type, db_type, enum_name and a string_value per variant matching the Postgres pgEnum\" with \"with a `db_type` of Enum, the `enum_name` and a `string_value` per variant or a `rename_all` rule that matches the Postgres pgEnum\". In option `every-pgenum-lives-in-a-shared-enums-module-from`, why replace \"Premature extraction: most pgEnums\" with \"Premature extraction for hand-written entities (the generator's own `sea_orm_active_enums.rs` is fine): most pgEnums\"."
+seriousness = "medium"
+recommend = "Fact. Accept both forms and exempt the generated enum file."
+
+[[entry.sources]]
+title = "sea-orm-macros 2.0.4: released crate"
+address = "https://static.crates.io/crates/sea-orm-macros/sea-orm-macros-2.0.4.crate"
+version = "2.0.4"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "sea-orm-codegen 2.0.4: released crate"
+address = "https://static.crates.io/crates/sea-orm-codegen/sea-orm-codegen-2.0.4.crate"
+version = "2.0.4"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.not_opened]]
+address = "https://docs.rs/sea-orm/latest/sea_orm/derive.DeriveActiveEnum.html"
+why = "host not allowed by the session's network settings"
+
+[[entry.not_opened]]
+address = "https://www.sea-ql.org/SeaORM/docs/generate-entity/enumeration/"
+why = "host not allowed by the session's network settings"
+
+[[entry]]
+rule = "RUST-ENTITIES-13"
+rule_version = 4
+verdict = "UNCERTAIN"
+cause = "no outside source"
+reason = "The placement is a choice of this project and the rule says so. SeaORM prescribes no crate, but its generator can write an entity crate of its own with the `--lib` flag."
+seriousness = "low"
+recommend = "Choice. Keep it as a project choice with no presumed answer."
+
+[[entry.sources]]
+title = "sea-orm-cli 2.0.4: released crate"
+address = "https://static.crates.io/crates/sea-orm-cli/sea-orm-cli-2.0.4.crate"
+version = "2.0.4"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.not_opened]]
+address = "https://docs.rs/sea-orm/latest/sea_orm/derive.DeriveEntityModel.html"
+why = "host not allowed by the session's network settings"
+
+[[entry]]
+rule = "RUST-ENTITIES-2"
+rule_version = 3
+verdict = "SHIFTED"
+reason = "The claim that code cannot encode a Model as JSON goes too far. `into_json()` returns rows as JSON without serde on the Model, and the example in the cited macro's own docs derives Serialize and Deserialize."
+since = "unknown"
+should_say = "In `why` replace \"code physically cannot JSON-encode a Model directly\" with \"code cannot pass a Model value to a JSON encoder directly. `into_json()` still returns rows as JSON, so reviewers check for that\". In option `no-serde-derives-on-the-seaorm-model-load-bearing`, why replace \"code physically cannot JSON-encode a Model directly\" with \"code cannot pass a Model value to a JSON encoder directly. `into_json()` still returns rows as JSON, so reviewers check for that\"."
+seriousness = "low"
+recommend = "Wording or source. Correct the claim. The rule stays a project choice that the SeaORM docs do not share."
+
+[[entry.sources]]
+title = "sea-orm 2.0.4: released crate"
+address = "https://static.crates.io/crates/sea-orm/sea-orm-2.0.4.crate"
+version = "2.0.4"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "sea-orm-macros 2.0.4: released crate"
+address = "https://static.crates.io/crates/sea-orm-macros/sea-orm-macros-2.0.4.crate"
+version = "2.0.4"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry.not_opened]]
+address = "https://docs.rs/sea-orm/latest/sea_orm/derive.DeriveEntityModel.html"
+why = "host not allowed by the session's network settings"
+
+[[entry]]
+rule = "RUST-ENTITIES-3"
+rule_version = 4
+verdict = "SHIFTED"
+reason = "Changes what is reported. The first option forbids a prelude module and says it matches the generator. The generator writes a prelude.rs by default, so generated entities would fail their own option."
+since = "unknown"
+should_say = "In option `one-file-per-entity-under-entities-named-for-the`, directive replace \"No prelude module that re-exports many entities under one name, no grouping by domain concept inside the crate.\" with \"No grouping by domain concept inside the crate. The `prelude.rs`, `mod.rs` and `sea_orm_active_enums.rs` files that the generator writes belong to this layout.\". In option `one-file-per-entity-under-entities-named-for-the`, remediation replace \"Move the entity out of a domain-concept subdirectory, a prelude re-export module or a file with multiple inlined entities\" with \"Move the entity out of a domain-concept subdirectory or a file with multiple inlined entities\". In option `one-file-per-entity-under-entities-named-for-the`, remediation replace \"with no grouping subdirectory or prelude re-export in between\" with \"with no grouping subdirectory in between\"."
+seriousness = "medium"
+recommend = "Fact. Accept the generator's own files in the first option."
+
+[[entry.sources]]
+title = "sea-orm-cli 2.0.4: released crate"
+address = "https://static.crates.io/crates/sea-orm-cli/sea-orm-cli-2.0.4.crate"
+version = "2.0.4"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry.sources]]
+title = "sea-orm-codegen 2.0.4: released crate"
+address = "https://static.crates.io/crates/sea-orm-codegen/sea-orm-codegen-2.0.4.crate"
+version = "2.0.4"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry.not_opened]]
+address = "https://www.sea-ql.org/SeaORM/docs/generate-entity/entity-format/"
+why = "host not allowed by the session's network settings"
+
+[[entry]]
+rule = "RUST-ENTITIES-4"
+rule_version = 5
+verdict = "SHIFTED"
+reason = "Changes what is reported. Two claims are wrong. Many-to-many does not need `Linked`, because `Related` has `via` for the junction table. In the 2.0 entity-first workflow the relations also create the foreign keys. The rule has no exception for audit columns, which RUST-ENTITIES-10 keeps on the child side."
+since = "2.0.0, 2026-07-19 for the foreign keys, unknown for `via`"
+should_say = "In `why` replace \"For relations that need an intermediate/junction entity to express (many-to-many, or any multi-hop relation that a direct belongs_to/has_many pair can't reach in one step), SeaORM's Linked trait (impl Linked for a struct describing the hop sequence through the intermediate entity) is the mechanism, distinct from the direct Related derive this rule otherwise describes.\" with \"A many-to-many relation uses `Related` with `via` for the junction table, in the 2.0 format `has_many` plus `via` on the model field. SeaORM's Linked trait is for chains of more hops.\". In `why` replace \"Declaring them does not itself create or enforce a database-level foreign-key constraint; that enforcement comes only from a REFERENCES constraint defined in the migration/schema.\" with \"Declaring them does not by itself create a database-level foreign-key constraint when migrations own the schema. When SeaORM creates the schema from the entities (2.0 entity-first), it creates the foreign keys from these relations, unless the relation says `skip_fk`.\". In option `fk-relations-declared-on-both-sides`, directive replace \"belongs_to on the child plus has_one or has_many on the parent.\" with \"belongs_to on the child plus has_one or has_many on the parent. Two exceptions: audit foreign keys (RUST-ENTITIES-10) and self references (RUST-ENTITIES-9).\"."
+seriousness = "medium"
+recommend = "Fact. Change the text and add the two exceptions, so that one rule does not report what the other asks for."
+
+[[entry.sources]]
+title = "sea-orm 2.0.4: released crate"
+address = "https://static.crates.io/crates/sea-orm/sea-orm-2.0.4.crate"
+version = "2.0.4"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.not_opened]]
+address = "https://www.sea-ql.org/SeaORM/docs/relation/one-to-many/"
+why = "host not allowed by the session's network settings"
+
+[[entry.not_opened]]
+address = "https://www.sea-ql.org/SeaORM/docs/relation/one-to-one/"
+why = "host not allowed by the session's network settings"
+
+[[entry]]
+rule = "RUST-ENTITIES-5"
+rule_version = 3
+verdict = "SHIFTED"
+reason = "The last option says a missing impl may break on future versions. It breaks today: the Entity trait requires it, in 1.1.19 as well as in 2.0.4. The `DeriveActiveModelBehavior` derive also satisfies it."
+since = "unknown"
+should_say = "In option `entities-without-hooks-omit-the-activemodelbehav`, why replace \"omitting it may cause compilation issues on future framework versions that expect the impl to be present\" with \"omitting it does not compile, because the Entity trait requires the impl. The `DeriveActiveModelBehavior` derive counts as the impl\"."
+seriousness = "low"
+recommend = "Wording or source. Correct the reason. The findings stay the same."
+
+[[entry.sources]]
+title = "sea-orm 2.0.4: released crate"
+address = "https://static.crates.io/crates/sea-orm/sea-orm-2.0.4.crate"
+version = "2.0.4"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "sea-orm-macros 2.0.4: released crate"
+address = "https://static.crates.io/crates/sea-orm-macros/sea-orm-macros-2.0.4.crate"
+version = "2.0.4"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.not_opened]]
+address = "https://www.sea-ql.org/SeaORM/docs/generate-entity/entity-format/"
+why = "host not allowed by the session's network settings"
+
+[[entry]]
+rule = "RUST-ENTITIES-6"
+rule_version = 4
+verdict = "SHIFTED"
+reason = "Changes what is reported. The rule assumes that the schema always lives outside the entity. In the SeaORM 2.0 entity-first workflow the entity is the schema source, and files from the generator carry only the generator's own header."
+since = "2.0.0, 2026-07-19"
+should_say = "In option `module-level-doc-comment-citing-the-schema-source`, directive replace \"citing the source-of-truth schema location (e.g. the migration path or schema doc reference).\" with \"citing the source-of-truth schema location (e.g. the migration path or schema doc reference). Two exceptions: in the SeaORM 2.0 entity-first workflow the entity is the source and needs no citation; files with the `@generated by sea-orm-codegen` header come from the database and are exempt.\"."
+seriousness = "medium"
+recommend = "Fact. Add the two exceptions. The convention itself is a project choice."
+
+[[entry.sources]]
+title = "sea-orm 2.0.4: released crate"
+address = "https://static.crates.io/crates/sea-orm/sea-orm-2.0.4.crate"
+version = "2.0.4"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "sea-orm-codegen 2.0.4: released crate"
+address = "https://static.crates.io/crates/sea-orm-codegen/sea-orm-codegen-2.0.4.crate"
+version = "2.0.4"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.not_opened]]
+address = "https://www.sea-ql.org/SeaORM/docs/generate-entity/entity-format/"
+why = "host not allowed by the session's network settings"
+
+[[entry]]
+rule = "RUST-ENTITIES-7"
+rule_version = 4
+verdict = "SHIFTED"
+reason = "The rule says partial unique indexes need raw SQL in the migration. sea-query, the builder that SeaORM migrations use, has built them since 0.32.0. The entity macro still cannot express them, so the core of the rule holds."
+since = "sea-query 0.32.0, 2024-10-17"
+should_say = "In `why` replace \"the constraint is enforced exclusively in the migration (raw SQL)\" with \"the constraint is enforced exclusively in the migration (`Index::create()` with `and_where` for a partial index, raw SQL for a deferrable one)\". In `why` replace \"the macro does not support it and no roadmap signal suggests it is coming\" with \"the macro does not support it as of SeaORM 2.0.4\"."
+seriousness = "low"
+recommend = "Wording or source. Correct the wording. The findings stay the same."
+
+[[entry.sources]]
+title = "sea-query 1.0.2: released crate"
+address = "https://static.crates.io/crates/sea-query/sea-query-1.0.2.crate"
+version = "1.0.2"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "sea-orm 2.0.4: released crate"
+address = "https://static.crates.io/crates/sea-orm/sea-orm-2.0.4.crate"
+version = "2.0.4"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.not_opened]]
+address = "https://www.sea-ql.org/SeaORM/docs/generate-entity/entity-format/"
+why = "host not allowed by the session's network settings"
+
+[[entry]]
+rule = "RUST-ENTITIES-9"
+rule_version = 4
+verdict = "SHIFTED"
+reason = "Changes what is reported. The rule says both directions of a self reference cannot coexist and will not compile. In SeaORM 2.0 they do, in the publisher's own test entities. The shape it recommends builds a join of the table to itself without an alias."
+since = "2.0.0, 2026-07-19"
+should_say = "In `title` replace \"Self-referential FKs: single belongs_to + impl Related<Entity> for Entity\" with \"Self-referential FKs: belongs_to, plus a role-named has_many when the reverse is needed; no impl Related<Entity> for Entity\". In `why` replace \"DeriveRelation cannot disambiguate a has_many pointing at the same Entity as the inverse belongs_to; both directions can't coexist for a self-relation. Trying to declare both belongs_to and has_many variants is blocked by the macro's coherence rule and will not compile, so it is not a viable alternative even if it reads as the more uniform shape. Omitting impl Related entirely is mechanically possible but produces worse ergonomics, because every caller that wants to traverse the relation has to spell out the join inline at the call site rather than going through the framework's relation hooks.\" with \"SeaORM 2.0 supports both directions: a belongs_to with `self_ref` and a has_many that names it through `relation_reverse` or `via_rel`. `impl Related<Entity> for Entity` lets find_related join the table to itself without an alias, so the generator leaves it out.\". In option `self-referential-fks-single-belongs-to-impl-related-entity-for-entity`, directive replace \"Declare only the belongs_to (with explicit from/to) and add impl Related<Entity> for Entity. Reverse traversal is done via find().filter(...).\" with \"Declare the belongs_to (with explicit from/to) and, on 2.0, a role-named has_many when the reverse is needed. Do not add impl Related<Entity> for Entity. Traverse with `load_self`, `load_self_many`, the entity loader or a `Linked` struct.\"."
+seriousness = "high"
+recommend = "Fact. Turn the rule around as described and rewrite the options, the remediation and the ids to match. On 1.x keep the single belongs_to and traverse with `Linked`."
+
+[[entry.sources]]
+title = "sea-orm 2.0.4: released crate"
+address = "https://static.crates.io/crates/sea-orm/sea-orm-2.0.4.crate"
+version = "2.0.4"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry.sources]]
+title = "sea-orm-macros 2.0.4: released crate"
+address = "https://static.crates.io/crates/sea-orm-macros/sea-orm-macros-2.0.4.crate"
+version = "2.0.4"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry.sources]]
+title = "sea-orm-codegen 2.0.4: released crate"
+address = "https://static.crates.io/crates/sea-orm-codegen/sea-orm-codegen-2.0.4.crate"
+version = "2.0.4"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry.not_opened]]
+address = "https://www.sea-ql.org/SeaORM/docs/relation/complex-relations/"
+why = "host not allowed by the session's network settings"
+
+[[entry]]
+rule = "RUST-HEADLESS-CORE-1"
+rule_version = 4
+verdict = "UNCERTAIN"
+cause = "source not reached"
+reason = "Cited page not reachable from here. The publisher's released copy supports the rule: TanStack Table, now version 9, still calls itself a headless library with a framework-agnostic core and a binding per framework. The Presentation Model page has no released copy. A Microsoft guide on the same pattern confirms that the view model can be tested without the view."
+seriousness = "low"
+recommend = "Wording or source. Open the cited pages, then CURRENT if they match."
+
+[[entry.sources]]
+title = "@tanstack/table-core 9.3.4, released package: README"
+address = "https://registry.npmjs.org/@tanstack/table-core/-/table-core-9.3.4.tgz"
+version = "9.3.4, 2026-12-21"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "Microsoft Learn: Model-View-ViewModel (MVVM)"
+address = "https://learn.microsoft.com/en-us/dotnet/architecture/maui/mvvm"
+version = "2026-12-04"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.not_opened]]
+address = "https://martinfowler.com/eaaDev/PresentationModel.html"
+why = "host not allowed by the session's network settings"
+
+[[entry.not_opened]]
+address = "https://tanstack.com/table/latest/docs/introduction"
+why = "host not allowed by the session's network settings"
+
+[[entry]]
+rule = "RUST-MAPPER-1"
+rule_version = 4
+verdict = "UNCERTAIN"
+cause = "source not reached"
+reason = "Source not reachable from here: the only cited page. The Rust Reference, opened from the release, adds a limit that the rule leaves out: a crate cannot implement a foreign trait for a foreign type, so a separate mapper crate cannot write `impl From<Entity> for Domain` and needs plain functions or a trait of its own."
+seriousness = "low"
+recommend = "Wording or source. Open the cited page. Suggested addition to the first option: say that its mappers are functions or a local trait because of the orphan rule."
+
+[[entry.sources]]
+title = "Rust documentation, released copy: The Reference, Orphan rules; error E0117"
+address = "https://static.rust-lang.org/dist/rust-docs-1.100.1-x86_64-unknown-linux-gnu.tar.xz"
+version = "1.100.1, 2026-11-27"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.not_opened]]
+address = "https://martinfowler.com/eaaCatalog/dataMapper.html"
+why = "host not allowed by the session's network settings"
+
+[[entry]]
+rule = "RUST-NO-UNWRAP-1"
+rule_version = 4
+verdict = "SHIFTED"
+reason = "Changes what is reported. Three parts of the gate are wrong. Lints under [workspace.lints] reach only the member crates that set `workspace = true` under [lints], so the gate can be green while a crate is not checked. `cargo clippy -D warnings` is not the documented command: since Cargo 1.97 it is `CARGO_BUILD_WARNINGS=deny cargo clippy`. The option `warn` does not say that the same command turns a warning into a failed build, so a project that sets `warn` and denies warnings in CI can be reported by mistake. A panic also ends the thread or the Tokio task, not the process."
+since = "Cargo 1.97, 2026-07-09 (lint inheritance: Rust 1.74, 2023-11-16)"
+should_say = "In `qualifies` replace \"under [workspace.lints.clippy] and run `cargo clippy -D warnings` as a required CI gate\" with \"under [workspace.lints.clippy], set `workspace = true` under [lints] in every member crate and run `CARGO_BUILD_WARNINGS=deny cargo clippy` as a required CI gate (`cargo clippy -- -Dwarnings` before Cargo 1.97)\" and replace \"Conformance holds when the clippy gate is green\" with \"Conformance holds when every member crate inherits the workspace lints and the clippy gate is green\". In option `deny-unwrap-used-workspace-wide-via-clippy-lint`, `directive` replace \"is set to deny under [workspace.lints.clippy], so any\" with \"is set to deny under [workspace.lints.clippy] and every member crate sets `workspace = true` under [lints], so any\" and replace \"A cargo clippy -D warnings gate enforces it in CI\" with \"A clippy run enforces it in CI\". In its `remediation` replace \"lint to deny under [workspace.lints.clippy]\" with \"lint to deny under [workspace.lints.clippy], set `workspace = true` under [lints] in every member crate\". In option `set-unwrap-used-to-warn-surfacing-without-blocki`, `directive` replace \"is set to warn rather than deny, so occurrences\" with \"is set to warn rather than deny and CI does not deny warnings, so occurrences\". In `why` replace \"into a process abort under load\" with \"into a lost request or task under load\"."
+seriousness = "high"
+recommend = "Fact. Accept. The first point matters most: a crate that does not inherit the lints passes as conforming today."
+
+[[entry.sources]]
+title = "Rust documentation, released copy: Clippy, Usage and Lint configuration and Continuous integration; Cargo, Workspaces and Configuration; The Book, chapter 9.3; std panic"
+address = "https://static.rust-lang.org/dist/rust-docs-1.100.1-x86_64-unknown-linux-gnu.tar.xz"
+version = "1.100.1, 2026-11-27"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "tokio 1.55.0, released crate: task module, JoinError"
+address = "https://static.crates.io/crates/tokio/tokio-1.55.0.crate"
+version = "1.55.0"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.not_opened]]
+address = "https://rust-lang.github.io/rust-clippy/master/index.html#unwrap_used"
+why = "host not allowed by the session's network settings"
+
+[[entry.not_opened]]
+address = "https://doc.rust-lang.org/clippy/lint_configuration.html"
+why = "host not allowed by the session's network settings"
+
+[[entry.not_opened]]
+address = "https://doc.rust-lang.org/book/ch09-03-to-panic-or-not-to-panic.html"
+why = "host not allowed by the session's network settings"
+
+[[entry]]
+rule = "RUST-PURE-STATE-TRANSITIONS-1"
+rule_version = 4
+verdict = "UNCERTAIN"
+cause = "source not reached"
+reason = "One of the two cited pages, the Elm guide, is not reachable from here and has no released copy. The other, Redux, was opened and supports the rule: reducers are pure functions of the previous state and an action that return new state objects instead of changing the old one."
+seriousness = "low"
+recommend = "Wording or source. Open the Elm guide, then CURRENT if it matches."
+
+[[entry.sources]]
+title = "Redux: Three Principles"
+address = "https://redux.js.org/understanding/thinking-in-redux/three-principles"
+version = "2026-09-17"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.not_opened]]
+address = "https://guide.elm-lang.org/architecture/"
+why = "host not allowed by the session's network settings"
+
+[[entry]]
+rule = "RUST-SEAORM-INTRA-AGGREGATE-TX-1"
+rule_version = 4
+verdict = "UNCERTAIN"
+cause = "source not reached"
+reason = "Cited page not reachable from here. The publisher's released copy supports the rule: sea-orm 2.0.4 has an explicit `begin` and a closure form that commits on success and rolls back on an error. The rule presumes no answer."
+seriousness = "low"
+recommend = "Wording or source. Open the cited page, then CURRENT if it matches. Consider a note that 2.0 saves a nested ActiveModel in one transaction, which gives atomic writes without repository code."
+
+[[entry.sources]]
+title = "sea-orm 2.0.4: released crate"
+address = "https://static.crates.io/crates/sea-orm/sea-orm-2.0.4.crate"
+version = "2.0.4"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.not_opened]]
+address = "https://www.sea-ql.org/SeaORM/docs/advanced-query/transaction/"
+why = "host not allowed by the session's network settings"
+
+[[entry]]
+rule = "RUST-SEAORM-RAW-SQL-ESCAPE-1"
+rule_version = 3
+verdict = "SHIFTED"
+reason = "Changes what is reported. The examples of queries the builder cannot express are out of date: it has window functions, CASE, Postgres JSON operators and subqueries. The derive also does not report a missing column when the field is an Option."
+since = "2.0.0, 2026-07-19 for `raw_sql!`, unknown for the rest"
+should_say = "In option `typed-domain-projection-at-boundary`, directive replace \"(for example JSON-path extraction, conditional aggregates, window functions or correlated subqueries the typed API cannot chain)\" with \"(for example vendor syntax with no builder method; window functions, CASE, JSON operators and subqueries do have one)\". In option `typed-domain-projection-at-boundary`, directive replace \"parsed into a typed domain projection struct that derives the SeaORM result-mapping trait.\" with \"parsed into a typed domain projection struct that derives the SeaORM result-mapping trait. Values are always bound, with `raw_sql!` or `Statement::from_sql_and_values`, and never formatted into the text.\". In `why` replace \"because the derive's generated code returns a database error when an expected column is missing\" with \"because the derive's generated code returns a database error when an expected column is missing. A field of type Option is the exception: it becomes None, so keep fields that are never null out of an Option\"."
+seriousness = "medium"
+recommend = "Fact. Correct the examples and the claim and add the bound values."
+
+[[entry.sources]]
+title = "sea-orm 2.0.4: released crate"
+address = "https://static.crates.io/crates/sea-orm/sea-orm-2.0.4.crate"
+version = "2.0.4"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry.sources]]
+title = "sea-query 1.0.2: released crate"
+address = "https://static.crates.io/crates/sea-query/sea-query-1.0.2.crate"
+version = "1.0.2"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry.not_opened]]
+address = "https://docs.rs/sea-orm/latest/sea_orm/"
+why = "host not allowed by the session's network settings"
+
+[[entry]]
+rule = "RUST-SQLX-COMPILE-CHECKED-QUERIES-1"
+rule_version = 4
+verdict = "SHIFTED"
+reason = "Changes what is reported. Since 0.9.0 the query functions accept only a `&'static str` or text wrapped in `AssertSqlSafe`, so the claim that there is no structural defense is wrong. The fault option also covers dynamic SQL whose values are bound afterward, which is what `QueryBuilder` does and what the compiler message recommends. The rule's own `why` allows it too, while the default says never. The placeholder is `$1` for Postgres, not `?`."
+since = "0.9.0, 2026-05-06"
+should_say = "In `title` replace \"never use format! to build SQL strings\" with \"never put values into SQL with format!\". In `why` replace \"against the live database schema at build time\" with \"against the database schema at build time (a live database or the saved `.sqlx` data)\" and replace \"via ? placeholders\" with \"via placeholders (`$1` for Postgres, `?` for MySQL and SQLite)\". In option `use-sqlx-query-macro`, `directive` replace \"using placeholders (?)\" with \"using placeholders (`$1` for Postgres, `?` for MySQL and SQLite)\" and replace \"SQL strings are never built with format!, string concatenation or string interpolation.\" with \"Values never enter SQL through format!, string concatenation or string interpolation. A query whose shape is known only at run time uses `QueryBuilder` with bound values. The alternative is `AssertSqlSafe` around text whose identifiers were checked against a fixed list.\". In option `use-format-or-string-interpolation`, `directive` replace \"Parameters are inserted directly into the SQL string or bound afterward.\" with \"Values or unchecked identifiers are inserted directly into the SQL string. Text made of checked parts with bound values is not this option.\". In its `why` replace \"there is no structural defense against inserting user input directly into the SQL string\" with \"since sqlx 0.9 such text only compiles inside `AssertSqlSafe`, which checks nothing itself\"."
+seriousness = "high"
+recommend = "Fact. Accept. Without it a client who uses `QueryBuilder` with bound values may get an injection finding. Then open the two cited pages."
+
+[[entry.sources]]
+title = "sqlx 0.9.1, released crate: changelog, README and query! documentation"
+address = "https://static.crates.io/crates/sqlx/sqlx-0.9.1.crate"
+version = "0.9.1"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "sqlx-core 0.9.1, released crate: SqlSafeStr and QueryBuilder"
+address = "https://static.crates.io/crates/sqlx-core/sqlx-core-0.9.1.crate"
+version = "0.9.1"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry.not_opened]]
+address = "https://docs.rs/sqlx/latest/sqlx/macro.query.html"
+why = "host not allowed by the session's network settings"
+
+[[entry.not_opened]]
+address = "https://github.com/launchbadge/sqlx/blob/main/README.md"
+why = "host not allowed by the session's network settings"
+
+[[entry]]
+rule = "RUST-SQLX-CONNECTION-POOL-SIZED-1"
+rule_version = 5
+verdict = "SHIFTED"
+reason = "The option `pool-use-defaults` presents the defaults as a sound start for production. sqlx says that they suit testing or light-duty applications and that production will likely want to change `max_connections`, which is 10. The setting called test-on-acquire is named `test_before_acquire`. The advice to keep the pool small and let requests queue is not on the released pages, which only confirm server limits and queueing."
+since = "unknown"
+should_say = "In option `pool-use-defaults`, `why` replace \"Lower effort than hand-tuning a pool size upfront\" with \"sqlx documents its defaults (at most 10 connections) for testing or light-duty applications and expects production to change max_connections, so this option fits small services. Lower effort than hand-tuning a pool size upfront\". In `why` replace \"idle timeout and test-on-acquire\" with \"idle timeout and test_before_acquire\"."
+seriousness = "medium"
+recommend = "Wording or source. Accept. Also add a source for the rule of thumb on CPU cores, because neither cited page carries it."
+
+[[entry.sources]]
+title = "sqlx-core 0.9.1, released crate: Pool and PoolOptions"
+address = "https://static.crates.io/crates/sqlx-core/sqlx-core-0.9.1.crate"
+version = "0.9.1"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.not_opened]]
+address = "https://docs.rs/sqlx/latest/sqlx/pool/struct.Pool.html"
+why = "host not allowed by the session's network settings"
+
+[[entry.not_opened]]
+address = "https://docs.rs/sqlx/latest/sqlx/pool/struct.PoolOptions.html"
+why = "host not allowed by the session's network settings"
+
+[[entry]]
+rule = "RUST-SQLX-MIGRATIONS-CHECKED-IN-1"
+rule_version = 4
+verdict = "UNCERTAIN"
+cause = "sources disagree"
+reason = "Changes what is reported. The released sqlx documentation supports checked-in files that `migrate!` embeds and runs, with a lock by default. It does not say that startup is the right moment. Microsoft's EF Core guide prefers a separate deployment step when review, limited credentials or high availability matter. The EF Core rule in the C# corpus has that as its default. This rule has no such option, so a client who runs checked-in migrations as a deploy step lands on the option for manual work."
+seriousness = "medium"
+recommend = "Choice. Question: is a pre-deploy step with checked-in migrations conforming? Suggested: yes, add it as an option and keep startup for services with one instance or a small team. Mention that new files need a build script with `cargo:rerun-if-changed=migrations`."
+
+[[entry.sources]]
+title = "sqlx 0.9.1, released crate: migrate! documentation"
+address = "https://static.crates.io/crates/sqlx/sqlx-0.9.1.crate"
+version = "0.9.1"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "sqlx-core 0.9.1, released crate: Migrator::set_locking"
+address = "https://static.crates.io/crates/sqlx-core/sqlx-core-0.9.1.crate"
+version = "0.9.1"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "Microsoft Learn: Applying Migrations: EF Core"
+address = "https://learn.microsoft.com/en-us/ef/core/managing-schemas/migrations/applying"
+version = "2026-08-11"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.not_opened]]
+address = "https://docs.rs/sqlx/latest/sqlx/macro.migrate.html"
+why = "host not allowed by the session's network settings"
+
+[[entry]]
+rule = "RUST-SQLX-TRANSACTIONS-MULTI-WRITE-1"
+rule_version = 5
+verdict = "UNCERTAIN"
+cause = "inconclusive"
+reason = "Changes what is reported. Cited page not reachable from here. The released sqlx code supports the rule: a transaction that goes out of scope without a commit is rolled back. The doubt is inside the corpus: this rule reports several writes without a transaction as a defect, while RUST-SEAORM-INTRA-AGGREGATE-TX-1 accepts the same design as its option `no-repository-transaction-boundaries`."
+seriousness = "medium"
+recommend = "Choice. Question: which rule wins? Suggested: this one. In option `no-explicit-transactions` add to the directive: \"A design that documents how it reconciles intermediate states, as RUST-SEAORM-INTRA-AGGREGATE-TX-1 allows, is not this option.\" Then open the cited page."
+
+[[entry.sources]]
+title = "sqlx-core 0.9.1, released crate: Transaction"
+address = "https://static.crates.io/crates/sqlx-core/sqlx-core-0.9.1.crate"
+version = "0.9.1"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.not_opened]]
+address = "https://docs.rs/sqlx/latest/sqlx/struct.Transaction.html"
+why = "host not allowed by the session's network settings"
+
+[[entry]]
+rule = "RUST-TESTING-1"
+rule_version = 3
+verdict = "SHIFTED"
+reason = "Changes what is reported. The rule says a test file of its own cannot reach private items with `use super::*;`. It can, when the module under test declares it as its child. tokio and sea-query are built that way."
+since = "unknown"
+should_say = "In `why` replace \"is possible but loses access to private items without extra indirection and diverges from the language-wide convention the entire ecosystem expects\" with \"is possible and keeps access to private items when the module under test declares it with `#[cfg(test)] mod tests;`, as tokio and sea-query do. The Rust Book shows the inline form\". In option `cfg-test-mod-tests-inline-in-source-file`, remediation replace \"out of a separate file or the top-level tests/ directory\" with \"out of the top-level tests/ directory\". In option `separate-unit-test-file-in-src`, why replace \"Loses direct access to private items without extra indirection: a separate file cannot use 'use super::*;' to reach non-pub items the way an inline module can, which\" with \"Fine when the module under test declares the file as its child, because `use super::*;` then reaches private items as in an inline module. If the crate root declares the file, private items are out of reach, which\"."
+seriousness = "medium"
+recommend = "Fact. Accept a child module in a file of its own as equal to the inline block."
+
+[[entry.sources]]
+title = "Rust documentation, release 1.100.1: The Rust Book chapter 11.3 and The Rust Reference"
+address = "https://static.rust-lang.org/dist/rust-docs-1.100.1-x86_64-unknown-linux-gnu.tar.xz"
+version = "1.100.1"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "tokio 1.55.0: released crate"
+address = "https://static.crates.io/crates/tokio/tokio-1.55.0.crate"
+version = "1.55.0"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry.sources]]
+title = "sea-query 1.0.2: released crate"
+address = "https://static.crates.io/crates/sea-query/sea-query-1.0.2.crate"
+version = "1.0.2"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry.not_opened]]
+address = "https://doc.rust-lang.org/book/ch11-03-test-organization.html"
+why = "host not allowed by the session's network settings"
+
+[[entry.not_opened]]
+address = "https://doc.rust-lang.org/rust-by-example/testing/unit_testing.html"
+why = "host not allowed by the session's network settings"
+
+[[entry.not_opened]]
+address = "https://doc.rust-lang.org/reference/attributes/testing.html"
+why = "host not allowed by the session's network settings"
+
+[[entry]]
+rule = "RUST-TESTING-2"
+rule_version = 4
+verdict = "SHIFTED"
+reason = "Changes what is reported. The rule says a binary crate cannot have integration tests. The Cargo docs say an integration test can run the binary through `CARGO_BIN_EXE_<name>`. What the Book rules out is only the import of functions from src/main.rs."
+since = "unknown"
+should_say = "In `why` replace \"cannot have integration tests under this convention: core logic must live in a library crate.\" with \"cannot give functions to a test in tests/, so logic that a test calls directly must live in a library crate. A test can still run the built program through `CARGO_BIN_EXE_<name>`.\". In option `tests-dir-each-file-separate-crate`, directive replace \"Core logic that must be integration-tested lives in src/lib.rs, not src/main.rs only.\" with \"Core logic that a test calls directly lives in src/lib.rs, not src/main.rs only. A test of a command line program may run the binary.\". In option `tests-dir-each-file-separate-crate`, remediation replace \"confirming the test only calls the library's public API and compiles\" with \"confirming the test only calls the library's public API or runs the package's binary and compiles\"."
+seriousness = "medium"
+recommend = "Fact. Accept tests that run the binary."
+
+[[entry.sources]]
+title = "Rust documentation, release 1.100.1: The Rust Book chapter 11.3, Rust By Example and The Cargo Book"
+address = "https://static.rust-lang.org/dist/rust-docs-1.100.1-x86_64-unknown-linux-gnu.tar.xz"
+version = "1.100.1"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.not_opened]]
+address = "https://doc.rust-lang.org/book/ch11-03-test-organization.html"
+why = "host not allowed by the session's network settings"
+
+[[entry.not_opened]]
+address = "https://doc.rust-lang.org/rust-by-example/testing/integration_testing.html"
+why = "host not allowed by the session's network settings"
+
+[[entry]]
+rule = "RUST-TESTING-3"
+rule_version = 4
+verdict = "SHIFTED"
+reason = "The rule says rustc denies names that are not snake_case, so such a test fails to compile. The lint only warns by default. The Book also uses the `it_` prefix that the rule says it does not endorse."
+since = "unknown"
+should_say = "In `qualifies` replace \"(deny-by-default for all Rust function names, including #[test] functions)\" with \"(warn-by-default for all Rust function names, including #[test] functions, so it gates a merge only where warnings are denied)\". In `why` replace \"(deny by default), so camelCase or PascalCase test names fail the compiler without a local #[allow]\" with \"(warn by default), so camelCase or PascalCase test names give a warning and fail the build only where warnings are denied\". In `why` replace \"but are not canonically endorsed by The Rust Book\" with \"and appear in The Rust Book's own examples\". In option `snake-case-scenario-description`, why replace \"snake_case is mechanically enforced by the compiler\" with \"snake_case is checked by a compiler lint that warns by default\". In option `bdd-style-it-should-prefix`, why replace \"Readable but not endorsed by The Rust Book and adds a prefix\" with \"Readable and used in The Rust Book's own examples (`it_works`, `it_adds_two`), but it adds a prefix\"."
+seriousness = "medium"
+recommend = "Wording or source. Correct the lint level (also in the note of the first source) and drop the claim about the Book."
+
+[[entry.sources]]
+title = "Rust documentation, release 1.100.1: The rustc book, lint listing and The Rust Book chapter 11"
+address = "https://static.rust-lang.org/dist/rust-docs-1.100.1-x86_64-unknown-linux-gnu.tar.xz"
+version = "1.100.1"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry.not_opened]]
+address = "https://doc.rust-lang.org/book/ch11-01-writing-tests.html"
+why = "host not allowed by the session's network settings"
+
+[[entry.not_opened]]
+address = "https://rust-lang.github.io/api-guidelines/naming.html"
+why = "host not allowed by the session's network settings"
+
+[[entry.not_opened]]
+address = "https://rust-lang.github.io/rust-clippy/master/index.html#tests_outside_test_module"
+why = "host not allowed by the session's network settings"
+
+[[entry]]
+rule = "RUST-TESTING-4"
+rule_version = 5
+verdict = "UNCERTAIN"
+cause = "inconclusive"
+reason = "Cited page not reachable from here. The publisher's released copy supports the rule: the Book lists the three steps in the words the rule quotes. It names no pattern and does not say that a test may have only one act, which the rule adds and reports."
+seriousness = "low"
+recommend = "Choice. Should a test with a second act count as a fault? Recommended answer: no. Keep the three phases as the default, mark one act per test as advice of this project and remove VIOLATES from the option `free-form-test-body`."
+
+[[entry.sources]]
+title = "Rust documentation, release 1.100.1: The Rust Book chapter 11.1 and Rust By Example"
+address = "https://static.rust-lang.org/dist/rust-docs-1.100.1-x86_64-unknown-linux-gnu.tar.xz"
+version = "1.100.1"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.not_opened]]
+address = "https://doc.rust-lang.org/book/ch11-01-writing-tests.html"
+why = "host not allowed by the session's network settings"
+
+[[entry.not_opened]]
+address = "https://doc.rust-lang.org/rust-by-example/testing/unit_testing.html"
+why = "host not allowed by the session's network settings"
+
+[[entry]]
+rule = "RUST-TESTING-5"
+rule_version = 4
+verdict = "SHIFTED"
+reason = "Changes what is reported. The rule calls a trait the only place to substitute and says mockall and faux assume traits. mockall documents mocks of structs and modules swapped in at compile time, and faux exists to mock structs without a trait."
+since = "unknown"
+should_say = "In `why` replace \"the only idiomatic substitution point is a trait\" with \"the usual substitution point is a trait; mock libraries can also swap in a mocked struct or module in test builds\". In `why` replace \"cannot be tested in isolation without spinning up that concrete dependency\" with \"can be tested in isolation only when a mock library replaces that type in test builds\". In option `mock-at-trait-boundaries-inject-via-generic-or-dyn`, why replace \"The only idiomatic Rust substitution point at the type level is a trait. This is the pattern the ecosystem converges on\" with \"A trait is the usual substitution point, and mockall, double and hand-written doubles support it. mockall and faux also mock a concrete struct for tests only\". In option `mock-at-trait-boundaries-inject-via-generic-or-dyn`, remediation replace \"is expressed as a trait bound or trait object, not a concrete type swapped at compile time\" with \"is expressed as a trait bound or trait object, or that a mock library swaps the concrete type only under cfg(test)\". In that same why delete the words in brackets that follow (they start with `(mockall, double, faux`)."
+seriousness = "medium"
+recommend = "Fact. Accept mocked structs under cfg(test). The words in brackets go because faux does not assume a trait."
+
+[[entry.sources]]
+title = "mockall 0.15.0: released crate"
+address = "https://static.crates.io/crates/mockall/mockall-0.15.0.crate"
+version = "0.15.0"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry.sources]]
+title = "faux 0.1.13: released crate"
+address = "https://static.crates.io/crates/faux/faux-0.1.13.crate"
+version = "0.1.13"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry.sources]]
+title = "Rust documentation, release 1.100.1: The Rust Book chapter 10.2"
+address = "https://static.rust-lang.org/dist/rust-docs-1.100.1-x86_64-unknown-linux-gnu.tar.xz"
+version = "1.100.1"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.not_opened]]
+address = "https://doc.rust-lang.org/book/ch10-02-traits.html"
+why = "host not allowed by the session's network settings"
+
+[[entry.not_opened]]
+address = "https://docs.rs/mockall/latest/mockall/"
+why = "host not allowed by the session's network settings"
+
+[[entry]]
+rule = "RUST-TESTING-6"
+rule_version = 5
+verdict = "SHIFTED"
+reason = "Changes what is reported. The rule says the Book warns that tests with shared state must run on one thread, and then faults exactly that. The Book offers it as one of two solutions. The rule also bans `set_var` in every test, while cargo-nextest calls it generally safe under its own runner."
+since = "unknown for the Book, rand 0.10.0, 2026-02-08 for `OsRng`"
+should_say = "In `why` replace \"explicitly warns that tests sharing state must be run with --test-threads=1 and treats independence as the default requirement for parallel safety\" with \"says that tests running in parallel must not share state and names two solutions: separate the state or run the tests one at a time with --test-threads=1\". In `why` replace \"(rand::random(), OsRng)\" with \"(rand::random(), SysRng, which was OsRng before rand 0.10)\". In option `deterministic-no-global-state-no-wall-clock-no-unseeded-random`, directive replace \"(2) Do not call std::env::set_var; if\" with \"(2) Do not call std::env::set_var in tests that share a process (it is unsafe to call since edition 2024). Under cargo-nextest each test has its own process and the call is accepted at the start of a test. If\". In option `sequential-tests-with-global-state`, directive replace \"the test suite is run with --test-threads=1 to prevent concurrency issues.\" with \"the test suite is run with --test-threads=1 to prevent concurrency issues. Accepted for a resource that cannot be split, when the project's own test command or CI sets the flag.\". Remove VIOLATES from the option `sequential-tests-with-global-state`."
+seriousness = "medium"
+recommend = "Fact. Accept one-at-a-time runs under the condition in the new directive. Wall-clock time and unseeded randomness stay faults."
+
+[[entry.sources]]
+title = "Rust documentation, release 1.100.1: The Rust Book chapter 11.2, std and The Edition Guide"
+address = "https://static.rust-lang.org/dist/rust-docs-1.100.1-x86_64-unknown-linux-gnu.tar.xz"
+version = "1.100.1"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "cargo-nextest 0.9.154: released crate"
+address = "https://static.crates.io/crates/cargo-nextest/cargo-nextest-0.9.154.crate"
+version = "0.9.154"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "rand 0.10.5: released crate"
+address = "https://static.crates.io/crates/rand/rand-0.10.5.crate"
+version = "0.10.5"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.not_opened]]
+address = "https://doc.rust-lang.org/book/ch11-02-running-tests.html"
+why = "host not allowed by the session's network settings"
+
+[[entry.not_opened]]
+address = "https://nexte.st/book/how-it-works.html"
+why = "host not allowed by the session's network settings"
+
+[[entry.not_opened]]
+address = "https://nexte.st/book/retries.html"
+why = "host not allowed by the session's network settings"
+
+[[entry]]
+rule = "RUST-TESTING-7"
+rule_version = 5
+verdict = "SHIFTED"
+reason = "The advice stands: rustdoc recommends at least one code example per item. The claim that a wrong example fails the build is not right. Only `cargo test` compiles doc-tests and only for the library target. The option `--all-targets` leaves them out of its list."
+since = "unknown"
+should_say = "In `why` replace \"fails the build, meaning documentation comments that contain code are always kept in sync with the implementation\" with \"fails `cargo test`, not `cargo build`, so comments that contain code stay in sync only where the doc-tests run\". In `why` replace \"a doc-test comment fails the build when the code it documents changes incompatibly\" with \"a doc-test comment fails `cargo test` when the code it documents changes incompatibly\". In option `doc-tests-on-public-api-items`, why replace \"enforced by the build\" with \"enforced by `cargo test` (run `cargo test --doc` in CI if another test command is used)\"."
+seriousness = "low"
+recommend = "Wording or source. Correct the wording. Ask the owner whether VIOLATES on prose-only docs should stay, because rustdoc words it as a recommendation."
+
+[[entry.sources]]
+title = "Rust documentation, release 1.100.1: Rust By Example, The Rust Book chapter 14.2, The rustdoc book and The Cargo Book"
+address = "https://static.rust-lang.org/dist/rust-docs-1.100.1-x86_64-unknown-linux-gnu.tar.xz"
+version = "1.100.1"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.not_opened]]
+address = "https://doc.rust-lang.org/rust-by-example/testing/doc_testing.html"
+why = "host not allowed by the session's network settings"
+
+[[entry.not_opened]]
+address = "https://doc.rust-lang.org/book/ch14-02-publishing-to-crates-io.html#making-useful-documentation-comments"
+why = "host not allowed by the session's network settings"
+
+[[entry.not_opened]]
+address = "https://doc.rust-lang.org/rustdoc/write-documentation/documentation-tests.html"
+why = "host not allowed by the session's network settings"
+
+[[entry]]
+rule = "RUST-TOKIO-BOUNDED-CHANNELS-1"
+rule_version = 5
+verdict = "UNCERTAIN"
+cause = "inconclusive"
+reason = "Changes what is reported. Cited page not reachable from here. The released copy confirms the danger: an unbounded channel can use up all memory. It does not support a ban: Tokio offers the unbounded channel as a normal choice for messages from sync to async code, where a send cannot await. The rule has kind defect and names no exception."
+seriousness = "medium"
+recommend = "Choice. Question: is every unbounded channel a defect? Suggested: no. In option `use-unbounded-channels` replace \"to avoid backpressure and allow senders to proceed without waiting\" with \"to avoid backpressure, although nothing else limits how many messages can pile up. A sender that is limited in another way is not this option and neither is sync code that must not block\". Then open the two cited pages."
+
+[[entry.sources]]
+title = "tokio 1.55.0, released crate: sync::mpsc"
+address = "https://static.crates.io/crates/tokio/tokio-1.55.0.crate"
+version = "1.55.0"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.not_opened]]
+address = "https://docs.rs/tokio/latest/tokio/sync/mpsc/index.html"
+why = "host not allowed by the session's network settings"
+
+[[entry.not_opened]]
+address = "https://tokio.rs/tokio/tutorial/channels"
+why = "host not allowed by the session's network settings"
+
+[[entry]]
+rule = "RUST-TOKIO-CANCELLATION-SAFE-SELECTS-1"
+rule_version = 5
+verdict = "SHIFTED"
+reason = "Changes what is reported. The fault is worded as missing reasoning, which no one can see in code, so a `select!` over `recv` and a timer can be reported although Tokio lists `recv` as cancellation safe. Tokio also says that cancelling something unsafe is not necessarily wrong, for example at shutdown. The example of a half-done database transaction does not hold for sqlx, which rolls back when the transaction is dropped."
+since = "unknown"
+should_say = "In option `select-branches-not-validated`, `directive` replace \"select! is used without explicit reasoning about what happens if a branch is canceled or times out.\" with \"A select! can drop a future that is not cancellation safe (such as read_exact, write_all or a function with several separate writes) at a point where the lost progress matters.\" and replace \"The application relies on cleanup code or eventual consistency to handle any partial state.\" with \"Nothing restores the partial state. A select! over futures that Tokio lists as cancellation safe is not this option.\". In its `why` replace \"midway through a database transaction, a partial write or updating shared state\" with \"midway through several writes without a transaction, a partial write or updating shared state\". In `why` replace \"midway through a database transaction, a partial write\" with \"midway through several writes without a transaction, a partial write\"."
+seriousness = "medium"
+recommend = "Fact. Accept and link Tokio's list of safe and unsafe methods. Then open the two cited pages."
+
+[[entry.sources]]
+title = "tokio 1.55.0, released crate: select! documentation, JoinHandle"
+address = "https://static.crates.io/crates/tokio/tokio-1.55.0.crate"
+version = "1.55.0"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "sqlx-core 0.9.1, released crate: Transaction"
+address = "https://static.crates.io/crates/sqlx-core/sqlx-core-0.9.1.crate"
+version = "0.9.1"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.not_opened]]
+address = "https://docs.rs/tokio/latest/tokio/macro.select.html"
+why = "host not allowed by the session's network settings"
+
+[[entry.not_opened]]
+address = "https://tokio.rs/tokio/tutorial/select"
+why = "host not allowed by the session's network settings"
+
+[[entry]]
+rule = "RUST-TOKIO-NO-BLOCKING-IN-ASYNC-1"
+rule_version = 5
+verdict = "SHIFTED"
+reason = "Changes what is reported. The default asks to wrap any blocking lock and all CPU work in `spawn_blocking`. Its own `why` exempts a short std mutex and Tokio agrees. For many CPU-bound jobs Tokio advises a semaphore or a pool such as rayon and for work without an end a thread of its own. The option `block_in_place` leaves out that it panics inside a LocalSet and suspends other code in the same task."
+since = "unknown"
+should_say = "In option `use-spawn-blocking-for-blocking-calls`, `directive` replace \"Any blocking operation (synchronous I/O, CPU work, blocking lock acquisition) is wrapped\" with \"An operation that can hold the thread for a substantial or unbounded time (synchronous I/O, heavy CPU work, a contended lock) is wrapped\" and replace \"Blocking calls are not made directly inside async functions.\" with \"A std mutex that is held briefly and never across an await needs no wrapping. Many CPU-bound jobs run behind a semaphore or on a CPU pool such as rayon. Work without an end gets its own thread.\". In option `use-block-in-place-when-already-on-a-worker-threa`, `directive` replace \"(not the current-thread runtime,\" with \"(not the current-thread runtime or a LocalSet, where it panics,\". In its `why` replace \"not meant for frequent, tiny blocking calls: spawn_blocking's pool amortizes better there\" with \"and it suspends any other code that runs in the same task, for example in join!\". In option `blocking-calls-inline-in-async`, `directive` replace \"Blocking operations are called directly inside async functions without spawn_blocking.\" with \"Operations that block for a substantial or unbounded time are called directly inside async functions without spawn_blocking, block_in_place or a pool of their own.\"."
+seriousness = "medium"
+recommend = "Fact. Accept. Otherwise a short std mutex in async code may be reported here. Then open the cited page."
+
+[[entry.sources]]
+title = "tokio 1.55.0, released crate: spawn_blocking, block_in_place, crate overview and sync::Mutex"
+address = "https://static.crates.io/crates/tokio/tokio-1.55.0.crate"
+version = "1.55.0"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.not_opened]]
+address = "https://docs.rs/tokio/latest/tokio/task/fn.spawn_blocking.html"
+why = "host not allowed by the session's network settings"
+
+[[entry]]
+rule = "RUST-TOKIO-NO-STD-MUTEX-ACROSS-AWAIT-1"
+rule_version = 3
+verdict = "SHIFTED"
+reason = "Changes what is reported. The first half of the title is right, but the options go further than Tokio. The fault is called `Use std::sync::Mutex in async code` and the default allows that mutex only in code that does not await. Tokio says the opposite: the std mutex is fine and often preferred in async code when its guard is not held across an await. The rule also contradicts the `why` of RUST-TOKIO-NO-BLOCKING-IN-ASYNC-1."
+since = "unknown"
+should_say = "In `title` replace \"Do not hold a std::sync::Mutex lock across await points; use tokio::sync::Mutex\" with \"Do not hold a std::sync::Mutex guard across an await point: drop it first or use tokio::sync::Mutex\". In `why` replace \"std::sync::Mutex is designed for synchronous code.\" with \"std::sync::Mutex is fine and often preferred in async code when it guards plain data and its guard is dropped before the next await.\". In option `use-tokio-mutex-for-async-code`, `label` replace \"Use tokio::sync::Mutex in async code\" with \"Hold no std guard across an await; use tokio::sync::Mutex where a lock must span one\". In its `directive` replace \"std::sync::Mutex is only used in synchronous code that does not await.\" with \"std::sync::Mutex may be used in async code as long as its guard is dropped before the next await.\". In option `use-std-mutex-in-async-code`, `label` replace \"Use std::sync::Mutex in async code\" with \"Hold a std::sync::Mutex guard across an await\". In its `directive` replace \"std::sync::Mutex is used even if locks may be held across await points\" with \"A std::sync::Mutex guard is held across an await point\"."
+seriousness = "high"
+recommend = "Fact. Accept. A client who follows Tokio's advice would get a defect today. Then open the two cited pages."
+
+[[entry.sources]]
+title = "tokio 1.55.0, released crate: sync::Mutex"
+address = "https://static.crates.io/crates/tokio/tokio-1.55.0.crate"
+version = "1.55.0"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry.sources]]
+title = "axum 0.8.9, released crate: State, shared mutable state"
+address = "https://static.crates.io/crates/axum/axum-0.8.9.crate"
+version = "0.8.9"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.not_opened]]
+address = "https://docs.rs/tokio/latest/tokio/sync/struct.Mutex.html"
+why = "host not allowed by the session's network settings"
+
+[[entry.not_opened]]
+address = "https://tokio.rs/tokio/tutorial/shared-state"
+why = "host not allowed by the session's network settings"
+
+[[entry]]
+rule = "RUST-TOKIO-STRUCTURED-CONCURRENCY-JOINSET-1"
+rule_version = 5
+verdict = "SHIFTED"
+reason = "Changes what is reported. `tokio::task::TaskTracker` does not exist: the type is `tokio_util::task::TaskTracker`. A JoinSet does not wait when its scope ends: dropping it only aborts the tasks. The fault option reports every `tokio::spawn` without a JoinSet, yet Tokio's own example keeps the JoinHandles in a vector and awaits them and an awaited handle does return the panic. A spawned task cannot reach dropped data either, because its future must be `'static`."
+since = "tokio-util 0.7.10, 2023-10-24 (the rest: unknown)"
+should_say = "In option `use-tasktracker-for-dynamic-graceful-shutdown`, `label` replace \"Use tokio::task::TaskTracker\" with \"Use tokio_util::task::TaskTracker\". In `why` replace \"ensures they are joined (awaited or canceled) before the scope exits\" with \"aborts them all when it is dropped. It waits for them only where the code calls join_next, join_all or shutdown\" and replace \"a spawned task tries to access data that has been dropped\" with \"a spawned task keeps working for a request that has already ended\" and replace \"the code path cannot exit until all tasks are accounted for\" with \"the set aborts what is left if the code path exits early\". In option `use-unstructured-spawn`, `directive` replace \"Tasks are spawned via tokio::spawn without a JoinSet.\" with \"Tasks are spawned via tokio::spawn and the JoinHandle is dropped, so nothing awaits, aborts or tracks them. A handle that is kept and awaited is not this option.\". In its `why` replace \"the panic is silently lost\" with \"no caller learns of the panic\"."
+seriousness = "high"
+recommend = "Fact. Accept. The wrong path does not compile and awaited handles would be reported as orphaned tasks. Then open the cited page."
+
+[[entry.sources]]
+title = "tokio 1.55.0, released crate: JoinSet, spawn and JoinHandle"
+address = "https://static.crates.io/crates/tokio/tokio-1.55.0.crate"
+version = "1.55.0"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "tokio-util 0.7.20, released crate: TaskTracker and changelog"
+address = "https://static.crates.io/crates/tokio-util/tokio-util-0.7.20.crate"
+version = "0.7.20"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry.not_opened]]
+address = "https://docs.rs/tokio/latest/tokio/task/struct.JoinSet.html"
+why = "host not allowed by the session's network settings"
