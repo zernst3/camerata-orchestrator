@@ -6,10 +6,12 @@
 //! "Pure" is read narrowly: names, member reads, literals, operators, conditionals, templates,
 //! array and object literals, and calls of a short list of array and string methods whose
 //! callbacks obey the same limits. Anything else (another call, `new`, `await`, an assignment,
-//! `this`, a `.current` read, a name that is not a dependency) leaves the effect alone, and so do
-//! two shapes where the extra render can be the point: a copy named as lagging (`prevValue`), and
-//! a plain mirror of a name into state that starts from a different value (a CSS transition that
-//! needs one render in its initial state).
+//! `this`, a `.current` read, the size of an element, a name that is not a dependency) leaves the
+//! effect alone. So does an expression that reads no dependency (`setMounted(true)`) or that reads
+//! the state itself (`setSeen(seen || visible)`): neither can be computed from the props. And so
+//! do two shapes where the extra render can be the point: a copy named as lagging (`prevValue`),
+//! and a plain mirror of a name into state that starts from a different value (a CSS transition
+//! that needs one render in its initial state).
 
 use std::collections::HashSet;
 
@@ -17,7 +19,7 @@ use tree_sitter::Node;
 
 use super::{component_label, setter_calls, Component, ReactHooks, RULE_STATE_SHAPE};
 use crate::arch_checker::{ArchViolation, ViolationGrade, SEVERITY_MEDIUM};
-use crate::extract::ecma_walk::{line, named_children, text};
+use crate::extract::ecma_walk::{descendants, line, named_children, text};
 
 /// Array and string methods that read their receiver and return a new value.
 const PURE_METHODS: &[&str] = &[
@@ -91,6 +93,8 @@ fn derived_effect(
     };
     let dependencies = Dependencies::read(deps, source)?;
     if !pure(expr, source, &dependencies, &HashSet::new())
+        || !reads_a_dependency(expr, source, &dependencies)
+        || reads_name(expr, source, &state.value)
         || deliberately_lagging(&state.value)
         || transition_mirror(expr, state.initial, source)
     {
@@ -141,8 +145,58 @@ fn deliberately_lagging(value: &str) -> bool {
 /// different value: the first render with the old value can be deliberate (a CSS transition
 /// that needs one render in its initial state).
 fn transition_mirror(expr: Node<'_>, initial: Option<Node<'_>>, source: &str) -> bool {
-    let plain = matches!(expr.kind(), "identifier" | "member_expression");
-    plain && initial.is_none_or(|i| text(i, source) != text(expr, source))
+    is_mirror(expr, source) && initial.is_none_or(|i| text(i, source) != text(expr, source))
+}
+
+/// A name or property, its negation, or a choice between two literals by one (`open ? 'in' : 'out'`).
+fn is_mirror(expr: Node<'_>, source: &str) -> bool {
+    match expr.kind() {
+        "identifier" | "member_expression" => true,
+        "unary_expression" => {
+            text(expr, source).starts_with('!')
+                && expr
+                    .child_by_field_name("argument")
+                    .is_some_and(|a| is_mirror(a, source))
+        }
+        "ternary_expression" => {
+            let is = |field: &str, test: &dyn Fn(Node<'_>) -> bool| {
+                expr.child_by_field_name(field).is_some_and(test)
+            };
+            let literal =
+                |n: Node<'_>| matches!(n.kind(), "string" | "number" | "true" | "false" | "null");
+            is("condition", &|c| is_mirror(c, source))
+                && is("consequence", &literal)
+                && is("alternative", &literal)
+        }
+        _ => false,
+    }
+}
+
+fn reads_name(expr: Node<'_>, source: &str, name: &str) -> bool {
+    descendants(expr).into_iter().any(|n| {
+        matches!(n.kind(), "identifier" | "shorthand_property_identifier")
+            && text(n, source) == name
+    })
+}
+
+/// Whether the expression reads at least one listed dependency.
+fn reads_a_dependency(expr: Node<'_>, source: &str, deps: &Dependencies) -> bool {
+    deps.names.iter().any(|name| reads_name(expr, source, name))
+        || descendants(expr)
+            .into_iter()
+            .any(|n| n.kind() == "member_expression" && deps.members.contains(text(n, source)))
+}
+
+/// Properties of an element that the browser measures: a value from outside React.
+fn is_measured(property: &str) -> bool {
+    [
+        "offset", "client", "scroll", "natural", "inner", "outer", "video",
+    ]
+    .iter()
+    .any(|p| property.starts_with(p))
+        && ["Width", "Height", "Top", "Left"]
+            .iter()
+            .any(|s| property.ends_with(s))
 }
 
 /// An arrow or function expression with an empty parameter list.
@@ -249,7 +303,10 @@ fn pure(node: Node<'_>, source: &str, deps: &Dependencies, bound: &HashSet<Strin
                 return true;
             }
             let property = node.child_by_field_name("property");
-            if property.is_some_and(|p| text(p, source) == "current") {
+            if property.is_some_and(|p| {
+                let name = text(p, source);
+                name == "current" || is_measured(name)
+            }) {
                 return false;
             }
             node.child_by_field_name("object")

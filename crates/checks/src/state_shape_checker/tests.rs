@@ -503,3 +503,87 @@ export function Fade({ open }) {
 ";
     assert!(one("src/Fade.jsx", src).is_empty());
 }
+
+// ── cases the rule text calls correct ──────────────────────────────────────
+
+fn with_effect(initial: &str, body: &str, deps: &str) -> String {
+    format!(
+        "import {{ useEffect, useState }} from 'react';\n\
+         export function Panel({{ open, path, el, seen2 }}) {{\n\
+         \x20 const [shown, setShown] = useState({initial});\n\
+         \x20 useEffect(() => {{ setShown({body}); }}, {deps});\n\
+         \x20 return <div>{{shown}}</div>;\n}}\n"
+    )
+}
+
+#[test]
+fn a_flag_that_an_effect_only_turns_on_copies_nothing() {
+    // It says that the page runs in the browser, or that something changed since the start.
+    for (initial, body) in [("false", "true"), ("1", "2"), ("''", "'ready'")] {
+        let src = with_effect(initial, body, "[path]");
+        assert!(one("src/Panel.jsx", &src).is_empty(), "{body}");
+    }
+}
+
+#[test]
+fn a_value_that_remembers_itself_is_not_computed_from_props() {
+    let src = with_effect("false", "shown || open", "[shown, open]");
+    assert!(one("src/Panel.jsx", &src).is_empty());
+}
+
+#[test]
+fn a_size_read_from_an_element_comes_from_outside_react() {
+    let src = with_effect("false", "el.scrollHeight > el.clientHeight", "[el]");
+    assert!(one("src/Panel.jsx", &src).is_empty());
+}
+
+#[test]
+fn a_class_that_starts_from_another_value_may_be_a_transition() {
+    for (initial, body) in [
+        ("'closed'", "open ? 'open' : 'closed'"),
+        ("true", "!open"),
+        ("false", "Boolean(open)"),
+        ("false", "!!open"),
+    ] {
+        let src = with_effect(initial, body, "[open]");
+        assert!(one("src/Panel.jsx", &src).is_empty(), "{body}");
+    }
+    // A real computation, which gains nothing from a late render.
+    let src = with_effect(
+        "false",
+        "path.length > 0 && path.startsWith('/a')",
+        "[path]",
+    );
+    assert_eq!(one("src/Panel.jsx", &src).len(), 1);
+}
+
+#[test]
+fn a_text_that_differs_between_server_and_browser_is_correct() {
+    let src = with_effect("''", "new Date(path).toLocaleString()", "[path]");
+    assert!(one("src/Panel.jsx", &src).is_empty());
+}
+
+#[test]
+fn flags_that_are_both_true_during_a_wait_are_two_facts() {
+    let src = "\
+import { useState } from 'react';
+export function useSwap(animate) {
+  const [oldShown, setOldShown] = useState(true);
+  const [newShown, setNewShown] = useState(false);
+  async function forward() { setNewShown(true); WAIT setOldShown(false); }
+  function back() { setOldShown(true); setNewShown(false); }
+  return { oldShown, newShown, forward, back };
+}
+";
+    for wait in ["await animate();", "if (!animate) return;"] {
+        let vs = one("src/useSwap.ts", &src.replace("WAIT", wait));
+        assert!(vs.is_empty(), "{wait} {vs:#?}");
+    }
+    assert_eq!(one("src/useSwap.ts", &src.replace("WAIT", "")).len(), 1);
+}
+
+#[test]
+fn loading_more_while_an_old_error_shows_is_two_facts() {
+    let src = FETCHER.replace("    setIsError(false);\n", "");
+    assert!(one("src/useOrders.ts", &src).is_empty());
+}
