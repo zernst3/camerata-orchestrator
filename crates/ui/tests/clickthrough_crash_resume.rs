@@ -110,6 +110,7 @@ fn a_repository_of_several_pieces(project: &support::SeededProject) {
         ],
     ] {
         let out = std::process::Command::new("git")
+            .args(camerata_server::test_git::DETERMINISTIC_GIT)
             .args(&args)
             .current_dir(project.clone)
             .env("GIT_CONFIG_GLOBAL", "/dev/null")
