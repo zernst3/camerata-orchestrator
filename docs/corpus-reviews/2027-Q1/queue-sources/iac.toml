@@ -1,0 +1,452 @@
+# Corpus review, Q1 2027, issue #1221. Domain: iac. Second look at the sources.
+# Rules whose pages sweep 1 could not open, read again from a machine that reaches them.
+# Proposals only: no rule was changed. The owner decides. Where a record here differs from the first
+# one, this one rests on the cited page itself.
+# Marks: Fact = the rule contradicts the publisher. Choice = the publisher allows more than one way.
+# Wording or source = the findings stay the same.
+#
+# Counts: 9 rules. CURRENT 4, SHIFTED 5, UNCERTAIN 0.
+#
+# SHIFTED (5):
+# - IAC-TERRAFORM-DATABASE-EXPOSURE-1 [Fact, high, changes what is reported] was UNCERTAIN, source not reached
+#   Accept before the first inspection of a project with Terraform. Today an exposed Redshift
+#   cluster is passed as safe.
+# - IAC-TERRAFORM-ENCRYPTION-AT-REST-1 [Wording or source, low] was SHIFTED
+#   Accept. Take the v5.0.0 numbers, which AWS publishes. Those for v7.1.0 in sweep 1 come from a
+#   third party's package.
+# - IAC-TERRAFORM-NETWORK-EXPOSURE-1 [Wording or source, low] was SHIFTED
+#   Accept.
+# - IAC-TERRAFORM-PUBLIC-BUCKET-1 [Wording or source, low] was SHIFTED
+#   Accept.
+# - IAC-TERRAFORM-WILDCARD-IAM-POLICY-1 [Wording or source, low] was SHIFTED
+#   Accept. The other way is to take the newer number from the benchmark itself once somebody has
+#   it.
+#
+# Where the first verdict or its advice is wrong:
+# - IAC-TERRAFORM-ACCESS-LOGGING-1: It called the rule outdated because a newer CIS benchmark covers
+#   more. That text was read in a third party's package and not at CIS. The rule matches the AWS
+#   controls that it cites, so a wider scope is a new candidate.
+# - IAC-TERRAFORM-DATABASE-EXPOSURE-1: It suspected the default of RDS. That default is safe in the
+#   provider. The gap is Redshift.
+#
+# CURRENT: ARCH-IAC-1, IAC-TERRAFORM-ACCESS-LOGGING-1, IAC-TERRAFORM-DELETION-PROTECTION-1,
+# IAC-TERRAFORM-REMOTE-STATE-1.
+
+[[entry]]
+rule = "ARCH-IAC-1"
+rule_version = 5
+verdict = "CURRENT"
+reason = "Was UNCERTAIN, source not reached in sweep 1, is CURRENT here. The book page opens in a browser and its core practice is to define everything as code. Microsoft and OWASP agree on code for infrastructure and a managed store for secrets. A third edition of the book has replaced the cited second one, which does not change the point."
+
+[[entry.sources]]
+title = "O'Reilly: Infrastructure as Code, 2nd Edition (Kief Morris)"
+address = "https://www.oreilly.com/library/view/infrastructure-as-code/9781098114664/"
+version = "2nd edition, 2020-12"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "Secrets Management: OWASP Cheat Sheet Series"
+address = "https://cheatsheetseries.owasp.org/cheatsheets/Secrets_Management_Cheat_Sheet.html"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "Architecture strategies for using infrastructure as code: Microsoft Azure Well-Architected Framework: Microsoft Learn"
+address = "https://learn.microsoft.com/en-us/azure/well-architected/operational-excellence/infrastructure-as-code-design"
+version = "2026-02-11"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "Infrastructure as Code, third edition"
+address = "https://infrastructure-as-code.com/book/"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry]]
+rule = "IAC-TERRAFORM-ACCESS-LOGGING-1"
+rule_version = 1
+verdict = "CURRENT"
+reason = "Was SHIFTED in sweep 1, is CURRENT here. All four AWS pages say what the rule says. Control ELB.5 is named Application and Classic Load Balancers logging should be enabled and S3.9 asks for server access logs, both rated medium like the rule's ceiling. Network load balancers in the CIS benchmark are a possible extension and not a mistake in this rule."
+
+[[entry.sources]]
+title = "Access logs for your Application Load Balancer: Elastic Load Balancing"
+address = "https://docs.aws.amazon.com/elasticloadbalancing/latest/application/load-balancer-access-logs.html"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "Security Hub CSPM controls for Elastic Load Balancing: AWS Security Hub"
+address = "https://docs.aws.amazon.com/securityhub/latest/userguide/elb-controls.html"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "Logging requests with server access logging: Amazon Simple Storage Service"
+address = "https://docs.aws.amazon.com/AmazonS3/latest/userguide/ServerLogs.html"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "Security Hub CSPM controls for Amazon S3: AWS Security Hub"
+address = "https://docs.aws.amazon.com/securityhub/latest/userguide/s3-controls.html"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "CWE-778: Insufficient Logging"
+address = "https://cwe.mitre.org/data/definitions/778.html"
+version = "CWE 5.1"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry]]
+rule = "IAC-TERRAFORM-DATABASE-EXPOSURE-1"
+rule_version = 1
+verdict = "SHIFTED"
+reason = "Changes what is reported. Was UNCERTAIN, source not reached in sweep 1, is SHIFTED here. The rule says that an unset publicly_accessible argument is not a fault. That is right for RDS, where the provider's default is false. It is wrong for Redshift: the documentation of provider 5.100.0 says that the default is true and the upgrade guide says that it became false in version 6. A Redshift cluster with no such line on provider 5 or older is public and the rule calls it safe."
+since = "provider 6.0 changed the default for new configurations"
+should_say = "In `qualifies` replace \"An unset `publicly_accessible` argument is not a fault.\" with \"An unset `publicly_accessible` argument is not a fault on RDS. On `aws_redshift_cluster` it is a fault when the AWS provider is older than version 6, whose default was public.\" In the directive replace \"resources set `publicly_accessible = false` or leave it unset.\" with \"resources set `publicly_accessible = false`. RDS resources may leave it unset and so may Redshift on AWS provider 6 or newer.\""
+seriousness = "high"
+recommend = "Fact. Accept before the first inspection of a project with Terraform. Today an exposed Redshift cluster is passed as safe."
+
+[[entry.sources]]
+title = "Security Hub CSPM controls for Amazon RDS: AWS Security Hub"
+address = "https://docs.aws.amazon.com/securityhub/latest/userguide/rds-controls.html"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "CIS Benchmarks: Amazon Web Services, landing page (the text itself needs a form)"
+address = "https://www.cisecurity.org/benchmark/amazon_web_services"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "Working with a DB instance in a VPC: Amazon Relational Database Service"
+address = "https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/USER_VPC.WorkingWithRDSInstanceinaVPC.html"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "CWE-668: Exposure of Resource to Wrong Sphere"
+address = "https://cwe.mitre.org/data/definitions/668.html"
+version = "CWE 5.1"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "Terraform AWS provider 5.100.0: aws_redshift_cluster"
+address = "https://raw.githubusercontent.com/hashicorp/terraform-provider-aws/v5.100.0/website/docs/r/redshift_cluster.html.markdown"
+version = "5.100.0"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry.sources]]
+title = "Terraform AWS provider: version 6 upgrade guide"
+address = "https://raw.githubusercontent.com/hashicorp/terraform-provider-aws/main/website/docs/guides/version-6-upgrade.html.markdown"
+version = "6.x, main branch"
+read_on = "2026-12-22"
+publisher = true
+supports = "no"
+
+[[entry.sources]]
+title = "Terraform AWS provider: aws_db_instance"
+address = "https://raw.githubusercontent.com/hashicorp/terraform-provider-aws/main/website/docs/r/db_instance.html.markdown"
+version = "main branch"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry]]
+rule = "IAC-TERRAFORM-DELETION-PROTECTION-1"
+rule_version = 1
+verdict = "CURRENT"
+reason = "Was UNCERTAIN, source not reached in sweep 1, is CURRENT here. AWS leaves deletion protection off by default and rates RDS.7 medium and RDS.8 low, as the rule says. HashiCorp says that prevent_destroy does not help once the block is gone from the configuration, which is the rule's reason to ask for the provider flag. CWE-693 is discouraged for findings."
+
+[[entry.sources]]
+title = "Deleting a DB instance: Amazon Relational Database Service"
+address = "https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/USER_DeleteInstance.html"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "Security Hub CSPM controls for Amazon RDS: AWS Security Hub"
+address = "https://docs.aws.amazon.com/securityhub/latest/userguide/rds-controls.html"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "lifecycle meta-argument reference: Terraform: HashiCorp Developer"
+address = "https://developer.hashicorp.com/terraform/language/meta-arguments/lifecycle"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "CWE-693: Protection Mechanism Failure"
+address = "https://cwe.mitre.org/data/definitions/693.html"
+version = "CWE 5.1"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry]]
+rule = "IAC-TERRAFORM-ENCRYPTION-AT-REST-1"
+rule_version = 1
+verdict = "SHIFTED"
+reason = "Was SHIFTED in sweep 1, is SHIFTED here. The advice is confirmed on the AWS pages. The CIS v3.0.0 numbers in the source titles are still listed there, next to v5.0.0 with the numbers 2.2.1 and 5.1.1. MITRE discourages CWE-311 for findings."
+since = "AWS Security Hub now maps to CIS v5.0.0 as well"
+should_say = "In the two Security Hub titles add the v5.0.0 numbers: RDS.3 is 2.2.1 and EC2.7 is 5.1.1. Replace CWE-311 with CWE-312."
+seriousness = "low"
+recommend = "Wording or source. Accept. Take the v5.0.0 numbers, which AWS publishes. Those for v7.1.0 in sweep 1 come from a third party's package."
+
+[[entry.sources]]
+title = "Encrypting Amazon RDS resources: Amazon Relational Database Service"
+address = "https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/Overview.Encryption.html"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "Security Hub CSPM controls for Amazon RDS: AWS Security Hub"
+address = "https://docs.aws.amazon.com/securityhub/latest/userguide/rds-controls.html"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "Security Hub CSPM controls for Amazon EC2: AWS Security Hub"
+address = "https://docs.aws.amazon.com/securityhub/latest/userguide/ec2-controls.html"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "SP 800-53 Rev. 5, Security and Privacy Controls for Information Systems and Organizations: CSRC"
+address = "https://csrc.nist.gov/pubs/sp/800/53/r5/upd1/final"
+version = "2020-12-10"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "CWE-311: Missing Encryption of Sensitive Data"
+address = "https://cwe.mitre.org/data/definitions/311.html"
+version = "CWE 5.1"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry]]
+rule = "IAC-TERRAFORM-NETWORK-EXPOSURE-1"
+rule_version = 1
+verdict = "SHIFTED"
+reason = "Was SHIFTED in sweep 1, is SHIFTED here. The advice is confirmed on the AWS pages, which rate EC2.19 critical and EC2.53 and EC2.54 high. Security Hub maps the last two to CIS v5.0.0 5.3 and 5.4, next to the v3.0.0 numbers that the rule cites. The benchmark's own text needs a form and was not read."
+since = "AWS Security Hub now maps to CIS v5.0.0 as well"
+should_say = "In the EC2 source title add: \"CIS v5.0.0 recommendations 5.3 for IPv4 and 5.4 for IPv6\"."
+seriousness = "low"
+recommend = "Wording or source. Accept."
+
+[[entry.sources]]
+title = "Security Hub CSPM controls for Amazon EC2: AWS Security Hub"
+address = "https://docs.aws.amazon.com/securityhub/latest/userguide/ec2-controls.html"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "CIS Benchmarks: Amazon Web Services, landing page (the text itself needs a form)"
+address = "https://www.cisecurity.org/benchmark/amazon_web_services"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "Security group rules: Amazon Virtual Private Cloud"
+address = "https://docs.aws.amazon.com/vpc/latest/userguide/security-group-rules.html"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "CWE-284: Improper Access Control"
+address = "https://cwe.mitre.org/data/definitions/284.html"
+version = "CWE 5.1"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry]]
+rule = "IAC-TERRAFORM-PUBLIC-BUCKET-1"
+rule_version = 1
+verdict = "SHIFTED"
+reason = "Was SHIFTED in sweep 1, is SHIFTED here. AWS and Google confirm the advice. S3.8 is rated high. Its number is 2.1.4 in CIS v5.0.0 too, so only the edition in the title is old."
+since = "AWS Security Hub now maps to CIS v5.0.0 as well"
+should_say = "Change the edition in the two source titles from v3.0.0 to v5.0.0. The number 2.1.4 stays."
+seriousness = "low"
+recommend = "Wording or source. Accept."
+
+[[entry.sources]]
+title = "Blocking public access to your Amazon S3 storage: Amazon Simple Storage Service"
+address = "https://docs.aws.amazon.com/AmazonS3/latest/userguide/access-control-block-public-access.html"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "Security Hub CSPM controls for Amazon S3: AWS Security Hub"
+address = "https://docs.aws.amazon.com/securityhub/latest/userguide/s3-controls.html"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "CIS Benchmarks: Amazon Web Services, landing page (the text itself needs a form)"
+address = "https://www.cisecurity.org/benchmark/amazon_web_services"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "Public access prevention: Cloud Storage: Google Cloud Documentation"
+address = "https://docs.cloud.google.com/storage/docs/public-access-prevention"
+cited = "https://cloud.google.com/storage/docs/public-access-prevention"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "CWE-732: Incorrect Permission Assignment for Critical Resource"
+address = "https://cwe.mitre.org/data/definitions/732.html"
+version = "CWE 5.1"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry]]
+rule = "IAC-TERRAFORM-REMOTE-STATE-1"
+rule_version = 1
+verdict = "CURRENT"
+reason = "Was UNCERTAIN, source not reached in sweep 1, is CURRENT here. HashiCorp says that locking for the s3 backend is optional and off by default, that use_lockfile turns it on and that locking through DynamoDB is deprecated and will go in a future minor version. That is what the rule says. Once DynamoDB support is gone, the sentence that accepts dynamodb_table has to go too. CWE-311 is discouraged for findings."
+
+[[entry.sources]]
+title = "Manage sensitive data in your configuration: Terraform: HashiCorp Developer"
+address = "https://developer.hashicorp.com/terraform/language/manage-sensitive-data"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "State: Locking: Terraform: HashiCorp Developer"
+address = "https://developer.hashicorp.com/terraform/language/state/locking"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "Backend Type: s3: Terraform: HashiCorp Developer"
+address = "https://developer.hashicorp.com/terraform/language/backend/s3"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "CWE-311: Missing Encryption of Sensitive Data"
+address = "https://cwe.mitre.org/data/definitions/311.html"
+version = "CWE 5.1"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry]]
+rule = "IAC-TERRAFORM-WILDCARD-IAM-POLICY-1"
+rule_version = 1
+verdict = "SHIFTED"
+reason = "Was SHIFTED in sweep 1, is SHIFTED here. AWS confirms the advice and rates IAM.1 high. It maps that control only to CIS v1.2.0 and v1.4.0, so the number 1.16 is right for the edition that the rule names, but the edition is years old. CWE-269 is discouraged for findings."
+since = "unknown"
+should_say = "Drop the CIS source, whose text cannot be read without a form and keep the Security Hub control IAM.1 as the main source."
+seriousness = "low"
+recommend = "Wording or source. Accept. The other way is to take the newer number from the benchmark itself once somebody has it."
+
+[[entry.sources]]
+title = "Security best practices in IAM: AWS Identity and Access Management"
+address = "https://docs.aws.amazon.com/IAM/latest/UserGuide/best-practices.html"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "Security Hub CSPM controls for AWS Identity and Access Management: AWS Security Hub"
+address = "https://docs.aws.amazon.com/securityhub/latest/userguide/iam-controls.html"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "CIS Benchmarks: Amazon Web Services, landing page (the text itself needs a form)"
+address = "https://www.cisecurity.org/benchmark/amazon_web_services"
+version = "undated"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
+
+[[entry.sources]]
+title = "SP 800-53 Rev. 5, Security and Privacy Controls for Information Systems and Organizations: CSRC"
+address = "https://csrc.nist.gov/pubs/sp/800/53/r5/upd1/final"
+version = "2020-12-10"
+read_on = "2026-12-22"
+publisher = true
+supports = "yes"
+
+[[entry.sources]]
+title = "CWE-269: Improper Privilege Management"
+address = "https://cwe.mitre.org/data/definitions/269.html"
+version = "CWE 5.1"
+read_on = "2026-12-22"
+publisher = true
+supports = "partly"
