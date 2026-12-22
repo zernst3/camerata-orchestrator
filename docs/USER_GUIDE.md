@@ -3747,6 +3747,7 @@ to the corpus is a human decision.
 camerata corpus check-sources                       # text report on stdout
 camerata corpus check-sources --json --out report.json
 camerata corpus check-sources --no-save             # dry run: records nothing
+camerata corpus check-sources --no-save --strict    # link check: exit 1 unless every source works
 ```
 
 For every `[[sources]]` URL in every rule it records one of five outcomes:
@@ -3769,13 +3770,21 @@ the last ACCEPTED text. A changed section is shown as removed and added sentence
 page no longer contains is listed separately, and the sidecar records since when, so an export treats it
 like a dead link (some pages build their content with JavaScript, so check before assuming the section
 was removed). A page larger than 5 MiB is cut at that size; its sections are listed as not checked and
-nothing is hashed from a partial page. Sources that are repo documents rather than web URLs are counted
-but not fetched. The report ends with the rules that have no source at all. The section counts at the
+nothing is hashed from a partial page. Sources that are repo documents rather than web URLs are not
+fetched; each is looked up in the repository instead. One that is not there is listed under "repository
+documents not found". The report ends with the rules that have no source at all. The section counts at the
 top add up: unchanged, changed, unreviewed from earlier runs and not re-read, new baseline, anchor not
 found, and not verified together equal the cited sections.
 
-Known limit: a "soft 404" (a page that answers 200 with a "not found" body, or redirects every missing
-page to a home page) looks like a healthy page here. A moved or emptied section still shows up as a
+**The link check (`--strict`).** The run prints the same report, then exits 1 if any cited source did not
+check out: a dead link, a link that lands on a site's home page, a repo document that does not exist or a
+link with no verdict (unreachable or refused). The last kind is why the flag exists: a run from a machine
+whose network blocks most hosts reports "dead 0" and would otherwise look like a pass. A plain redirect
+does not fail the check, but the report lists the new address. Read the new page before you change a
+rule's source, then bump the rule's `version` and run `camerata corpus lock`.
+
+Known limit: a "soft 404" that answers 200 with a "not found" body looks like a healthy page here. A
+redirect to the site's home page is flagged, a redirect to any other page is not. A moved or emptied section still shows up as a
 missing anchor or a changed section, but a vanished page behind a soft 404 does not show up as dead.
 Part B is where that gets caught.
 

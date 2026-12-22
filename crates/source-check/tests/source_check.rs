@@ -45,6 +45,7 @@ fn cfg(today: &str) -> CheckConfig {
         today: today.to_string(),
         delay: Duration::ZERO,
         max_parallel_hosts: 4,
+        repo_root: std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")),
     }
 }
 
@@ -371,7 +372,7 @@ async fn report_counts_and_lists_cover_every_state() {
         ),
         ("R-DOWN", &["https://down.example/a"]),
         ("R-NONE", &[]),
-        ("R-INTERNAL", &["docs/ENFORCEMENT.md", "AGENTS.md"]),
+        ("R-INTERNAL", &["Cargo.toml", "src/lib.rs"]),
     ]);
     let fetcher = MapFetcher::new(&[
         ("https://ok.example/a", ok_page("fine")),
@@ -1150,4 +1151,143 @@ async fn an_unreadable_accepted_date_counts_as_lowered_not_as_aged_out() {
     );
     assert!(conf.lowered);
     assert!(conf.reasons[0].contains("unreadable date"));
+}
+
+// ---------------------------------------------------------------------------------------------
+// the strict verdict: every cited source answered, or a list of what did not
+// ---------------------------------------------------------------------------------------------
+
+/// A local server with a healthy page, a moved page, a page that is gone and a page whose
+/// address now lands on the site's home page.
+async fn link_server() -> MockServer {
+    let server = MockServer::start().await;
+    for (route, response) in [
+        ("/", ResponseTemplate::new(200)),
+        ("/fine", ResponseTemplate::new(200)),
+        (
+            "/moved",
+            ResponseTemplate::new(301).insert_header("Location", "/fine"),
+        ),
+        ("/gone", ResponseTemplate::new(404)),
+        (
+            "/vanished",
+            ResponseTemplate::new(302).insert_header("Location", "/"),
+        ),
+        ("/down", ResponseTemplate::new(503)),
+    ] {
+        Mock::given(method("GET"))
+            .and(path(route))
+            .respond_with(response)
+            .mount(&server)
+            .await;
+    }
+    server
+}
+
+/// Run the check over one rule per source, through the real transport.
+async fn check_urls(urls: &[&str]) -> SourceCheckReport {
+    let ids: Vec<String> = (0..urls.len()).map(|n| format!("R-{n}")).collect();
+    let mut set = RuleSet::default();
+    for (id, url) in ids.iter().zip(urls) {
+        let mut rule = bare_rule(id, "demo");
+        rule.sources = vec![source(url)];
+        set.push(rule);
+    }
+    run_check(
+        &set,
+        &http_fetcher(2000),
+        &SourceHashes::default(),
+        &cfg("2026-12-22"),
+    )
+    .await
+    .0
+}
+
+#[tokio::test]
+async fn working_and_moved_links_and_present_documents_leave_nothing_unresolved() {
+    let server = link_server().await;
+    let base = server.uri();
+    let report = check_urls(&[
+        &format!("{base}/fine"),
+        &format!("{base}/moved"),
+        &format!("{base}/"),
+        "Cargo.toml",
+    ])
+    .await;
+    assert_eq!(report.unresolved(), Vec::<String>::new());
+    assert_eq!(report.counts.redirected, 1, "a moved link is still listed");
+}
+
+#[tokio::test]
+async fn a_dead_link_is_unresolved() {
+    let server = link_server().await;
+    let report = check_urls(&[&format!("{}/gone", server.uri())]).await;
+    assert_eq!(report.unresolved(), vec!["1 dead link".to_string()]);
+}
+
+#[tokio::test]
+async fn links_that_gave_no_verdict_are_unresolved_but_never_called_dead() {
+    // A run that reached almost nothing must not read as "zero dead links".
+    let server = link_server().await;
+    let report = check_urls(&[&format!("{}/down", server.uri()), "http://10.0.0.5/x"]).await;
+    assert_eq!(report.counts.dead, 0);
+    assert_eq!(
+        report.unresolved(),
+        vec!["2 links with no verdict (unreachable or refused)".to_string()]
+    );
+}
+
+#[tokio::test]
+async fn a_link_that_lands_on_the_home_page_is_flagged_as_probably_gone() {
+    let server = link_server().await;
+    let report = check_urls(&[&format!("{}/vanished", server.uri())]).await;
+    assert_eq!(report.counts.redirected, 1);
+    assert_eq!(report.counts.redirected_to_home, 1);
+    assert!(
+        report.redirected[0].detail.contains("home page"),
+        "{:?}",
+        report.redirected[0]
+    );
+    assert_eq!(
+        report.unresolved(),
+        vec!["1 link that lands on a home page".to_string()]
+    );
+    assert!(render_text(&report).contains("home page"));
+}
+
+#[tokio::test]
+async fn a_cited_repository_document_must_exist_inside_the_repository() {
+    let report = check_urls(&[
+        "Cargo.toml",
+        "src/lib.rs#some-heading",
+        "docs/NO_SUCH_FILE.md",
+        "../source-check/Cargo.toml",
+        "/etc/hostname",
+        "src",
+    ])
+    .await;
+    let missing: Vec<&str> = report
+        .missing_documents
+        .iter()
+        .map(|f| f.url.as_str())
+        .collect();
+    assert_eq!(
+        missing,
+        vec![
+            "../source-check/Cargo.toml",
+            "/etc/hostname",
+            "docs/NO_SUCH_FILE.md",
+            "src"
+        ],
+        "only a file inside the repository counts"
+    );
+    assert_eq!(report.missing_documents[2].rules, vec!["R-2"]);
+    assert_eq!(report.counts.internal_sources_missing, 4);
+    assert_eq!(
+        report.unresolved(),
+        vec!["4 cited repository documents that do not exist".to_string()]
+    );
+    let text = render_text(&report);
+    assert!(text.contains("REPOSITORY DOCUMENTS NOT FOUND"), "{text}");
+    assert!(text.contains("docs/NO_SUCH_FILE.md"), "{text}");
 }
