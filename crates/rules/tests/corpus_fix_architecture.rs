@@ -109,3 +109,14 @@ async fn a_framework_error_page_limited_to_development_is_no_leak() {
     }])
     .await;
 }
+
+#[tokio::test]
+async fn data_loaded_on_the_server_needs_no_query_library() {
+    check(&[Case {
+        rule: "UI-QUERY-LIBRARY-1",
+        correct_code: &["React Server Component", "outside this rule"],
+        still_a_fault: &["manual useState plus useEffect plus fetch"],
+        gone: &["All UI data fetches"],
+    }])
+    .await;
+}
