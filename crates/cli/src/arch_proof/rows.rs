@@ -8,7 +8,7 @@
 
 use std::path::{Path, PathBuf};
 
-use camerata_api_types::package_paths::{ALL_FINDINGS_JSON, INSPECTION_JSON};
+use camerata_api_types::package_paths::{ALL_FINDINGS_JSON, INSPECTION_JSON, MANIFEST_JSON};
 use camerata_server::ai_audit::agent_finder::reply::FINDER_RULES_CAPTURE;
 use camerata_server::onboard::Finding;
 use camerata_server::run_store::REPORT_FILE;
@@ -215,7 +215,7 @@ pub fn run_from_path(path: &Path) -> Result<RunInput, ProofError> {
         .map(|v| v["provenance"].clone())
         .unwrap_or(Value::Null);
     let manifest = entries
-        .get("manifest.json")
+        .get(MANIFEST_JSON)
         .and_then(|b| serde_json::from_slice::<Value>(b).ok())
         .unwrap_or(Value::Null);
     let mut proof = RunProof::from_package(&provenance, &manifest).map_err(&fail)?;

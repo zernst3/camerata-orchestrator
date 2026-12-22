@@ -344,6 +344,7 @@ graph TD
     camerata_check --> checks
     camerata_check --> rules
     checks --> ai_detect
+    checks --> api_types
     checks --> core
     checks --> liveness
     checks --> rules

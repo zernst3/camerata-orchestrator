@@ -2,6 +2,7 @@
 
 use std::io::Write;
 
+use camerata_api_types::package_paths::{ALL_FINDINGS_JSON, DS_ALL_FINDINGS, INSPECTION_JSON};
 use serde_json::json;
 
 use super::rows::*;
@@ -151,12 +152,9 @@ fn a_package_is_read_whole() {
     let path = package(
         dir.path(),
         &[
+            (ALL_FINDINGS_JSON, json!([exported_row()]).to_string()),
             (
-                "json/all-findings.json",
-                json!([exported_row()]).to_string(),
-            ),
-            (
-                "json/inspection.json",
+                INSPECTION_JSON,
                 json!({ "provenance": {
                     "repos": ["acme/acme-x", "acme/acme-x-right"],
                     "generated_at": "2026-12-20 10:00 UTC",
@@ -176,19 +174,19 @@ fn a_package_without_its_findings_or_its_repositories_fails() {
     let only_repos = package(
         dir.path(),
         &[(
-            "json/inspection.json",
+            INSPECTION_JSON,
             json!({"provenance": {"repos": []}}).to_string(),
         )],
     );
-    assert!(run_problem(run_from_path(&only_repos)).contains("all-findings.json"));
-    let only_rows = package(dir.path(), &[("json/all-findings.json", "[]".to_string())]);
-    assert!(run_problem(run_from_path(&only_rows)).contains("inspection.json"));
+    assert!(run_problem(run_from_path(&only_repos)).contains(ALL_FINDINGS_JSON));
+    let only_rows = package(dir.path(), &[(ALL_FINDINGS_JSON, "[]".to_string())]);
+    assert!(run_problem(run_from_path(&only_rows)).contains(INSPECTION_JSON));
 }
 
 #[test]
 fn a_findings_file_on_its_own_takes_its_repositories_from_its_rows() {
     let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("all-findings.json");
+    let path = dir.path().join(DS_ALL_FINDINGS).with_extension("json");
     std::fs::write(&path, json!([exported_row()]).to_string()).unwrap();
     let run = run_from_path(&path).unwrap();
     assert_eq!(run.repos, ["acme/acme-x"]);
@@ -395,9 +393,9 @@ fn a_cut_off_report_or_package_fails_naming_it() {
     let good = package(
         dir.path(),
         &[
-            ("all-findings.json", json!([exported_row()]).to_string()),
+            (ALL_FINDINGS_JSON, json!([exported_row()]).to_string()),
             (
-                "inspection.json",
+                INSPECTION_JSON,
                 json!({ "provenance": { "repos": ["acme/acme-x"] } }).to_string(),
             ),
         ],
