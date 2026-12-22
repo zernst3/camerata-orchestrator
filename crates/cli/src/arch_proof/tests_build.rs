@@ -96,3 +96,22 @@ async fn a_source_with_no_app_is_refused() {
         .await
         .is_err());
 }
+
+#[tokio::test]
+async fn the_commits_a_build_makes_are_known_without_keeping_the_build() {
+    let src = tempfile::tempdir().unwrap();
+    app(src.path(), "acme-a", &[("main.py", "y\n")]);
+    app(src.path(), "acme-b", &[("main.py", "z\n")]);
+    let into = tempfile::tempdir().unwrap();
+    let built = build_apps(src.path(), into.path()).await.unwrap();
+    let commits = super::build::built_commits(src.path()).await.unwrap();
+    assert_eq!(commits.len(), 2);
+    for (name, folder) in &built {
+        assert_eq!(commits[name], head(folder), "{name}");
+    }
+    // A changed app builds to another commit.
+    app(src.path(), "acme-a", &[("main.py", "changed\n")]);
+    let again = super::build::built_commits(src.path()).await.unwrap();
+    assert_ne!(again["acme-a"], commits["acme-a"]);
+    assert_eq!(again["acme-b"], commits["acme-b"]);
+}

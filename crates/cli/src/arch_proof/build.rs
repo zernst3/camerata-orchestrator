@@ -2,6 +2,7 @@
 //! it refuses a folder inside another repository. The pair of #1663 is two repositories this
 //! way, and a key, which sits beside the apps and never in one, is never copied.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use camerata_server::workspace::{git_command, GitEnv};
@@ -124,4 +125,50 @@ pub async fn build_apps(apps: &Path, into: &Path) -> Result<Vec<(String, PathBuf
         built.push((name, target));
     }
     Ok(built)
+}
+
+/// The commit each app under `apps` builds to (the build is fixed, so a run that read the app as
+/// this checkout has it read this commit), from a build in a new folder that is then removed.
+pub async fn built_commits(apps: &Path) -> Result<BTreeMap<String, String>, ProofError> {
+    let into = Scratch::new().map_err(|e| fail(&apps.display().to_string(), e))?;
+    let mut commits = BTreeMap::new();
+    for (name, folder) in build_apps(apps, &into.0).await? {
+        let out = git_command(Some(&folder), GitEnv::Isolated)
+            .args(SETTINGS)
+            .args(["rev-parse", "HEAD"])
+            .output()
+            .await
+            .map_err(|e| fail(&name, format!("git rev-parse: {e}")))?;
+        if !out.status.success() {
+            return Err(fail(&name, "git rev-parse failed"));
+        }
+        let commit = String::from_utf8_lossy(&out.stdout).trim().to_string();
+        commits.insert(name, commit);
+    }
+    Ok(commits)
+}
+
+/// A new folder under the system's temporary folder, removed when it is dropped, on every path.
+struct Scratch(PathBuf);
+
+impl Scratch {
+    fn new() -> std::io::Result<Self> {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or_default();
+        let dir = std::env::temp_dir().join(format!(
+            "camerata-arch-proof-{}-{nanos}",
+            std::process::id()
+        ));
+        // create_dir, not create_dir_all: a folder already there is refused, never reused.
+        std::fs::create_dir(&dir)?;
+        Ok(Self(dir))
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
 }

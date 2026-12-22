@@ -10,7 +10,7 @@ use super::cli::*;
 use super::key::{Severity, SeverityRange};
 use super::tests_key::{good_apps, GOOD};
 
-fn rule_set(bounds: &[(&str, Option<&str>, Option<&str>)]) -> camerata_rules::RuleSet {
+pub(super) fn rule_set(bounds: &[(&str, Option<&str>, Option<&str>)]) -> camerata_rules::RuleSet {
     let mut set = camerata_rules::RuleSet::default();
     for (id, min, max) in bounds {
         let template = camerata_rules::ruleset_with_unauthored_rule(id);
@@ -66,7 +66,7 @@ fn the_library_range_is_open_at_an_end_it_does_not_give() {
     }
 }
 
-fn fixture(dir: &Path) -> (std::path::PathBuf, std::path::PathBuf) {
+pub(super) fn fixture(dir: &Path) -> (std::path::PathBuf, std::path::PathBuf) {
     let apps = dir.join("apps");
     good_apps(&apps);
     let keys = dir.join("keys");
@@ -75,13 +75,13 @@ fn fixture(dir: &Path) -> (std::path::PathBuf, std::path::PathBuf) {
     (apps, keys)
 }
 
-fn findings(dir: &Path, name: &str, rows: serde_json::Value) -> std::path::PathBuf {
+pub(super) fn findings(dir: &Path, name: &str, rows: serde_json::Value) -> std::path::PathBuf {
     let path = dir.join(name);
     std::fs::write(&path, rows.to_string()).unwrap();
     path
 }
 
-fn planted_rows() -> serde_json::Value {
+pub(super) fn planted_rows() -> serde_json::Value {
     json!([
         { "repo": "acme/acme-x", "path": "src/b.ts", "line": 2,
           "rule_id": "ARCH-EXAMPLE-1", "severity": "high", "kind": "defect" },
@@ -94,8 +94,16 @@ fn planted_rows() -> serde_json::Value {
 fn three_good_runs_pass_and_one_bad_run_does_not() {
     let dir = tempfile::tempdir().unwrap();
     let (apps, keys) = fixture(dir.path());
+    // Three different runs: the same planted cases found, and each its own row elsewhere (one
+    // findings file given three times is one run, which the compare refuses).
     let good: Vec<_> = (1..=3)
-        .map(|n| findings(dir.path(), &format!("good-{n}.json"), planted_rows()))
+        .map(|n| {
+            let mut rows = planted_rows();
+            rows.as_array_mut().unwrap().push(json!({
+                "repo": "acme/acme-x-right", "path": "src/a.ts", "line": n,
+                "rule_id": "SEC-ONE-1", "severity": "low", "kind": "defect" }));
+            findings(dir.path(), &format!("good-{n}.json"), rows)
+        })
         .collect();
     let set = rule_set(&[]);
     let done = compare(&good, &keys, &apps, &set, 3, 3).expect("compares");

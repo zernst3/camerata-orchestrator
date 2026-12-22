@@ -22,6 +22,7 @@ pub mod build;
 pub mod cli;
 pub mod judge;
 pub mod key;
+pub mod proof;
 pub mod report;
 pub mod rows;
 
@@ -82,6 +83,15 @@ pub enum ProofError {
     Build { app: String, problem: String },
     /// The notes of a compare could not be written: the path and why.
     Notes { path: String, problem: String },
+    /// Two of the runs given are one run: both names and how they were told to be the same.
+    SameRun {
+        first: String,
+        second: String,
+        why: String,
+    },
+    /// A run cannot be counted: it did not finish, or read another version of an app or of the
+    /// rule library.
+    Refused { run: String, problem: String },
 }
 
 impl fmt::Display for ProofError {
@@ -92,6 +102,11 @@ impl fmt::Display for ProofError {
             Self::Run { run, problem } => write!(f, "run {run}: {problem}"),
             Self::Build { app, problem } => write!(f, "app {app}: {problem}"),
             Self::Notes { path, problem } => write!(f, "notes {path}: {problem}"),
+            Self::SameRun { first, second, why } => write!(
+                f,
+                "{second} is {first} again ({why}): give each run once, the bar asks for different runs"
+            ),
+            Self::Refused { run, problem } => write!(f, "{run} cannot be counted: {problem}"),
         }
     }
 }
@@ -106,6 +121,8 @@ mod tests_cli;
 mod tests_judge;
 #[cfg(test)]
 mod tests_key;
+#[cfg(test)]
+mod tests_proof;
 #[cfg(test)]
 mod tests_report;
 #[cfg(test)]

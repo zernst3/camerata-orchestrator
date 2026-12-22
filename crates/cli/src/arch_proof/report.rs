@@ -93,17 +93,12 @@ pub fn text(runs: &[RunResult], verdicts: &[RuleVerdict], bar: usize) -> String 
                 super::counted(repeated, "case", "cases")
             );
         }
-        let not_assessed: usize = runs
-            .iter()
-            .flat_map(|r| &r.rules)
-            .filter(|r| r.rule == v.rule)
-            .map(|r| r.not_assessed)
-            .sum();
-        if not_assessed > 0 {
+        for (run, at) in &v.not_assessed {
+            let short = run.split(' ').next().unwrap_or(run);
             let _ = writeln!(
                 out,
-                "  not assessed: {}",
-                super::counted(not_assessed, "row", "rows")
+                "  not assessed: in {short} at {} {}, so {short} does not count for this rule",
+                at.app, at.at
             );
         }
         if v.severity_checked > 0 {
@@ -174,6 +169,11 @@ pub fn json(runs: &[RunResult], verdicts: &[RuleVerdict], bar: &Bar) -> Value {
             .iter()
             .map(|(run, w)| json!({ "run": run, "at": wrong_place(w) }))
             .collect();
+        let not_assessed: Vec<Value> = v
+            .not_assessed
+            .iter()
+            .map(|(run, at)| json!({ "run": run, "app": at.app, "at": at.at }))
+            .collect();
         rules.insert(
             v.rule.clone(),
             json!({
@@ -184,6 +184,7 @@ pub fn json(runs: &[RunResult], verdicts: &[RuleVerdict], bar: &Bar) -> Value {
                 "cases": cases,
                 "missed": missed,
                 "wrong": wrong,
+                "not_assessed": not_assessed,
                 "severity_range": v.range.words(),
                 "severity_range_from": range_from(v.range_from),
                 "severity_in_range": v.severity_checked - v.severity_outside,

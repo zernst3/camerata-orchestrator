@@ -13,6 +13,7 @@ use camerata_server::onboard::Finding;
 use camerata_server::run_store::REPORT_FILE;
 use serde_json::Value;
 
+use super::proof::{Form, RunProof};
 use super::ProofError;
 
 /// The mark the export puts before a rule the finder named itself, one the library does not
@@ -68,6 +69,8 @@ pub struct RunInput {
     /// Every repository the run inspected, from the package's provenance. A clean repository has no
     /// row, so the rows alone cannot say it was inspected.
     pub repos: Vec<String>,
+    /// Which run it is and what it read, as far as the form it came in says.
+    pub proof: super::proof::RunProof,
 }
 
 /// The rows of `json/all-findings.json`. `run` names the run in an error.
@@ -177,13 +180,19 @@ pub fn run_from_path(path: &Path) -> Result<RunInput, ProofError> {
         let text = String::from_utf8(bytes).map_err(|e| fail(e.to_string()))?;
         // A saved report is an object; an exported findings file is a list.
         if text.trim_start().starts_with('{') {
-            return rows_from_report(&text, &run);
+            let mut input = rows_from_report(&text, &run)?;
+            input.proof = with_record(input.proof, &file, &run)?;
+            return Ok(input);
         }
         let rows = rows_from_json(&text, &run)?;
         let mut repos: Vec<String> = rows.iter().map(|r| r.repo.clone()).collect();
         repos.sort();
         repos.dedup();
-        return Ok(RunInput { rows, repos });
+        return Ok(RunInput {
+            rows,
+            repos,
+            proof: RunProof::default(),
+        });
     }
     let entries = camerata_server::release_gate::read_zip_entries(&bytes)
         .map_err(|e| fail(format!("not a client package: {e}")))?;
@@ -194,8 +203,32 @@ pub fn run_from_path(path: &Path) -> Result<RunInput, ProofError> {
         String::from_utf8(bytes.clone()).map_err(|e| fail(format!("{name}: {e}")))
     };
     let rows = rows_from_json(&entry(ALL_FINDINGS_JSON)?, &run)?;
-    let repos = repos_from_inspection_json(&entry(INSPECTION_JSON)?, &run)?;
-    Ok(RunInput { rows, repos })
+    let inspection = entry(INSPECTION_JSON)?;
+    let repos = repos_from_inspection_json(&inspection, &run)?;
+    let provenance = serde_json::from_str::<Value>(&inspection)
+        .map(|v| v["provenance"].clone())
+        .unwrap_or(Value::Null);
+    Ok(RunInput {
+        rows,
+        repos,
+        proof: RunProof::from_provenance(Form::Package, &provenance),
+    })
+}
+
+/// The record (`run.json`) beside a saved report, read into its proof. A report without one
+/// proves less, and the compare says so; a record that does not read fails, naming it.
+fn with_record(proof: RunProof, report: &Path, run: &str) -> Result<RunProof, ProofError> {
+    let record = report.with_file_name("run.json");
+    if !record.is_file() {
+        return Ok(proof.without_record());
+    }
+    let fail = |problem: String| ProofError::Run {
+        run: run.to_string(),
+        problem: format!("{}: {problem}", record.display()),
+    };
+    let text = std::fs::read_to_string(&record).map_err(|e| fail(e.to_string()))?;
+    let value: Value = serde_json::from_str(&text).map_err(|e| fail(e.to_string()))?;
+    Ok(proof.with_record(&value))
 }
 
 /// The rows and the repositories of a saved run's `report.json` (the run folder's sealed report,
@@ -231,7 +264,11 @@ pub fn rows_from_report(text: &str, run: &str) -> Result<RunInput, ProofError> {
                 .map_err(|e| fail(format!("finding {} does not read: {e}", n + 1)))
         })
         .collect::<Result<_, _>>()?;
-    Ok(RunInput { rows, repos })
+    Ok(RunInput {
+        rows,
+        repos,
+        proof: RunProof::from_provenance(Form::SavedRun, &value["provenance"]),
+    })
 }
 
 /// One saved finding as the compare counts it.

@@ -93,6 +93,7 @@ fn a_key_a_run_did_not_judge_is_named() {
     let input = super::rows::RunInput {
         rows: vec![],
         repos: vec!["acme/acme-y".into()],
+        ..Default::default()
     };
     let runs = vec![judge_run("run-1", &input, &[key()], 3)];
     let verdicts = verdicts(&runs, &[key()], &BTreeMap::new(), 1);

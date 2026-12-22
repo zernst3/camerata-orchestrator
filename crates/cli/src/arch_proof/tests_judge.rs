@@ -114,6 +114,7 @@ pub(super) fn both(rows: Vec<Row>) -> RunInput {
     RunInput {
         rows,
         repos: vec!["acme/acme-x".into(), "acme/acme-x-right".into()],
+        ..Default::default()
     }
 }
 
@@ -252,7 +253,8 @@ fn a_not_assessed_row_is_counted_and_finds_nothing() {
     r.kind = "not_assessed".into();
     let result = judge_run("r", &both([r].to_vec()), &[key()], 3);
     let rule = rule_run(&result, RULE);
-    assert_eq!(rule.not_assessed, 1);
+    assert_eq!(rule.not_assessed.len(), 1);
+    assert_eq!(rule.not_assessed[0].at, "app/checkout.ts:22");
     assert!(rule.found.is_empty() && rule.wrong.is_empty());
     assert_eq!(rule.missed.len(), 2);
 }
@@ -344,6 +346,7 @@ fn a_key_whose_app_or_twin_the_run_did_not_inspect_is_not_judged() {
         let input = RunInput {
             rows: vec![row("acme-x-right", "app/z.ts", 3, RULE, "high")],
             repos: repos.iter().map(|r| r.to_string()).collect(),
+            ..Default::default()
         };
         let result = judge_run("r", &input, &[key()], 3);
         assert_eq!(result.apps_not_in_run, ["acme-x"], "{repos:?}");
@@ -378,6 +381,7 @@ fn run_of_y(name: &str) -> RunResult {
     let input = RunInput {
         rows: vec![row("acme/acme-y", "a.ts", 1, "SEC-ONE-1", "high")],
         repos: vec!["acme/acme-y".into()],
+        ..Default::default()
     };
     judge_run(name, &input, &[key()], 3)
 }
@@ -681,7 +685,11 @@ fn rows_at_real_size() -> RunInput {
             )
         })
         .collect();
-    RunInput { rows, repos }
+    RunInput {
+        rows,
+        repos,
+        ..Default::default()
+    }
 }
 
 #[test]
@@ -761,4 +769,71 @@ fn one_try_is_one_try() {
         reasons.iter().any(|r| r.contains("found in 0 of 1 try,")),
         "{reasons:?}"
     );
+}
+
+// ── Not assessed is never a pass (review of PR 1702) ──────────────────────────────────────
+
+fn not_assessed_in(app: &str) -> Row {
+    let mut r = row(app, "src/a.ts", 1, RULE, "info");
+    r.kind = "not_assessed".into();
+    r
+}
+
+#[test]
+fn a_rule_not_assessed_in_the_twin_does_not_count_the_run() {
+    let runs: Vec<RunResult> = (1..=3)
+        .map(|n| {
+            let mut rows = perfect_rows();
+            rows.push(not_assessed_in("acme-x-right"));
+            judge_run(&format!("run-{n}"), &both(rows), &[key()], 3)
+        })
+        .collect();
+    let v = verdicts(&runs, &[key()], &BTreeMap::new(), 3)
+        .into_iter()
+        .find(|v| v.rule == RULE)
+        .unwrap();
+    assert_eq!(v.verdict, Verdict::NotEnoughRuns { judged: 0, bar: 3 });
+    assert_eq!(v.not_assessed.len(), 3, "{v:?}");
+    assert_eq!(v.not_assessed[0].1.app, "acme-x-right");
+    let out = super::report::text(&runs, &[v], 3);
+    assert!(
+        out.contains("  not assessed: in run-1 at acme-x-right src/a.ts:1, so run-1 does not count for this rule"),
+        "{out}"
+    );
+}
+
+#[test]
+fn a_rule_not_assessed_in_the_app_in_one_run_leaves_two_runs() {
+    let mut runs: Vec<RunResult> = (1..=2)
+        .map(|n| judge_run(&format!("run-{n}"), &both(perfect_rows()), &[key()], 3))
+        .collect();
+    let mut rows = perfect_rows();
+    rows.push(not_assessed_in("acme-x"));
+    runs.push(judge_run("run-3", &both(rows), &[key()], 3));
+    let v = verdicts(&runs, &[key()], &BTreeMap::new(), 3)
+        .into_iter()
+        .find(|v| v.rule == RULE)
+        .unwrap();
+    assert_eq!(v.verdict, Verdict::NotEnoughRuns { judged: 2, bar: 3 });
+    let json = super::report::json(&runs, &[v], &3.into());
+    assert_eq!(
+        json["rules"][RULE]["not_assessed"][0]["run"], "run-3",
+        "{json}"
+    );
+}
+
+#[test]
+fn a_rule_not_assessed_in_another_app_still_counts_the_run() {
+    let runs: Vec<RunResult> = (1..=3)
+        .map(|n| {
+            let mut rows = perfect_rows();
+            rows.push(not_assessed_in("acme-elsewhere"));
+            judge_run(&format!("run-{n}"), &both(rows), &[key()], 3)
+        })
+        .collect();
+    let v = verdicts(&runs, &[key()], &BTreeMap::new(), 3)
+        .into_iter()
+        .find(|v| v.rule == RULE)
+        .unwrap();
+    assert_eq!(v.verdict, Verdict::Passes, "{v:?}");
 }

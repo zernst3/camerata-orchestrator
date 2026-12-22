@@ -81,8 +81,17 @@ pub struct RuleRun {
     pub found: Vec<Found>,
     pub missed: Vec<Missed>,
     pub wrong: Vec<Wrong>,
-    /// Rows of the rule that say it was not assessed, in an app of the rule or its twin.
-    pub not_assessed: usize,
+    /// Rows of the rule that say it was not assessed, in an app of the rule or its twin. Not
+    /// assessed is never a pass: a run with one does not count for the rule.
+    pub not_assessed: Vec<NotAssessedAt>,
+}
+
+/// Where a run said a rule was not assessed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NotAssessedAt {
+    pub app: String,
+    /// `file:line`.
+    pub at: String,
 }
 
 /// One run against the keys. A key is judged only when the run inspected both its app and its
@@ -136,7 +145,7 @@ pub fn judge_run(run: &str, input: &RunInput, keys: &[ResolvedKey], slack: usize
             found: Vec::new(),
             missed: Vec::new(),
             wrong: Vec::new(),
-            not_assessed: 0,
+            not_assessed: Vec::new(),
         };
         let rows = of_rule.get(rule.as_str()).map_or(&[][..], Vec::as_slice);
         for key in judged
@@ -262,11 +271,15 @@ fn judge_key(
             at: WrongAt::Twin,
         });
     }
-    out.not_assessed += rows
-        .iter()
-        .filter(|r| r.kind == "not_assessed")
-        .filter(|r| r.app() == key.app || r.app() == key.twin)
-        .count();
+    out.not_assessed.extend(
+        rows.iter()
+            .filter(|r| r.kind == "not_assessed")
+            .filter(|r| r.app() == key.app || r.app() == key.twin)
+            .map(|r| NotAssessedAt {
+                app: r.app().to_string(),
+                at: format!("{}:{}", r.path, r.line),
+            }),
+    );
     work
 }
 
@@ -362,6 +375,9 @@ pub struct RuleVerdict {
     pub cases: Vec<CaseTally>,
     pub missed: Vec<(String, Missed)>,
     pub wrong: Vec<(String, Wrong)>,
+    /// Each run in which the rule was not assessed in its app or twin, with the place: that run
+    /// does not count for the rule.
+    pub not_assessed: Vec<(String, NotAssessedAt)>,
     /// Found cases whose severity was outside the range, over every run.
     pub severity_outside: usize,
     /// Found cases over every run.
@@ -394,10 +410,28 @@ pub fn verdicts(
                 (c.id.clone(), CaseClass::of(severity, k.sealed))
             })
             .collect();
+        // Not assessed is never a pass: a run that says the rule was not assessed in its app or
+        // twin does not count for the rule, and is named.
+        let not_assessed: Vec<(String, NotAssessedAt)> = runs
+            .iter()
+            .flat_map(|run| {
+                run.rules
+                    .iter()
+                    .filter(|r| r.rule == id && r.judged)
+                    .flat_map(|r| {
+                        r.not_assessed
+                            .iter()
+                            .map(|at| (run.run.clone(), at.clone()))
+                    })
+            })
+            .collect();
         let judged: Vec<(&RunResult, &RuleRun)> = runs
             .iter()
             .filter_map(|run| {
-                let r = run.rules.iter().find(|r| r.rule == id && r.judged)?;
+                let r = run
+                    .rules
+                    .iter()
+                    .find(|r| r.rule == id && r.judged && r.not_assessed.is_empty())?;
                 Some((run, r))
             })
             .collect();
@@ -482,6 +516,7 @@ pub fn verdicts(
             cases,
             missed,
             wrong,
+            not_assessed,
             severity_outside,
             severity_checked,
             verdict,

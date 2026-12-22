@@ -5,6 +5,7 @@
 //! bar or has not enough runs, `2` the compare could not run (a key or a run could not be read).
 //! `build` exits `0` when every app was built and `2` otherwise.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use clap::Subcommand;
@@ -13,6 +14,7 @@ use serde_json::Value;
 use super::build::build_apps;
 use super::judge::{judge_run, verdicts, Bar, CorpusRanges, MINOR_SHARE, SEALED_SHARE};
 use super::key::{clashes, load_keys, rules_of, ResolvedKey, Severity, SeverityRange};
+use super::proof::check_runs;
 use super::rows::run_from_path;
 use super::{apps_root, keys_root, report, ProofError, DEFAULT_BAR, DEFAULT_SLACK};
 
@@ -134,7 +136,9 @@ fn keys_or_fail(keys: &Path, apps: &Path) -> Result<Vec<ResolvedKey>, ProofError
     Ok(loaded)
 }
 
-/// Compare `runs` with the keys under `keys`, reading the severity ranges from `corpus`.
+/// Compare `runs` with the keys under `keys`, reading the severity ranges from `corpus`. The runs
+/// are checked first ([`super::proof::check_runs`]): no run twice, each finished and made with
+/// this rule library, and each of the same version of every app.
 pub fn compare(
     runs: &[PathBuf],
     keys: &Path,
@@ -143,19 +147,56 @@ pub fn compare(
     bar: impl Into<Bar>,
     slack: usize,
 ) -> Result<Compared, ProofError> {
-    let bar = bar.into();
+    compare_with(runs, keys, apps, corpus, bar.into(), slack, None)
+}
+
+/// [`compare`], and each run must have read the version of each app this checkout builds
+/// (`built`: the commit of each app, from [`super::build::built_commits`]). The command line
+/// compares so.
+pub fn compare_built(
+    runs: &[PathBuf],
+    keys: &Path,
+    apps: &Path,
+    corpus: &camerata_rules::RuleSet,
+    bar: impl Into<Bar>,
+    slack: usize,
+    built: &BTreeMap<String, String>,
+) -> Result<Compared, ProofError> {
+    compare_with(runs, keys, apps, corpus, bar.into(), slack, Some(built))
+}
+
+fn compare_with(
+    runs: &[PathBuf],
+    keys: &Path,
+    apps: &Path,
+    corpus: &camerata_rules::RuleSet,
+    bar: Bar,
+    slack: usize,
+    built: Option<&BTreeMap<String, String>>,
+) -> Result<Compared, ProofError> {
     let loaded = keys_or_fail(keys, apps)?;
-    let mut results = Vec::new();
+    let mut inputs = Vec::new();
     for (n, path) in runs.iter().enumerate() {
         let input = run_from_path(path)?;
-        let name = format!("run-{} ({})", n + 1, path.display());
-        results.push(judge_run(&name, &input, &loaded, slack));
+        inputs.push((format!("run-{} ({})", n + 1, path.display()), input));
     }
+    let not_proven = check_runs(&inputs, &camerata_rules::corpus_version(corpus), built)?;
+    let results: Vec<_> = inputs
+        .iter()
+        .map(|(name, input)| judge_run(name, input, &loaded, slack))
+        .collect();
     let ranges = corpus_ranges(corpus, rules_of(&loaded).keys());
     let judged = verdicts(&results, &loaded, &ranges, bar);
+    let mut text = report::text(&results, &judged, bar.runs);
+    for line in &not_proven {
+        text.push_str(line);
+        text.push('\n');
+    }
+    let mut json = report::json(&results, &judged, &bar);
+    json["not_proven"] = Value::from(not_proven);
     Ok(Compared {
-        text: report::text(&results, &judged, bar.runs),
-        json: report::json(&results, &judged, &bar),
+        text,
+        json,
         all_pass: report::all_pass(&judged),
     })
 }
@@ -273,7 +314,15 @@ pub async fn run(command: ArchProofCommand) -> i32 {
             };
             let keys = keys.unwrap_or_else(keys_root);
             let apps = apps.unwrap_or_else(apps_root);
-            match compare(&runs, &keys, &apps, &corpus, bar, slack) {
+            // Each run must have read the apps as this checkout builds them.
+            let built = match super::build::built_commits(&apps).await {
+                Ok(b) => b,
+                Err(e) => {
+                    eprintln!("camerata arch-proof compare: {e}");
+                    return EXIT_CANNOT_RUN;
+                }
+            };
+            match compare_built(&runs, &keys, &apps, &corpus, bar, slack, &built) {
                 Ok(done) => {
                     print!("{}", done.text);
                     if let Some(path) = json {

@@ -17,7 +17,8 @@ mod rehearsal;
 use std::path::Path;
 use std::time::Duration;
 
-use camerata::arch_proof::cli::compare;
+use camerata::arch_proof::build::built_commits;
+use camerata::arch_proof::cli::{compare, compare_built};
 use camerata::arch_proof::key::load_keys;
 use camerata::arch_proof::{apps_root, fixtures_root, keys_root, DEFAULT_SLACK};
 
@@ -64,49 +65,68 @@ fn play_and_compare(app: &'static str, twin: &'static str) {
         if let Some(held) = &played.held {
             assert!(held.contains("reviewer decision"), "{held}");
         }
-        let mut runs = vec![played.run.clone()];
-        runs.extend(played.export.clone());
+        let mut forms = vec![played.run.clone()];
+        forms.extend(played.export.clone());
 
         // One run judged at a bar of one: every planted case found, nothing wrongly reported.
         let keys = load_keys(&keys_root(), &apps_root()).unwrap();
         let key = keys.iter().find(|k| k.app == app).unwrap();
+        let corpus = corpus().await;
+        // The commits this checkout's apps build to: the saved run read exactly these, so the
+        // compare the command line makes holds.
+        let built = built_commits(&apps_root()).await.unwrap();
         // Each form the run left (its saved run, and its package when the gate let it out) is
-        // judged as one run of its own, so a bar of one holds for each of them.
-        let compared = compare(
-            &runs,
-            &keys_root(),
-            &apps_root(),
-            &corpus().await,
-            1,
-            DEFAULT_SLACK,
-        )
-        .unwrap();
-        let verdicts = &compared.json["rules"];
-        for rule in &key.rules {
-            assert_eq!(
-                verdicts[&rule.id]["verdict"], "passes",
-                "{}: {}\n{}",
-                rule.id, verdicts[&rule.id], compared.text
-            );
+        // compared on its own: together they are one run, which the compare refuses.
+        if forms.len() > 1 {
+            let refused = compare(
+                &forms,
+                &keys_root(),
+                &apps_root(),
+                &corpus,
+                1,
+                DEFAULT_SLACK,
+            )
+            .map(|c| c.text)
+            .unwrap_err()
+            .to_string();
+            assert!(refused.contains("is run-1 again"), "{refused}");
         }
-        assert!(compared.all_pass, "{}", compared.text);
-        assert_eq!(
-            compared.json["passing"].as_u64(),
-            Some(key.rules.len() as u64),
-            "{}",
-            compared.text
-        );
-        eprintln!("{}", compared.text);
-        assert!(
-            !compared.text.contains("wrongly reported"),
-            "{}",
-            compared.text
-        );
-        assert!(
-            !compared.text.contains("did not inspect"),
-            "{}",
-            compared.text
-        );
+        for form in &forms {
+            let compared = compare_built(
+                std::slice::from_ref(form),
+                &keys_root(),
+                &apps_root(),
+                &corpus,
+                1,
+                DEFAULT_SLACK,
+                &built,
+            )
+            .unwrap();
+            let verdicts = &compared.json["rules"];
+            for rule in &key.rules {
+                assert_eq!(
+                    verdicts[&rule.id]["verdict"], "passes",
+                    "{}: {}\n{}",
+                    rule.id, verdicts[&rule.id], compared.text
+                );
+            }
+            assert!(compared.all_pass, "{}", compared.text);
+            assert_eq!(
+                compared.json["passing"].as_u64(),
+                Some(key.rules.len() as u64),
+                "{}",
+                compared.text
+            );
+            eprintln!("{}", compared.text);
+            for never in [
+                "wrongly reported",
+                "did not inspect",
+                "not proven",
+                "not assessed",
+            ] {
+                assert!(!compared.text.contains(never), "{never}: {}", compared.text);
+            }
+        }
 
         // No text of a key went to any model call: not the finder, not a stand-in, not a batch.
         let mut sent: Vec<String> = played.seen.bodies.lock().unwrap().clone();
