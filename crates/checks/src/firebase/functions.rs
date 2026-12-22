@@ -557,6 +557,9 @@ pub(crate) enum AuthPolicy {
     SignedIn,
     /// A claim, a comparison with the input, or a callback defined elsewhere.
     Decides,
+    /// An in-place callback whose body this reader's grammar cannot reduce to the above. Held for a
+    /// person, never silent and never called open.
+    Held,
 }
 
 /// Read the `authPolicy` option out of the text of a callable's options object.
@@ -579,7 +582,7 @@ pub(crate) fn auth_policy(options: Option<&str>) -> AuthPolicy {
         if rest.starts_with('(') {
             return match callback_parts(rest) {
                 Some((params, body)) => classify_callback(&params, &body),
-                None => AuthPolicy::Decides,
+                None => AuthPolicy::Held,
             };
         }
         // Object shorthand (`{ authPolicy }`): the function is defined where this does not look.
@@ -605,9 +608,31 @@ fn option_value(text: &str) -> &str {
     text
 }
 
-/// Classify an `authPolicy` value. `isSignedIn()` is a sign-in gate; an in-place callback (arrow,
-/// `function` expression or method body) is classified by [`classify_callback`]; anything else is
-/// a name defined elsewhere, which this does not read, so [`AuthPolicy::Decides`].
+// The grammar of an `authPolicy` this reader understands. Anything outside it is held for a
+// person (`AuthPolicy::Held`), never silent and never called open.
+//
+// * Shape: `isSignedIn(...)`; an arrow (`params => body`); a `function` expression; or a method
+//   written in place (`(params) { body }`). A bare name or a call like `hasClaim("admin")` is a
+//   policy defined elsewhere, which this does not read, so `Decides`.
+// * Parameters: the first is the authenticated principal, the second is the request input. Each is
+//   a plain identifier (an `_` prefix is kept) or a `{ }` / `[ ]` destructuring pattern. A
+//   TypeScript type (`: T`), an optional marker (`?`) and a default (`= v`) outside the pattern
+//   are stripped; a type behind the parameter list (an arrow's return type) is dropped too.
+// * Body: references to those parameters and their members (`auth`, `auth.uid`, `auth?.token`,
+//   destructured names), the operators `!`, `!!`, `&&`, `||`, comparisons, template literals and
+//   calls, or a constant (`true`, `false`, `Promise.resolve(true | false)`).
+// * Verdict:
+//   - `Decides` (safe, silent): reads a claim (`.token`), compares with the input (the second
+//     parameter), compares the principal or its `uid` with a value that is not `null` / `undefined`
+//     / empty, puts the principal in a template literal, or passes it to a call other than
+//     `Boolean`, `console.*` or `logger.*`.
+//   - `SignedIn` (held, "any signed in user"): looks at the principal only to check it is there.
+//   - `Open` (reported, "unauthenticated"): never looks at the principal and the body always
+//     allows (a `true` constant).
+//   - `Held`: an in-place callback this grammar cannot place (an unparsable body, or a body that
+//     references neither parameter and is not a recognised constant).
+
+/// Classify an `authPolicy` value against the grammar documented above.
 fn policy_of(value: &str) -> AuthPolicy {
     let value = value.trim();
     if value
@@ -619,8 +644,21 @@ fn policy_of(value: &str) -> AuthPolicy {
     }
     match callback_parts(value) {
         Some((params, body)) => classify_callback(&params, &body),
+        // Looks like an in-place callback but could not be read: held, not silently `Decides`.
+        None if looks_like_callback(value) => AuthPolicy::Held,
+        // A bare name or call: a policy defined elsewhere, which this does not read.
         None => AuthPolicy::Decides,
     }
+}
+
+/// Whether `value` is an attempt at an in-place callback (arrow, `function` expression or method),
+/// as opposed to a bare name or a call to a policy defined elsewhere.
+fn looks_like_callback(value: &str) -> bool {
+    let value = value
+        .trim()
+        .strip_prefix("async")
+        .map_or(value.trim(), str::trim_start);
+    value.starts_with("function") || value.starts_with('(') || split_arrow(value).is_some()
 }
 
 /// Split an in-place callback into its parameter list and body text. Handles an arrow
@@ -640,25 +678,74 @@ fn callback_parts(value: &str) -> Option<(String, String)> {
             .find('(')
             .filter(|&i| rest[..i].chars().all(is_ident_char))?..];
         let (params, after) = balanced(rest, '(', ')')?;
-        let (body, _) = balanced(after.trim_start(), '{', '}')?;
+        let (body, _) = balanced(skip_return_type(after), '{', '}')?;
         return Some((params, body));
     }
     // Arrow: `params => body` (params may or may not be parenthesised).
     if let Some((params, body)) = split_arrow(value) {
-        return Some((params.to_string(), body.to_string()));
+        return Some((params, body));
     }
     // Method written in place: `(params) { body }`.
     if value.starts_with('(') {
         let (params, after) = balanced(value, '(', ')')?;
-        let (body, _) = balanced(after.trim_start(), '{', '}')?;
+        let (body, _) = balanced(skip_return_type(after), '{', '}')?;
         return Some((params, body));
     }
     None
 }
 
-/// Split a value at its top-level `=>`, returning the parameters (outer parens stripped) and the
-/// body, or `None` when there is no arrow outside brackets, strings or template literals.
-fn split_arrow(value: &str) -> Option<(&str, &str)> {
+/// Skip a return type annotation (`): Promise<boolean> { ... }`) between the parameter list and the
+/// body brace, so the body brace can be read. Returns the text from the body brace on, or the input
+/// unchanged when there is no annotation. A type that is itself an object (`: { ok: boolean }`) is
+/// left for the body reader, which then holds the callback for a person.
+fn skip_return_type(after: &str) -> &str {
+    let after = after.trim_start();
+    let Some(rest) = after.strip_prefix(':') else {
+        return after;
+    };
+    let bytes = rest.as_bytes();
+    let mut depth = 0i32;
+    for (i, c) in rest.char_indices() {
+        match c {
+            '(' | '[' | '<' => depth += 1,
+            ')' | ']' => depth -= 1,
+            '>' if depth > 0 && i > 0 && bytes[i - 1] != b'=' => depth -= 1,
+            '{' if depth == 0 => return &rest[i..],
+            _ => {}
+        }
+    }
+    rest
+}
+
+/// Split an arrow into its parameter list and body. When the value starts with `(` the parameters
+/// are taken with [`balanced`], so a return type between the `)` and the `=>` falls off; otherwise
+/// a bare single parameter (`auth => body`) is taken up to the top-level `=>`. `None` when there is
+/// no arrow outside brackets.
+fn split_arrow(value: &str) -> Option<(String, String)> {
+    let value = value.trim();
+    if value.starts_with('(') {
+        let (params, after) = balanced(value, '(', ')')?;
+        let after = after.trim_start();
+        let body = match after.strip_prefix("=>") {
+            Some(body) => body,
+            // An arrow's return type annotation (`(a): T => body`) sits before the `=>`.
+            None => {
+                let type_and_body = after.strip_prefix(':')?;
+                let arrow = top_level_arrow(type_and_body)?;
+                &type_and_body[arrow + 2..]
+            }
+        };
+        return Some((params, body.trim().to_string()));
+    }
+    let arrow = top_level_arrow(value)?;
+    Some((
+        value[..arrow].trim().to_string(),
+        value[arrow + 2..].trim().to_string(),
+    ))
+}
+
+/// The byte index of the first `=>` that sits outside brackets, or `None`.
+fn top_level_arrow(value: &str) -> Option<usize> {
     let bytes = value.as_bytes();
     let mut depth = 0i32;
     let mut i = 0;
@@ -666,14 +753,7 @@ fn split_arrow(value: &str) -> Option<(&str, &str)> {
         match bytes[i] {
             b'(' | b'[' | b'{' => depth += 1,
             b')' | b']' | b'}' => depth -= 1,
-            b'=' if bytes[i + 1] == b'>' && depth == 0 => {
-                let params = value[..i].trim();
-                let params = params
-                    .strip_prefix('(')
-                    .and_then(|p| p.strip_suffix(')'))
-                    .unwrap_or(params);
-                return Some((params, value[i + 2..].trim()));
-            }
+            b'=' if bytes[i + 1] == b'>' && depth == 0 => return Some(i),
             _ => {}
         }
         i += 1;
@@ -707,28 +787,32 @@ fn balanced(text: &str, open: char, close: char) -> Option<(String, &str)> {
     None
 }
 
-/// Classify an in-place callback by what its body reads. It decides only when it reads a claim
-/// (`.token`, or a destructured `token` off the first parameter) or compares with the input (its
-/// second parameter). Otherwise it is [`AuthPolicy::SignedIn`] when it looks at its first
-/// parameter and [`AuthPolicy::Open`] when it does not. Never silent about a body it cannot read.
+/// Classify an in-place callback by what its body does with the parameters, per the grammar above.
 fn classify_callback(params: &str, body: &str) -> AuthPolicy {
     let (first, second) = first_two_params(params);
-    if body.contains(".token") {
+    // Reads a claim.
+    if body.contains(".token") || first.as_ref().is_some_and(|p| p.destructures("token")) {
         return AuthPolicy::Decides;
     }
-    if let Some(first) = &first {
-        if first.destructures("token") {
-            return AuthPolicy::Decides;
-        }
+    // Compares with the input: the second parameter is referenced.
+    if second.as_ref().is_some_and(|p| p.referenced_in(body)) {
+        return AuthPolicy::Decides;
     }
-    if let Some(second) = &second {
-        if second.referenced_in(body) {
-            return AuthPolicy::Decides;
-        }
+    // The principal (first parameter) is decided on: compared with a value, templated, or passed
+    // to a call that is not plain presence/logging.
+    let subject = first.as_ref().map(Param::names).unwrap_or_default();
+    if subject.iter().any(|name| decided_on(body, name)) {
+        return AuthPolicy::Decides;
     }
-    match first {
-        Some(first) if first.is_destructuring || first.referenced_in(body) => AuthPolicy::SignedIn,
-        _ => AuthPolicy::Open,
+    // Looks at the principal only to check it is there.
+    if first.as_ref().is_some_and(|p| p.referenced_in(body)) {
+        return AuthPolicy::SignedIn;
+    }
+    // Never looks at the principal: open when the body always allows, held when it is opaque.
+    match body_constant(body) {
+        Some(true) => AuthPolicy::Open,
+        Some(false) => AuthPolicy::Decides,
+        None => AuthPolicy::Held,
     }
 }
 
@@ -739,50 +823,308 @@ struct Param {
 }
 
 impl Param {
-    /// Whether the body refers to this parameter. A plain identifier is matched as a whole word; a
-    /// destructuring pattern binds names this cannot track, so destructuring is treated as a use of
-    /// the parameter by [`classify_callback`] directly, not here.
-    fn referenced_in(&self, body: &str) -> bool {
-        if self.is_destructuring {
-            return false;
+    /// The names this parameter binds: the identifier itself for a plain parameter, or the names a
+    /// destructuring pattern introduces (`{ uid }` -> `uid`, `{ a: b }` -> `b`).
+    fn names(&self) -> Vec<String> {
+        if !self.is_destructuring {
+            return vec![self.text.clone()];
         }
-        let name = self.text.trim_start_matches('_');
-        !name.is_empty() && contains_word(body, name)
+        self.text
+            .trim_matches(|c| matches!(c, '{' | '}' | '[' | ']'))
+            .split(',')
+            .filter_map(|entry| {
+                // A rename `key: local` binds the local name; a default `name = v` binds `name`.
+                let bind = entry.split(':').next_back().unwrap_or(entry);
+                let bind = bind.split('=').next().unwrap_or(bind);
+                let name: String = bind
+                    .trim()
+                    .chars()
+                    .take_while(|c| is_ident_char(*c))
+                    .collect();
+                (!name.is_empty()).then_some(name)
+            })
+            .collect()
+    }
+
+    /// Whether the body refers to this parameter: a plain identifier as a whole word, or any name a
+    /// destructuring pattern binds.
+    fn referenced_in(&self, body: &str) -> bool {
+        self.names().iter().any(|name| contains_word(body, name))
     }
 
     /// Whether a destructuring pattern binds `name` (e.g. `{ token }`), so the callback reads it.
     fn destructures(&self, name: &str) -> bool {
-        self.is_destructuring && contains_word(&self.text, name)
+        self.is_destructuring && self.names().iter().any(|n| n == name)
     }
 }
 
-/// The first two parameters of a parameter list, split at top-level commas.
+/// The first two parameters of a parameter list, split at top-level commas. A TypeScript type
+/// (`: T`), an optional marker (`?`) and a default (`= v`) outside a destructuring pattern are
+/// stripped, so the bare parameter remains.
 fn first_two_params(params: &str) -> (Option<Param>, Option<Param>) {
     let mut parts = Vec::new();
     let mut depth = 0i32;
     let mut start = 0;
+    let bytes = params.as_bytes();
     for (i, c) in params.char_indices() {
         match c {
             '(' | '[' | '{' => depth += 1,
             ')' | ']' | '}' => depth -= 1,
+            // Generic type arguments (`Map<string, number>`): keep their comma out of the split.
+            '<' => depth += 1,
+            '>' if depth > 0 && i > 0 && bytes[i - 1] != b'=' => depth -= 1,
             ',' if depth == 0 => {
-                parts.push(params[start..i].trim());
+                parts.push(&params[start..i]);
                 start = i + 1;
             }
             _ => {}
         }
     }
-    parts.push(params[start..].trim());
+    parts.push(&params[start..]);
     let make = |s: &str| {
-        (!s.is_empty()).then(|| Param {
-            text: s.to_string(),
-            is_destructuring: s.starts_with('{') || s.starts_with('['),
+        let bare = strip_param_annotations(s);
+        (!bare.is_empty()).then(|| Param {
+            text: bare.to_string(),
+            is_destructuring: bare.starts_with('{') || bare.starts_with('['),
         })
     };
     (
         parts.first().and_then(|s| make(s)),
         parts.get(1).and_then(|s| make(s)),
     )
+}
+
+/// A parameter with its TypeScript type, optional marker and default removed, keeping a
+/// destructuring pattern whole: `auth: AuthData | undefined` -> `auth`, `{ uid } = {}` -> `{ uid }`.
+fn strip_param_annotations(param: &str) -> &str {
+    let param = param.trim();
+    let mut depth = 0i32;
+    for (i, c) in param.char_indices() {
+        match c {
+            '(' | '[' | '{' => depth += 1,
+            ')' | ']' | '}' => depth -= 1,
+            ':' | '=' | '?' if depth == 0 => return param[..i].trim(),
+            _ => {}
+        }
+    }
+    param
+}
+
+/// Whether the body "decides on" the subject name `name` (the principal or one it binds): the name,
+/// with any `.`/`?.` member chain, appears in a template literal, is compared with a value that is
+/// not `null` / `undefined` / empty, or is passed to a call other than `Boolean`, `console.*` or
+/// `logger.*`.
+fn decided_on(body: &str, name: &str) -> bool {
+    let chars: Vec<char> = body.chars().collect();
+    let name: Vec<char> = name.chars().collect();
+    let n = chars.len();
+    let mut i = 0;
+    while i + name.len() <= n {
+        let is_word = chars[i..i + name.len()] == name[..]
+            && (i == 0 || !is_ident_char(chars[i - 1]))
+            && chars.get(i + name.len()).is_none_or(|c| !is_ident_char(*c));
+        if !is_word {
+            i += 1;
+            continue;
+        }
+        let end = member_chain_end(&chars, i + name.len());
+        if in_template(&chars, i)
+            || compared_with_value(&chars, i, end)
+            || passed_to_deciding_call(&chars, i)
+        {
+            return true;
+        }
+        i = end.max(i + 1);
+    }
+    false
+}
+
+/// The end of a `.x` / `?.x` member chain that starts at `from`.
+fn member_chain_end(chars: &[char], from: usize) -> usize {
+    let mut i = from;
+    loop {
+        let mut j = i;
+        if chars.get(j) == Some(&'?') {
+            j += 1;
+        }
+        if chars.get(j) != Some(&'.') {
+            return i;
+        }
+        j += 1;
+        let start = j;
+        while chars.get(j).is_some_and(|c| is_ident_char(*c)) {
+            j += 1;
+        }
+        if j == start {
+            return i;
+        }
+        i = j;
+    }
+}
+
+/// Whether position `at` is inside a template literal (an odd number of backticks precede it).
+fn in_template(chars: &[char], at: usize) -> bool {
+    chars[..at].iter().filter(|c| **c == '`').count() % 2 == 1
+}
+
+/// Whether the subject expression spanning `start..end` is an operand of a comparison whose other
+/// operand is not `null` / `undefined` / an empty string.
+fn compared_with_value(chars: &[char], start: usize, end: usize) -> bool {
+    // The subject is the left operand: an operator follows `end`.
+    if let Some((op_end, _)) = comparison_at(chars, end) {
+        if !is_nullish(&operand_after(chars, op_end)) {
+            return true;
+        }
+    }
+    // The subject is the right operand: an operator ends just before `start`.
+    if let Some((op_start, _)) = comparison_before(chars, start) {
+        if !is_nullish(&operand_before(chars, op_start)) {
+            return true;
+        }
+    }
+    false
+}
+
+/// A comparison operator starting at or after `from` (skipping spaces): its end index and length.
+fn comparison_at(chars: &[char], from: usize) -> Option<(usize, usize)> {
+    let mut i = from;
+    while chars.get(i).is_some_and(|c| c.is_whitespace()) {
+        i += 1;
+    }
+    for op in ["===", "!==", "==", "!=", "<=", ">="] {
+        if matches_at(chars, i, op) {
+            return Some((i + op.len(), op.len()));
+        }
+    }
+    for op in ['<', '>'] {
+        if chars.get(i) == Some(&op) {
+            return Some((i + 1, 1));
+        }
+    }
+    None
+}
+
+/// A comparison operator ending just before `at` (skipping spaces): its start index and length.
+fn comparison_before(chars: &[char], at: usize) -> Option<(usize, usize)> {
+    let mut i = at;
+    while i > 0 && chars[i - 1].is_whitespace() {
+        i -= 1;
+    }
+    for op in ["===", "!==", "==", "!=", "<=", ">="] {
+        if i >= op.len() && matches_at(chars, i - op.len(), op) {
+            return Some((i - op.len(), op.len()));
+        }
+    }
+    if i > 0 && matches!(chars[i - 1], '<' | '>') {
+        // `=>` is an arrow, not a comparison; `<`/`>` alone are comparisons.
+        if chars.get(i) != Some(&'=') {
+            return Some((i - 1, 1));
+        }
+    }
+    None
+}
+
+fn matches_at(chars: &[char], at: usize, op: &str) -> bool {
+    let op: Vec<char> = op.chars().collect();
+    at + op.len() <= chars.len() && chars[at..at + op.len()] == op[..]
+}
+
+/// The operand token starting at `from` (skipping spaces): a run of identifier, member, quote and
+/// bracket characters.
+fn operand_after(chars: &[char], from: usize) -> String {
+    let mut i = from;
+    while chars.get(i).is_some_and(|c| c.is_whitespace()) {
+        i += 1;
+    }
+    let mut out = String::new();
+    while let Some(&c) = chars.get(i) {
+        if is_ident_char(c) || matches!(c, '.' | '?' | '\'' | '"' | '`') {
+            out.push(c);
+            i += 1;
+        } else {
+            break;
+        }
+    }
+    out
+}
+
+/// The operand token ending at `to` (skipping spaces), scanning backwards.
+fn operand_before(chars: &[char], to: usize) -> String {
+    let mut i = to;
+    while i > 0 && chars[i - 1].is_whitespace() {
+        i -= 1;
+    }
+    let mut out = Vec::new();
+    while i > 0 {
+        let c = chars[i - 1];
+        if is_ident_char(c) || matches!(c, '.' | '?' | '\'' | '"' | '`') {
+            out.push(c);
+            i -= 1;
+        } else {
+            break;
+        }
+    }
+    out.iter().rev().collect()
+}
+
+/// Whether `operand` is `null`, `undefined` or an empty string literal.
+fn is_nullish(operand: &str) -> bool {
+    matches!(
+        operand.trim(),
+        "" | "null" | "undefined" | "''" | "\"\"" | "``"
+    )
+}
+
+/// Whether the subject at `at` is an argument of a call whose callee is not `Boolean`, `console.*`
+/// or `logger.*`.
+fn passed_to_deciding_call(chars: &[char], at: usize) -> bool {
+    let mut depth = 0i32;
+    let mut i = at;
+    while i > 0 {
+        i -= 1;
+        match chars[i] {
+            ')' | ']' | '}' => depth += 1,
+            '(' if depth == 0 => {
+                // The enclosing bracket: a call only when an identifier/member precedes it.
+                let callee = operand_before(chars, i);
+                if callee.is_empty() {
+                    return false;
+                }
+                let callee = callee.trim_start_matches('.');
+                let root = callee.split(['.', '?']).next().unwrap_or(callee);
+                let last = callee.rsplit(['.', '?']).next().unwrap_or(callee);
+                // A control keyword (`if (...)`) or a logging/Boolean call is not a decision.
+                const CONTROL: &[&str] = &[
+                    "if", "for", "while", "switch", "catch", "return", "await", "typeof", "do",
+                    "else", "yield", "void", "delete",
+                ];
+                return last != "Boolean"
+                    && root != "console"
+                    && root != "logger"
+                    && !CONTROL.contains(&root);
+            }
+            '(' | '[' | '{' => depth -= 1,
+            _ => {}
+        }
+    }
+    false
+}
+
+/// A constant callback body: `true`, `false`, or `Promise.resolve(true | false)`, with an optional
+/// `{ return ... }` wrapper. `None` when the body is not a recognised constant.
+fn body_constant(body: &str) -> Option<bool> {
+    let body = body.trim();
+    let inner = body
+        .strip_prefix('{')
+        .and_then(|b| b.strip_suffix('}'))
+        .unwrap_or(body)
+        .trim();
+    let inner = inner.strip_prefix("return").map_or(inner, str::trim_start);
+    match inner.trim_end_matches(';').trim() {
+        "true" | "Promise.resolve(true)" => Some(true),
+        "false" | "Promise.resolve(false)" => Some(false),
+        _ => None,
+    }
 }
 
 /// Whether `word` appears in `text` as a whole identifier (not as part of a longer one).

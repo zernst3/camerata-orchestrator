@@ -543,3 +543,99 @@ fn app_check_over_two_lines_or_through_a_name_is_recognised() {
         );
     }
 }
+
+/// Second review of #1221: a correct `authPolicy` written the normal TypeScript way (typed
+/// parameters, a return type, a `function` expression) or one that compares the uid with a list,
+/// an owner or a lookup is a real decision and must be silent, not reported with a wrong sentence.
+#[test]
+fn callable_whose_typed_or_comparing_policy_decides_is_silent() {
+    for policy in [
+        "authPolicy: (auth: AuthData | undefined, data: Input) => auth?.uid === data.uid",
+        "authPolicy: (auth: AuthData, data: Input): boolean => auth?.uid === data.uid",
+        "authPolicy: async function (auth: AuthData, data: Input) { return auth?.uid === data.uid; }",
+        "authPolicy: (auth, { uid }) => auth?.uid === uid",
+        "authPolicy: (auth) => ADMINS.includes(auth?.uid)",
+        "authPolicy: (auth) => auth?.uid === process.env.OWNER_UID",
+        "authPolicy: async (auth) => isAdmin(auth)",
+        "authPolicy: (auth) => read(`admins/${auth?.uid}`)",
+    ] {
+        let src = format!(
+            "{HEAD_V2}export const deleteAccount = onCall({{ {policy} }}, async (request) => {{\n  await db.doc(`users/${{request.data.uid}}`).delete();\n}});\n"
+        );
+        assert!(
+            auth_rows(&run_functions(&package(&src))).is_empty(),
+            "{policy}"
+        );
+    }
+}
+
+/// A policy that only asks whether the principal is there, written with a type, is still "any
+/// signed in user", not "unauthenticated".
+#[test]
+fn callable_whose_typed_policy_asks_only_for_a_sign_in_is_held() {
+    let src = format!(
+        "{HEAD_V2}export const deleteAccount = onCall({{ authPolicy: (auth: AuthData) => !!auth }}, async (request) => {{\n  await db.doc(`users/${{request.data.uid}}`).delete();\n}});\n"
+    );
+    let all = run_functions(&package(&src));
+    let rows = auth_rows(&all);
+    assert_eq!(rows.len(), 1, "{all:#?}");
+    assert!(
+        rows[0].message.contains("any signed in user"),
+        "{}",
+        rows[0].message
+    );
+}
+
+/// A policy the grammar cannot read (references neither parameter and is not a constant) is held
+/// for a person: neither silent nor called open.
+#[test]
+fn callable_whose_policy_cannot_be_read_is_held() {
+    for policy in [
+        "authPolicy: (auth) => decideElsewhere()",
+        "authPolicy: () => gate.check()",
+    ] {
+        let src = format!(
+            "{HEAD_V2}export const deleteAccount = onCall({{ {policy} }}, async (request) => {{\n  await db.doc(`users/${{request.data.uid}}`).delete();\n}});\n"
+        );
+        let all = run_functions(&package(&src));
+        let rows = auth_rows(&all);
+        assert_eq!(rows.len(), 1, "{policy}: {all:#?}");
+        assert!(
+            rows[0].message.contains("could not read"),
+            "{policy}: {}",
+            rows[0].message
+        );
+        assert!(
+            !rows[0].message.contains("unauthenticated client"),
+            "{policy}: {}",
+            rows[0].message
+        );
+    }
+}
+
+/// Third review of #1221: every parameter form strict TypeScript asks for is read, so a policy
+/// that compares the principal with the request input stays a real decision (silent) whatever the
+/// spelling: typed, optional, defaults, destructured with types, generics, a return type, `async`,
+/// and `as` casts.
+#[test]
+fn callable_whose_decision_survives_every_typescript_parameter_form() {
+    for form in [
+        "(auth: AuthData, data: Input) => auth?.uid === data.uid",
+        "(auth?: AuthData, data?: Input) => auth?.uid === data?.uid",
+        "(auth = EMPTY, data = {}) => auth?.uid === data.uid",
+        "(auth: AuthData, { uid }: Input) => auth?.uid === uid",
+        "(auth: Ctx<AuthData>, data: Req<Input>) => auth?.uid === data.uid",
+        "(auth: Map<string, AuthData>, data: Input) => auth?.uid === data.uid",
+        "(auth: AuthData, data: Input): boolean => auth?.uid === data.uid",
+        "async function (auth: AuthData, data: Input): Promise<boolean> { return auth?.uid === data.uid; }",
+        "(auth, data) => (auth as A)?.uid === (data as D).uid",
+    ] {
+        let src = format!(
+            "{HEAD_V2}export const deleteAccount = onCall({{ authPolicy: {form} }}, async (request) => {{\n  await db.doc(`users/${{request.data.uid}}`).delete();\n}});\n"
+        );
+        assert!(
+            auth_rows(&run_functions(&package(&src))).is_empty(),
+            "{form}"
+        );
+    }
+}

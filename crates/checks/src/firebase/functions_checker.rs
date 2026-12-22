@@ -185,6 +185,13 @@ fn function_row(
                 (false, true) => "it builds a document path from the caller's input",
                 (false, false) => return None,
             };
+            if policy == AuthPolicy::Held {
+                return Some(row(
+                    handler,
+                    "callable function",
+                    &format!("has an `authPolicy` this review could not read, so whether it refuses a caller who may not touch the record was not confirmed, and {action}. Read the policy and confirm it rejects callers who should not reach this; otherwise check `request.auth` in the handler and refuse with an `HttpsError` before acting."),
+                ));
+            }
             if policy == AuthPolicy::SignedIn {
                 if !by_caller_id {
                     return None;
