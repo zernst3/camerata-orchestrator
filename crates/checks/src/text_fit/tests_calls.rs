@@ -217,6 +217,7 @@ fn a_loader_is_judged_by_its_kind_and_its_data() {
     for open in [
         "yaml.load(data, Loader=yaml.FullLoader)  # <-",
         "yaml.load(SafeLoader_data)  # <-",
+        "r = requests.get(url)\nyaml.load(text)  # <-",
         "with open(path) as f:\n    yaml.load(f)  # <-",
         "with open(\"a.yml\") as f, open(path) as g:\n    yaml.load(g)  # <-",
         "with open(\"model.pkl\", \"rb\") as f:\n    pickle.load(f)  # <-",

@@ -95,9 +95,9 @@ fn a_value_of_unknown_origin_goes_to_a_reader() {
     assert!(is_unclear(py(
         "def f(cur, name):\n    cur.execute(f\"SELECT * FROM t WHERE n = '{name}'\")"
     )));
-    assert!(is_unclear(py(
-        "def f(request):\n    by = request.GET['by']\n    if by not in COLUMNS:\n        raise Http404\n    cur.execute(f\"SELECT * FROM t ORDER BY {by}\")"
-    )) || py("def f(request):\n    by = request.GET['by']\n    cur.execute(f\"SELECT * FROM t ORDER BY {by}\")") == Fit::Fault);
+    // Compared with a list first: the list may be a fixed one.
+    assert!(is_unclear(py("def f(request):\n    by = request.GET['by']\n    if by not in COLUMNS:\n        raise Http404\n    cur.execute(f\"SELECT * FROM t ORDER BY {by}\")")));
+    assert_eq!(py("def f(request):\n    by = request.GET['by']\n    cur.execute(f\"SELECT * FROM t ORDER BY {by}\")"), Fit::Fault);
 }
 
 /// Each looks like one of the correct cases and is not: none may lose its row.

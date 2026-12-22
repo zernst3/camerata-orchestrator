@@ -567,6 +567,7 @@ pub(crate) fn dedup_scan_previews_with(
                 // The collapsed tool row keeps its own rule, tool, key and line (A1).
                 existing[idx].flagged_by.push(flagged_by_of(&preview));
                 merged.apply(&mut existing[idx]);
+                crate::scan_tools::settle_open_question(&mut existing[idx], &preview);
                 crate::follow_reviewers::fold_source_doubt(&mut existing[idx], &preview);
                 // drop the preview finding (continue to next)
             } else {
@@ -587,6 +588,7 @@ pub(crate) fn dedup_scan_previews_with(
                     .append(&mut existing[idx].flagged_by);
                 new_canonical.flagged_by.push(flagged_by_of(&existing[idx]));
                 merged.apply(&mut new_canonical);
+                crate::scan_tools::settle_open_question(&mut new_canonical, &existing[idx]);
                 crate::follow_reviewers::fold_source_doubt(&mut new_canonical, &existing[idx]);
                 existing[idx] = new_canonical;
                 // promoted to existing; don't push to out

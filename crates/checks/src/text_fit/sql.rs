@@ -153,11 +153,11 @@ impl<'a, 's> Scope<'a, 's> {
             return Fit::Correct;
         }
         let around = self.function_of(built);
-        if open.iter().any(|p| self.reads_outside(*p, around)) {
-            return Fit::Fault;
-        }
         if open.iter().all(|p| self.is_list_checked(*p, built, around)) {
             return Fit::Unclear(LIST_CHECKED);
+        }
+        if open.iter().any(|p| self.reads_outside(*p, around)) {
+            return Fit::Fault;
         }
         Fit::Unclear(ORIGIN_OPEN)
     }

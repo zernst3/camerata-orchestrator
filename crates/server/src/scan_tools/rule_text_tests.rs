@@ -137,3 +137,54 @@ fn prefer_const_speaks_only_about_a_codebase_that_mixes_the_habits() {
         3
     );
 }
+
+#[test]
+fn semgrep_rows_on_correct_code_are_left_out_and_the_traced_fault_stays() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("a.py"),
+        "subprocess.run(\"ls -la\", shell=True)\n\
+         cur.execute(f\"SELECT * FROM t LIMIT {int(n)}\")\n\
+         cur.execute(\"SELECT * FROM t WHERE a = '\" + q + \"'\")\n\
+         with open(path) as f: pass\n",
+    )
+    .unwrap();
+    let row = |id: &str, line| {
+        let id = format!("camerata.security.{id}");
+        preview_finding("me/app", ScanTool::Semgrep, "a.py", line, &id, "error", "m")
+    };
+    let kept = fit_rows_to_rule_texts(
+        dir.path(),
+        vec![
+            row("subprocess-shell-true", 1),
+            row("taint-sql-injection-python", 2),
+            row("taint-sql-injection-python", 3),
+            row("sql-string-concat-python", 3),
+            row("path-traversal-python", 4),
+        ],
+    );
+    let kept: Vec<(usize, bool)> = kept.iter().map(|f| (f.line, f.needs_review)).collect();
+    assert_eq!(kept, [(3, false), (3, true)]);
+}
+
+/// The text search holds what it can't see; the taint search has followed the value.
+#[test]
+fn a_traced_row_answers_what_a_held_row_of_the_same_rule_left_open() {
+    let code = "def f(name):\n    cur.execute(f\"SELECT * FROM t WHERE a = '{name}'\")\n";
+    let mut floor = crate::onboard::audit_content("me/app", "a.py", code);
+    assert_eq!(floor.len(), 1, "{floor:#?}");
+    assert!(floor[0].needs_review);
+    let detail = floor[0].detail.clone();
+    let row = |id: &str| preview_finding("me/app", ScanTool::Semgrep, "a.py", 2, id, "error", "m");
+    let mut held = row("camerata.security.sql-string-concat-python");
+    hold_for_review(&mut held, "x");
+    crate::dedup_scan_previews(&mut floor, vec![held]);
+    assert!(floor[0].needs_review, "a second open row answers nothing");
+    crate::dedup_scan_previews(
+        &mut floor,
+        vec![row("camerata.security.taint-sql-injection-python")],
+    );
+    assert!(!floor[0].needs_review);
+    assert_eq!(floor[0].confidence, None);
+    assert!(detail.starts_with(&floor[0].detail) && !floor[0].detail.contains("reader"));
+}

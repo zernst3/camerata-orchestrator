@@ -47,6 +47,8 @@ mod binary_types_tests;
 #[cfg(test)]
 mod compiled_types_tests;
 #[cfg(test)]
+mod floor_text_fit_tests;
+#[cfg(test)]
 mod git_reads_tests;
 #[cfg(test)]
 mod system_map_saved_tests;

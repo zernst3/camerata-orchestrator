@@ -131,6 +131,7 @@ fn names_a_credential(name: &str) -> bool {
         "key",
         "credential",
         "auth",
+        "client",
     ]
     .iter()
     .any(|w| name.contains(w))

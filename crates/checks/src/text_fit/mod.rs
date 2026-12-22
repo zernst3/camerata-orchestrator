@@ -58,6 +58,9 @@ impl Fit {
     }
 }
 
+/// A longer file is data or a bundle: its rows stay as the tool reported them.
+const MAX_PARSED_BYTES: usize = 1_000_000;
+
 /// One file, parsed once and asked about many rows.
 pub struct FileText<'s> {
     path: &'s str,
@@ -69,7 +72,9 @@ pub struct FileText<'s> {
 impl<'s> FileText<'s> {
     pub fn new(path: &'s str, source: &'s str) -> Self {
         let lang = lang_for_path(path);
-        let tree = lang.and_then(|lang| parse(lang, source));
+        let tree = lang
+            .filter(|_| source.len() <= MAX_PARSED_BYTES)
+            .and_then(|lang| parse(lang, source));
         FileText {
             path,
             source,

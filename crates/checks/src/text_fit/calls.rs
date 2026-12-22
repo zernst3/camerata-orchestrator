@@ -41,13 +41,20 @@ fn keyword<'a>(scope: &Scope<'a, '_>, call: Node<'a>, name: &str) -> Option<Node
         .child_by_field_name("value")
 }
 
-/// The enclosing function's text, or the file's at the top level.
+/// The enclosing function's text. At the top level it is the statement's: the file holds other
+/// code beside it.
 fn around<'s>(scope: &Scope<'_, 's>, node: Node) -> &'s str {
     let function = ancestors(node).find(|n| {
         n.kind().contains("function") && !n.kind().ends_with("type")
             || n.kind() == "method_definition"
     });
-    function.map_or(scope.file.source, |f| scope.file.text(f))
+    let statement = || {
+        ancestors(node)
+            .take_while(|n| n.parent().is_some())
+            .last()
+            .unwrap_or(node)
+    };
+    scope.file.text(function.unwrap_or_else(statement))
 }
 
 // ── SEC-NO-COMMAND-INJECTION-1 ───────────────────────────────────────────────

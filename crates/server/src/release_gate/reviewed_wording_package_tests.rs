@@ -237,7 +237,7 @@ fn guard_report() -> ScanReport {
             .to_string(),
     )];
     let armed: std::collections::HashSet<&str> =
-        [camerata_checks::supabase::rls_checker::RULE_RLS_POLICY_DISABLED]
+        [camerata_checks::supabase::rls_checker::RULE_RLS_ENABLED]
             .into_iter()
             .collect();
     let detector_rows = crate::onboard::architectural::audit_architectural(
@@ -248,7 +248,7 @@ fn guard_report() -> ScanReport {
     );
     assert!(
         detector_rows.iter().any(|f| f.rule_id
-            == camerata_checks::supabase::rls_checker::RULE_RLS_POLICY_DISABLED
+            == camerata_checks::supabase::rls_checker::RULE_RLS_ENABLED
             && f.detail.contains("storage.objects")),
         "anti-vacuity: the checker's platform-managed table row is in the report: {detector_rows:#?}"
     );
