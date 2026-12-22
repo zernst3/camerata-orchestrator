@@ -38,7 +38,7 @@ fn open_tree() -> Stack {
     reach_saved_queue(&stack);
     // The bridge reads the focus again on the window's focus event.
     stack.js("window.dispatchEvent(new Event('focus'))");
-    stack.click("#review-open", "Review");
+    stack.open_review();
     stack.wait_text(".triage-tab", "Tree");
     stack.wait_for(
         "the Tree's timer control",
@@ -310,7 +310,7 @@ fn a_row_and_a_group_decided_in_the_tree_save_their_review_time_and_undo_takes_i
     // The Flat view (the Queue tab) feeds the same log: its decision adds rows, and the Tree's
     // record is neither reset nor counted again.
     let before = log["review_rows"].as_object().map_or(0, |o| o.len());
-    stack.click(".kind-tab", "Queue");
+    stack.open_queue_tab();
     stack.wait_for(
         "the deviation rule's header",
         "T.count('.queue-hdr[data-rule=\"API-1\"]') > 0",

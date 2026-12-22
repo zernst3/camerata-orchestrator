@@ -46,6 +46,7 @@ fn report() -> crate::onboard::ScanReport {
             unrecognized_types: vec![(".zzz".to_string(), 1)],
             excluded_never_read: Vec::new(),
             symlink: Vec::new(),
+            submodule: Vec::new(),
             name_not_text: Vec::new(),
             sizes: &sizes,
             file_cap: crate::onboard::files::HARD_CAP_FILES,
@@ -157,6 +158,36 @@ fn the_coverage_sheet_carries_both_groups_and_the_general_rules_lines() {
              inspection), 1 of a file type not recognized."
         ),
         "{summary}"
+    );
+}
+
+/// A submodule that was not fetched has its own row on the Not checked sheet, by path.
+#[test]
+fn a_submodule_that_was_not_fetched_has_a_row_with_its_path() {
+    let mut list = SkippedFileList::default();
+    list.push(
+        REPO,
+        "libs/shared".to_string(),
+        crate::scan_ledger::SkipReason::Submodule,
+    );
+    let skipped_totals = list.totals();
+    let (skipped_files, _) = list.finish();
+    let mut report = report();
+    report.ledger.record_input(ScanInputFacts {
+        skipped_files,
+        skipped_totals,
+        ..ScanInputFacts::default()
+    });
+    let rows = rows_starting(&workbook(report), v::NOT_CHECKED, v::GAP_FILE_NOT_READ);
+    let row = rows
+        .iter()
+        .find(|r| r.iter().any(|c| c == "libs/shared"))
+        .unwrap_or_else(|| panic!("not named: {rows:?}"));
+    assert!(
+        row.contains(
+            &"a Git submodule that was not fetched; none of its files were read".to_string()
+        ),
+        "{row:?}"
     );
 }
 

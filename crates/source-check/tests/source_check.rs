@@ -441,6 +441,74 @@ async fn report_counts_and_lists_cover_every_state() {
     assert_eq!(report.rules_internal_sources_only[0].id, "R-INTERNAL");
 }
 
+/// Sonar closed its public rules website. Its old addresses still answer, with a notice and no rule.
+#[tokio::test]
+async fn a_page_of_a_closed_site_is_dead_although_it_answers() {
+    const NOTICE: &str = "https://www.sonarsource.com/products/sonarqube/rules/";
+    let moved_to = |to: &str| FetchOutcome::Ok {
+        final_url: to.to_string(),
+        redirected: true,
+        body: None,
+        truncated: false,
+    };
+    let cited = [
+        // Redirected to the notice, answering in place and the notice itself, which is what
+        // somebody would cite who follows the redirect.
+        (
+            "https://rules.sonarsource.com/csharp/RSPEC-1/",
+            moved_to(NOTICE),
+        ),
+        ("https://Rules.SonarSource.com/java/RSPEC-2/", ok_page("")),
+        (NOTICE, ok_page("")),
+        // A cited address of any other site that ends at the notice.
+        ("https://short.example/s1", moved_to(NOTICE)),
+        // The publisher's other pages and a site whose name only looks alike still work.
+        ("https://www.sonarsource.com/blog/a", ok_page("")),
+        (
+            "https://www.sonarsource.com/products/sonarqube/",
+            ok_page(""),
+        ),
+        ("https://rules.sonarsource.com.example/a", ok_page("")),
+        (
+            "https://moved.example/a",
+            moved_to("https://moved.example/b"),
+        ),
+    ];
+    let urls: Vec<&str> = cited.iter().map(|(url, _)| *url).collect();
+    let set = rules(&[("R-1", &urls)]);
+    let (report, sidecar) = run_check(
+        &set,
+        &MapFetcher::new(&cited),
+        &SourceHashes::default(),
+        &cfg("2026-12-22"),
+    )
+    .await;
+
+    let dead: Vec<&str> = report.dead.iter().map(|f| f.url.as_str()).collect();
+    assert_eq!(
+        dead,
+        [
+            "https://Rules.SonarSource.com/java/RSPEC-2/",
+            "https://rules.sonarsource.com/csharp/RSPEC-1/",
+            "https://short.example/s1",
+            NOTICE,
+        ]
+    );
+    let c = &report.counts;
+    assert_eq!((c.ok, c.redirected, c.dead), (3, 1, 4));
+    assert!(
+        report
+            .redirected
+            .iter()
+            .all(|f| f.url == "https://moved.example/a"),
+        "the report never advises to cite the notice"
+    );
+    assert_eq!(sidecar.entries[NOTICE].link, LinkState::Dead);
+    let text = render_text(&report);
+    assert!(text.contains("DEAD LINKS (4)"), "{text}");
+    assert!(text.contains("its publisher closed this site"), "{text}");
+}
+
 #[tokio::test]
 async fn the_text_report_leads_with_counts_is_date_stamped_and_lists_the_findings() {
     let set = rules(&[("R-DEAD", &["https://dead.example/a"]), ("R-NONE", &[])]);

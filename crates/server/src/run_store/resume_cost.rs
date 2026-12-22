@@ -16,11 +16,18 @@
 //!   saved when the run started ([`crate::cost_checkpoint::CheckpointPlan::save_preflight`]).
 //!   The agent finder's plan also gives the stages after the finder their own figures (#891,
 //!   `CheckpointPlan::later_stages`): a group review or fix part still open is priced at its
-//!   figure less what its stored calls cost, so a run with nothing stored, or one partly finished,
-//!   reads "up to" the whole remaining cost. Its calibration, alternatives and detail parts call
-//!   no model (the finder rates and writes each finding itself) and are not model work. What no
-//!   figure made before the run can count, the rule fit judge and the duplicate check while the
-//!   finder is still to run, is named in [`ResumeEstimate::not_in_figure`].
+//!   figure less what its stored calls cost, scaled by the problems the finder found against the
+//!   problems the pre-flight assumed, as the live cost checkpoint scales them
+//!   ([`crate::cost_checkpoint::scaled_later_stages_usd`]), so a run with nothing stored, or one
+//!   partly finished, reads "up to" the whole remaining cost. Fractional pieces count as the
+//!   fraction they are; while the finder is open with no problem found yet the pre-flight
+//!   assumption stands; once its Scan part is done and it found no problem, a later stage with no
+//!   stored calls is "not needed". The basis states the real problem count and the projection
+//!   separately in whole numbers. Its calibration, alternatives and
+//!   detail parts call no model (the finder rates and writes each finding itself) and are not
+//!   model work. What no figure made before the run can count, the rule fit judge and the
+//!   duplicate check while the finder is still to run, is named in
+//!   [`ResumeEstimate::not_in_figure`].
 //!   Calls to send again are priced at the average of the stored ones. Work nothing prices is
 //!   named in [`ResumeEstimate::not_priced`] and the figure says it leaves it out: a stage that
 //!   has not run is never shown as costing $0.00. An estimate that is not known does not refuse
@@ -33,8 +40,11 @@ use std::path::Path;
 
 use serde::Serialize;
 
+use crate::ai_audit::agent_finder::run::StoredPiece;
+
 use super::journal::{entry_replays, stored_batch_payments, CallEntry, CallFile, StoredResponse};
 use super::{read_json, PartKind, PartRecord, PartStatus, RunRecord};
+use crate::cost_checkpoint::{ReportCheck, ReportCheckFigure};
 
 /// A figure below this is nothing (half a cent: the figures are shown to the cent).
 const NOTHING_USD: f64 = 0.005;
@@ -159,6 +169,10 @@ pub(crate) struct StoredFinder {
     pub joints_usd: f64,
     /// The model of each line that cannot be priced.
     pub unpriced: Vec<String>,
+    /// How many problems the finished pieces found, when every finished piece recorded its
+    /// count. `None` when no piece finished or a line predates the count, so the pre-flight
+    /// assumption stands instead of scaling to zero or to an unknown number.
+    pub problems_found: Option<usize>,
 }
 
 /// What one line of the finder's checkpoint is, read from its key.
@@ -202,6 +216,14 @@ pub(crate) fn pieces_text(pieces: f64) -> String {
     text.trim_end_matches('0').trim_end_matches('.').to_string()
 }
 
+/// The problems a stored finder piece line's text records, when it has the count. Reads the
+/// same [`StoredPiece`] the finder writes, so the field name has one definition.
+pub(super) fn line_problems(text: &str) -> Option<usize> {
+    serde_json::from_str::<StoredPiece>(text)
+        .ok()
+        .and_then(|p| p.problems)
+}
+
 /// What the agent finder's stored pieces in `dir` cost: the finder keeps each finished piece (and
 /// its joints call) in its stage checkpoint (`checkpoints/finder_<repo>.jsonl`), never under
 /// `calls/`, and a resume replays every one of them onto the meter as resumed usage. So the
@@ -216,6 +238,8 @@ pub(crate) fn pieces_text(pieces: f64) -> String {
 /// little high, never low.
 pub(crate) fn stored_finder(dir: &Path) -> StoredFinder {
     let mut out = StoredFinder::default();
+    let mut problems_sum = 0usize;
+    let mut problems_known = true;
     let checkpoints = crate::checkpoint::checkpoint_dir_of(dir);
     let Ok(entries) = std::fs::read_dir(&checkpoints) else {
         return out;
@@ -245,6 +269,10 @@ pub(crate) fn stored_finder(dir: &Path) -> StoredFinder {
             let kind = finder_line(&line.key);
             if let FinderLine::Piece(share) = kind {
                 out.pieces += share;
+                match line_problems(&line.text) {
+                    Some(n) => problems_sum += n,
+                    None => problems_known = false,
+                }
             }
             match (cost, kind) {
                 (Some(c), FinderLine::Joints) => out.joints_usd += c,
@@ -253,6 +281,9 @@ pub(crate) fn stored_finder(dir: &Path) -> StoredFinder {
                 (None, _) => out.unpriced.push(line.model.clone()),
             }
         }
+    }
+    if out.pieces > 0.0 && problems_known {
+        out.problems_found = Some(problems_sum);
     }
     out
 }
@@ -451,8 +482,62 @@ fn part_finished(record: &RunRecord, kind: PartKind, repo: &str) -> bool {
     parts.peek().is_some() && parts.all(|p| p.status == PartStatus::Done)
 }
 
+/// A problem count with its noun: "1 problem found", "9 problems found".
+fn problems_found_text(found: usize) -> String {
+    if found == 1 {
+        "1 problem found".to_string()
+    } else {
+        format!("{found} problems found")
+    }
+}
+
+/// How the basis words the scaling of the later stages, with whole problem counts: the real
+/// count and the projection separately while the finder is open, or the real count alone once it
+/// has finished.
+fn scaling_basis(
+    assumed: usize,
+    found: usize,
+    pieces_done: f64,
+    pieces_planned: f64,
+    finder_finished: bool,
+) -> String {
+    let done = pieces_text(pieces_done);
+    let planned = pieces_text(pieces_planned);
+    if found == 0 && !finder_finished {
+        return format!(
+            "0 problems found in {done} of {planned} pieces so far, so the pre-flight assumption \
+             of {assumed} stands"
+        );
+    }
+    let found_text = problems_found_text(found);
+    if pieces_done <= 0.0 {
+        return format!("{found_text}, against {assumed} assumed");
+    }
+    if !finder_finished {
+        // Rounded up so the whole number stated never falls below the projection used.
+        let expected = (found as f64 * pieces_planned / pieces_done).ceil() as u64;
+        return format!(
+            "{found_text} in {done} of {planned} pieces, about {expected} expected, against \
+             {assumed} assumed"
+        );
+    }
+    format!("{found_text} in {done} of {planned} pieces, against {assumed} assumed")
+}
+
 /// What a resume of `record` would cost, from the stored files of `dir`.
 pub(crate) fn estimate_remaining(dir: &Path, record: &RunRecord) -> ResumeEstimate {
+    estimate_remaining_with_finder_pieces(dir, record).0
+}
+
+/// [`estimate_remaining`] beside the agent finder's pieces still to run at the cost of the
+/// stored ones, in US dollars (`None` when the run is not an agent finder run or kept no plan).
+/// The batch gate counts this part of the estimate for an agent finder resume (#926): the
+/// stages after the finder are held by their own stage checks, and a later stage's pre-flight
+/// figure must not refuse the finder's batches.
+fn estimate_remaining_with_finder_pieces(
+    dir: &Path,
+    record: &RunRecord,
+) -> (ResumeEstimate, Option<f64>) {
     let mut stored = 0usize;
     let mut again = 0usize;
     let mut stored_calls_usd = 0.0f64;
@@ -465,7 +550,16 @@ pub(crate) fn estimate_remaining(dir: &Path, record: &RunRecord) -> ResumeEstima
     // What the stored calls of each (kind, repo) cost: a stage the pre-flight priced as a whole
     // has that much of its figure paid already.
     let mut paid_by_part: Vec<(PartKind, String, f64)> = Vec::new();
+    // What each report-wide check has paid, the calls it owes again and whether a later stage
+    // has sent a call (so the check's own pass is over).
+    let mut paid_by_check: Vec<(ReportCheck, f64)> = Vec::new();
+    let mut owed_by_check: Vec<ReportCheck> = Vec::new();
+    let mut finder_called = false;
+    let mut group_review_called = false;
     for file in call_files(dir) {
+        finder_called |= file.kind == PartKind::Scan;
+        group_review_called |=
+            file.kind == PartKind::GroupReview || file.check == Some(ReportCheck::DuplicateCheck);
         for entry in file.entries.values() {
             if entry_replays(entry, file.kind) {
                 stored += 1;
@@ -473,6 +567,7 @@ pub(crate) fn estimate_remaining(dir: &Path, record: &RunRecord) -> ResumeEstima
                     stored_calls_usd += paid;
                     priced_calls += 1;
                     paid_by_part.push((file.kind, file.repo.clone(), paid));
+                    paid_by_check.extend(file.check.map(|check| (check, paid)));
                 }
             } else if !part_finished(record, file.kind, &file.repo) {
                 // A call that came back unusable or failed is owed again only while its part
@@ -480,6 +575,7 @@ pub(crate) fn estimate_remaining(dir: &Path, record: &RunRecord) -> ResumeEstima
                 // request): the entry is a superseded first try and owes nothing.
                 again += 1;
                 owed.push((file.kind, file.repo.clone()));
+                owed_by_check.extend(file.check);
             }
         }
     }
@@ -512,6 +608,16 @@ pub(crate) fn estimate_remaining(dir: &Path, record: &RunRecord) -> ResumeEstima
         .filter(|_| agent_finder)
         .map(|p| p.later_stages.clone())
         .unwrap_or_default();
+    // The report-wide checks (the rule fit judge, the duplicate check and the clone judge) are no
+    // part of the run plan. The first two are owed while the finder or the group review is open,
+    // and scale with the problems found like the later stages; the clone judge runs before the
+    // finder, so it is owed only while no finder piece is stored. Each is owed less what its
+    // stored calls paid, and not at all once a later stage has sent a call.
+    let report_checks: Vec<crate::cost_checkpoint::ReportCheckFigure> = plan
+        .as_ref()
+        .filter(|_| agent_finder)
+        .map(|p| p.report_checks.clone())
+        .unwrap_or_default();
     let later_of = |kind: PartKind, repo: &str| {
         later
             .iter()
@@ -525,6 +631,30 @@ pub(crate) fn estimate_remaining(dir: &Path, record: &RunRecord) -> ResumeEstima
     } else {
         plan.as_ref()
             .map(|p| (p.pieces as f64 - finder.pieces).max(0.0))
+    };
+    // The stages after the finder scale by the problems the finder found against the problems
+    // the pre-flight assumed, through the same function the live cost checkpoint uses. A stored
+    // piece that recorded no count leaves the pre-flight figure unscaled, never free.
+    let assumed_problems = plan
+        .as_ref()
+        .filter(|_| agent_finder)
+        .and_then(|p| p.assumed_problems);
+    let planned_pieces = plan.as_ref().map_or(0.0, |p| p.pieces as f64);
+    let pieces_done = finder.pieces;
+    // The finder is finished only when its Scan part is done as well as its stored pieces
+    // reaching the plan: stored pieces at or above the plan while the Scan part is still open do
+    // not mean the finder has finished.
+    let finder_finished = !scan_open && planned_pieces > 0.0 && pieces_done >= planned_pieces;
+    let finder_found_no_problems = finder_finished && finder.problems_found == Some(0);
+    let later_scale = |full: f64| {
+        crate::cost_checkpoint::scaled_later_stages_usd(
+            full,
+            assumed_problems,
+            finder.problems_found,
+            pieces_done,
+            planned_pieces,
+            finder_finished,
+        )
     };
 
     let estimate = |usd: f64, not_priced: Vec<String>, basis: String| ResumeEstimate {
@@ -550,7 +680,7 @@ pub(crate) fn estimate_remaining(dir: &Path, record: &RunRecord) -> ResumeEstima
         stored_usd: spend.usd,
         stored_unpriced: spend.unpriced_sentence(),
         basis,
-        not_in_figure: if agent_finder && scan_open {
+        not_in_figure: if agent_finder && scan_open && report_checks.is_empty() {
             vec![
                 "the rule fit judge and the duplicate check (their calls are known only once the \
                  finder has named its findings)"
@@ -563,19 +693,75 @@ pub(crate) fn estimate_remaining(dir: &Path, record: &RunRecord) -> ResumeEstima
     };
 
     if open.is_empty() && again == 0 {
-        return estimate(
-            0.0,
-            Vec::new(),
-            "no work that calls a model remains".to_string(),
+        return (
+            estimate(
+                0.0,
+                Vec::new(),
+                "no work that calls a model remains".to_string(),
+            ),
+            None,
         );
     }
     let average = (priced_calls > 0).then(|| stored_calls_usd / priced_calls as f64);
     let again_usd = again as f64 * average.unwrap_or(0.0);
     // A call owed again in a part the pre-flight priced whole is in that part's figure.
+    // A rule fit or duplicate check call owed again is in that check's figure when the plan
+    // carries one and the check still has a figure left to count.
+    let checks_open = open
+        .iter()
+        .any(|p| matches!(p.kind, PartKind::Scan | PartKind::GroupReview));
+    // What is left of a report-wide check: `None` when it owes nothing by the plan,
+    // `Some(None)` when its model has no list price.
+    let check_left = |figure: &ReportCheckFigure| -> Option<Option<f64>> {
+        let before_finder = figure.check == ReportCheck::CloneJudge;
+        // While the finder is open, the later checks have new findings to read.
+        let over = match figure.check {
+            ReportCheck::CloneJudge => finder_called,
+            ReportCheck::RuleFit => group_review_called && !scan_open,
+            ReportCheck::DuplicateCheck => false,
+        };
+        let pending = if before_finder {
+            scan_open && finder.pieces <= 0.0
+        } else {
+            checks_open && !finder_found_no_problems
+        };
+        if over || !pending {
+            return None;
+        }
+        let paid: f64 = paid_by_check
+            .iter()
+            .filter(|(check, _)| *check == figure.check)
+            .map(|(_, usd)| usd)
+            .sum();
+        let Some(full) = figure.usd else {
+            return Some(None);
+        };
+        let full = if before_finder {
+            full
+        } else {
+            later_scale(full)
+        };
+        // A figure under a cent counts while nothing is paid. Once something is, less than a
+        // cent over it is nothing left.
+        let left = full - paid;
+        (left > 0.0 && (paid <= 0.0 || left >= NOTHING_USD)).then_some(Some(left))
+    };
+    let again_in_checks = owed_by_check
+        .iter()
+        .filter(|check| {
+            report_checks
+                .iter()
+                .any(|f| f.check == **check && check_left(f).is_none())
+        })
+        .count();
     let again_outside_plan = owed
         .iter()
-        .filter(|(kind, repo)| later_of(*kind, repo).is_none())
-        .count();
+        .filter(|(kind, repo)| {
+            (*kind != PartKind::Other || report_checks.is_empty())
+                && later_of(*kind, repo).is_none()
+        })
+        .count()
+        + again_in_checks;
 
     // The run's own pre-flight estimate, less everything already spent. The engine finder's
     // covers the whole run. The agent finder's is priced part by part below instead, from its plan:
@@ -583,19 +769,22 @@ pub(crate) fn estimate_remaining(dir: &Path, record: &RunRecord) -> ResumeEstima
     if let Some(full) = record.estimate_usd.filter(|_| !agent_finder) {
         let left = full - spend.usd;
         if left >= NOTHING_USD {
-            return estimate(
-                left.max(again_usd),
-                Vec::new(),
-                format!(
-                    "projected at API prices from the run's own pre-flight estimate of \
-                     ${full:.2}, {}; {} stage(s) had not finished",
-                    if spend.usd < NOTHING_USD && spend.unpriced.is_empty() {
-                        "nothing of it spent yet".to_string()
-                    } else {
-                        format!("less the ${:.2} already spent", spend.usd)
-                    },
-                    open.len()
+            return (
+                estimate(
+                    left.max(again_usd),
+                    Vec::new(),
+                    format!(
+                        "projected at API prices from the run's own pre-flight estimate of \
+                         ${full:.2}, {}; {} stage(s) had not finished",
+                        if spend.usd < NOTHING_USD && spend.unpriced.is_empty() {
+                            "nothing of it spent yet".to_string()
+                        } else {
+                            format!("less the ${:.2} already spent", spend.usd)
+                        },
+                        open.len()
+                    ),
                 ),
+                None,
             );
         }
     }
@@ -620,8 +809,10 @@ pub(crate) fn estimate_remaining(dir: &Path, record: &RunRecord) -> ResumeEstima
         }
     }
     // The stages after the agent finder, each at its pre-flight figure less what its stored
-    // calls already cost (#891). A part whose stored calls cost its whole figure or more is named
-    // as not priced: it is still open, so its cost left is unknown, not nothing.
+    // calls already cost (#891). A part whose stored calls cost its scaled figure or more is
+    // named as not priced: it is still open, so what is left cannot be estimated, not nothing.
+    // Once the finder has finished with no problem, a later stage with no stored calls is not
+    // needed at all and shows no dollar figure.
     let mut later_usd = 0.0f64;
     let mut later_priced: Vec<String> = Vec::new();
     for p in open.iter().filter(|p| p.kind != PartKind::Scan) {
@@ -630,6 +821,7 @@ pub(crate) fn estimate_remaining(dir: &Path, record: &RunRecord) -> ResumeEstima
         };
         match figure.usd {
             Some(full) => {
+                let full = later_scale(full);
                 let paid: f64 = paid_by_part
                     .iter()
                     .filter(|(kind, repo, _)| {
@@ -639,13 +831,29 @@ pub(crate) fn estimate_remaining(dir: &Path, record: &RunRecord) -> ResumeEstima
                     .sum();
                 let left = full - paid;
                 if left < NOTHING_USD {
-                    // The part is open, so work is left, but its stored calls already cost its
-                    // whole pre-flight figure: what is left is not known. Never priced at $0.00.
-                    not_priced.push(format!(
-                        "{} (its stored calls already cost its whole pre-flight figure, so what is \
-                         left is not known)",
-                        part_label(p)
-                    ));
+                    if paid <= 0.0 && finder_found_no_problems {
+                        not_priced.push(format!(
+                            "{} (not needed: the finder found no problems)",
+                            part_label(p)
+                        ));
+                    } else if paid > 0.0 {
+                        // The part is open, so work is left, but its stored calls already cost
+                        // the scaled figure or more: what is left cannot be estimated. Never
+                        // priced at $0.00.
+                        not_priced.push(format!(
+                            "{} (it has already cost more than the scaled figure, so what is left \
+                             cannot be estimated)",
+                            part_label(p)
+                        ));
+                    } else {
+                        // The scaled figure itself is below a cent with nothing paid: still not
+                        // free while the part may run.
+                        not_priced.push(format!(
+                            "{} (the scaled figure leaves less than a cent, so what is left cannot \
+                             be estimated)",
+                            part_label(p)
+                        ));
+                    }
                 } else {
                     later_usd += left;
                     later_priced.push(part_label(p));
@@ -658,14 +866,36 @@ pub(crate) fn estimate_remaining(dir: &Path, record: &RunRecord) -> ResumeEstima
             )),
         }
     }
+    for figure in &report_checks {
+        match check_left(figure) {
+            Some(Some(left)) => {
+                later_usd += left;
+                later_priced.push(figure.check.label().to_string());
+            }
+            Some(None) => not_priced.push(format!(
+                "{} (its model {} has no list price)",
+                figure.check.label(),
+                figure.model
+            )),
+            _ => {}
+        }
+    }
     if !later_priced.is_empty() {
         usd += later_usd;
+        let scaled = match (assumed_problems, finder.problems_found) {
+            (Some(assumed), Some(found)) if assumed > 0 => format!(
+                ", {}",
+                scaling_basis(assumed, found, pieces_done, planned_pieces, finder_finished)
+            ),
+            _ => String::new(),
+        };
         basis.push(format!(
-            "{} at ${later_usd:.2}, projected at API prices by the pre-flight",
+            "{} at ${later_usd:.2}, projected at API prices by the pre-flight{scaled}",
             join_and(&later_priced)
         ));
     }
     let mut finder_priced = false;
+    let mut finder_pieces_usd: Option<f64> = None;
     if agent_finder && scan_open {
         let per_piece = if finder.pieces > 0.0 {
             Some((finder.pieces_usd / finder.pieces, "of the stored ones"))
@@ -676,7 +906,9 @@ pub(crate) fn estimate_remaining(dir: &Path, record: &RunRecord) -> ResumeEstima
         match (finder_pieces_to_run, per_piece) {
             (Some(pieces), Some((each, whence))) => {
                 let joints = plan.as_ref().map_or(0.0, |p| p.joints_usd);
-                usd += pieces * each + joints;
+                let pieces_usd = pieces * each;
+                finder_pieces_usd = Some(pieces_usd);
+                usd += pieces_usd + joints;
                 basis.push(format!(
                     "{} finder piece(s) at ${each:.4} each, {whence}, and the joints call(s) at \
                      ${joints:.2}",
@@ -688,6 +920,9 @@ pub(crate) fn estimate_remaining(dir: &Path, record: &RunRecord) -> ResumeEstima
                 "the finder's pieces still to run (the run kept no plan of its pieces)".to_string(),
             ),
         }
+    }
+    if agent_finder && !scan_open {
+        finder_pieces_usd = Some(0.0);
     }
     // A part with no call owed again (it never started, or it failed before it stored one) has
     // nothing to average; only a pre-flight figure prices it, and none is left.
@@ -730,5 +965,126 @@ pub(crate) fn estimate_remaining(dir: &Path, record: &RunRecord) -> ResumeEstima
     if basis.is_empty() {
         basis.push("nothing the run stored or recorded prices it".to_string());
     }
-    estimate(usd, not_priced, basis.join("; "))
+    (
+        estimate(usd, not_priced, basis.join("; ")),
+        finder_pieces_usd,
+    )
+}
+
+/// The estimate a resume hands the batch gate (#926): what the run already spent (the stored
+/// replies, as the spend limit counts them) plus the resume's estimate of the work that remains
+/// ([`ResumeEstimate::usd`]). The gate subtracts everything spent
+/// ([`crate::ai_audit::UsageMeter::batch_refusal_reason`]), so at the start of the resume it
+/// counts exactly that remaining estimate, and less as the resume spends. The remaining estimate
+/// comes from the run's saved pre-flight estimate ([`super::RunRecord::estimate_usd`], #852):
+/// for the engine finder that figure less everything spent. For the agent finder,
+/// [`super::RunStore::resume_batch_hint`] passes the finder's pieces still to run at the cost of
+/// the stored ones, so the later stages' pre-flight figures do not refuse the finder's batches;
+/// those stages have their own stage checks. A new run hands the gate its own pre-flight figure,
+/// on the command line and in the app.
+///
+/// `batch` says the resume will submit Message Batches (its scan mode is Batch and it calls a
+/// model). Under a spend limit such a resume FAILS CLOSED when the saved estimate is missing (a run
+/// saved before #852, or one whose pre-flight could not price it) or cannot be read (not a finite
+/// figure of zero or more): the work that remains could not be counted against the limit, and a
+/// submitted batch cannot be taken back, so the resume is refused before any model call with the
+/// sentence this returns. With no limit, or no batch, there is nothing to hold.
+pub fn batch_hint(
+    saved: Option<f64>,
+    remaining: &ResumeEstimate,
+    max_cost_usd: Option<f64>,
+    batch: bool,
+) -> Result<Option<f64>, String> {
+    let readable = saved.filter(|usd| usd.is_finite() && *usd >= 0.0);
+    if let (Some(cap), true, None) = (max_cost_usd, batch, readable) {
+        let what = match saved {
+            None => "is missing".to_string(),
+            Some(usd) => format!("cannot be read (it holds {usd})"),
+        };
+        return Err(format!(
+            "This inspection was not resumed: it sends its model calls as Message Batches \
+             under a ${cap:.2} spend limit, and the estimate saved with it {what}, so the \
+             limit could not be checked against the work that remains before a batch is \
+             submitted. A submitted batch cannot be cancelled cheaply. Nothing was sent to a \
+             model. Start it again as a new inspection, which saves an estimate of its own."
+        ));
+    }
+    Ok(readable.map(|_| remaining.stored_usd + remaining.usd))
+}
+
+impl super::RunStore {
+    /// [`batch_hint`] for this run: the estimate its resume hands the batch gate, or the refusal.
+    /// The one function the command line's `--resume` and the app's **Run what remains** call.
+    /// For the agent finder it counts the finder's pieces still to run at the cost of the stored
+    /// ones (#926), not the later stages' pre-flight figures.
+    pub fn resume_batch_hint(
+        &self,
+        max_cost_usd: Option<f64>,
+        batch: bool,
+    ) -> Result<Option<f64>, String> {
+        let record = self.record();
+        let (mut remaining, finder_pieces_usd) =
+            estimate_remaining_with_finder_pieces(self.dir(), &record);
+        // For the agent finder the gate counts the finder's pieces still to run at the cost of
+        // the stored ones, not the later stages' pre-flight figures (#926). The stages after the
+        // finder have their own stage checks.
+        if let Some(usd) = finder_pieces_usd {
+            remaining.usd = usd;
+        }
+        batch_hint(record.estimate_usd, &remaining, max_cost_usd, batch)
+    }
+}
+
+#[cfg(test)]
+mod batch_hint_tests {
+    use super::*;
+
+    /// A resume estimate of `usd` for the work that remains, after `stored_usd` already spent.
+    fn remaining(stored_usd: f64, usd: f64) -> ResumeEstimate {
+        ResumeEstimate {
+            remaining: vec!["acme/one (not started)".to_string()],
+            calls_stored: 3,
+            calls_to_send_again: 0,
+            agent_finder: true,
+            finder_pieces_stored: 2.0,
+            finder_pieces_to_run: Some(1.0),
+            usd,
+            not_priced: Vec::new(),
+            stored_usd,
+            stored_unpriced: None,
+            basis: String::new(),
+            spend_limit_usd: None,
+            not_in_figure: Vec::new(),
+        }
+    }
+
+    /// The gate counts the resume's estimate of the work that remains, not the saved figure less
+    /// the spend: an agent finder run's saved figure covers its finder stage only, priced at API
+    /// prices, so $203 saved with $3.30 spent leaves the $0.50 the resume estimate says remains,
+    /// not $199.70 (the full size rehearsal's case).
+    #[test]
+    fn the_gate_counts_the_estimate_of_what_remains() {
+        let hint = batch_hint(Some(203.44), &remaining(3.30, 0.50), Some(5.25), true).unwrap();
+        let hint = hint.expect("a saved estimate gives a hint");
+        assert!((hint - 3.80).abs() < 1e-9, "{hint}");
+    }
+
+    /// Under a limit, a batch resume with no readable saved estimate is refused; without a limit
+    /// or without batches nothing is refused.
+    #[test]
+    fn a_batch_resume_under_a_limit_fails_closed_without_a_readable_saved_estimate() {
+        let left = remaining(0.0, 0.0);
+        for (saved, says) in [
+            (None, "is missing"),
+            (Some(-3.0), "cannot be read (it holds -3)"),
+            (Some(f64::NAN), "cannot be read (it holds NaN)"),
+        ] {
+            let why = batch_hint(saved, &left, Some(1.0), true).unwrap_err();
+            assert!(why.contains(says), "{why}");
+            assert!(why.contains("$1.00 spend limit"), "{why}");
+            assert!(why.contains("Nothing was sent to a model"), "{why}");
+            assert_eq!(batch_hint(saved, &left, None, true), Ok(None));
+            assert_eq!(batch_hint(saved, &left, Some(1.0), false), Ok(None));
+        }
+    }
 }

@@ -31,7 +31,9 @@ pub(crate) use onboarding::*;
 pub use project_context::*;
 pub(crate) use project_limits::*;
 pub use projects::*;
-pub(crate) use review_routes::{load_review_corpus, load_review_corpus_strict, review_routes};
+pub(crate) use review_routes::{
+    load_review_corpus_strict, review_corpus_with_problem, review_routes, CorpusProblem,
+};
 pub(crate) use rewrite_advisory_route::rewrite_advisory_routes;
 pub use runs::*;
 pub use scan::*;

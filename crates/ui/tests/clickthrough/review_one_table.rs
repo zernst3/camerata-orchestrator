@@ -674,11 +674,7 @@ fn reach_saved_queue_any(stack: &Stack) {
     stack.wait_text(".pg-card-name", "Acme Portal");
     stack.click("[data-test='open-project']", "");
     stack.click("button", "Continue where you left off");
-    stack.wait_for(
-        "the saved inspection's Queue tab",
-        "T.all('.kind-tab').some(e => e.textContent.includes('Queue'))",
-    );
-    stack.click(".kind-tab", "Queue");
+    stack.open_queue_tab();
     stack.wait_for("a rule header", "T.count('.queue-hdr') > 0");
 }
 

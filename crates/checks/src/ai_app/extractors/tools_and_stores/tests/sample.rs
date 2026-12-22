@@ -85,6 +85,7 @@ fn every_planted_460_case_holds_in_the_sample_app() {
     let repo = RepoView {
         spec: "acme/acme-ai-sample",
         files: &files,
+        highlight_budget: crate::extract::highlight_budget::HighlightBudget::unhurried(),
     };
     let inv = model_call_inventory(&repo, AiAppDomain::Armed).expect("armed gives a map");
     assert!(inv.unread.is_empty(), "{:?}", inv.unread);

@@ -63,10 +63,10 @@ described in `docs/ARCHITECTURE.md` that does not exist yet.
 
 | Crate | Binary / Lib | One-line purpose |
 |---|---|---|
-| `camerata-api-types` | lib | Pure serde wire-contract leaf. DTOs shared across every layer (uow/project/lifecycle/llm-response/credentials/model-registry/workitems/stories/run/governance). Zero `camerata-*` dependencies (only `serde`/`serde_json`/`chrono`/`thiserror`). |
+| `camerata-api-types` | lib | Pure serde wire-contract leaf. DTOs shared across every layer (uow/project/lifecycle/llm-response/credentials/model-registry/workitems/stories/run/governance/system-map). Zero `camerata-*` dependencies (only `serde`/`serde_json`/`chrono`/`thiserror`). |
 | `camerata-core` | lib | Orchestrator brain: roles, tasks, DAG, coordination. Makes ZERO model calls. Defines the shared traits (`GovernanceGateway`, `AgentDriver`, `CheckRunner`) the rest of the stack depends on. |
 | `camerata-app-core` | lib | Framework-agnostic backend domain types + pure state transitions (`RUST-HEADLESS-CORE-1`); no `axum` dependency. Depends on `camerata-api-types`. |
-| `camerata-ui-core` | lib | Framework-agnostic UI logic + state (`RUST-HEADLESS-CORE-1`); no `dioxus` dependency. Holds the `GovDevState` TEA model (governed-dev poll/change-detection). Depends on `camerata-api-types`. |
+| `camerata-ui-core` | lib | Framework-agnostic UI logic + state (`RUST-HEADLESS-CORE-1`); no `dioxus` dependency. Holds the `GovDevState` TEA model (governed-dev poll/change-detection) and the `console_nav` navigation model (section 10f). Depends on `camerata-api-types`. |
 | `camerata-llm` | lib | The `LlmPort` seam (renamed from `Completer`, relocated out of `camerata-server`): the `Llm` Anthropic transport, `OpenRouterCompleter`, `build_completer` + fallback chain, the batch path, the credential store, model registry, rate limiter, usage ledger. Depends only on `camerata-api-types`. |
 | `camerata-intake` | lib | PO-mode intake form schema + LeadEngineer (architect-abstracted second level). |
 | `camerata-gateway` | lib + bin (`camerata-gateway`) | Layer-1 real-time governance gate. A Rust MCP server; also usable in-process. |
@@ -169,6 +169,17 @@ When you run `cargo run -p camerata-ui`:
    localhost HTTP/WebSocket (today via raw `reqwest` calls from `crates/ui`,
    not yet through the typed `camerata-client`). The cockpit never calls
    backend crates directly.
+   The outermost layer of the router (`request_origin::guard`) decides who is answered, for every
+   route and for the WebSocket ones too: the `Host` must name this machine (`127.0.0.1`,
+   `localhost`, `[::1]`) or the address the server was told to listen on, an `Origin` must be the
+   app window's own (`APP_ORIGINS`) and `Sec-Fetch-Site` must not say that another site made the
+   request. The app's own calls, the command line and the MCP server send neither header. Anything
+   else gets a `403` with `"refused": "not_the_app"` and the route does not run. The server has no
+   login. On an address other machines can reach, whoever reaches it and names it by that address
+   or by a name of this machine is answered (told to listen on `0.0.0.0`, it does not answer to the
+   machine's other addresses), so keep it on the loopback address.
+   A page the app shows and did not write is not the app: the mockup preview is a frame with an
+   empty `sandbox`, so its page runs no script and has no origin of its own.
 3. When a governed run is triggered, the orchestrator inside `camerata-server`
    spawns short-lived `claude -p` subprocesses (one per task/role), each locked
    to the MCP governance gate.
@@ -248,17 +259,17 @@ rules) is the conceptual backbone for the enforcement tables in §5a:
 | Rule ID | Keys off | What it denies |
 |---|---|---|
 | `GOV-1` | path | Writes whose path contains the substring `"forbidden"`. |
-| `SEC-NO-PATH-ESCAPE-1` | path | Writes with a `..` traversal segment or a `.git`/`.ssh` directory component (segment-split, not substring). |
+| `SEC-NO-PATH-ESCAPE-1` | path | Writes with a `..` traversal segment or a `.git`/`.ssh` directory component (segment-split, not substring, in any letter case). |
 | `SEC-NO-SECRET-FILES-1` | path (filename) | Writing a real `.env`, private-key files (`.pem`/`.key`/`.p12`/`.pfx`/`id_rsa`/etc.), or keystores. |
 | `SEC-NO-HARDCODED-SECRETS-1` | content | Hardcoded credential literal: GitHub tokens (`ghp_`/`gho_`/`ghu_`/`ghs_`/`github_pat_`), Slack tokens (`xox[baprs]-`), AWS keys (`AKIA`), OpenAI/Stripe `sk-` keys, Google API keys (`AIza`), PEM private-key headers, a long opaque literal assigned to a secret-named identifier or wallet key material (a 64-hex key next to wallet vocabulary, a BIP-39 phrase, a Solana keypair byte array, an encrypted keystore; see "Wallet key material" below). Uses a `OnceLock<Regex>` compiled once. |
 | `SEC-NO-RAW-SQL-CONCAT-1` | content | SQL built via string concatenation or format interpolation; requires DML keyword + confirming SQL clause + interpolation marker to fire. |
-| `ARCH-NO-SECRETS-IN-URL-1` | content | A URL carrying a secret in its query string (`api_key`/`token`/`secret`/`password`/`access_token`). |
+| `ARCH-NO-SECRETS-IN-URL-1` | content | A URL carrying a secret in its query string (`api_key`/`token`/`secret`/`password`/`access_token`). A `token` filled from a variable in a reset, verify, confirm, invite, magic or sign-in link is left to the reviewer; a literal token there is still caught. |
 | `SEC-NO-PRIVATE-KEY-1` | content | PEM private-key block header (RSA, EC, DSA, OPENSSH, PGP, PKCS#8). |
 | `SEC-NO-VENDOR-TOKEN-1` | content | High-precision vendor credential token shapes: AWS `AKIA`/`ASIA`, GitHub `gh*_`, Slack `xox*-`, Stripe `sk_live_`, Google `AIza*`, Anthropic `sk-ant-`. |
 | `SEC-NO-SECRET-FILE-1` | path | Writing a path whose name marks it as secret-bearing (`.pem`, `.p12`, `.pfx`, `.key`, `.jks`, `.keystore`, `id_rsa`/`dsa`/`ecdsa`/`ed25519`, real `.env` files). Companion to `SEC-NO-SECRET-FILES-1` for the brownfield audit. |
 | `SEC-NO-DISABLED-TLS-1` | content | Content that disables TLS verification (`verify=False`, `rejectUnauthorized:false`, `InsecureSkipVerify:true`, `NODE_TLS_REJECT_UNAUTHORIZED=0`, `CURLOPT_SSL_VERIFYPEER false/0`). |
 | `SEC-NO-UNSAFE-DESERIALIZATION-1` | content | An unsafe deserialization call on untrusted input: Python `yaml.load` without `SafeLoader`/`FullLoader`, `yaml.unsafe_load`, `pickle.load`/`loads`; PHP `unserialize()`; Ruby `Marshal.load`/`restore`; .NET `BinaryFormatter`/`NetDataContractSerializer`/`LosFormatter`/`ObjectStateFormatter`. Java deserialization is a known gap (too many false positives without AST context). |
-| `SEC-NO-CAMERATA-CONFIG-1` | path | Any `gated_write` target whose path contains a `.camerata` segment (split on `/` and `\`). Protects the SSOT manifest and all operator config from agent edits. See §3 SSOT manifest. |
+| `SEC-NO-CAMERATA-CONFIG-1` | path | Any `gated_write` target whose path contains a `.camerata` segment (split on `/` and `\`, in any letter case). Protects the SSOT manifest and all operator config from agent edits. See §3 SSOT manifest. |
 | `SEC-NO-GIT-STATE-MUTATION-1` | content | File content containing a git command that mutates working-tree state (`git stash`, `git reset --hard`, `git clean -f/-d`, `git checkout -- ` / `git checkout .`, `git rebase`, `git restore`, `git worktree remove`). Agents have no shell access but could encode these in a script. |
 
 The **deterministic floor** is the seven `SEC-*`/`ARCH-*` content and path rules:
@@ -1459,6 +1470,67 @@ holds the run's meter and, while the call runs, reads the stream records the cal
 (`system`, a rate limit status) do not. A call still waiting on the provider does not count
 either, so a hung or silent call still reads as a stall.
 
+A single turn counts as activity while it streams (#984). `camerata_llm::TurnProgress`
+(`crates/llm/src/turn_progress.rs`) is told each time a content event of a turn's stream arrives
+(`is_content_event`: `message_start`, `content_block_start`, `content_block_delta`,
+`content_block_stop` and `message_delta`), at most once a second (`TURN_PROGRESS_GAP`). An `Llm`
+carries one when it is built `with_turn_progress`: the command line leg tells it on the records that
+restart its own idle window (those events as `stream_event` records, an `assistant` record, the
+`result`), and the API leg on the same server-sent events (`SseAccumulator::noting`). A `ping`, a
+`system` record or a rate limit status never counts. The scan job's model client carries a watcher
+that moves the job's clock (`JobStore::watch_turns`, in `start_audit_job`), so a stage after the
+finder that writes for minutes in one turn stays active; each agent finder call does too, through
+the run's meter (`UsageMeter::turn_progress`) on both transports. The finder's API transport sends
+each turn with `stream: true` for this (`post_anthropic_body_streamed`,
+`api_agent_driver/anthropic_wire/finder_stream.rs`): `MessageFold` folds the events into the very
+message a plain reply carries (text, thinking with its signature, redacted thinking, tool calls with
+their input), and an event the fold cannot read faithfully (a delta of an unknown kind, a tool input
+that is not JSON) fails the turn as a bad reply rather than drop part of it. A stream that breaks or
+ends after `message_start` is `AnthropicPostError::StreamBroken`: it may have been billed, so the
+finder counts it once at the request's cost ceiling, as a reply that timed out, and sends it again.
+An `error` event before `message_start` is read as the status the provider answers it with (an
+`overloaded_error` as a 529), so it is waited out the same way. One after `message_start` is
+`AnthropicPostError::StreamError`, which keeps the error type and the status a plain answer of that
+type comes with: it may have been billed, so the finder counts it once at the request's cost
+ceiling as it does a broken stream, but it is retried by its type exactly as a plain answer with
+that status is. An `overloaded_error` waits on the overload schedule and a `rate_limit_error` as a
+429, never under the long network wait; the attempt record carries the type, which makes the wait
+one the provider asked for (below). A server error (an `api_error`, read as a 500) is retried as
+its 5xx and keeps the long network wait after the schedule, as a plain 500 does.
+
+A wait the provider asked for counts as activity too, and the live view says so (#948). When the
+finder's API transport waits out a rate limit (a 429, or an error named `rate_limit_error`) or an
+overload (a 529 or a 503, or an error named `overloaded_error`), read from the failed attempt's
+record by `provider_asked_to_wait` in `FinderControl::on_wait`, `UsageMeter::provider_wait_started`
+marks the job active with the liveness label "paused: rate limited" and starts a provider wait on
+it, `UsageMeter::note_paused` marks it again every 15 seconds while the wait lasts (`PAUSE_TICK` in
+`agent_finder/api_agent.rs`), and the job is touched again when the wait ends, so the stall window
+counts from the retry. A provider wait (`JobStore::provider_wait_started`,
+`crates/server/src/jobs/provider_wait.rs`) is a mark with the wait's end on the runtime's clock
+(`tokio::time::Instant`, which never jumps with the wall clock) and its reason, held by a
+`ProviderWaitGuard` that removes it when the wait ends or a stop drops the wait mid-way. Each wait
+holds its own mark, because the finder's pieces wait in parallel. The job poll
+(`GET /api/onboard/audit/job/:id`) serves the one whose retry comes first as `provider_wait`:
+`reason` (`rate_limit` or `overload`), `retry_in_ms` (the time left at the poll, zero once due)
+and `until_ms` (the poll's wall clock plus that). While it is present the live view
+(`ScanResults`) shows `provider_wait_line` ("Waiting on the provider's rate limit, retrying in
+3m", "Waiting out a provider overload, retrying in 45s") in place of the stall warning; once the
+poll serves none, the stall warning reads `idle_ms` as before. A stage waiting on a batch follows
+the same rule: `sleep_or_cancel` in `ai_audit/stage_batch.rs` calls `JobStore::note_paused` on each
+tick and holds a provider wait (`rate_limit`) for the whole hold, which covers a 429 and an
+overload the stage paces like one. A wait for a network that is down, or after another server
+error, is neither activity nor a provider wait. On the command line backend the `claude` program
+waits out a rate limit itself and prints only rate limit statuses meanwhile, which do not count, so
+a long wait there still reads as a stall (reading those statuses for the same line is #1100).
+Tests: `jobs/provider_wait.rs` (the marks), `api_agent_progress_tests.rs` (the finder's waits on a
+paused clock: the poll's wait 100 seconds into a 300 second `retry-after`, a mid-stream overload, the
+attempt record and the ceiling count), `stage_batch_tests.rs` (the batch hold), `live_scan_view_tests.rs`
+(the poll route), `crates/ui/src/cockpit/scan/provider_wait_tests.rs` (the real inspection screen:
+the line in place of the warning, the warning back once no wait is served) and
+`crates/ui/tests/clickthrough_live_scan_view.rs` (a scripted 429 asking for eight seconds, waited
+out for real: the line comes up, counts down, goes once the retry is sent and no stall warning
+shows; the rehearsal wire's `hiccup_wait_secs` makes its 429 wait real).
+
 ### Stall policy: alert vs. cancel
 
 `StallPolicy` (defined in `crates/server/src/`) is keyed off `RunKind`:
@@ -1828,6 +1900,8 @@ not escalate. This replaced the old hardcoded option-id string matching.
 - **Deterministic backstop (per-rule, optional).** For a mechanically detectable condition a detector
   may run post-task. Only `AGENTIC-NO-TEST-TAMPER-1` has one today (`crates/server/src/test_tamper.rs`:
   `detect_test_tampering` + `test_tamper_escalation`, which reads the rule's own spec — field-driven).
+  It reports an existing test or fixture that was modified (a binary one too), deleted, or moved or
+  renamed, at its old path.
 
 **Pause = checkpoint + escalation.** On a HARD-PAUSE, `execute_dev_implement_run`
 (`crates/server/src/dev_implement_run.rs`) persists a `Checkpoint` (`crates/server/src/checkpoint.rs`:
@@ -1841,7 +1915,11 @@ human's action: Approve/Amend call `resume_governed_run`, which re-spawns the im
 checkpoint's worktree with the human's translated directive injected into grounding (so the agent
 continues, not restarts), marking the checkpoint resumed once-only; Reject reverts the worktree and
 stops. Both fresh-start and resume go through one shared `spawn_brownfield_dev_run` helper, so they
-cannot drift.
+cannot drift. The resumed run is compared with the checkpoint's `base_commit`, the paused run's first
+base, so work saved in a snapshot before the pause stays in the compared change; a second pause hands on
+the same base (#1628). An Approve of the test-change guard's own pause accepts the test changes as they
+are when the run resumes: the guard stops again only for a test changed after that. An Amend accepts
+none of them.
 
 **Reject reverts COMMITTED snapshots too (LIFECYCLE-12).** The bounce loop makes a `camerata:
 snapshot` COMMIT per iteration, so discarding only uncommitted changes would leave the agent's work on
@@ -2498,6 +2576,19 @@ Tool-missing and unrouted notes become `CoverageNote { tool, message }` entries 
 `ScanReport.coverage_notes` — a separate UI section, NOT findings rows. This
 separates scan-coverage information from actual violations.
 
+**The unrouted note.** `scan_tools::unrouted_note(rule)` is the one producer: "`<RULE>` was not
+checked in this inspection: no tool here checks it and the AI review did not run on it."
+`unrouted_note_rule` reads the id back (it also reads the wording of a report saved before the
+rewording). A note is only true when the ledger shows the rule as not run in its repo, so
+`ScanReport::seal` runs `scan_tools::notes_the_ledger_backs` over `coverage_notes` once the ledger
+is complete: a rule the ledger shows as run in the note's repo (an entry with no repo speaks for
+every repo; a note with no repo is backed by any run entry) loses its note, and a rule with no
+entry or a not-run entry keeps it. The client export applies the same function
+(`report_export::tool_coverage_disclosures_for`), so the app and the export carry the same notes,
+and the release gate's `tool_claim` reads the filtered notes. `group_by_tool` never sends a rule
+that `mechanical_gate::detector_channel` answers without a corpus (a floor, a gateway arm, a
+checker, semgrep or the clone advisory) to `ungrouped`, so those rules get no note at all.
+
 `Finding` and `ProposedRule` are the output shapes. Both the deterministic and AI
 audit tiers emit the same shapes so the cockpit table renders them uniformly.
 
@@ -2533,7 +2624,7 @@ so a stack without AI use serializes as before.
 |---|---|---|
 | An AI library in a dependency file | `package.json` (all four dependency sections), `requirements*.txt`, `pyproject.toml` (`[project]`, optional dependencies, dependency groups, Poetry, uv), `Pipfile`, `go.mod`, `Cargo.toml`, `pom.xml`, `build.gradle`, `build.gradle.kts`, `build.sbt`, `.csproj`, `.fsproj`, `.vbproj`, `Directory.Packages.props`, `Gemfile` | The package name equals a library in the reviewed lists (model SDKs, agent frameworks, vector stores, Hugging Face, the MCP SDKs), or sits under a stated prefix such as `@langchain/` or `langchain-`. The file is parsed first, so a package called `openai-notes`, a keyword, a comment or a `[[source]] name` never counts. A library found only in dev dependencies arms the family, and one found in a single sub-folder of a monorepo arms the whole repo (owner defaults, 2026-11-27). |
 | A Deno import of a model SDK | Source files, `deno.json`, `deno.jsonc`, import maps | An `npm:`, `jsr:`, `esm.sh`, Skypack, unpkg, jsDelivr or `deno.land/x` specifier naming a library in the same list. A `jsr:` name counts when it is in `JSR_PACKAGES` (official JSR names that differ from npm, such as `@openai/openai`) or is a scoped name from the npm list (`@anthropic-ai/sdk`, `@langchain/core`). This is the signal for Supabase edge functions, which have no `package.json` entry. |
-| A call to a model provider host | String literals in `.ts`, `.tsx`, `.js`, `.jsx`, `.mjs`, `.cjs`, `.mts`, `.cts`, `.py`, `.rb`, `.php`, `.go`, `.rs`, `.java`, `.kt`, `.cs`, `.swift`, `.dart`, `.c`, `.cpp`, `.h` | A literal holds a host from `PROVIDER_HOSTS` (OpenAI, Anthropic, Google, Mistral, Cohere, Groq, Together, Perplexity, DeepSeek, xAI, Fireworks, Cerebras, DeepInfra, AI21, Voyage, Jina, Replicate, OpenRouter, Hugging Face inference, Azure OpenAI, Vertex AI, Bedrock). Each row of the table names the provider's API documentation as its source. Comments, Python triple-quoted blocks and documentation files never count. |
+| A call to a model provider host | String literals in `.ts`, `.tsx`, `.js`, `.jsx`, `.mjs`, `.cjs`, `.mts`, `.cts`, `.py`, `.rb`, `.php`, `.go`, `.rs`, `.java`, `.kt`, `.cs`, `.swift`, `.dart`, `.c`, `.cpp`, `.h` | A literal holds a host from `PROVIDER_HOSTS` (OpenAI, Anthropic, Google, Mistral, Cohere, Groq, Together, Perplexity, DeepSeek, xAI, Fireworks, Cerebras, DeepInfra, AI21, Voyage, Jina, Replicate, OpenRouter, Hugging Face inference, Azure OpenAI, Vertex AI, Bedrock). Each row of the table names the provider's API documentation as its source and, since #723, the provider that runs the host (none for Azure OpenAI, Vertex AI and Bedrock, the customer's own cloud deployments), which the call map reads through `provider_host_of` (6u1). Comments, Python triple-quoted blocks and documentation files never count. |
 
 Which kind of dependency a signal is: `devDependencies`, Pipfile `[dev-packages]`, Python
 dependency groups, `[tool.uv] dev-dependencies`, Poetry's `dev-dependencies` and `group.*`
@@ -2588,6 +2679,8 @@ Nothing from them reaches a model prompt in the audit: its calibration line abou
 shape uses `detect_stack` over the files the audit holds, so it names the frameworks of the
 inspected files only (the report's stack does show `AI app`). The project grounding the in-project agents receive (`grounding::render_repo_digest`)
 reads the repo from disk and does name `AI app` from an unread file.
+It quotes the README and the agent files at the root only when they are the repository's own files,
+never through a link.
 
 Not detected, and to be named in the AI coverage statement (#725): a model reached through a proxy
 host this table does not list, a library imported in source with no dependency-file entry, a
@@ -2607,6 +2700,97 @@ first landed with #371).
 row but no corpus folder yet, because their first rule has not landed. A listed domain is exempt
 from the "no witness names a missing domain" gate; a test fails when its folder appears, which is
 the reminder to delete the exemption. It is empty now: `ai-app` left it with #371.
+
+### The system map: the saved format (`api_types::system_map`, #1674)
+
+What an app is made of, how the parts connect and what the code does not show, plus the review
+that follows the app's main paths over it (#1675). `ScanReport::system_map` and
+`ScanReport::architecture_review` hold them. Data only: neither is a finding and no count of
+findings reads them.
+
+- **No map is not an empty map.** Both fields are an `Option` that is `None` for an inspection saved
+  before they existed, and such a report is saved again without the keys. An empty map means that
+  the code was read and holds none of these parts.
+- **Ids** (`PartId`, `ServiceId`) say what a part is and never who uses it. A part's id is made of
+  its kind, its repository, the folder it is made in, its system and its name (`PartKey`). The table
+  in `system_map/ids.rs` says what may change in an app without changing an id: the file and the
+  line, a second service that starts to use the part, a second place that makes it, the order of the
+  files and the services around it. `ID_VERSION` changes with the rule, and ids are compared only
+  within one version.
+- **Whatever is saved, the inspection opens.** A map or a review from a newer build, or a damaged
+  one, never closes the inspection around it: what can be read is shown, an entry says why the rest
+  is not, and the saved value is written back unchanged (`system_map/saved.rs`). So a map that was
+  read like that is not for changing.
+- **Open words.** Every kind and every reason is one word in JSON. A word this build does not know
+  is kept (`UnknownWord`) and written back. A new kind needs no new version, because a map says which
+  kinds it looked for (`looked_for`) and a later build says `not_looked_for` for the others. Every
+  other change of the shape bumps `SCHEMA_VERSION` or, in the review, `REVIEW_SCHEMA_VERSION`.
+- **`SystemMap::new` and `ArchitectureReview::new` are the ways to make them.** The first puts
+  everything in one order, so one repository gives the same bytes on every run, and joins one part
+  or one link that is found twice (`also_at` names the other places). Both refuse an unknown id, a
+  path or a service folder outside its repository, a name that is empty and a line 0.
+- **`not_determined`** holds what the code does not show, each entry with a reason, a place and how
+  many places it stands for. `not_determined_total()` is the number to state. A reader never shows a
+  map without it.
+- **`Link::from`** is always the part whose code makes the connection, so a link's place is in the
+  repository of `from`. A job `handles` a message; the message does not point to the job.
+
+### The system map: reading the parts (`checks::system_map`, #1674)
+
+`system_map(&[RepoView])` makes the map from the code alone: no model, no network, no clock. It
+reads the parts below. Connections and server addresses are a later step, and the inspection does
+not call it before they are there.
+
+| Part | Read from |
+|---|---|
+| Services | `package.json`, `pyproject.toml`, `requirements*.txt`, `Pipfile` and `Dockerfile`: a folder is a service when its files say it runs. A folder with a package file that does not run is shared code and its files belong to no service. |
+| Screens | The Next.js app and pages routers, also of several apps below one package file |
+| Tables | The migrations of each package, through `supabase::timeline`, and Prisma schemas with their `@@schema` |
+| Buckets | `insert into storage.buckets` and `supabase/config.toml` |
+| Jobs | `vercel.json`, the Cloudflare settings (`wrangler.toml`, `wrangler.json` or `wrangler.jsonc`) with each environment, the `schedule` of a GitHub workflow and `cron.schedule` in SQL |
+| Outside services | The libraries a file imports and the addresses in its requests, through the one table in `outside.rs`. A host that is not in the table is shown by its name. |
+
+- **Nothing is silent.** A language, a framework or a file that is not read, a name that is put
+  together while the app runs and everything past a limit is one `not_determined` entry with its
+  reason, first place and count. A framework is found by its package, so an app built with one that
+  is not read never looks like an app with no screens.
+- **Parts that are named in code** (`libraries.rs`): tables of an ORM, queues and timers, file stores
+  and the schedules of other platforms are not read. Each library is said once for each service with
+  its kind, from the package file or, when none names it, from the first import. Add a row there for
+  one more and take the row out when a reader for it is there. A client of a database, such as
+  Prisma, is said only when no file names its tables.
+- **What of a SQL file is run** (`history.rs`): a file in a migrations or schema folder is run whole,
+  but for the half that takes it back. Any other script makes tables and removes none, and what it
+  would remove is said. The quotes of MySQL and SQL Server are read.
+- **The tools of migrations** (`tools.rs`): `TOOLS` has one row for each tool, with how it writes the
+  half that takes back (below a comment, in a file of its own or in code) and how it sorts its files.
+  goose, sqlx and Flyway count (`10_drop.sql` runs after `2_orders.sql`), rambler, bun and Prisma
+  sort by text. The tool only matters when the two orders differ. Then its comments, its package, its
+  crate or its Go module tell it. When nothing does or two tools disagree, the files run by number
+  and the folder is said to be `file_not_read` with its path. The same holds for a folder whose
+  names tell no order. Below a comment that speaks of taking back in a way that is not in the table
+  nothing is removed, and that is said too. Changes written in code are said with the name of the
+  tool. `supabase/migrations` and `prisma/migrations` have no half that takes back, so every line
+  there goes forward. To add a tool, add a row and its test in `tests/tools.rs`: a row without a test
+  fails `every_tool_of_the_table_has_a_test`.
+- **A module of the app is no company.** `import square` is Square only when no file of that name
+  stands where the import would find it, or when a package file names the library. When both could be
+  meant it says `more_than_one_fits`.
+- **`build::Builder` is the only way in.** It keeps a secret out of every name (the part stays and
+  a `secret_left_out` entry says so), cuts a long name and joins a second sighting of one part.
+- **What goes into an id** is the folder of the nearest package file (`Services::folder_of`), the
+  system and the name. The service comes from who uses the part and is worked out last.
+  `databases.rs` says which database the tables of a folder live in: migrations, a Prisma schema
+  and the Supabase folder of one package are one database, so a table that two of them name is one
+  part with both places. ClickHouse beside them is another database. The system goes into the id only
+  when it is not the main one of its folder, so one more file changes the id of no table.
+- **What nobody looks for yet is said.** `looked_for()` in `mod.rs` lists the kinds this module
+  reads. Add a kind there together with its reader.
+- **Bounded.** 20,000 parts and 5,000 different gaps for one repository (`limits.rs`). Work is
+  counted in steps, and a test holds the steps for 20,000 files.
+- **To name one more outside service**, add a row to `COMPANIES` with its packages and its hosts. A
+  library that is not in the table is not named, because the code does not say that it talks to a
+  company.
 
 ### Blockchain client, Anchor program and the general rules line (#855, #856 story 1)
 
@@ -2654,6 +2838,19 @@ every other repo's rows, so one repo's images never push another repo's skipped 
 nobody has listed, out of the PDF's capped list. A
 tracked name that is not UTF-8 and of no recognized type is named under the name-not-text
 reason, never silent.
+
+A Git submodule that was not fetched is named by path (`SkipReason::Submodule`,
+`onboard/submodules.rs`), wherever it is, in a never-read folder such as `vendor/` too. The index
+says which paths are submodules. A folder that is no git checkout and the submodules of a fetched
+submodule are read from `.gitmodules`. A submodule counts as fetched when its folder holds anything
+but `.git`; it is then read like any other folder. One the exclusion list names, itself or through
+a pattern for its files, is "excluded by agreement". It counts as one file in the totals.
+
+**What a crash may say (`crash_text.rs`).** The text of a panic can quote the text the code was
+working on. A failed job, a report note and a refusal show it only when it is a literal of the
+program (`of_payload`); a task that did not finish is described by `of_join`, never by its
+`JoinError`, whose text holds the panic's. The server and the CLI print a crash on the console as
+the place in Camerata's code and that same text (`keep_off_the_console`).
 
 ### `ai_audit.rs` — LLM architectural audit
 
@@ -2837,6 +3034,21 @@ into one row) looks exactly like a detection miss. Five guarantees were added on
   non-transitive and order-dependent. A finding now joins a group when it
   pair-merges with ANY member; every wrong-fusion guard still applies per pair,
   and group formation stays deterministic (greedy, first-seen order).
+
+**A first inspection obeys no request for silence.** `client_suppressions::find` lists every place in
+the client's repository that asks a check to stay quiet: `camerata:allow` waivers, the baseline file,
+the tools' own comments (`nosemgrep`, `noqa`, `eslint-disable` and `eslint <rule>: ...`,
+`allow(clippy::...)`) and the files that steer a tool (`.semgrepignore`, `osv-scanner.toml`,
+`clippy.toml` and a `.cargo/config.toml` with compiler flags).
+The tools do not obey them: ruff runs with `--ignore-noqa`, semgrep with `--disable-nosem`, eslint
+with `--no-inline-config` and clippy with `--force-warn`, an empty `RUSTFLAGS` and a settings folder
+of our own (`CLIPPY_CONF_DIR`), and those files are left out of the private copy the tools run on.
+The ledger keeps the counts for each repository and kind (`client_suppression_totals`), the first 50
+places of each (`client_suppression_places`) and which tool ran where (`preview_tools_ran`). Only
+what speaks to a check that ran on that repository is counted, since a check that did not run
+overruled nothing, and a repository looked at again replaces its own record. `json/inspection.json`
+lists the first 100 places and says how many more there are; the package's counts sentence names the
+first ten by path, line and kind. Semgrep's own built-in ignore list still applies.
 
 **Suppression (the baseline ratchet):** a finding is suppressed when it matches an
 accepted-debt record; only `Active` findings drive gate enforcement. `suppression.rs`
@@ -3116,7 +3328,7 @@ tools (`run_one_tool`, `ruff_args`, `semgrep_args`, `clippy_args`, the client-to
 `DISABLE_SEMGREP_ENV_VAR`). Every item is re-exported from `scan_tools`, so a
 `scan_tools::<item>` path names it wherever it lives.
 
-Mechanical rules stay out of the AI review (above), but Camerata still gives the
+Mechanical rules reach the AI review too, and Camerata also gives the
 architect a deterministic read on them at scan time: for EACH selected mechanical
 rule that is scan-runnable (mechanical AND NOT `layer3_only`), `run_scan_tools`
 runs the rule's OWN tool itself with a Camerata-supplied config and folds the
@@ -3232,7 +3444,8 @@ enforced gate hit) and its detail carries "NOT enforced until wired into CI." Th
 CI story still has to wire the rule for the gate to block on it.
 
 **Graceful, never a false clean.** A missing tool or unparseable output yields a
-`CoverageNote` ("Could not preview X — enforces once wired"), NOT a finding row.
+`CoverageNote` (a failed tool names itself; a rule no tool checks gets the unrouted note only when the
+ledger shows it not run), NOT a finding row.
 **CodeQL and paid cloud tiers never preview** — they are `layer3_only`;
 `split_scannable_rules` filters them out of its PREVIEW partition (that is the
 only thing that function partitions on any more, see "Mechanical and architectural
@@ -4134,7 +4347,8 @@ every model-calling stage already receives, so no stage signature grew. The
 stage writes one concrete fix per finding, and every fix it writes is re-checked
 (identifier grounding, non-contradiction, no methodology leak) before it ships, so it
 is the stage where a cheaper model risks the least. Its model is decided in one place,
-`ai_audit::resolve_fix_model`, in this order:
+`camerata_api_types::project::resolve_fix_model` (re-exported as
+`ai_audit::resolve_fix_model`), in this order:
 
 1. an explicit fix model: the project's `fix` step model (`StepModels::fix`, set from
    the desktop app's helper-agent model list or `POST /api/projects/:id/step-models`
@@ -4151,6 +4365,29 @@ override the switch. The spend-limit check (`models_the_run_will_use`) resolves 
 fix model through the same function, so the model checked for a price is the model
 called. `claude-haiku-5-5` is priced in the model registry, so a spend-limited run with
 no explicit fix model is admitted and its fix spend is counted at Haiku 5.5 rates.
+The `fix_on_haiku` setting is `EfficiencyConfig::fix_on_haiku`, now defined in
+`camerata-api-types::efficiency` and re-exported as `camerata_server::efficiency`. The
+screen never reads that variable: `GET /api/models/registry` carries one additive
+`fix_model` field, the model the server resolves for the active project through
+`camerata_api_types::project::resolved_fix_model_for_project` (the project's raw step
+model strings, the resolver and the server's setting, with a blank result resolved to
+`DEFAULT_MODEL`). The screen names and prices only that reported model, so the two
+cannot disagree while the server reports the field. A missing field fails closed: no
+fix stage price, and "Fix stage model unknown, so the fix stage is not priced." (the
+agent figure also says the fix stage is not in the figure because its model is unknown).
+With the measure off the reported model is the calibration model, else the scan model. A
+blank Calibration setting with the measure off makes the run pass `Some("")` as the
+calibration model, so the resolver returns blank and the run falls back to
+`DEFAULT_MODEL` (Claude Sonnet 5.5), not the scan model; the screen names and prices
+that same model. A fix model with no list price reads "not priced" rather than $0.00.
+Tests: `ui-core/src/scan/stage_effort_tests.rs`
+(`fix_model_follows_the_fix_on_haiku_setting`), `crates/api-types/src/efficiency.rs`
+(`the_estimate_fix_model_follows_the_efficiency_setting_and_blank_calibration`),
+`crates/ui/src/cockpit/scan/estimate_stage_tests.rs`
+(`with_the_haiku_fix_switch_off_the_screen_names_the_fix_model_and_prices_it`,
+`the_screen_follows_the_servers_fix_model_when_the_app_setting_disagrees`,
+`a_missing_server_fix_model_says_unknown_and_prices_no_fix_stage`,
+`a_blank_calibration_setting_with_the_switch_off_names_the_runs_fix_model`).
 
 The model is a parameter of `generate_fix_specifics` and `run_fix_specifics_round`
 (`fix_model`), never read from the environment inside them. **Effort:** Haiku 5.5
@@ -5103,11 +5340,13 @@ workbook) goes through `dep_audit::client_note_text`, which first applies the
 #557 rewrite (`client_note_message`) and then names the note's repository in
 every "did not run" form: "dependency audit (osv-scanner) did not run on
 acme/api", and "did not run on acme/api: no network" for a reason the engine
-owns. A one-repo package names its repository too, as the "found no lockfiles
-in" and "timed out after N s for" notes already do. A note stored before notes
-carried their repository keeps "this repo" in a one-repo package; in a package
-of several it reads "did not run on one of the repos in this inspection", never
-a guessed repository. Pinned by `release_gate/dep_note_repo_tests.rs`.
+owns. The engine list keeps "no network" for reading older stored notes; no
+current code writes it. A one-repo package names its repository too, as the
+"found no lockfiles in" and "timed out after N s for" notes already do. A note
+stored before notes carried their repository keeps "this repo" in a one-repo
+package; in a package of several it reads "did not run on one of the repos in
+this inspection", never a guessed repository. Pinned by
+`release_gate/dep_note_repo_tests.rs`.
 
 The other `osv-scanner` notes name their repository the same way in a package of
 several repositories (#893). A run that did happen can leave three notes that do
@@ -5123,6 +5362,18 @@ of the repos in this inspection: " among several. The notes that already name
 their repository ("found no lockfiles in", "timed out after N s for" and the
 #591 "did not run on") get no second name. Pinned by
 `release_gate/other_osv_note_repo_tests.rs`.
+
+**Requirements lines that leave the repository.** A requirements file can include another
+(`-r`, `-c` and their long forms). `dep_audit::outside_includes::blank_in` reads the requirements
+files of the private copy before `osv-scanner` starts and every file they include. A line that could
+start an include for any reader becomes `-r` and a plain relative path that stays in the repository,
+or an empty line: its file is outside (a path that climbs past the root, an absolute path, a home
+folder path or a URL) or its path holds a character that readers take differently (a quote, a
+backslash, a `#`). Line numbers do not move and the checkout is never changed. The audit's note then
+reads "A requirements file names a file outside the repository or by a path that is not plain, which
+is not read, so the packages listed there were not checked:
+app/requirements.txt.", takes the "In acme/api: " prefix like the notes above and is never read as a
+clean audit. If the files cannot be checked the audit does not run and says so.
 
 The code tools' private-copy note (`scan_mirror::MIRROR_NOTE_TOOL`, the files
 that could not be copied into the private copy semgrep, eslint, ruff and clippy
@@ -5530,7 +5781,10 @@ comparison logic is production code the export tests call. A refusal is a `GateF
 nothing. The PDF-only route checks `data.json` before Typst runs.
 
 `camerata release-gate <zip>` runs the same checks over a zip on disk (exit 0 clean, 3 blocked, 2
-could not run); build with `--features pdf-text` to check the PDF's rendered text too. The
+could not run); build with `--features pdf-text` to check the PDF's rendered text too. A standalone
+audit (`audit_zip`) and the PDF-only check (`check_pdf_data`) run the operator path check with no
+clone roots, which is fine for a re-audit of a finished package: the run's repo folders are
+handed to the gate only at export. The
 rendered-text check is proved end to end on a real compiled PDF in the normal test gate
 (`release_gate::evasion_tests::a_compiled_pdf_with_a_key_in_its_text_is_refused_by_the_rendered_text_check`,
 #832): a synthetic key planted only in the report data is compiled into the PDF, read back out of
@@ -6093,6 +6347,33 @@ The rule is run to completion: a deliverable never holds a failed or unfinished 
   `ScanReport::settle_for_the_app` (the tool causes, the dependency scopes and upgrade groups,
   then the restate); a test reads `lib.rs` for exactly one call and no step of it called on its
   own.
+  **A rule reads as run only when its tool ran (#1099).** The preview pass counts a tool as
+  attempted before any tool runs (`run_scan_tools`), so a tool the client lock withheld, one
+  started and failed and one that could not run are all attempted, and "attempted" alone never says
+  a tool ran. `reconcile_tool_ledger_after` therefore looks up the tool's own note for the
+  repository first, and credits a rule as run (with its real count) only when the tool was invoked
+  and no note names it for that repository or for no repository. A finding another check filed
+  under the rule's id is kept and counted, but it is no evidence the tool ran: with a note, the
+  row takes the not run path above and its saved reason (`turned_off_by_setting` for a withheld
+  clippy, `tool_failed` for a semgrep that started and failed). A tool that ran cleanly with no
+  note is still credited as run, with and without findings (`tests/withheld_rule_coverage.rs`).
+  The decision is per repository: `merge_scan_preview` stamps every tool note with the repository
+  it merges before the note joins the report (`run_scan_tools` stamps the notes it returns too),
+  so semgrep failing on one repository never reads as semgrep failing on another, and the
+  repository where it ran keeps its credit with no failed part. A note that names no repository
+  (`CoverageNote::repo` of `None`) is about the whole scan and reads for every repository; the
+  preview pass never stores a tool note that way (`tests/withheld_rule_coverage_repos.rs`, which
+  runs the real preview pass over two repositories with a fake ruff that fails on one). The
+  decision is also per rule for eslint's one partial note: eslint withholds a selector whose plugin
+  package is missing and still runs every other selected rule, and its note
+  (`scan_tools::eslint_unresolvable_note`, read back by `eslint_unresolvable_selector`) applies
+  only to a rule whose own selectors (`scan_tools::rule_tool_selectors`) name it. A rule whose
+  plugin loaded reads as run, with its findings, which came from eslint; the rule whose plugin is
+  missing reads not run with `tool_could_not_run`. A note about the whole eslint run (eslint
+  failed, or parsed no file) still reads for every eslint rule. The per-rule reading is exact
+  because no corpus rule mixes eslint plugin packages across its selectors (a missing package
+  would leave such a rule partly run); a test pins that over the real corpus
+  (`tests/withheld_rule_coverage_eslint.rs`).
   **Why a pass did not run (#999).** The preview pass's reconciliation saves, on each tool rule's
   ledger row it marks not run, the pass and the engine's own reason
   (`RuleLedgerEntry::pass_not_run`, a `scan_ledger::PassNotRun` of `pass` and `why`, set by
@@ -6510,14 +6791,17 @@ every rule of it not completed on every resume, since a replayed piece is never 
 
 **Off.** Nothing differs: `checklist.md` is byte for byte what it was (a golden test pins the text for
 a made-up piece: `checklist_index_tests.rs`), the room has no `_camerata/rules/` folder and the
-checks are unchanged.
+checks are unchanged. The one exception is a line longer than one command line Read shows whole,
+which is wrapped in both modes (see "No line longer than one read" below); no shipped rule's
+directive is that long.
 
 **On.** `Checklist::with_rule_index(true)`:
 
 * `checklist.md` keeps the same three instructions and the same answer contract, adds one paragraph
-  on opening a rule's file and ends with a `# Rule index` of one line per routed rule:
-  `- ID | Title | When it applies: ... | Stacks: ... | Text: _camerata/rules/ID.md`. "When it applies"
-  is the corpus rule's `qualifies` text on one line (`camerata_rules::Rule::qualifies`). It is left
+  on opening a rule's file and ends with a `# Rule index` of one entry per routed rule:
+  `- ID | Title | Stacks: ... | Text: _camerata/rules/ID.md | When it applies: ...`. "When it
+  applies" comes last, so however long it is the stacks and the file stay on the entry's first line.
+  It is the corpus rule's `qualifies` text on one line (`camerata_rules::Rule::qualifies`). It is left
   out when the rule has no `qualifies` line (its summary is then the decision's rationale or the
   title, which say why the rule exists, not when it applies), when it only repeats the title, and
   when the corpus does not hold the rule. That line is all the agent sees before a `not_applicable`
@@ -6555,11 +6839,46 @@ rules follow-up asks once for every rule left this way, naming each file to open
 other not completed rule. Citations are not checked against the reads: severity bounds come from
 the engine's own copy of the rule, so a citation without a read cannot move a finding past them.
 
-**If the room refuses the rule files.** The paths come from the checklist, so this should not
-happen. If `Room::with_rule_files` ever refuses them, that one piece is reviewed the old way: the
-room and the check are both built from `list.with_rule_index(false)`, so the piece is neither left
-partial nor checked against files it was never given. The run records a note naming the part (or
-logs it when the run has no meter).
+**Rule text asked for and not given is reported.** `CheckOutcome::rule_files_not_given` lists,
+with the index on, every rule file the agent asked for and got no line of: a path under the rules
+folder the room does not hold (a rule routed to another part, a rule that is not in the run's
+rules, a misspelt id), or one of the part's own rule files every read of which returned nothing.
+Each is listed once, as the room names it. The piece's notes then carry one line naming the part
+and the files (`run/piece.rs`), and the run records the line as a note on the run, so the rule's
+text that never reached the agent is never passed over in silence. Nothing else changes: an
+answer that needs the text still needs a whole read, and a problem the agent labels or cites with
+a rule that is not on the checklist stays a finding under an `AI-` id, never under that rule (a
+finding only names a rule of the run's own rules). On the API transport the read itself is
+answered "no such rule file: ... The rule files of this part are the ones the rule index in
+`_camerata/checklist.md` names ..." (`Room::read_plain`), so the agent is not left guessing at ids;
+any other missing path keeps the plain "no such file" answer.
+
+**No line longer than one read.** The command line Read cuts a line longer than
+`room::MAX_READ_LINE_CHARS` (2,000 characters) on every read, so text past it is text the agent was
+never shown whole. `Checklist::render` (both modes) and `Checklist::rule_files` therefore wrap every
+such line (`checklist.rs::within_read_lines`): it breaks at a space, the space giving way to a line
+break and a two space indent, and a word longer than a line is split between two characters, so no
+line is longer than the limit and nothing of the text is dropped. A line within the limit is left as
+it is. 14 shipped rules have a "When it applies" over 2,000 characters (the longest 6,839), so their
+index entries are wrapped; no shipped directive is that long (the longest is about 1,400
+characters), but a project's own rule can be. Without the wrap, the command line Read would cut those
+index lines, losing the end of "When it applies" and the rule's file, and a `not_applicable` answer
+from the cut line would still be accepted. `plan_rule_index_tests.rs` checks every line of the index,
+of each rule file and of the whole checklist on the whole shipped corpus and on every fixture.
+
+**If the room refuses the rule files.** The paths come from the checklist, so the folder and the
+names always fit, and the wrap keeps every line within the limit, so this is a backstop. With rule
+files to add, `Room::with_rule_files` refuses when `_camerata/checklist.md` (the index) has a line
+over the limit, since a `not_applicable` answer may rest on it alone, and refuses a rule file with
+such a line, since that file could never be read whole. The limit is checked on both transports, so
+they agree on which pieces use the index. When it refuses, that one piece is reviewed the old way:
+the room and the check are both built from `list.with_rule_index(false)`, whose whole checklist is
+wrapped the same way, so the piece is neither left partial nor checked against files or lines it was
+never given whole. The run records a note naming the part and why (or logs it when the run has no
+meter). The runner tests read the way the command line transport does
+(`ScriptedAgent::cutting_long_lines`: a Read of a line over the limit is recorded split around it,
+as `cli_agent.rs::split_read` records it), so a line served too long shows up as a rule not read
+whole.
 
 **What is measured.** `CheckOutcome::not_applicable_from_index` lists the rules whose answer stood
 as `not_applicable` while their file was not read whole: answered from the index line alone.
@@ -6581,9 +6900,29 @@ runner notes, a section for spend the ledger cannot count (#885).
 Nothing is recorded with the index off, and a ledger saved before the field existed reads as
 having none.
 
-**Not changed by it.** The plan only figures (`run/plan.rs`) still size the room with the whole
-checklist, so the estimate stays on the safe side while the setting is experimental; it is re-priced
-when the default flips.
+**The plan only figures.** With the setting on, `--plan-only` (`run/plan.rs::piece_figures`, given
+the run's `review.finder_rule_index`) sizes each room as the index plus every rule file, the most
+rule text a piece can be given, so its peak stays an upper bound on the rule text whichever rules the
+agent opens. With the setting off it sizes the whole checklist, as before. The measurement test
+checks, on every fixture, that the plan's peak with the setting on is at least the peak with every
+rule file opened.
+
+**What it costs, in estimated tokens (request bytes / 3, the context guard's arithmetic).**
+`run/plan_rule_index_tests.rs` sizes every piece of the repository's own fixtures four ways with
+`api_agent::request_sizes` (the arithmetic of the context guard and `--plan-only`; no model call,
+no tokenizer): no rule text, the whole checklist, the index with no rule file opened and the index
+with every rule file opened. The percentages are ratios of bytes, so they do not depend on the 3
+byte factor. On the 23 fixtures (one piece each, a checklist of 103 routed rules on average) the rule
+text is an estimated 37,093 tokens a piece with the whole checklist, 30,351 with the index and no
+rule opened (18 percent less) and 74,429 with every rule opened; each opened rule adds an estimated
+400 to 470 tokens, so the index saves tokens only while the agent opens fewer than 3.5 to 27.2 rules
+a piece. The index lines are heavy because "When it applies" carries the whole `qualifies` text
+(about 850 characters where a rule has one, longer than the average directive): cut to its first
+sentence the index would take an estimated 14,767 tokens, without it 8,667. Those two shapes are
+estimated, not built; the full text stays until a graded arm decides (#1125). The test pins what holds on every fixture (the index alone is smaller than the whole
+checklist, every rule opened is larger, a shorter "When it applies" never costs more, no room file
+has a line over the read limit, the plan with the setting on is at least every rule opened) and prints
+the table (`--no-capture`); `docs/EFFICIENCY_RESULTS.md` holds it.
 
 **How it is judged.** Graded fixtures, at least twice per arm: recall and precision against the answer
 keys, tokens per piece and the share of `not_applicable` answers given from the index alone. It
@@ -6638,6 +6977,33 @@ The listed places of an option that is not the convention become departures, one
 checked against the file. A place that cannot be checked (no such line, a blank line) becomes a
 problem needing a decision. A problem cited to a rule with no convention is never thrown out: it
 moves to the next rule it was cited to that has a convention, else to its own `AI-` label.
+
+**Rules that describe a choice (#1706, `choice_rules.rs`).** A rule of kind `decision` or
+`decision_with_floor` is never sent to a model with its default option alone. `Choice::text` gives
+its text on every path (the checklist, the rule index's files, the rule by rule finder, the detail
+step, the second reader and the group review). It says that every accepted way is right, that code
+which needs one of the ways and uses none is reported, that a mix is reported and that harm at a
+place is a problem of its own whichever way the place uses. Then come all options, each with its
+mark: accepted, ALWAYS WRONG, a limit or this project's way. The judge that fits invented findings
+gets a one-line form and the chat gets the same sentences and marks. An option is always wrong when
+the library marks it `violates` or when it is in `UNMARKED_UNSAFE`. An option in
+`NEVER_CALLED_RIGHT` is a problem under a limit only, and its mark says which. Both lists hold
+options of `decision` rules that the library does not mark yet (#1666). A project's own way is an
+option other than the rule's default, because a project keeps the default as its option for every
+rule it adopted. It is the way picked for this inspection (read back from the rule's directive,
+`chosen_with_picks`), else the saved one.
+
+Such a rule has its option counts checked whatever its enforcement tier or family, unless the gate
+answers it. A problem that belongs under no rule it was cited to is refused when it only calls an
+accepted way wrong (`choice_verdict`). Neither its label nor its severity shows that, so all of this
+must hold: the agent wrote `only_another_way: true` on it, listed the place under an accepted way,
+gave it the rule's id as its label and rated it medium or low. When only a part of that holds, the
+problem is held for a person (`needs_review`). A place that no way lists is never refused, and each
+further place of a refused problem is judged alone. A refused problem is marked
+`engine_discard::ACCEPTED_WAY`, kept with the thrown out rows and counted in the ledger. Nothing is
+refused where the project chose a way itself. The rule by rule finder has no option counts in its answers, so there
+the text is the only guard. A test walks the whole library and fails when a choice rule is sent
+without one of its ways.
 
 ### Rows from problems
 
@@ -6695,9 +7061,10 @@ spend ceiling (four times the estimate of its piece, at least a floor) prices th
 run's finder model (`run/piece.rs` `estimate_usd`), so a refit moves the estimate and the ceiling
 together; the fit record also asserts that no recorded piece costs more than half its ceiling. A run saved before a refit keeps the `estimate_usd` it stored; it is not
 rewritten, and a saved run loads as before. The cockpit
-shows a line for each repo ("finder stage about ... (range ... to ...), N piece(s)"). The
-group review, the fix stage, the rule fit judge and the duplicate check are not in the figure. See section 6j for how
-the estimate, the limit and the cost checkpoint behave.
+shows a line for each repo ("finder stage about ... (range ... to ...), N piece(s)"). That figure
+is the finder stage alone; section 6j prices the group review, the rule fit judge, the duplicate
+check and the fix stage beside it. See section 6j for how the estimate, the limit and the cost
+checkpoint behave.
 
 ### Checkpoints and resume
 
@@ -7649,10 +8016,11 @@ on a row with a stale decision waiting:
   retires a stale one silently.
 - One stale list (#1012). The review screens (the row's `stale_decision` and the shell's counts),
   the standings of `GET /decisions` and `pending_stale` all read it from
-  `crates/server/src/decisions/stale.rs`: the links from `moved_sites` (the runs of the live
-  decisions and the live edits; `with_composer_using` in `review_routes.rs` passes the same links
-  to the composer), the tree and records from the reviewed report (`review_of`), and `apply_to`
-  over them (`standings`). The routes used to build their links from the decisions' runs alone, so
+  `crates/server/src/decisions/stale.rs`: the links from `moved_between` (the runs of the live
+  decisions and the live edits, `earlier_runs`; the kept review holds them once and passes the same
+  links to the composer), the tree and records from the reviewed report, and `apply_to` over them
+  (`standings_over`). A site decision asks the same rule of its one row (`stale_waiting_on` in
+  `kept_review.rs`, #1103). The routes used to build their links from the decisions' runs alone, so
   a run history where the two differed (a decision with no run of its own and an edit on a run
   that links the move) showed a stale decision on the screen that the route did not know: every
   press sent it as `replaces` and was refused as `replaces_changed`, and the row could never be
@@ -7691,6 +8059,56 @@ Confirm all 3 on a rule header, two rows replace one, the undo bar says so),
 `a_place_ruling_that_replaces_a_stale_decision_says_so_in_the_bar` in
 `crates/ui/src/cockpit/queue/ruling_tests.rs` (the Escalations lane's place ruling) and the
 click-through `a_fresh_decision_on_a_moved_row_names_the_one_it_replaces_and_moves_nothing`.
+
+### The kept review: one build for every read (#1172)
+
+`crates/server/src/kept_review.rs` keeps the review of an inspection in memory between requests: the
+sealed report with its line marked, the reviewed report over it, the index of its rows
+(`ReviewIndex`), the reviewer's edits and verdicts, the moved links and the rules. The shell, the
+tree, the sites, the queue, the Engine Check lane, the settings, the export gate list, `GET
+/decisions`, `GET /edits`, the reviewed report and the write routes all read `kept_review::review`.
+The rows, counts and holds of a view are still composed for each request. Before, each of those
+reads sealed the saved report again.
+
+A cache here must never show an old decision, so nothing asks a write path to say what it changed.
+Every read asks whether the kept review still stands on what the stores hold now (`Key`):
+
+| Part of the key | What it answers for |
+| --- | --- |
+| the stamp of the inspection store | an import, a rerun, an amended or replaced report, a package record |
+| the stamp of the decision store | a decision, its undo, a group decision and its apply, a merge, a restore, a ruling on a standard, the client's acknowledgement |
+| the stamp of the edit store | an edit, its discard, a split, a node summary, an added finding |
+| the stamp of the Engine Check store and the bytes of its file | a verdict, the rows drawn for a second look, a file damaged on disk |
+| the project's review settings and models, by value | the escalation line, the sample size, a stage's model |
+| the digest of the rules the inspection ran with and what is wrong with them | a rule snapshot damaged on disk and its repair |
+
+A stamp (`crates/server/src/stamped.rs`) is new whenever a store is opened for change: the store's
+map can only be changed through the guard that gives the new stamp, so a write path added later is
+covered without a line of its own. A write that is refused may give a new stamp too, which costs one
+build and shows nothing wrong. The key is taken before the stores are read, so a write that lands
+while a review is being built leaves it under the older key and the next read builds again. Reads
+that arrive together for one inspection share one build. Three inspections are kept, the ones read
+last, and a deleted project's are dropped. Every window of one server reads the same kept review.
+A second server process on the same data folder is not covered: the stores never read each other's
+files after they open, with or without the kept review.
+
+A decision changes the overlay and not the report under it, so the sealed report has a key of its
+own (the inspection store, the reviewer's restores, the settings and the rules) and outlives the
+decision. The rule snapshot's bytes are read and compared on every read and decoded once
+(`rule_snapshot::decode_shared`); a refusal is never kept.
+
+A site decision does not work the reviewed report out (#1103). It asks which stale decision waits
+on its row (`kept_review::stale_waiting_on`): a row that did not move has none, which the moved links
+alone answer. A moved row also needs the set of rows the reviewed tree holds. That set is kept under
+what can move a row (`MembersKey`): the sealed report's key, the edits and added findings, the
+rulings on a standard and every decision in force that is not Confirmed or Tech debt. So Confirm all
+on moved rows works the reviewed report out once. A bulk False positive on moved rows still does so
+for each row, because a false positive can turn what the row carried into rows of its own.
+
+The export, the recheck and the chat do not read the kept review: they build the reviewed report
+from the stores (`review_of`, `reviewed_for_export`). Tests: `crates/server/src/kept_review/tests.rs`
+makes every write through its route while the review is kept, then compares every read with the same
+data folder opened by a new app.
 
 ## 6i. `camerata inspect` and the other commands: every flag, every default
 
@@ -7775,7 +8193,15 @@ Tests: `crates/secrets/src/tests/key_material.rs` (each kind and its clean twin,
 
 `KeyValueSet::find_in` reads text as three streams, whatever lies between the pieces: hex digits (lowercased, `0x` and `\x` prefixes skipped, a run continuing across up to `MAX_GAP` (16) characters that are not letters or digits, so a key split over quoted pieces, lines, comment leaders or a `0x` byte list joins up), decimal bytes 0 to 255 (a keypair array, compact, pretty or cut short) and BIP-39 words (letters only, split at a lower to upper case change, every word not on the list ignored, so commas, a word array, `+` joins, numbers, hyphens, a prefix on every line, other prose and NBSP do not break a phrase). Many everyday words are on the list themselves (`word`, `seed`, `first`, `then`, `key`), so the word stream tests three window shapes at each list word, not only the run of 8 (`word_windows`, round 1 of PR 969): the plain run, 8 of the next 9 with one inner word left out (one stray list word inside the window: a `seed:` prefix on each wrapped line, a `then`) and every other word over 15 (a label word before every phrase word: `word 1: ...`, `first ..., then ...`). That is about 9 keyed digests per list word, only when the set holds a phrase window; a window is still 8 phrase words in order, so 7 of them and a stray never match. Recording keeps only the plain run. Invisible characters (soft hyphen, zero-width space, joiner and non-joiner, word joiner, the invisible operators and the byte order mark) are removed first. A hit is the line, the form and the origin; the found text is never returned. An empty set costs nothing.
 
-The checks: the release gate's secrets check (check 1, no new check id) reads every file of the package for the run's values (`package_problems`): every string of every JSON file by its path (object keys included) and the whole file decoded and raw, every CSV cell by row and column and the whole file, every workbook cell, header and footer, extra part and shared string and the workbook's text joined in sheet order, the README and manifest by line, the PDF's data (`data.json`) and, built with `pdf-text`, the PDF's text by page, and every member name. A location that would itself carry a found value (a member, sheet, column or key named by it) reads "(a name that holds a found key value)". The PDF route checks the stand-in package before Typst runs, so the lone PDF is held too. The operator's triage log (`operator_csv`, the HTTP route and `camerata inspect`) and the deep report Markdown route (`latest_deep_report_with_key_values`, refused with 422 `{ok:false, gate:"key_values", message, problems}`) check their own text with `refuse_text`; the app's deep report panel shows the route's sentence as an error toast and opens no report (`fetch_deep_report` returns the server's `message`, like `fetch_triage_log`). Fail closed: a record saved by a build before #924 (the field is missing: `KeyValueRecord::SavedBeforeRecording`, the serde default) or one that does not load (`Unreadable`, read leniently so the rest of the ledger still loads) refuses every export of the inspection with one sentence and no file written. The sentence never sends the operator to a paid rerun (PO ruling on PR 969): it ends with `KEY_VALUE_CHECK_WAY_OUT`, which names the key-value check of the saved inspection, no model call and nothing to pay (#1005, which swaps in its own wording when it lands; until then the sentence says the check is coming). `feat/audit-report-export` does not merge to `main` before #1005; `NotSearched` (the default of a new ledger, a report built by hand or by a run that never reached the search) has nothing to check. A recheck does not backfill a record; a new run or a resume does. The refusal names the file and the row, cell or line and where the value was found, never the value.
+The checks: the release gate's secrets check (check 1, no new check id) reads every file of the package for the run's values (`package_problems`): every string of every JSON file by its path (object keys included) and the whole file decoded and raw, every CSV cell by row and column and the whole file, every workbook cell, header and footer, extra part and shared string and the workbook's text joined in sheet order, the README and manifest by line, the PDF's data (`data.json`) and, built with `pdf-text`, the PDF's text by page, and every member name. A location that would itself carry a found value (a member, sheet, column or key named by it) reads "(a name that holds a found key value)". The PDF route checks the stand-in package before Typst runs, so the lone PDF is held too. The operator's triage log (`operator_csv`, the HTTP route and `camerata inspect`) and the deep report Markdown route (`latest_deep_report_with_key_values`, refused with 422 `{ok:false, gate:"key_values", message, problems}`) check their own text with `refuse_text`; the app's deep report panel shows the route's sentence as an error toast and opens no report (`fetch_deep_report` returns the server's `message`, like `fetch_triage_log`). Fail closed: a record saved by a build before #924 (the field is missing: `KeyValueRecord::SavedBeforeRecording`, the serde default) or one that does not load (`Unreadable`, read leniently so the rest of the ledger still loads) refuses every export of the inspection with one sentence and no file written. The sentence never sends the operator to a paid rerun (PO ruling on PR 969): it ends with `KEY_VALUE_CHECK_WAY_OUT`, which names the action **Check this inspection for key values** (`backfill::ACTION_LABEL`, #1005), no model call and nothing to pay. Every export route asks `check_route::refuse_unrecorded` first, so the refusal is the same 422 `{ok:false, gate:"key_values", message, key_value_check: {label, route}}` whichever export was tried (the triage log, the PDF, the package and the deep report); the app shows the sentence with the button (`KeyValueCheckOffer`), and a refusal for a value that would ship has no offer, since the check cannot help it. Nor has the triage log of an earlier inspection opened by its id (#790, the one export an earlier inspection may have): the check makes the record of the latest inspection only, so that refusal ends with `check_route::EARLIER_HAS_NO_CHECK` in place of the way out (the product owner's sentence, PR 1017 ruling round 2, which names the export that works: open the latest inspection). `NotSearched` (the default of a new ledger, a report built by hand or by a run that never reached the search) has nothing to check. A recheck does not make a record; a new run, a resume or the key-value check of the saved inspection below does. The refusal names the file and the row, cell or line and where the value was found, never the value.
+
+**The key-value check of a saved inspection (#1005, `server/src/key_values/backfill.rs`, `server/src/key_values/check_route.rs`).** An inspection saved before #924 has no record, so every export of it refuses. The check makes the record with no model call of any kind: `backfill::check_saved_inspection` reads each repository the inspection audited (`ScanProvenance::audited_refs`, in the run's order, so the run's two byte budgets are spent the same way), from the folder it resolves to on this machine (`workspace::resolve_repo_dir`), through the inspection's own walk (`files::read_local_repo_files` with the project's exclusion list), and records with the run's own writer: `RunKeyValues::record_files` over the read, reference and long-line files and the TOML files nested too deep to parse (`too_deep_contents`, #990: not read for the inspection, but a run records their text and its secret checks search it) and `record_unread_files` over the over-limit, generated, build output, vendored and lockfiles. It is not a second secret search: the same `KeyValueSet::record_file` finds the same values, and a test holds the check's record to a fresh run's record of the same commit. The record is saved where a run saves it, on the saved report's ledger: `AppState::record_backfilled_key_values` writes the persisted entry (`InspectionStore::record_key_values`, the latest entry only, and only while it is still the inspection the check read: same `started_at`), the in-memory last scan and every finished job holding that inspection (`JobStore::record_key_values`, so the deep report reads it too). The entry is not marked amended: no row changed. The route is `POST /api/projects/:id/key-value-check`; it builds no model client and reads no provider key (a test runs it over a credential store that fails the test on any read). After the check every export proceeds as for a run, and the sweep still refuses a file that holds a value the check found.
+
+Fail closed (#1005): the check reads a repository only when it is the code the inspection read, and checks every repository before it reads any (`backfill::verify`). It refuses, naming the repository and the problem in `BackfillRefusal` (422 `{ok:false, gate:"key_value_check", repo, message}`), when the inspection saved no commit for it, or read it with uncommitted changes (`AuditedRef::dirty`): these two can never be checked, and their sentence is the product owner's (`backfill::no_free_way_out`, PR 1017 ruling), the one refusal that names a new inspection and says it costs model calls; when no folder is set for it or the folder is not on this machine (moved, or its source was deleted); when its commit cannot be read (`onboard::capture_audited_ref`, the run's own stamp); when it is at another commit than the one saved; when it has uncommitted changes now (reading the folder could miss a value the commit holds); when the walk cannot read it or its list of committed files; when the project's exclusion list now leaves out a file the inspection read (the walk's `excluded_by_agreement` against the files the saved ledger names as `SkipReason::ExcludedByAgreement` for that repository, `backfill::SavedExclusions`: the sentence names the first such path, never its contents); when the saved list of excluded files was cut at its limit (`SKIPPED_FILES_LISTED_PER_REASON` names, over every repository, fewer than `skipped_totals.excluded_by_agreement`) and a file the walk leaves out now is not among the names, so it cannot be told whether the inspection read it (the product owner's whole sentence, PR 1017 ruling round 2, with the named and total counts from the ledger, `SavedExclusions::named` and `total`: the ledger keeps file names and not the list, so it cannot tell a changed list from an unchanged one, and it gives the way out of each, putting the list back or a new inspection that costs model calls); when a read stops before it finishes; and when its checkout moved while it was read (the stamp is taken again after each read). It also refuses for the whole inspection (`BackfillRefusal::whole`, "could not run", no repository named, as the saved counts are the inspection's) when its walk over every repository reaches fewer files than the inspection's did (`backfill::WalkReach`, compared once every repository is read, before anything is written): fewer files read than the saved `ScanInputFacts::files_scanned` (the sum of the walk's `files`), or, when the saved search ran (`skipped_totals.secret_only.ran`), fewer files of a class than the saved `skipped_totals.secret_only` counts for generated files, vendored code or lockfiles (`files`, against the walk's `secret_only` by class plus `secret_only_unnamed`, the files past the list limit, which is how the run's search counts them). The walk drops a file of those classes that the exclusion list or `CAMERATA_SCAN_EXCLUDE_DIRS` (read at walk time) leaves out without naming it, since it would not have been read (a source map such as `dist/app.js.map`, `yarn.lock`, an extensionless vendored file), and a folder named by `CAMERATA_SCAN_EXCLUDE_DIRS` drops the files it would have read the same way, so a count that fell is one sign the check missed files the inspection searched. A count cannot see one file swapped for another of the same class (a pattern for `dist/a.js.map` swapped for `dist/b.js.map`: one file then, one now), so the check also refuses, before anything is written, when it did not open and record a file in which the inspection found a key (`backfill::key_files_of`: every saved place, a row kept or discarded and each site merged into one, of `SEC-NO-HARDCODED-SECRETS-1` or of a row naming a kind of key material, each place judged by its own rule), for any reason: the exclusion list, `CAMERATA_SCAN_EXCLUDE_DIRS`, a size ceiling or byte budget, a file no longer there. The files reached are every file the walk read, its reference and long-line files, its TOML files too deep to parse and every unread file whose text was searched (`record_unread_files` returns them, from `SecretOnlyResult::searched`). A TOML file too deep to parse is not among the walk's `files`, so it is not in the files-read comparison on either side for an inspection saved by a build with the depth check (its run did not count it in `files_scanned` either); an inspection saved by a build before #990 read such a file and counted it, so the check reads one fewer and refuses with the counts, the later-build case below. A place of the rule that flags a file by its name alone (`SEC-NO-SECRET-FILE-1`, `onboard::audit::SECRET_FILE_RULE`: a committed `.p12` key store, `.env.production`) is not counted, though its rows carry a `secret-kind`: the run applies that rule to files it does not read (`audit_unread_paths`, a binary key store among them), so the check never reaches such a file and would refuse an unchanged project every time, and no value can come from a file name; key material read from inside a file has its own `SEC-NO-HARDCODED-SECRETS-1` row. The sentence is the product owner's (PR 1017, round 5) and gives the count of such files, never a path: "The key-value check could not run: it cannot reach N files in which the inspection found a key. If the project's exclusion list or CAMERATA_SCAN_EXCLUDE_DIRS changed since the inspection, put it back as it was and try again. If neither changed, this inspection cannot be checked; a new inspection can be, and it costs model calls. Nothing was written, and every export of this inspection stays refused." Values come only from these files, so this covers the harm the sweep guards; a swapped file in which the inspection found no key is not covered, and holds no value the record would miss. With the list and `CAMERATA_SCAN_EXCLUDE_DIRS` unchanged, the check's walk is the inspection's (same build), so it reaches every file the deterministic search found a key in and goes ahead (a binary key store flagged by its name alone included); a row a model wrote under `SEC-NO-HARDCODED-SECRETS-1`, or with a kind of key material under another rule, about a file the search does not open (over its size ceiling, say) refuses, fail closed. The sentence gives the counts then and now and the class (`SecretOnlyClass::label`), never a path or contents, and says to take the patterns added since the inspection off the list, or put `CAMERATA_SCAN_EXCLUDE_DIRS` back as it was. When the saved search did not run (`ran` false: an inspection with the deterministic pass off, whose model's file tools could still open these files, or one saved before the search kept counts), there are no class counts to compare, so the walk counts what it now leaves out unnamed that the search would reach (`ExtractedRepo::secret_only_left_out`: a file of these classes on the exclusion list, which is never listed as excluded by agreement, or under a folder named by `CAMERATA_SCAN_EXCLUDE_DIRS`), and any such file, summed over every repository, refuses the whole check. The ledger keeps neither the list nor these counts, so a changed list cannot be told from an unchanged one: the sentence has the shape of the product owner's cut-list sentence (the count of files, put the list or `CAMERATA_SCAN_EXCLUDE_DIRS` back if it changed, otherwise a new inspection, which costs model calls). A file the walk reaches now is recorded whatever happened then, so with nothing left out the check goes ahead. A later build of Camerata that moves a file out of a class, or stops reading one, can make the check refuse a project that has not changed: it fails closed, and the sentence gives the counts. A file left out then and read now only records more, so it is no refusal; nor is a count that rose. Nothing is written on any refusal: the record is made in memory for every repository and saved only once all were read, so the record is all repositories or none, and every export stays refused. The route also refuses (409) while an inspection of the project is running, when the saved inspection already has its run's record or read no client file, and when a newer inspection was saved while the check ran (the write checks `started_at`). A record the check made may be made again. The check reads with the project's exclusion list as it is now, which is why a list that now leaves out more than the inspection did refuses: the saved report keeps what the list did (its excluded files), not the list itself, so this works for inspections already saved. Each refusal is held by a test in `key_values/backfill_tests.rs`, `key_values/backfill_guard_tests.rs` or `key_values/backfill_reach_tests.rs` that asserts nothing was written in memory or on disk.
+
+Provenance (#1005): a record the check made says so. `KeyValueRecord::Recorded` carries `backfill: Option<KeyValueBackfill>`, `{ at, commits: [{repo, sha}] }`: the RFC3339 UTC time the check ran and, per repository in the run's order, the commit it read (always the one the inspection saved). A run's own record has none and is saved exactly as before (`skip_serializing_if`), so an audit of the saved inspection file tells a backfilled record from a run's by the presence of `ledger.key_values.backfill`. The sweep reads both the same way.
+
+No value is printed or logged (#1005): the check logs only the project, the repository and the outcome; its answers and refusals carry the repository and the problem in words; the record is digests. A test runs the export refusal, the check, the sweep's refusal after it and a refused check over a clone holding a made-up key and phrase, with every log level captured, and finds no form of either (the key with and without its prefix, each half, the phrase) in any answer, the log, the record or the saved file; a failing assertion names the form by number, never the text.
 
 Stated limits: a quote shorter than one window (under 32 hex digits, 8 phrase words or 16 bytes) is not matched; more than one stray list word inside 9 words, or two label words before each phrase word, breaks the windows; a value written in another encoding (base58, base64, a WIF) is not; a file over the secret search's byte budget is not searched, so a value only it holds is not recorded; only key material is recorded (an API token is masked by shape, not by value); the standalone `camerata release-gate <zip>` has no run record, so it does not run this check; text sent to a model (a group reviewer reading a member line that quotes a phrase) is outside the sweep, which checks what ships. Tests: `crates/secrets/src/tests/key_values.rs` (every writing of each form, the window lengths, the values that are not keys, the saved form), `server/src/key_values_tests.rs` (the ledger states, an inspection's record, the AI-only search, the triage log and deep report refusals) and `server/src/release_gate/key_values_tests.rs` (a model row quoting a found key with redaction off, a resume with the switch flipped, a phrase with other text on its line, a clean run sealed unchanged, the two fail closed states, every file kind and member names).
 
@@ -7911,7 +8337,7 @@ RUN, FAILED PASSES, then BATCH RUNNER NOTES when there are any; `--verbose` adds
 | `camerata schedule pause <PROJECT>` / `resume <PROJECT>` | Pause needs no check. Resume runs the same key check as a save and prints "Resumed." and the summary. Both refuse for no schedule or an unreadable file. | 0 done, 1 refused |
 | `camerata schedule history <PROJECT>` | Print one project's schedule history (#493, section 6w): one row per slot, newest first, with the slot, trigger, claimed at (UTC), outcome, reason and released on (the local date). Reads `<data dir>/camerata/schedule-history/<PROJECT>.jsonl` and changes nothing. A project with no history prints "No slot has come due yet." A line cut off part way (wherever it sits) or an unreadable line is skipped and named on stderr. No model, no network. Operator only. | 0 printed, 1 the file could not be read |
 | `camerata corpus check\|confirm <DOMAIN> <YYYY-MM-DD>\|lock\|check-sources` | The rule corpus bookkeeping: staleness watermark (`check` also prints the framework due soon report, #921), the lock of rule versions and content hashes (refuses a rule changed without a `version` bump), the cited source check (`check-sources --strict` is the link check). | `check`: 0 printed, 1 the watermark file or the framework registry could not be read. `check-sources --strict`: 1 when any cited source did not check out |
-| `camerata stories`, `run`, `uows`, `assign`, `start-run`, `events`, `recent-events`, `feedback` | Thin HTTP adapters over the running BFF's `/api/*` routes. | |
+| `camerata stories`, `run`, `uows`, `assign`, `rescan-changes`, `start-run`, `events`, `recent-events`, `feedback` | Thin HTTP adapters over the running BFF's `/api/*` routes. | |
 | `camerata acceptance`, `gate-probe`, `eval` | In process checks of the gate and the deterministic floor. No model, no network. | |
 | `camerata live-demo`, `build-demo`, `po-demo`, `worktracker-demo`, `maintenance-demo`, `deploy-demo`, `worktracker-live`, `projects-live` | The demo and live harness commands. | |
 
@@ -8141,6 +8567,19 @@ same estimate the same way), the arithmetic in
   on the CLI backend, "not available";
 * the consensus and incremental notes, and the spend limit line.
 
+**One figure for one run (agent finder).** `camerata_ui_core::scan::inspection_run::run_figure`
+adds up the parts of a run: the finder, the group review, the rule fit judge, the duplicate check,
+the fix stage and, when a clone rule is selected, the clone judge. The screen
+(`agent_estimate_view`) and the pre-flight (`build_agent_finder`, so the app's panel and the
+command line) both call it, and `RunFigure::words` words the result: "about", "at least" when a
+part cannot be known (a model with no list price, a repository that could not be read) and "not
+known" when nothing can be. `RunPlan.projected_kind` carries that to the panel. A saved
+inspection's offer and its resume plan read the resume estimate (`run_store/resume_cost.rs`),
+which for a run that stored nothing adds up the same parts from the saved plan. There each
+report-wide check is owed its figure less what its stored calls paid, and nothing once a later
+stage has sent a call. `ui/src/cockpit/scan/one_figure_tests.rs` reads one made-up run from all of
+these places.
+
 **Each stage at its effort (#866).** Every estimate built from the run estimate's arithmetic reads
 each inspection stage's effort from the same settings the run uses: the app's pre-flight
 (`preflight::new_run_preflight`, the job's saved `estimate_usd` and the agent finder's checkpoint
@@ -8159,9 +8598,10 @@ allowance, the most a reply may think. The extra is added to that stage's output
 model and call count, in the expected figure, the "at most" ceiling and the token count, so a
 raised effort raises that stage's share only. A stage set at or below its default keeps its default
 share: a lower effort is not priced lower, so the figure errs high. The scan passes, resolution,
-calibration, group review, alternatives, detail regeneration and fix stages are priced this way;
-the rule fit judge is not in the figure at all (below). When a stage is raised, the pre-flight
-text names it: "stage efforts above their default, priced: Calibration at high". Tests:
+calibration, group review, rule fit judge, alternatives, detail regeneration and fix stages are
+priced this way; the duplicate check has no effort setting and is priced at its fixed output size.
+When a stage is raised, the pre-flight text names it: "stage efforts above their default, priced:
+Calibration at high". Tests:
 `ui-core/src/scan/stage_effort_tests.rs`
 (`a_higher_effort_raises_the_estimate_for_that_stage_only`), `preflight::wording` tests
 (`a_raised_stage_effort_raises_the_preflight_and_is_named`).
@@ -8170,27 +8610,59 @@ text names it: "stage efforts above their default, priced: Calibration at high".
 previous scan's cache exists; unchanged files reuse its findings, so this run can cost less"). With
 `terse_output` the detail step is an upper bound, and "rule routing by declared scope is not
 modeled, so a scan that skips rules costs less". The engine finder's figure prices the scan,
-calibration, group review, fix and (when a clone rule is selected) clone judge models. It does not
-price the duplicate check or the rule fit judge (section 6p: its calls are known only once the finder has named its findings; a recheck's `--dry-run` prints them). A model with no list price leaves its stage out of the figure, and the
-figure says so (the group review model is named when that happens).
+calibration, group review, rule fit judge, duplicate check, fix and (when a clone rule is selected)
+clone judge models. The rule fit judge and the duplicate check are priced from the assumed
+problems: every problem the run estimate expects (`estimated_sites` for the agent finder) is priced
+as one invented id for the rule fit judge and one call for the duplicate check. The rule fit judge
+sends at most `RULE_FIT_IDS_PER_CALL` (10) ids a call, priced at `RULE_FIT_INPUT_TOKENS_PER_CALL`
+(11,000) input and `RULE_FIT_OUTPUT_TOKENS_PER_CALL` (1,000) output tokens a call, plus the
+thinking allowance when its effort is raised above medium. The duplicate check's `plan_calls`
+sends one call for every file that holds a candidate pair, at most `DUPLICATE_CHECK_PAIRS_PER_CALL`
+(20) pairs a call, so the estimate prices one call per assumed problem and never fewer calls than
+the check can make. Each call is sized from the check's clip limits: two rows a pair, each row at
+most its clipped headline (`DUPLICATE_CHECK_HEADLINE_CHARS`, 200 characters), explanation
+(`DUPLICATE_CHECK_DETAIL_CHARS`, 700) and code quote (`DUPLICATE_CHECK_SNIPPET_CHARS`, 400), at 4
+characters a token, which gives `DUPLICATE_CHECK_INPUT_TOKENS_PER_CALL` (13,000) input and
+`DUPLICATE_CHECK_OUTPUT_TOKENS_PER_CALL` (2,000) output tokens a call. The duplicate check has no
+cap on candidate pairs per run. One known gap remains: a single file holding more than 41 rows can
+make more candidate pairs than the one call per assumed problem the estimate prices, because a
+file's pairs grow with the square of its rows, so the estimate can under-count that report. Each
+stage is priced at its own model (`rule_fit_model`, `duplicate_check_model`), with the CLI
+backend's call overhead and cache write price when that backend runs. A model with no list price
+leaves its stage out of the figure, and the figure says so: the stage's model is named on its own
+line when that happens.
 
 **The agent finder's estimate** (#891) is the finder stage and the stages after it. The finder stage
 is the token fit of section 6e (tokens per 1,000 counted lines and per piece, priced for the finder
 model, plus a figure per joints call, with a low and a high multiple, the range applying to the
-finder stage alone). The group review and the fix stage (and the clone judge when a clone rule is
-selected) are priced by the engine finder's arithmetic over the same plan
-(`preflight::wording::agent_later_stages`, `estimate_run_stage_dollars`): the problems the run
-estimate expects for the files read (`estimated_sites`), at each stage's model and effort, at API
-prices. The agent finder writes each finding whole, so there is no calibration, alternatives or
-detail stage to price. The figure is their sum ("finder: agent. Estimated cost: about $T. The finder
-stage is about $F, most likely between $L and $H; the group review about $G, the fix stage about
+finder stage alone). The group review, the rule fit judge, the duplicate check and the fix stage
+(and the clone judge when a clone rule is selected) are priced by the engine finder's arithmetic
+over the same plan (`preflight::wording::agent_later_stages`, `estimate_run_stage_dollars`): the
+problems the run estimate expects for the files read (`estimated_sites`), at each stage's model and
+effort, at API prices. The rule fit judge and the duplicate check take one invented id and one call
+per assumed problem, priced at the token sizes of each call as described above, at
+`rule_fit_model` and `duplicate_check_model`. The agent finder writes each finding whole, so there
+is no calibration, alternatives or detail stage to price. The figure is their sum ("finder: agent.
+Estimated cost: about $T. The finder stage is about $F, most likely between $L and $H; the group
+review about $G, the rule fit judge about $R, the duplicate check about $D, the fix stage about
 $X"), and the run saves it as `estimate_usd`. A stage whose model has no list price is named on its
 own line ("the group review model <id> has no known list price, so the group review is NOT in this
-figure", worded as the engine finder's text words it) and left out, never counted as $0. The rule fit judge and the duplicate check are not in the figure and the text
-says so: their calls are known only once the finder has named its findings. The cockpit shows the
-same figure (`agent_estimate_block`, `camerata_ui_core::scan::agent_later_stages` per repo, with
-the stages on a line of their own: "Finder stage about $F, group review about $G, fix stage about
-$X."); a repository whose rules are not chosen yet has its later stages named as not priced.
+figure", worded as the engine finder's text words it) and left out, never counted as $0; its share
+in the headline reads "not priced". A priced stage is in the figure and no line says it is not.
+The cockpit screen's own figure prices the same stages (`agent_estimate_block`,
+`camerata_ui_core::scan::agent_later_stages` per repo, at the project's `rule_fit_model` and
+`dup_check_model`, with the stages on a line of their own: "Finder stage about $F, group review
+about $G, rule fit judge about $R, duplicate check about $D, fix stage about $X.", and a line
+naming the fix stage model: "Fix stage on Claude Haiku 5.5."). The Engine finder's screen figure
+(`cockpit_run_estimate`) prices the rule fit judge and the duplicate check too. The screen does not
+price the clone judge, which the pre-flight does when a clone rule is selected. A repository whose
+rules are not chosen yet has its later stages named as not priced. The fix stage model is the one
+the server resolves with the same resolver and `fix_on_haiku` setting the run uses and reports on
+`GET /api/models/registry`; the screen names and prices only that reported model. With the
+measure off it is the calibration model, else the scan model; a blank Calibration setting
+resolves to the run's `DEFAULT_MODEL` (Claude Sonnet 5.5). An unpriced model reads "not priced",
+and a missing field says the model is unknown and prices no fix stage. The Engine finder's cockpit
+estimate names the same model on its own line.
 Help text differences (the code is stated throughout this file): the `--calibration-model` help says "project-less model floor" (`main.rs`) while the default is Opus 5.5; the `integrity-gate --ledger` help names the old repo path of the ledger (section 6i); the outage rule of three failures in a row that must span 120 seconds is in a code comment (`run_health.rs`), not in the CLI help.
 
 ### The spend limit
@@ -8223,7 +8695,28 @@ loudly: a run that stops early is incomplete, and says so everywhere.
   starts after the limit has bitten. What it holds back is recorded as not run with class
   `spend_limit` and listed under FAILED PASSES.
 * A Message Batch cannot be cancelled cheaply, so the limit is checked before submission against a
-  projection (the estimate). A batch that was submitted runs to completion.
+  projection (the estimate). A batch that was submitted runs to completion. The gate
+  (`UsageMeter::batch_refusal_reason`) takes the larger of the batch's own projection (its exact
+  input tokens at the batch price, or the shared estimator) and what remains of the run's pre-flight
+  estimate (`RunControls::estimate_hint_usd`, the estimate less everything spent, stored replies
+  included). It refuses with "batch NOT submitted: spent $X plus a projected $Y would pass the $Z
+  limit, ...". Every run hands it the same estimate (#926): a new run its own pre-flight figure (the
+  command line's `controls.estimate_hint_usd = pf.estimate_usd`, the app's scan job the figure
+  `preflight::new_run_preflight` gives, the one it saves as `RunRecord.estimate_usd`). A resume
+  hands it what the run already spent plus the resume estimate of the work that remains
+  (`RunStore::resume_batch_hint`, one function for `camerata inspect --resume` and **Run what
+  remains**). For the engine finder the resume estimate is the saved figure less the spend. For
+  the agent finder the resume estimate shown before the resume starts prices the finder's pieces
+  still to run and the later stages still open from the plan (#891); the gate counts the finder's
+  pieces still to run at the cost of the stored ones. Before #926 the app handed the gate no
+  estimate on either path, and a resume on neither, so a batch the remaining estimate pushed over
+  the limit was submitted on the strength of its own small projection. A resume that will submit
+  batches under a limit fails closed when the saved estimate is missing (a run saved before #852,
+  or one whose pre-flight could not price it) or cannot be read (not a finite figure of zero or
+  more): it is refused before any model call with "This inspection was not resumed: it sends its
+  model calls as Message Batches under a $X spend limit, and the estimate saved with it is
+  missing, ...". With no limit, or a real-time resume, nothing is refused. Where an app batch is
+  submitted or refused is therefore where the command line's is.
 * Every model the run will call must have a list price in the registry, or the run is refused
   before anything runs, naming each unpriced model: "The spend limit cannot be enforced: ... has no
   price in the model registry". If a call's cost becomes unknowable mid run, the run stops and says
@@ -8285,14 +8778,20 @@ spend limit has no checkpoint.
   estimate (`preflight::new_run_preflight`, #852), built by `wording::build` or
   `wording::build_agent_finder` from the inputs `--plan-only` and `POST /api/onboard/plan` use (no
   exact token count), and the job saves it as `RunRecord.estimate_usd`, as the command line saves
-  its own. An engine finder run's resume prices the stages that had not finished from it
-  (`run_store::resume_cost`); an agent finder run's resume prices part by part from the plan instead
-  (the finder's pieces still to run and the later stages still open) and uses the estimate for
-  nothing. The agent finder's plan carries the stages after the finder (#891):
-  `later_stages_usd` and `assumed_problems` (the checkpoint scales the later stages by the problems
-  the finder really names), and `later_stages`, one `LaterStageFigure` per part (the group review
-  for the run, the fix text per repository: its model and its figure, `None` when the model has no
-  list price). A plan kept before #891 has none, and its later stages are not priced. It is `None`
+  its own. The job also hands it to the batch gate (`RunControls::estimate_hint_usd`, #926). A
+  resume hands the gate its resume estimate, made from the saved figure
+  (`RunStore::resume_batch_hint`). An engine finder run's resume prices the stages that had not
+  finished from it (`run_store::resume_cost`); an agent finder run's resume prices part by part
+  from the plan instead (the finder's pieces still to run and the later stages still open) and
+  uses the estimate for nothing. The agent finder's plan carries the stages after the finder
+  (#891): `later_stages_usd` and `assumed_problems` (the checkpoint scales the later stages by
+  the problems the finder really names), and `later_stages`, one `LaterStageFigure` per part (the
+  group review for the run, the fix text per repository: its model and its figure, `None` when
+  the model has no list price). `later_stages_usd` also includes the rule fit judge and the
+  duplicate check priced from the assumed problems. Those two and the clone judge are no part of
+  the run plan, so they are carried in `report_checks`, one `ReportCheckFigure` each (the check,
+  its model and its figure). A plan kept before #891 has none, and its later stages are not priced. It is
+  `None`
   when a model is unpriced or a repository could not be read. The plan's builder in `preflight::wording` is
   crate-private, so nothing else builds the plan inline. The synchronous `POST /api/onboard/audit`
   handler, which did not set it, is gone (#829).
@@ -9128,7 +9627,8 @@ the route and released by the gate, with `carrier` naming B on the second record
   recorded none. A legacy record unfolds one row per rule as before.
 - **Package** (`report_export/decisions_file.rs`): each closing record prints `ruling_scope`, and a
   closing place record prints `carrier`, the site id of the row that headed the place when the ruling
-  was made (above). The workbook's Reviewer decisions sheet does not print them yet.
+  was made (above). The workbook's Reviewer decisions sheet prints them in its own words: Ruling
+  scope as This rule or Whole place and Carrier as the Row id.
 - **Gate** (`release_gate/held/ruling_scope.rs`, run with the merge check): a live `this_rule` place
   record that covers more than one row, and a `whole_place` place record that covers a High or
   Critical row or names such a `carrier`, are problems. Severities are read from
@@ -9204,13 +9704,29 @@ The dependency check writes one row for each advisory, package and lockfile. Aft
 
 Each row gets an action, and one repo plus one action is one rule group and so one Fix (a dependency rule group never merges with another):
 
-| Action | When | Fix text |
+| Action | When | Fix label |
 |---|---|---|
-| direct | the package is a direct dependency of the lockfile's project | "Upgrade P to >= the highest fixed version among its advisories" |
-| via | the package is transitive; every direct dependency whose tree reaches it (#827), with what the lockfile's version ranges on the way say about the fixed version | every range allows it: "Update the lockfile to pull in P V or later"; otherwise "Upgrade D to pull in P V or later" (or "fixed dependencies" for several packages), naming each parent whose ranges hold P back, stating that D at its lockfile version must be upgraded to a version that pulls in each transitive package's minimum fixed version |
-| override | transitive and no direct dependency reaches it | "Add an override for P to >= V", on the Fix and on each of its rows (#828) |
-| package | the lockfile tree could not be read | "Upgrade P to >= V" |
-| no fix | the advisory has no fixed version | "No fixed version of P yet", one group for each package |
+| direct | the package is a direct dependency of the lockfile's project | "Upgrade P from C to >= T": C is the lowest installed version and T the highest fixed version among its advisories |
+| via | the package is transitive; every direct dependency whose tree reaches it (#827), with what the lockfile's version ranges on the way say about the fixed version | every range allows it: "Update the lockfile to move P from C to >= T"; otherwise "Upgrade D from C to pull in P V or later" (or "fixed dependencies" for several packages), naming each parent whose ranges hold P back, stating that D at its lockfile version must be upgraded to a version that pulls in each transitive package's minimum fixed version |
+| override | transitive and no direct dependency reaches it | "Add an override for P from C to >= T" (each of its rows says "Add an override for P to >= V.", #828) |
+| package | the lockfile tree could not be read | "Upgrade P from C to >= T" |
+| no fix | the advisory has no fixed version | "No fixed version of P yet, installed at C", one group for each package |
+
+**Versions, change and advisory count (#1609).** `dep_upgrade_groups::upgrade_versions` is the one producer of what an upgrade moves. `UpgradeRow::of` reads one stored row and `Upgrade::of` a group's rows, with no file, no network and no model call, so a recheck of a saved inspection writes the text a fresh run writes. It gives:
+
+- the current version: the lowest installed one that can be read. When none can, the first as the lockfile writes it. A package with no version stated leaves "from C" out;
+- the target version: the highest fixed version among the package's advisories. A parent has none, because the registry is not asked, and neither has a package no release fixes;
+- the change, `major`, `within_major` or `unknown`. Every installed version is compared with the target, so one that crosses a major version makes the upgrade `major` even when the lowest does not. A leading `v` and anything after `-` or `+` are dropped and a missing part is 0. The major number changing is `major`, and so is the minor number of a 0.x version changing. When the part that decides is not a plain number on either side the change is `unknown`: an unreadable version fails closed and is never `within_major`. A parent upgrade is always `unknown`. Several packages are `major` if any is, else `unknown` if any is. `version_key`, which picks the highest of several versions and reads an unreadable part as 0, never decides the change;
+- the advisories the upgrade closes: those still to fix, by distinct advisory id and not by row, so one advisory in two lockfiles counts once. A row the baseline or a waiver carries is in no count, as in the Places cell. Only when every row is carried, so that nothing is still to fix, are all of them counted. `distinct_advisories` is the one function that counts advisories and `advisory_id` the one reader of the key. The Fix plan's Covers cell, its Go to places link and the ticket's Covers line (`FixFacts::covers_advisories`) count with them too, so one Fix states one number: what Covers says is what the upgrade closes plus what no upgrade closes yet.
+
+A direct, package, refresh and override action compare the package's own versions. The Fix's summary is its action followed by `Upgrade::note`: "This upgrade closes N advisories." and then "Major version: check the release notes before upgrading." for `major`, "Version change unknown: check the release notes before upgrading." for `unknown` and nothing for `within_major`. A package with no fixed version says "No upgrade closes its N advisories yet.". Where the words are shown:
+
+- the review screen: the label and the summary of the Fix and of its rule group (`write_texts`);
+- the workbook and the tickets: the label in the Fix's name and the note at the end of its What to do cell, with no new sheet and no new column;
+- the PDF: the Dependencies section lists every dependency Fix of the plan under "Dependency fixes", a package no release fixes included (`dependency_snapshot.upgrades`, "LABEL. NOTE", with the repo first when the project has several), in plan order. It prints at most `PDF_MAX_DEPENDENCY_UPGRADES` (150) and then says how many more the Fix plan holds;
+- `json/inspection.json`: each dependency entry of `fixes` has `current_version`, `target_version`, `version_change` and `advisories_closed`. A Fix that moves several packages names each one in the first two ("minimist 1.2.0, qs 6.0.1"). `target_version` and `version_change` are left out when there is none, `advisories_closed` is 0 when no release fixes the package, and no other Fix has any of the four.
+
+The versions are read from the rows at export time and the label from the stored tree. An inspection saved by an earlier build and exported without a recheck therefore has the note and the JSON keys beside its old label, until `--recheck-saved` writes the new one. Whether an upgrade breaks the project's code is not checked.
 
 The registry is never asked, so a via Fix names no parent version to upgrade to (#624 is that later feature).
 
@@ -9225,7 +9741,7 @@ The registry is never asked, so a via Fix names no parent version to upgrade to 
 
 **Lockfile ranges (#827).** Each lockfile edge keeps the range the dependent asks for (`dependencies`, `optionalDependencies` and `peerDependencies` of an npm entry; the dependency lines of a classic `yarn.lock` entry). `reach_of` records, for each installed package and each direct dependency whose tree reaches it, the ranges asked for that package inside that tree (`Reach::ranges_into`). `dep_upgrade_groups::npm_range::allows` reads one range offline: `||` sets, hyphen ranges, x-ranges and `^`, `~`, `~>`, `=`, `<`, `<=`, `>`, `>=` with npm's partial-version rules. A dist-tag, an `npm:` alias, a git, file, link or URL source, a prerelease (in the range or the fixed version) and a bound whose next major, minor or patch would pass the largest number (`u64::MAX`; every step uses `checked_add`) are not read. An npm entry whose range is not a string is kept as no range (`None`), never as empty text, which npm reads as `*`. For a via row and its own advisory's fixed version, each parent is: allows (every range in its tree allows the fixed version), blocks (one range does not) or not known (a range not read). Before any parent is read, the row is not known when something outside the ranges holds the package (EM ruling, round 1): the root `package.json` pins it (npm `overrides` at any depth, Yarn `resolutions` such as `**/P` or `D/P`, `pnpm.overrides` such as `D>P`, each key read with its version selector dropped, a scoped name kept whole), the root `package.json` cannot be read or one of those fields is not an object (`Reach::pinned` is then `None`, so a pin cannot be ruled out), or the installed package is bundled inside its parent (`"inBundle": true`, `Reach::bundled`), which a refresh does not change. The lockfile still records the dependent's own range in those cases, so reading the ranges alone would claim a refresh that keeps the old version. The row's `dep_upgrade_chain` capture stores the result: `refresh` when every parent allows it, `upgrade:D1,D2` naming the parents that block when none is not known, else `unknown`. The sentences:
 
-- `refresh`: "Update the lockfile so it pulls in P V or later. P is not a direct dependency. It comes in through D, and the version ranges on the way already allow P V or later, so D does not need an upgrade." The label is "Update the lockfile to pull in P V or later";
+- `refresh`: "Update the lockfile so it pulls in P V or later. P is not a direct dependency. It comes in through D, and the version ranges on the way already allow P V or later, so D does not need an upgrade." The label is "Update the lockfile to move P from C to >= T" (#1609);
 - `upgrade`: the parent sentence above, naming every blocking parent with its versions ("Upgrade D1 from version 2.0.0 and D2 from version 1.0.0 to versions that pull in ..."). A parent that brings P in and whose ranges allow the fix is named as such ("The version ranges through D2 already allow P V or later, so D1 is the package to upgrade."). The cause says a range on the way does not allow the fix, so a refresh is not enough;
 - `unknown`: the parent sentence naming every parent, and the cause that says a refresh is enough only if the ranges allow it (the #643 text).
 
@@ -9235,7 +9751,7 @@ Direct, package and no fix rows keep their text. A blank `osv_fixed_version` is 
 
 **Saved runs.** The package, version, fixed version and advisory are on every row, so the package and no fix classes and every highest fixed version regroup from stored rows alone. Direct or transitive status needs the lockfile tree, which a saved report does not hold. The stage reads it from the inspected folder (the recheck already requires the folders to match the run) and then stores the action on the row (`dep_upgrade` capture). A later regroup of a saved report needs no folder, and a fresh run and a regrouped run give the same groups. Tree formats read: `package-lock.json` and `npm-shrinkwrap.json` (lockfile version 2 and 3) and classic `yarn.lock`, each with the `package.json` beside it. Other lockfiles group by package.
 
-**Ids.** Rule group ids are `sub:DEP-AUDIT-1/<n>`, numbered over the sorted (repo, action) keys, and a Fix id is the hash of its rule group ids, so the Fix ids of dependency advisories change when a saved run is regrouped. A node decision recorded on an old id is stale. Regroup before reviewing. A decision on a dependency Fix covers its critical and unsure rows under the per-Fix decision (#611), so the reviewer rules once for each upgrade. The node text is written by this stage and replaces any earlier text for the same id.
+**Ids.** Rule group ids are `sub:DEP-AUDIT-1/<n>`, numbered over the sorted (repo, action) keys, and a Fix id is the hash of its rule group ids, so the Fix ids of dependency advisories change when a saved run is regrouped. A node decision recorded on an old id is stale. Regroup before reviewing. The versions of #1609 changed no group: the action, the numbering, the members and the ids are the ones the earlier build made, so a decision saved on a dependency group stays on the same rows, and so does a reviewer's business or technical text. The generated summary did change, and an edit is applied only on the text it was made from, so a reviewer's own summary of a dependency group saved before is kept and shown as out of date beside the new text, and is not applied until the reviewer saves it again. A decision on a dependency Fix covers its critical and unsure rows under the per-Fix decision (#611), so the reviewer rules once for each upgrade. The node text is written by this stage and replaces any earlier text for the same id.
 
 **Places.** An advisory row's place is its package in its lockfile (`review_tree::place_subject`, the name from the snippet `name@version`), so a lockfile with many packages is many places and a package at two versions is one. The review tree and the workbook Fix use it. The export rows and the gate's `place_key_of` read an optional `place_subject` field with the same key, but advisories are exported as dependency rows and the export counts them as `rows.dependency`, never as problem places, so those fields are empty today and the gate has no advisory place to recount. An export written before the field existed has no value to read and keeps the old key.
 
@@ -9259,13 +9775,13 @@ The release gate's check that every critical row has a reviewer decision reads e
 
 `dep_scope::settle_dependency_scopes` runs immediately before `settle_dependency_upgrades` at each of its two call sites (`ScanReport::settle_for_the_app` at the end of the app's scan job and the recheck), so the Fixes are grouped, ordered and counted from the lowered severity. It asks no model and makes no network call, reads only the inspected folder (a link or a path outside it is never followed) and is repeatable.
 
-**Scope** is stored on each `DEP-AUDIT-1` row as the `dep_scope` capture (`production`, `development`, `unknown`). The rule is that development is proved or the row is unknown. Per lockfile: `package-lock.json` and `npm-shrinkwrap.json` by the entry's `dev` flag (v2 and v3 `packages`, v1 `dependencies`); `devOptional` is production (a dev dependency that is also an optional dependency of a production package still installs without dev). A coordinate the lockfile does not list is production when the `package.json`'s `dependencies` names it and unknown otherwise; the manifest never proves development. Classic `yarn.lock` uses the tree the #610 reader builds, split by the manifests' sections: production when any direct `dependencies` entry reaches it, development only when every reaching entry is development (unknown beats development in `Scope::merge`), and the whole file is unknown when `reach.complete` is false (a workspace member listed and not read). `Cargo.lock`: each local lock package (no `source`) must have its own `Cargo.toml` read (the root and its plain or `dir/*` members), each of its lock dependencies must be named in that manifest's `[dependencies]`, `[build-dependencies]` (production) or `[dev-dependencies]` (development), with `package = "x"` renames and `workspace = true` entries resolved through `[workspace.dependencies]`; otherwise the whole lockfile is unknown. Graph walk from the production roots then the development roots, production winning. `pubspec.lock`: `direct main` is production, `direct dev` is unknown (it reflects only the root pubspec and the lockfile has no tree), a transitive package is production only when the lockfile has no `direct dev` entry. A package installed in several places is production when any place ships it. Any other lockfile, or one that cannot be read, is unknown. A stored `dep_scope` is used only when no lockfile or manifest can be read at all (the index is `None`); when something was read, the fresh answer wins, unknown included, and a row an earlier read lowered returns to its original severity.
+**Scope** is stored on each `DEP-AUDIT-1` row as the `dep_scope` capture (`production`, `development`, `unknown`). The rule is that development is proved or the row is unknown. Per lockfile: `package-lock.json` and `npm-shrinkwrap.json` by the entry's `dev` flag (v2 and v3 `packages`, v1 `dependencies`); `devOptional` is production (a dev dependency that is also an optional dependency of a production package still installs without dev). A coordinate the lockfile does not list is production when the `package.json`'s `dependencies` names it and unknown otherwise; the manifest never proves development. Classic `yarn.lock` uses the tree the #610 reader builds, split by the manifests' sections: production when any direct `dependencies` entry reaches it, development only when every reaching entry is development (unknown beats development in `Scope::merge`), and the whole file is unknown when `reach.complete` is false (a workspace member listed and not read). `Cargo.lock`: each local lock package (no `source`) must have its own `Cargo.toml` read (the root and its plain or `dir/*` members), each of its lock dependencies must be named in that manifest's `[dependencies]`, `[build-dependencies]` (production) or `[dev-dependencies]` (development), with `package = "x"` renames and `workspace = true` entries resolved through `[workspace.dependencies]`; otherwise the whole lockfile is unknown. Graph walk from the production roots then the development roots, production winning. `pubspec.lock`: `direct main` is production, `direct dev` is unknown (it reflects only the root pubspec and the lockfile has no tree), a transitive package is production only when the lockfile has no `direct dev` entry. The next four are read by the shapes seen in lockfiles the tools wrote themselves (#1346; the files, the tool versions and the commands are in `crates/server/tests/fixtures/dep_scope/README.md`), and any other shape makes the whole lockfile unknown. `pnpm-lock.yaml` (lockfile version 9.0, written by pnpm 10.28.0; no package has a `dev` flag): a walk of `snapshots` from every project under `importers`, whose `dependencies` and `optionalDependencies` ship and whose `devDependencies` do not. `bun.lock` (lockfile version 2, written by Bun 1.4.5, and version 1, written by Bun 1.2.23): the same walk of `packages` from every project under `workspaces`, a dependency being the nearest copy up the install path, and a peer that is installed counts as used. `poetry.lock` (lock version 2.1, written by Poetry 2.4.3): each package's `groups`, where `main` is production and `dev` is development. `Pipfile.lock` (Pipfile specification 6, written by Pipenv 2026.14.3): `default` is production and `develop` is development. A Poetry group or a Pipenv category the project named itself (`docs`, `worker`) is unknown, because the lockfile does not say whether it runs in production. A package installed in several places is production when any place ships it. Any other lockfile, or one that cannot be read, is unknown. A stored `dep_scope` is used only when no lockfile or manifest can be read at all (the index is `None`); when something was read, the fresh answer wins, unknown included, and a row an earlier read lowered returns to its original severity.
 
-**Install scripts.** A development-only row is lowered only where the lockfile can confirm the package runs no install script: npm lockfile v2 or v3 (`hasInstallScript`; capture `dep_install_checked`). npm v1, Yarn classic, Cargo (`build.rs`) and pub (`pubspec.lock` records only name, version, source and kind, so a build hook such as `hook/build.dart` is invisible) cannot confirm it, so the row keeps its severity and its detail ends with `dep_scope::NOT_LOWERED_SENTENCE` ("Not lowered: this repo's lockfile doesn't record install scripts."). Only a development-only row that would have been lowered but for this gets the line; it is rewritten, never doubled, on each pass, and is not said of a low row (it could never be lowered). A lockfile that was read but proves nothing (Yarn with an unread member, Cargo with an unresolved dependency) is an empty index, so a stored development scope does not outlive it. The period the pass adds to join its sentences is tracked (`dep_detail_period_added`) and removed with them.
+**Install scripts.** A development-only row is lowered only where the lockfile can confirm the package runs no install script: npm lockfile v2 or v3 and `bun.lock` version 2 (`hasInstallScript`; capture `dep_install_checked`). Bun wrote the flag on every package with an install script that was tried, and a version 1 file that a newer Bun updates stays version 1, so a version 2 file has it. npm v1, `bun.lock` version 1, Yarn classic, pnpm, Poetry, Pipenv, Cargo (`build.rs`) and pub (`pubspec.lock` records only name, version, source and kind, so a build hook such as `hook/build.dart` is invisible) cannot confirm it, so the row keeps its severity and its detail ends with `dep_scope::NOT_LOWERED_SENTENCE` ("Not lowered: this repo's lockfile doesn't record install scripts."). Only a development-only row that would have been lowered but for this gets the line; it is rewritten, never doubled, on each pass, and is not said of a low row (it could never be lowered). A lockfile that was read but proves nothing (Yarn with an unread member, Cargo with an unresolved dependency, a pnpm, Bun, Poetry or Pipenv lockfile of a shape not seen) is an empty index, so a stored development scope does not outlive it. The period the pass adds to join its sentences is tracked (`dep_detail_period_added`) and removed with them.
 
-**Severity.** A development-only, install-checked row is lowered one level (critical to high, high to medium, medium to low, low stays low). The original severity is the `dep_severity_original` capture and the base of every later pass; the lowering is recorded through `severity_bounds::record_adjustment`, and the same sentence ("Severity lowered from high to medium: development-only package.") ends the row's detail, which is what the Dependencies sheet, the PDF's dependency section and the JSON print for a dependency row (that lane has no severity-note column). The row's `severity` is the lowered one, so the review tree, the High and Critical triage rules (#333), the Task counts (#690) and the release gate's counts check read it unchanged and balance. Never lowered: an `advisory` capture starting `MAL-`, a package with `dep_install_script`, a row with the `vuln_known_exploited` capture, and a row whose detail carries `dep_audit::SEVERITY_UNKNOWN_NOTE` (a placeholder severity). The detail also ends with "Dependency scope: production." or "Dependency scope: development." when known. A reviewer's severity edit on such a row (`overlay::apply_field`) drops the "Severity lowered" sentence through `dep_scope::drop_lowered_sentence`. When any severity changes the review tree is rebuilt.
+**Severity.** A development-only, install-checked row is lowered one level (critical to high, high to medium, medium to low, low stays low). The original severity is the `dep_severity_original` capture and the base of every later pass; the lowering is recorded through `severity_bounds::record_adjustment`, and the same sentence ("Severity lowered from high to medium: development-only package.") ends the row's detail, which is what the Dependencies sheet, the PDF's dependency section and the JSON print for a dependency row. The Dependencies sheet also has two columns of its own right after Severity: `Dependency scope` (the scope in title case) and `Why the severity changed` (the sentence, blank when the severity did not change). `DepRow` reads them from the stored facts, never from the detail text: `scope` comes from the `dep_scope` capture through `dep_scope::scope_of_capture` (a missing, empty or unrecognized value is `unknown`) and `severity_adjustments` from `severity_bounds::severity_adjustment_lines`, joined with a space as `FindingRow` joins it. `json/dependencies.json` and `csv/dependencies.csv` carry the same two keys on every row, `scope` (`production`, `development` or `unknown`) and `severity_adjustments` (the sentence or an empty string). In `csv/dependencies.csv` the header keeps every existing column in its old position and puts `scope` and `severity_adjustments` last, ordered once the union of keys is known: `json_array_to_csv` orders the dependencies dataset's header itself so `status`, written only on a non-active row, stays right after `action` when the first row is active and a later one is carried from the baseline. `machine_files::columns_of` names the same two keys last for an empty file. The row's `severity` is the lowered one, so the review tree, the High and Critical triage rules (#333), the Task counts (#690) and the release gate's counts check read it unchanged and balance. Never lowered: an `advisory` capture starting `MAL-`, a package with `dep_install_script`, a row with the `vuln_known_exploited` capture, and a row whose detail carries `dep_audit::SEVERITY_UNKNOWN_NOTE` (a placeholder severity). The detail also ends with "Dependency scope: production." or "Dependency scope: development." when known. A reviewer's severity edit on such a row (`overlay::apply_field`) drops the "Severity lowered" sentence through `dep_scope::drop_lowered_sentence`. When any severity changes the review tree is rebuilt.
 
-**Saved runs.** No new field: the captures default to empty, so an older run loads, rechecks and imports. `--recheck-saved` reads the clone's manifests and lockfiles (the recheck already requires the clone to match) and settles every dependency row with zero model calls. A clone with no lockfile gives a transitive package unknown scope, and a direct dev dependency too (the manifest alone never proves development). Not read yet: `pnpm-lock.yaml`, `bun.lock`, Poetry, Pipenv and Composer lockfiles (unknown scope).
+**Saved runs.** No new field: the captures default to empty, so an older run loads, rechecks and imports. `--recheck-saved` reads the clone's manifests and lockfiles (the recheck already requires the clone to match) and settles every dependency row with zero model calls. A clone with no lockfile gives a transitive package unknown scope, and a direct dev dependency too (the manifest alone never proves development). Not read yet: `uv.lock`, the binary `bun.lockb` and Composer lockfiles (unknown scope).
 
 ## 6n. One Fix, one repository (#612)
 
@@ -9637,7 +10153,7 @@ Three states, none of which reads as "no model calls". `AiCallMap::NotBuilt` is 
 
 **Registration slots.** `ai_app/registry.rs` holds two traits and two slot lists. An `AiExtractor` has `locate` (adds call sites and stores to `Found` before ids exist, and every file it could not read to `Found::unread` with the reason, which the map keeps as `unread`: a file is never dropped on the registry path, #835) and `enrich` (fills sections of the built map; it cannot add or remove entries, and `build_map` returns `MapBuildError::EntriesChanged` if an extractor replaced or reordered entries, so no id or location changes after the build). An `AiMapCheck` has `rule_ids` and `check(map, repo)`, which returns an `AiCheckReport`: `violations` (the usual `ArchViolation`, with the lines cited) and `coverage_notes` (the rule, the entry and the reason the map does not settle the question). `build_map` runs every extractor's `locate`, builds the map, then runs every `enrich`; `run_checks` runs the checks and sorts their results. Each extractor and check lives in its own file under `ai_app/extractors/` or `ai_app/checks/` with one function, `register`, returning `None` until its story fills it. The files and their slot lines (`EXTRACTOR_SLOTS`, `CHECK_SLOTS`) already exist for the thin slice: extractors #458 (filled by #835 with the call-site extractor of 6u), #459, #460, #461, #724 and #786 (the call-site extractor first), and checks #371, #374, #375, #381, #382, #726, #727 and #729 (item 1). A story edits only its own file. A test fails when a file has no slot or a slot has no file.
 
-**The keyed sample app.** `crates/checks/tests/fixtures/acme-ai-sample/` is the made-up app every AI extractor and rule plants its cases in. Its key is one TOML file per planted case under `planted/` (id, issue, rule id for a rule case, file, a marker comment on the planted line and what the inspection must produce), so stories never edit the same file. Beside every case that must give an entry in the map (#458, #723 and #786) the key has a `no entry` twin in the same file (#835): a call site that must give none, `twin_of` naming its case (`no-entry-twin-of-<case>`; the same client listing its models, a function or method of the same SDK that calls no model, or a fetch to the app's own endpoint). `model_calls/tests/sample_twins.rs` fails when a call-site case has no twin and when a twin has an entry. `ai_app/sample_tests.rs` checks every key file reads and every marker appears exactly once in its file. The first case is #723's `edge-function-provider-fetch` (`supabase/functions/greeting/index.ts`, a Supabase edge function that calls a model API over plain HTTP); `the_sample_apps_edge_function_arms_ai_app_by_its_provider_call` in the server holds stack detection to it.
+**The keyed sample app.** `crates/checks/tests/fixtures/acme-ai-sample/` is the made-up app every AI extractor and rule plants its cases in. Its key is one TOML file per planted case under `planted/` (id, issue, rule id for a rule case, file, a marker comment on the planted line and what the inspection must produce), so stories never edit the same file. Beside every case that must give an entry in the map (#458, #723 and #786) the key has a `no entry` twin in the same file (#835): a call site that must give none, `twin_of` naming its case (`no-entry-twin-of-<case>`; the same client listing its models, a function or method of the same SDK that calls no model, or a fetch to the app's own endpoint). `model_calls/tests/sample_twins.rs` fails when a call-site case has no twin and when a twin has an entry. `ai_app/sample_tests.rs` checks every key file reads and every marker appears exactly once in its file. The first case is #723's `edge-function-provider-fetch` (`supabase/functions/greeting/index.ts`, a Supabase edge function that calls a model API over plain HTTP); `the_sample_apps_edge_function_arms_ai_app_by_its_provider_call` in the server holds stack detection to it, and `every_planted_723_case_holds_in_the_sample_app` holds the call map (6u1) to it and to the other #723 cases: an edge function binding the SDK through `jsr:@openai/openai`, one through a pinned esm.sh build, one handing a provider URL to a helper from another file (`not determined`, the reason names the helper) and a Python `httpx` call.
 
 ## 6s. Fix states (#404)
 
@@ -9708,21 +10224,58 @@ The owner is asked to confirm this order on the pull request.
 
 **The gate and absence.** It runs only when the `ai-app` domain is armed: the caller passes `AiAppDomain::Armed` or `NotArmed`, the decision stack detection made (#370), rather than the extractor deciding again. Not armed returns `None`: a repository with no AI library has no inventory, not an empty section. Armed with no call site gives an empty map.
 
-**What counts as a call.** It reads syntax trees (the tree-sitter grammars the highlighter and the extractor layer use), so a comment or a string that names an SDK is never a call, and it skips test code (`extract::paths::is_test_path`), vendored and built code (`node_modules/`, `dist/`, `build/`, `.next/`, `vendor/`, `site-packages/`, virtual environments, `*.min.js`, `*.d.ts`). Imports are resolved first (ES imports, `require`, dynamic `import()`, `npm:`, `jsr:` and CDN specifiers with versions dropped; Python `import` and `from ... import`). A call is then one of: a method on a client the file constructs (`new OpenAI()`, `anthropic.Anthropic()`, a class field, `self.client`, `with Mistral() as m`), on an inline construction or on a module that is itself a client (Python `openai.chat.completions.create`); a constructor or function of the SDK that names a model itself (`new ChatOpenAI(...)`, `generateText(...)`, `GenerativeModel(...)`, `init_chat_model(...)`); or a table method of two segments or more whose client is made in another file, when the call names a model. That last kind names the library by the call's shape (every library that has it, sorted: `@mistralai/mistralai or openai`; a JavaScript `messages.create` names every `@anthropic-ai/` package that carries it, the main SDK and the cloud packages, since the cloud clients carry the same resources) and says the provider is not determined. A client stored in a local variable is that client only inside its function, so two functions that each make a `client` of a different SDK do not hide each other's calls. An assignment with no declaration (`client = new Anthropic()` after `let client = new OpenAI()`) belongs to the nearest function that declares the name, else to the whole file; a Python name a function declares `global` is the module's variable, visible in the whole file, and one it declares `nonlocal` is the variable of the nearest enclosing function that binds it (a parameter or a write; a function in between that neither binds nor declares it is passed over), visible in that function (#872). When one variable holds clients of more than one SDK at the same scope (`if a: client = OpenAI() else: client = Anthropic()`, or `let client` set in two branches), every one of them is kept: the call is listed when any of them has the method, the entry names each library that has it and the provider is not determined ("the variable holds clients of more than one SDK"). In Python, `with_raw_response` and `with_streaming_response` between a resource and its method (`client.chat.completions.with_raw_response.create(...)`) are read through, since they return the same call's raw or streamed response. When the variable holds an SDK client in one branch and an imported class that is not one in another, the provider is not determined ("the variable may hold an SDK client or another object"). A receiver constructed from an imported class that is not an SDK client (a messaging client's `messages.create`) is never read as a model call. A class imported from a module a table row lists, or in JavaScript from the npm scope of a listed package (`@anthropic-ai/`), is not known to be a non-client: the next cloud class an SDK adds (`AnthropicNext`) is stored as an unlisted class of that SDK (`receiver::Held::Unlisted`) and its methods are read against the rows of the module that exports it, or of its npm scope when no row lists the module. A call on it is an entry whether the class is stored alone, made inline (`new AnthropicNext().messages.create(...)`) or shares a variable with a listed client, and whether or not the code shows the model; its library is the module it is imported from and its provider is not determined ("a class the table of SDKs does not list"; "more than one SDK" when the variable may also hold another library's client). Before #872 such a class was never stored, so a call on a variable it shared with a listed client was dropped. When every object the receiver may hold is such a class and none of their rows has the method (a `@langchain/openai` class called as `c.chat.completions.create(...)`), the receiver tells nothing and the call is left to the shape rule above, as it was before #872. A listed constructor (`new ChatOpenAI(...)`) is a call site itself and is never stored as an unlisted class, in both languages. A method the table does not list, called on a receiver that may hold an SDK client (stored, inline, returned by a same-file function or, in Python, a module that is itself a client) with an options object that has a `model` key (JavaScript, one of the first three arguments) or a `model` keyword (Python), is an entry with the operation not determined ("the method `acmeFuture.generate` is not in the table of SDK methods this extractor reads, so the kind of call is not determined"), its library, provider and model id read as for a listed method (#998). Before #998 such a call had no entry at all, so the next endpoint an SDK adds vanished from the map. A method with no `model` key (`files.list()`, `models.retrieve("...")`) is still not an entry, nor is a method of an object that is not an SDK's; a Python name that starts with a capital after a module client (`openai.types.Foo(...)`) is a class, not a method. A function the table does not list, imported from a module a row lists or a module inside it (JavaScript `ai/rsc`, Python `google.genai.x`) and called with a `model` key or keyword in the same positions, is an entry with the operation not determined too ("the function `generateVideo` from `ai` is not in the table of SDK functions this extractor reads, so the kind of call is not determined; it is listed because it names a model and comes from an SDK's module"), its library the row's module and its provider and model id read as for a listed function of that SDK, so a Vercel AI SDK model value still names its provider (#1025). It covers these import forms: a named import, an alias, a namespace or module (`ai.x(...)`, `genai.x(...)`), a `require` and, in Python, a plain dotted import called through the full path (`import google.genai`, then `google.genai.x(...)`). In Python the whole path the call names decides: the function must follow a module the file shows is one, that is the import itself or the module it comes from, a module a row lists or a module a plain `import a.b.c` imports whole (`a`, `a.b` and `a.b.c`), so `import mistralai.acme` then `mistralai.acme.x(...)` is read (review round 1 of PR 1034). Only the function the module exports counts: a method of something it exports (`mistral.chat.complete(...)` on a namespace or a module that is not a client) stays no call, as do the module's default export, a name the row lists as something other than a function (a client or constructor called without `new`, a provider function or factory) and, in Python, a name that starts with a capital (a class, read as #872 says; unlisted classes constructed with a model are #1065). A name the row lists as a function, imported from a subpath of its module (`import { generateText } from "ai/acme"`), is not found by the table, which matches the module exactly, so it is an unlisted function too, never dropped. With no `model` key there is no entry, and a function from a module no row lists (another file, a package outside the table) says nothing. Python files are read when they name the last part of a dotted module too (`genai` for `google.genai`), since `from google import genai` never spells the whole path. Before #1025 such a call had no entry, so the next function an SDK exports (a non-prefixed `generateVideo`) vanished from the map. A client made by a function the same file defines is followed (#998): `function makeClient() { return new OpenAI() }`, an arrow or function expression bound to a name, an `async` function read through `await`, or a Python `def`, whose returns are each a construction, a call of another same-file function (up to 4 deep) or a variable holding a stored client at that point. A return the file does not settle (a parameter, a computed value) makes the variable hold "an SDK client or another object", so the provider is not determined; `null`, `undefined` and `None` are skipped. A name defined more than once, or a function that returns no client, is not followed. A function imported from another file is not followed (imports are never followed, #458): its result, stored or called inline (`makeClient().chat.completions.create(...)`), is read by the shape rule with the provider not determined, in both languages. In Python that is the EM ruling on #998's design note (option 1): the result of an imported name that starts with a lowercase letter is a value the file does not show (`receiver::Held::Unknown`), which alone tells nothing, so the call reaches the shape rule, and beside an SDK client in the same variable leaves the provider open ("the variable may hold an SDK client or another object"); an imported capitalised name stays a class that is not an SDK's (`Held::Other`, #872), whose methods are never read as model calls. A call on a same-file function whose returns the file does not settle (`return settings.client`) is read by the shape rule too, stored or inline.
+**What counts as a call.** It reads syntax trees (the tree-sitter grammars the highlighter and the extractor layer use), so a comment or a string that names an SDK is never a call, and it skips test code (`extract::paths::is_test_path`), vendored and built code (`node_modules/`, `dist/`, `build/`, `.next/`, `vendor/`, `site-packages/`, virtual environments, `*.min.js`, `*.d.ts`). Imports are resolved first (ES imports, `require`, dynamic `import()`, each bound to a name or used inline: `require("ai").f(...)` and `(await import("ai")).f(...)` are read as a named import of `f` is, for functions, classes, clients and provider functions (#1106); `npm:`, `jsr:` and CDN specifiers with versions dropped; Python `import` and `from ... import`). In JavaScript a module-level `const` that aliases any imported name (`const Aws = AnthropicAws`, `const sdk = ns` or `const gen = generateText`) is followed to its import. A call is then one of: a method on a client the file constructs (`new OpenAI()`, `anthropic.Anthropic()`, a class field, `self.client`, `with Mistral() as m`), on an inline construction or on a module that is itself a client (Python `openai.chat.completions.create`); a constructor or function of the SDK that names a model itself (`new ChatOpenAI(...)`, `generateText(...)`, `GenerativeModel(...)`, `init_chat_model(...)`); or a table method of two segments or more whose client is made in another file, when the call names a model. That last kind names the library by the call's shape (every library that has it, sorted: `@mistralai/mistralai or openai`; a JavaScript `messages.create` names every `@anthropic-ai/` package that carries it, the main SDK and the cloud packages, since the cloud clients carry the same resources) and says the provider is not determined. A client stored in a local variable is that client only inside its function, so two functions that each make a `client` of a different SDK do not hide each other's calls. An assignment with no declaration (`client = new Anthropic()` after `let client = new OpenAI()`) belongs to the nearest function that declares the name, else to the whole file; a variable declared or assigned with a conditional expression (`kind ? new OpenAI() : new AnthropicNext()`, `OpenAI() if kind else AnthropicNext()`) or a JavaScript fallback (`??`, `||`, `&&`) stores each branch that constructs a client, and a branch that is not a construction and is not `null`, `undefined` or `None` is stored as another object so the provider is not determined; a Python name a function declares `global` is the module's variable and is visible in the whole file, and one it declares `nonlocal` is the variable of the nearest enclosing function that binds it (a parameter, an import or a write; a function in between that neither binds nor declares it is passed over), visible in that function (#872). When one variable holds clients of more than one SDK at the same scope (`if a: client = OpenAI() else: client = Anthropic()`, or `let client` set in two branches), every one of them is kept: the call is listed when any of them has the method, the entry names each library that has it and the provider is not determined ("the variable holds clients of more than one SDK"). In Python, `with_raw_response` and `with_streaming_response` between a resource and its method (`client.chat.completions.with_raw_response.create(...)`) are read through, since they return the same call's raw or streamed response. When the variable holds an SDK client in one branch and an imported class that is not one in another, the provider is not determined ("the variable may hold an SDK client or another object"). A receiver constructed from an imported class that is not an SDK client (a messaging client's `messages.create`) is never read as a model call. A class imported from a module a table row lists, or in JavaScript from the npm scope of a listed package (`@anthropic-ai/`), is not known to be a non-client: the next cloud class an SDK adds (`AnthropicNext`) is stored as an unlisted class of that SDK (`receiver::Held::Unlisted`) and its methods are read against the rows of the module that exports it, or of its npm scope when no row lists the module. A call on it is an entry whether the class is stored alone, made inline (`new AnthropicNext().messages.create(...)`) or shares a variable with a listed client, and whether or not the code shows the model; its library is the module it is imported from and its provider is not determined ("a class the table of SDKs does not list"; "more than one SDK" when the variable may also hold another library's client). Before #872 such a class was never stored, so a call on a variable it shared with a listed client was dropped. When every object the receiver may hold is such a class and none of their rows has the method (a `@langchain/openai` class called as `c.chat.completions.create(...)`), the receiver tells nothing and the call is left to the shape rule above, as it was before #872. A listed constructor (`new ChatOpenAI(...)`) is a call site itself and is never stored as an unlisted class, in both languages. A method the table does not list, called on a receiver that may hold an SDK client (stored, inline, returned by a same-file function or, in Python, a module that is itself a client) with an options object that has a `model` key (JavaScript, one of the first three arguments) or a `model` keyword (Python), is an entry with the operation not determined ("the method `acmeFuture.generate` is not in the table of SDK methods this extractor reads, so the kind of call is not determined"), its library, provider and model id read as for a listed method (#998). Before #998 such a call had no entry at all, so the next endpoint an SDK adds vanished from the map. A method with no `model` key (`files.list()`, `models.retrieve("...")`) is still not an entry, nor is a method of an object that is not an SDK's; a Python name that starts with a capital after a module client (`openai.types.Foo(...)`) is a class, not a method. A function the table does not list, imported from a module a row lists or a module inside it (JavaScript `ai/rsc`, Python `google.genai.x`) and called with a `model` key or keyword in the same positions, is an entry with the operation not determined too ("the function `generateVideo` from `ai` is not in the table of SDK functions this extractor reads, so the kind of call is not determined; it is listed because it names a model and comes from an SDK's module"), its library the row's module and its provider and model id read as for a listed function of that SDK, so a Vercel AI SDK model value still names its provider (#1025). It covers these import forms: a named import, an alias, a namespace or module (`ai.x(...)`, `genai.x(...)`), a `require`, an inline `require("ai").x(...)` or `(await import("ai")).x(...)` (#1106) and, in Python, a plain dotted import called through the full path (`import google.genai`, then `google.genai.x(...)`). In Python the whole path the call names decides: the function must follow a module the file shows is one, that is the import itself or the module it comes from, a module a row lists or a module a plain `import a.b.c` imports whole (`a`, `a.b` and `a.b.c`), so `import mistralai.acme` then `mistralai.acme.x(...)` is read (review round 1 of PR 1034). Only the function the module exports counts: a method of something it exports (`mistral.chat.complete(...)` on a namespace or a module that is not a client) stays no call, as do the module's default export, a name the row lists as something other than a function (a client or constructor called without `new`, a provider function or factory) and, in Python, a name that starts with a capital (a class, read as #872 says; constructed with a model it is an unlisted class entry, #1065). A name the row lists as a function, imported from a subpath of its module (`import { generateText } from "ai/acme"`), is not found by the table, which matches the module exactly, so it is an unlisted function too, never dropped. With no `model` key there is no entry, and a function from a module no row lists (another file, a package outside the table) says nothing. Python files are read when they name the last part of a dotted module too (`genai` for `google.genai`), since `from google import genai` never spells the whole path. Before #1025 such a call had no entry, so the next function an SDK exports (a non-prefixed `generateVideo`) vanished from the map. A class the table does not list, imported from a module a row lists and constructed with a model (`new ChatAcmeNext({ model: "acme" })` in JavaScript, `ChatAcmeNext(model="acme")` in Python), is an entry with the operation not determined and the provider not determined ("the class `ChatAcmeNext` from `@langchain/openai` is not in the table of SDK constructors this extractor reads, so the kind of call is not determined"; #1065). In JavaScript `new` and a call without `new` behave the same: a capitalised unlisted name is read as a class whether or not `new` is written. An unlisted class reads `model` plus the union of every key its row's listed constructors read, so LangChain rows read `modelName` in JavaScript and `model_name` in Python as well, and a row whose listed constructor reads only `model_name` (`google.generativeai`) still reads `model`. It covers the same import forms as an unlisted function: a named import, an alias, a namespace, a `require`, an inline loader and a Python plain dotted import called through the full path. A construction with no model key gives no entry, so an unlisted client class (`AnthropicNextCloud()`) keeps its #872 storing for the method call that names the model. Before #1065 such a construction had no entry, so a wrapper class the table lacks (a LangChain or LlamaIndex wrapper) vanished from the map. A client made by a function the same file defines is followed (#998): `function makeClient() { return new OpenAI() }`, an arrow or function expression bound to a name, an `async` function read through `await`, or a Python `def`, whose returns are each a construction, a call of another same-file function (up to 4 deep) or a variable holding a stored client at that point. A return the file does not settle (a parameter, a computed value) makes the variable hold "an SDK client or another object", so the provider is not determined; `null`, `undefined` and `None` are skipped. A name defined more than once, or a function that returns no client, is not followed. A function imported from another file is not followed (imports are never followed, #458): its result, stored or called inline (`makeClient().chat.completions.create(...)`), is read by the shape rule with the provider not determined, in both languages. In Python that is the EM ruling on #998's design note (option 1): the result of an imported name that starts with a lowercase letter is a value the file does not show (`receiver::Held::Unknown`), which alone tells nothing, so the call reaches the shape rule, and beside an SDK client in the same variable leaves the provider open ("the variable may hold an SDK client or another object"); an imported capitalised name stays a class that is not an SDK's (`Held::Other`, #872), whose methods are never read as model calls. A call on a same-file function whose returns the file does not settle (`return settings.client`) is read by the shape rule too, stored or inline. So is a call on any other receiver the file does not settle: a subscript (`clients["openai"].chat.completions.create(...)`, `registry[name].messages.create(...)`), a fallback, a conditional or an inline object of a class the file defines, in both languages (#1061). In JavaScript a string subscript is also the property it names, so `client["chat"].completions.create(...)` on a stored client is that client's call.
 
-**The table.** `model_calls/table.rs` is the one list of SDK shapes: OpenAI, Anthropic (with its clients for Amazon Bedrock, Google Vertex AI and the other cloud classes the Python package exports, and the JavaScript `@anthropic-ai/bedrock-sdk` (with its `AnthropicBedrockMantle`), `vertex-sdk`, `aws-sdk`, `foundry-sdk` and `google-cloud-sdk` packages), Mistral, Google Gen AI and the older Generative AI SDK, the Vercel AI SDK with its provider packages and its React Server Components package `@ai-sdk/rsc`, LlamaIndex and the LangChain model wrappers with `init_chat_model` and LangChain's provider keys, each in each language it ships. Each row names its client classes, the methods that call a model, the constructors and functions that name one, where the model id sits and how it was checked: the public reference read and the date (2026-12-06; the rows the round 1 review named were read again on 2026-12-07, each from its own package page), with any further page read for a name the main page does not show (`also`), or, for the few rows whose page could not be read (the deprecated Google JavaScript SDK, LlamaIndex.TS, some LangChain and LlamaIndex partner packages), the reason. The operations are generation, embedding, agent run, since #836 (schema version 3) image, speech, transcription, translation and moderation, and since #998 (schema version 4) video and OCR: OpenAI's `images.generate`, `images.edit`, `images.createVariation` (`create_variation`), `audio.speech.create`, `audio.transcriptions.create`, `audio.translations.create` and `moderations.create`; Google Gen AI's `models.generateImages`, `editImage`, `upscaleImage`, `recontextImage` and `segmentImage` (Python's snake case names, also under `aio.`); Mistral's `audio.speech.complete`, `audio.transcriptions.complete` and `stream`, `classifiers.moderate` and `moderateChat` (`moderate_chat`, and Python's `_async` twins); the Vercel AI SDK's `generateImage`, `generateSpeech`, `experimental_streamSpeech`, `transcribe` and `streamTranscription` with their `experimental_` names. Video (#998): OpenAI's `videos.create` (Python also `create_and_poll`; `retrieve`, `list`, `remix`, `edit` and `extend` take no model), Google Gen AI's `models.generateVideos` (`generate_videos`, also under `aio.`) and the Vercel AI SDK's `experimental_generateVideo` and `experimental_startVideo` (`experimental_getVideoStatus` polls a job and is not one). OCR (#998): Mistral's `ocr.process` (Python also `process_async`). Each of those rows cites the page it was read from on 2026-12-10 (`also`). The Anthropic SDK has none of these endpoints. The AWS, Foundry and Google Cloud clients of the JavaScript SDK extend `Anthropic` itself, so they keep its legacy `completions` below `@anthropic-ai/sdk` 1.0.0, which their 0.x releases require; Bedrock and Vertex extend `BaseAnthropic` and have none (#872). Not in it: Mistral's custom `classifiers.classify`, OpenAI's realtime sessions, Anthropic's `messages.batches.create` (the model sits in each request's `params`), OpenAI's older `beta.chat.completions.runTools` (the current helpers page names only `chat.completions.runTools`, which is in it) and plain HTTP calls with no SDK (#723). The older Google SDKs make a model object first, so `getGenerativeModel` is the call site with the operation not determined. From AI SDK 5.0 `streamUI` ships from `@ai-sdk/rsc` and the `ai/rsc` subpath is gone (#1069), so `@ai-sdk/rsc` has its own row: `streamUI`, a generation with the model under its `model` key, read on 2026-12-12 from the package's `src/index.ts` and `stream-ui/stream-ui.tsx` (`@ai-sdk/rsc` 3.0.196 on npm; 1.0.301, the AI SDK 5 line, exports the same names). Its other exports (`createAI`, `createStreamableUI`, `createStreamableValue`, `getAIState`, `getMutableAIState` and the client hooks) call no model, and one the row does not list, called with a `model` key, fails closed as an unlisted function of `@ai-sdk/rsc` (#1025). Client code on AI SDK 4.x still imports `ai/rsc`, whose `streamUI` stays an entry of the `ai` row as an unlisted function of a path inside it, with the operation not determined. The other subpath AI SDK 5.0 removed, `ai/react` (now `@ai-sdk/react`), exported only `useChat`, `useCompletion`, `useAssistant` and `experimental_useObject`, which call the app's own route, not a model, so it has no row.
+**The table.** `model_calls/table.rs` is the one list of SDK shapes: OpenAI, Anthropic (with its clients for Amazon Bedrock, Google Vertex AI and the other cloud classes the Python package exports, and the JavaScript `@anthropic-ai/bedrock-sdk` (with its `AnthropicBedrockMantle`), `vertex-sdk`, `aws-sdk`, `foundry-sdk` and `google-cloud-sdk` packages), Mistral, Google Gen AI and the older Generative AI SDK, the Vercel AI SDK with its provider packages and its React Server Components package `@ai-sdk/rsc`, LlamaIndex and the LangChain model wrappers with `init_chat_model` and LangChain's provider keys, each in each language it ships. Each row names its client classes, the methods that call a model, the constructors and functions that name one, where the model id sits and how it was checked: the public reference read and the date (2026-12-06; the rows the round 1 review named were read again on 2026-12-07, each from its own package page), with any further page read for a name the main page does not show (`also`), or, for the few rows whose page could not be read (the deprecated Google JavaScript SDK, LlamaIndex.TS, some LangChain and LlamaIndex partner packages), the reason. The operations are generation, embedding, agent run, since #836 (schema version 3) image, speech, transcription, translation and moderation, and since #998 (schema version 4) video and OCR: OpenAI's `images.generate`, `images.edit`, `images.createVariation` (`create_variation`), `audio.speech.create`, `audio.transcriptions.create`, `audio.translations.create` and `moderations.create`; Google Gen AI's `models.generateImages`, `editImage`, `upscaleImage`, `recontextImage` and `segmentImage` (Python's snake case names, also under `aio.`); Mistral's `audio.speech.complete`, `audio.transcriptions.complete` and `stream`, `classifiers.moderate` and `moderateChat` (`moderate_chat`, and Python's `_async` twins); the Vercel AI SDK's `generateImage`, `generateSpeech`, `experimental_streamSpeech`, `transcribe` and `streamTranscription` with their `experimental_` names. Video (#998): OpenAI's `videos.create` (Python also `create_and_poll`; `retrieve`, `list`, `remix`, `edit` and `extend` take no model), Google Gen AI's `models.generateVideos` (`generate_videos`, also under `aio.`) and the Vercel AI SDK's `experimental_generateVideo` and `experimental_startVideo` (`experimental_getVideoStatus` polls a job and is not one). OCR (#998): Mistral's `ocr.process` (Python also `process_async`). Each of those rows cites the page it was read from on 2026-12-10 (`also`). The Anthropic SDK has none of these endpoints. The AWS, Foundry and Google Cloud clients of the JavaScript SDK extend `Anthropic` itself, so they keep its legacy `completions` below `@anthropic-ai/sdk` 1.0.0, which their 0.x releases require; Bedrock and Vertex extend `BaseAnthropic` and have none (#872). Not in it: Mistral's custom `classifiers.classify`, OpenAI's realtime sessions, Anthropic's `messages.batches.create` (the model sits in each request's `params`), OpenAI's older `beta.chat.completions.runTools` (the current helpers page names only `chat.completions.runTools`, which is in it) and plain HTTP calls with no SDK, which 6u1 reads (#723). The older Google SDKs make a model object first, so `getGenerativeModel` is the call site with the operation not determined. From AI SDK 5.0 `streamUI` ships from `@ai-sdk/rsc` and the `ai/rsc` subpath is gone (#1069), so `@ai-sdk/rsc` has its own row: `streamUI`, a generation with the model under its `model` key, read on 2026-12-12 from the package's `src/index.ts` and `stream-ui/stream-ui.tsx` (`@ai-sdk/rsc` 3.0.196 on npm; 1.0.301, the AI SDK 5 line, exports the same names). Its other exports (`createAI`, `createStreamableUI`, `createStreamableValue`, `getAIState`, `getMutableAIState` and the client hooks) call no model, and one the row does not list, called with a `model` key, fails closed as an unlisted function of `@ai-sdk/rsc` (#1025). Client code on AI SDK 4.x still imports `ai/rsc`, whose `streamUI` stays an entry of the `ai` row as an unlisted function of a path inside it, with the operation not determined. The other subpath AI SDK 5.0 removed, `ai/react` (now `@ai-sdk/react`), exported only `useChat`, `useCompletion`, `useAssistant` and `experimental_useObject`, which call the app's own route, not a model, so it has no row.
 
-**The provider.** The SDK's own, lowercase. For the Vercel AI SDK it comes from the provider function in the model value (`anthropic("...")`, `openai.embedding("...")`, a `createOpenAI` provider); a gateway string (`"anthropic/..."`) leaves it not determined. For a Vercel provider package outside the table (`@ai-sdk/azure`, a `createAmazonBedrock` provider) the provider and the model id are not determined, and the reason names the package. For `init_chat_model` it is the `model_provider` keyword (read as LangChain reads it: `-` as `_`, lowercase) or else the `key:` prefix of the model id, each only when it is a key of LangChain's provider list, a table row with its check date: `openai`, `anthropic`, `google_genai` and `mistralai` map to the table's `openai`, `anthropic`, `google` and `mistral`. Any other listed key (`groq`, `azure_openai`, `bedrock`) leaves the provider not determined with the key named, and a prefix outside the list (`ft:...`, `llama3:8b`) is not a provider at all. A hosted client (`AzureOpenAI`, `AnthropicBedrock`, `AnthropicVertex` and the other Anthropic cloud classes) or a client with its own base URL (`baseURL`, `base_url`) leaves it not determined with the reason.
+**The provider.** The SDK's own, lowercase. For the Vercel AI SDK it comes from the provider function in the model value (`anthropic("...")`, `openai.embedding("...")`, a `createOpenAI` provider); a gateway string (`"anthropic/..."`) leaves it not determined, and so does a provider factory variable assigned in more than one branch or beside another value. For a Vercel provider package outside the table (`@ai-sdk/azure`, a `createAmazonBedrock` provider) the provider and the model id are not determined, and the reason names the package. For `init_chat_model` it is the `model_provider` keyword (read as LangChain reads it: `-` as `_`, lowercase) or else the `key:` prefix of the model id, each only when it is a key of LangChain's provider list, a table row with its check date: `openai`, `anthropic`, `google_genai` and `mistralai` map to the table's `openai`, `anthropic`, `google` and `mistral`. Any other listed key (`groq`, `azure_openai`, `bedrock`) leaves the provider not determined with the key named, and a prefix outside the list (`ft:...`, `llama3:8b`) is not a provider at all. A hosted client (`AzureOpenAI`, `AnthropicBedrock`, `AnthropicVertex` and the other Anthropic cloud classes) or a client with its own base URL (`baseURL`, `base_url`) leaves it not determined with the reason.
 
-**The model id.** Exactly one of the four `ModelId` cases: a string literal (a template string without substitutions counts); a module-level constant in the same file, or a property of a module-level constant object, dict or class, with its name (`SUMMARY_MODEL`, `CONFIG.models.chat`, `SETTINGS["chat_model"]`; when one constant refers to another, the one that holds the value), up to 8 constants deep (a key written twice in a constant object or dict gives the last one, as the language does, and a spread or `**` after it makes the value not determined, since it can replace it; in JavaScript a later shorthand (`{ model: "a", model }`), a computed literal key (`["model"]: ...`) or an accessor or method of that name replaces the earlier value, the same in an options object, and a later key the code computes (`[key]: ...`, or a Python dict key that is not a string, number, `True`, `False` or `None` literal) makes it not determined, #872; a computed key only counts as later when a member names the model key before it, so `{ [extra]: 1, modelName: "a" }` reads `a`, and an options object that names no model key but has a computed key is read like a spread with no model key: the model id is not shown at the call, so the shape rule does not take it for a model call); the default of an environment lookup with the variable's name (`process.env.X ?? "..."`, `process.env["X"] || "..."`, `import.meta.env`, `Bun.env`, `Deno.env.get("X") ?? "..."`, `os.getenv("X", "...")`, `os.environ.get("X") or "..."`), also through a constant; or not determined, with a plain reason: a parameter (naming the function), an import (naming the module, not followed), an environment variable with no default, a variable set inside the function, a module variable that is not a constant or a Python name written twice, a constant object or dict the file writes into at the model's key, a template string with substitutions, a value computed at runtime, a request built outside the call (an options identifier that is not a module constant, including a parameter that shadows one, a spread with no model key or a spread after it, which can replace it) or no model named at all, where the library's default applies. A Python name counts every write at module scope, a `from x import *` (which can rebind any name), inside `if`, `try`, `with`, `for` and `while` blocks too, through `global` in a function, as a tuple, `for` or `with` target and as an import of the same name. A write into a constant's keys counts anywhere in the file unless a parameter or local shadows the name there: `CONFIG.model = ...`, `CONFIG["models"] = ...`, `delete`, `Object.assign` and `Reflect.set` in JavaScript, `SETTINGS["k"] = ...`, `Config.MODEL = ...`, `del`, `update`, `setdefault`, `pop`, `setattr` and `delattr` in Python, each also when it writes a key that holds the model id or one inside it. A class attribute also written inside a block of the class body or through `cls.MODEL = ...` in a method is not settled. A literal longer than 128 characters or shaped like a key or token is never copied.
+**The model id.** Exactly one of the four `ModelId` cases: a string literal (a template string without substitutions counts); a module-level constant in the same file, or a property of a module-level constant object, dict or class, with its name (`SUMMARY_MODEL`, `CONFIG.models.chat`, `SETTINGS["chat_model"]`; when one constant refers to another, the one that holds the value), up to 8 constants deep (a key written twice in a constant object or dict gives the last one, as the language does, and a spread or `**` after it makes the value not determined, since it can replace it; in JavaScript a later shorthand (`{ model: "a", model }`), a computed literal key (`["model"]: ...`), a key written with a string escape that spells `model` (`["mod\u0065l"]: ...`) or an accessor or method of that name replaces the earlier value, the same in an options object, and a later key the code computes (`[key]: ...`, or a Python dict key that is not a string, number, `True`, `False` or `None` literal) makes it not determined, #872; a computed key only counts as later when a member names the model key before it, so `{ [extra]: 1, modelName: "a" }` reads `a`, and an options object that names no model key but has a computed key is read like a spread with no model key: the model id is not shown at the call, so the shape rule does not take it for a model call); the default of an environment lookup with the variable's name (`process.env.X ?? "..."`, `process.env["X"] || "..."`, `import.meta.env`, `Bun.env`, `Deno.env.get("X") ?? "..."`, `os.getenv("X", "...")`, `os.environ.get("X") or "..."`), also through a constant; or not determined, with a plain reason: a parameter (naming the function), an import (naming the module, not followed), an environment variable with no default, a variable set inside the function, a module variable that is not a constant or a Python name written twice, a constant object or dict the file writes into at the model's key, a template string with substitutions, a value computed at runtime, a request built outside the call (an options identifier that is not a module constant, including a parameter that shadows one, a spread with no model key or a spread after it, which can replace it) or no model named at all, where the library's default applies. A Python name counts every write at module scope, a `from x import *` (which can rebind any name), inside `if`, `try`, `with`, `for` and `while` blocks too, through `global` in a function, as a tuple, `for` or `with` target and as an import of the same name. A write into a constant's keys counts anywhere in the file unless a parameter or local shadows the name there: `CONFIG.model = ...`, `CONFIG["models"] = ...`, `delete`, `Object.assign` and `Reflect.set` in JavaScript, `SETTINGS["k"] = ...`, `Config.MODEL = ...`, `del`, `update`, `setdefault`, `pop`, `setattr` and `delattr` in Python, each also when it writes a key that holds the model id or one inside it. A class attribute also written inside a block of the class body or through `cls.MODEL = ...` in a method is not settled. A literal longer than 128 characters or shaped like a key or token is never copied.
 
 **Fail closed.** A file nested deeper than the walkers accept (400 levels) is not silently dropped: the extractor adds it to `Found::unread`, the map keeps it (`AiInventory::unread`) and `ModelCallInventory::unread` (the same list) names it with the reason, for the coverage statement (#725). Files are read in parallel; a reader that stops unexpectedly names every file in its group as unread. When the registry refuses the map (an extractor replaced or reordered entries, `MapBuildError`), `model_call_inventory` returns a map with no call site and every file the extractor reads named unread, never a map that looks complete. The reason is client text, so it is a plain sentence ("the AI map could not be built safely, so this file's model calls are not listed"); the `MapBuildError` text goes to the log (`tracing::warn!`).
 
-**Cost of the wire-up (#835).** The entry point reads each JavaScript, TypeScript and Python file once and builds the runtime decision once, as it did before; going through the registry adds no pass. On the largest sample fixture, `acme-ai-sample` (52 files the map is handed), the entry point reads 44 source files, parses the 42 that name an SDK (the other two fail the text prefilter), finds 29 call sites in 28 files and builds the runtime decision once over the 35 JavaScript and TypeScript files: the same counts as the entry point before the wire-up. A repository the domain is not armed on reads none.
+**Cost of the wire-up (#835).** The entry point reads each JavaScript, TypeScript and Python file once and builds the runtime decision once, as it did before; going through the registry adds no pass. On the largest sample fixture, `acme-ai-sample` (66 files the map is handed), the entry point reads 57 source files, parses the 53 that pass the SDK text prefilter (the other four fail it), finds 42 call sites in 41 files and builds the runtime decision once over the 42 JavaScript and TypeScript files. The plain HTTP prefilter (#723) also matches seven of those 53 files, so it adds no file to the parsed count on this fixture, but the plain HTTP reader parses those seven beside the SDK reader. A repository the domain is not armed on reads none.
 
-**Out of scope.** Following imports into other files (the default on #458's open question: "not determined" is shown, because following imports is where deterministic extraction turns into guessing), plain HTTP calls to a provider with no SDK (#723 owns them; the sample test names its key `edge-function-provider-fetch` as a known gap, so it cannot pass silently), the script blocks of `.vue`, `.svelte` and `.astro` files, Jupyter notebook cells (these four kinds are named in the map's coverage statement with their file counts, so an empty map never reads as them having been checked, #1132), other languages and the entrypoints and limits of a call (#786 fills the runtime, 6z1).
+**Out of scope.** Following imports into other files (the default on #458's open question: "not determined" is shown, because following imports is where deterministic extraction turns into guessing), a model call through a proxy host the provider table does not list (6u1), a Deno import map entry whose key is not the SDK's own name (`"llm": "npm:openai"`, since import maps are not read by the call map), the script blocks of `.vue`, `.svelte` and `.astro` files, Jupyter notebook cells (these four kinds are named in the map's coverage statement with their file counts, so an empty map never reads as them having been checked, #1132), other languages and the entrypoints and limits of a call (#786 fills the runtime, 6z1).
 
-**Planted cases.** In the sample app: `js-service/` (a literal, a constant, an environment default through the Vercel AI SDK, a parameter and an import) and `py-service/` (a literal, a constant, an environment default, an import and two SDKs in one file), each with its key file under `planted/` (issue 458), plus twins with no key file (`js-service/src/mentions-only.js`, the settings files and `py-service/tests/test_reply.py`) and, since #835, a keyed `no entry` twin beside every planted call (6r, "The keyed sample app"). `acme-no-ai-sample/` is a made-up app with no AI library and look-alike calls, for the absent case. `model_calls/tests/` runs everything through the entry point: a positive case and a negative twin per SDK and language, the six acceptance criteria, the two-SDK case, the edges, the round 1 review findings (`review_clients.rs`, `review_values.rs`), the round 2 review findings (`review_round3.rs`), the four remaining silent drops and three pinning tests (`silent_drops.rs`, #872) the image, audio, embedding and moderation endpoints per SDK with a twin each (`endpoint_kinds.rs`, #836; since #998 a twin that names a model on a listed client is an entry with no kind, not no entry), the video and OCR kinds, the fail-closed unlisted method and the same-file returned client (`unlisted_methods.rs`, #998), the fail-closed unlisted function of a listed SDK module in both languages with its twins (`unlisted_functions.rs`, #1025), each returned-client behaviour (the 4-function chain and its stop, the variable returned by name, `null`, `undefined` and `None`, a name defined twice, Python inline, `await` and decorated factories) and the Python calls on a value the file does not settle (`returned_clients.rs`, round 1 review of PR 1020), both reading small fixture files under `crates/checks/tests/fixtures/model-calls/`, the mutation kills (`mutation_kills.rs`, `mutation_kills_round2.rs`, which also reads every table row by a call) and the planted cases (armed by the same `camerata-ai-detect` stack detection runs), and the wire-up (`registry_wiring.rs`, #835: the registry builds the call sites through its slot, keeps the unread files, gives the same map as the entry point and fails closed when it refuses a map) and the coverage statement (`coverage.rs`, #1132: a `.vue`-only call names `.vue` as not read, every kind is counted, the walk's skipped files are in the sentence, a refused map still carries the statement). The server's `tests/ai_call_map_e2e.rs` inspects a made-up app end to end: the call is in the saved map, a `.vue`-only app's map names `.vue`, a file over the size limit is counted as walk skipped, an app with no AI use is `not armed` and a report saved before the field loads as `not built`.
+**Planted cases.** In the sample app: `js-service/` (a literal, a constant, an environment default through the Vercel AI SDK, a parameter and an import) and `py-service/` (a literal, a constant, an environment default, an import and two SDKs in one file), each with its key file under `planted/` (issue 458), plus twins with no key file (`js-service/src/mentions-only.js`, the settings files and `py-service/tests/test_reply.py`) and, since #835, a keyed `no entry` twin beside every planted call (6r, "The keyed sample app"). `acme-no-ai-sample/` is a made-up app with no AI library and look-alike calls, for the absent case. `model_calls/tests/` runs everything through the entry point: a positive case and a negative twin per SDK and language, the six acceptance criteria, the two-SDK case, the edges, the round 1 review findings (`review_clients.rs`, `review_values.rs`), the round 2 review findings (`review_round3.rs`), the four remaining silent drops and three pinning tests (`silent_drops.rs`, #872) the image, audio, embedding and moderation endpoints per SDK with a twin each (`endpoint_kinds.rs`, #836; since #998 a twin that names a model on a listed client is an entry with no kind, not no entry), the video and OCR kinds, the fail-closed unlisted method and the same-file returned client (`unlisted_methods.rs`, #998), the fail-closed unlisted function of a listed SDK module in both languages with its twins (`unlisted_functions.rs`, #1025), fail-closed unlisted class construction of a listed SDK module in both languages with its twins (`unlisted_constructors.rs`, #1065), the inline loader forms (`inline_loaders.rs`, #1106), the subscript and other receivers that reach the shape rule (`other_receivers.rs`, #1061), each returned-client behaviour (the 4-function chain and its stop, the variable returned by name, `null`, `undefined` and `None`, a name defined twice, Python inline, `await` and decorated factories) and the Python calls on a value the file does not settle (`returned_clients.rs`, round 1 review of PR 1020), both reading small fixture files under `crates/checks/tests/fixtures/model-calls/`, the mutation kills (`mutation_kills.rs`, `mutation_kills_round2.rs`, which also reads every table row by a call) and the planted cases (armed by the same `camerata-ai-detect` stack detection runs), and the wire-up (`registry_wiring.rs`, #835: the registry builds the call sites through its slot, keeps the unread files, gives the same map as the entry point and fails closed when it refuses a map) and the coverage statement (`coverage.rs`, #1132: a `.vue`-only call names `.vue` as not read, every kind is counted, the walk's skipped files are in the sentence, a refused map still carries the statement). The server's `tests/ai_call_map_e2e.rs` inspects a made-up app end to end: the call is in the saved map, a `.vue`-only app's map names `.vue`, a file over the size limit is counted as walk skipped, an app with no AI use is `not armed` and a report saved before the field loads as `not built`.
+
+## 6u1. Plain HTTP calls and Deno imports in the call map (#723)
+
+**What it adds.** Model calls made with no SDK, the way Supabase edge functions and small services often call a provider: a `fetch` or an HTTP client request to a host in the reviewed provider table. Before #723 the call map (6u) listed only SDK calls, so such a call had no entry at all. Two readers, `model_calls/http_ecma.rs` (JavaScript and TypeScript) and `model_calls/http_python.rs`, run beside the SDK readers on every file `model_call_inventory` reads (`read_file`), sharing their rules in `model_calls/http.rs`. A file is parsed only when its text holds a row of the table (`camerata_ai_detect::may_name_provider_host`).
+
+**The provider table.** The hosts come from the one reviewed table stack detection arms on (`PROVIDER_HOSTS` in `crates/ai-detect`, each row citing the provider's API reference), so a host that arms the `ai-app` domain is a call the map lists. Each row now also names the provider that runs the host, lowercase, with the SDK table's names for the four SDK providers (`openai`, `anthropic`, `google`, `mistral`); `camerata_ai_detect::provider_host_of` returns the host as written and its provider. The customer's own cloud deployments (Azure OpenAI, Google Vertex AI, Amazon Bedrock) have no provider: they serve models of more than one provider, as the SDK's hosted clients do, so the entry's provider is not determined with that reason. No host was added: the issue names none that the table lacks.
+
+**Parts filled in at run time.** A cloud deployment host is usually written with its resource or region filled in when the code runs (`` `https://${RESOURCE}.openai.azure.com/...` ``, `f"https://{region}-aiplatform.googleapis.com/..."`, `"https://" + resource + ".openai.azure.com/..."`, `"https://bedrock-runtime.{}.amazonaws.com/...".format(region)`). The readers write each such part (a template substitution, an f-string field, a `.format` or `%` field, an operand of `+` that is not a string) as `camerata_ai_detect::RUNTIME_PART`, and read a `+` of strings as one URL at its outermost `+`. In the table a run-time part counts as a host label only where a cloud deployment row expects one (the labels before `.openai.azure.com` or `-aiplatform.googleapis.com`, the region of `bedrock-runtime.<region>.amazonaws.com`), and the host shows it as `*` (`*.openai.azure.com`); before a provider's own host it is a boundary, as any other character outside a host, so `` `${scheme}api.openai.com` `` reads as before and `` `https://${x}.openai.azure.com.acme.dev` `` is no host. Stack detection is left as it is: its lexer keeps a template's `${resource}` as written, so a repository whose only model calls are such templates does not arm the `ai-app` domain. That half is a follow-up.
+
+**Following a host.** A string or template literal (outside a template's substitutions; never a comment, a directive, a docstring or the module an import or a re-export names; a default export of a host is listed like a named one) that names a table host is followed through what builds a URL from it (a template or f-string, `+`, `??`, `||` or `or`, a ternary or conditional, `new URL(..)`, `.href`, `.toString()`, `.format(..)`, `urljoin(..)`, the default of `os.getenv(..)` or `os.environ.get(..)`, string concatenation, parentheses, `await` and casts) and through each name a `const`, `let` or assignment binds it to (up to 8 names deep), to where the code uses it. A name is followed only where it is that name: a read inside a function that declares a parameter or a local of the same name (`function ping(url)`, a second `const url`, a Python `def ping(url)` or a local `url = ..`) is another variable, and in Python a keyword argument's name (`requests.get(url=..)`) or an attribute's name (`self.url`) is no read of it (`ecma::declared_names`, `python_writes::bound_names`). A name the file writes again (a `let` assigned elsewhere, a `var` declared again, a module name assigned twice or through `global`) keeps its entries, with the provider not determined: "the URL is held in `url`, which is assigned more than once in the file". A host another value can replace also keeps its entries and its model id, with the provider not determined and the host named as only the default: a `??`, `||`, `or`, `and`, ternary or conditional on the way has a branch that names no table host (`process.env.LLM_URL ?? "https://api.openai.com/v1"`), or the host is the default of an environment read (`http::Unsettled`). A choice between table hosts of one provider keeps the provider.
+
+**Bounded work.** A name written from itself (`url = url + "&page=2"`, once for each option) gives a host more ways to its request with every write, so the readers never follow each way (`model_calls/http_names.rs`). Every fact about a name (its reads, whether it is written again, whether it holds a table host) is worked out once for the file, and a place is gone on from once, and a second time only when it is reached with a reason the first visit did not have. The steps are counted against a budget that grows with the file (`BASE_STEPS` and `STEPS_PER_NODE` for each syntax node). A file over it (hundreds of hosts written to one name that hundreds of calls read) keeps an entry at each host the reader did not follow, with the provider, the kind and the model id not determined: "the file uses the model API host `api.openai.com` in more places than this extractor follows". Each use is one of:
+
+| Where the host goes | Entry |
+|---|---|
+| The URL of a request the reader reads: `fetch` (on `window`, `globalThis` or `self` too, and imported from `node-fetch`, `cross-fetch` or `undici`, or loaded inline: `require("axios").post(..)`, `(await import("node-fetch")).default(..)`, #1106), `new Request`, axios (`axios(..)`, `request`, the method helpers, a `url` key), ky, got, ofetch and `$fetch`; Python `requests`, `httpx` and `urllib.request` functions and the methods of a `requests.Session`, `httpx.Client`, `httpx.AsyncClient` or `aiohttp.ClientSession` the file makes (assigned, kept on `self` or bound by `with ... as`) | At the request. The library is the HTTP client (`fetch`, `axios`, `ky`, `got`, `ofetch`, `requests`, `httpx`, `aiohttp`, `urllib`) |
+| The base URL of an HTTP client instance (`axios.create`, `ky.create`, `got.extend`, `httpx.Client(base_url=..)`, `aiohttp.ClientSession(base_url)`) | At the instance, the kind and the model id not determined: calls on the instance are not followed |
+| An option of an SDK client or SDK call (`new OpenAI({ baseURL })`, `createOpenAI({ baseURL })`, `OpenAI(base_url=..)`) | None: the SDK reader lists that client's calls |
+| An argument of any other call (a helper from another file) | At that call, library `plain HTTP`, the kind and the model id not determined; the reason names the callee |
+| A sink: the console (`console.log`), a logger (a method of an object named `log`, `logger` or `logging`, or of `logging.getLogger(..)`), an error or exception class (`new Error(..)`, `RuntimeError(..)`) or `print` (`http::is_sink`) | None: it sends no request |
+| Nowhere the file shows (an exported constant, a config value) | At the literal, library `plain HTTP`, the kind and the model id not determined: "the request that uses it is not shown in this file" |
+
+Every use but a sink is an entry: a constant that reaches a request the reader reads and a wrapper it does not read (`postJson(BASE + "/embeddings")`) gives an entry at each, since a missed model call is worse than one extra row. A host whose only uses are sinks is listed at the literal. A request reached by two table hosts (a ternary) is one entry, its provider not determined when they differ. Where the SDK reader already lists a call at the same place, the plain HTTP reader adds none.
+
+**Recall first.** A request to a table host whose shape the reader cannot read is never dropped: it is listed where the reader stopped, with the reason. A model reached only through a proxy host the table does not list is not detected, as in stack detection.
+
+**The kind.** Never determined on a plain HTTP entry: the reason names the host and says no reviewed table maps a provider's URL paths to kinds yet. Paths are not guessed from memory.
+
+**The model id.** Read from the request body by the same rules as an SDK call's options (6u): the `body` of `fetch`'s options through `JSON.stringify`, axios's `data` argument or key, ky's and got's `json` or `body` key, ofetch's `body`; Python's `json`, `data` or `content` keyword through `json.dumps(..)` and `.encode()`, or the positional data of `requests` and `urllib`. A body object or dict held in a module-level constant gives a `constant` model id (`PAYLOAD.model`, `PAYLOAD["model"]`); an environment default is an environment default. Not determined, each with its reason: no body (a `HEAD`), a body with no `model` key (a model in the URL path, as the Gemini API puts it, is not read), options or keyword arguments spread from elsewhere (in `fetch`'s options, a spread after the `body` key too, since it can replace the body) and a body the code does not show as an object (a parameter, a string). A body or an options object named like a module-level constant is that constant only where no function in between declares the name (a parameter, a destructured name, a local, a loop variable): `function send(payload)` gives no model id from a `payload` constant above it.
+
+**Deno imports.** `model_calls/specifier.rs` reads every specifier form stack detection arms on, so a call through an SDK an edge function imports by URL is an entry like a bare npm import: `npm:` and `jsr:` (with `jsr:@openai/openai` read as `openai`, from `JSR_PACKAGES` in `crates/ai-detect`), esm.sh with its pinned builds (`/v135/`, `/stable/`, `*`) and queries (`?target=deno`), jsDelivr (`/npm/`, `+esm`), unpkg, Skypack, JSPM (`npm:` in the path, `index.mjs`) and `deno.land/x` (`mod.ts`; `deno.land/x/ai` is another project than the Vercel AI SDK and binds nothing). Before #723 a `jsr:`, pinned esm.sh or `deno.land/x` import bound no SDK, so its calls had no entry.
+
+**Ids.** The identity rule is unchanged (`IDENTITY_VERSION` 1). A plain HTTP entry takes an ordinal in its scope like any call, so in a function that holds both an SDK call and a plain HTTP call below it, the first inspection after #723 gives the SDK call the same id and the new entry the next one; one above it shifts the SDK call's ordinal, which reads as "the function's AI calls changed", as the identity rule says.
+
+**Schema.** No change and no `SCHEMA_VERSION` bump: no field, enum value or type changed. `library` gains values (the HTTP clients and `plain HTTP`), as it does with each SDK the table adds.
+
+**Tests.** `model_calls/tests/plain_http.rs` and `plain_http_shapes.rs` (every reader shape, each stop with its reason, the negative twins: a host in a comment or docstring, a look-alike host, the app's own endpoint, test and vendored code, an unarmed repository), `plain_http_cloud.rs` (cloud deployment hosts with a template, f-string, `+` or `.format` part, and a cloud suffix that does not end the host), `plain_http_bounded.rs` (names written from themselves, constants that read each other many times and a file over its budget, by the number of steps and never by time), `model_calls/tests/deno_imports.rs` (every specifier form and the look-alikes) and `crates/ai-detect/src/tests/providers.rs` (every row names its provider or is a cloud deployment; the SDK providers' hosts give the SDK table's names; a run-time part is a label of a cloud host only). `plain_http_shapes.rs` also holds the scope cases (a parameter or a second local of the same name, a Python keyword name, a rewritten name and the positive twins), the wrapper that is kept, each sink, a host another value can replace beside a choice within one provider, a parameter or local named like the body's or the options' constant, a spread on each side of the `body` key and a host exported by default.
 
 ## 6u2. Fix work counts (#412)
 
@@ -9991,7 +10544,20 @@ From step 3 on, any failure deletes the file, and once registration was asked fo
 
 **What it is.** The `ai-app` rules the code settles on its own, today, without the AI surface map: a named switch in an SDK's options, a call shape, a keyword argument. They live in `crates/checks/src/ai_app/patterns/`, beside the map, and each is an ordinary `ArchChecker`. `patterns::checkers()` lists them, one line per rule, and `all_checkers()` takes that list whole, so a new pattern rule (#372, #373, #379, #383 next) adds its file and one line there and never edits `arch_checker.rs`. Like every checker, a pattern checker's findings count only where the repo selected its rule, and `ai-app` rules are listed for every repo and recommended where stack detection found an AI library (#370).
 
-**The shared pieces.** `patterns::code::CodeView` reads a file through the syntax highlighter (`extract::highlight`): comments and string literals are masked out of `code` (same offsets, same lines), and the string literals are listed separately, so a rule matches code tokens only and a comment or a string that only mentions a switch never matches. A file the highlighter cannot read within its limits (time, line length and nesting depth) gives no view. Coverage note (#1009, open for the product owner): a real file whose highlight runs past the 250 ms budget, on a slow or busy machine, is skipped by every AI pattern rule like any other unreadable file. In this crate's own tests `CodeView::new` reads within a 10 minute budget instead (`VIEW_BUDGET`), so a test about what a rule reads never depends on the machine's load; `CodeView::with_budget` proves the budget path alone (a zero budget gives `Skipped` and no view). `patterns::runtime` decides where a file runs and answers with the map's own `Fact<Runtime>` (the decision, per package, is in 6z1). The call context extractor (#786) fills `CallContext::runtime` from the same decision, and the model host test is `camerata_ai_detect::provider_host_in`, the one reviewed host table stack detection arms on, not a second list.
+**The shared pieces.** `patterns::code::CodeView` reads a file through the syntax highlighter (`extract::highlight`): comments and string literals are masked out of `code` (same offsets, same lines), and the string literals are listed separately, so a rule matches code tokens only and a comment or a string that only mentions a switch never matches. `CodeView::read(path, content, &budget)` reads within the run's highlight budget and returns `Err(Unread)` naming why a file gave no view: no grammar, past the structural guard (nesting over 1,000 or a line over 20 KB), over the budget (`Unread::OverBudget` carries the budget) or a failed highlight. `Unread::reason` is the plain sentence; a rule that wanted the file puts it in a Not assessed row, never silence (#1023, EM ruling).
+
+**The highlight budget (#1023, PO ruling).** `extract::highlight_budget::HighlightBudget` is how long a checker may spend highlighting one file, which budget that is and the clock it is measured on. It travels on `RepoView::highlight_budget`, so every checker reads within the budget its caller set and none reads a hidden default:
+
+| Caller | Budget | Source |
+|---|---|---|
+| A batch inspection (`onboard::audit_architectural`, the agent finder's planted-phrase backstop, the detector ledger) | `HighlightBudget::batch(n seconds)` | the project's **Batch highlight budget per file** (`LimitKey::BatchHighlightBudgetSeconds`, default 5, 1 to 600), read at the inspection start by `run_controls_for_project` onto `RunControls::batch_highlight_budget`; `RunControls::highlight_budget()` builds the checker's value. No project (`camerata inspect`): the setting's default (`BatchHighlightBudget::default()`). |
+| `camerata-check` (a client's CI) | the setting's default, 5 seconds | `camerata_check::ci_highlight_budget()` |
+| The write-time gate (`NativeArchCheckRunner::new`) | `HighlightBudget::write_time_gate()`, the viewer's 250 ms | it runs inside an agent's turn |
+| The code viewer (`onboard::source_file`) | `DEFAULT_BUDGET`, 250 ms | unchanged |
+
+The report's `ScanProvenance::batch_highlight_budget_seconds` records the budget the run's deterministic checkers read within (`None` when they did not run, or for an older report), so a Not assessed row that names a budget can be checked against the run's own record. A file past the budget in `BrowserProviderChecker` is one `NotAssessed` row at line 1 (unless it is server code, which the rule never reads); the message keeps naming the highlighter's three limits and adds the reason, for example "it took longer to read than the Batch highlight budget per file (5 seconds) allows (raise it in Settings, This project, Limits)". `AiReviewerInjectionChecker` highlights within the same budget and falls back to its lexical reading past it, so it is never silent either. In the runtime decision, a JavaScript file that names BullMQ's `Worker` but cannot be read is decided by a server path only: a browser path, or none, leaves it not determined (`JS_WORKER_UNREADABLE`), since a queue worker misread as browser code would turn its calls into Defects.
+
+**Budgets in tests.** `highlight::HighlightClock::PerStep(d)` charges a fixed time per highlight step (an event, or a SQL token) and runs no watchdog, so a budget decision in a test is a work count, never a wall time (`highlight_with_clock`, `HighlightBudget::with_clock`). The PO's tests size the step so a file takes one second: skipped at the viewer's 250 ms, read at the 5 second default (`patterns::code` tests and `onboard/batch_highlight_budget_tests.rs`). Tests whose subject is what a rule reads use `HighlightBudget::unhurried()` (ten minutes, #1009), and in the checks crate `CodeView::new` is a test-only shorthand for it. `patterns::runtime` decides where a file runs and answers with the map's own `Fact<Runtime>` (the decision, per package, is in 6z1). The call context extractor (#786) fills `CallContext::runtime` from the same decision, and the model host test is `camerata_ai_detect::provider_host_in`, the one reviewed host table stack detection arms on, not a second list.
 
 **`AI-APP-NO-BROWSER-PROVIDER-CALLS-1` (#371).** `BrowserProviderChecker` reports two cases, both at high severity. (1) `dangerouslyAllowBrowser` set to the literal `true` (colon or equals sign, name bare or quoted) in any file that is not server code: the OpenAI and Anthropic SDKs refuse browser use without it, so the switch is the code saying it will ship the key. (2) A `fetch` or axios call in browser code whose destination holds a string literal naming a model provider host and whose arguments hold an auth header (`Authorization`, `x-api-key`, `api-key` or `x-goog-api-key`). The destination is the first argument (unless it is an options object) or a `url` or `baseURL` key at the top level of one of the call's options objects (#839): an argument that is an object literal or a same-file binding an argument names whose initializer is one (the name bare or cast: `request as AxiosRequestConfig`, `request satisfies AxiosRequestConfig` and `request!` name `request`, PR 950 round 1), with the bindings spread at the top level of either (`{ ...defaults, headers }`), each one step. The argument is read through its shapes (`browser_provider/shapes.rs`, #1001): parentheses (`axios((request))`), an angle-bracket cast (`axios(<AxiosRequestConfig>request)`), a trailing `as`, `satisfies` or `!` on any shape, either side of a `??` or `||` fallback (`axios(request ?? {})`), either branch of a ternary (`axios(flag ? a : b)`) and every source of an `Object.assign` merge (`Object.assign({}, base, { baseURL })`), up to 8 shapes deep. Each part the file shows is an options object. A part it does not show (a parameter, an import, a call, a member) inside a fallback, a ternary or a merge, in an axios argument where the call may take its destination from options (`axios`'s first or second, `get`, `delete`, `head` and `options`'s second, `post`, `put` and `patch`'s third, `request` and `create`'s first; never `fetch`'s `init`, which carries headers and a body but never the destination), makes the call one `NotAssessed` row at the call's line when it carries an auth header and no shown part names a model host, in browser code and where the runtime is not determined: where the request goes is not known. Before #1001 those shapes gave no row at all. A bare name the file does not show (`axios(config)` with `config` a parameter) stays silent, as a call through a wrapper the file does not show is a false negative by design. A provider URL in the body of a call to the app's own endpoint is not a host, and neither is a key named `url` or `baseURL` nested in the body, a header or a helper's argument (`body: JSON.stringify({ url: .. })`). An identifier among the arguments is followed one step to its same-file `const`, `let` or `var` initializer for the auth header, and the finding is at the host literal's line, once per line. A call inside a `pages/` file's `getServerSideProps`, `getStaticProps` or `getStaticPaths` is server code and is skipped: for a `const`, `let` or `var` definition the whole initializer is server code (`CodeView::initializer_of`, which skips a type annotation, so a typed binding, a `satisfies` and a session wrapper call are covered), and for a `function` it is the body after the parameters and any return type (a `{` inside `<..>` or after `:`, `<`, `|`, `&` or `,` is a type literal). The same call in a file whose runtime is not determined is never a Defect, but it is not silent either: it is one `NotAssessed` row at the host line, carrying the reason the runtime is not determined, so the coverage statement shows the rule could not decide there instead of the rule reading as clean. A file worth reading (it names the switch or a provider host) that the highlighter cannot read within its limits is one `NotAssessed` row at line 1, unless it is server code. The checker never reports the key itself: a key from a public-prefixed variable is `JAVASCRIPT-PUBLIC-ENV-PREFIX-SECRET-1`'s, and when the switch's client takes it as its `apiKey` (bare, quoted or shorthand, directly or through a same-file binding) the switch's finding says that rule covers it instead of repeating it; a public variable in another option, such as a proxy `baseURL`, is not the key. Test code and vendored or built code are not read. The rule's sources (both SDK READMEs, OWASP LLM02:2025 and LLM10:2025, CWE-522) were confirmed against their published pages on 2026-12-06.
 
@@ -10033,6 +10599,24 @@ From step 3 on, any failure deletes the file, and once registration was asked fo
 
 **Known limit.** A map check answers its rule only on the map. Since #1132 the scan builds the map of every repository it reads and saves it with the inspection, but it does not run map checks on it yet: no map check is registered, and nothing in `onboard` calls `run_checks`. So the scan still sends a map-check rule to a model, and the entry of a map-check rule pins `sent_to_model: true` (`all_checker_rule_ids`, the set the scan takes out of the model prompt, holds only pattern checkers). The pinned `expected.json` is unchanged by #1132: its one rule is a pattern checker and stays `sent_to_model: false`. The expectation changes, to `false` for a map-check rule, in the story that makes the scan run the map checks and adds their rule ids to that set, never before: taking a rule out of the model prompt while no check answers it would leave it unaudited.
 
+## 6z2a. The architecture rule proof apps (#1663)
+
+**What it is.** Made-up apps that hold the faults the architecture rules look for, each with a twin (`<app>-right`) that has the same features and none of the faults. A compare command judges finished inspections of them against a key. A new architecture rule lands only when its planted cases are found in three real runs out of three and its twin stays silent; these apps are that proof. The fixtures are under `crates/cli/tests/fixtures/arch-proof/`: the apps in `apps/`, one key per app in `keys/`, the saved finder answers of the playback in `answers/`, the frozen list of rules not yet proven in `unproven.txt` and the frozen list of shapes and area cases still to plant in `shapes-to-plant.txt`. The code is `crates/cli/src/arch_proof/` (`camerata arch-proof build` and `camerata arch-proof compare`). Today one app: `acme-arch-shop` (Next.js, Supabase, a payment service and an email service), 32 planted cases of 28 rules, 21 traps and 13 planted cases whose places are in two or more files.
+
+**The key.** TOML, outside every folder an inspection reads: the app and its twin; each rule it proves with its story and its severity range; each case with its rule, its `expect` (`finding` or `no finding`, a trap: code that looks like the case and is right), a note and its places (`file`, a `marker` that sits on exactly one line, an optional `span` of lines). A planted case also names the twin's place where the fix is, its `shape` (the six shapes of the same fault #1663 asks for: `plain`, `behind a helper`, `split over files`, `across parts`, `other names`, `long file`) and may give its own `severity` (inside its rule's range; a case is as severe as its rule's highest severity otherwise) and its `area` (`payments`, `sign in` or `app and server`, the parts held to twelve cases). A key is `open` unless it says `set = "sealed"`: the faults of a sealed key are kept from every developer and used once, for the final figure. A key fails closed: an unknown field, a rule listed twice, a case of a rule it does not list, a planted case without a twin place or a shape, a trap with a shape, a case severity outside its rule's range or a marker that is not on exactly one line each fail, naming the case.
+
+**The compare.** `camerata arch-proof compare RUN...` reads each run in any form a run leaves: the state folder of a one-run inspection (`CAMERATA_STATE_DIR`), a run folder or its `report.json`, a client package (`.zip`) or its `json/all-findings.json`. A row counts under the library rule a finder-named row was fitted to, else its own id (without the export's `AI-` mark), then the rules folded into it. Per rule and per run: a planted case is found when a row of its rule sits on one of its places, within `--slack` lines (default 3), on the row's line or one of its other places; a row of the rule in the twin, on a trap or where nothing is planted is wrongly reported; the severity of the row that found a case is checked against the rule's range (the rule library's when it sets one, else the key's). A rule passes the bar when it was judged in at least `--bar` runs (default 3) and the table of #1663 holds: every open high and critical case is found in every judged run; the high and critical cases of sealed keys are found in at least `--sealed-share` of 100 tries (a case in a run; default 90); medium and low cases in at least `--minor-share` of 100 (default 80); and no row is wrongly reported in any run. Each case line names its class. A case no row of its rule found, where a row filed under another rule cites the case's rule (the finder's cited rules of a saved run) and sits on the case, is written "found, filed under X: CASE in RUN at APP FILE:LINE" and carries `filed_under` and `filed_at` in the JSON; it still counts as missed, so a person sees it and decides. A findings file has no cited rules, so it never shows this line. The severity of a found case is shown, not gated. The rows are read once and sorted by rule, so the work grows with the rows and the cases of a rule, not with rows times rules: a test holds a run of 13 repositories and 8,500 rows under 30 rules to a counted limit. A run that did not inspect both the app and its twin does not judge that key, and says so. It prints the result and writes it as JSON with `--json`, into a side file renamed over the path, so a compare stopped half way never leaves half a notes file and a refused write leaves nothing and names the path; exit 0 every rule passes, 1 one does not, 2 the compare cannot run.
+
+**Which runs count.** The bar asks for different runs, so the compare proves each one before it judges. A saved run carries its identity: the run id and start of `run.json`, the start of the inspection and the commit each repository was read at from the report's `provenance`, the version of the rule library it ran with (`scanned_with.corpus_version`) and whether it finished. A client package carries what the export writes in `json/inspection.json` (`provenance`): the minute the inspection started (`generated_at`, `%Y-%m-%d %H:%M UTC`), the commits (`audited_refs`), the rule library (`scanned_with`) and, on the operator's own package of a run that did not finish, why (`internal_incomplete`, and `inspection.incomplete` in `manifest.json`), which refuses it. It writes no run id, so a package takes its id and whether its run finished from the saved run beside it (`state` in the folder of the package, the layout the printed lines make, matched by that minute and those commits), never from a field added to what a client gets; a package without one is compared to the minute (two runs that start in one minute on the same commits then read as one, on the safe side) and named under not proven, and a package whose start does not read is refused ("give the run folder"). A state folder is read where a run leaves it, under `camerata/runs/<run id>`. The compare refuses, with exit 2 and the run named: a run given twice (the same run id, or the same start on the same commits, or for runs it cannot prove the same findings), so one run in three forms or a mistyped line never makes three; a run that did not finish (`run.json` says incomplete or still running; a run held only by the release gate for decisions counts, since that is how every run with a high case ends); a run with no rule library or another version of it than the one this compare reads; a run that read an app at another commit than this checkout builds (`build` makes the apps in a scratch folder to know their commits and removes it), so an older run of a changed app is never judged with shifted lines; and runs that read the same app at different commits. A bare findings file proves none of this: it is judged, and the result names it under not proven. `compare_built` is the entry point with the commits; `compare` alone checks the runs against each other only.
+
+**Not assessed is never a pass.** A row that says a rule was not assessed at a place of the app or the twin means nobody looked there. A run with such a row for a rule does not count as a run for that rule, so with three runs the rule reads not enough runs, and each such row is printed with its run and place and written to the JSON as `not_assessed`.
+
+**The twin is checked with every rule.** A twin row of any rule of the key counts as wrongly reported, so the twin has to be clean for every rule that could apply, not only the ones it was made for. Before a key lands its twin, and the app outside its planted places, are walked with every architecture rule of the library; each real fault is fixed in both or, when it is outside the key's rules, recorded in `twin-notes.md` beside the keys with the rule and the reason.
+
+**Two levels of proof.** On every PR, with no model: `tests/arch_proof_apps.rs` checks the fixtures (every key reads and every place resolves; no two keys clash; every planted case differs from its twin and the app holds none of the twin's fixes; no app file holds a word that gives a case away or any text of a key; at least 10 traps and 3 cases across files; a trap is more than twice the slack from every planted case of its rule; every architecture rule of the library, the `ARCH-` ids and the four `UI-` ids of #1669, is proven by a key or is on `unproven.txt`, which may only shrink; every rule of a key is planted in all six shapes and each of payments, sign in and the app against its server holds twelve planted cases, or the gap is on `shapes-to-plant.txt`, which must match the keys exactly and whose sum of gaps may only go down; every saved answer quotes one line of its app and finds a planted case of its own rule at a severity in its range). `tests/arch_proof_playback_e2e.rs` builds the apps into git repositories, runs the whole inspection of the app and its twin as one client project with the finder answering from the saved answers and every other model call a stand-in, up to the client package and its release gate, then compares the saved run at a bar of one: every rule passes, nothing is wrongly reported and no case id or note of a key is in any request a model call was sent. A planted case rated high has no reviewer decision on the command line, so the gate holds the run for decisions, as it holds a real run; the test checks that this is its only refusal. It plays two runs, each laid out as the printed lines lay a run out, and exports each package as the reviewer's export goes once the held rows are decided (the saved report through the one assembly and the one release gate). The compare reads exactly what the export wrote: each state folder and each package passes alone; a state folder with its own package is one run by its run id; the packages of the two runs are two runs and pass a bar of two; a package moved away from its saved run is still that run by its start minute and commits; and the operator's own package of a run that did not finish is refused. With a real model: the runs the operator starts, as below. Real-run figures go in private notes only.
+
+**Starting a real run.** `camerata arch-proof build --into DIR` copies each app into a git repository of its own under `DIR` (one commit, a fixed author and date, no hooks) and prints three `camerata inspect` lines for each app (each with its own new data and state folders) and the compare line that reads their state folders. Each inspection is a client engagement on the Anthropic API and is paid; the compare calls no model.
+
 ## 6z3. Tools and vector stores (#460)
 
 **What it is.** The AI map's tools and vector stores, read deterministically from the code: which tools each model call gives a model, which vector stores the code opens and whether it reads or writes them and which stores a call retrieves from. A tool or store the code does not settle is never dropped: it is set not determined with a plain reason. The extractor is `crates/checks/src/ai_app/extractors/tools_and_stores.rs` with its folder of the same name, registered in its own slot (issue 460) and run by the registry with the call sites (#835): `locate` adds the stores and every file the store scan could not read to `Found::unread`, so the map's `unread` list names it, and `enrich` fills each call's `tools` and `vector_stores`. `locate` keeps its scan for `enrich`, so each store file is parsed once; `enrich` takes it only for the same repository view and scans again otherwise, so a kept scan never fills another repository's map.
@@ -10071,6 +10655,12 @@ existing `.env` setups). Blank values count as absent. The env-var names are pri
 the moment a client is built, and nothing copies a credential into process env (the old startup
 `set_var` hydration is gone), so a credential saved or replaced in the UI takes effect on the
 next call with no restart.
+
+Git, the scan tools, osv-scanner and every `claude` call are started without the three variables
+(`claude_cli::scrub_credentials_env`): they need no credential.
+A `.env` file sets only the names `.env.example` documents (`camerata_api_types::env_file`): it is
+found from the working folder, which can be a client's, so it cannot name a program to run, a
+library to load, a proxy, a data folder or a listen address.
 
 Because a saved value beats the env var, there is a way to remove one:
 `CredentialStore::delete` / `DELETE /api/credentials/:name` / the Remove button on a saved
@@ -10195,6 +10785,44 @@ optional `Arc<PathBuf>` for disk persistence, load-or-default on startup,
 best-effort write-through on mutation. `Clone` is a shallow handle (shared `Arc`)
 so stores live in `AppState`.
 
+### Request body limits (`crates/server/src/body_limit.rs`, #1579)
+
+axum refuses any request body over 2 MB by default, with a bare `413` and no words. Every route
+keeps that default except the ones that carry a whole review, which get their own explicit limit
+through `body_limit::limited` (a `DefaultBodyLimit` raised to the limit, plus a guard in front of
+it). The limits are sized for an inspection of `LARGEST_INSPECTION_FINDINGS` (20,000) findings that
+are all at the heavy end (an ordinary inspection of 30,000 findings fits too, and one that does not
+is refused in words), from these per-row budgets: one finding as JSON `FINDING_BYTES` (2 KiB, the
+heavy end: a 600 character detail, a 500 character fix, a 200 character snippet; the sample
+inspection fixture's findings average under 800 bytes), one disposition with its site key
+`DECISION_BYTES` (512 bytes), one review-log row `REVIEW_ROW_BYTES` (256 bytes).
+
+| Route(s) | Limit | Arithmetic |
+|---|---|---|
+| `POST /api/onboard/draft` | `DRAFT`, 96 MB | The draft holds the scan and the review (two copies of every finding), the decision state of each row and its review-log row: 20,000 x (2 x 2,048 + 512 + 256) bytes = 92.8 MB, plus 1 MB for selections, custom rules and view state. |
+| `POST /api/projects/:id/audit-report`, `POST /api/projects/:id/product-export`, `POST /api/projects/:id/remediation/plan`, `POST /api/projects/:id/remediation/create`, `POST /api/projects/:id/decisions` (a draft migration) | `DISPOSITIONS`, 16 MB | One disposition per finding: 20,000 x 512 bytes = 9.8 MB, plus 1 MB for the options. |
+| `POST /api/onboard/ignore` | `IGNORED_FINDINGS`, 48 MB | Every finding of one inspection as rows: 20,000 x 2,048 bytes = 39.1 MB, plus 1 MB for the reason. |
+
+(MB here is 1,048,576 bytes.) The guard refuses a body whose declared `Content-Length` is over the
+limit before reading any of it, and counts a body with no declared length as it arrives. The
+refusal is `413` with `{ ok: false, code: "body_too_large", message }`; the message names what the
+body is, its size and the limit ("The review draft is 101 MB, over the limit of 96 MB for one
+save. It was not saved."; the decisions and the findings to ignore "are" over the limit "for one
+request. Nothing was changed."), or "is over the limit of ..." when no length was declared. The review
+screen shows a refused draft save on screen as one line, "Draft not saved: <reason>", in place of
+the "Auto-saved at" check (`save_onboarding_draft` returns the reason; the exports and the
+remediation plan and the decision migration already show the server's `message`). A draft the
+server took but could not write to its file is a failed save too: `onboard_draft_save` answers 500
+`draft_not_written` with the reason (`DraftStore::save_checked`), the draft stays in memory for the
+session and the next save that reaches the disk writes all of it.
+
+Routes left at the 2 MB default, checked for #1579: `POST /api/onboard/ticket` (selected findings
+filed as one GitHub issue, whose body GitHub caps at 65,536 characters, so a larger request could
+never be filed), `POST /api/onboard/finding-context/batch` (at most `MAX_BATCH_ITEMS`, 200,
+coordinates), the chat routes (their own model budget), project import (a ruleset, no findings)
+and every other `Json` route (settings and single records). The source gate (`scope_gate`) reads
+the body of the routes it guards with its own 64 MB ceiling.
+
 ### Client source lifecycle: delete and re-fetch (`crates/server/src/client_source/`)
 
 Design: `docs/design/2026-10-24_delete-and-refetch-client-source.md`. Decision record:
@@ -10218,9 +10846,9 @@ record: an operator who cloned the repo back by hand has source.
 | `POST /api/projects/:id/repos/:repo/source/delete-preview` | Runs the guard (no typed name needed) and returns the plan: items worded with the record's own formatter, totals, and the uncommitted/unpushed warnings. Removes nothing. |
 | `POST /api/projects/:id/repos/:repo/source/delete` | Body `{ confirm, include_uncommitted }`. Guard, purge, record. A second call on a deleted repo returns `already_deleted` and writes no second record. A partly failed purge returns `code: "partial"` with the record. |
 | `GET /api/projects/:id/source/records`, `.../records/:record_id/text` | Records as JSON, and the plain-text proof ("Save record as .txt"). |
-| `GET /api/projects/:id/repos/:repo/source/remote` | The remote's default branch and head for the re-fetch dialog (gitoxide; what `git ls-remote --symref` gave). |
+| `POST /api/projects/:id/repos/:repo/source/remote` | The remote's default branch and head for the re-fetch dialog (gitoxide; what `git ls-remote --symref` gave). |
 | `POST /api/projects/:id/repos/:repo/source/refetch` | Body `{ target: { kind: "latest" } or { kind: "commit", sha } }`. Full-history clone through gitoxide (never a depth limit), `origin` rewritten to the tokenless URL, the reflog and every failure message token-redacted. |
-| `POST /api/projects/:id/repos/:repo/rescan-changes` | The delta retest: `git diff` since the inspected commit builds a synthetic prior manifest so only changed files reach the model; AI findings for unchanged files carry forward. Returns an ordinary audit job id. |
+| `POST /api/projects/:id/repos/:repo/rescan-changes` | The delta retest: `git diff` since the inspected commit builds a synthetic prior manifest so only changed files reach the model; AI findings for unchanged files carry forward. Returns an ordinary audit job id, or no job when nothing changed (`nothing_changed`) or only the rules did (`rules`, #1635). |
 
 `POST /api/onboard/scan`, `/audit/start`, `/apply`, `/apply/preflight`, `/arm`,
 `/open-pr`, `POST /api/projects/:id/rescan-alternatives` and `POST /api/projects/:id/emit-local` pass
@@ -10743,7 +11371,10 @@ order. Four rules keep a decision safe:
   drawn before the project was known asked for a blank project's gate for as long as the screen was
   up and every group decision was refused. `HeldRows::read` (`GateRead`) says how the last read
   went: while it is `Reading` the header's **Confirm all** and **False positive all** are off; when
-  it is `Failed` a group action is refused aloud and has the gate read again.
+  it is `Failed` a group action is refused aloud and has the gate read again. A new child sets it
+  back to `Reading`, so the gate of the inspection shown before never vouches for a group decision
+  on this one. With no open project it is `NoProject`: the buttons are off and say that, not that
+  an answer is on its way (`gate_wait_title`).
 - **Only the newest read of a view is shown.** Every review view (the shell's counts, the gate, the
   tree and each rule's rows, the Escalations, the Engine Check) is read again after a decision.
   `camerata_ui_core::latest_read::LatestReads` numbers the reads of a view, and an answer to any but
@@ -11126,6 +11757,52 @@ included, can name it, and Rust privacy cannot hide an item from one sibling mod
 compiler rule only once the exporters live in their own crate; the item moved to #279 (its
 visibility step).
 
+### Rescan changes when only the rules changed (#1635)
+
+The rescan compares code, so an inspection whose rules were corrected since used to answer "Nothing
+changed" while its findings rested on the old text. `client_source/rescan_rules.rs` (`compare`) now
+runs before that answer. It reads the rules the inspection ran with from the inspection's own
+record (`export_rules::rules_for_export`, verified against the run's pinned digest) and compares
+them with the library as it is now, rule by rule, on `Rule::content_hash`, which leaves out `version`
+and `last_reviewed`. A rule the library no longer holds has changed.
+
+- **Which rules count.** `provenance.audited_rule_ids` plus every rule a finding names
+  (`rule_fit::grouping_rule_id`, `also_matches`, `flagged_by`), since the checks that always run
+  report under rules nobody selected. Any other changed rule is no news. An id the record does not
+  hold (a made up name, a tool's own rule) is skipped.
+- **The answer** is `camerata_api_types::rescan::RescanRules`: `compared`, `changed`,
+  `with_findings` (`rule_id`, `title` as the inspection read it and `findings`, at most
+  `MOST_LISTED`), `more_with_findings` (how many more there are) and `message`, which every screen
+  shows word for word.
+
+| Code | Rules | Outcome |
+|---|---|---|
+| same | same | `NothingChanged`: `{ ok, nothing_changed: true }`, as before |
+| same | changed | `RulesDiffer`: `{ ok, nothing_changed: false, rules }`, no job |
+| same | record unreadable | `RulesDiffer` with `compared: false` and the reason in `message`, no job |
+| changed | same | `Started`, as before, with `rules: null` |
+| changed | changed or unreadable | `Started`, as before, with `rules`, whose sentence says what happens to the files that did not change |
+
+What happens to those files is the engine's own decision, made in one place
+(`onboard::reuse_keys` and `ScanManifest::is_reusable_baseline`) and asked by `rescan.rs`
+(`unchanged_files`) with the same rules, library, models and settings. The rule fingerprint covers
+the content of each **selected** rule only. So a corrected rule that was selected, a changed
+selection, another model or the result cache switched off reads every file again
+(`UnchangedFiles::ReadAgain`). A corrected rule that nobody selected, which a check that always
+runs reports under, leaves the AI reviewer's findings in unchanged files as they are
+(`UnchangedFiles::Kept`). With no way to run the AI review the sentence claims neither
+(`UnchangedFiles::NoReview`).
+
+Nothing is written to the inspection's findings. `source_ui::RescanRulesNote` shows the answer under
+the button on the Workspace card and on a unit's retest, with **Run a full inspection**, which only
+opens the Inspection tab. The card offers **Rescan changes** at the inspected commit too
+(`camerata_ui_core::source::offers_rescan_changes`). `camerata rescan-changes` prints the same words
+(`camerata_client::Client::rescan_changes`). Rules newly selected or dropped in the project's settings
+are not compared: a full inspection uses them.
+
+Tests: `client_source/rescan_rules_tests.rs`, `cockpit/remediation/rescan_rules_click_tests.rs`, the
+`rescan-rules/*` gallery states and the click-through `crates/ui/tests/clickthrough_rescan_rules.rs`.
+
 ### Re-inspection: where lines and files went between two commits (#427)
 
 The delta rescan above needs only which files changed. Re-inspection (epic #264) needs more: a
@@ -11277,7 +11954,8 @@ Pre-flight when #420 and #421 build it. A Fix verification never offers it and n
   current tree and has an edge to a changed path. A removed file is still a target: it is given to
   the resolver with an empty body, so a file that still imports it resolves. One step only: a file
   that imports an importer is not read. Covered: Rust (`crate::`, `self::`, `super::`),
-  TypeScript and JavaScript (relative paths, a folder `index`, `tsconfig.json` `paths` aliases;
+  TypeScript and JavaScript (relative paths, a folder `index`, `tsconfig.json` `paths` aliases,
+  inherited through `extends` included;
   named, default, namespace, side-effect and type-only imports, re-exports, `import()` and
   `require()`), Python (relative imports and dotted absolute imports that exactly one file
   matches). An external package or an ambiguous specifier adds nothing.
@@ -11313,15 +11991,42 @@ Pre-flight when #420 and #421 build it. A Fix verification never offers it and n
     `@acme/money/rates` without `exports` is a path in the package. It resolves only when those
     are exactly one file of the repository, so an entry that is a built file (`dist/`) adds
     nothing and a `module` and `main` that are two files are not guessed between. A specifier the
-    graph already resolves (a relative path, the nearest `tsconfig.json`'s own alias) is not
-    resolved again, so a nearer alias wins over a package of the same name.
-  - *`tsconfig.json` `extends`* (`ts_extends.rs`). The nearest `tsconfig.json`'s `extends` (a
-    string or a list, later over earlier, the config's own options over all) is followed to a
-    file of the repository (`./base` also reads `./base.json`), with `baseUrl` relative to the
-    config that sets it and `paths` relative to `baseUrl`, or to the config that sets `paths`.
-    An `extends` that names a registry package, a missing file or a file that does not parse
-    makes the chain unknown and nothing resolves through it. The checks' own graph still does not
-    follow `extends`.
+    graph already resolves (a relative path, an alias of the nearest `tsconfig.json`, its own or
+    inherited through `extends`) is not resolved again, so a nearer alias wins over a package of
+    the same name.
+  - *`tsconfig.json` `extends`* (`ts_extends.rs`, #1003; in the checks' graph since #1066). The
+    nearest `tsconfig.json`'s `extends` (a string or a list, later over earlier, the config's own
+    options over all) is followed to a file of the repository (`./base` also reads
+    `./base.json`), with `baseUrl` relative to the config that sets it and `paths` relative to
+    `baseUrl`, or to the config that sets `paths`. `TsConfigs::load` works out each config's
+    aliases once (`ExtendedTsConfigs::aliases`), so `build_import_graph`, `EcmaResolver` and this
+    search all resolve an inherited alias, and a check finding through one appears. An `extends`
+    that names a registry package, a missing file, a file that does not parse or a cycle makes the
+    chain unknown: nothing is inherited through it, and the config resolves through its own
+    `baseUrl` and `paths` only, as the graph read every config before it followed `extends`
+    (never a guess at what the unread config sets). Because the graph resolves an inherited alias
+    itself, `workspace_name_edges` no longer resolves `extends` on its own; it still names the
+    configs of a chain it could not read. A config with `//` and `/* */` comments or trailing commas parses (#1066:
+    `tsc --init` writes comments, so a commented base config every package extends is the common
+    layout), through the one reader the graph and this walk share (see *tsconfig JSONC*).
+  - *tsconfig JSONC* (#1066, `resolver::parse_tsconfig` and `resolver/jsonc.rs`).
+    `TsConfigs::load`, shared by the checks' graph and this search, and the `extends` walk read a
+    `tsconfig.json` as `tsc` does: plain JSON is parsed as it is; only a file that is not valid
+    JSON is parsed again after `strip_jsonc` removes its comments and the commas that close an
+    object or a list. A `//` or `/*` inside a string (`"http://..."`, `"src/**/*"`) is text, never
+    a comment. A block comment that never closes, or any file that still does not parse, is not
+    read: the file is no entry in the graph (no alias, as before) and the note names it as "does
+    not parse". Because the graph reads these files now, a check finding that goes through an
+    alias in a commented `tsconfig.json` appears where it did not (for example
+    `ARCH-NO-CROSS-BOUNDARY-IMPORTS-1` through an `@/` alias). A commented package config that
+    only extends a base no longer hides the base's alias: before #1066 such a config was skipped,
+    so an ancestor `tsconfig.json` governed and its `paths` resolved; now it parses, is the
+    nearest config, and resolves through the `paths` and `baseUrl` it inherits along its
+    `extends` chain, so the same findings appear. The Layer-2 gate reads only the files its
+    checkers' interest globs match, so `ImportBoundaryChecker` also matches `**/tsconfig*.json`
+    (`tsconfig.base.json`, `tsconfig.app.json`); a base config under another name is not read on
+    that path and its chain resolves through the config's own options. A `package.json` with comments is not read (npm does not read one): it keeps the
+    "comments or trailing commas are not read" reason.
   - *Manifests the search cannot read* (round 1 of #1003). `workspace_name_edges` returns
     `WorkspaceEdges { edges, unread }`; `unread` lists, sorted by path with one reason each
     (`resolver::UnreadManifest`), every `Cargo.toml` and `package.json` that does not parse,
@@ -11329,10 +12034,11 @@ Pre-flight when #420 and #421 build it. A Fix verification never offers it and n
     flow list (a flow list over several lines, a quoted or indented key, a scalar: "packages list
     not read"; a file without the key or with an empty list is read), every `tsconfig.json` that
     does not parse and every config an `extends` chain reaches from a parsed `tsconfig.json` that
-    does not parse. A JSON file that would parse without its `//` and `/* */` comments and
-    trailing commas is "comments or trailing commas are not read" (`json_unread_reason`, which
-    only names the reason: JSONC is still not read, because `TsConfigs::load` is shared with the
-    checks' graph and reading it there would change findings; a follow-up); a `Cargo.toml` nested
+    does not parse. A `tsconfig.json` is read with its comments and trailing commas (#1066), so
+    only one that does not parse even without them is listed, as "does not parse". A `package.json`
+    that would parse without its `//` and `/* */` comments and trailing commas is "comments or
+    trailing commas are not read" (`json_unread_reason`, which only names the reason: a
+    `package.json` with comments is still not read); a `Cargo.toml` nested
     past the TOML depth limit is "nested more than 32 levels deep, too deep to read safely"
     (`TOO_DEEP_TO_READ`, #990: never handed to the parser); anything else is "does not parse". `ImporterSearch::unread_manifests` carries the list, and `repo_note` adds
     "1 file that defines names imports use could not be read, so imports through its names were
@@ -11398,6 +12104,20 @@ a file outside the workspace; an alias through `extends`; a nearer alias over a 
 kind of manifest the search cannot read named in the note, and manifests that parse never named);
 `reinspection/importers_tests.rs` `the_note_names_the_manifests_the_search_could_not_read_a_few_by_path`;
 `extract::resolver::workspace` (a JSONC file told apart from a broken one);
+`extract::resolver::jsonc` and `extract::resolver::tsconfig_jsonc_tests` (#1066: a line comment,
+a block comment, a trailing comma in an object and in a list, comment markers inside strings with
+a plain-file twin, a block comment that never closes and a file that stays broken, each through
+the graph); `extract::resolver::tsconfig_extends_graph_tests` (#1066: an alias inherited from a
+root config, `paths` without `baseUrl` relative to the config that sets them, own `paths` over
+inherited ones, a later `extends` entry over an earlier one, a chain with a base that does not
+parse and a cycle resolving through the own options only; each checks `EcmaResolver` agrees with
+the graph); `import_boundary_checker` `ts_alias_in_a_commented_tsconfig_still_gives_the_boundary_finding`
+with its plain twin, and `import_boundary_checker::tsconfig_extends_tests`
+`a_commented_package_config_does_not_hide_the_alias_its_root_base_sets`,
+`an_alias_from_a_commented_base_config_reached_through_extends_gives_the_boundary_finding` with
+its plain twin, `a_package_alias_beside_a_registry_extends_still_gives_the_boundary_finding` and
+`the_layer_2_gate_reads_the_base_config_an_extends_names`; `reinspection/importers_workspace_tests.rs` `typescript_an_alias_from_a_commented_base_config_is_followed`
+and its plain twin, and `typescript_a_commented_tsconfig_is_no_longer_named_in_the_note`;
 `extract::resolver::npm_packages` (workspace globs, package name splitting, pnpm lists, a list
 in a form not read told apart from no list);
 `extract::resolver` `module_name_edges_resolve_a_module_imported_by_name_and_nothing_else`;
@@ -11593,6 +12313,38 @@ repository path is made absolute once against the current folder, and is an erro
 is gone. Absolute paths are unaffected, and nothing changes while the folder exists.
 `client_source/current_folder_tests.rs` and `janitor_gone_folder_tests.rs` prove it in child
 processes whose current folder has been removed.
+
+**A repository's own filter commands never run.** `filter.<name>.clean`, `smudge` and `process` in
+a repository's own `.git/config` are commands git runs on a file's content when it compares or
+writes the working tree. `client_source/own_filters.rs` leaves them out: `open_trusted` removes the
+sections from the configuration in memory (the file is not changed), and `workspace::git_command`
+passes `--config-env` overrides to the system git. A filter the operator set up for the whole
+machine (`git lfs install`) keeps working. A file such a filter would have changed reads as it is
+on disk, so it can show as changed. The governance update (`apply_local`) also runs none of the
+repository's hooks when it switches branch and commits, and does not sign with a program the
+repository's configuration names.
+
+**A network step starts no program of the repository either.** Every fetch, pull and push in a
+folder goes through `workspace::git_network_step`: no hook, no sign-in program
+(`credential.helper`, `core.askPass`), no `core.sshCommand`, no push signing, no
+`core.alternateRefsCommand` and no `gc.recentObjectsHook` that the folder's own configuration names.
+It goes to the address the app gives and to no other: https is the only transport
+(`GIT_ALLOW_PROTOCOL`), a rewrite rule of the folder (`url.<base>.insteadOf`, `pushInsteadOf`) does
+not apply, submodules take no part, `fetch.bundleURI` is left out and a partial clone fetches no
+left-out object during the step (`GIT_NO_LAZY_FETCH`, for a git that knows it). A folder whose own
+configuration holds another `http.*` setting than a size, a time or a header (a proxy, `sslVerify`,
+a certificate) gets no network step: the error names the setting, which belongs in the operator's
+own git configuration. A folder whose `core.worktree` keeps its files in another folder gets neither
+a network step nor a governance write. The folder's own configuration is `.git/config`,
+`config.worktree` and every file they include. `tests/network_steps.rs` proves each case, and plants
+a program under every setting the installed git lists that can name one. Two network steps start
+outside this function, both in a clone the app makes, which has no configuration of the repository:
+the first clone (`clone_or_pull`) and the fetch of one commit (`client_source/remote.rs`
+`fetch_commit_from`, through gitoxide).
+Every git the app starts also leaves out `log.showSignature` and `merge.verifySignatures`, so
+reading a log or merging starts no signature program. The push of the governance branch records
+`origin` as the branch's remote, never the address it pushed to. The folder's log of ref changes
+names these steps `camerata`, so no address of a step is written there.
 
 **Through gitoxide (no git program):**
 
@@ -13013,7 +13765,8 @@ The reviewer sees ONLY:
 
 1. The story (requirements, contract, integrations, acceptance criteria).
 2. The project's selected rules as prose (the SSOT — from `rules_prose` in `L3ReviewBundle`).
-3. The diff (`git diff HEAD` from the worktree after the dev agent finishes).
+3. The change: everything in the worktree that differs from the commit the run started from,
+   committed or not, new files included (`worktree_diff_from_base`, below).
 
 It is **explicitly blind** to the investigation notes, orchestrator transcripts, and developer
 reasoning. This isolation is enforced at the prompt level (`build_l3_prompt`) and is the core
@@ -13058,7 +13811,7 @@ In `execute_dev_implement_run` (`crates/server/src/dev_implement_run.rs`):
 2. Layer-2 post-task checks run (`CheckRunner`). **If L2 has violations, the iteration bounces
    immediately and L3 does NOT run** — the code must be accepted by L1+L2 first.
 3. **Only on a clean L2 pass**, and if the L3 bundle is present, `run_l3_if_enabled` runs: calls
-   `worktree_diff`, feeds story + rules + diff to `run_l3_review`, and emits a `layer-3` gate event
+   `worktree_diff_from_base`, feeds story + rules + diff to `run_l3_review`, and emits a `layer-3` gate event
    (info/pass/bounce). (Code path: the `Ok(violations) if violations.is_empty()` arm in the bounce
    loop.)
 4. If L3 bounces, the bounce reasons are fed back to the agent on the next iteration (shared
@@ -13080,8 +13833,23 @@ separately.)
 L3 therefore runs **once the change is code-complete and has passed L1+L2** (the reviewer never
 sees code that hasn't cleared the mechanical checks). It can run on more than one iteration only
 because an L3 bounce sends the agent back, after which L1+L2 must pass clean again before L3 re-runs
-— it is never parallel to L2. An empty diff skips the L3 call (logged as "Layer-3 skipped: no diff
-to review").
+and it is never parallel to L2.
+
+**The compared change (#1628).** The agent does not commit; the server commits after the review. So
+`worktree_diff_from_base` compares the run's starting commit with what `commit_all` would leave on the
+branch now: commits, staged and unstaged edits, deletions, renames and new files. A file git ignores is
+not in it, as it is not committed. The review, the test-change guard and the integration gate's model
+read this one comparison.
+
+- It leaves the repository alone: the tree is staged in a copy of the index, with an object folder of
+  its own, and both are deleted.
+- It runs nothing the repository names: no fsmonitor, hook, clean filter, external diff or textconv. A
+  file under a clean filter (Git LFS) that was touched is compared as it is on disk.
+- A comparison that cannot be made is an error, never an empty change, and it stops the run.
+- **A run that changed nothing fails** with "The agent changed nothing", right after the agent's pass
+  and before any check, and again after the commit when git kept nothing. It never reaches
+  `AwaitingQa`. The same holds for the PR feedback run. A review with nothing to look at answers
+  `L3Outcome::NothingToReview`, which is not a pass.
 
 ### `ReviewVerdict`
 
@@ -13135,7 +13903,7 @@ calls `POST /api/projects/:id/emit-local`, sending the three cascading toggles (
 branch → Push to GitHub → Open a PR). The old separate "Emit ruleset to repos (re-emit)" PR button
 is removed. The label switches to "Emitting..." while in flight.
 
-The Rules view also exposes **"Reconcile with repos"** (`GET /api/projects/:id/reconcile`,
+The Rules view also exposes **"Reconcile with repos"** (`POST /api/projects/:id/reconcile`,
 `reconcile_project`), which reads each repo's emitted gate config (local working copy first, then
 the GitHub governance branch) via `crate::reconcile::reconcile_repos_local`, then `adopt_from_applied`
 mirrors the discovered base selections and merges custom rules back into project state.
@@ -13158,18 +13926,19 @@ The cockpit's top-level state machine is `CockpitScreen` (Projects / InProject).
 `CockpitShell` renders `ProjectGate` until a project is opened, then `CockpitApp`.
 
 Inside a project, `CockpitView` (an enum in `crates/ui/src/cockpit/app.rs`) selects
-the active tab. The nav order is: **Onboard repos · Governed Development · Rules ·
-Routines · Repository Workspace · Settings · Docs.**
+the active tab. The nav order is: **Inspection · Governed Development · Rules ·
+Routines · Repository Workspace · Design Canvas · Docs · Settings.**
 
 | Variant | Nav label | What it shows |
 |---|---|---|
-| `Onboard` | "Onboard repos" | Brownfield onboarding wizard: scan → audit → propose rules → arm → apply. |
+| `Onboard` | "Inspection" | Brownfield onboarding wizard: scan → audit → propose rules → arm → apply. |
 | `Stories` | "Governed Development" (the default landing tab) | The Issue Management + WorkItem table + UoW cards + dev-controls surface. Renders `GovernedDevPage`. No settings gear or popup on this page. |
 | `Rules` | "Rules" | Active project ruleset management after onboarding. Rule tables grouped by domain (corpus folder), collapsed by default; clicking a row opens a rule-detail modal. Rules-only: model config is in Settings. |
 | `Routines` | "Routines" | Scheduled-routine dashboard. |
 | `Workspace` | "Repository Workspace" | Local workspace: clone repos, checkout status, ship (push + PR). |
-| `Settings` | "Settings" | Consolidated configuration: cross-project credentials (OpenRouter key + GitHub token, keychain-backed, masked) and Bombe animation controls; per-project model configuration (profile, fleet bands + fallback chains, Designer vision band, helper steps, L3 review). |
+| `Design` | "Design Canvas" | AI-assisted design canvas: create and navigate a draft work-hierarchy tree, author each node with AI, materialize proposed children and batch-publish. Renders `DesignCanvasView`. |
 | `Docs` | "Docs" | In-app documentation viewer: `USER_GUIDE.md` and `TECHNICAL.md` rendered as markdown. |
+| `Credentials` | "Settings" | Consolidated configuration: cross-project credentials (OpenRouter key + GitHub token, keychain-backed, masked) and Bombe animation controls; per-project model configuration (profile, fleet bands + fallback chains, Designer vision band, helper steps, L3 review). |
 
 `CockpitNav` (`fn CockpitNav(view: Signal<CockpitView>)`) renders the tab bar;
 clicking sets `view.set(...)`.
@@ -13207,6 +13976,10 @@ reached via the "Governed Development" tab. Its left nav (`GovDevSel`) is an
   - **Pull latest work item**, gate self-check, agent activity, `UowPanel` (post-run read-out),
     live run + provenance + sign-off.
   This is the surface that replaced the retired adopt-issue flow (§10).
+- **Markdown in the app** (`crates/ui/src/md.rs`, `md_to_html`). Every rendered text goes through it: issue bodies and
+  comments, model text, notes and the docs view. HTML in the text is shown as text. A link keeps its
+  address when that is `http`, `https`, `mailto` or a place on the page, and any other link is its
+  words. An image is a link to it, so showing a text makes no request.
 
 Project-level configuration (loop guard, model tier map, designer band, helper-step models, stall
 thresholds, and L3 review) lives in the dedicated **Settings** nav item, not on the Governed
@@ -13291,10 +14064,31 @@ architect re-pasting context.
 ### Chorale tables
 
 The brownfield audit findings table and the proposed-rules table use
-`chorale-core` and `chorale-dioxus` 0.3.0 from crates.io (the headless table library from
+`chorale-core` and `chorale-dioxus` 0.3.1 from crates.io (the headless table library from
 `github.com/zernst3/rust-chorale`; no git or path dependency). Columns are defined with `ColumnDef`,
 rendered with `Table` / `CellRenderer` / `RowCellRenderer`. The cockpit overrides
 chorale's CSS variables to match the app's warm terracotta palette.
+
+**The rules table and the Start panel (#1591).** On the inspection screen `ProposedRulesTable`
+(`rules/proposed_table.rs`) only picks rules. `StartPanel` (`scan/start_panel.rs`), mounted by
+`scan_results.rs` right below it, holds the missing source notice, the read limit notice, **Inspect
+code against selected rules**, **Add rules to repo(s)** with its overwrite confirm, **Open governance
+PR** and the note under them. The two share one signal, `repo_selection` (repository to ticked rule
+ids, saved in the onboarding draft). The table writes it on every tick, also while the saved draft or
+the saved decisions are still being read or could not be read; only the saving of the draft waits for
+both reads (`draft_loaded`). When the draft's own ticks are put in the map (`saved_ticks_in`) the
+table shows them at once, before the decisions are read, and they win over ticks made before that. A
+press of Start or Add rules asks the table itself for the ticks of the repository in view
+(`TicksOnScreen`), since the map follows a tick only after the redraw, and reads the other
+repositories' from the map. The panel never writes the map, and with no rules table on the page it
+reads all of it from there. While the map has no entry for
+the repository in view, `ticked_rule_ids` gives both the recommended rules; an empty entry means
+every rule was unticked. `unresolved_rule_ids` gives the table's warning and the hint on the two
+buttons. Start is held while a run is going, by a missing source and by an exclusion pattern that
+matches nothing or cannot be checked (`OverLimitBlock::blocks`); a file over the read limit is a
+warning only. **Export CSV** is the table's own (`ExportProposedRulesCsv`), which `scan_results.rs`
+passes to the panel as its child so it stays last in the same row. One key, on the block that holds
+both, remounts the pair when the repository in view or the custom rules change.
 
 **Group headers (#800).** `CamerataTable` forwards chorale's `group_header_renderer`, and the Queue
 uses it. The Queue groups by the rule id (`RULE_COLUMN`, the `type` column), then the file; the
@@ -13402,7 +14196,10 @@ backend setting decides only for the project-less chat (`chat_llm_for(None)`). T
 step-models route (`step: "chat"`, `ReviewModelStep::Chat`) by the **Chat model** row of the
 inspection settings (`Stage::Chat`) or by a pick in the chat box while the project is open
 (`persist_chat_choice` with the project id). `resolve_chat_model_for_project` resolves: the request's
-model, the project's role, the app-level `chat_model`, `DEFAULT_MODEL`.
+model, the project's role, the app-level `chat_model`, `DEFAULT_MODEL`. A project that chose the
+router stores the word `router` (`ROUTER_CHOICE`): it is no model to the server, it keeps
+`initial_picker_value` off the app-level model and the Chat model row offers it as its own option
+beside "(not set)".
 
 **The chat router (#1136).** The chat no longer sends whole docs. `camerata_ui_core::chat_router` is the
 headless core: `Registry` (sources registered once, each with pieces: an id, a one-line description,
@@ -13510,7 +14307,8 @@ The terminal popup (`crates/ui/src/terminal.rs`) connects to
 connection spawns a PTY-backed shell via `portable_pty`. The client uses
 `xterm.js` inside the Dioxus desktop webview; the PTY reader runs on a
 `spawn_blocking` thread and forwards bytes through an `mpsc` channel to the
-WebSocket sink.
+WebSocket sink. The socket opens only for the app's own window (`request_origin::guard`): a page in
+a browser is refused before the upgrade and no shell starts.
 
 ### Style
 
@@ -13588,6 +14386,80 @@ element. The net effect: the background powers up only while real AI / heavy wor
 behind them while text stays legible. The terminal additionally sets xterm `allowTransparency` with
 a matching `rgba` theme background (`crates/ui/src/terminal.rs`) so its canvas does not paint over
 the Bombe.
+
+---
+
+## 10f. Console navigation (`console_nav`, #1178 S2)
+
+Every console under #1179 moves from one long page to a main screen with sub-screens
+(`docs/NAVIGATION_MAP.md`). The rules for moving between them are written once, as pure code in
+`crates/ui-core/src/console_nav.rs`, before any screen uses them. There is no router and no
+rendering framework in it (owner ruling Q7). This story adds the model and its tests only: no
+component uses it yet and nothing on screen changes.
+
+**Places.** A console names its places as two fieldless enums. The screen enum implements
+`NavScreen` (`ALL`, `MAIN`, `slug`, `title`) and the overlay enum implements `NavPlace` (`ALL`,
+`slug`, `title`); `from_slug` is provided. The slug is the place's identity outside the code: the
+adapter writes it as `data-screen` or `data-overlay`, and tests, the palette, the walkthrough and
+later crash reopening find places by it (ruling Q6). `check_slugs::<S, O>()` fails closed with a
+`SlugProblem` when a slug is not kebab-case, two places share one, a slug does not round-trip or
+the main screen is not listed. Each console's tests call it once.
+
+**State.** `ConsoleNav<S, O>` holds the screen showing, the overlay open over it (at most one) and
+two return targets: where focus goes on the main screen when the sub-screen closes, and where it
+goes on the screen when the overlay closes. A `FocusTarget` is the stable id of the item, tile or
+control the user left from; the core treats it as opaque. The fields are private, so only a
+transition changes the state. The adapter keeps one `ConsoleNav` per console in a shared session
+context, never in a hidden mounted screen (ruling Q5).
+
+**Transitions.** Each takes the state by value and returns a `Moved { nav, focus }`: the next state
+and, when focus must go back to an earlier place, that place (`RUST-PURE-STATE-TRANSITIONS-1`).
+
+| Call | What it does | Focus returned |
+|---|---|---|
+| `open_screen(s, from)` | Closes any overlay, shows `s`. Leaving the main screen remembers the tile under an open overlay, else `from`. Moving between sub-screens keeps that place. Opening the main screen is Back. Opening the screen showing only closes the overlay. | the overlay's tile when one closed, the main screen's place for Back |
+| `open_overlay(o, from)` | Opens `o` over the screen. A second overlay replaces the first and focus still returns to the first one's tile. | none |
+| `close_overlay()` | Closes the overlay; nothing when none is open. | what opened it |
+| `back()` | Up one level: the overlay, else the sub-screen. Nothing on the main screen (ruling Q8). | the tile or menu item left from |
+
+`breadcrumb()` is the main screen, then the sub-screen when one shows; an overlay is not a level.
+`key_legend()` lists the menu keys on the main screen, `Esc Back` on a sub-screen and `Esc Close`
+over an overlay. Esc is listed only where it does something.
+
+**The Esc ladder.** `esc_step(&Layers)` decides what one press closes, from what is open above the
+navigation (`Layers`: where text focus is, the code viewer, the stacked view, the palette, a
+prompt and the walkthrough) and from the navigation itself. Innermost first:
+
+1. A text field that keeps Esc (`TextFocus::KeepsEsc`, a search or name box) keeps it: `Ignore`.
+   A field that already uses Esc to cancel its holder (`TextFocus::PassesEsc`, the reason
+   prompt's text, the viewer's go-to-line box) lets the ladder go on.
+2. The code viewer, then the stacked view, then the command palette.
+3. A reason prompt, correction form or modal.
+4. The walkthrough (ruling Q8: Esc during the walkthrough exits it, on any screen).
+5. The overlay, then the sub-screen (`Back`).
+6. The main screen with nothing open: `Ignore`.
+
+The adapter performs the step: it closes its own layer for the first five kinds and calls
+`back()` for `CloseOverlay` and `Back`. Because `Back` is answered only when nothing above the
+screen is open, Esc never leaves a screen from under a prompt, the palette, the viewer, the stack
+or the walkthrough.
+
+**The menu cursor.** `MenuCursor` is the focused item of a screen's menu, given as one `enabled`
+flag per item. `press(MenuKey, &enabled)` answers `Move(cursor)`, `Open(index)` or `Nothing`. Up
+and Down skip disabled items and stop at the ends (no wrap); Home and End go to the first and last
+enabled items; Enter opens only an enabled item. `MenuCursor::on(index, &enabled)` puts focus back
+on the item the user left from, or the nearest enabled one when it is gone or disabled.
+
+**Inspection.** The first user: `InspectionScreen` (`inspection`, `review-findings`,
+`client-package`, `saved-inspections`, `schedule`, `choose-rules` interim) and
+`InspectionOverlay` (`inspection-settings`, `project-settings`), with `InspectionNav` the state.
+
+Tests: `crates/ui-core/src/console_nav/tests.rs` (every transition, Back from every screen and
+overlay, focus return, breadcrumb, legend, slugs and a broken console that `check_slugs`
+refuses), `tests_esc.rs` (the ladder from every screen and overlay under all 32 combinations of
+open layers, each text focus and a press-by-press walk down the whole ladder) and
+`tests_menu.rs` (each key, disabled items and every menu of up to six items). Run
+`cargo test -p camerata-ui-core console_nav`.
 
 ---
 
@@ -13930,7 +14802,9 @@ The three patterns:
   sorting, none of the product's code) and counts the units it finishes. The check is that count:
   the 30,000 site tree view composes within 750 units (about 315 when quiet, the old 2 s bound's
   2.4 times headroom over 0.83 s) and the first review shell with the Fix counts within 23,000
-  (about 10,300 when quiet, the old 60 s bound's headroom over 27 s). Load slows both threads over
+  (about 10,300 when quiet, the old 60 s bound's headroom over 27 s). The Tree lane's read after a
+  decision on 8,500 findings in 13 repositories (the tree and the 300 rows of a rule) stays within
+  750 (about 315 when quiet, about 1,430 with no kept review, #1172). Load slows both threads over
   the same window, so it moves the count far less than the wall time; code that does more work
   raises the count whatever the load. The wall time is printed for the log and never asserted.
   The meter's own test (40 units of work count fewer than 80) compares the medians of five
@@ -14424,23 +15298,55 @@ reached in this order:
    cost of one piece (plus its joints calls). An agent finder run's later stages still open (the
    group review, the fix text of each repository) are priced from the plan's `later_stages` (#891):
    each part's figure less what its stored calls already cost, "projected at API prices by the
-   pre-flight". A part still open whose stored calls already cost its whole figure or more (the
-   pre-flight under-guessed) has work left of a cost no figure knows: it is named after "not
-   priced:" ("group review (its stored calls already cost its whole pre-flight figure, so what is
-   left is not known)"), never priced at $0.00. Their calls owed again are in that figure, so they are not priced
+   pre-flight". Those figures scale by the problems the finder really found against the problems
+   the pre-flight assumed, through the same `cost_checkpoint::scaled_later_stages_usd` function
+   the live cost checkpoint uses (#1104): while the finder is open, the problems found so far are
+   first scaled to the planned pieces, with a piece cut in halves counted as the fraction it is
+   (4.5 of 5), never rounded up to a whole piece. More problems than assumed scales the figure up,
+   never under-counting. While the finder is open and has found no problem yet, the later stages
+   keep the pre-flight assumption: there is no data to scale from yet, and scaling to zero would
+   under-count. Each finished finder piece records its problem count in its stored piece (the
+   finder writes the `StoredPiece` the resume reader parses, so the field has one definition); a
+   piece written before the count was recorded keeps the pre-flight figure standing rather than
+   scaling to zero. The basis words the real count and the projection separately in whole numbers
+   ("9 problems found in 3 of 5 pieces, about 15 expected, against 12 assumed"). The finder counts
+   as finished only when its Scan part is done as well as its stored pieces reaching the plan:
+   stored pieces at or above the plan while the Scan part is still open leave the later stages at
+   the pre-flight assumption and never mark them "not needed". Once the finder has finished and
+   found no problem, a later stage with no stored calls is named after "not priced:" as "group
+   review (not needed: the finder found no problems)", with no dollar figure. A part still open
+   whose stored calls already cost its scaled figure or more has work left of a cost no figure
+   knows: it is named after "not priced:" ("group review (it has already cost more than the scaled
+   figure, so what is left cannot be estimated)"), never priced at $0.00. A part still open whose
+   scaled figure leaves less than a cent with nothing paid on it reads "not priced" with the true
+   reason ("group review (the scaled figure leaves less than a cent, so what is left cannot be
+   estimated)"), never $0.00. Their calls owed again are in that figure, so they are not priced
    twice. The agent finder calls no model for calibration, the alternatives or the detail (the
    finder rates and writes each finding itself), so those parts are not model work for it. A run
    with nothing stored, and a run whose finder and fix stage are done, both read "up to" with the
-   whole figure. While the finder is still to run, a line "not in this figure: the rule fit judge
-   and the duplicate check (their calls are known only once the finder has named its findings)"
-   names what no figure made before the run can count. Tests: `run_store/tests/resume_cost.rs`
+   whole figure. The rule fit judge and the duplicate check (the plan's `report_checks`) are
+   counted while the Scan or the group review part is open, scaled like the later stages, and not
+   once a finished finder found no problem. Their stored calls are not told apart from other
+   stored calls, so nothing is taken off their figure: "up to" stays an upper bound. The clone
+   judge runs before the finder and is counted only while no finder piece is stored. A plan with
+   no `report_checks` (one kept before they were carried) instead shows, while the finder is still
+   to run, "not in this figure: the rule fit judge and the duplicate check (their calls are known
+   only once the finder has named its findings)". Tests: `run_store/tests/resume_cost.rs`
    (`an_agent_finder_run_that_stored_nothing_is_priced_in_full_from_its_plan`,
    `a_partly_finished_agent_finder_run_prices_only_the_stages_left`,
    `a_later_stage_with_no_figure_is_named_not_priced`,
-   `a_later_stage_that_already_cost_its_figure_is_named_not_priced_never_free`).
+   `a_later_stage_that_already_cost_its_figure_is_named_not_priced_never_free`,
+   `resume_basis_names_the_real_count_and_the_projection_while_the_finder_is_open`,
+   `a_later_stage_paid_more_than_its_scaled_figure_is_named_not_priced`,
+   `a_finder_open_with_no_problems_found_keeps_the_preflight_later_stage_figure`,
+   `a_finished_finder_with_no_problems_makes_a_later_stage_not_needed`,
+   `resume_scales_fractional_pieces_without_rounding_up`,
+   `a_stored_piece_problem_count_reads_back_through_line_problems`,
+   `a_finder_with_pieces_at_the_plan_while_scan_is_open_is_not_finished`,
+   `a_scaled_later_stage_below_a_cent_with_nothing_paid_is_named_not_priced`).
 
 Work nothing prices (no call stored to average, no pre-flight figure left, a later stage whose model
-has no list price, a later stage whose stored calls already cost its whole figure, or the later
+has no list price, a later stage whose stored calls already cost its scaled figure, or the later
 stages of a plan kept before #891) is named after "not
 priced:", and the figure reads "at least $X", or "not known" when nothing at all is priced. A part
 that has not run is never shown as costing $0.00.
@@ -14529,7 +15435,17 @@ starts the saved request again from scratch as a NEW run that records `RunRecord
 with the incremental cache off, so no stored reply of the other build is reused. A restart is a
 fresh start, so it makes the spend checks of one (`AuditJobOptions::spend_checks`, #564 and #634):
 a client inspection whose saved request has no spend limit, or a limit under the projection, fails
-the job with Start's sentence before any run is saved or any model is called.
+the job with Start's sentence before any run is saved or any model is called. The button has a
+spend limit field (#927), filled in from `InspectionSummary.spend_limit_usd` (`max_cost_usd` of the
+saved request, `null` for none) and checked on the click by `parse_spend_limit`, the scan screen's
+own check: blank is no limit, and a value that is not a positive dollar amount is refused under the
+field with nothing sent. The field's value always goes with the restart as `?max_cost_usd=`
+(`RestartQuery`): a positive dollar amount replaces the saved limit, an empty value is no limit,
+and with no `max_cost_usd` at all the saved limit stands. The route checks the value again and
+answers 400 with "The spend limit "<value>" is not a positive dollar amount. ... Nothing was
+started." for zero, a negative or a value that is not a finite number, with no job. The new limit is
+what the spend checks then hold the restart to, and the new run saves it; the run it started from
+keeps its own.
 
 **The builds in the package (issue #341).** The scan saves the build it ran on as
 `ScanProvenance.scanned_with` (`ScanBuild`: version, commit, dirty, rule library), from the run's pin,

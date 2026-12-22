@@ -509,16 +509,18 @@ pub(super) struct AppliedRuleView {
 /// Reconcile the project's repos with the rule-bank: what's actually applied,
 /// rehydrated with the full source rule (alternatives + context).
 pub(super) async fn fetch_reconcile(project_id: &str) -> Option<Vec<AppliedRuleView>> {
-    let v: serde_json::Value = reqwest::get(format!(
-        "{}/api/projects/{}/reconcile",
-        crate::bff_base(),
-        project_id
-    ))
-    .await
-    .ok()?
-    .json()
-    .await
-    .ok()?;
+    let v: serde_json::Value = reqwest::Client::new()
+        .post(format!(
+            "{}/api/projects/{}/reconcile",
+            crate::bff_base(),
+            project_id
+        ))
+        .send()
+        .await
+        .ok()?
+        .json()
+        .await
+        .ok()?;
     if !v.get("ok").and_then(|b| b.as_bool()).unwrap_or(false) {
         return None;
     }

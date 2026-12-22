@@ -35,14 +35,7 @@ use std::path::Path;
 
 use serde_json::json;
 
-use support::{get_json, Screen, Seed, SeededProject, Stack};
-
-/// The Inspection tab, where the seeded project lands.
-const INSPECTION: Screen = Screen {
-    tab: "Inspection",
-    shows: (".onboard-title", "Inspection"),
-    boot_reads: &["/api/inspections", "/api/corpus-rules"],
-};
+use support::{get_json, Seed, SeededProject, Stack, INSPECTION};
 
 /// The client the inspection is for, typed into the Client name field.
 const CLIENT: &str = "Sample Client";
@@ -266,10 +259,7 @@ fn a_deterministic_only_inspection_with_no_key_ends_complete_and_its_package_exp
     stack.open_project("Acme Portal", &INSPECTION);
 
     // Start an inspection as a person does.
-    stack.script_platform(&json!({ "folders": [stack.clone] }));
-    stack.click("[data-tour='repo-add']", "");
-    stack.wait_text(".onboard-repo-chip-name", "acme/portal");
-    stack.click(".onboard-cta", "Propose rules");
+    stack.propose_rules();
     stack.type_into("#inspection-client-name", "", CLIENT);
     stack.key("Tab");
     choose(&stack, "#inspection-checks", "deterministic");
@@ -278,62 +268,50 @@ fn a_deterministic_only_inspection_with_no_key_ends_complete_and_its_package_exp
         "T.has('.audit-cost', 'Estimated cost')",
     );
     stack.type_into("#inspection-spend-limit", "", "1");
-    stack.click(
-        "[data-tour='run-inspection']",
-        "Inspect code against selected rules",
-    );
-    stack.wait_for(
-        "the pre-flight's Start to be on",
-        "!!document.querySelector('#preflight-start:not([disabled])')",
-    );
+    stack.press_inspect();
+    stack.wait_for_start_on();
     let before_start = stack.mark();
-    stack.click("#preflight-start", "Start inspection");
+    stack.press_start();
 
     // The run ends on its results and Review opens on what it found. If it never does, the
     // failure says what the server did, not only the settings screen the page was left on.
-    stack.wait_for_reporting(
-        "the run to end and Review to show",
-        "T.has('#review-open', 'Review')",
-        |s| {
-            let null = serde_json::Value::Null;
-            let mut report = run_report(
-                &s.try_store("inspections").unwrap_or(null.clone()),
-                &support::try_get_json(&format!("{}/api/inspections", s.server))
-                    .unwrap_or(null.clone()),
-            );
-            // The same listing for the run's own project, in case the open project differs.
-            report.push_str(&listing_line(
-                &format!("GET /api/inspections?project_id={}", s.project),
-                &support::try_get_json(&format!(
-                    "{}/api/inspections?project_id={}",
-                    s.server, s.project
-                ))
+    stack.wait_for_review_reporting(|s| {
+        let null = serde_json::Value::Null;
+        let mut report = run_report(
+            &s.try_store("inspections").unwrap_or(null.clone()),
+            &support::try_get_json(&format!("{}/api/inspections", s.server))
                 .unwrap_or(null.clone()),
-            ));
-            // What the page asked of the server since Start, and what the server says of the jobs
-            // it polled: a run that never started differs from one that started and failed.
-            let requests: Vec<String> = s
-                .requests_since(before_start)
-                .iter()
-                .map(|r| format!("{} {}", r.method, r.path()))
-                .collect();
-            report.push_str(&request_report(&requests));
-            let jobs: Vec<(String, serde_json::Value)> = job_ids(&requests)
-                .into_iter()
-                .map(|id| {
-                    let body =
-                        support::try_get_json(&format!("{}/api/onboard/audit/job/{id}", s.server))
-                            .unwrap_or(null.clone());
-                    (id, body)
-                })
-                .collect();
-            report.push_str(&job_report(&jobs));
-            report
-        },
-    );
-    stack.click("#review-open", "Review");
-    stack.wait_text(".triage-tab", "Tree");
-    stack.settle(before_start, &["/review/tree"]);
+        );
+        // The same listing for the run's own project, in case the open project differs.
+        report.push_str(&listing_line(
+            &format!("GET /api/inspections?project_id={}", s.project),
+            &support::try_get_json(&format!(
+                "{}/api/inspections?project_id={}",
+                s.server, s.project
+            ))
+            .unwrap_or(null.clone()),
+        ));
+        // What the page asked of the server since Start, and what the server says of the jobs
+        // it polled: a run that never started differs from one that started and failed.
+        let requests: Vec<String> = s
+            .requests_since(before_start)
+            .iter()
+            .map(|r| format!("{} {}", r.method, r.path()))
+            .collect();
+        report.push_str(&request_report(&requests));
+        let jobs: Vec<(String, serde_json::Value)> = job_ids(&requests)
+            .into_iter()
+            .map(|id| {
+                let body =
+                    support::try_get_json(&format!("{}/api/onboard/audit/job/{id}", s.server))
+                        .unwrap_or(null.clone());
+                (id, body)
+            })
+            .collect();
+        report.push_str(&job_report(&jobs));
+        report
+    });
+    stack.open_review_even_empty();
 
     // It was a deterministic only run, so nothing asked a model anything.
     stack.assert_no_model_calls();
@@ -378,18 +356,30 @@ fn a_deterministic_only_inspection_with_no_key_ends_complete_and_its_package_exp
     let path = stack.data.path().join("package-1159.zip");
     stack.script_platform(&json!({ "saves": [path] }));
     stack.click(".export-clear .btn-run", "Export product");
-    // A refusal shows as an error toast and no save dialog is asked: say what it read, not a
-    // timeout. Only error toasts count (#1230); every refusal on the export path is one. Other
-    // toasts are not refusals: the boot warning (no GitHub integration) or an info toast from an
-    // earlier step ("Client name saved.") can still be up, and the success toast ("Product export
-    // saved.") shows once the save is done.
-    let started = std::time::Instant::now();
-    while stack.platform_calls().len() <= calls_before && started.elapsed().as_secs() < 30 {
-        let refusal =
-            stack.js_string("T.all('.toast.error .toast-msg').map(e => e.textContent).join(' | ')");
-        assert!(refusal.is_empty(), "the export said: {refusal}");
-        std::thread::sleep(std::time::Duration::from_millis(200));
-    }
+    // A refusal shows as an error toast and no save dialog is asked: wait for the save dialog or
+    // an error toast, and say what it read, not a timeout. Any error toast in the run fails the
+    // test, however early it was raised (#1230); the boot warning (no GitHub integration) and info
+    // toasts ("Client name saved.") are not error toasts, and the success toast ("Product export
+    // saved.") shows once the save is done. The error toasts are read from the page's record from
+    // its start, never from the screen, where a toast that came and went would be missed (#775).
+    stack.wait_on_state(
+        "the export to ask for the save dialog or to refuse with an error toast",
+        || stack.platform_calls().len() > calls_before || !stack.error_toasts().is_empty(),
+        || {
+            format!(
+                "the calls: {:?}, the error toasts: {:?}, the toasts: {:?}",
+                stack.platform_calls(),
+                stack.error_toasts(),
+                stack.toasts()
+            )
+        },
+    );
+    let errors = stack.error_toasts();
+    assert!(errors.is_empty(), "the export said: {}", errors.join(" | "));
+    assert!(
+        stack.platform_calls().len() > calls_before,
+        "the export asked for no save dialog and raised no error toast"
+    );
     let save = stack.wait_for_platform_call(
         "the save dialog to have been asked",
         calls_before,

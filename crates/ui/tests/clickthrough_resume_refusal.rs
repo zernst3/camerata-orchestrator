@@ -36,17 +36,9 @@ use std::path::Path;
 use std::sync::atomic::Ordering;
 use std::sync::OnceLock;
 
-use serde_json::json;
-
 use camerata_server::test_support::resume_refusal::seed_unpriced_run;
-use support::{get_json, js_str, ready_to_inspect, Screen, Seed, SeededProject, Stack};
-
-/// The Inspection tab, where the seeded project lands and the saved inspection is offered
-/// (`full_app.rs` holds the same screen).
-const INSPECTION: Screen = Screen {
-    tab: "Inspection",
-    shows: (".onboard-title", "Inspection"),
-    boot_reads: &["/api/inspections", "/api/corpus-rules"],
+use support::{
+    get_json, js_str, ready_to_inspect, InspectionPlace, Seed, SeededProject, Stack, INSPECTION,
 };
 
 /// The seeded run's id, kept for the test's assertions.
@@ -123,6 +115,7 @@ fn a_resume_its_spend_limit_cannot_count_is_refused_and_start_is_off_and_nothing
     // The project opens on its Inspection tab, which offers to finish the saved inspection and
     // says what stopped it.
     stack.open_project("Acme Portal", &INSPECTION);
+    stack.open_inspection(InspectionPlace::SavedInspections);
     stack.wait_text(
         ".saved-inspection-offer .onboard-gate-h",
         "This inspection did not finish",
@@ -277,17 +270,8 @@ fn a_resume_its_spend_limit_cannot_count_is_refused_and_start_is_off_and_nothing
 
     // The way out the refusal names: start the inspection again. The screen offers it below the
     // offer, and the pre-flight lets Start on. It is not pressed: this test starts nothing.
-    stack.script_platform(&json!({ "folders": [stack.clone] }));
-    stack.click("[data-tour='repo-add']", "");
-    stack.wait_text(".onboard-repo-chip-name", "acme/portal");
-    stack.click(".onboard-cta", "Propose rules");
-    stack.click(
-        "[data-tour='run-inspection']",
-        "Inspect code against selected rules",
-    );
-    stack.wait_for(
-        "the pre-flight's Start to be on",
-        "!!document.querySelector('#preflight-start:not([aria-disabled]):not([disabled])')",
-    );
+    stack.propose_rules();
+    stack.press_inspect();
+    stack.wait_for_start_on();
     stack.assert_no_model_calls();
 }

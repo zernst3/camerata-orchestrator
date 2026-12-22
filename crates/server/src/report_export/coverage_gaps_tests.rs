@@ -370,6 +370,7 @@ fn report_from_walk_with(
             not_inspected_type: Vec::new(),
             excluded_never_read: never_read,
             symlink: extracted.symlinks,
+            submodule: extracted.submodules,
             name_not_text: extracted.names_not_text,
             sizes: &extracted.skipped_sizes,
             file_cap: extracted.file_cap,
@@ -440,6 +441,7 @@ fn a_generated_file_is_named_in_coverage_as_scanned_for_secrets_only_and_not_bil
             not_inspected_type: Vec::new(),
             excluded_never_read: Vec::new(),
             symlink: extracted.symlinks,
+            submodule: extracted.submodules,
             name_not_text: extracted.names_not_text,
             sizes: &extracted.skipped_sizes,
             file_cap: extracted.file_cap,
@@ -495,6 +497,7 @@ fn a_generated_file_that_was_not_searched_is_worded_as_not_searched() {
             not_inspected_type: Vec::new(),
             excluded_never_read: Vec::new(),
             symlink: Vec::new(),
+            submodule: Vec::new(),
             name_not_text: Vec::new(),
             sizes: &sizes,
             file_cap: 20_000,
@@ -700,6 +703,30 @@ fn each_renderer_carries_the_size_the_summary_and_the_file_limit() {
         "{all}"
     );
     assert!(all.contains("reached the 2-file limit"), "{all}");
+}
+
+/// A submodule that was not fetched is counted and named under its own reason, in the sentence and
+/// as a file row, which is what the app and every file of the package print.
+#[test]
+fn a_submodule_that_was_not_fetched_is_named_in_the_sentence_and_in_the_rows() {
+    let mut list = SkippedFileList::default();
+    list.push("acme/app", "libs/shared".to_string(), SkipReason::Submodule);
+    assert_eq!(
+        super::coverage_gaps::skipped_summary_sentence(&list.totals(), &[]).unwrap(),
+        "1 file was not read for the inspection: 1 Git submodule that was not fetched (none of its \
+         files were read)."
+    );
+    list.push(
+        "acme/app",
+        "vendor/other".to_string(),
+        SkipReason::Submodule,
+    );
+    assert_eq!(list.totals().total(), 2);
+    let sentence = super::coverage_gaps::skipped_summary_sentence(&list.totals(), &[]).unwrap();
+    assert!(
+        sentence.contains("2 Git submodules that were not fetched (none of their files were read)"),
+        "{sentence}"
+    );
 }
 
 /// A tracked file whose name is not UTF-8 text is counted in the total under its own reason, so
@@ -1022,6 +1049,7 @@ fn a_never_read_pattern_is_counted_once_and_is_not_a_file() {
                 not_inspected_type: Vec::new(),
                 excluded_never_read: vec!["*/node_modules/**".to_string()],
                 symlink: Vec::new(),
+                submodule: Vec::new(),
                 name_not_text: Vec::new(),
                 sizes: &sizes,
                 file_cap: 20_000,
@@ -1107,6 +1135,7 @@ fn a_type_not_inspected_yet_mixes_with_another_reason_and_is_stated_as_not_bille
             not_inspected_type: vec!["Views/Index.cshtml".to_string()],
             excluded_never_read: Vec::new(),
             symlink: Vec::new(),
+            submodule: Vec::new(),
             name_not_text: Vec::new(),
             sizes: &sizes,
             file_cap: 20_000,

@@ -103,6 +103,46 @@ pub fn chat_model_groups(
     vec![("Current".to_string(), vec![option])]
 }
 
+/// The chat picker's option groups: the router first (the default), then the registry's models.
+/// While the registry has not loaded, the "Loading models" option follows the router (it has no
+/// id and is never saved), so the picker is never empty and still says it is loading.
+pub fn chat_picker_groups(
+    models: &Option<ModelsResp>,
+    current: &str,
+) -> Vec<(String, Vec<ModelOption>)> {
+    use crate::chat_router::{is_router_choice, ROUTER_CHOICE, ROUTER_CHOICE_LABEL};
+    let router = (
+        "Automatic".to_string(),
+        vec![ModelOption {
+            label: ROUTER_CHOICE_LABEL.to_string(),
+            id: ROUTER_CHOICE.to_string(),
+            provider: String::new(),
+        }],
+    );
+    let mut groups = vec![router];
+    // The router is not a registry model: it never stands as the "current model" fallback.
+    let current = if is_router_choice(current) {
+        ""
+    } else {
+        current
+    };
+    groups.extend(chat_model_groups(models, current));
+    groups
+}
+
+/// The model a chat turn uses when the router names none: the app's built-in default model when
+/// the registry lists it, else the first Claude model, else the first model. Never "the first
+/// Claude model" alone: the registry lists the priciest tier first, which made it the default.
+pub fn registry_fallback_model(models: &[ModelOption], built_in_default: &str) -> String {
+    models
+        .iter()
+        .find(|m| m.id == built_in_default)
+        .or_else(|| models.iter().find(|m| m.provider == "claude"))
+        .or_else(|| models.first())
+        .map(|m| m.id.clone())
+        .unwrap_or_default()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -265,5 +305,48 @@ mod tests {
     fn grouped_empty_models_yields_no_groups() {
         let resp = models_resp_from(r#"{"models":[]}"#);
         assert!(resp.grouped().is_empty());
+    }
+
+    #[test]
+    fn picker_groups_lead_with_the_router_and_keep_the_models() {
+        let r = ModelsResp {
+            models: vec![
+                opt("claude-fable-5-2", "claude"),
+                opt("claude-sonnet-5-5", "claude"),
+            ],
+            default: String::new(),
+            backend: String::new(),
+        };
+        let groups = chat_picker_groups(&Some(r), "router");
+        assert_eq!(groups[0].1[0].id, "router");
+        assert_eq!(total_options(&groups), 3);
+    }
+
+    #[test]
+    fn picker_groups_say_loading_beside_the_router_while_the_registry_loads() {
+        let groups = chat_picker_groups(&None, "router");
+        assert_eq!(total_options(&groups), 2);
+        assert_eq!(groups[0].1[0].id, "router");
+        assert_eq!(groups[1].1[0].id, "", "the loading option has no id");
+        // An explicit pick with no registry still shows that pick besides the router.
+        let groups = chat_picker_groups(&None, "claude-opus-5");
+        assert!(groups
+            .iter()
+            .any(|(_, o)| o.iter().any(|m| m.id == "claude-opus-5")));
+    }
+
+    #[test]
+    fn fallback_model_is_the_built_in_default_not_the_first_listed() {
+        let ms = vec![
+            opt("claude-fable-5-2", "claude"),
+            opt("claude-sonnet-5-5", "claude"),
+        ];
+        assert_eq!(
+            registry_fallback_model(&ms, "claude-sonnet-5-5"),
+            "claude-sonnet-5-5"
+        );
+        // Not listed: the first Claude model.
+        assert_eq!(registry_fallback_model(&ms, "gone"), "claude-fable-5-2");
+        assert_eq!(registry_fallback_model(&[], "x"), "");
     }
 }

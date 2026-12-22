@@ -99,6 +99,7 @@ fn a_refused_map_still_states_what_it_does_not_read() {
     let repo = RepoView {
         spec: "acme/acme-shop",
         files: &files,
+        highlight_budget: crate::extract::highlight_budget::HighlightBudget::unhurried(),
     };
     let refused = inventory_with(&repo, &[Box::new(ModelCallExtractor), Box::new(Breaks)]);
     assert!(!refused.unread.is_empty(), "the refusal names the file");

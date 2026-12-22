@@ -67,7 +67,10 @@ paths the operator uses:
      the one every model call uses, in the app and in the `camerata` command line, and a key the operator saves or replaces
      takes effect on the next call with no restart. The `ANTHROPIC_API_KEY`
      environment variable is only a fallback (for CI and existing `.env` setups) and is used only
-     when no key has been saved in the app. The `ApiAgentDriver` owns the MCP tool-use loop
+     when no key has been saved in the app. A `.env` file in the folder a command is started in, or
+     in a folder above it, sets only the names `.env.example` lists: that folder can be a client's.
+     Any other name in it is left out and stderr says how many were. Set those in the environment
+     itself. The `ApiAgentDriver` owns the MCP tool-use loop
      in-process and works with any provider the model registry discovers (Claude, and every
      OpenRouter-listed model flagged for tool use).
 
@@ -127,7 +130,8 @@ CAMERATA_DATA_DIR=/Users/auditor/inspections/acme-2026 CAMERATA_STATE_DIR=/Users
 - `CAMERATA_STATE_DIR` holds the saved runs (under `camerata/runs`). **Resume** lists and finds
   only the runs in this folder, so the inspection never resumes another one's run.
 - `CAMERATA_SERVER_ADDR` is the address the app starts its server on. Use one no other server
-  holds; the default is `127.0.0.1:8787`.
+  holds; the default is `127.0.0.1:8787`. The server answers the app, the command line and the MCP
+  server, never a page in a browser. It has no login, so keep it on `127.0.0.1`.
 
 The server the app starts inherits all three, so it runs on those folders. Start the app the same
 way each time for the same inspection.
@@ -641,8 +645,8 @@ fresh scan starts a new session; a crash mid-scan just re-runs the scan).
    together, charging every file it opens, and names at most 100,000 files per repository; what
    does not fit is not searched, and Coverage counts it ("N not searched"). Binary files (an image,
    a font, an archive), version control data and a folder named in `CAMERATA_SCAN_EXCLUDE_DIRS`
-   are not opened and are in no Coverage count. A file excluded by agreement is never opened, and
-   an ignored folder that was never committed is never walked. In a folder that is not a git
+   are not opened and are in no Coverage count. A file excluded by agreement is never opened,
+   and an ignored folder that was never committed is never walked. In a folder that is not a git
    checkout the search covers lockfiles and files named as generated, but not `node_modules/`,
    `vendor/` or build folders, because the folder cannot say which of them are committed;
    inspections of clones are git checkouts. When the security floor is off ("AI review only"), or a
@@ -749,18 +753,33 @@ fresh scan starts a new session; a crash mid-scan just re-runs the scan).
      by this mechanism regardless of what text appears in them.
 
    **Scan coverage section.** Below the violations table, a separate **"Scan coverage"** section
-   lists tools that didn't run (missing binary, unrouted rule, etc.) as informational notes. These
-   are **not violations**; they tell the operator where coverage has a gap, so the operator knows what the scan did
-   and didn't check. Each note names the repo it is about between the tool and the message (for
-   example `osv-scanner  acme/api  dependency audit (osv-scanner) did not run ...`), so a scan of
-   several repos says which one a note means. A note about the whole scan names no repo.
+   lists tools that didn't run (missing binary, etc.) and any selected rule that was not checked
+   as informational notes. A rule no scan tool is wired for is still checked when the ledger
+   shows it ran (the AI review judges it, or a secret floor or checker answers it), so it gets no
+   note. A rule that did not run in a repo keeps a note there: `<RULE> was not checked in this
+   inspection: no tool here checks it and the AI review did not run on it.` These are **not
+   violations**; they tell the operator where coverage has a gap, so the operator knows what the
+   scan did and didn't check. Each note names the repo it is about between the tool and the
+   message (for example `osv-scanner  acme/api  dependency audit (osv-scanner) did not run ...`),
+   so a scan of several repos says which one a note means. A note about the whole scan names no
+   repo.
+   The section is a closed container with the number of notes beside its name; click it to open.
+   The open list scrolls inside a fixed height and uses fixed columns (tool, repo, message), so
+   every message starts at the same place and a long repo name is cut with an ellipsis (hover for
+   the whole name). A note that repeats across repos with the same tool and text is one line saying
+   how many repos it covers (for example "13 repos"); click it to list every repo. The number
+   beside the name still counts every note. The pre-start list of files that will not be read is a
+   closed, scrolling container too ("Files not read", with its row count).
 
    **Excluded by agreement patterns and the pre-start notice.** A project's Excluded by agreement
    list names files a run never reads and never bills; each one is listed under Coverage as
    "excluded by agreement". A symbolic link the list names (under an excluded folder, or of an
    excluded file type) is listed the same way, as excluded by agreement, when a file of its type
    would be (a `.png` link there is listed nowhere, as a `.png` file is); a link the list does not
-   name is listed as "a symbolic link; what it points to is not read through it". Before a run starts, the desktop and `camerata inspect` check the list
+   name is listed as "a symbolic link; what it points to is not read through it". A Git submodule
+   whose folder holds no file is listed by its path as "a Git submodule that was not fetched; none
+   of its files were read". To include it, run `git submodule update --init --recursive` in the
+   checkout first. Before a run starts, the desktop and `camerata inspect` check the list
    against the files of each repo. A pattern that matches no file anywhere stops the start until
    you remove it or fix it ("Excluded by agreement holds a pattern that matches no file"). A
    pattern that matches only files in a folder Camerata never reads anyway (`node_modules`,
@@ -995,7 +1014,21 @@ fresh scan starts a new session; a crash mid-scan just re-runs the scan).
    | **Deviation** (the workbook says a departure) | A consistency violation against the convention the codebase itself predominantly follows: "2 of 47 assessed endpoints do not use URI versioning". The numerator, the denominator (when it could be counted honestly) and the convention's own name come as separate fields, not prose to read. | All problems (per place) and Departures (one row per rule) |
    | **Convention observed** | The codebase consistently follows this convention and there are zero violations. This is not filler: it is the decision set the inspection derived from the code, and it is what governance will later enforce. | Your conventions |
    | **No convention** | No convention has been adopted here; the codebase is inconsistent with no clear majority. Exactly one row per rule, never one per place. | Your conventions |
-   | **Not assessed** | The rule was armed but could not be evaluated: a tool failed, no files matched or the model declined. An honesty row, deliberately distinguishable from "we checked and it was clean". | Not checked, as a rule that could not be completed |
+   | **Not assessed** | The rule was armed but could not be evaluated: a tool failed, no files matched, the model declined or a file the rule needed could not be read (for example it took longer to read than the **Batch highlight budget per file**, and the row names that budget and its value). An honesty row, deliberately distinguishable from "we checked and it was clean". | Not checked, as a rule that could not be completed |
+
+   A deterministic rule that reads code tokens reads each file within the project's **Batch
+   highlight budget per file** (Settings, This project, Limits; 5 seconds by default), not the
+   code viewer's quarter second. A file that takes longer is never skipped silently: it is one
+   **Not assessed** row at line 1 whose reason names the budget, for example "it took longer to
+   read than the Batch highlight budget per file (5 seconds) allows". The inspection's record
+   keeps the budget it ran with, so that row can be checked against it. The write-time gate keeps
+   the viewer's 250 ms, since it runs inside an agent's turn.
+
+   Some rules only describe a choice between equally good ways. Code that uses any one of those ways
+   consistently is never a problem. If the AI reviewer still calls an accepted way wrong, the engine
+   throws that row out and keeps it with the reason "its rule describes a choice, and the place uses
+   one of the ways the rule accepts", so you can put it back. What is still reported: a mix of the
+   ways, a way that is always wrong and a departure from the way your project chose.
 
    A row whose producer never assigned a kind shows as **Unclassified**, and the Start here
    sheet shows that count only when it is non-zero. It is never silently rendered
@@ -1365,20 +1398,29 @@ fresh scan starts a new session; a crash mid-scan just re-runs the scan).
    review activity for the internal review timer.
 
    **Scan-time deterministic preview.** For each **mechanical** rule the operator selected that maps to a tool
-   Camerata can drive (clippy, ruff, eslint, semgrep), the deterministic scan **runs that tool itself**
-   with a Camerata-supplied config and folds the results into triage as **preview findings**, even if
-   the rule isn't wired into the repo yet. The operator selects it and sees findings. A preview is **indicative,
-   not enforcement**: it uses Camerata's tool version (which may differ from what the repo eventually
-   pins), and the CI story still has to wire the rule for the gate to block on it. Honest stance: a
-   missing tool, an unparseable result or a linter Camerata doesn't drive end-to-end
-   (golangci-lint, rubocop, Checkstyle, Roslyn, …) yields a note in the **Scan coverage** section,
-   never a false clean. Mechanical rules **stay out of the AI/LLM review**: a deterministic tool
-   runs them instead, which saves tokens. **Architectural rules are never attempted in the preview**;
+   Camerata can drive (clippy, ruff, eslint or semgrep), the deterministic scan **runs that tool
+   itself** with a Camerata-supplied config and folds the results into triage as **preview
+   findings**, even if the rule isn't wired into the repo yet. The operator selects it and sees
+   findings. A preview is **indicative, not enforcement**: it uses Camerata's tool version (which
+   may differ from what the repo eventually pins), and the CI story still has to wire the rule for
+   the gate to block on it. Honest stance: a missing tool, an unparseable result or a linter
+   Camerata doesn't drive end-to-end (golangci-lint, rubocop, Checkstyle, Roslyn, …) never reads as
+   a false clean: a rule with no tool that the ledger shows as not run yields a note in the **Scan
+   coverage** section, and one the ledger shows as run yields none. Every selected rule that
+   applies to a repo and is inspectable reaches the AI review, including a mechanical rule that a
+   tool here runs: the tool checks the rule and the AI review reads the same rule too. Only the
+   tool's preview findings stay out of the AI review. A selected rule with no tool here is still
+   handed to the AI review. It gets no note whenever the ledger shows the rule ran, whether the AI
+   review, the secret floor, an architectural checker or another detector ran it. A rule no
+   detector answers in this inspection keeps the note when the ledger does not show it ran, for
+   example on a deterministic-only scan or when the AI review failed. **Architectural rules are
+   never attempted in the preview**;
    they need a bespoke checker and are covered by the AI review instead.
 
    **Excluded from the preview by design:** **CodeQL** and the **paid cloud tiers** (`layer3_only`,
    too heavy a whole-program build to run locally) never preview; they are CI-story-only (step 6).
-   The scan header still shows how many rules were excluded from the AI scan for being mechanical.
+   No rule is excluded from the AI scan for being mechanical: every selected rule that applies to
+   a repo and is inspectable is handed to the AI review.
 
    **Deterministic-scan progress.** A **"Deterministic scan" progress indicator** renders **above the
    AI agent-activity drawer**, with an overall done/total bar plus a per-tool row (the floor, the
@@ -1402,11 +1444,23 @@ fresh scan starts a new session; a crash mid-scan just re-runs the scan).
    **Cancelled** state. Separately, if the scan makes no progress for approximately 2 minutes, an
    amber warning that the scan has made no progress and may be stalled appears above the progress indicator. The warning
    is informational; the scan continues until the operator clicks Stop or it finishes normally.
-   Progress is any model call that starts or comes back, a tool that starts or ends, and a stage
-   that moves on. With the agent finder each turn of a piece counts: on the API backend each turn
-   is its own call, and on the command line backend a piece is one call whose turns are read as
-   they print (checked every 15 seconds). A call still waiting on the provider is not progress, so
-   a call that hangs, or one that prints only keepalive messages, still brings the warning up.
+   Progress is any model call that starts or comes back, a model writing its answer (each part of
+   a reply counts as it streams in, on both backends, so one long answer never reads as a stall), a
+   tool that starts or ends and a stage that moves on. With the agent finder each turn of a piece
+   counts: on the API backend each turn is its own call, and on the command line backend a piece is
+   one call whose turns are read as they print (checked every 15 seconds). On the API backend a
+   wait the provider asked for is not a stall either: when the provider answers with a rate limit
+   or an overload (also one it sends after it started answering), the scan waits as long as it is
+   told (up to five minutes a wait), and in place of the warning the live view says "Waiting on
+   the provider's rate limit, retrying in 3m" (or "Waiting out a provider overload, retrying in
+   ..."), counting down to the moment the scan tries again. The line goes as soon as the scan
+   tries again. A stage that sends its calls as a batch shows the same line while it waits out a
+   rate limit. A call still waiting on the provider for its first word, a wait for a network that
+   is down, a wait after the provider failed with a server error (also one it sends after it
+   started answering) or a call that prints only keepalive messages is not progress, so the
+   warning still comes up. On the command line backend `claude` waits out a rate limit itself and prints only
+   keepalive messages meanwhile, so a rate limit wait over two minutes there still brings the
+   warning up.
 
    **Rule alternatives: the audit recommends, the operator can disagree.** For every rule with more than one
    adopted alternative, the same AI pass that finds violations also decides which alternative best
@@ -2224,14 +2278,26 @@ moment it is picked, like the other rows. On the command line, `camerata inspect
 turns it on for that run (and for a resume of it).
 
 - **Off** is the agent finder exactly as described above: every rule's full text is in the checklist.
-- **On**, the checklist is a short index instead, one line per rule with its id, title, when it
-  applies (shown only when the rule has its own line saying so) and its stacks. Each rule's full text (its directive, suggested severity and options) is a
+- **On**, the checklist is a short index instead, one entry per rule with its id, title, its stacks,
+  the file that holds its text and when it applies (shown only when the rule has its own line saying
+  so). A long entry goes on over indented lines. Each rule's full text (its directive, suggested severity and options) is a
   file of its own in the review room, `_camerata/rules/<rule id>.md`, which the agent opens when the
   rule matters for the code it read. The answers are the same four. A **problems**, **clean** or
   **not a problem here** answer counts only when the tool trace shows the agent read that rule's
   whole file (a read of its first line only does not count); otherwise the rule is asked about once more, naming the file, and a rule still unopened after
   that is recorded as not completed for that unit, never as clean. A **not applicable** answer may come
   from the index line alone, with its one sentence saying what is absent.
+- If the agent asks for a rule's text it cannot get (a rule that is not on that part's list, or a
+  rule file that returned nothing), the run's notes name the part and the file. A problem the
+  agent ties to a rule that is not in the inspection's rules is kept under its own label, never
+  under that rule.
+- A line the agent could not read whole (over 2,000 characters, which a long "when it applies" or a
+  project's own rule can have) is wrapped onto shorter lines, in the index, in each rule's file and
+  in the whole checklist, so no answer rests on rule text the agent was shown cut. If a part's room
+  still could not take the rule files, that part uses the whole checklist instead, and the run's
+  notes say so.
+- With it on, `camerata inspect --plan-only` sizes each part as the index plus every rule's file,
+  the most rule text a part can be given, so the plan stays an upper bound.
 
 It is experimental: it aims to use fewer tokens per piece, and it stays off by default until graded
 runs show it finds as much as the whole checklist does. Until then it is for your own development
@@ -2260,21 +2326,35 @@ line alone, the figure graded runs judge the index on.
 
 ### The estimate with the agent finder
 
-With the agent finder on, the pre-scan estimate is the finder stage, the group review and the fix
-stage, added up, and a line under the figure gives each one: "Finder stage about $4.20, group review
-about $0.40, fix stage about $0.60." With several repositories, each has a line of its own with its
+With the agent finder on, the pre-scan estimate is the finder stage, the group review, the rule fit
+judge, the duplicate check and the fix stage, added up, and a line under the figure gives each one:
+"Finder stage about $4.20, group review about $0.40, rule fit judge about $0.30, duplicate check
+about $0.50, fix stage about $0.60." A line under it names the fix stage's model: "Fix stage on
+Claude Haiku 5.5." The server resolves that model from the same settings the inspection runs with:
+the Fix model setting when one is set; else Haiku 5.5 while the `fix_on_haiku` efficiency measure
+is on (the default); else the calibration model, else the scan model. The estimate names and prices
+the model the server reports, so the figure changes with the setting. A fix model the app cannot
+price is named as not priced, never counted as free. If the server does not report the fix model,
+the screen says the model is unknown and prices no fix stage rather than guessing. With several repositories, each has a line of its own with its
 share and its pieces. The finder stage is built from the number of pieces and the counted lines in
 them (the same lines `camerata count` reports: blank lines are left out, so a repository has one size
-everywhere in the app), and it is an estimate, not a quote. The group review and the fix stage are
-priced from the same plan the way the engine finder's figure prices them: the problems a run of that
-size usually finds, at each stage's model and effort. The rule fit judge and the duplicate check are
-not in the figure, and the screen says so: their work is known only once the finder has named its
-findings. A stage the app cannot price (its model has no list price, or a repository's rules are not
-chosen yet) is named as not in the figure, never counted as free. The app shows the basis under the
+everywhere in the app), and it is an estimate, not a quote. The stages after the finder are priced
+from the same plan the way the engine finder's figure prices them: the problems a run of that size
+usually finds, at each stage's model and effort. The rule fit judge and the duplicate check run on
+the project's **Rule fit model** and **Duplicate check model**. When a duplicated code rule is
+ticked, its clone judge is counted too, two small calls for each repository. The screen, the
+pre-flight, the command line and a saved inspection's offer read one figure for one run.
+A stage the app cannot price (its model has no list price, or a repository's rules are not
+chosen yet) is named as not in the figure, never counted as free, and the screen, the pre-flight
+and the command line then say "at least". The app shows the basis under the
 figure: "At API prices. The finder stage is not batched: each piece is a live conversation." The
-command line's pre-flight prints the same figure ("finder: agent. Estimated cost: about $5.20. The
-finder stage is about $4.20, most likely between $2.52 and $7.56; the group review about $0.40, the
-fix stage about $0.60"); its range is the finder stage's. The finder stage is priced for the Finder
+command line's pre-flight prints the whole figure ("finder: agent. Estimated cost: about $6.00.
+The finder stage is about $4.20, most likely between $2.52 and $7.56; the group review about
+$0.40, the rule fit judge about $0.30, the duplicate check about $0.50, the fix stage about
+$0.60"). It prices the rule fit judge and the duplicate check from the problems a run of that size
+usually finds, one invented id for the rule fit judge and one call for the duplicate check per
+problem, at each stage's own model and call token sizes. Its range is the finder stage's. The
+finder stage is priced for the Finder
 model picked: recorded inspections show how many tokens a piece uses for each 1,000 counted lines and for the
 piece itself, and those tokens are priced at that model's API prices, so the figure changes with the
 model. When few recorded inspections used the model, the figure is fitted on the inspections of every
@@ -2350,7 +2430,7 @@ automatically.
 | **Rule fit model** | The rule fit judge: for each finding the finder named itself, is it what one library rule describes? A fit moves the finding under that rule; no fit leaves it as found and lists its name as a rule candidate (§11a, "Findings the finder named itself: rule fit and rule candidates"). Effort is fixed at medium. | Claude Sonnet 5.5 | yes: "not set: Claude Sonnet 5.5" |
 | **Duplicate check** | The model that checks each candidate pair of problems for the Possible duplicate hint (is it the same flaw written twice?). | Claude Sonnet 5.5 | yes: "not set: Claude Sonnet 5.5" |
 | **Clone judge** | The duplicate-code checker, which judges code the clone rules flagged. It runs only when a clone rule is selected. | The project's fast model band (Claude Haiku 5.5 unless changed) | yes: "not set: the project's fast tier model" |
-| **Chat model** | The in-app assistant while this project is open (§8), including **Ask** on a row. The chat box's model select shows this row and a pick there saves it here. In a client engagement it must be an Anthropic model like every other row. | The app's **Chat assistant model**, else Claude Sonnet 5.5 | yes: "not set: the app's chat model" |
+| **Chat model** | The in-app assistant while this project is open (§8), including **Ask** on a row. The chat box's model select shows this row and a pick there saves it here. **Router (picks a model per question)** is a choice of its own: the chat asks the router and does not use the app's chat model. In a client engagement it must be an Anthropic model like every other row. | The app's **Chat assistant model**, else Claude Sonnet 5.5 | yes: "not set: the app's chat model" |
 
 (The **Finder** row sits below the stage rows and the models note. It is the agent or engine choice, not a model.)
 
@@ -2485,10 +2565,15 @@ real bill can land below the figure; an **incremental** scan bills only changed 
 INCREMENTAL"), a **full** scan bills everything ("Scope: FULL"); the deterministic floor is free; a
 repeat run on an unchanged tree reuses findings. With the **Deep** tier on, the note says it is
 included and is the most expensive option. With the agent finder, the figure is the finder stage, the
-group review and the fix stage (§3b); the rule fit judge and the duplicate check come on top. Each
+group review, the rule fit judge, the duplicate check and the fix stage (§3b). Each
 stage is priced at the effort set for it under **Inspection stage effort** (Settings, This project,
 Limits): a stage set above its default may think more on every call, so its share rises, and a
-stage set below its default keeps its default share. If a saved limit cannot be read, the box says
+stage set below its default keeps its default share. The fix stage is priced at the model the
+server reports for the inspection: the Fix model setting when set, else Haiku 5.5 while the
+`fix_on_haiku` efficiency measure is on, else the calibration model, else the scan model. The
+estimate names that model, and a fix model with no list price reads "not priced" rather than
+counting as free. If the server does not report the fix model, the box says the model is unknown
+and prices no fix stage rather than guessing. If a saved limit cannot be read, the box says
 "Estimate not available." with the sentence naming it, as the run would not start. After the run, the box is replaced by
 **Actual cost**: the real billed dollars, tokens, calls and "est. was ~$Y"; if some calls reported
 no cost the dollar figure shows "n/a" rather than understating; the API backend also shows the prompt
@@ -2619,16 +2704,32 @@ Every inspection is saved part by part; failed or unrun parts are retried, not s
   remains**. For one started in the app, **Start again on this build** starts it again from scratch
   as a new inspection on this build: nothing the other build stored is reused, so every call is paid
   for again, and the old run is left as it was. It makes the same spend checks as **Start**: a
-  client inspection saved with no spend limit, or with a limit under the projection, is not started
-  again, and the message says why. Start it from the scan screen with a new limit instead.
+  client inspection with no spend limit, or with a limit under the projection, is not started
+  again, and the message says why. The button has a **Spend limit (USD)** field, filled in with the
+  limit the inspection was saved with: change it to start again under a new limit (the old run
+  keeps its own). It is checked as the scan screen's limit is: blank is no limit, and a value that
+  is not a positive dollar amount is refused under the field and nothing starts.
+- A run sent as a Message Batch checks the spend limit before each batch is submitted, because a
+  submitted batch cannot be cancelled cheaply. It counts what the run's estimate says is still to
+  come, so a batch is not submitted when the estimate says the run would pass the limit: "batch NOT
+  submitted: spent $X plus a projected $Y would pass the $Z limit". The app and the command line
+  check the same way, on a new run and on **Run what remains** or `--resume`; a resume counts the
+  estimate of the work that remains (on the agent finder, the finder's pieces still to run). A
+  batch resume under a spend limit whose saved estimate is missing or cannot be read is not
+  started ("This inspection was not resumed: ... Nothing was sent to a model."); start it again
+  as a new inspection.
 - A run started from the app saves its pre-flight estimate, as a command line run does. On the
   engine finder the estimate shown for **Run what remains** is priced from it. On the agent finder
   (the default) **Run what remains** prices the finder's pieces still to run, and the group review
   and the fix stage still open from the figures the pre-flight gave them, less what the run already
-  spent on them, so the figure reads "up to" the whole remaining cost. A stage still open whose
+  spent on them, so the figure reads "up to" the whole remaining cost. The rule fit judge and the
+  duplicate check are counted at the pre-flight's figure while the finder or the group review is
+  still open, and a clone judge while no finder piece has been kept, so an inspection that stored
+  nothing is offered at the number its pre-flight showed. A stage still open whose
   stored calls already cost its whole pre-flight figure is named as not priced, and the figure then
-  reads "at least". The rule fit judge and the
-  duplicate check are named as not in the figure while the finder has still to run. A run started
+  reads "at least". A run whose pre-flight kept no figure for the rule fit judge and the
+  duplicate check (one started before this release) names them as not in the figure while the
+  finder has still to run. A run started
   before this release kept no figures for those stages, and they are named as not priced.
 
 **8. CLI backend or API backend.** The **API** backend calls the Anthropic Messages API directly,
@@ -2892,7 +2993,8 @@ Rules view.
 The **"Emit rules locally"** button in the Rules view regenerates `AGENTS.md`, `CONVENTIONS.md`,
 `.camerata/checks.toml`, and `.github/workflows/camerata-gates.yml` from the current ruleset.
 Emit is **local-only by default**: it writes the governance files straight into each repo's local
-clone with no commit. Three **cascading** toggles escalate from there, each one requiring the
+clone with no commit. A governance file that is a link in the repository, or sits in a linked
+folder, is not written: the emit stops and names it. Three **cascading** toggles escalate from there, each one requiring the
 previous to be checked:
 
 1. **Save emits on a new branch**: commit the emitted files onto the managed governance branch.
@@ -2997,14 +3099,32 @@ machine**. Findings, the review screen and every export stay; only the code goes
 **What the card tells the operator.** Next to the repo name the card says where the code stands:
 
 - *Source at `3f2a9c1` (the inspected commit)*: the code on disk is exactly what was inspected.
+  **Rescan changes** is offered here too, because the rules can change when the code has not. With
+  neither changed it says "Nothing changed since the inspected commit." When rules the inspection
+  ran with were corrected since, it says "The code hasn't changed since the last inspection, but
+  3 rules have. Run a full inspection to use them." and lists the changed rules that have findings
+  in that inspection, with how many. It names ten rules at most and says how many more
+  there are. When the record of the rules it ran with can't be read, it
+  says they can't be compared and why. **Run a full inspection** opens the **Inspection** tab.
+  Nothing starts by itself and the saved inspection stays as it is. A changed rule the inspection
+  did not use is not mentioned, and neither is a new version number or review date on the same text.
 - *Source at `9b7e21c`, 14 commits newer than the inspection (`3f2a9c1`)*: the operator has moved on. The
   primary button is **Rescan changes**, which inspects only what changed since the inspection and
   keeps the findings for everything else. **Full re-inspection** runs the whole scan again.
+  When rules changed since the inspection too, the rescan says how many and what happens to the
+  files that did not change. When a rule the inspection was asked to check changed, every file is
+  inspected again. When only other rules changed (the checks that always run report under rules
+  nobody selected), the AI reviewer reads only the files of this rescan and its findings in the
+  other files stay as they are: run a full inspection to have every file read again.
   Beside it, **Also read files that import a changed file** (off by default) widens the rescan
   by one step: each file that did not change but imports a changed file directly is read too.
   The search follows Rust, TypeScript, JavaScript and Python imports inside one crate or
   package: Rust `crate::`, `self::` and `super::` paths; TypeScript and JavaScript relative paths
-  and `tsconfig.json` aliases, including aliases a `tsconfig.json` inherits through `extends`;
+  and `tsconfig.json` aliases, including aliases a `tsconfig.json` inherits through `extends`
+  (a `tsconfig.json` with comments or trailing commas, as `tsc --init` writes, is read; the
+  checks that read imports, such as layer boundaries and dead code, resolve these aliases the
+  same way, so a package config that only extends a base config still gets the base's aliases
+  and the findings through them);
   Python imports that exactly one file matches. It also follows an import through another
   crate's or package's name when the name leads to one file of the repository: a Rust workspace
   crate that the importing crate's `Cargo.toml` lists as a dependency with a `path` (directly or
@@ -3014,17 +3134,19 @@ machine**. Findings, the review screen and every export stay; only the code goes
   does not read (a package whose entry is in `dist/`) or to more than one file (two packages of
   one name, a `module` and a `main` that are different files); a name defined in a manifest the
   inspection does not read or cannot parse (a workspace root left out of the project's scope, a
-  `Cargo.toml` with a syntax error, a `tsconfig.json` with comments or trailing commas); a Python
+  `Cargo.toml` with a syntax error, a `tsconfig.json` that is not valid even without its
+  comments); a Python
   import more than one file could match. So a file can import a changed file and still not be
   read; the report says so. When the search could not read a `Cargo.toml`, `package.json`,
   `pnpm-workspace.yaml`, `tsconfig.json` or a config one extends, the report's message names it
-  with the reason ("does not parse", "comments or trailing commas are not read" or "packages
-  list not read"), up to five files and then how many more. The started rescan's header adds "plus 3 files that import a changed file (120
+  with the reason ("does not parse" or "packages list not read", and "comments or trailing commas
+  are not read" for a `package.json`), up to five files and then how many more. The started rescan's header adds "plus 3 files that import a changed file (120
   lines)", the report's message says how many were read per repository and how many lines they
   hold, and the PDF cover says how many of the files re-audited were read for that reason.
   Past the **Importer files** limit (Settings, This project, Limits) the rescan does not start and
   says so. A unit's own **Rescan changes for** a repository (the Fix verification) never offers
-  the box.
+  the box. `camerata rescan-changes --project <ID> --repo <OWNER/NAME>` asks the running app for
+  the same rescan from the command line and prints the same answer.
 - *the inspected commit is not in this clone (history was rewritten)*: only **Full re-inspection**
   is offered, and the finding code views for that inspection are unavailable.
 - *Source deleted on 24 Oct 2026*: the code is gone. The card says what was removed ("2,729 files,
@@ -3237,7 +3359,9 @@ continues rather than restarting. A toast notifies the operator when a run pause
 Which rules escalate, and whether a condition **hard-pauses** (stops for the operator) or **soft-flags** (logs
 and continues), is driven entirely by the rule corpus: any rule whose selected option carries an
 escalation condition triggers this, not just test-tamper. The agent self-reports when its work meets a
-condition; a deterministic backstop catches the test-tamper case mechanically. See
+condition; a deterministic backstop catches the test-tamper case mechanically: an existing test or
+fixture that was modified, deleted, moved or renamed. After **Approve & resume** the approved test
+changes do not pause the run again, a test changed later does. See
 `docs/ESCALATION_RESUME_DESIGN.md` (the as-built design) and `docs/RULE_AUTHORING.md` (how to add an
 escalating rule).
 
@@ -3614,7 +3738,8 @@ project.
 
 After the dev agent finishes each iteration and Layer-2 checks run, the L3 reviewer:
 
-1. Runs `git diff HEAD` in the agent's worktree.
+1. Compares the agent's worktree with the commit the run started from: every edit, new file, deletion
+   and rename, committed or not. A file git ignores is not part of it.
 2. Sends the **story + selected rules + diff** to the configured model.
 3. Returns a ranked list of findings and a PASS or BOUNCE verdict.
 
@@ -3622,6 +3747,9 @@ The reviewer is adversarial: it looks for the way the change fails. Every findin
 MEDIUM or LOW and carries a concrete failure scenario, the rule or acceptance criterion it breaks
 and the place in the diff. A HIGH or MEDIUM finding is a BOUNCE. A reply the reviewer did not write
 in the agreed format is never read as a PASS: it bounces with one MEDIUM finding.
+
+When there is nothing to compare, no review is made and the run does not pass: a run whose agent
+changed nothing ends as failed with "The agent changed nothing" and never reaches QA.
 
 A BOUNCE feeds the findings back to the dev agent on the next iteration, with the same
 bounce-and-revise mechanism as Layer-2. A PASS is recorded as a `layer-3` gate event in the run log.
@@ -3687,7 +3815,7 @@ Talk the design through in the node's chat (the box says "Describe requirements 
 
 ### Mockups per node
 
-A node can carry a UI **mockup**. Open the mockup panel and describe the UI the operator wants, or **leave the box blank**: a blank prompt still generates a mockup grounded in the node's own story plus its parent's context. The generated HTML previews live in a sandboxed frame and is saved on the node.
+A node can carry a UI **mockup**. Open the mockup panel and describe the UI the operator wants, or **leave the box blank**: a blank prompt still generates a mockup grounded in the node's own story plus its parent's context. The generated HTML previews live in a sandboxed frame, where it runs no script, and is saved on the node.
 
 ### Auto-save, archive and delete
 
@@ -3761,7 +3889,7 @@ When the chat is focused on a finding, it reads everything the review holds abou
 
 ### What the assistant can see
 
-A **"What this assistant can see"** strip at the top of the panel lists its context sources and whether each is currently loaded. The assistant does not send whole documents with every question. It keeps a short **directory** of what it can read (each source split into pieces, each piece with a one-line description and its size), and a small, cheap **router model** reads your question and the directory and picks the few pieces to fetch. Only those pieces go to the answering model with your question. The strip and the directory come from one registry, so they always list the same sources. The sources are:
+A **"What this assistant can see"** strip at the top of the panel lists its context sources and whether each is currently loaded. The strip is bounded inside the panel (at most 45% of its height): **see more** opens the full list inside the strip, where it scrolls, and the **see less** control beside it and the input box stay on screen at any window size. The assistant does not send whole documents with every question. It keeps a short **directory** of what it can read (each source split into pieces, each piece with a one-line description and its size), and a small, cheap **router model** reads your question and the directory and picks the few pieces to fetch. Only those pieces go to the answering model with your question. The strip and the directory come from one registry, so they always list the same sources. The sources are:
 
 1. **The operator docs** (the technical reference, the user guide, the client package guide and the other documents under `docs/` that describe the product), baked in at compile time and split by heading.
 2. **Governance rules catalog** (the live corpus from `GET /api/corpus-rules`, fetched once per session), split by domain: every rule with its domain, scope, enforcement kind (mechanical, architectural, structured or prose, or "kind not stated") and alternatives, so a question such as "which of my rules are architectural?" is answered from the rule's own field.
@@ -3769,13 +3897,13 @@ A **"What this assistant can see"** strip at the top of the panel lists its cont
 
 More rows follow when the data exists: **Pulled issues** (the open issues pulled this session), **Inspection results** (the active project), **Selected rules** (from the onboarding draft), **Project ruleset (committed)** and **Project learnings** (the approved entries of the project's memory; proposed and archived ones are not shared, and the row is absent when there are none). Learnings follow the same client-material rule as the other project rows. A row without its data reads "(loading...)" and its dot is off. A **Focused finding** row appears only when the operator clicks **Ask** on a row of the review screens; it names the row's rule, path and line, and that row's focused context (above) always goes with the question.
 
-**The router.** The router model is a setting (**Chat router model** in Settings, default Claude Haiku 5.5). If the router call fails, does not answer within 20 seconds or returns something unusable, the app picks pieces by a plain keyword match against the directory and the answer starts with a line saying so, so the chat never goes dead. The answering model can ask for more once: if the pieces it got do not answer the question, it names more pieces from the directory and the app fetches them for one more try. The model picker in the chat header always decides the answering model once you have picked one in this chat; until then the router may choose a model by the question's difficulty. A piece that holds client material follows the project's Backend rule: on a client engagement whose Backend is CLI the chat cannot send, and such pieces are neither listed to the router nor fetched. The answer cites the pieces it used.
+**The router.** The router model is a setting (**Chat router model** in Settings, default Claude Haiku 5.5). If the router call fails, does not answer within 20 seconds or returns something unusable, the app picks pieces by a plain keyword match against the directory and the answer starts with a line saying so, so the chat never goes dead. The answering model can ask for more once: if the pieces it got do not answer the question, it names more pieces from the directory and the app fetches them for one more try. The model picker in the chat header always decides the answering model once you have picked one (or one is saved); while it shows **Router** the router may choose a model by the question's difficulty. A piece that holds client material follows the project's Backend rule: on a client engagement whose Backend is CLI the chat cannot send, and such pieces are neither listed to the router nor fetched. The answer cites the pieces it used.
 
 **Earlier turns.** The assistant does not resend the whole conversation with each question. When a turn finishes, the app makes one small extra model call to write a short summary of it (about 60 words), on the **Chat router model**, so it is counted in usage like any model call and adds no setting. The summary is kept with the turn and is not written again. A new question carries the last two turns whole and the earlier ones as their summaries; when a question needs an earlier turn in full, the assistant fetches it by its id (`turn:1`, `turn:2` and so on). If the summary call fails, the turn's first 60 words are used and marked "summary unavailable, first lines shown", so the chat never fails because of it. On a client engagement whose Backend may not carry client material, no summary call is made and the first words are used.
 
 **Chat context budget.** A setting (Settings, **Chat context budget**, default 60,000 tokens, accepted from 16,000 to 400,000) caps what the app adds to one question: the fixed instructions, the directory and the fetched pieces together. A number outside that range is refused with a sentence that names the range; leave the field blank for the default. A piece that does not fit is left out and the answer says so. The directory itself is held to half of the budget by a test, so growing documents or a large inspection cannot break the chat. If the server still refuses a question as too large, the chat says whose doing it is: when the question alone is over the budget it shows the server's text; when the earlier turns of the chat are the bulk it says the chat is too long and to start a new one; otherwise it says "This is a Camerata bug: the assistant's context grew past its limit. Please report it." and names this setting.
 
-**The panel's controls.** A model select at the top of the panel and a badge naming the backend in use. While a project is open the select shows that project's **Chat model** (the row of the Settings lane) and a pick saves it there; on the projects home it shows and saves the global **Chat assistant model** of Settings. The input box takes **Enter to send** and **Shift+Enter for a new line**. **Send** sends, **New chat** clears the conversation. A reply shows **+ Add to learnings**, which adds that reply to the active project's memory as an approved decision entry (the line "Added to project memory." confirms it; "No active project, or the add failed." says why not). When the chosen model is an OpenRouter model, a provider sub-selector appears under the header. While the model works the panel shows "thinking...". A failed call shows a line starting with a warning sign and the reason. On the projects home the chat's backend is the global **Chat backend** setting. While a project is open the chat follows that project's own **Backend**, the same rule its inspection follows: a client engagement whose Backend is CLI cannot send, and the panel says so before the operator types ("This project is a client engagement: the chat runs only on the API, like the project's inspection. Set this project's Backend to API in its Settings, or turn off Client engagement there.").
+**The panel's controls.** A model select at the top of the panel and a badge naming the backend in use. A new chat starts on **Router (picks a model per question)**, the first entry of the select: the router chooses the answering model by the question's difficulty, and when it names none the app answers on Claude Sonnet 5.5, never on the first model the registry lists. Picking a model in the select makes that model answer every question and saves it. To get back to the router, pick **Router** in the select: on the projects home that clears the saved model, and inside a project it is kept as that project's choice, so a model saved on the projects home does not take over there. While a project is open the select shows that project's **Chat model** (the row of the Settings lane) and a pick saves it there; on the projects home it shows and saves the global **Chat assistant model** of Settings. With nothing saved the select shows the router. The input box takes **Enter to send** and **Shift+Enter for a new line**. **Send** sends, **New chat** clears the conversation. A reply shows **+ Add to learnings**, which adds that reply to the active project's memory as an approved decision entry (the line "Added to project memory." confirms it; "No active project, or the add failed." says why not). When the chosen model is an OpenRouter model, a provider sub-selector appears under the header. While the model works the panel shows "thinking...". A failed call shows a line starting with a warning sign and the reason. On the projects home the chat's backend is the global **Chat backend** setting. While a project is open the chat follows that project's own **Backend**, the same rule its inspection follows: a client engagement whose Backend is CLI cannot send, and the panel says so before the operator types ("This project is a client engagement: the chat runs only on the API, like the project's inspection. Set this project's Backend to API in its Settings, or turn off Client engagement there.").
 
 **Chat input limit.** Every question is checked against a limit on the tokens it sends to the model, estimated at four bytes a token: the instructions, the directory, the fetched pieces, the row asked about and the earlier turns together. The built-in default is 500,000. The chat context budget above keeps a normal question far below it. Over the limit the chat sends nothing and says by how much: "This question would send about N tokens to the model, M over the chat's limit of C tokens per question, so nothing was sent. Start a new chat to drop the earlier turns, ask about less at once, or raise the limit in Settings (Chat input limit)." The limit is in the cross-project Settings (§17).
 
@@ -3862,7 +3990,9 @@ For every `[[sources]]` URL in every rule it records one of five outcomes:
 - **ok**: the page answered.
 - **redirected**: it answered after a redirect; the report shows where it lives now, so the rule's
   source can be updated.
-- **dead**: the server says the page is gone (404 or 410).
+- **dead**: the server says the page is gone (404 or 410), or the page is on a site that its publisher
+  closed. Such a site still answers, with a notice in place of the page. The known ones are listed in
+  `crates/source-check/src/closed_site.rs`, today only Sonar's rules website.
 - **unreachable**: no usable answer this run (timeout, refused connection, a 5xx, a 401/403/429, a bot
   wall, or a redirect chain that never ends, which is what login and consent pages do). This is never a
   verdict on the page; run again before acting on it.
@@ -4305,6 +4435,26 @@ quote, the report and the site:
 
 > A counted line is a non-blank line in a file the inspection reads. Files it does not read (generated, vendored, minified, lockfiles, binaries and the listed not-read types) are not counted, even where a deterministic search still covers them (secrets, lockfile advisories). Comments and test files count, because they are read. `camerata count` is the one implementation; the full inspection estimate (`camerata count --estimate`), the Agent finder's estimate, the quote, the report and the site use its number, and the Engine finder's estimate is sized in characters instead.
 
+### Check this inspection for key values
+
+Every export (the package, the PDF, the triage log and the deep report) is checked for the key
+values the inspection's secret search found, so a key quoted in some other form never ships. An
+inspection saved by an older build kept no record of those values, so every export of it is refused
+until the record is made. The refusal says so and shows a **Check this inspection for key values**
+button under it.
+
+The button makes the record without running the inspection again: it reads the saved inspection's
+repositories with the same search the inspection used, makes no model call and costs nothing. It
+reads a repository only when the repository is exactly the code the inspection read, at the same
+commit with no uncommitted change; otherwise it says which repository and why, and writes nothing.
+When it succeeds it says so; export again and the export goes ahead. If the check found a key that
+a file of the export still quotes, that export is refused as for any inspection, naming the file and
+the line and never the key. The record notes that it was made by this check, and when.
+
+The check covers the latest inspection of a project only. An earlier inspection opened by its id
+shows the refusal without the button, and says so: its exports stay refused. Open the latest
+inspection to export.
+
 ### The three artifacts have three different jobs
 
 - **The PDF is the summary.** It is a summary of 20 pages at most, written to be read by a person who will not open
@@ -4345,15 +4495,29 @@ problem once except All source rows. The full list, with the glossary, is in
 | **Rules checked** | Every rule that ran and what it found, clean rules included. |
 | **Patterns across services** | Only for a project of several repos: how each service follows each rule. |
 | **Ruled out** | Everything a reviewer or the engine ruled out, kept rather than deleted, with the reason. |
-| **Not checked** | What was not checked: rules that could not be completed or did not run, files not read, tools that did not run. A rule whose tool did not run can still have a finding under it from another check. The finding stays among the problems, and the rule stays here, reading "Not reviewed: <pass> did not run. The finding under this rule came from another check, so there may be more." ("The findings under this rule came from other checks" when there are several). The app's Incomplete banner and the PDF's "Not run this inspection" list use the same words. Across several repositories the sheet counts the findings of all of them. The count is the final one: a finding merged into another or ruled out by a reviewer is not counted, so the words always match the findings the report lists. When none is left the rule reads "Not reviewed: <pass> did not run because <reason>.", with the engine's own reason: a setting turned it off, its tool failed, its tool could not run, its tool was not started or the inspection stopped before it ran. When the rule covers several repositories it names a reason only when the reason is the same for all of them; otherwise it reads "Not reviewed: <pass> did not run." and each repository's own line in the PDF's list keeps its reason. An inspection saved before the reason was recorded reads "Not reviewed: <pass> did not run." A rule that had no finding when its tool did not run and later gets one (a finder row filed under the rule) reads the "came from another check" text too. |
+| **Not checked** | What was not checked: rules that could not be completed or did not run, files not read, tools that did not run. A rule whose tool did not run can still have a finding under it from another check. The finding stays among the problems, and the rule stays here, reading "Not reviewed: <pass> did not run. The finding under this rule came from another check, so there may be more." ("The findings under this rule came from other checks" when there are several). The app's Incomplete banner and the PDF's "Not run this inspection" list use the same words. Across several repositories the sheet counts the findings of all of them. The count is the final one: a finding merged into another or ruled out by a reviewer is not counted, so the words always match the findings the report lists. When none is left the rule reads "Not reviewed: <pass> did not run because <reason>.", with the engine's own reason: a setting turned it off, its tool failed, its tool could not run, its tool was not started or the inspection stopped before it ran. When the rule covers several repositories it names a reason only when the reason is the same for all of them; otherwise it reads "Not reviewed: <pass> did not run." and each repository's own line in the PDF's list keeps its reason. An inspection saved before the reason was recorded reads "Not reviewed: <pass> did not run." A rule that had no finding when its tool did not run and later gets one (a finder row filed under the rule) reads the "came from another check" text too. A rule never reads as run because another check filed a finding under its id: if its tool was withheld (a client engagement without Run client tooling) or started and failed, the rule is on this sheet as not run whatever other findings carry its id, and the reason (a setting turned it off, its tool failed) is the one listed when no finding is left. Only a tool that ran with no problem is credited as run, with or without findings. This is decided per repository: a tool that failed on one repository is listed as not run there only, and every repository where it ran keeps its rules credited as run. An eslint rule whose plugin could not be loaded is listed as not run ("its tool could not run"); the other eslint rules, which eslint still checked, are credited as run with their findings. |
 | **All source rows** | The raw record, where a problem can be listed more than once. |
 | **Reviewer decisions** | Every decision a reviewer recorded. |
 | **How problems were grouped** | How problems were gathered into areas, rules, rule groups and fixes. |
 
 **Dependency advisories are grouped by upgrade.** Each fix for a dependency advisory is one upgrade
-action in one repo, not one lockfile. A direct dependency gets "Upgrade <package> to >= <version>",
-with the highest fixed version among its advisories, and the fix lists every advisory that upgrade
-closes, across every lockfile of the repo. A package that comes in through another package is grouped
+action in one repo, not one lockfile. A direct dependency gets
+"Upgrade <package> from <version> to >= <version>": the lowest version you have installed and the highest fixed version among its
+advisories. The fix lists every advisory that upgrade closes, across every lockfile of the repo, and
+says how many are still to fix: "This upgrade closes 3 advisories.", counting an advisory in two
+lockfiles once and leaving out one the baseline or a waiver carries. **Covers** on the Fix plan and
+in the ticket states the same number. When the upgrade crosses a major version (or, for a 0.x package, a minor one) it adds "Major
+version: check the release notes before upgrading.". When a version cannot be read, or the fix
+upgrades a parent whose fixed release is not looked up, it adds "Version change unknown: check the
+release notes before upgrading.". When an upgrade has neither, it stays within one major version.
+With several versions installed, one that crosses a major version is enough for the major sentence.
+You read the same words on the fix in Review, in the workbook's Fix plan and in the PDF's
+Dependencies section under "Dependency fixes", and `json/inspection.json` has them as
+`current_version`, `target_version`, `version_change` and `advisories_closed`. The inspection does
+not check whether an upgrade breaks your code. An inspection saved by an earlier version shows the
+versions in its fix names after `--recheck-saved`. Your decisions stay on the same advisories. A
+summary you wrote yourself on such a fix is kept and shown as out of date beside the new text, so
+save it again if you still want it. A package that comes in through another package is grouped
 under the direct dependencies that bring it in, at any depth, and its fix never tells you to install
 the package yourself, because the package manager picks the version inside the version ranges of
 the parents' dependency trees. The inspection reads those ranges from your lockfile, with no network
@@ -4379,7 +4543,8 @@ advisory's lowest fixed version. The fix, its worked example and the PDF use the
 name every package the parent brings in, each with the highest of its lowest fixed versions: two
 advisories of qs fixed in 6.0.4 and 6.2.0 have rows that name 6.0.4 and 6.2.0, and a fix that names
 qs 6.2.0. A package no direct dependency reaches gets an override fix, for example "Add an
-override for orphan to >= 1.1.0.", and each of its advisories says the same in the app and on the
+override for orphan from 1.0.0 to >= 1.1.0", and each of its advisories names the override with its
+own fixed version in the app and on the
 Dependencies sheet (unless a workspace folder pattern could not be read, when the fix says to
 upgrade the package and makes no claim about who brings it in), and an advisory with no fixed version yet gets its own fix. Direct and transitive
 status is read from `package-lock.json` and `npm-shrinkwrap.json` (lockfile version 2 and 3,
@@ -4418,19 +4583,26 @@ development-only advisory by one level, never below low. A package is developmen
 the lockfile and manifest prove it; anything else is unknown and keeps its full severity. The
 severity it had is kept on the row and stated beside the new one ("Severity lowered from high to
 medium: development-only package") in the report, the workbook and the JSON, so nothing is hidden.
+The Dependencies sheet has a column for each: Dependency scope (Production, Development or Unknown)
+right after Severity, and Why the severity changed beside it, blank when the severity did not change.
+`json/dependencies.json` and `csv/dependencies.csv` carry the same facts as `scope` and
+`severity_adjustments`.
 A row is lowered only when the lockfile confirms the package runs no install script (install
-scripts run in CI where secrets live). Only an npm lockfile of version 2 or 3 records them
-(`hasInstallScript`); for an npm version 1 lockfile, Yarn, Cargo (a crate's `build.rs` is the
-equivalent) and pub (a build hook) the development-only row keeps its full severity and says "Not
-lowered: this repo's lockfile doesn't record install scripts." Never lowered: an advisory for a malicious package (an id
+scripts run in CI where secrets live). Only an npm lockfile of version 2 or 3 and a Bun lockfile of
+version 2 record them (`hasInstallScript`); for an npm or Bun version 1 lockfile, Yarn, pnpm, Cargo
+(a crate's `build.rs` is the equivalent), pub (a build hook), Poetry and Pipenv the development-only
+row keeps its full severity and says "Not lowered: this repo's lockfile doesn't record install scripts." Never lowered: an advisory for a malicious package (an id
 that starts with `MAL-`), a package that runs an install script, a known exploited advisory and an
 advisory with no published rating. Scope is read from the inspected folder: `package-lock.json` and
 `npm-shrinkwrap.json` (the `dev` flag; `devOptional` is production, since it still installs without
 dev), classic `yarn.lock` (unknown when a workspace member could not be read), `Cargo.lock` with
 the `Cargo.toml` of every local package (unknown for the whole lockfile when one was not read or a
-dependency cannot be resolved) and `pubspec.lock` (`direct dev` is unknown: the lockfile has no
-tree). Other lockfiles are unknown. `--recheck-saved` applies it to a saved inspection with no
-model call; what the lockfile now reads wins over what an earlier read stored, and a clone with no
+dependency cannot be resolved), `pubspec.lock` (`direct dev` is unknown: the lockfile has no
+tree), `pnpm-lock.yaml` (lockfile version 9.0), `bun.lock` (versions 1 and 2), `poetry.lock` (lock
+version 2.1: the `main` and `dev` groups) and `Pipfile.lock` (`default` and `develop`). A Poetry
+group or a Pipenv category you named yourself is unknown, because the lockfile does not say whether
+it runs in production. Other lockfiles and other versions of these are unknown. `--recheck-saved`
+applies it to a saved inspection with no model call; what the lockfile now reads wins over what an earlier read stored, and a clone with no
 lockfile gives a transitive package unknown scope. The severity feeds the High and Critical triage
 rules, the Task counts and the release gate's counts check, which all read the lowered severity.
 If a reviewer sets a row's severity by hand, the "Severity lowered" sentence is dropped.
@@ -5406,9 +5578,10 @@ no schedule is saved and no scheduled inspection runs until it is.
 | Usage line | 90 percent | Travels | The share of the week's usage after which no new piece starts. |
 | Rename limit | 1000 files | Travels | The most removed and added files paired up to find renamed files when a re-inspection compares two commits. Past it the re-inspection refuses rather than read a moved file as removed: compare closer commits, or raise the limit. A high value can make a comparison take long: the search grows with the square of the files. |
 | Importer files | 50 files | Travels | The most files that did not change a re-inspection also reads because they import a changed file, when **Also read files that import a changed file** is ticked. Past it the re-inspection refuses: raise the limit or untick the box. |
+| Batch highlight budget per file | 5 seconds | Travels | How long a batch inspection may spend reading one file's code. A file that takes longer is listed as Not assessed in Coverage with this budget named, never skipped silently. The code viewer keeps its own quarter second. |
 
 Agents at once, Loop guard, Agent turns, CLI turns, CLI time and Per-unit budget are read by the runs
-Camerata starts today. The scheduled inspection spend limit is read when a schedule is saved
+Camerata starts today. **Batch highlight budget per file** is read when an inspection starts. The scheduled inspection spend limit is read when a schedule is saved
 (`camerata schedule set`). The others are saved now and say "Takes effect when #N lands." under the
 row: the console story that uses each one reads it when it lands.
 
@@ -5952,7 +6125,13 @@ Each entry is a message or symptom the app can show, with its meaning and the ne
 | "Not started: the rule library could not be fully loaded. <file or folder>: <problem>. Fix it and start again." (Start inspection, the pre-flight, `camerata inspect` and every other start) | A rule file did not load (not valid TOML, a required field missing, not readable) or the rule library folder is missing, empty or not readable. Nothing was sent to a model and no run was saved. | Fix the named file (in the app, **Show** opens the Rules screen at it) or point the library path at the rule library folder, then start again. |
 | "The rule corpus did not load in full when this inspection started: <file or folder> was missing or could not be parsed. ..." (on an export, the export panel, a group decision or `camerata inspect --export`) | An inspection saved before runs refused to start on a short library (#816) started with a rule file that did not parse, with no corpus folder or with an empty one, so the rules in it never ran. The export (an internal export is refused too) and group decisions are refused; nothing was recorded. | Fix the named file, or point the corpus path at the rule corpus folder, then run the inspection again. Re-running is the only way: deciding rows one at a time does not make the inspection exportable. |
 | "<file> ... holds the wallet private key (or recovery phrase, Solana keypair or keystore ciphertext) the secret search found at <repo>: <path>, line N; no file may ship a key value the search found" (on an export, the PDF, the triage log, the deep report (as an error toast; no report opens) or `camerata inspect --export`) | Text in the export still carries a key value the inspection found in the code, written in a form the redaction did not mask (a model quoted it split over lines, with commas between the words or cut short). Nothing was written. The message names the file and the row, cell or line, never the value. | Open the named row and edit the text that quotes the key (or rule the row out), then export again. |
-| "This inspection was saved by a build that did not record the key values its secret search found, so no export of it can be checked for them yet. It needs the key-value check first..." / "The key values recorded with this inspection cannot be read (...), so no export of it can be checked for them yet. It needs the key-value check first..." | The inspection has no readable record of the key values it found, so the check above cannot run, and the export is refused rather than shipped unchecked. | The key-value check reads the saved inspection again with no model call and costs nothing; it is coming in an update of Camerata. Running the inspection again is not needed. |
+| "This inspection was saved by a build that did not record the key values its secret search found, so no export of it can be checked for them yet. It needs the key-value check first: choose Check this inspection for key values in the app..." / "The key values recorded with this inspection cannot be read (...), so no export of it can be checked for them yet. It needs the key-value check first..." (on the package, the PDF, the triage log or the deep report, with a **Check this inspection for key values** button under it) | The inspection has no readable record of the key values it found, so the check above cannot run, and the export is refused rather than shipped unchecked. | Click **Check this inspection for key values**, then export again. The check reads the saved inspection's code again at the commit it read, with no model call, and costs nothing (see "Check this inspection for key values" in section 11a). Running the inspection again is not needed. |
+| "The key-value check could not read <repo>: ... Nothing was written, and every export of this inspection stays refused." | The check reads a repository only when it is exactly the code the inspection read. The sentence names the repository and the problem: it is at another commit, it has uncommitted changes, its folder is not on this machine, its commit cannot be read, or the project's exclusion list now leaves out a file the inspection read (the sentence names the first one). | Put the repository back at the commit the sentence names (for example `git checkout <commit>` in its folder, with your changes committed or set aside), link its folder again if it moved, or put the exclusion list back as it was for the inspection (Settings, This project), then click **Check this inspection for key values** again. |
+| "The key-value check could not run: it cannot reach N files in which the inspection found a key. ..." | The exclusion list or the `CAMERATA_SCAN_EXCLUDE_DIRS` setting changed since the inspection, and the check would no longer read a file in which the inspection found a key (for example, the list now leaves out a different build file than it did). The record would miss that key, so nothing was written. | If the exclusion list (Settings, This project) or CAMERATA_SCAN_EXCLUDE_DIRS changed since the inspection, put it back as it was, then click **Check this inspection for key values** again. If neither changed, run a new inspection; it costs model calls. |
+| "The key-value check could not run: it now reads fewer files than the inspection read (N then, M now); ..." / "The key-value check could not run: it now reaches fewer <kind of file> than the inspection searched (N then, M now); ..." (the kind is lockfiles, generated files or vendored code) | The project's exclusion list, or the `CAMERATA_SCAN_EXCLUDE_DIRS` setting, now leaves out files the inspection read or searched for key values: a build folder such as `dist/`, a lockfile, a vendored folder. These files are left out without being named, so the check compares how many it reaches with how many the inspection did. Nothing was written. | Take the patterns added since the inspection off the exclusion list (Settings, This project), or put `CAMERATA_SCAN_EXCLUDE_DIRS` back as it was for the inspection, then click **Check this inspection for key values** again. |
+| "The project's exclusion list now leaves out <file>, and the inspection named only N of the M files it left out, so the check cannot tell whether the inspection read it. If the exclusion list changed since the inspection, put it back as it was and try again. If it did not change, this inspection cannot be checked; a new inspection can be, and it costs model calls." | The inspection left out more files than it could name, so its record does not say whether it read the named file. The inspection saved the names of the files it left out, not the exclusion list itself, so the check cannot tell a changed list from an unchanged one. Nothing was written. | If the exclusion list changed since the inspection, put it back as it was (Settings, This project) and click **Check this inspection for key values** again. If it did not change, run a new inspection: it makes the record, and it costs model calls. |
+| "The project's exclusion list or CAMERATA_SCAN_EXCLUDE_DIRS now leaves out N files of build output, vendored code or lockfiles, and the inspection saved no count of such files, so the check cannot tell whether the inspection read them. If the exclusion list or CAMERATA_SCAN_EXCLUDE_DIRS changed since the inspection, put it back as it was and try again. If it did not change, this inspection cannot be checked; a new inspection can be, and it costs model calls." | The inspection was run without the deterministic pass (AI review only) or by an older build, so it saved no count of these files, and its model could still open them. The exclusion list or `CAMERATA_SCAN_EXCLUDE_DIRS` now leaves some out, so the check cannot show it reads everything the inspection could. Nothing was written. | If the exclusion list or `CAMERATA_SCAN_EXCLUDE_DIRS` changed since the inspection, put it back as it was (Settings, This project) and click **Check this inspection for key values** again. If it did not change, run a new inspection: it makes the record, and it costs model calls. |
+| "This inspection cannot be checked for key values: it saved no commit for <repo>, so Camerata cannot prove the code here is the code it read. A new inspection of <repo> is the only way to make the record, and it costs model calls." The same sentence with "it read <repo> with uncommitted changes" in place of "it saved no commit for <repo>". | The inspection read a folder with no commit, or read changes that were never committed. What it read cannot be read again, so nothing can show the code here is the code it read. This is the one case the free check cannot cover. | Run a new inspection of the repository. It makes the record, and it costs model calls. |
 | "Product export failed." / "Export failed." / "Could not export the project JSON." | The export did not complete. | Read the cause in the message; fix and retry. |
 | "Import failed." (project) / "Import failed" (a dash on screen) "check the JSON shape." (ruleset) / "Overwrite project?" | A bad file, or a project of the same name exists. | Check the file; confirm **Overwrite** only if intended. |
 | "Could not save <setting>." toasts | A settings save failed (the server is unreachable or refused it). | Retry; check the server. |

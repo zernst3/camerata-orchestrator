@@ -91,6 +91,7 @@ fn cli_llm() -> Llm {
         sessions: None,
         sleeper: None,
         messages_url: None,
+        turn_progress: None,
     }
 }
 
@@ -280,6 +281,7 @@ async fn api_backend_records_no_sessions() {
         sessions: None,
         sleeper: None,
         messages_url: None,
+        turn_progress: None,
     }
     .with_session_sink(sink.clone());
     // No key: the call fails before any network, and must not have recorded a session.

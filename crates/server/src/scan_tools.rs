@@ -32,8 +32,8 @@
 //!
 //! Mirrors the layer-2 runners' fail-closed posture, adapted for an ADVISORY
 //! pass: a missing tool or an unrunnable rule must NEVER be reported as a clean
-//! preview. Instead the pass emits a benign NOTE finding ("could not preview X —
-//! enforces once wired"). A preview uses Camerata's tool version, which may differ
+//! preview. Instead the pass emits a benign NOTE finding (a tool that failed says so; a rule
+//! no tool checks and no ledger entry shows as run is named in an "unrouted" note). A preview uses Camerata's tool version, which may differ
 //! from what the repo eventually pins — the preview is indicative, the gate is
 //! authoritative.
 
@@ -299,3 +299,5 @@ mod tests_parsers;
 mod tests_routing;
 #[cfg(test)]
 mod tests_run;
+#[cfg(test)]
+mod tests_unrouted;

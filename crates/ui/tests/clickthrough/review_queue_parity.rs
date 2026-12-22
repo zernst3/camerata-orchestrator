@@ -41,7 +41,7 @@ pub(super) fn reach_review(stack: &Stack) {
     stack.wait_text(".pg-card-name", "Acme Portal");
     stack.click("[data-test='open-project']", "");
     stack.click("button", "Continue where you left off");
-    stack.click("#review-open", "Review");
+    stack.open_review();
     wait_for_table(stack);
 }
 

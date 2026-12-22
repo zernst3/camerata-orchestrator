@@ -1,0 +1,7 @@
+# A Supabase edge function that binds the SDK through OpenAI's JSR package (jsr:@openai/openai). The
+# call map must list the call with its model id.
+id = "edge-function-jsr-import"
+issue = 723
+file = "supabase/functions/jsr-summary/index.ts"
+marker = "planted: edge-function-jsr-import"
+expect = "entry"

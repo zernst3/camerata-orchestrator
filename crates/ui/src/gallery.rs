@@ -28,6 +28,7 @@ mod export_states;
 pub(crate) mod inspection_settings_states;
 mod inspection_states;
 mod queue_states;
+mod rescan_rules_states;
 mod run_figures_states;
 mod shell_states;
 mod stack_states;
@@ -226,6 +227,19 @@ const SPEC: &[(&str, &str, &[&str])] = &[
     ),
     ("detected-stack", "#370", &["ai-app"]),
     ("app", "build-guard", &["build-mismatch"]),
+    (
+        "rescan-rules",
+        "#1635",
+        &[
+            "no-answer",
+            "named",
+            "many",
+            "long-title",
+            "not-compared",
+            "refused",
+            "busy",
+        ],
+    ),
 ];
 
 /// A state id and the function that renders its page.
@@ -247,6 +261,7 @@ fn built_renderers() -> Vec<BuiltRenderer> {
     all.extend(run_figures_states::states());
     all.extend(stack_states::states());
     all.extend(app_states::states());
+    all.extend(rescan_rules_states::states());
     all
 }
 

@@ -10,6 +10,7 @@ use camerata_rules::RuleSet;
 use futures::stream::{self, StreamExt};
 use serde::{Deserialize, Serialize};
 
+use crate::closed_site::is_closed;
 use crate::diff::{diff_sections, DiffLine};
 use crate::fetch::{FetchOutcome, Fetcher};
 use crate::section::{extract_section, hash_text, split_fragment, SectionLookup};
@@ -159,7 +160,7 @@ pub struct SourceCheckReport {
     pub checked_on: String,
     /// The headline numbers.
     pub counts: Counts,
-    /// URLs the server says are gone.
+    /// URLs the server says are gone, or that are on a site its publisher closed.
     pub dead: Vec<LinkFinding>,
     /// Cited repo documents that are not files in this repository.
     #[serde(default)]
@@ -563,6 +564,20 @@ impl Judge<'_> {
     }
 }
 
+/// A page that answers on a site its publisher closed shows a notice and not what the rule cites, so
+/// it counts as gone.
+fn dead_if_closed(cited: &str, outcome: FetchOutcome) -> FetchOutcome {
+    match outcome {
+        FetchOutcome::Ok { final_url, .. } if is_closed(cited) || is_closed(&final_url) => {
+            FetchOutcome::Dead {
+                detail: "its publisher closed this site: the page answers, but only with a notice"
+                    .to_string(),
+            }
+        }
+        other => other,
+    }
+}
+
 fn blank_record(today: &str, link: LinkState) -> SourceRecord {
     SourceRecord {
         last_checked: today.to_string(),
@@ -653,7 +668,7 @@ pub async fn run_check(
             .unwrap_or(FetchOutcome::Unreachable {
                 detail: "not fetched".to_string(),
             });
-        judge.judge(url, citing, &outcome);
+        judge.judge(url, citing, &dead_if_closed(url, outcome));
     }
 
     let Judge {

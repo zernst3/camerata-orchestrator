@@ -281,7 +281,8 @@ pub const PROPOSE_MEMORY_TOOL: &str = "mcp__camerata__propose_memory";
 pub const PROPOSE_DECISION_TOOL: &str = "mcp__camerata__propose_decision";
 
 /// Read-only built-ins an agent always needs (they cannot mutate the worktree,
-/// so they are safe to allow alongside the governed write path).
+/// so they are safe to allow alongside the governed write path). They are also the ONLY built-ins
+/// the session has: `--tools` names exactly these, so a tool a newer CLI adds is not there.
 pub const READONLY_BUILTINS: &[&str] = &["Read", "Glob", "Grep", "LS"];
 
 /// Derive the `--allowedTools` list for a role (NON-orchestrator agents).
@@ -333,8 +334,9 @@ pub struct ClaudeCliDriver {
     /// Built-in tools EXPLICITLY denied so the agent cannot bypass the gate, even if
     /// `--allowedTools` is not strictly exclusive. Covers the direct write/exec tools
     /// AND `Task` (subagent spawning), which could otherwise launch a child agent that
-    /// regains Write/Bash. This denylist must be re-audited on every Claude Code CLI
-    /// upgrade: a new write/exec/spawn tool added by the CLI must be added here.
+    /// regains Write/Bash. The second fence: the first is `--tools`, which names the only
+    /// built-ins the session has ([`READONLY_BUILTINS`]), so it holds for a tool this list does
+    /// not know.
     pub disallowed_builtins: Vec<String>,
     /// Optional worktree the agent is bound to. When set it becomes the child
     /// process cwd AND is passed via `--add-dir`, scoping the agent to its
@@ -527,6 +529,11 @@ impl ClaudeCliDriver {
             "--strict-mcp-config".to_string(),
             "--mcp-config".to_string(),
             self.mcp_config_path.clone(),
+            // The closed list of built-ins: everything else the CLI ships (web access, skills,
+            // workflows, schedules, whatever a later version adds) does not exist in the session.
+            // MCP tools are not built-ins, so the gateway's tools are unaffected.
+            "--tools".to_string(),
+            READONLY_BUILTINS.join(","),
             "--allowedTools".to_string(),
             allowed.join(" "),
             "--disallowedTools".to_string(),
@@ -865,6 +872,23 @@ mod tests {
                 !allowed.split(' ').any(|t| t == tool),
                 "{tool} must never be on the allowlist"
             );
+        }
+    }
+
+    /// Whatever the mode, the session's built-ins are a closed list: the read-only ones.
+    #[test]
+    fn the_built_in_tools_are_a_closed_list_in_every_mode() {
+        let base = ClaudeCliDriver::new("/tmp/mcp.json");
+        for driver in [
+            base.clone(),
+            base.clone().as_orchestrator(true),
+            base.clone().with_clarification(true),
+            base.with_escalation(true),
+        ] {
+            let args = driver.build_args(&role());
+            let at: Vec<usize> = (0..args.len()).filter(|i| args[*i] == "--tools").collect();
+            assert_eq!(at.len(), 1, "exactly one closed list: {args:?}");
+            assert_eq!(args[at[0] + 1], "Read,Glob,Grep,LS");
         }
     }
 
