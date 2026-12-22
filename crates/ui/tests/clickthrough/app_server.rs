@@ -28,10 +28,10 @@
 use std::collections::{BTreeSet, HashMap};
 use std::io::Read;
 use std::net::TcpListener;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
-use std::time::Duration;
+use std::sync::{Arc, Mutex, OnceLock, Weak};
+use std::time::{Duration, Instant};
 
 use axum07::extract::{Request, State};
 use axum07::middleware::{self, Next};
@@ -81,9 +81,22 @@ struct Judgments {
 /// test fills it with [`AppServer::reply_to`]; the step itself then does not run.
 type Replies = Arc<Mutex<HashMap<&'static str, String>>>;
 
+/// One server run: its runtime, and a token its router holds for as long as anything of it lives.
+struct Running {
+    runtime: tokio::runtime::Runtime,
+    alive: Weak<()>,
+}
+
+/// How long a stopped server's last tasks may take to end.
+const STOP_LIMIT: Duration = Duration::from_secs(30);
+
 /// Run every request with the recorded judgments in scope, so an inspection it starts carries
 /// them into its own task.
-async fn in_scope(State(judgments): State<Judgments>, req: Request, next: Next) -> Response {
+async fn in_scope(
+    State((judgments, _alive)): State<(Judgments, Arc<()>)>,
+    req: Request,
+    next: Next,
+) -> Response {
     let recorded = lock(&judgments.replies)
         .iter()
         .find(|(end, _)| req.method() == "POST" && req.uri().path().ends_with(**end))
@@ -427,8 +440,13 @@ pub struct AppServer {
     /// The same two counts for the dead API address, which the proxy never sees (#887).
     dead_at_start: usize,
     dead_at_open: AtomicUsize,
-    runtime: Option<tokio::runtime::Runtime>,
-    _tools: FakeTools,
+    /// The replies the recorded judgments had given when the running server started: its usage
+    /// meter starts at zero, after a restart too.
+    recorded_at_start: AtomicUsize,
+    data_dir: PathBuf,
+    judgments: Judgments,
+    running: Mutex<Option<Running>>,
+    tools: FakeTools,
     /// Every Anthropic call of this process goes to a local address that refuses it at once,
     /// naming it (#887): the seeds save a made-up key and the API backend.
     _dead_api: camerata_server::api_base::DeadApiGuard,
@@ -505,48 +523,8 @@ impl AppServer {
         // run offline and report a fixed, seeded rate of findings.
         let tools = FakeTools::with_ruff_findings(TOOL_FINDING_EVERY, TOOL_FINDING_SEED);
         let scheduler = SchedulerRig::new();
-        let state = AppState::from_data_dir(&data_dir.join("camerata"))
-            .with_tool_env(tools.env.clone())
-            .with_scheduler_host(scheduler.host());
-        // A lane that clicks "Delete source" gives the server a Claude Code session folder of its
-        // own (#889), beside the state folder the run lives in. No other lane sets it, so their
-        // server keeps no storage roots, as before.
-        let state = match std::env::var_os(CLAUDE_DIR_ENV) {
-            Some(claude) => {
-                state.with_storage_roots(camerata_server::client_source::storage::StorageRoots {
-                    cli_state_dir: Some(camerata_server::scan_cache::state_dir::dir()),
-                    claude_projects_dir: Some(claude.into()),
-                    ..Default::default()
-                })
-            }
-            None => state,
-        };
         let screen = ScreenRequests::default();
-        let app = camerata_server::router(state)
-            .layer(middleware::from_fn_with_state(judgments, in_scope))
-            .layer(middleware::from_fn_with_state(
-                screen.clone(),
-                watch_the_screen,
-            ));
-
-        let listener = TcpListener::bind("127.0.0.1:0").expect("the server binds");
-        let port = listener.local_addr().expect("an address").port();
-        listener
-            .set_nonblocking(true)
-            .expect("a non-blocking listener");
-        let runtime = tokio::runtime::Builder::new_multi_thread()
-            .worker_threads(4)
-            .thread_name("click-through-server")
-            .enable_all()
-            .build()
-            .expect("the server's runtime");
-        {
-            let _entered = runtime.enter();
-            let listener = tokio::net::TcpListener::from_std(listener).expect("a tokio listener");
-            runtime.spawn(async move {
-                let _ = axum07::serve(listener, app).await;
-            });
-        }
+        let (port, running) = serve(0, data_dir, &judgments, &tools, &scheduler, &screen);
         Self {
             port,
             scheduler,
@@ -559,12 +537,74 @@ impl AppServer {
             refused_at_open: AtomicUsize::new(refused_at_start),
             dead_at_start,
             dead_at_open: AtomicUsize::new(dead_at_start),
-            runtime: Some(runtime),
-            _tools: tools,
+            recorded_at_start: AtomicUsize::new(0),
+            data_dir: data_dir.to_path_buf(),
+            judgments,
+            running: Mutex::new(Some(running)),
+            tools,
             _dead_api: camerata_server::api_base::DeadApiGuard::set(),
             _env: env,
         }
     }
+}
+
+/// Serve the stores under `data_dir` on `port` of 127.0.0.1 (0 for any free one), on a runtime of
+/// its own, with the seams in scope around every request.
+fn serve(
+    port: u16,
+    data_dir: &Path,
+    judgments: &Judgments,
+    tools: &FakeTools,
+    scheduler: &SchedulerRig,
+    screen: &ScreenRequests,
+) -> (u16, Running) {
+    let state = AppState::from_data_dir(&data_dir.join("camerata"))
+        .with_tool_env(tools.env.clone())
+        .with_scheduler_host(scheduler.host());
+    // A lane that clicks "Delete source" gives the server a Claude Code session folder of its
+    // own (#889), beside the state folder the run lives in. No other lane sets it, so their
+    // server keeps no storage roots, as before.
+    let state = match std::env::var_os(CLAUDE_DIR_ENV) {
+        Some(claude) => {
+            state.with_storage_roots(camerata_server::client_source::storage::StorageRoots {
+                cli_state_dir: Some(camerata_server::scan_cache::state_dir::dir()),
+                claude_projects_dir: Some(claude.into()),
+                ..Default::default()
+            })
+        }
+        None => state,
+    };
+    let token = Arc::new(());
+    let alive = Arc::downgrade(&token);
+    let app = camerata_server::router(state)
+        .layer(middleware::from_fn_with_state(
+            (judgments.clone(), token),
+            in_scope,
+        ))
+        .layer(middleware::from_fn_with_state(
+            screen.clone(),
+            watch_the_screen,
+        ));
+
+    let listener = TcpListener::bind(("127.0.0.1", port)).expect("the server binds");
+    let port = listener.local_addr().expect("an address").port();
+    listener
+        .set_nonblocking(true)
+        .expect("a non-blocking listener");
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(4)
+        .thread_name("click-through-server")
+        .enable_all()
+        .build()
+        .expect("the server's runtime");
+    {
+        let _entered = runtime.enter();
+        let listener = tokio::net::TcpListener::from_std(listener).expect("a tokio listener");
+        runtime.spawn(async move {
+            let _ = axum07::serve(listener, app).await;
+        });
+    }
+    (port, Running { runtime, alive })
 }
 
 impl AppServer {
@@ -579,7 +619,55 @@ impl AppServer {
     /// folder, never the real one). The reinstall lane (#1115) changes an install in it.
     #[allow(dead_code)]
     pub fn tooling(&self) -> &Path {
-        self._tools.tooling()
+        self.tools.tooling()
+    }
+
+    /// Stop the server, wait until nothing of it runs, then start a new one from the same data
+    /// folder on the same port (#974). The seams, the zero-token environment, the scheduler rig
+    /// and the counts of what model providers were asked for carry over, so
+    /// [`Self::provider_connections`] still covers everything since the stack opened. What the
+    /// server code keeps in process statics carries over too: the test's process is the server's.
+    pub fn restart(&self) {
+        let mut running = lock(&self.running);
+        let old = running.take().expect("the server is running");
+        let started = Instant::now();
+        old.runtime.shutdown_timeout(STOP_LIMIT);
+        assert!(
+            started.elapsed() < STOP_LIMIT && old.alive.upgrade().is_none(),
+            "something of the stopped server still runs after {:?}",
+            started.elapsed()
+        );
+        self.recorded_at_start
+            .store(self.recorded_in_all(), Ordering::SeqCst);
+        let (_, new) = serve(
+            self.port,
+            &self.data_dir,
+            &self.judgments,
+            &self.tools,
+            &self.scheduler,
+            &self.screen,
+        );
+        *running = Some(new);
+    }
+
+    /// A token the running server holds: it is gone once nothing of that server is left. (Used by
+    /// the restart test only; every whole-app binary builds this file.)
+    #[allow(dead_code)]
+    pub fn alive(&self) -> Weak<()> {
+        lock(&self.running)
+            .as_ref()
+            .map(|r| r.alive.clone())
+            .unwrap_or_default()
+    }
+
+    /// The replies the recorded judgments gave since the running server started. Each is one call
+    /// on its usage meter.
+    pub fn recorded(&self) -> usize {
+        self.recorded_in_all() - self.recorded_at_start.load(Ordering::SeqCst)
+    }
+
+    fn recorded_in_all(&self) -> usize {
+        self.finder.turns.load(Ordering::SeqCst) + lock(&self.batches.accepted).len()
     }
 
     /// Note that the stack has opened: what the proxy refuses from now on is the test's, not the
@@ -627,8 +715,8 @@ impl AppServer {
 impl Drop for AppServer {
     fn drop(&mut self) {
         // Every task (the server, an inspection still running) is dropped with the runtime.
-        if let Some(runtime) = self.runtime.take() {
-            runtime.shutdown_background();
+        if let Some(running) = lock(&self.running).take() {
+            running.runtime.shutdown_background();
         }
         // A variable set twice is restored in the reverse order, to the value it had before.
         while let Some(guard) = self._env.pop() {

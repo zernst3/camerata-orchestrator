@@ -176,6 +176,8 @@ folder is copied for every test, with the one path the seed writes (the data fol
 `settings.json`) rewritten to the copy's. The copy carries the data folder only (each test's server
 gets an empty state folder), so a seed that writes anything to its state folder fails when it is
 first run, naming the file (`seed_copies::a_seed_that_wrote_to_its_state_folder_fails_naming_the_file`).
+The kept seed holds what the rule library was when it was first run, so a test that sets
+`CAMERATA_CORPUS_PATH` has a binary of its own (`clickthrough_rule_library`).
 A copy is a folder of its own, and
 `seed_copies::a_copied_seed_is_what_a_fresh_seed_writes` checks it holds what a fresh seed writes,
 apart from the moments the seed stamped from the wall clock. A page in a context is laid out in
@@ -241,6 +243,16 @@ a story that moves something changes that helper only.
 of those selectors or copies the `INSPECTION` screen, and says which helper to use. Its own test,
 `scripts/test-check-clickthrough-nav-seam.sh`, runs it on the repository in the script tests job.
 `clickthrough/inspection_places.rs` opens every place through the helper.
+
+**Restarting (#974).** `Stack::restart_app` quits a whole-app stack and starts it again on the same
+data folder: it leaves the page, kills the liveview build, stops the server and waits until nothing
+of it runs, then starts a new server from `AppState::from_data_dir` and a new liveview build and
+opens the Projects home. A reload proves only what the browser asks for again; a restart proves what
+the server kept on disk. The addresses, the request log, the undo clock, the recorded judgments and
+the record of what model providers were asked for carry over, so `assert_no_model_calls` still covers
+the whole test. The usage meter starts at zero with the new server; the first one's is checked before
+it stops. The server is the test's own process, so what its code keeps in process statics carries
+over too: a restart here does not prove that such a value is on disk.
 
 **Settling.** A screen draws before its first reads return, so a test that clicks or marks the
 request log right after a screen opens can race those reads (#747). `Stack::open`,
@@ -460,8 +472,8 @@ test, `crates/ui/tests/clickthrough_fix_tier.rs` (target `clickthrough_fix_tier`
   never comes, stops the walk with "The Fix tier walk stopped at step N (name): ... That step is
   not clickable yet: it is built by #...". A double the harness does not have yet stops it the same
   way (`require`, with the `HARNESS` flags: #971 code host, #972 container runner, #973
-  scripted Fix runs); each issue sets its flag when it lands. Three checks are functions that stop
-  the walk until their issue writes the body, so no flag can pass them: `restart_app` (#974),
+  scripted Fix runs); each issue sets its flag when it lands. Two checks are functions that stop
+  the walk until their issue writes the body, so no flag can pass them:
   `pushed_pull_requests_merge_either_order` (#971) and `the_fix_package_is_the_samples` (#399,
   how a sealed inspection becomes the client's Fix package). It never skips, and no step is a
   comment. Controls are found by the flow's labels matched exactly (a count in brackets may

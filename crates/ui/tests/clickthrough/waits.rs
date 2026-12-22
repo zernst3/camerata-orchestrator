@@ -366,3 +366,26 @@ fn an_error_toast_is_recorded_apart_from_other_toasts() {
         "the whole toast record still holds both"
     );
 }
+
+/// A page can show a toast before the helpers are installed (the boot warning).
+#[test]
+fn a_toast_already_up_when_the_record_starts_is_in_it() {
+    let stack = Stack::open(Seed::Base);
+    // The app's toast host holds an error toast and the record starts over, as on a page that drew
+    // its first toast before the helpers came.
+    stack.js(
+        "(() => { const host = document.querySelector('.toast-host') || \
+         document.body.appendChild(Object.assign(document.createElement('div'), \
+         { className: 'toast-host' })); \
+         const error = document.createElement('div'); error.className = 'toast error'; \
+         const m = document.createElement('span'); m.className = 'toast-msg'; \
+         m.textContent = 'The boot check failed.'; error.appendChild(m); host.appendChild(error); \
+         window.__recording = false; return true; })()",
+    );
+    stack.install_helpers();
+    let up = vec!["The boot check failed.".to_string()];
+    // read at once: the record takes what is up in the same script that starts it
+    assert_eq!(stack.toasts(), up);
+    // read at once: as above
+    assert_eq!(stack.error_toasts(), up);
+}
