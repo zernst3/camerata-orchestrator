@@ -90,6 +90,8 @@ fix, where any finding counts as wrong. ARCH-API-DTOS-1 is off unless a project 
 | a23-2 | A23/a_number_that_everybody_may_join |  | SUPABASE-REALTIME-CHANNEL-SCOPE-1 at `lib/order.ts:5` |
 | a23-3 | A23/every_signed_in_person |  | SUPABASE-REALTIME-AUTHORIZATION-1 at `supabase/migrations/20260901090000_orders.sql:15` |
 | a23-4 | A23/members_of_the_order | SUPABASE-REALTIME-AUTHORIZATION-1 |  |
+| a24-1 | A24/started_by_hand_from_a_reviewed_branch | CICD-PRIVILEGED-DEPLOY-GATE-1<br>ARCH-TRIGGER-ENV-1<br>ARCH-TRUNK-SYNC-1 |  |
+| a24-2 | A24/started_by_hand_from_any_branch |  | CICD-PRIVILEGED-DEPLOY-GATE-1 at `.github/workflows/release.yml:7` |
 | a25-1 | A25/comment_without_a_reason |  | SQL-DB-INDEX-1 at `supabase/migrations/20260901090000_shipments.sql:10` |
 | a25-2 | A25/growing_table |  | SQL-DB-INDEX-1 at `supabase/migrations/20260901090000_orders.sql:8` |
 | a25-3 | A25/index_on_short_list | SQL-DB-INDEX-1<br>SQL-DB-INDEX-2 |  |

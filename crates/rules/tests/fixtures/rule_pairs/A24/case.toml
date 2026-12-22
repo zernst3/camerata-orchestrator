@@ -1,0 +1,37 @@
+entry = "A24"
+
+[[says]]
+rule = "CICD-PRIVILEGED-DEPLOY-GATE-1"
+in = "finder"
+silent = ["counts as approved only when the environment accepts nothing but a protected main branch that needs a review"]
+reported = ["A condition inside the workflow file isn't enough"]
+
+[[says]]
+rule = "CICD-PRIVILEGED-DEPLOY-GATE-1"
+in = "fix"
+silent = ["limit the environment to a protected main branch that needs a review"]
+reported = ["On Free a private repository has neither"]
+
+[[says]]
+rule = "ARCH-TRIGGER-ENV-1"
+in = "finder"
+silent = ["The last step into production still waits for a person"]
+reported = ["Tags are immutable"]
+
+[[says]]
+rule = "ARCH-TRUNK-SYNC-1"
+in = "finder"
+silent = ["The last step into production still waits for a person"]
+reported = ["The release branch does not originate a fix that trunk lacks"]
+
+[[app]]
+folder = "started_by_hand_from_a_reviewed_branch"
+silent_for = ["CICD-PRIVILEGED-DEPLOY-GATE-1", "ARCH-TRIGGER-ENV-1", "ARCH-TRUNK-SYNC-1"]
+
+[[app]]
+folder = "started_by_hand_from_any_branch"
+
+[[app.report]]
+rule = "CICD-PRIVILEGED-DEPLOY-GATE-1"
+file = ".github/workflows/release.yml"
+at = "if: github.ref == 'refs/heads/main'"

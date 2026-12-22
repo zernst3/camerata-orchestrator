@@ -25,7 +25,7 @@ why = "Direct mapping reduces human error; immutable tags make a release always 
 [[option]]
 id = "git-ref-environment-immutable-prod-tags"
 label = "git-ref → environment, immutable prod tags"
-directive = "Map git refs to environments (push to main → dev; release branch → staging; semver tag → prod). Tags are immutable, never moved. A hotfix is made on main first and then cherry-picked to the release branch, which gets a new tag."
+directive = "Map git refs to environments (push to main → dev; release branch → staging; semver tag → prod). Tags are immutable, never moved. A hotfix is made on main first and then cherry-picked to the release branch, which gets a new tag. The last step into production still waits for a person, who approves that run in the deployment platform."
 remediation = """
 Set up the deploy pipeline so a push to the trunk branch deploys to dev, a push to a release branch deploys to staging, and pushing a semver tag on a release branch deploys to prod, with tags treated as immutable and never moved or reused. Make any hotfix on main first, cherry-pick it to the release branch and tag that branch again, so the next release cannot lose the fix. Verify by confirming a tag push triggers the prod workflow and that re-pushing or force-moving an existing tag is rejected or blocked by branch/tag protection.
 """
