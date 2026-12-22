@@ -1308,6 +1308,7 @@ pub struct AgentLaterStageDollars {
     pub rule_fit: Option<f64>,
     pub duplicate_check: Option<f64>,
     pub fix: Option<f64>,
+    pub clone_judge: Option<f64>,
 }
 
 /// One repository's share of the stages after the Agent finder's pieces (#891): the group review,
@@ -1335,6 +1336,7 @@ pub fn agent_later_stages(
         rule_fit: models.rule_fit.map(|_| d.rule_fit),
         duplicate_check: models.duplicate_check.map(|_| d.duplicate_check),
         fix: models.fix.map(|_| d.fix),
+        clone_judge: models.clone_judge.map(|_| d.clone_judge),
     }
 }
 

@@ -10,6 +10,7 @@
 
 use crate::llm::ProjectBackend;
 use crate::preflight::{ExactSample, RepoScanFacts};
+use camerata_ui_core::scan::inspection_run::{run_figure, EstimateKind};
 use camerata_ui_core::scan::{
     estimate_run_cost_by_repo, human_tokens, PricedModel, RepoEstimate, RunFlags, RunModels,
     RunRepoInput,
@@ -85,6 +86,8 @@ pub struct Preflight {
     pub text: String,
     /// The estimated dollars for the whole run; `None` when a model is unpriced.
     pub estimate_usd: Option<f64>,
+    /// Whether `estimate_usd` is the figure, its lower bound, or no figure at all.
+    pub estimate_kind: EstimateKind,
 }
 
 fn price_of(model: &str) -> Option<(f64, f64)> {
@@ -421,6 +424,11 @@ pub fn build(inputs: &PreflightInputs<'_>) -> Preflight {
     }
     Preflight {
         text: out,
+        estimate_kind: if estimate.is_some() {
+            EstimateKind::Known
+        } else {
+            EstimateKind::NotKnown
+        },
         estimate_usd: estimate.map(|(_, d, _, _, _)| d),
     }
 }
@@ -483,6 +491,15 @@ impl AgentLaterStages {
                 .as_ref()
                 .and_then(|(_, usd)| *usd)
                 .unwrap_or(0.0)
+    }
+
+    /// Every stage and check after the finder's pieces, `None` for one with no list price.
+    fn parts(&self) -> impl Iterator<Item = Option<f64>> + '_ {
+        self.stages
+            .iter()
+            .map(|s| s.usd)
+            .chain([self.rule_fit.1, self.duplicate_check.1])
+            .chain(self.clone_judge.as_ref().map(|(_, usd)| *usd))
     }
 
     /// One sentence per stage the figure could not price, naming the model with no list price.
@@ -725,14 +742,22 @@ pub fn build_agent_finder(
     let total = sum_agent_finder(&parts);
     let later = agent_later_stages(inputs);
     let beside = later.priced_usd();
-    let expected = total.expected_usd + beside;
+    // The one sum the screen reads too: a part that cannot be known is never counted as nothing.
+    let figure = run_figure(
+        per_repo
+            .iter()
+            .map(|(_, e)| e.as_ref().map(|e| e.expected_usd))
+            .chain(later.parts()),
+    );
+    let expected = figure.usd;
     let high = total.high_usd + beside;
     let money = |v: Option<f64>| v.map_or("not priced".to_string(), |v| format!("about ${v:.2}"));
     writeln!(
         out,
-        "  finder: agent. Estimated cost: about ${expected:.2}. The finder stage is about ${:.2}, \
+        "  finder: agent. Estimated cost: {}. The finder stage is about ${:.2}, \
          most likely between ${:.2} and ${:.2}; the group review {}, the rule fit judge {}, the \
          duplicate check {}, the fix stage {}{}",
+        figure.words(),
         total.expected_usd,
         total.low_usd,
         total.high_usd,
@@ -851,6 +876,7 @@ pub fn build_agent_finder(
     }
     Preflight {
         text: out,
+        estimate_kind: figure.kind,
         estimate_usd: (!parts.is_empty()).then_some(expected),
     }
 }
@@ -956,6 +982,16 @@ mod tests {
     /// finding) is shown beside it as "at most". The spend-limit WARNING is about the expected
     /// cost; a limit between the two gets a note about the worst case instead, and the number the
     /// batch gate is given is the expected one.
+    /// The screen decides whether the clone judge is in its figure from its own copy of the rule
+    /// ids the judge runs for.
+    #[test]
+    fn the_screens_clone_rules_are_the_checkers() {
+        assert_eq!(
+            camerata_ui_core::scan::inspection_run::CLONE_RULE_IDS.as_slice(),
+            camerata_checks::clone_rules::RULE_IDS
+        );
+    }
+
     #[test]
     fn the_preflight_shows_the_expected_cost_with_the_ceiling_beside_it() {
         let repos = [repo(400_000, 30)];

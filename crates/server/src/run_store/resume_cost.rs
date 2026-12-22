@@ -720,23 +720,25 @@ fn estimate_remaining_with_finder_pieces(
             .filter(|(check, _)| *check == figure.check)
             .map(|(_, usd)| usd)
             .sum();
-        Some(figure.usd.map(|full| {
-            let full = if before_finder {
-                full
-            } else {
-                later_scale(full)
-            };
-            full - paid
-        }))
+        let Some(full) = figure.usd else {
+            return Some(None);
+        };
+        let full = if before_finder {
+            full
+        } else {
+            later_scale(full)
+        };
+        // A figure under a cent counts while nothing is paid. Once something is, less than a
+        // cent over it is nothing left.
+        let left = full - paid;
+        (left > 0.0 && (paid <= 0.0 || left >= NOTHING_USD)).then_some(Some(left))
     };
     let again_in_checks = owed_by_check
         .iter()
         .filter(|check| {
-            report_checks.iter().any(|f| {
-                f.check == **check
-                    && !matches!(check_left(f), Some(None))
-                    && !matches!(check_left(f), Some(Some(left)) if left >= NOTHING_USD)
-            })
+            report_checks
+                .iter()
+                .any(|f| f.check == **check && check_left(f).is_none())
         })
         .count();
     let again_outside_plan = owed
@@ -853,7 +855,7 @@ fn estimate_remaining_with_finder_pieces(
     }
     for figure in &report_checks {
         match check_left(figure) {
-            Some(Some(left)) if left >= NOTHING_USD => {
+            Some(Some(left)) => {
                 later_usd += left;
                 later_priced.push(figure.check.label().to_string());
             }

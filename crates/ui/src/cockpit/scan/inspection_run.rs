@@ -353,7 +353,15 @@ pub(in crate::cockpit) fn agent_estimate_block(
         ));
     };
     let priced = ScreenModels::of(models, project);
-    let run_models = priced.run_models();
+    // The clone judge runs when a clone rule is ticked, as the run decides it.
+    let judge_runs = repo_selection
+        .values()
+        .flatten()
+        .any(|id| camerata_ui_core::scan::inspection_run::CLONE_RULE_IDS.contains(&id.as_str()));
+    let mut run_models = priced.run_models();
+    if judge_runs {
+        run_models.clone_judge = priced.clone_judge_model();
+    }
     let fix_model_name = priced.fix_model_name();
     let est_mode = estimate_mode(run_mode, backend).to_string();
     let flags = RunFlags {
@@ -406,6 +414,7 @@ pub(in crate::cockpit) fn agent_estimate_block(
                     rule_fit_usd: later.rule_fit,
                     duplicate_check_usd: later.duplicate_check,
                     fix_usd: later.fix,
+                    clone_judge_usd: judge_runs.then_some(later.clone_judge),
                 })
             }
             (Some(why), _) => unreadable.push((z.repo.clone(), why.clone())),
@@ -445,6 +454,8 @@ struct ScreenModels {
     duplicate_check: Option<(f64, f64)>,
     fix_id: String,
     fix: Option<(f64, f64)>,
+    clone_judge_id: String,
+    clone_judge: Option<(f64, f64)>,
 }
 
 impl ScreenModels {
@@ -497,7 +508,13 @@ impl ScreenModels {
             project.map(|p| p.review.dup_check_model.as_str()),
             camerata_api_types::project::DUP_CHECK_DEFAULT_MODEL,
         );
+        let clone_judge_id = stored(
+            project.map(|p| p.review.clone_judge_model.as_str()),
+            camerata_api_types::project::CLONE_JUDGE_DEFAULT_MODEL,
+        );
         Self {
+            clone_judge: listed(&clone_judge_id),
+            clone_judge_id,
             scan,
             calibration,
             group_review: listed(&group_review_id),
@@ -511,6 +528,17 @@ impl ScreenModels {
             group_review_id,
             fix_id,
         }
+    }
+
+    /// The clone judge's model and price, when the model list prices it.
+    fn clone_judge_model(&self) -> Option<camerata_ui_core::scan::PricedModel<'_>> {
+        self.clone_judge.map(
+            |(price_in, price_out)| camerata_ui_core::scan::PricedModel {
+                id: &self.clone_judge_id,
+                price_in,
+                price_out,
+            },
+        )
     }
 
     /// The fix stage's model as a person reads it (`Claude Haiku 5.5`), for the estimate line.

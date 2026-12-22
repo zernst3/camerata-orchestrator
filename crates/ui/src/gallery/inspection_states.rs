@@ -23,6 +23,7 @@ struct PageProps {
 fn agent_figure() -> EstimateBlock {
     let view = agent_estimate_view(
         &[AgentRepoFigure {
+            clone_judge_usd: None,
             repo: "acme/hearth".to_string(),
             pieces: 3,
             joints_calls: 1,

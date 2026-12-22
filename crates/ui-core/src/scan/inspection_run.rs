@@ -179,6 +179,24 @@ pub struct AgentRepoFigure {
     pub rule_fit_usd: Option<f64>,
     pub duplicate_check_usd: Option<f64>,
     pub fix_usd: Option<f64>,
+    /// This repository's share of the clone judge. `None` when no clone rule is selected, so it
+    /// does not run; `Some(None)` when its model has no list price.
+    pub clone_judge_usd: Option<Option<f64>>,
+}
+
+impl AgentRepoFigure {
+    /// Every part of this repository's share, as [`run_figure`] adds them.
+    fn parts(&self) -> Vec<Option<f64>> {
+        let mut parts = vec![
+            Some(self.expected_usd),
+            self.group_review_usd,
+            self.rule_fit_usd,
+            self.duplicate_check_usd,
+            self.fix_usd,
+        ];
+        parts.extend(self.clone_judge_usd);
+        parts
+    }
 }
 
 /// The Agent finder's estimate as the screen shows it.
@@ -259,6 +277,60 @@ fn plural(n: usize, one: &str, many: &str) -> String {
     format!("{n} {}", if n == 1 { one } else { many })
 }
 
+pub use camerata_api_types::inspection_estimate::EstimateKind;
+
+/// The rules the clone judge runs for (the check's own list, `camerata_checks::clone_rules`).
+pub const CLONE_RULE_IDS: [&str; 3] = [
+    "ARCH-SINGLE-SOURCE-LOGIC-1",
+    "ARCH-NAMING-ONE-CONCEPT-1",
+    "UI-SHARED-PRIMITIVE-1",
+];
+
+/// What a run is expected to cost before it starts: one sum, which the screen, the pre-flight and
+/// the command line all read, so they show one number.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct RunFigure {
+    /// The parts that can be priced, added up, in US dollars.
+    pub usd: f64,
+    /// Whether that is the figure, its lower bound, or nothing.
+    pub kind: EstimateKind,
+}
+
+/// Add up the parts of a run. `None` is a part that cannot be known: a model with no list price or
+/// a repository that could not be read. It is never counted as nothing.
+pub fn run_figure(parts: impl IntoIterator<Item = Option<f64>>) -> RunFigure {
+    let mut usd = 0.0;
+    let mut unknown = false;
+    let mut known = false;
+    for part in parts {
+        match part {
+            Some(part) => {
+                usd += part;
+                known = true;
+            }
+            None => unknown = true,
+        }
+    }
+    let kind = match (known, unknown) {
+        (true, false) => EstimateKind::Known,
+        (true, true) if usd >= 0.005 => EstimateKind::AtLeast,
+        _ => EstimateKind::NotKnown,
+    };
+    RunFigure { usd, kind }
+}
+
+impl RunFigure {
+    /// "about $4.20", "less than $0.01", "at least $4.20" or "not known".
+    pub fn words(&self) -> String {
+        match self.kind {
+            EstimateKind::Known if self.usd < 0.01 => "less than $0.01".to_string(),
+            EstimateKind::Known => format!("about ${:.2}", self.usd),
+            EstimateKind::AtLeast => format!("at least ${:.2}", self.usd),
+            EstimateKind::NotKnown => "not known".to_string(),
+        }
+    }
+}
+
 /// The Agent finder's estimate from the repositories whose figures came back. `unreadable` names
 /// the repositories that could not be read, each with its reason; they are not in the figure and
 /// the lines say so. With no figure at all the answer is [`AgentEstimateView::Unavailable`].
@@ -281,19 +353,22 @@ pub fn agent_estimate_view(
     let rule_fit: Option<f64> = figures.iter().map(|f| f.rule_fit_usd).sum();
     let duplicate_check: Option<f64> = figures.iter().map(|f| f.duplicate_check_usd).sum();
     let fix: Option<f64> = figures.iter().map(|f| f.fix_usd).sum();
-    let repo_usd = |f: &AgentRepoFigure| {
-        f.expected_usd
-            + [
-                f.group_review_usd,
-                f.rule_fit_usd,
-                f.duplicate_check_usd,
-                f.fix_usd,
-            ]
+    let clone_judge: Option<Option<f64>> = figures
+        .iter()
+        .any(|f| f.clone_judge_usd.is_some())
+        .then(|| {
+            figures
+                .iter()
+                .filter_map(|f| f.clone_judge_usd)
+                .sum::<Option<f64>>()
+        });
+    // A repository that could not be read is a part that cannot be known.
+    let figure = run_figure(
+        figures
             .iter()
-            .flatten()
-            .sum::<f64>()
-    };
-    let expected: f64 = figures.iter().map(repo_usd).sum();
+            .flat_map(AgentRepoFigure::parts)
+            .chain(unreadable.iter().map(|_| None)),
+    );
     let pieces: usize = figures.iter().map(|f| f.pieces).sum();
     let joints: usize = figures.iter().map(|f| f.joints_calls).sum();
     let stage =
@@ -308,6 +383,9 @@ pub fn agent_estimate_view(
             extra.push(agent_stage_not_priced(stage));
         }
     }
+    if clone_judge == Some(None) {
+        extra.push(agent_stage_not_priced("clone judge"));
+    }
     if fix.is_none() {
         if fix_model.trim().is_empty() {
             extra.push(AGENT_FIX_MODEL_UNKNOWN.to_string());
@@ -319,9 +397,9 @@ pub fn agent_estimate_view(
     if figures.len() + unreadable.len() > 1 {
         for f in figures {
             repo_lines.push(format!(
-                "{}: about {}, {}",
+                "{}: {}, {}",
                 f.repo,
-                money(repo_usd(f)),
+                run_figure(f.parts()).words(),
                 plural(f.pieces, "piece", "pieces")
             ));
         }
@@ -331,11 +409,7 @@ pub fn agent_estimate_view(
     }
     AgentEstimateView::Figure(AgentEstimateText {
         label: AGENT_ESTIMATE_LABEL,
-        value: if expected < 0.01 {
-            "less than $0.01".to_string()
-        } else {
-            format!("about {}", money(expected))
-        },
+        value: figure.words(),
         model_line: agent_model_line(
             finder_model,
             figures.iter().any(|f| f.less_certain),
@@ -349,12 +423,13 @@ pub fn agent_estimate_view(
         ),
         stages: format!(
             "Finder stage about {}, group review {}, rule fit judge {}, duplicate check {}, fix \
-             stage {}.",
+             stage {}{}.",
             money(finder),
             stage(group_review),
             stage(rule_fit),
             stage(duplicate_check),
-            stage(fix)
+            stage(fix),
+            clone_judge.map_or_else(String::new, |usd| format!(", clone judge {}", stage(usd)))
         ),
         extra: extra.join(" "),
         basis: AGENT_ESTIMATE_BASIS,
@@ -425,6 +500,7 @@ mod tests {
 
     fn figure(repo: &str, pieces: usize, joints: usize, usd: f64) -> AgentRepoFigure {
         AgentRepoFigure {
+            clone_judge_usd: None,
             repo: repo.to_string(),
             pieces,
             joints_calls: joints,
@@ -550,7 +626,7 @@ mod tests {
             "{}",
             text.extra
         );
-        assert_eq!(text.value, "about $4.57");
+        assert_eq!(text.value, "at least $4.57");
     }
 
     /// #891: a stage after the finder that could not be priced is named as not priced and left
@@ -568,7 +644,7 @@ mod tests {
             panic!("a figure was given");
         };
         // 4.2 + 0.07 + 0.5 and 1.0 + 0.3 + 0.07 + 0.5: the unpriced share is not counted.
-        assert_eq!(text.value, "about $6.64");
+        assert_eq!(text.value, "at least $6.64");
         assert!(
             text.stages.contains("group review not priced"),
             "{}",
@@ -585,7 +661,7 @@ mod tests {
             "{}",
             text.extra
         );
-        assert_eq!(text.repo_lines[0], "acme/api: about $4.77, 3 pieces");
+        assert_eq!(text.repo_lines[0], "acme/api: at least $4.77, 3 pieces");
         assert_eq!(text.repo_lines[1], "acme/web: about $1.87, 1 piece");
     }
 
@@ -600,7 +676,7 @@ mod tests {
         else {
             panic!("a figure was given");
         };
-        assert_eq!(text.value, "about $5.00");
+        assert_eq!(text.value, "at least $5.00");
         assert!(
             text.stages
                 .contains("rule fit judge not priced, duplicate check not priced"),
@@ -681,7 +757,7 @@ mod tests {
         ) else {
             panic!("figures were given");
         };
-        assert_eq!(text.value, "about $6.74");
+        assert_eq!(text.value, "at least $6.74");
         assert_eq!(text.calls, "3 pieces, 1 joints call");
         assert_eq!(text.repo_lines.len(), 3, "{:?}", text.repo_lines);
         assert!(text.repo_lines[2].contains("acme/old"));

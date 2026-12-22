@@ -89,6 +89,9 @@ pub struct RunPlan {
     pub total_bytes: usize,
     /// The projected cost of the run (`None` when a model has no list price).
     pub projected_usd: Option<f64>,
+    /// Whether that figure is the cost, its lower bound, or no figure (a part cannot be known).
+    #[serde(default)]
+    pub projected_kind: camerata_api_types::inspection_estimate::EstimateKind,
     /// The full-scan estimate `camerata count --estimate` prints, with the suggested limit.
     pub full_scan: FullScanEstimate,
     /// The spend limit the pre-flight suggests (#1202): half again as much as the larger of the
@@ -511,6 +514,7 @@ pub async fn plan(inputs: PlanInputs) -> Result<RunPlan, String> {
         total_lines: t_lines,
         total_bytes: t_bytes,
         projected_usd: pf.estimate_usd,
+        projected_kind: pf.estimate_kind,
         full_scan,
         suggested_limit_usd: suggested_limit.as_ref().ok().copied(),
         suggested_limit_none_reason: suggested_limit.err(),

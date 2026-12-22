@@ -8159,6 +8159,19 @@ same estimate the same way), the arithmetic in
   on the CLI backend, "not available";
 * the consensus and incremental notes, and the spend limit line.
 
+**One figure for one run (agent finder).** `camerata_ui_core::scan::inspection_run::run_figure`
+adds up the parts of a run: the finder, the group review, the rule fit judge, the duplicate check,
+the fix stage and, when a clone rule is selected, the clone judge. The screen
+(`agent_estimate_view`) and the pre-flight (`build_agent_finder`, so the app's panel and the
+command line) both call it, and `RunFigure::words` words the result: "about", "at least" when a
+part cannot be known (a model with no list price, a repository that could not be read) and "not
+known" when nothing can be. `RunPlan.projected_kind` carries that to the panel. A saved
+inspection's offer and its resume plan read the resume estimate (`run_store/resume_cost.rs`),
+which for a run that stored nothing adds up the same parts from the saved plan. There each
+report-wide check is owed its figure less what its stored calls paid, and nothing once a later
+stage has sent a call. `ui/src/cockpit/scan/one_figure_tests.rs` reads one made-up run from all of
+these places.
+
 **Each stage at its effort (#866).** Every estimate built from the run estimate's arithmetic reads
 each inspection stage's effort from the same settings the run uses: the app's pre-flight
 (`preflight::new_run_preflight`, the job's saved `estimate_usd` and the agent finder's checkpoint

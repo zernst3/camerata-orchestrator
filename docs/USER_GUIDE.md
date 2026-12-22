@@ -2169,9 +2169,11 @@ everywhere in the app), and it is an estimate, not a quote. The stages after the
 from the same plan the way the engine finder's figure prices them: the problems a run of that size
 usually finds, at each stage's model and effort. The rule fit judge and the duplicate check run on
 the project's **Rule fit model** and **Duplicate check model**. When a duplicated code rule is
-ticked, the pre-flight also counts its clone judge, two small calls the screen's figure leaves out.
+ticked, its clone judge is counted too, two small calls for each repository. The screen, the
+pre-flight, the command line and a saved inspection's offer read one figure for one run.
 A stage the app cannot price (its model has no list price, or a repository's rules are not
-chosen yet) is named as not in the figure, never counted as free. The app shows the basis under the
+chosen yet) is named as not in the figure, never counted as free, and the screen, the pre-flight
+and the command line then say "at least". The app shows the basis under the
 figure: "At API prices. The finder stage is not batched: each piece is a live conversation." The
 command line's pre-flight prints the whole figure ("finder: agent. Estimated cost: about $6.00.
 The finder stage is about $4.20, most likely between $2.52 and $7.56; the group review about
