@@ -1,5 +1,5 @@
 id = "ARCH-WEBHOOK-EVENT-DEDUP-1"
-version = 4
+version = 5
 title = "Payment-provider webhook handlers deduplicate by the provider's event id so redelivery never re-applies a side effect"
 domain = "api-layer"
 layer = "universal"
@@ -8,7 +8,7 @@ kind = "default_with_exceptions"
 inspectable = true
 default = true
 verification = "grounded"
-qualifies = "Enforced by a scan over payment-provider webhook handlers for a side effect (crediting a wallet, marking an order paid, extending a subscription, incrementing a usage counter, sending a fulfillment notification) applied directly from the event payload with no prior check against a persisted record of the provider's own event id (e.g. Stripe's evt_... id, PayPal's webhook event id). Conformance holds when the handler looks up (or inserts, via an atomic unique-constrained insert, not a check-then-act read) the event id in a dedicated processed-events record before applying the effect, and short-circuits with a 2xx acknowledgment on a duplicate without re-applying it; it fails when the side effect runs unconditionally on every delivery, or when deduplication is attempted by a non-atomic 'check if seen, then insert' pair that a concurrent redelivery can race."
+qualifies = "Enforced by a scan over payment-provider webhook handlers for a side effect (crediting a wallet, marking an order paid, extending a subscription, incrementing a usage counter, sending a fulfillment notification) applied directly from the event payload with no prior check against a persisted record of the provider's own event id (e.g. Stripe's evt_... id, PayPal's webhook event id). Conformance holds when the event id (in a dedicated processed-events record, with a unique constraint on the id) and its effect are committed together in one database transaction. For an effect outside the database, it holds when the id is first stored as in progress, marked completed after the effect and a stale entry is retried or checked. In both cases a duplicate short-circuits with a 2xx acknowledgment without re-applying the effect; it fails when the side effect runs unconditionally on every delivery, or when deduplication is attempted by a non-atomic 'check if seen, then insert' pair that a concurrent redelivery can race."
 
 [[sources]]
 url = "https://docs.stripe.com/webhooks#handle-duplicate-events"
@@ -17,6 +17,10 @@ title = "Stripe docs: Webhooks: 'Webhook endpoints might occasionally receive th
 [[sources]]
 url = "https://developer.paypal.com/api/rest/webhooks/rest/"
 title = "PayPal Developer docs: Webhooks REST API: webhook notifications are delivered at-least-once and a given event may be received more than once"
+
+[[sources]]
+url = "https://learn.microsoft.com/en-us/azure/architecture/patterns/idempotent-consumer"
+title = "Azure Architecture Center: Idempotent Consumer pattern: commit the processed key and the side effects in the same transaction"
 
 [decision]
 question = "Does a payment-provider webhook handler deduplicate by the provider's own event id before applying its side effect, given that providers document at-least-once (possibly duplicate) delivery, or does it apply the effect unconditionally on every delivery it receives?"
@@ -38,22 +42,28 @@ still returns a 2xx acknowledgment (so the provider does not keep retrying) with
 dedup check and the first-processing record must be a single atomic operation (an insert with a unique constraint on
 the event id, checked via the insert's own conflict result) rather than a 'look up, then act, then record' sequence,
 because two near-simultaneous redeliveries can both pass a non-atomic lookup before either has recorded the id.
+
+The id must not be saved on its own before the effect. If the process stops in between, the provider's next delivery
+looks like a duplicate and the effect is lost.
 """
 
 [[option]]
 id = "dedupe-by-provider-event-id-before-applying-effect"
-label = "Persist the provider's event id in an atomic, uniquely-constrained insert before applying the side effect; a duplicate delivery is a no-op 2xx"
-directive = "The webhook handler, after verifying the provider's signature, attempts to INSERT the event's provider-assigned id into a dedicated processed-events table (or equivalent key-value record) with a unique constraint on that id, as a single atomic operation. If the insert succeeds, the handler proceeds to apply the event's side effect. If the insert fails on the uniqueness constraint (this event id has already been recorded), the handler treats this as an already-processed duplicate: it does NOT re-apply the side effect, and it still returns a 2xx response so the provider stops retrying. The dedup check is never implemented as a separate read followed by a separate write, since that sequence is racy under concurrent redelivery."
+label = "Record the provider's event id under a unique constraint in the same transaction as the side effect; a duplicate delivery is a no-op 2xx"
+directive = "The webhook handler, after verifying the provider's signature, attempts to INSERT the event's provider-assigned id into a dedicated processed-events table (or equivalent key-value record) with a unique constraint on that id, in the same database transaction as the event's side effect, so both are saved or neither is. For an effect outside the database, the handler first stores the id as in progress and marks it completed afterwards, so that a stale entry is retried or checked. If the insert fails on the uniqueness constraint (this event id has already been recorded and is not a stale entry in progress), the handler treats this as an already-processed duplicate: it does NOT re-apply the side effect, and it still returns a 2xx response so the provider stops retrying. The dedup check is never implemented as a separate read followed by a separate write, since that sequence is racy under concurrent redelivery."
 remediation = """
-Add a processed-events table (or equivalent) keyed by the payment provider's own event id with a unique constraint,
-and change the webhook handler to attempt an atomic insert of the incoming event's id before applying its side
-effect: treating a unique-constraint violation as an already-processed duplicate that still returns a 2xx response
-with no further action. Verify by replaying the same provider event payload (same event id, valid signature) twice
-and confirming the side effect (wallet credit, subscription extension, usage increment) occurs exactly once across
-both deliveries.
+Add a processed-events table (or equivalent) keyed by the payment provider's own event id with a
+unique constraint, and change the webhook handler to insert the incoming event's id and apply its
+side effect in one database transaction: a unique-constraint violation is an already-processed
+duplicate that still returns a 2xx response with no further action. For an effect outside the
+database, store the id as in progress first, mark it completed after the effect and retry or check
+a stale entry. Verify by replaying the same provider event payload (same event id, valid signature)
+twice and confirming the side effect (wallet credit, subscription extension, usage increment)
+occurs exactly once across both deliveries. Then stop the handler between the two steps and confirm
+that the next delivery still applies the effect.
 """
 effort = "medium"
-why = "Payment providers document and rely on at-least-once delivery, so a webhook handler that applies its effect unconditionally on every delivery WILL eventually double-apply it in production; an atomic unique-constrained insert on the provider's own event id is the standard, race-free way to make the handler idempotent against redelivery the developer cannot prevent or control."
+why = "Payment providers document and rely on at-least-once delivery, so a webhook handler that applies its effect unconditionally on every delivery WILL eventually double-apply it in production; a unique-constrained insert of the provider's own event id, committed together with the effect, is the standard, race-free way to make the handler idempotent against redelivery the developer cannot prevent or control."
 
 [[option]]
 id = "apply-the-effect-unconditionally-on-every-delivery"

@@ -3085,6 +3085,7 @@ async fn run_typst_within(
 
 pub mod coverage_gaps;
 pub(crate) mod fix_text;
+mod foreign_key_tables;
 pub use coverage_gaps::{CoverageGapsJson, SkippedFileJson};
 
 pub mod decisions_file;
