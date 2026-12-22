@@ -257,6 +257,37 @@ pub fn strip_followup(answer: &str) -> String {
 /// Tokens kept free for the "not included" note and the cut marker.
 const NOTE_RESERVE_TOKENS: u64 = 120;
 
+/// The "not included" note. It names as many dropped ids as the room left under `budget` allows
+/// and counts the rest ("and N more"), so a long list of dropped pieces can never push the prompt
+/// past the budget. `dropped` itself keeps every id.
+fn not_included_note(dropped: &[String], budget: u64, used: u64) -> String {
+    let render = |named: usize| {
+        let mut list = dropped[..named].join(", ");
+        if named < dropped.len() {
+            if !list.is_empty() {
+                list.push_str(", ");
+            }
+            list.push_str(&format!("and {} more", dropped.len() - named));
+        }
+        format!(
+            "NOTE: these pieces were not included because the chat context budget is full: {list}. \
+             Say so if the answer needs them.\n"
+        )
+    };
+    let room = budget.saturating_sub(used);
+    // The largest number of named ids whose note still fits; the count-only note is the floor.
+    let (mut lo, mut hi) = (0, dropped.len());
+    while lo < hi {
+        let mid = (lo + hi).div_ceil(2);
+        if estimate_tokens(&render(mid)) <= room {
+            lo = mid;
+        } else {
+            hi = mid - 1;
+        }
+    }
+    render(lo)
+}
+
 /// The result of assembling the system prompt.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Assembled {
@@ -302,10 +333,10 @@ pub fn assemble(directory: &str, fixed: &str, pieces: &[FetchedPiece], budget: u
         }
     }
     if !dropped.is_empty() {
-        system.push_str(&format!(
-            "NOTE: these pieces were not included because the chat context budget is full: {}. \
-             Say so if the answer needs them.\n",
-            dropped.join(", ")
+        system.push_str(&not_included_note(
+            &dropped,
+            budget,
+            estimate_tokens(&system),
         ));
     }
     Assembled {

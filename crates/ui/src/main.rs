@@ -14,7 +14,7 @@
 //! The review gallery (static pages from fixtures, no window) is this binary's `gallery` subcommand:
 //!     cargo run -p camerata-ui -- gallery <out dir>
 
-use camerata_ui::desktop_chrome::{self, CLIPBOARD_SHIM_SCRIPT, GOOGLE_FONTS_LINK};
+use camerata_ui::desktop_chrome::{self, CLIPBOARD_SHIM_SCRIPT};
 
 mod agent_activity;
 mod bombe_bg;
@@ -112,10 +112,15 @@ fn main() {
                 // Without this, a hidden window keeps the process (and the stale
                 // server) alive to shadow the freshly-built one on the next `cargo run`.
                 .with_exits_when_last_window_closes(true)
-                // Google Fonts for "Courier Prime" (title/mono) and "Inter" (sans body),
-                // followed by the JS shim for Cmd-C / Cmd-X / Cmd-A.
+                // The bundled fonts, "Inter" (sans body) and "JetBrains Mono" (every monospace
+                // rule), as `@font-face` rules with the files inside them: no network load and
+                // no system fallback (`camerata_ui::fonts`). Then the JS shim for Cmd-C / Cmd-X
+                // / Cmd-A.
                 // See docs/decisions/2026-06-24_desktop_clipboard.md for the shim rationale.
-                .with_custom_head(format!("{GOOGLE_FONTS_LINK}\n{CLIPBOARD_SHIM_SCRIPT}")),
+                .with_custom_head(format!(
+                    "<style>{}</style>\n{CLIPBOARD_SHIM_SCRIPT}",
+                    camerata_ui::fonts::font_face_css_inline()
+                )),
         )
         .launch(App);
 }

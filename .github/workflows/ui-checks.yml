@@ -13,11 +13,13 @@ name: UI checks (Linux)
 #   click-throughs   scripts/clickthrough.sh inside the image: every `clickthrough*` test binary.
 #                    A failure fails the job. No test is skipped or loosened for Linux; a
 #                    click-through that fails only here gets a fix or its own issue.
-#   visual check     REPORT ONLY. The committed baselines are still macOS renders (re-approving
-#                    all of them in the image is story 1b, with the bundled fonts), so
-#                    scripts/ci-visual-linux.sh makes a baseline set of its own in the image,
-#                    uploads it as an artifact and compares a second render with it. The step is
-#                    `continue-on-error`: it is reported and never fails the job.
+#   visual check    scripts/visual-check.sh inside the image, against the committed baselines
+#                    (crates/ui/tests/visual/baselines/), which are the image's own renders: approved
+#                    only inside the image (scripts/visual-approve.sh refuses anywhere else), with the
+#                    fonts the app bundles (#1105, story 1b). A difference fails the job.
+#   approve          A run started by hand with `approve_baselines` set re-approves every baseline in
+#                    the image and uploads the folder as an artifact, instead of running the checks
+#                    (the `approve-baselines` job). The artifact is committed in its own commit.
 #
 # NOT a required check, and not one of the jobs `govern` (ci.yml) needs (owner, 2026-12-14). The
 # click-throughs become blocking only after the job has been green for about three gates; that is
@@ -50,6 +52,11 @@ on:
   push:
     branches: [main, feat/audit-report-export]
   workflow_dispatch:
+    inputs:
+      approve_baselines:
+        description: "Re-approve every visual baseline inside the test image and upload them as an artifact (instead of running the checks)"
+        type: boolean
+        default: false
 
 # A new push to a pull request cancels its older run; the integration branch and main keep every
 # run.
@@ -69,7 +76,8 @@ env:
 # time per lane. See ci.yml.
 jobs:
   ui-checks:
-    name: UI checks in the test container (click-throughs, visual report only)
+    name: UI checks in the test container (click-throughs and visual check)
+    if: ${{ github.event_name != 'workflow_dispatch' || !inputs.approve_baselines }}
     # GitHub's arm64 Linux runner: free on a public repository, 4 CPUs and 16 GB, and the image's
     # own architecture, so nothing runs under emulation.
     runs-on: ubuntu-24.04-arm
@@ -111,6 +119,9 @@ jobs:
         with:
           path: ${{ runner.temp }}/test-image-archive
           key: ${{ steps.image.outputs.key }}
+      # The image draws with the bundled fonts and fixed locale, time zone and text rendering.
+      - name: Fonts and environment in the image
+        run: ./scripts/ci-gate.sh "Image fonts" ./scripts/in-test-image.sh run scripts/check-image-fonts.sh
       # The server, the app and both test families are built here, once, so the two checks below
       # start straight away. The click-through harness builds `camerata` and `camerata-server`
       # itself on first use (same command, so up to date by then) and starts the liveview build
@@ -127,21 +138,11 @@ jobs:
         # --no-fail-fast: every click-through binary runs even when an earlier one fails, so one run
         # names every red test.
         run: ./scripts/ci-gate.sh "Click-throughs" ./scripts/in-test-image.sh clickthrough --no-fail-fast
-      # Report only: continue-on-error keeps the job green when this step is red, and the step
-      # still shows its own result. It runs even when a click-through failed, so one run reports
-      # both, but only once the build is there: without it the step would only rebuild and fail.
-      - name: Visual check (report only)
+      # Runs even when a click-through failed, so one run reports both, but only once the build is
+      # there: without it the step would only rebuild and fail.
+      - name: Visual check
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        continue-on-error: true
-        run: ./scripts/in-test-image.sh run scripts/ci-visual-linux.sh
-      - name: Upload the Linux visual baselines
-        if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: visual-linux-baselines
-          path: target/test-image/visual-linux-baselines
-          if-no-files-found: warn
-          retention-days: 14
+        run: ./scripts/ci-gate.sh "Visual check" ./scripts/in-test-image.sh visual
       - name: Upload the visual diffs
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -156,3 +157,57 @@ jobs:
           elapsed=$(( $(date +%s) - UI_CHECKS_STARTED ))
           echo "### UI checks wall time" | tee -a "$GITHUB_STEP_SUMMARY"
           echo "From the first step to here: $((elapsed / 60)) min $((elapsed % 60)) s (the runner's own start-up, before the first step, is not counted; the job's total and each step's time are on the run page)." | tee -a "$GITHUB_STEP_SUMMARY"
+
+  # Started by hand with `approve_baselines` set (#1105, story 1b): every baseline is re-approved
+  # inside the image and the folder is uploaded as an artifact, for `gh run download` and a commit
+  # of its own. Approval runs nowhere else: scripts/visual-approve.sh refuses outside the image.
+  approve-baselines:
+    name: Re-approve the visual baselines in the test container
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.approve_baselines }}
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - name: Free disk space
+        run: ./scripts/ci-free-disk.sh
+      - name: Name the image archive folder and key
+        id: image
+        run: |
+          echo "CAMERATA_TEST_IMAGE_ARCHIVE_DIR=${RUNNER_TEMP}/test-image-archive" >> "$GITHUB_ENV"
+          echo "key=test-image-$(./scripts/in-test-image.sh tag | sed 's/^.*://')" >> "$GITHUB_OUTPUT"
+      - name: Restore the test image archive
+        id: image-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/test-image-archive
+          key: ${{ steps.image.outputs.key }}
+      - name: Build or load the test image
+        run: ./scripts/ci-gate.sh "Test image" ./scripts/in-test-image.sh image
+      - name: Save the test image archive
+        if: ${{ steps.image-cache.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/test-image-archive
+          key: ${{ steps.image.outputs.key }}
+      - name: Fonts and environment in the image
+        run: ./scripts/ci-gate.sh "Image fonts" ./scripts/in-test-image.sh run scripts/check-image-fonts.sh
+      - name: Approve every baseline in the image
+        run: ./scripts/ci-gate.sh "Approve baselines" ./scripts/in-test-image.sh run scripts/visual-approve.sh
+      - name: Count the baselines
+        run: |
+          before=$(git ls-tree --name-only HEAD crates/ui/tests/visual/baselines/ | grep -c '\.png$' || true)
+          after=$(find crates/ui/tests/visual/baselines -name '*.png' | wc -l)
+          {
+            echo "### Baselines"
+            echo "Committed before: ${before} PNG files. Approved in the image: ${after} PNG files."
+            echo "CHROME_VERSION: $(tr '\n' ' ' < crates/ui/tests/visual/baselines/CHROME_VERSION)"
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Upload the approved baselines
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: visual-baselines-approved
+          path: crates/ui/tests/visual/baselines
+          if-no-files-found: error
+          retention-days: 14

@@ -23,8 +23,12 @@
 //! - `POST /__platform/script` with a [`Script`] (JSON): answers for the next dialogs and copies;
 //! - `GET /__platform/calls`: every call so far, oldest first.
 //!
-//! Only these routes exist: `/` (the page), `/ws` (the live connection), the two above and
-//! `/__health`. Anything else is a 404.
+//! The page's fonts come from the app itself, never the network (#1105): `GET /__fonts/<file>`
+//! serves the bundled Inter and JetBrains Mono files and their OFL license files
+//! (`camerata_ui::fonts`), and the page's `@font-face` rules name them.
+//!
+//! Only these routes exist: `/` (the page), `/ws` (the live connection), the two above,
+//! `/__fonts/<file>` and `/__health`. Anything else is a 404.
 //!
 //! The review mount's page takes `?inspection=<id>` (#790): the lanes open on that inspection, as
 //! #419's **Open** opens it in the desktop app, so an earlier one shows read only with **Open
@@ -188,6 +192,7 @@ pub(crate) fn router(mount: Mount, platform: Arc<RecordingPlatform>) -> Router {
         .route("/__health", get(|| async { "ok" }))
         .route("/__platform/script", post(script))
         .route("/__platform/calls", get(calls))
+        .route("/__fonts/{file}", get(font))
         .fallback(|| async { StatusCode::NOT_FOUND })
         .with_state(served)
 }
@@ -229,10 +234,27 @@ async fn page(State(served): State<Served>, Query(q): Query<PageQuery>) -> Html<
     Html(format!(
         "<!DOCTYPE html><html><head><meta charset=\"utf-8\">\
          <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\
-         <title>{title}</title></head>\
+         <title>{title}</title><style>{}</style></head>\
          <body><div id=\"main\"></div>{}</body></html>",
+        camerata_ui::fonts::font_face_css(camerata_ui::fonts::LIVEVIEW_PREFIX),
         interpreter_glue(&ws_path(q.inspection.as_deref()))
     ))
+}
+
+/// A bundled font or license file, from the binary. Any other name is a 404.
+async fn font(axum::extract::Path(file): axum::extract::Path<String>) -> impl IntoResponse {
+    match camerata_ui::fonts::asset(&file) {
+        Some((content_type, bytes)) => (
+            [
+                (axum::http::header::CONTENT_TYPE, content_type),
+                // The files never change within a build, so a page may keep them.
+                (axum::http::header::CACHE_CONTROL, "public, max-age=3600"),
+            ],
+            bytes,
+        )
+            .into_response(),
+        None => StatusCode::NOT_FOUND.into_response(),
+    }
 }
 
 async fn live(

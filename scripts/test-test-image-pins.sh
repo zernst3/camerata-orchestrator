@@ -11,6 +11,9 @@
 #   - typst has a pinned SHA-256 for arm64 (not a placeholder);
 #   - rustup-init is fetched by a versioned URL and checked against a SHA-256 written in the
 #     Dockerfile (the toolchain itself is pinned by version only; docs/UI_TESTING.md says so);
+#   - the fonts: the Dockerfile installs the UI's bundled Inter and JetBrains Mono files with their
+#     licenses (the very files crates/ui/src/fonts.rs embeds), and its fontconfig rules send
+#     sans-serif, system-ui and serif to Inter and monospace to JetBrains Mono (#1105, story 1b);
 #   - every file the Dockerfile copies is one scripts/in-test-image.sh puts in its context;
 #   - the Chrome wrapper keeps the pid (exec) and turns the browser sandbox off only there.
 #
@@ -115,6 +118,22 @@ grep -q 'sha256sum -c' "$docker_file" || fail "rustup-init is not checked agains
 scenario="toolchain-from-the-file"
 grep -q 'rust-toolchain.toml' "$docker_file" || fail "the Dockerfile does not read rust-toolchain.toml"
 grep -q 'ci-apt-deps.sh' "$docker_file" || fail "the Dockerfile does not use ci-apt-deps.sh"
+
+scenario="bundled-fonts"
+fonts_dir="${root}/crates/server/templates/fonts"
+for f in Inter-Regular.ttf Inter-Italic.ttf Inter-SemiBold.ttf Inter-SemiBoldItalic.ttf JetBrainsMono-Regular.ttf Inter-OFL.txt JetBrainsMono-OFL.txt; do
+  [ -f "${fonts_dir}/${f}" ] || fail "the bundled file ${f} is missing from crates/server/templates/fonts"
+  grep -E '^COPY ' "$docker_file" | grep -q "$f" || fail "the Dockerfile does not install ${f}"
+  grep -q "crates/server/templates/fonts/${f}" "${root}/scripts/in-test-image.sh" || fail "in-test-image.sh does not hash and send ${f}"
+done
+grep -q 'COPY fonts.conf /etc/fonts/local.conf' "$docker_file" || fail "the Dockerfile does not install the fontconfig rules"
+grep -q 'ci/test-image/fonts.conf' "${root}/scripts/in-test-image.sh" || fail "in-test-image.sh does not hash and send fonts.conf"
+conf="${root}/ci/test-image/fonts.conf"
+for generic in sans-serif system-ui serif; do
+  tr -d '\n' < "$conf" | grep -Eq "<family>${generic}</family> *<prefer><family>Inter</family></prefer>" || fail "fonts.conf does not send ${generic} to Inter"
+done
+tr -d '\n' < "$conf" | grep -Eq '<family>monospace</family> *<prefer><family>JetBrains Mono</family></prefer>' || fail "fonts.conf does not send monospace to JetBrains Mono"
+grep -q 'fc-cache' "$docker_file" || fail "the Dockerfile does not rebuild the font cache"
 
 scenario="copies-are-in-the-context"
 for f in $(grep -E '^COPY ' "$docker_file" | sed 's/^COPY //; s/ \/[^ ]*$//'); do

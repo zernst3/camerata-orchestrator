@@ -36,6 +36,11 @@ make_repo() {
   cp "$SRC/in-test-image.sh" "$T/repo/scripts/"
   printf 'FROM ubuntu:24.04@%s\nARG IMAGE_VERSION\nENV CAMERATA_TEST_IMAGE=$IMAGE_VERSION\n' "$DIGEST" > "$T/repo/ci/test-image/Dockerfile"
   echo wrapper > "$T/repo/ci/test-image/chrome-in-image"
+  echo fontconfig > "$T/repo/ci/test-image/fonts.conf"
+  mkdir -p "$T/repo/crates/server/templates/fonts"
+  for f in Inter-Regular.ttf Inter-Italic.ttf Inter-SemiBold.ttf Inter-SemiBoldItalic.ttf JetBrainsMono-Regular.ttf Inter-OFL.txt JetBrainsMono-OFL.txt; do
+    echo "# $f" > "$T/repo/crates/server/templates/fonts/$f"
+  done
   echo 'channel = "1.95.0"' > "$T/repo/rust-toolchain.toml"
   for f in ci-apt-deps.sh ci-install-chrome.sh ci-install-typst.sh; do echo "# $f" > "$T/repo/scripts/$f"; done
 }
@@ -112,7 +117,7 @@ tag1="$(tag_of_repo)"; tag2="$(tag_of_repo)"
 scenario="tag-is-stable"
 [ -n "$tag1" ] || fail "no tag printed"
 [ "$tag1" = "$tag2" ] || fail "the tag changed with no change to the files: $tag1 vs $tag2"
-for f in ci/test-image/Dockerfile ci/test-image/chrome-in-image rust-toolchain.toml scripts/ci-apt-deps.sh scripts/ci-install-chrome.sh scripts/ci-install-typst.sh; do
+for f in ci/test-image/Dockerfile ci/test-image/chrome-in-image ci/test-image/fonts.conf crates/server/templates/fonts/Inter-Regular.ttf crates/server/templates/fonts/JetBrainsMono-Regular.ttf crates/server/templates/fonts/Inter-OFL.txt rust-toolchain.toml scripts/ci-apt-deps.sh scripts/ci-install-chrome.sh scripts/ci-install-typst.sh; do
   echo "x" >> "$T/repo/$f"
   scenario="tag-changes-with-$f"
   tag3="$(tag_of_repo)"
