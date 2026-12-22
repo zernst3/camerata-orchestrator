@@ -1,6 +1,9 @@
 //! Which tables, collections, caches and buckets a call reads and writes: Supabase, Prisma,
 //! Drizzle, Mongoose, MongoDB, Firestore, Redis, S3 and SQL in the code.
 
+mod documents;
+mod queries;
+
 use camerata_api_types::system_map::{LinkKind, NotDeterminedReason, PartKind};
 
 use super::code::{Code, Origin, Shown, HOLE};
@@ -10,22 +13,6 @@ use crate::system_map::outside;
 use crate::system_map::sql::SUPABASE;
 use crate::system_map::sql_text::{self, Tables};
 
-/// Packages that run a text of SQL.
-const RUNS_SQL: &[&str] = &[
-    "pg",
-    "postgres",
-    "mysql",
-    "mysql2",
-    "sqlite",
-    "sqlite3",
-    "better-sqlite3",
-    "@libsql/client",
-    "@neondatabase/serverless",
-    "@vercel/postgres",
-    "@planetscale/database",
-    "drizzle-orm",
-    "slonik",
-];
 /// Packages that use a store and that no reader here follows whole. What they do is said.
 const NOT_READ: &[&str] = &[
     "@aws-sdk/client-dynamodb",
@@ -47,17 +34,6 @@ const NOT_READ: &[&str] = &[
     "tedious",
     "typeorm",
 ];
-const SQL_METHODS: &[&str] = &[
-    "query", "execute", "exec", "prepare", "run", "all", "get", "one", "many", "any", "batch",
-    "unsafe", "values", "raw",
-];
-const PRISMA_SQL: &[&str] = &[
-    "$queryRaw",
-    "$executeRaw",
-    "$queryRawUnsafe",
-    "$executeRawUnsafe",
-];
-const REDIS: &[&str] = &["ioredis", "redis", "@upstash/redis", "@vercel/kv"];
 
 const READS: &[&str] = &[
     "aggregate",
@@ -136,6 +112,9 @@ const BUCKET_WRITES: &[&str] = &[
     "uploadToSignedUrl",
 ];
 
+pub(super) use self::documents::{command, sends_command};
+pub(super) use self::queries::handed;
+
 /// The package when it is one whose use of a store is not read whole.
 pub(super) fn not_read(specifier: &str) -> Option<&'static str> {
     let is = |p: &str| {
@@ -159,13 +138,13 @@ fn action(names: &[&str], reads: &[&str], writes: &[&str]) -> Option<LinkKind> {
 /// Whether `at` is a call to a store.
 pub(super) fn call(scan: &mut Scan<'_, '_, '_>, at: At) -> bool {
     defined(scan, at)
-        || sql(scan, at)
+        || queries::sql(scan, at)
         || supabase(scan, at)
         || drizzle(scan, at)
-        || builder(scan, at)
+        || queries::builder(scan, at)
         || prisma(scan, at)
-        || collection(scan, at)
-        || redis(scan, at)
+        || documents::collection(scan, at)
+        || documents::redis(scan, at)
 }
 
 /// The names of the calls that follow `call`, also where a name it is given to is used.
@@ -228,7 +207,8 @@ fn supabase(scan: &mut Scan<'_, '_, '_>, at: At) -> bool {
         // The client came from somewhere the code does not show. The library, the shape and the
         // name together are sign enough, and the link says it was put together.
         let is_package = |o: &Origin<'_>| {
-            let listed = RUNS_SQL.contains(&o.specifier) || not_read(o.specifier).is_some();
+            let listed =
+                queries::RUNS_SQL.contains(&o.specifier) || not_read(o.specifier).is_some();
             !listed && outside::by_js_package(o.specifier).is_none()
         };
         let is_open = origin.as_ref().is_none_or(is_package)
@@ -461,486 +441,4 @@ fn drizzle(scan: &mut Scan<'_, '_, '_>, at: At) -> bool {
     };
     scan.uses(at, link, What::Store { system, name });
     true
-}
-
-// ─── Builders of SQL that take the table as a text ──────────────────────────────────────
-
-/// `knex("orders").where(...)`, `knex.from("orders")` and `db.selectFrom("orders")` of Kysely.
-fn builder(scan: &mut Scan<'_, '_, '_>, at: At) -> bool {
-    let code = scan.code;
-    let Some(function) = code.child(at, "function") else {
-        return false;
-    };
-    let Some(origin) = code.origin(function) else {
-        return false;
-    };
-    let method = code.method(at).map(|(_, name)| name);
-    let does = match (origin.specifier, method) {
-        ("kysely", Some("selectFrom" | "innerJoin" | "leftJoin" | "rightJoin" | "fullJoin")) => {
-            LinkKind::Reads
-        }
-        ("kysely", Some("insertInto" | "updateTable" | "deleteFrom" | "replaceInto")) => {
-            LinkKind::Writes
-        }
-        ("knex", Some("join" | "innerJoin" | "leftJoin" | "rightJoin" | "fullOuterJoin")) => {
-            LinkKind::Reads
-        }
-        // A query that does not write reads: `knex("orders").where({ id })`.
-        ("knex", None | Some("from" | "into" | "table")) => {
-            const DOES: &[&str] = &[
-                "decrement",
-                "del",
-                "delete",
-                "increment",
-                "insert",
-                "truncate",
-                "update",
-                "upsert",
-            ];
-            let writes =
-                method == Some("into") || followed(code, at).iter().any(|name| DOES.contains(name));
-            match writes {
-                true => LinkKind::Writes,
-                false => LinkKind::Reads,
-            }
-        }
-        // What stands on a table was read with the table.
-        ("knex" | "kysely", Some(_)) => return on_a_table(code, at),
-        _ => return false,
-    };
-    // `knex(settings)` makes the client.
-    if origin.direct.is_some() {
-        return true;
-    }
-    let Some(name) = code.arguments(at).first().copied() else {
-        return false;
-    };
-    let make = |name: String| What::Store {
-        system: None,
-        // `orders as o` and `shop.orders`
-        name: name.split(' ').next().unwrap_or_default().to_string(),
-    };
-    named(scan, at, Some(does), name, true, make, &PartKind::Store);
-    true
-}
-
-/// Whether the call `at` follows one that names its table.
-fn on_a_table(code: Code<'_, '_>, at: At) -> bool {
-    let mut on = code.method(at).map(|(object, _)| code.bare(object));
-    for _ in 0..24 {
-        let Some(call) = on else { return false };
-        if code.kind(call) != "call_expression" {
-            return false;
-        }
-        match code.method(call) {
-            Some((_, "selectFrom" | "insertInto" | "updateTable" | "deleteFrom" | "from")) => {
-                return true;
-            }
-            Some((object, _)) => on = Some(code.bare(object)),
-            None => return true,
-        }
-    }
-    false
-}
-
-// ─── SQL in the code ────────────────────────────────────────────────────────────────────
-
-fn sql(scan: &mut Scan<'_, '_, '_>, at: At) -> bool {
-    let code = scan.code;
-    let Some(function) = code.child(at, "function") else {
-        return false;
-    };
-    let method = code.member(function).map(|(_, name)| name);
-    let template = code
-        .child(at, "arguments")
-        .filter(|a| code.kind(*a) == "template_string");
-    let is_method = method.is_some_and(|m| SQL_METHODS.contains(&m) || PRISMA_SQL.contains(&m));
-    if template.is_none() && !is_method {
-        return false;
-    }
-    let Some(origin) = code.origin(function) else {
-        return is_method && sql_of_nowhere(scan, at, method);
-    };
-    let is_prisma = method.is_some_and(|m| PRISMA_SQL.contains(&m))
-        && origin.specifier.to_lowercase().contains("prisma");
-    let package = crate::model_calls::normalize_specifier(origin.specifier);
-    let listed = RUNS_SQL.iter().any(|p| {
-        package
-            .strip_prefix(p)
-            .is_some_and(|r| r.is_empty() || r.starts_with('/'))
-    });
-    if !listed && !is_prisma {
-        // A package that is not in the table may still be the database client of the app.
-        return outside::by_js_package(origin.specifier).is_none()
-            && sql_of_nowhere(scan, at, method);
-    }
-    // `db.insert(orders).values({ ... })` of Drizzle holds a row and no SQL.
-    if package.starts_with("drizzle-orm") && method == Some("values") {
-        return false;
-    }
-    let text = match template {
-        // `` sql`...` `` of Drizzle is only a piece until it is run.
-        Some(_) if package.starts_with("drizzle-orm") => return true,
-        Some(template) => template,
-        None => {
-            let Some(first) = code.arguments(at).first().copied() else {
-                return true;
-            };
-            let field = code
-                .field(first, "text")
-                .or_else(|| code.field(first, "sql"));
-            field.unwrap_or(first)
-        }
-    };
-    run(scan, at, text);
-    true
-}
-
-/// `db.query("select ...")` on a client whose package the code does not show. The text is the sign,
-/// so a table is only taken when the app has it, and one that it does not have is said.
-fn sql_of_nowhere(scan: &mut Scan<'_, '_, '_>, at: At, method: Option<&str>) -> bool {
-    const STARTS: &[&str] = &["select ", "insert ", "update ", "delete ", "with "];
-    let code = scan.code;
-    if !matches!(
-        method,
-        Some("query" | "execute" | "exec" | "prepare" | "run" | "all" | "raw")
-    ) {
-        return false;
-    }
-    let Some(first) = code.arguments(at).first().copied() else {
-        return false;
-    };
-    let mut found = false;
-    for shown in texts_of_sql(code, first) {
-        let words = shown
-            .text()
-            .split_whitespace()
-            .collect::<Vec<_>>()
-            .join(" ");
-        let words = words.to_lowercase();
-        if !STARTS.iter().any(|s| words.starts_with(s)) {
-            continue;
-        }
-        let tables = sql_text::tables(shown.text());
-        for (link, names) in [
-            (LinkKind::Reads, tables.reads),
-            (LinkKind::Writes, tables.writes),
-        ] {
-            for name in names {
-                found = true;
-                scan.uses_if(at, link.clone(), What::Defined(name), false);
-            }
-        }
-    }
-    found
-}
-
-/// The tables of the text at `text`, which the call `at` runs.
-pub(super) fn run(scan: &mut Scan<'_, '_, '_>, at: At, text: At) {
-    let code = scan.code;
-    if let Some(from) = code.parameter(text) {
-        // `query(text, params)`: the text stands where this function is called.
-        scan.out.runs_sql.push(from);
-        return;
-    }
-    for shown in texts_of_sql(code, text) {
-        let mut tables = sql_text::tables(shown.text());
-        // A text that begins with a hole, or is one, may be any query.
-        let start = shown.text().trim_start();
-        tables.open |= tables.is_empty() && (start.is_empty() || start.starts_with(HOLE));
-        scan.sql(at, tables, None);
-    }
-}
-
-fn texts_of_sql(code: Code<'_, '_>, text: At) -> Vec<Shown> {
-    let tagged = match code.program.value(text) {
-        Value::Code(call) if code.kind(call) == "call_expression" => code
-            .child(call, "arguments")
-            .filter(|a| code.kind(*a) == "template_string"),
-        _ => None,
-    };
-    code.texts(tagged.unwrap_or(text))
-}
-
-/// The tables of the text a function that runs SQL is handed by the call `at`.
-pub(super) fn handed(code: Code<'_, '_>, at: At, index: usize) -> Vec<Tables> {
-    let Some(text) = code.arguments(at).get(index).copied() else {
-        return Vec::new();
-    };
-    let read = |shown: Shown| {
-        let mut tables = sql_text::tables(shown.text());
-        let start = shown.text().trim_start();
-        tables.open |= tables.is_empty() && (start.is_empty() || start.starts_with(HOLE));
-        tables
-    };
-    texts_of_sql(code, text).into_iter().map(read).collect()
-}
-
-// ─── Collections ────────────────────────────────────────────────────────────────────────
-
-fn system_of(origin: &Origin<'_>) -> Option<&'static str> {
-    let is = |package: &str| {
-        origin
-            .specifier
-            .strip_prefix(package)
-            .is_some_and(|r| r.is_empty() || r.starts_with('/'))
-    };
-    if is("mongodb") || is("mongoose") {
-        Some("MongoDB")
-    } else if is("firebase") || is("firebase-admin") || is("@google-cloud/firestore") {
-        Some("Firestore")
-    } else {
-        None
-    }
-}
-
-fn collection(scan: &mut Scan<'_, '_, '_>, at: At) -> bool {
-    let code = scan.code;
-    let Some(function) = code.child(at, "function") else {
-        return false;
-    };
-    let Some(origin) = code.origin(function) else {
-        return false;
-    };
-    let Some(system) = system_of(&origin) else {
-        return false;
-    };
-    if system == "Firestore" {
-        scan.out.companies.insert("Firebase");
-    }
-    let arguments = code.arguments(at);
-    let direct = origin.direct.as_ref().and_then(|p| p.last().copied());
-    if origin.specifier == "firebase/firestore" {
-        // `collection(db, "orders")` and `doc(db, "orders", id)`; everything else of the package
-        // works on what these two give.
-        let is_doc = direct == Some("doc");
-        if !is_doc && !matches!(direct, Some("collection" | "collectionGroup")) {
-            return true;
-        }
-        if arguments.len() < 2 {
-            return true;
-        }
-        let mut segments: Vec<String> = Vec::new();
-        for argument in &arguments[1..] {
-            let text = code.texts(*argument).into_iter().next();
-            let text = text.map_or(HOLE.to_string(), |t| t.text().to_string());
-            segments.extend(
-                text.split('/')
-                    .filter(|s| !s.is_empty())
-                    .map(str::to_string),
-            );
-            if text.is_empty() {
-                segments.push(HOLE.to_string());
-            }
-        }
-        // The first argument may be a document, whose own call names what lies above it.
-        let last = segments.len().checked_sub(if is_doc { 2 } else { 1 });
-        let name = last.and_then(|i| segments.get(i)).cloned();
-        let Some(name) = name.filter(|n| !n.contains(HOLE)) else {
-            let from_collection = is_doc && segments.len() < 2;
-            if !from_collection {
-                let reason = NotDeterminedReason::NameBuiltAtRunTime;
-                scan.not_shown(at, None, reason, PartKind::Store, None);
-            }
-            return true;
-        };
-        let does = action(&modular(code, at), READS, WRITES);
-        let system = Some(system);
-        scan.uses(at, does, What::Store { system, name });
-        return true;
-    }
-    if code.method(at).map(|(_, name)| name) != Some("collection") {
-        // `.get()` and the others were read with the collection they follow.
-        return system == "MongoDB" || in_collection(code, at);
-    }
-    let after = followed(code, at);
-    if after.contains(&"collection") {
-        return true;
-    }
-    if let Some(name) = arguments.first().copied() {
-        let does = action(&after, READS, WRITES);
-        let make = |name| What::Store {
-            system: Some(system),
-            name,
-        };
-        named(scan, at, does, name, true, make, &PartKind::Store);
-    }
-    true
-}
-
-fn in_collection(code: Code<'_, '_>, at: At) -> bool {
-    let mut one = at;
-    for _ in 0..24 {
-        let Some((object, _)) = code.method(one) else {
-            return false;
-        };
-        one = code.bare(object);
-        if code
-            .method(one)
-            .is_some_and(|(_, name)| name == "collection")
-        {
-            return true;
-        }
-    }
-    false
-}
-
-/// The functions that get what `at` gives: `getDocs(query(collection(...)))`.
-fn modular<'s>(code: Code<'_, 's>, at: At) -> Vec<&'s str> {
-    let mut out = Vec::new();
-    let mut open = code.carried(at);
-    let mut steps = 0;
-    while let (Some(one), true) = (open.pop(), steps < 200) {
-        steps += 1;
-        let arguments = code.around(one).filter(|a| code.kind(*a) == "arguments");
-        let Some(call) = arguments.and_then(|a| code.around(a)) else {
-            continue;
-        };
-        let Some(function) = code.child(call, "function") else {
-            continue;
-        };
-        let name = code.text(function);
-        if matches!(name, "query" | "doc" | "withConverter") {
-            open.extend(code.carried(call));
-        } else {
-            out.push(name);
-        }
-    }
-    out
-}
-
-// ─── Redis and S3 ───────────────────────────────────────────────────────────────────────
-
-fn redis(scan: &mut Scan<'_, '_, '_>, at: At) -> bool {
-    const GETS: &[&str] = &[
-        "exists",
-        "get",
-        "hexists",
-        "hget",
-        "hgetall",
-        "hkeys",
-        "hmget",
-        "keys",
-        "lindex",
-        "llen",
-        "lrange",
-        "mget",
-        "scan",
-        "scard",
-        "sismember",
-        "smembers",
-        "ttl",
-        "type",
-        "zcard",
-        "zrange",
-        "zrank",
-        "zscore",
-    ];
-    const SETS: &[&str] = &[
-        "append",
-        "decr",
-        "decrby",
-        "del",
-        "eval",
-        "expire",
-        "flushall",
-        "flushdb",
-        "getdel",
-        "getset",
-        "hdel",
-        "hincrby",
-        "hmset",
-        "hset",
-        "incr",
-        "incrby",
-        "lpop",
-        "lpush",
-        "ltrim",
-        "mset",
-        "pexpire",
-        "rpop",
-        "rpush",
-        "sadd",
-        "set",
-        "setex",
-        "setnx",
-        "spop",
-        "srem",
-        "unlink",
-        "zadd",
-        "zincrby",
-        "zrem",
-        "zremrangebyscore",
-    ];
-    let code = scan.code;
-    let Some((object, method)) = code.method(at) else {
-        return false;
-    };
-    let Some(origin) = code.origin(object) else {
-        return false;
-    };
-    if !REDIS.contains(&origin.specifier) {
-        return false;
-    }
-    if let Some(company) = outside::by_js_package(origin.specifier) {
-        scan.out.companies.insert(company);
-    }
-    let method = method.to_lowercase();
-    if let Some(does) = action(&[method.as_str()], GETS, SETS) {
-        let what = What::Store {
-            system: Some("Redis"),
-            name: "Redis".to_string(),
-        };
-        scan.uses(at, does, what);
-    }
-    true
-}
-
-const S3: &str = "@aws-sdk/client-s3";
-
-/// Whether the call `at` is given a command for a bucket.
-pub(super) fn sends_command(code: Code<'_, '_>, at: At) -> bool {
-    code.arguments(at).into_iter().any(|argument| {
-        let Value::Code(made) = code.program.value(argument) else {
-            return false;
-        };
-        let class = code.child(made, "constructor").and_then(|c| code.origin(c));
-        class.is_some_and(|c| c.specifier == S3)
-    })
-}
-
-/// `new PutObjectCommand({ Bucket: "files" })`
-pub(super) fn command(scan: &mut Scan<'_, '_, '_>, at: At) {
-    let code = scan.code;
-    let class = code.child(at, "constructor").and_then(|c| code.origin(c));
-    let Some(Origin {
-        specifier: S3,
-        direct: Some(path),
-    }) = class
-    else {
-        return;
-    };
-    let Some(name) = path.last().and_then(|n| n.strip_suffix("Command")) else {
-        return;
-    };
-    scan.out.companies.insert("Amazon Web Services");
-    let is = |starts: &[&str]| starts.iter().any(|s| name.starts_with(s));
-    let does = if is(&["Get", "Head", "List"]) {
-        LinkKind::Reads
-    } else {
-        LinkKind::Writes
-    };
-    let settings = code.arguments(at).first().copied();
-    let bucket = settings.and_then(|s| code.field(s, "Bucket"));
-    if bucket.is_none() && !name.starts_with("ListBuckets") {
-        let reason = NotDeterminedReason::NameBuiltAtRunTime;
-        scan.not_shown(at, does.clone(), reason, PartKind::Bucket, None);
-    }
-    if let Some(bucket) = bucket {
-        let make = |name| What::Bucket {
-            system: "Amazon S3",
-            name,
-        };
-        named(scan, at, Some(does), bucket, true, make, &PartKind::Bucket);
-    }
 }
