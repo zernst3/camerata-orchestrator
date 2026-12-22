@@ -130,10 +130,10 @@ const REPOSITORY_STAYS: [(&str, &str); 7] = [
         "handler_no_db_checker.rs",
         "delegate to a service/repository",
     ),
-    // The names a data layer's file or folder has.
+    ("repo_path.rs", "repositories can be opened"),
+    // Words looked for in file and folder names, never part of a message.
     ("handler_no_db_checker.rs", "\"repository\","),
     ("handler_no_db_checker.rs", "\"repositories\","),
-    ("repo_path.rs", "repositories can be opened"),
 ];
 
 /// The checks crate's finding messages reach the client as the detail of a problem
