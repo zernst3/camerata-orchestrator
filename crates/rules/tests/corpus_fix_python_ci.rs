@@ -412,11 +412,11 @@ const FIXES: &[Fix] = &[
     Fix {
         rule: "TESTING-DETERMINISTIC-1",
         silent: &[
-            "is either fixed or taken out of the blocking suite with a bug that names an owner and a date",
-            "The owner and the date are our own advice.",
+            "is either fixed or taken out of the blocking suite with a bug or an issue that tracks the fix",
+            "the owner and the date are our own advice",
         ],
         reported: &[
-            "with no owner and no date for the fix",
+            "with no bug or issue that tracks the fix",
             "compensate with automatic retry logic",
         ],
         gone: &[
