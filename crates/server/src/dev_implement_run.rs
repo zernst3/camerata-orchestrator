@@ -4474,3 +4474,7 @@ mod tests {
 #[cfg(test)]
 #[path = "dev_implement_run_limits_tests.rs"]
 mod limits_tests;
+
+#[cfg(test)]
+#[path = "dev_implement_run_trace_tests.rs"]
+mod trace_tests;
