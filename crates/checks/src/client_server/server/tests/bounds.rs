@@ -90,3 +90,51 @@ fn the_work_grows_with_the_length_of_a_chain_and_not_faster() {
     let (short, long) = (steps(30), steps(120));
     assert!(long <= short * 5, "{short} steps for 30, {long} for 120");
 }
+
+#[test]
+fn lists_of_paths_that_multiply_stop_at_the_limit_of_routes() {
+    let list = (0..300).fold(String::new(), |mut all, i| {
+        let _ = write!(all, "'p{i}',");
+        all
+    });
+    let source = format!(
+        "import {{ NestFactory }} from '@nestjs/core'; import {{ Controller, Get }} from '@nestjs/common';
+         NestFactory.create(A);
+         @Controller([{list}]) class A {{ @Get([{list}]) all() {{}} }}"
+    );
+    let side = side(&[("main.ts", &source)]);
+    assert_eq!(side.services[0].routes.len(), MAX_ROUTES);
+    assert_eq!(side.services[0].over_limit, 300 * 300 - MAX_ROUTES);
+}
+
+#[test]
+fn modules_and_classes_that_name_each_other_end() {
+    let side = side(&[(
+        "main.ts",
+        "import { NestFactory, RouterModule } from '@nestjs/core'; import { Controller, Get, Module, forwardRef } from '@nestjs/common';
+         NestFactory.create(A);
+         const list = [forwardRef(() => list)];
+         const tree = [{ path: 'x', module: M, children: tree }];
+         @Module({ imports: [list, RouterModule.register(tree)], controllers: [C] }) class M {}
+         class B extends C { @Get('b') b() {} }
+         @Controller('c') class C extends B { @Get('c') c() {} }",
+    )]);
+    let found = lines(&side.services[0]);
+    assert!(found.contains(&"open /".to_string()), "{found:?}");
+    assert!(found.contains(&"GET /x/c/c".to_string()), "{found:?}");
+}
+
+#[test]
+fn python_routers_that_add_each_other_end_and_open_the_server() {
+    let side = side(&[
+        ("main.py", "from fastapi import FastAPI, APIRouter\nfrom a import a\napp = FastAPI()\napp.include_router(a, prefix='/x')\n"),
+        ("a.py", "from fastapi import APIRouter\nfrom b import b\na = APIRouter()\na.include_router(b, prefix='/a')\n@a.get('/end')\ndef end(): ...\n"),
+        ("b.py", "from fastapi import APIRouter\nfrom a import a\nb = APIRouter()\nb.include_router(a, prefix='/b')\nb.include_router(a, prefix='/c')\nx = y\ny = x\nb.include_router(x)\n"),
+    ]);
+    let found = lines(&side.services[0]);
+    assert!(found.contains(&"GET /x/end".to_string()), "{found:?}");
+    assert!(
+        found.iter().any(|l| l.starts_with("open /x/a/b")),
+        "{found:?}"
+    );
+}

@@ -9,12 +9,12 @@ use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 
 use super::middleware::known_package;
-use super::packages::Packages;
+use super::packages::{package_name, Packages};
 use super::pattern::{Dialect, Pattern};
 use super::{OpenReason, Opening, Route};
 use crate::client_server::limits::{MAX_FOLLOW, MAX_MOUNTS, MAX_ROUTES, MAX_VISITS};
 use crate::client_server::syntax::module::is_function;
-use crate::client_server::syntax::{At, Outside, Program, Value};
+use crate::client_server::syntax::{At, FileId, Outside, Program, Value};
 use crate::client_server::text::{plain, Piece, Reader};
 use crate::client_server::Place;
 use crate::extract::resolver::directory_of;
@@ -67,8 +67,8 @@ struct View<'s> {
 }
 
 /// An address as far as the code shows it.
-#[derive(Debug, Clone)]
-enum Shown {
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Shown {
     Whole(Pattern),
     /// Everything below this may be meant.
     Start(Pattern),
@@ -126,7 +126,9 @@ const VERBS: [&str; 9] = [
 ];
 
 /// Functions that take a router and add no address to it.
-const HARMLESS_TAKERS: [&str; 17] = [
+const HARMLESS_TAKERS: [&str; 18] = [
+    // Nest runs on the server it is given.
+    "ExpressAdapter",
     "createServer",
     "serve",
     "handle",
@@ -250,7 +252,7 @@ impl<'p, 's> Routers<'p, 's> {
     }
 
     /// A Hono that is exported as the file's default or whose `fetch` is handed on is served.
-    fn read_served(&mut self, file: crate::client_server::syntax::FileId) {
+    fn read_served(&mut self, file: FileId) {
         let Some(module) = self.program.module(file) else {
             return;
         };
@@ -425,31 +427,7 @@ impl<'p, 's> Routers<'p, 's> {
 
     /// The addresses an argument names: a text, or a list of them.
     fn paths(&self, at: At, dialect: Dialect) -> Vec<Shown> {
-        if let Value::Code(list) = self.program.value(at) {
-            if self.program.kind(list) == "array" {
-                let Some(module) = self.program.module(list.file) else {
-                    return vec![Shown::Start(Pattern::default())];
-                };
-                return module
-                    .tree
-                    .children(list.node)
-                    .flat_map(|node| {
-                        self.one_path(
-                            At {
-                                file: list.file,
-                                node,
-                            },
-                            dialect,
-                        )
-                    })
-                    .collect();
-            }
-        }
-        self.one_path(at, dialect)
-    }
-
-    fn one_path(&self, at: At, dialect: Dialect) -> Vec<Shown> {
-        shown_paths(self.program, at, dialect)
+        paths(self.program, at, dialect)
     }
 
     /// Whether an argument stands for an address: a text, a list of texts or a pattern.
@@ -570,6 +548,18 @@ impl<'p, 's> Routers<'p, 's> {
         };
         self.walk(&view.key, made.kind, &mut server, used);
         Some(server)
+    }
+
+    /// The apps made in `file` that listen by themselves, as Express and Fastify do.
+    pub(crate) fn apps_in(&self, file: FileId) -> Vec<At> {
+        let mut apps: Vec<At> = self
+            .made
+            .iter()
+            .filter(|(key, made)| made.is_app && key.at.file == file)
+            .map(|(key, _)| key.at)
+            .collect();
+        apps.sort();
+        apps
     }
 
     fn registers(&self, call: &Registration<'s>) -> bool {
@@ -696,8 +686,27 @@ impl View<'_> {
     }
 }
 
+/// The addresses an expression names: a text, or a list of them.
+pub(crate) fn paths(program: &Program<'_>, at: At, dialect: Dialect) -> Vec<Shown> {
+    let Value::Code(list) = program.value(at) else {
+        return shown_paths(program, at, dialect);
+    };
+    if program.kind(list) != "array" {
+        return shown_paths(program, at, dialect);
+    }
+    let Some(module) = program.module(list.file) else {
+        return vec![Shown::Start(Pattern::default())];
+    };
+    let file = list.file;
+    module
+        .tree
+        .children(list.node)
+        .flat_map(|node| shown_paths(program, At { file, node }, dialect))
+        .collect()
+}
+
 /// The addresses a text may be, in the framework's signs.
-fn shown_paths(program: &Program<'_>, at: At, dialect: Dialect) -> Vec<Shown> {
+pub(crate) fn shown_paths(program: &Program<'_>, at: At, dialect: Dialect) -> Vec<Shown> {
     Reader::new(program)
         .read(at)
         .iter()
@@ -797,7 +806,7 @@ fn created(program: &Program<'_>, call: At) -> Option<(Kind, bool)> {
         ["default", rest @ ..] => rest,
         all => all,
     };
-    match (specifier, path) {
+    match (&*package_name(specifier), path) {
         ("express", []) if !is_new => Some((Kind::Express, true)),
         ("express", ["Router"]) | ("express-promise-router", []) => Some((Kind::Express, false)),
         ("fastify", [] | ["fastify" | "Fastify"]) if !is_new => Some((Kind::Fastify, true)),

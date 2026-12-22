@@ -3,11 +3,14 @@
 
 mod bounds;
 mod express;
+mod fastapi;
 mod fastify;
 mod fields;
 mod hono;
+mod nest;
 mod next;
 mod services;
+mod supabase;
 
 use crate::arch_checker::RepoView;
 use crate::client_server::server::{Methods, Route, ServerSide, Service};

@@ -232,6 +232,16 @@ impl<'s> Program<'s> {
         fresh(|left| self.value_in(at, left))
     }
 
+    /// What a name stands for where it is written as a type: a class of the repository, or `None`
+    /// for an interface and a name that nothing declares.
+    pub(crate) fn class_named(&self, at: At) -> Option<At> {
+        let name = self.text(at);
+        match fresh(|left| self.name_in(at, name, left)) {
+            Value::Code(class) if is_class(self.kind(class)) => Some(class),
+            _ => None,
+        }
+    }
+
     fn name_in(&self, at: At, name: &'s str, left: Left<'_>) -> Value<'s> {
         let Some(module) = self.module(at.file) else {
             return Value::Unknown;

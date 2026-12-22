@@ -1,6 +1,7 @@
 //! What a function that stands in front of the routes does: pass the request on, refuse it or
 //! answer it itself. What is not shown is said to be so, never taken as harmless.
 
+use super::packages::package_name;
 use crate::client_server::limits::MAX_FOLLOW;
 use crate::client_server::syntax::module::is_function;
 use crate::client_server::syntax::{At, Program, Value};
@@ -94,6 +95,7 @@ pub(crate) fn known_package(specifier: &str) -> bool {
         "@fastify/auth",
         "@fastify/under-pressure",
     ];
+    let specifier = &*package_name(specifier);
     // Hono's own middleware answers no address of its own, apart from the proxy, and
     // `serveStatic` serves files, as `express.static` does.
     let hono = specifier.starts_with("hono/") && !matches!(specifier, "hono/proxy" | "hono/vercel")
@@ -197,6 +199,7 @@ fn either(all: impl Iterator<Item = Verdict>) -> Verdict {
 }
 
 fn of_package(specifier: &str, path: &[&str]) -> Verdict {
+    let specifier = &*package_name(specifier);
     let member = path.iter().rfind(|p| **p != "default");
     let helper = matches!(
         (specifier, member),

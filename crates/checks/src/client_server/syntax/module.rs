@@ -815,6 +815,18 @@ impl<'s> Module<'s> {
             .is_some_and(|(scope, _)| scope == self.tree.root())
     }
 
+    /// Whether the file imports from a package that `wanted` names.
+    pub(crate) fn imports_from(&self, wanted: impl Fn(&str) -> bool) -> bool {
+        self.bindings
+            .values()
+            .any(|b| matches!(b, Binding::Import { specifier, .. } if wanted(specifier)))
+    }
+
+    /// Whether `name` is written as an expression anywhere in the file.
+    pub(crate) fn names(&self, name: &str) -> bool {
+        self.uses.contains_key(name)
+    }
+
     /// Every other place the name declared or used at `at` is used, and whether that is all of
     /// them (at most `limit` are looked at).
     pub(crate) fn uses_of(&self, name: &str, at: NodeId, limit: usize) -> (Vec<NodeId>, bool) {

@@ -5,16 +5,19 @@
 //! server that is not read makes the service open there, so a missing registration can never look
 //! like a missing address.
 
+pub(crate) mod fastapi;
 pub(crate) mod guard;
 pub(crate) mod handler;
 mod in_front;
 pub(crate) mod middleware;
+pub(crate) mod nest;
 pub(crate) mod next;
 pub mod others;
 pub(crate) mod packages;
 pub mod pattern;
 mod ports;
 pub(crate) mod routers;
+pub(crate) mod supabase;
 
 #[cfg(test)]
 mod tests;
@@ -37,15 +40,29 @@ pub enum Framework {
     Express,
     Fastify,
     Hono,
+    Nest,
+    FastApi,
+    Supabase,
 }
 
 impl Framework {
+    /// Whether any JavaScript file of the package may add an address, whatever its name.
+    fn registers_by_calls(self) -> bool {
+        matches!(
+            self,
+            Framework::Express | Framework::Fastify | Framework::Hono | Framework::Nest
+        )
+    }
+
     pub fn name(self) -> &'static str {
         match self {
             Framework::NextJs => "Next.js",
             Framework::Express => "Express",
             Framework::Fastify => "Fastify",
             Framework::Hono => "Hono",
+            Framework::Nest => "Nest",
+            Framework::FastApi => "FastAPI",
+            Framework::Supabase => "Supabase functions",
         }
     }
 }
@@ -193,7 +210,11 @@ pub struct ServerSide {
 impl ServerSide {
     /// The service of `folder`, made when there is none yet.
     fn service(&mut self, folder: &str, framework: Framework) -> &mut Service {
-        let i = match self.services.iter().position(|s| s.folder == folder) {
+        // A Python server and a JavaScript server are two servers, also in one folder.
+        let is_python = framework == Framework::FastApi;
+        let i = match self.services.iter().position(|s| {
+            s.folder == folder && s.frameworks.contains(&Framework::FastApi) == is_python
+        }) {
             Some(i) => i,
             None => {
                 self.services.push(Service {
@@ -226,7 +247,7 @@ pub(crate) fn read(
     let packages = Packages::read(files);
     let mut side = ServerSide {
         services: Vec::new(),
-        others: others::read(files, &packages, skipped),
+        others: others::read(files, &packages, &skipped),
     };
     let routers = Routers::read(program);
     let mut used = HashSet::new();
@@ -237,6 +258,12 @@ pub(crate) fn read(
         service.rewrites.extend(app.rewrites);
         service.base_path = app.base_path;
         service.over_limit += app.over_limit;
+    }
+    for functions in supabase::read(program, files, &skipped, &routers, &mut used) {
+        let service = side.service(&functions.folder, Framework::Supabase);
+        service.routes.extend(functions.routes);
+        service.opens.extend(functions.opens);
+        service.over_limit += functions.over_limit;
     }
     for server in routers.servers(&packages, &used) {
         let framework = match server.kind {
@@ -249,7 +276,20 @@ pub(crate) fn read(
         service.opens.extend(server.opens);
         service.over_limit += server.over_limit;
     }
+    for app in nest::read(program, &packages) {
+        let service = side.service(&app.folder, Framework::Nest);
+        service.routes.extend(app.routes);
+        service.opens.extend(app.opens);
+        service.over_limit += app.over_limit;
+    }
     ports::read(program, &packages, &mut side);
+    for app in fastapi::read(files, &skipped) {
+        let service = side.service(&app.folder, Framework::FastApi);
+        service.routes.extend(app.routes);
+        service.opens.extend(app.opens);
+        service.ports.extend(app.ports);
+        service.over_limit += app.over_limit;
+    }
     // A file that is not read, or only in part, may hold a registration.
     for (path, text) in files {
         if !unread.contains_key(path) {
@@ -262,7 +302,7 @@ pub(crate) fn read(
         }
         let folder = packages.folder_of(path).to_string();
         let service = side.services.iter_mut().find(|s| {
-            let has_router = s.frameworks.iter().any(|f| *f != Framework::NextJs);
+            let has_router = s.frameworks.iter().any(|f| f.registers_by_calls());
             s.folder == folder && (of_next || has_router)
         });
         if let Some(service) = service {
@@ -282,6 +322,7 @@ fn may_register(text: &str) -> bool {
         "express",
         "fastify",
         "hono",
+        "@nestjs/",
         "Router",
         "router",
         ".use(",
