@@ -68,26 +68,39 @@ const NO_FAULTS: Scale = Scale {
 /// The environment variable a lane sets to give the server a Claude Code session folder (#889).
 pub const CLAUDE_DIR_ENV: &str = "CAMERATA_CLICKTHROUGH_CLAUDE_DIR";
 
-/// What stands in for the model: the two seams the job reads when it starts.
+/// What stands in for the model: the two seams the job reads when it starts, and the replies of
+/// the steps that have no seam.
 #[derive(Clone)]
 struct Judgments {
     model: Arc<dyn LlmPort>,
     finder: AgentFactoryOverride,
     key_checks: KeyChecks,
+    replies: Replies,
 }
 
 /// Where the API key check asks (#575): a lane's fake Anthropic, by its address. With none set the
 /// check is not made at a start, because the recorded judgments stand in for the provider.
 type KeyChecks = Arc<Mutex<Option<String>>>;
 
+/// What a step that asks a model once (the chat, a mockup) answers in this test: the body the
+/// server sends the app after the model's reply, by the end of the request's path. Empty unless a
+/// test fills it with [`AppServer::reply_to`]; the step itself then does not run.
+type Replies = Arc<Mutex<HashMap<&'static str, String>>>;
+
 /// Run every request with the recorded judgments in scope, so an inspection it starts carries
 /// them into its own task.
 async fn in_scope(State(judgments): State<Judgments>, req: Request, next: Next) -> Response {
-    let key_checks = judgments
-        .key_checks
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .clone();
+    let recorded = lock(&judgments.replies)
+        .iter()
+        .find(|(end, _)| req.method() == "POST" && req.uri().path().ends_with(**end))
+        .map(|(_, body)| body.clone());
+    if let Some(body) = recorded {
+        return Response::builder()
+            .header("content-type", "application/json")
+            .body(body.into())
+            .expect("a recorded reply");
+    }
+    let key_checks = lock(&judgments.key_checks).clone();
     let served = with_agent_factory_override(
         judgments.finder,
         with_app_run_model(judgments.model, next.run(req)),
@@ -420,6 +433,7 @@ pub struct AppServer {
     key_checks: KeyChecks,
     /// The fake batch API the other passes went through (its accepted items).
     pub batches: Arc<Batches>,
+    replies: Replies,
     /// The refusing proxy's count when this server started, and when its stack had opened.
     refused_at_start: usize,
     refused_at_open: AtomicUsize,
@@ -480,8 +494,10 @@ impl AppServer {
         batches.credit_armed.store(false, Ordering::SeqCst);
         let finder_gate = Arc::new(FinderGate::default());
         let key_checks = KeyChecks::default();
+        let replies = Replies::default();
         let judgments = Judgments {
             key_checks: key_checks.clone(),
+            replies: replies.clone(),
             model: Arc::new(BatchSeam::new(batches.clone())),
             finder: {
                 let shared = finder.clone();
@@ -553,6 +569,7 @@ impl AppServer {
             screen,
             key_checks,
             batches,
+            replies,
             refused_at_start,
             refused_at_open: AtomicUsize::new(refused_at_start),
             dead_at_start,
@@ -569,10 +586,14 @@ impl AppServer {
     /// From now on the API key check asks the fake Anthropic at `base` (the key check lane).
     #[allow(dead_code)]
     pub fn ask_about_the_key_at(&self, base: String) {
-        *self
-            .key_checks
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(base);
+        *lock(&self.key_checks) = Some(base);
+    }
+
+    /// Answer every POST whose path ends with `path_end` with `body`, as the server does once the
+    /// model has replied. (Used by the `clickthrough` binary; the other lanes build this file too.)
+    #[allow(dead_code)]
+    pub fn reply_to(&self, path_end: &'static str, body: &serde_json::Value) {
+        lock(&self.replies).insert(path_end, body.to_string());
     }
 
     /// Note that the stack has opened: what the proxy refuses from now on is the test's, not the

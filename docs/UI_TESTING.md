@@ -175,8 +175,10 @@ Two mounts:
   scope around every request: when a test clicks **Start inspection**, the job runs on the recorded
   judgments of the zero-token rehearsal (#568, the shared kit in `crates/cli/tests/rehearsal`). The
   finder's turns go to the real API transport over the rehearsal's scripted wire, every other pass
-  to its scripted model behind a fake Message Batches API. The scripted replies never reach the
-  usage meter, and the developer's provider keys are taken out of the environment. Every
+  to its scripted model behind a fake Message Batches API. A step that asks a model once and has no
+  seam (the chat, a mockup) gets the reply a test records with `stack.app_server().reply_to(...)`:
+  the server answers that path with it and the step does not run (`markdown_text.rs`). The scripted
+  replies never reach the usage meter, and the developer's provider keys are taken out of the environment. Every
   Anthropic, OpenRouter and OpenAI URL goes to the test rig's dead local address (#887, #914) and
   every other provider client to the harness's own proxy (`Refusals`); each refuses every request
   and keeps what it asked for: a call that went around the seams never succeeds, so the meter alone
@@ -192,6 +194,14 @@ request log right after a screen opens can race those reads (#747). `Stack::open
 read the screen names has landed, nothing is in flight at the proxy, no loading marker is on the
 page and the log stayed still for three polls. The app's timed reads (`BACKGROUND_POLLS`: the usage
 meter, the health and notification watchers) are logged but never waited on.
+
+Two reads that follow one decision land in any order too: the export button can show before the
+strip's Held count has moved, since the gate and the strip are separate reads. Wait on each thing the
+test asserts, not on its neighbour. A group decision in the Queue needs the release gate's answer, so
+press it as `[data-control="queue-hdr-confirm-all"]:not([disabled])`. To make a read land late on
+purpose, open the stack with `Stack::open_holding` (the review lanes) or `Stack::open_app_holding`
+(the whole app); `Stack::wait_for_store` waits until the server's own file holds what the screen
+already shows.
 
 **Pressing (#917).** A press is never blind. Before the pointer moves, and again once it is on the
 target (its arrival can re-draw the page), the page must hold still: the target's box, the point to

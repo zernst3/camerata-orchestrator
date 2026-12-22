@@ -17,6 +17,9 @@ pub(in crate::cockpit) fn triage_tab_active(
 
 const REVIEW_OPEN_ID: &str = "review-open";
 
+/// The `data-control` mark of the **Retry** that reads the decision store again.
+pub(in crate::cockpit) const DECISIONS_RETRY_CONTROL: &str = "decisions-retry";
+
 /// Renders one brownfield scan's results: the audit summary, the findings table,
 /// and the proposed-rules table. Keyed by the parent so a new scan remounts the
 /// chorale tables with fresh rows.
@@ -609,7 +612,7 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
             camerata_ui_core::decisions::DecisionBridge::default(),
         ))
     });
-    // `None` while the store is still being read: the queue shows as it always did.
+    // `None` while the store is still being read: the Queue waits for it.
     let decision_availability =
         use_signal(|| Option::<camerata_ui_core::decisions::Availability>::None);
     let decision_banner = use_signal(|| Option::<&'static str>::None);
@@ -956,6 +959,7 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
                 span { "{text}" }
                 button {
                     class: "btn-run",
+                    "data-control": DECISIONS_RETRY_CONTROL,
                     onclick: {
                         let bridge = decision_bridge.clone();
                         move |_| {
@@ -2031,6 +2035,11 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
                             .unwrap_or_default(),
                         titles: pattern_titles(),
                     }
+                } else if kind_view() == KindSurface::Queue && decision_availability().is_none() {
+                    // The decision store has not answered. Which rows are decided is not known, so
+                    // none is offered: a row decided earlier would be offered again, and a
+                    // decision made now would be replaced by the answer.
+                    p { class: "review-loading", "Reading your decisions" }
                 } else if kind_view() == KindSurface::Queue
                     && decision_availability()
                         != Some(camerata_ui_core::decisions::Availability::Unknown)

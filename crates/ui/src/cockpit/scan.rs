@@ -152,6 +152,10 @@ mod held_rows_tests;
 #[cfg(test)]
 mod replaced_note_tests;
 
+/// A decision made while the results screen is still reading is never lost.
+#[cfg(test)]
+mod decision_load_tests;
+
 /// The inspection setup's client-name field follows the project it is shown for. The field keeps
 /// its own text while it is on screen, so without a key a switch from one project to another
 /// reuses the first project's text and the next save posts it under the second project's id.
