@@ -22,3 +22,11 @@ correct_text = "an exhausted quota or resource is codes.ResourceExhausted, an ex
 unsafe = "return nil, status.Error(codes.Internal, err.Error()) for a missing record"
 unsafe_text = "missing resources are codes.NotFound"
 gone = ["PERMISSION_DENIED for auth", "is safe to retry", "(safe to retry)", "request timed out waiting on it", "codes.INVALID_ARGUMENT"]
+
+[[case]]
+rule = "GO-ERRORS-MUST-BE-CHECKED-1"
+correct = "f, err := os.Open(name); if err != nil { return err }; defer f.Close()"
+correct_text = "A deferred Close on a file that was only read needs no check"
+unsafe = "_ = store.Save(order)"
+unsafe_text = "Errors are never discarded with blank assignments (_) except for rare exceptions documented inline."
+gone = ["naked", "Naked", "calling Fprintf to log"]
