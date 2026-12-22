@@ -169,6 +169,14 @@ When you run `cargo run -p camerata-ui`:
    localhost HTTP/WebSocket (today via raw `reqwest` calls from `crates/ui`,
    not yet through the typed `camerata-client`). The cockpit never calls
    backend crates directly.
+   The outermost layer of the router (`request_origin::guard`) decides who is answered, for every
+   route and for the WebSocket ones too: the `Host` must name this machine (`127.0.0.1`,
+   `localhost`, `[::1]`) or the address the server was told to listen on, an `Origin` must be the
+   app window's own (`APP_ORIGINS`) and `Sec-Fetch-Site` must not say that another site made the
+   request. The app's own calls, the command line and the MCP server send neither header. Anything
+   else gets a `403` with `"refused": "not_the_app"` and the route does not run. The server has no
+   login: on an address other machines can reach, whoever reaches it is answered, so keep it on
+   the loopback address.
 3. When a governed run is triggered, the orchestrator inside `camerata-server`
    spawns short-lived `claude -p` subprocesses (one per task/role), each locked
    to the MCP governance gate.
@@ -13479,7 +13487,8 @@ The terminal popup (`crates/ui/src/terminal.rs`) connects to
 connection spawns a PTY-backed shell via `portable_pty`. The client uses
 `xterm.js` inside the Dioxus desktop webview; the PTY reader runs on a
 `spawn_blocking` thread and forwards bytes through an `mpsc` channel to the
-WebSocket sink.
+WebSocket sink. The socket opens only for the app's own window (`request_origin::guard`): a page in
+a browser is refused before the upgrade and no shell starts.
 
 ### Style
 

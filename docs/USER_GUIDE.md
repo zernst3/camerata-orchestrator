@@ -127,7 +127,8 @@ CAMERATA_DATA_DIR=/Users/auditor/inspections/acme-2026 CAMERATA_STATE_DIR=/Users
 - `CAMERATA_STATE_DIR` holds the saved runs (under `camerata/runs`). **Resume** lists and finds
   only the runs in this folder, so the inspection never resumes another one's run.
 - `CAMERATA_SERVER_ADDR` is the address the app starts its server on. Use one no other server
-  holds; the default is `127.0.0.1:8787`.
+  holds; the default is `127.0.0.1:8787`. The server answers the app, the command line and the MCP
+  server, never a page in a browser. It has no login, so keep it on `127.0.0.1`.
 
 The server the app starts inherits all three, so it runs on those folders. Start the app the same
 way each time for the same inspection.
