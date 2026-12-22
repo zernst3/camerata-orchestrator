@@ -1,0 +1,19 @@
+entry = "A19"
+
+[[says]]
+rule = "ARCH-NO-SECRETS-IN-URL-1"
+in = "finder"
+silent = ["A signed link to one file is fine when it lives for a short time (minutes), is made after the check that the caller may read this file and is handed over in the body of the answer"]
+reported = ["Saving it, logging it or passing it on inside another address stays a finding"]
+
+[[app]]
+folder = "in_the_body_of_the_answer"
+silent_for = ["ARCH-NO-SECRETS-IN-URL-1"]
+
+[[app]]
+folder = "inside_the_address_of_a_page"
+
+[[app.report]]
+rule = "ARCH-NO-SECRETS-IN-URL-1"
+file = "app/api/files/route.ts"
+at = "?src=${encodeURIComponent(data.signedUrl)}"
