@@ -394,13 +394,13 @@ fn labels_at_one_location_stay_three_rows_and_the_lower_ranked_two_are_linked() 
 
 #[test]
 fn overlapping_corpus_rules_at_one_location_are_separate_linked_rows() {
-    // "Handler opens its own pool" legitimately trips layering + DI + entities-chain. They
+    // "Handler opens its own pool" legitimately trips layering + lifecycle + entities-chain. They
     // are three rules, so three rows; the sub-group is "same line" and two rows are linked.
     let code = "Pool::connect(url).await";
     let files = vec![("h.rs".to_string(), format!("let pool = {code};"))];
     let findings = vec![
         site_finding("ARCH-STRICT-LAYERING-1", "h.rs", 41, "high", code),
-        site_finding("ARCH-SERVICE-DI-1", "h.rs", 41, "medium", code),
+        site_finding("ARCH-RESOURCE-LIFECYCLE-1", "h.rs", 41, "medium", code),
         site_finding("RUST-ENTITIES-13", "h.rs", 41, "low", code),
     ];
     let rows = crate::review_tree::collapse_and_group(findings, &files);
@@ -409,6 +409,33 @@ fn overlapping_corpus_rules_at_one_location_are_separate_linked_rows() {
         crate::review_tree::test_support::link_pairs(&rows).len(),
         2,
         "two non-head rows are linked to the head"
+    );
+}
+
+#[test]
+fn two_rules_about_a_database_layer_at_one_location_are_one_row_beside_the_others() {
+    // The owner's ruling of 2026-12-22 (#1221): one place, one row of the five layer rules. The
+    // second one stays listed as a source, and a rule outside the five keeps its own row.
+    let code = "Pool::connect(url).await";
+    let files = vec![("h.rs".to_string(), format!("let pool = {code};"))];
+    let findings = vec![
+        site_finding("ARCH-STRICT-LAYERING-1", "h.rs", 41, "high", code),
+        site_finding("ARCH-SERVICE-DI-1", "h.rs", 41, "medium", code),
+        site_finding("RUST-ENTITIES-13", "h.rs", 41, "low", code),
+    ];
+    let rows = crate::review_tree::collapse_and_group(findings, &files);
+    let rules: Vec<&str> = rows.iter().map(|r| r.rule_id.as_str()).collect();
+    assert_eq!(rules, ["ARCH-STRICT-LAYERING-1", "RUST-ENTITIES-13"]);
+    let sources: Vec<&str> = rows[0]
+        .flagged_by
+        .iter()
+        .map(|f| f.rule_id.as_str())
+        .collect();
+    assert_eq!(sources, ["ARCH-SERVICE-DI-1"]);
+    assert_eq!(
+        crate::review_tree::test_support::link_pairs(&rows).len(),
+        1,
+        "the row outside the five is linked to the head"
     );
 }
 

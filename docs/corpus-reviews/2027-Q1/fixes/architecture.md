@@ -95,11 +95,16 @@ layer kept (silent) and a layer gone around (that one place). On the old check t
 findings. `a_small_app_without_a_layer_is_described_once_and_not_faulted` takes the shipped rule
 through the convention step and gets one information row with the owner's sentence and no problem.
 
-**One test was changed and not only added to.**
+**Two tests were changed and not only added to.**
 `configured_repo_fires_both_rule_ids_on_both_language_handlers` asked for two rows at one place, which
 the owner's answer forbids. It now asks for one row that names the other rule as its source. Six older
 tests of the check planted a single handler and no layer. They keep what they assert, and their app got
 a repository file.
+`overlapping_corpus_rules_at_one_location_are_separate_linked_rows` wanted three rows for three rules at
+one line, and two of its rules are of the five. It keeps its three rows with a rule from outside the five
+in place of ARCH-SERVICE-DI-1. Its old input has a test of its own,
+`two_rules_about_a_database_layer_at_one_location_are_one_row_beside_the_others`: one row for the two layer
+rules, with the second as its source, and one for the third rule.
 
 ### 2. Where the login is kept
 
