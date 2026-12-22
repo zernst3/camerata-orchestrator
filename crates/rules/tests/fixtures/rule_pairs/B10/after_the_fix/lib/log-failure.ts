@@ -5,7 +5,7 @@ type DatabaseError = { code?: string; constraint?: string; stack?: string };
 
 /** Only the frames: the lines above them repeat the message, which can hold a customer's value. */
 function framesOf(stack = "") {
-  return stack.split("\n").filter((line) => line.trimStart().startsWith("at "));
+  return stack.split("\n").filter((line) => /^\s+at /.test(line));
 }
 
 /** Logs a failure and returns the id under which it can be found again. */
