@@ -378,6 +378,9 @@ pub fn CockpitApp() -> Element {
     // it and switches to Rules, which shows the file and its problem.
     let rule_file_focus = RuleFileFocus(use_signal(|| Option::<RuleFileProblemView>::None));
     use_context_provider(|| rule_file_focus);
+    // The run itself, its poll and its choices (#1513): it goes on and keeps reporting while the
+    // operator is on any other tab. It reads the three contexts above.
+    use_run_session();
     // The credential Settings brings into view when the pre-flight's link opens it (#1185).
     let credential_focus =
         crate::credentials::CredentialFocus(use_signal(|| Option::<String>::None));

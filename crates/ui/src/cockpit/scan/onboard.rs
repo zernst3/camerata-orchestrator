@@ -570,12 +570,8 @@ pub(in crate::cockpit) fn OnboardView(connection: Option<ProviderView>) -> Eleme
                                     // Key by the SCAN's identity (repo set + proposed-rule count) so a
                                     // RE-SCAN remounts ScanResults/ProposedRulesTable with fresh rows and
                                     // a fresh "recommended -> selected" pass.
-                                    let scan_key = format!(
-                                        "{}|{}",
-                                        report.repos.join(","),
-                                        report.proposed_rules.len()
-                                    );
-                                    rsx! { ScanResults { key: "{scan_key}", report } }
+                                    let key = scan_key(&report);
+                                    rsx! { ScanResults { key: "{key}", report } }
                                 }
                             }
                         }

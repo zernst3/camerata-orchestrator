@@ -561,40 +561,17 @@ struct PollSignals {
     auditing: Signal<bool>,
 }
 
+/// The run session alone, with a job in flight: it follows the job.
 fn poll_harness() -> Element {
     crate::loading::provide_loading_context();
-    let count = use_context::<crate::loading::LoadingCount>();
-    let audit = use_signal(|| Option::<ScanReportView>::None);
-    let auditing = use_signal(|| true);
-    let job_progress = use_signal(|| Option::<(usize, usize, usize, usize)>::None);
-    let det = use_signal(|| Option::<DetProgressView>::None);
-    let cp = use_signal(|| None);
-    let active = use_signal(|| Some("job-9".to_string()));
-    let idle = use_signal(|| Option::<u128>::None);
-    let failed = use_signal(|| Option::<String>::None);
-    let failed_file = use_signal(|| Option::<RuleFileProblemView>::None);
+    use_context_provider(|| Signal::new(Some("job-9".to_string())));
+    let session = use_run_session();
     POLL_SIGNALS.with(|p| {
         *p.borrow_mut() = Some(PollSignals {
-            active,
-            failed,
-            auditing,
+            active: session.job,
+            failed: session.failure,
+            auditing: session.running,
         })
-    });
-    spawn(async move {
-        poll_job(
-            "job-9".to_string(),
-            audit,
-            auditing,
-            job_progress,
-            det,
-            cp,
-            active,
-            idle,
-            failed,
-            failed_file,
-            count,
-        )
-        .await;
     });
     rsx! { div {} }
 }

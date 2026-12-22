@@ -2325,6 +2325,10 @@ This is the order of a paid run, with every control the scan screen shows.
 "Inspecting..." while it runs. With no rule ticked a toast says "Select at least one rule (tick its
 checkbox) to inspect against."
 
+You can open another tab of the project while it runs. The inspection goes on, and when you come back
+to **Inspection** its progress, a pause at the spend limit, a failure and the settings of the run are
+as they stand now. Leaving the project itself stops the screen from following the run, not the run.
+
 **3a. The pre-flight before Start.** The panel headed **Pre-flight** shows what
 `camerata inspect --plan-only` prints for the same inspection, worked out by the server with no model
 call (the one credential it looks at is whether an Anthropic API key is saved, never its value): the lines and the files admitted, each repo's files left out by reason,

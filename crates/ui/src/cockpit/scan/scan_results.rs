@@ -2,7 +2,6 @@
 
 use super::*;
 use crate::delivery_notice::Delivery;
-use camerata_api_types::cost_checkpoint::CostCheckpoint;
 
 /// The html id of the Review tab's button (an expression, so a test can find it by it).
 /// Whether the triage button for `st` is the lit one. The Rule options view is one more view of
@@ -22,13 +21,47 @@ const REVIEW_OPEN_ID: &str = "review-open";
 /// chorale tables with fresh rows.
 #[component]
 pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
-    // Phase 2 audit result (findings against the selected rules); None until the
-    // architect picks rules and runs the audit.
-    let mut audit = use_signal(|| Option::<ScanReportView>::None);
+    // The run, its choices and its poll live above this screen (#1513): it goes on when the
+    // operator goes to another tab, and this screen finds it as it is on the way back.
+    let session = use_run_session();
+    use_hook(|| session.show_scan(&report));
+    let RunSession {
+        // Phase 2 audit result (findings against the selected rules); None until the
+        // architect picks rules and runs the audit.
+        report: audit,
+        running: auditing,
+        progress: job_progress,
+        det_progress,
+        idle_ms: scan_idle_ms,
+        checkpoint: cost_checkpoint,
+        mut approve_step,
+        failure: mut job_failed_message,
+        failure_file: job_failed_rule_file,
+        job: active_audit_job,
+        // The run block's choices. `run_mode`: "auto" (default: the server picks batch on the API
+        // backend), "parallel" / "sequential" (forced real time), "batch" (forced batch), or
+        // "job" (async: submit, walk away, poll). Job sends "auto", so it batches on the API
+        // backend too. Picked by the scan's scale; the user can override.
+        run_mode: mut audit_mode,
+        // Full scan: when ON, ignore the incremental cache and re-audit every file. Off by
+        // default (so re-scans cost AI tokens for changed files only). The first scan of a
+        // project is full regardless (no cache yet).
+        full_run: mut audit_full_scan,
+        // Spend limit (USD): blank = none. The run stops between passes once actual spend reaches
+        // it and lists what it did not run (the server twin of `camerata inspect --max-cost-usd`).
+        spend_limit: mut audit_spend_limit,
+        // Deep compliance & security tier (#55): opt-in, the most expensive tier. Three extra
+        // whole-repo passes (SOC-2 gap analysis, deep security audit, threat model) after the
+        // standard audit, attached as `report.deep`. ADVISORY, never a SOC-2 report or a
+        // penetration test.
+        deep: mut audit_deep,
+        // Checks to run: which kinds of check the run makes (see `ChecksToRun`).
+        mut checks,
+        ..
+    } = session;
     // The inspection this screen shows, for what has to replace it from outside the screen's own
     // flow (the click tests swap it, as a new inspection does).
     use_context_provider(|| InspectionSignal(audit));
-    let mut auditing = use_signal(|| false);
     // The model registry: prices for the Engine finder's estimate. The inspection's models are
     // the PROJECT's (Inspection settings); this screen picks none of them.
     let models_res = use_resource(fetch_audit_models);
@@ -60,63 +93,23 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
         .as_ref()
         .map(|p| p.id.clone())
         .unwrap_or_default();
-    // Scan mode (user-facing): "auto" (default: the server picks batch on the API backend),
-    // "parallel" / "sequential" (forced real time), "batch" (forced batch), or "job" (async:
-    // submit, walk away, poll). Job sends "auto", so it batches on the API backend too.
-    // AUTO-SELECTED by the scan's scale; the user can override.
+    // The run mode picked by the scan's scale (the run block marks it).
     let recommended_mode = recommend_scan_mode(&report);
-    let mut audit_mode = use_signal(|| recommended_mode.clone());
-    // Thorough calibration (#51): opt-in, costs more AI. Off by default.
-    // Full scan: when ON, ignore the incremental cache and re-audit every file. Off by default
-    // (so re-scans are incremental — only changed files cost AI tokens). The first scan of a
-    // project is full regardless (no cache yet).
-    let mut audit_full_scan = use_signal(|| false);
-    // Spend limit (USD): blank = none. The run stops between passes once actual spend reaches
-    // it and lists what it did not run (the server twin of `camerata inspect --max-cost-usd`).
-    let mut audit_spend_limit =
-        use_signal(|| camerata_ui_core::scan::DEFAULT_SPEND_LIMIT_TEXT.to_string());
-    // Deep compliance & security tier (#55): opt-in, the most expensive tier.
-    // Runs three extra whole-repo passes (SOC-2 gap analysis, deep security audit,
-    // threat model) after the standard audit and attaches the results as `report.deep`.
-    // Output is ADVISORY — never a SOC-2 report or a penetration test.
-    let mut audit_deep = use_signal(|| false);
     // The pre-flight of the inspection the operator asked for, and that inspection, held until
     // Start in the pre-flight panel sends it (#564). A change to the run's choices closes it.
     let mut preflight = use_signal(|| Option::<PreflightState>::None);
     let mut pending_start = use_signal(|| Option::<PendingStart>::None);
-    // Checks to run: which kinds of check the run makes (see `ChecksToRun`). One select, the same
-    // two request flags the two checkboxes it replaced sent.
-    let mut checks = use_signal(|| camerata_ui_core::scan::inspection_run::ChecksToRun::All);
     // pw/cockpit-ui Feature 5: feature-flag map. Controls per-feature affordances —
     // SOC-2 section visibility, deep-export scope. Fetched once on mount; degrades
     // gracefully (all flags default to false) when the server is old.
     let feature_flags_res = use_resource(fetch_feature_flags);
     let feature_flags = feature_flags_res.read().clone().unwrap_or_default();
-    // Live progress for an async job: (passes done, passes total, findings so far).
-    let mut job_progress = use_signal(|| Option::<(usize, usize, usize, usize)>::None);
-    // Live DETERMINISTIC-pass progress (floor + preview tools), rendered above the AI
-    // agent-activity drawer. Primary progress view in deterministic-only mode (no AI drawer).
-    let mut det_progress = use_signal(|| Option::<DetProgressView>::None);
-    // Background-job FAILURE message (silent-death fix): set by `poll_job` when a job ends
-    // `failed` or vanishes mid-poll. Rendered by `ScanJobFailedBanner`, UNCONDITIONALLY —
-    // not gated on a report existing, since a failed job never produces one.
-    let mut job_failed_message = use_signal(|| Option::<String>::None);
-    // The rule file a refused start names (#816), for the failure banner's Show.
-    let job_failed_rule_file = use_signal(|| Option::<RuleFileProblemView>::None);
     // The Rules screen's band for the same file: a later start clears it too.
     let rule_file_focus = try_consume_context::<RuleFileFocus>();
-    // The in-flight async job id (app-scope, survives navigation). RESUME: if a job was
-    // already running when this view (re)mounted, re-attach the poll instead of losing it.
-    let mut active_audit_job = use_context::<Signal<Option<String>>>();
     // The audited repos whose source was deleted from this machine: audit, apply and open-PR
     // all need the source on disk, so they switch off and say why.
     let scan_blocked = crate::source_ui::use_scan_block()
         .and_then(|b| camerata_ui_core::readiness::scan_block_for(&b, &report.repos));
-    let scan_idle_ms = use_signal(|| Option::<u128>::None);
-    // Captured HERE, in the component's render body, where `LoadingCount` context resolution is
-    // guaranteed — never resolved from inside `poll_job`'s own body, which runs detached inside
-    // this `use_future`'s async block (see the BOMBE-SILENT-MISS note on `poll_job`).
-    let loading_count = use_context::<crate::loading::LoadingCount>();
     // "Run what remains": the plan is fetched first and shown with its estimate; confirming
     // starts the resume job and polls it with the Bombe held for the whole run.
     let mut resume_plan_shown = use_signal(|| Option::<ResumePlanView>::None);
@@ -132,116 +125,11 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
             }
         });
     });
-    // The cost panel: the run's checkpoint from the polled job, and where the operator stands on
-    // approving a pause. The run resumes only from the confirming click (`resume_on_approval`).
-    let mut cost_checkpoint = use_signal(|| Option::<CostCheckpoint>::None);
-    let mut approve_step = use_signal(ApproveStep::default);
-    let on_approve_confirm = EventHandler::new(move |()| {
-        let (Some(cp), Some(run_id)) = (
-            cost_checkpoint.peek().clone(),
-            audit.peek().as_ref().and_then(|a| a.run_id.clone()),
-        ) else {
-            return;
-        };
-        let step = *approve_step.peek();
-        forget_job_failure(job_failed_message, job_failed_rule_file, rule_file_focus);
-        auditing.set(true);
-        cost_checkpoint.set(None);
-        approve_step.set(ApproveStep::Pause);
-        let paused = cp.clone();
-        spawn(async move {
-            let result = run_what_remains(
-                loading_count,
-                || async move {
-                    match resume_on_approval(step, &cp, &run_id, |id, usd| async move {
-                        resume_start_at(&id, Some(usd)).await
-                    })
-                    .await
-                    {
-                        Some(started) => started,
-                        None => Err("the approval was not confirmed".to_string()),
-                    }
-                },
-                |jid| async move {
-                    active_audit_job.set(Some(jid.clone()));
-                    poll_job(
-                        jid,
-                        audit,
-                        auditing,
-                        job_progress,
-                        det_progress,
-                        cost_checkpoint,
-                        active_audit_job,
-                        scan_idle_ms,
-                        job_failed_message,
-                        job_failed_rule_file,
-                        loading_count,
-                    )
-                    .await;
-                },
-            )
-            .await;
-            if let Err(why) = result {
-                // The run is still paused: keep the pause on screen beside the reason.
-                cost_checkpoint.set(Some(paused));
-                auditing.set(false);
-                job_failed_message.set(Some(why));
-            }
-        });
-    });
+    // The run resumes from a pause at the spend limit only from the confirming click.
+    let on_approve_confirm = EventHandler::new(move |()| session.approve());
     let on_resume = EventHandler::new(move |(run_id, limit): (String, Option<f64>)| {
         resume_plan_shown.set(None);
-        forget_job_failure(job_failed_message, job_failed_rule_file, rule_file_focus);
-        cost_checkpoint.set(None);
-        approve_step.set(ApproveStep::default());
-        auditing.set(true);
-        spawn(async move {
-            let result = run_what_remains(
-                loading_count,
-                || async move { resume_start_at(&run_id, limit).await },
-                |jid| async move {
-                    active_audit_job.set(Some(jid.clone()));
-                    poll_job(
-                        jid,
-                        audit,
-                        auditing,
-                        job_progress,
-                        det_progress,
-                        cost_checkpoint,
-                        active_audit_job,
-                        scan_idle_ms,
-                        job_failed_message,
-                        job_failed_rule_file,
-                        loading_count,
-                    )
-                    .await;
-                },
-            )
-            .await;
-            if let Err(why) = result {
-                auditing.set(false);
-                job_failed_message.set(Some(why));
-            }
-        });
-    });
-    use_future(move || async move {
-        if let Some(jid) = active_audit_job.peek().clone() {
-            auditing.set(true);
-            poll_job(
-                jid,
-                audit,
-                auditing,
-                job_progress,
-                det_progress,
-                cost_checkpoint,
-                active_audit_job,
-                scan_idle_ms,
-                job_failed_message,
-                job_failed_rule_file,
-                loading_count,
-            )
-            .await;
-        }
+        session.resume(run_id, limit);
     });
     // Selected-rule count, set by ProposedRulesTable and read here for the cost estimate
     // (the estimate also depends on the model + mode pickers, which live in this component).
@@ -548,7 +436,6 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
     // On mount, rehydrate this scan's audit / selection / dispositions / view from the saved
     // draft (only when it's the SAME scan). The `draft_loaded` gate keeps the save effect from
     // overwriting the draft with initial (un-rehydrated) state before the restore runs.
-    let mut audit_w = audit;
     let mut repo_selection_w = repo_selection;
     let dispositions_w = dispositions;
     let mut chosen_w = chosen;
@@ -637,9 +524,7 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
                             );
                         }
                         review_restore.restore(d.review_log.clone());
-                        if d.audit.is_some() {
-                            audit_w.set(d.audit);
-                        }
+                        session.restore_report(d.audit);
                         if !d.repo_selection.is_empty() {
                             repo_selection_w.set(d.repo_selection);
                         }
@@ -677,9 +562,11 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
         let review_save = review.clone();
         let save_queue = save_queue.clone();
         let decision_bridge_save = decision_bridge.clone();
+        let mut newest_rev = use_hook(|| CopyValue::new(0u32));
         use_effect(move || {
             // Track every persisted slice so the effect re-runs on any change.
             let audit_v = audit.read().clone();
+            let report_rev = session.report_rev();
             let sel = repo_selection.read().clone();
             let cho = chosen.read().clone();
             let cust = custom_rules.read().clone();
@@ -759,8 +646,14 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
             };
             if save_draft {
                 let queue = save_queue.clone();
+                // Which report the draft being sent holds: this one's first, then the newest
+                // waiting one's (the queue sends that next).
+                newest_rev.set(report_rev);
+                let mut sent_rev = report_rev;
                 spawn(async move {
                     save_onboarding_draft_ordered(&queue, draft, || {
+                        session.report_saved(sent_rev);
+                        sent_rev = newest_rev();
                         // Stamp the local time so the UI can show "auto-saved at HH:MM:SS".
                         last_saved.set(Some(
                             chrono::Local::now().format("%-I:%M:%S %p").to_string(),
@@ -1568,7 +1461,6 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
                                 return;
                             };
                             preflight.set(None);
-                            audit.set(None);
                             // Decisions are the server's and carry across a re-audit by site key
                             // (an exact match keeps its decision; a moved or new site is
                             // Unresolved because its key is not in the map). The map is NOT
@@ -1576,56 +1468,7 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
                             // undoing every decision.
                             triage_view.set(TriageState::Unresolved);
                             detail_finding.set(None);
-                            job_progress.set(None);
-                            det_progress.set(None);
-                            cost_checkpoint.set(None);
-                            approve_step.set(ApproveStep::default());
-                            // Clear any PREVIOUS run's failure banner — a fresh scan starting
-                            // is not itself a failure, and a stale message here would look
-                            // like this new run already failed before it even began.
-                            forget_job_failure(job_failed_message, job_failed_rule_file, rule_file_focus);
-                            auditing.set(true);
-                            {
-                                // Async job: submit, record the id (app-scope, so a later
-                                // mount can resume), then poll. The server runs it decoupled
-                                // from any single request.
-                                let mut active_audit_job = active_audit_job;
-                                // `loading_count` was captured in the component's render body
-                                // (see its `use_context` above) — NOT resolved from context in
-                                // here, since this closure body runs inside a detached `spawn`
-                                // where that resolution is unreliable (BOMBE-SILENT-MISS note on
-                                // `poll_job`). `LoadingCount` is `Copy`, so capturing it in this
-                                // `move` closure and again in the inner `spawn` below is just two
-                                // cheap copies of the same signal, same as `job_progress` etc.
-                                let loading_count = loading_count;
-                                spawn(async move {
-                                    let _guard = crate::loading::LoadingGuard::from_count(loading_count);
-                                    let Some(jid) = audit_job_start(&p.repos, &p.rules, &p.exec_mode, p.incremental, p.deep, p.run_ai_review, p.run_deterministic, p.max_cost_usd).await else {
-                                        auditing.set(false);
-                                        job_failed_message.set(Some(
-                                            "Could not start the background scan (the request \
-                                             to submit it failed). Please retry."
-                                                .to_string(),
-                                        ));
-                                        return;
-                                    };
-                                    active_audit_job.set(Some(jid.clone()));
-                                    poll_job(
-                                        jid,
-                                        audit,
-                                        auditing,
-                                        job_progress,
-                                        det_progress,
-                                        cost_checkpoint,
-                                        active_audit_job,
-                                        scan_idle_ms,
-                                        job_failed_message,
-                                        job_failed_rule_file,
-                                        loading_count,
-                                    )
-                                    .await;
-                                });
-                            }
+                            session.start(p);
                         },
                     }
                 }
