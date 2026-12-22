@@ -834,7 +834,7 @@
     #text(size: 9pt, fill: ink_soft)[#d.dependency_snapshot.more_line]
   ]
   #if d.dependency_snapshot.upgrades.len() > 0 [
-    #block(above: 8pt, below: 4pt)[*Upgrades to make*]
+    #block(above: 8pt, below: 4pt)[*Dependency fixes*]
     #for line in d.dependency_snapshot.upgrades [
       - #text(size: 9pt)[#line]
     ]

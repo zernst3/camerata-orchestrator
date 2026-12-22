@@ -4241,7 +4241,7 @@ upgrades a parent whose fixed release is not looked up, it adds "Version change 
 release notes before upgrading.". When an upgrade has neither, it stays within one major version.
 With several versions installed, one that crosses a major version is enough for the major sentence.
 You read the same words on the fix in Review, in the workbook's Fix plan and in the PDF's
-Dependencies section under "Upgrades to make", and `json/inspection.json` has them as
+Dependencies section under "Dependency fixes", and `json/inspection.json` has them as
 `current_version`, `target_version`, `version_change` and `advisories_closed`. The inspection does
 not check whether an upgrade breaks your code. An inspection saved by an earlier version shows the
 versions in its fix names after `--recheck-saved`. Your decisions stay on the same advisories. A

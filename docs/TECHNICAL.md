@@ -9216,7 +9216,7 @@ A direct, package, refresh and override action compare the package's own version
 
 - the review screen: the label and the summary of the Fix and of its rule group (`write_texts`);
 - the workbook and the tickets: the label in the Fix's name and the note at the end of its What to do cell, with no new sheet and no new column;
-- the PDF: the Dependencies section lists every upgrade of the plan under "Upgrades to make" (`dependency_snapshot.upgrades`, "LABEL. NOTE", with the repo first when the project has several), in plan order. It prints at most `PDF_MAX_DEPENDENCY_UPGRADES` (150) and then says how many more the Fix plan holds;
+- the PDF: the Dependencies section lists every dependency Fix of the plan under "Dependency fixes", a package no release fixes included (`dependency_snapshot.upgrades`, "LABEL. NOTE", with the repo first when the project has several), in plan order. It prints at most `PDF_MAX_DEPENDENCY_UPGRADES` (150) and then says how many more the Fix plan holds;
 - `json/inspection.json`: each dependency entry of `fixes` has `current_version`, `target_version`, `version_change` and `advisories_closed`. A Fix that moves several packages names each one in the first two ("minimist 1.2.0, qs 6.0.1"). `target_version` and `version_change` are left out when there is none, `advisories_closed` is 0 when no release fixes the package, and no other Fix has any of the four.
 
 The versions are read from the rows at export time and the label from the stored tree. An inspection saved by an earlier build and exported without a recheck therefore has the note and the JSON keys beside its old label, until `--recheck-saved` writes the new one. Whether an upgrade breaks the project's code is not checked.

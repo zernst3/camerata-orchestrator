@@ -220,6 +220,12 @@ async fn every_surface_states_the_same_versions_and_sentences() {
         None
     };
 
+    // A package with no fixed version is in the list too, so its heading promises no upgrade.
+    if let Some(printed) = &printed {
+        assert!(printed.contains("Dependencyfixes"), "the list's heading");
+        assert!(!printed.contains("Upgradestomake"), "the list's heading");
+    }
+
     for (repo, label, note) in want() {
         assert!(
             plan.iter()
