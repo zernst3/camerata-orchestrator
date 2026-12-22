@@ -42,6 +42,8 @@ pub(in crate::cockpit) fn StoryAuthoringPanel(
     let mut message = use_signal(String::new);
     let mut sending = use_signal(|| false);
     let mut publishing = use_signal(|| false);
+    // The last publish refusal, for the key-value check offered under the button (#1006).
+    let mut publish_refusal = use_signal(String::new);
 
     // ── Send model selector (mirrors the investigation control) ─────────────────
     // The model option list (same source the run controls use) and the chosen model for
@@ -337,6 +339,7 @@ pub(in crate::cockpit) fn StoryAuthoringPanel(
                                     let mut uows_refresh = uows_refresh;
                                     let toasts = toasts;
                                     publishing.set(true);
+                                    publish_refusal.set(String::new());
                                     spawn(async move {
                                         match post_publish(&id, &repo).await {
                                             PublishOutcome::Ok => {
@@ -351,6 +354,7 @@ pub(in crate::cockpit) fn StoryAuthoringPanel(
                                                 sel.set(GovDevSel::Uow(id.clone()));
                                             }
                                             PublishOutcome::Rejected(reason) => {
+                                                publish_refusal.set(reason.clone());
                                                 crate::toast::push_toast(
                                                     toasts,
                                                     crate::toast::ToastKind::Warning,
@@ -373,6 +377,7 @@ pub(in crate::cockpit) fn StoryAuthoringPanel(
                         }
                     }
                     p { class: "section-hint", "Creates a GitHub issue from the draft and links this Unit of Work to it." }
+                    crate::delivery_notice::key_value_offer::KeyValueSendOffer { text: publish_refusal() }
                 }
             }
         }

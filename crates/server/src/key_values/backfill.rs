@@ -9,17 +9,20 @@
 //! a run ([`super::RunKeyValues`], [`super::record_unread_files`]), and saves the record in the
 //! same place a run does: the ledger of the saved report.
 //!
-//! Fail closed: the check reads a repository only when it is the code the inspection read. A
-//! repository with no folder on this machine, one that cannot be read, one whose commit is not the
-//! one the inspection saved, or one with uncommitted changes (then or now) refuses the whole
-//! check, naming the repository and the problem. Nothing is written unless every repository was
-//! read: the record is all of them or none, and the export stays refused.
+//! Fail closed: the check reads a repository only as the inspection read it. A folder that
+//! stands at the saved commit with no uncommitted change is read where it is. Any other folder's
+//! repository is read at the saved commit from git objects ([`super::history`]). A repository with
+//! no folder on this machine, one that cannot be read, one whose history no longer holds the
+//! commit, or one the inspection read with uncommitted changes refuses the whole check, naming the
+//! repository and the problem. Nothing is written unless every repository was read: the record is
+//! all of them or none, and the export stays refused.
 
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
+use super::history::{self, Unread};
 use super::{KeyValueRecord, RunKeyValues};
 use crate::onboard::scope::ScanScope;
 use crate::onboard::secret_only::SecretOnlyClass;
@@ -169,6 +172,7 @@ impl SavedExclusions {
                     self.named, self.total
                 ),
                 final_sentence: true,
+                keeps: Keeps::Perhaps,
             }
         })
     }
@@ -277,6 +281,7 @@ impl WalkReach {
                 repo: None,
                 problem: cannot_tell_left_out(self.left_out),
                 final_sentence: true,
+                keeps: Keeps::Perhaps,
             });
         }
         SecretOnlyClass::ALL.into_iter().find_map(|class| {
@@ -322,7 +327,35 @@ pub struct BackfillRefusal {
     /// True when `problem` is the whole sentence: an inspection no check can ever make the
     /// record for, whose only way out is a new inspection ([`no_free_way_out`]).
     pub final_sentence: bool,
+    pub keeps: Keeps,
 }
+
+/// What keeps an inspection without a record after a refusal, which decides what else the
+/// operator is told ([`DELETE_WAY_OUT`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Keeps {
+    /// Something the operator can put right: then the check works.
+    UntilPutRight,
+    /// What the inspection saved: no check of it can ever make the record.
+    Always,
+    /// The commit is gone from the folder's history: only deleting the inspection is left.
+    CommitGone,
+    /// A list or setting that may or may not have changed: if it did not, nothing can be put
+    /// right.
+    Perhaps,
+}
+
+/// What a named inspection's refusal adds when it may never be checked ([`Keeps::Perhaps`]).
+pub const DELETE_IF_NOT_PUT_RIGHT: &str = "If it cannot be put right, delete the inspection: \
+                                           Delete project and all its data, on the Projects \
+                                           list, removes it with everything else the project \
+                                           holds.";
+
+/// The way out left for an inspection no check can record. Camerata has no delete for one
+/// inspection alone, so the sentence names the delete that removes it.
+pub const DELETE_WAY_OUT: &str = "The one way out is to delete the inspection: Delete project and \
+                                  all its data, on the Projects list, removes it with everything \
+                                  else the project holds.";
 
 /// The product owner's sentence (PR 1017 ruling) for an inspection that cannot be checked at all,
 /// because what it read cannot be proved to be the code here: it saved no commit for `repo`, or it
@@ -342,6 +375,7 @@ impl BackfillRefusal {
             repo: Some(repo.to_string()),
             problem: problem.into(),
             final_sentence: false,
+            keeps: Keeps::UntilPutRight,
         }
     }
 
@@ -350,6 +384,7 @@ impl BackfillRefusal {
             repo: None,
             problem: problem.into(),
             final_sentence: false,
+            keeps: Keeps::UntilPutRight,
         }
     }
 
@@ -359,6 +394,7 @@ impl BackfillRefusal {
             repo: Some(repo.to_string()),
             problem: no_free_way_out(&how, repo),
             final_sentence: true,
+            keeps: Keeps::Always,
         }
     }
 }
@@ -405,25 +441,28 @@ pub async fn check_saved_inspection(
         ));
     }
     // Every repository is the code the inspection read, or nothing is read at all.
-    let mut checked: Vec<(String, PathBuf, String, &BackfillSource)> = Vec::new();
+    let mut checked: Vec<(String, ReadFrom, String, &BackfillSource)> = Vec::new();
     for source in &sources {
-        let (dir, sha) = verify(source).await?;
-        checked.push((source.saved.repo.trim().to_string(), dir, sha, source));
+        let (from, sha) = verify(source).await?;
+        checked.push((source.saved.repo.trim().to_string(), from, sha, source));
     }
     let mut run = RunKeyValues::start();
     // The two byte budgets of the run's secret search, spent across repositories in order.
     let mut used = (0u64, 0u64);
     let mut reached = WalkReach::default();
-    for (repo, dir, sha, source) in &checked {
-        reached.add(read_repo(&mut run, repo, dir.clone(), scope, source, &mut used).await?);
-        // A checkout that moved while it was read: what was read may be neither commit.
-        let (now, _) = crate::onboard::capture_audited_ref(repo, dir).await;
-        if now.sha.as_deref() != Some(sha.as_str()) || now.dirty {
-            return Err(BackfillRefusal::of(
-                repo,
-                "its checkout changed while the check read it; try again once it is back at the \
-                 commit the inspection read",
-            ));
+    for (repo, from, sha, source) in &checked {
+        reached.add(read_repo(&mut run, repo, from, sha, scope, source, &mut used).await?);
+        // A folder that moved while it was read: what was read may be neither commit. A commit
+        // read from history cannot move.
+        if let ReadFrom::Folder(dir) = from {
+            let (now, _) = crate::onboard::capture_audited_ref(repo, dir).await;
+            if now.sha.as_deref() != Some(sha.as_str()) || now.dirty {
+                return Err(BackfillRefusal::of(
+                    repo,
+                    "its checkout changed while the check read it; try again once it is back at \
+                     the commit the inspection read",
+                ));
+            }
         }
     }
     // Counts only, never paths or contents: what the walk dropped is not named.
@@ -452,9 +491,18 @@ pub async fn check_saved_inspection(
     }
 }
 
-/// The commit a repository's folder must be at: the one the inspection saved, read with no
-/// uncommitted change then or now. Returns the folder and that commit.
-async fn verify(source: &BackfillSource) -> Result<(PathBuf, String), BackfillRefusal> {
+/// Where one repository is read from.
+#[derive(Debug)]
+enum ReadFrom {
+    /// Its folder, which stands at the saved commit with no uncommitted change.
+    Folder(PathBuf),
+    /// The saved commit in the history of its folder's repository.
+    History(PathBuf),
+}
+
+/// Where a repository is read from, and the commit the inspection saved. The inspection must have
+/// saved a commit and read no uncommitted change: nothing else can show what it read.
+async fn verify(source: &BackfillSource) -> Result<(ReadFrom, String), BackfillRefusal> {
     let repo = source.saved.repo.trim();
     let Some(saved_sha) = source.saved.sha.clone() else {
         return Err(BackfillRefusal::never_checkable(
@@ -495,24 +543,12 @@ async fn verify(source: &BackfillSource) -> Result<(PathBuf, String), BackfillRe
             format!("its commit cannot be read ({})", why.trim_end_matches('.')),
         ));
     };
-    if now_sha != saved_sha {
-        return Err(BackfillRefusal::of(
-            repo,
-            format!(
-                "it is now at commit {} and the inspection read {}; check out {} and try again",
-                short(&now_sha),
-                short(&saved_sha),
-                short(&saved_sha)
-            ),
-        ));
-    }
-    if now.dirty {
-        return Err(BackfillRefusal::of(
-            repo,
-            "it has uncommitted changes now; commit them or set them aside and try again",
-        ));
-    }
-    Ok((dir, saved_sha))
+    let from = if now_sha == saved_sha && !now.dirty {
+        ReadFrom::Folder(dir)
+    } else {
+        ReadFrom::History(dir)
+    };
+    Ok((from, saved_sha))
 }
 
 /// A commit as people read it: its first 7 characters.
@@ -530,6 +566,34 @@ fn state_name(record: &KeyValueRecord) -> &'static str {
     }
 }
 
+/// The refusal for a commit that was not copied from git history.
+fn history_refusal(repo: &str, sha: &str, why: Unread) -> BackfillRefusal {
+    let commit = short(sha);
+    match why {
+        Unread::Gone => BackfillRefusal {
+            keeps: Keeps::CommitGone,
+            ..BackfillRefusal::of(
+                repo,
+                format!(
+                    "the commit {commit} it read is no longer in the git history of its folder (a \
+                     rewritten history or a shallow clone), so the code cannot be read again"
+                ),
+            )
+        },
+        Unread::NotHeld(what) => BackfillRefusal::of(
+            repo,
+            format!(
+                "{what}; bring its folder to commit {commit} with no uncommitted change and try \
+                 again"
+            ),
+        ),
+        Unread::Failed(why) => BackfillRefusal::of(
+            repo,
+            format!("its commit {commit} cannot be read from its history ({why})"),
+        ),
+    }
+}
+
 /// Record every key value of one repository the way a run does: the walk the inspection reads
 /// with ([`crate::onboard::files::read_local_repo_files`]), every file it reads, its reference
 /// and long-line files and its TOML files too deep to parse, then the over-limit, generated, build output, vendored and lockfiles by
@@ -541,7 +605,8 @@ fn state_name(record: &KeyValueRecord) -> &'static str {
 async fn read_repo(
     run: &mut RunKeyValues,
     repo: &str,
-    dir: PathBuf,
+    from: &ReadFrom,
+    sha: &str,
     scope: &ScanScope,
     source: &BackfillSource,
     used: &mut (u64, u64),
@@ -550,11 +615,31 @@ async fn read_repo(
     let excluded_then = source.excluded_then.clone();
     let part = run.part();
     let (repo_name, mut spent) = (repo.to_string(), *used);
+    let (dir, from_history, sha) = match from {
+        ReadFrom::Folder(dir) => (dir.clone(), false, sha.to_string()),
+        ReadFrom::History(dir) => (dir.clone(), true, sha.to_string()),
+    };
     let joined = tokio::task::spawn_blocking(move || {
-        let extracted =
-            crate::onboard::files::read_local_repo_files(&dir, &repo_scope).map_err(|e| {
-                BackfillRefusal::of(&repo_name, format!("it could not be read ({e:#})"))
-            })?;
+        // The copy of a commit lives until the whole repository has been read.
+        let mut copy = if from_history {
+            Some(
+                history::copy_commit(&dir, &sha, &repo_name)
+                    .map_err(|why| history_refusal(&repo_name, &sha, why))?,
+            )
+        } else {
+            None
+        };
+        let dir = copy
+            .as_ref()
+            .map_or(dir.as_path(), history::CommitCopy::root)
+            .to_path_buf();
+        let extracted = match copy.as_mut() {
+            Some(copy) => {
+                crate::onboard::files::read_committed_files(&dir, copy.take_tracked(), &repo_scope)
+            }
+            None => crate::onboard::files::read_local_repo_files(&dir, &repo_scope),
+        }
+        .map_err(|e| BackfillRefusal::of(&repo_name, format!("it could not be read ({e:#})")))?;
         if let Some(why) = &extracted.git_read_failure {
             return Err(BackfillRefusal::of(
                 &repo_name,
@@ -593,6 +678,7 @@ async fn read_repo(
                 &mut spent,
             );
         }
+        drop(copy);
         Ok((extracted, part, spent, searched))
     })
     .await;
@@ -645,3 +731,7 @@ mod guard_tests;
 #[cfg(test)]
 #[path = "backfill_reach_tests.rs"]
 mod reach_tests;
+
+#[cfg(test)]
+#[path = "backfill_history_tests.rs"]
+mod history_tests;

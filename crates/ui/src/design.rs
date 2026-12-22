@@ -1160,6 +1160,7 @@ fn DesignNodeAuthorPanel(
                         }
                         if !pub_msg().is_empty() {
                             p { class: "ws-hint", "{pub_msg}" }
+                            crate::delivery_notice::key_value_offer::KeyValueSendOffer { text: pub_msg() }
                         }
                     }
                 }

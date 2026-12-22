@@ -894,7 +894,6 @@ pub(crate) fn is_binary_type_key(type_key: &str) -> bool {
 }
 
 /// Whether `path` is an image, a font or another binary file ([`BINARY_TYPES`]).
-#[cfg(test)]
 pub(crate) fn is_binary_type(path: &str) -> bool {
     is_binary_type_key(&type_key(path))
 }
@@ -1517,6 +1516,24 @@ pub(crate) fn read_local_repo_files_capped(
     }
 }
 
+/// [`read_local_repo_files`] of a folder that holds a commit's files without its repository (the
+/// key-value check's copy of a commit, #1005): the same walk, with `tracked` in place of the
+/// index, its ignore rules applied as in a repository.
+pub(crate) fn read_committed_files(
+    root: &std::path::Path,
+    tracked: TrackedPaths,
+    scope: &RepoScope,
+) -> anyhow::Result<ExtractedRepo> {
+    walk_with_ignore_rules(
+        root,
+        &extra_exclude_dirs(),
+        HARD_CAP_FILES,
+        scope,
+        Ok(Some(tracked)),
+        false,
+    )
+}
+
 /// Where the walk puts each admissible (non-noise, auditable) file: read into `files`, or
 /// named in `oversize` / `beyond_cap` when it is not read. Every admissible file lands in
 /// exactly one of the three, so nothing the scan would have audited is dropped silently (H4).
@@ -2088,6 +2105,20 @@ fn read_local_repo_files_gitignore(
     cap: usize,
     scope: &RepoScope,
 ) -> anyhow::Result<ExtractedRepo> {
+    let tracked = git_tracked_files(root);
+    walk_with_ignore_rules(root, extra_dirs, cap, scope, tracked, true)
+}
+
+/// The walk of [`read_local_repo_files_gitignore`] with the tracked files given, and whether
+/// `root` is in a repository.
+fn walk_with_ignore_rules(
+    root: &std::path::Path,
+    extra_dirs: &[String],
+    cap: usize,
+    scope: &RepoScope,
+    tracked: Result<Option<TrackedPaths>, String>,
+    in_repository: bool,
+) -> anyhow::Result<ExtractedRepo> {
     let mut sink = WalkSink::new(extra_dirs, cap, scope);
     let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
     // The shown names of walked paths that are not UTF-8 (GitHub #360). `git ls-files` names a
@@ -2103,6 +2134,10 @@ fn read_local_repo_files_gitignore(
         .git_exclude(true)
         .ignore(true)
         .hidden(false)
+        // A copy of a commit is no repository: its ignore files still apply, and no folder
+        // above it has a say.
+        .require_git(in_repository)
+        .parents(in_repository)
         // Walk in path order, so which files survive a cap is the same on every filesystem.
         .sort_by_file_path(|a, b| a.cmp(b))
         .build();
@@ -2173,7 +2208,7 @@ fn read_local_repo_files_gitignore(
     // answer is never taken for the whole one in silence. It runs past the cap too, so a
     // tracked file beyond the cap is named like any other.
     {
-        let tracked = match git_tracked_files(root) {
+        let tracked = match tracked {
             Ok(tracked) => tracked,
             Err(why) => {
                 sink.git_read_failure = Some(why);
@@ -2289,7 +2324,7 @@ pub(crate) fn git_tracked_files(root: &std::path::Path) -> Result<Option<Tracked
 /// The displayed form of a path that is not UTF-8: the valid parts as text (backslash to slash,
 /// as for every path), each invalid byte as an uppercase hex escape (`caf\xE9.py`). Lossless, so
 /// two names that differ in one byte read differently.
-pub(super) fn display_non_utf8_path(raw: &[u8]) -> String {
+pub(crate) fn display_non_utf8_path(raw: &[u8]) -> String {
     use std::fmt::Write as _;
     let mut out = String::new();
     for chunk in raw.utf8_chunks() {
@@ -2303,7 +2338,7 @@ pub(super) fn display_non_utf8_path(raw: &[u8]) -> String {
 
 /// What `git ls-files -z` listed: the paths that decode, and the paths that do not (shown as
 /// [`display_non_utf8_path`] gives them).
-#[derive(Default)]
+#[derive(Debug, Default)]
 pub(crate) struct TrackedPaths {
     pub(crate) text: Vec<String>,
     pub(crate) not_utf8: Vec<String>,

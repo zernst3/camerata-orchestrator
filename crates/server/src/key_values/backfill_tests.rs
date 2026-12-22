@@ -137,6 +137,20 @@ impl Saved {
         let resp = super::super::check_route::check_key_values(
             axum::extract::State(self.state.clone()),
             axum::extract::Path(self.project_id.clone()),
+            axum::extract::Query(Default::default()),
+        )
+        .await;
+        body_of(resp).await
+    }
+
+    /// Post the check of the saved inspection with the id `inspection`.
+    pub(super) async fn check_of(&self, inspection: &str) -> (StatusCode, String) {
+        let resp = super::super::check_route::check_key_values(
+            axum::extract::State(self.state.clone()),
+            axum::extract::Path(self.project_id.clone()),
+            axum::extract::Query(crate::served_inspection::InspectionQuery {
+                inspection: Some(inspection.to_string()),
+            }),
         )
         .await;
         body_of(resp).await
@@ -446,27 +460,57 @@ pub(super) async fn assert_refused_for_the_repo_and_nothing_written(
 
 #[tokio::test]
 #[serial_test::serial(process_env)]
-async fn a_repository_at_another_commit_refuses_and_writes_nothing() {
-    let saved = Saved::new(&files_with_a_key(&wallet_hex_key(31)));
-    // The client's code moved on after the inspection.
+async fn a_repository_that_moved_on_is_checked_at_the_inspections_commit() {
+    let key = wallet_hex_key(31);
+    let saved = Saved::new(&files_with_a_key(&key));
+    // The client's code moved on after the inspection, and the key left it.
+    git(&saved.checkout, &["rm", "-q", "src/payout/signer.ts"]);
     write(&saved.checkout, "src/later.ts", "export const later = 1;\n");
     git(&saved.checkout, &["add", "-A"]);
     git(&saved.checkout, &["commit", "-q", "-m", "Later work"]);
-    assert_refused_and_nothing_written(&saved, "is now at commit").await;
+    let now = git(&saved.checkout, &["rev-parse", "HEAD"]);
+
+    let (status, body) = saved.check().await;
+
+    assert_eq!(status, StatusCode::OK, "the check answered: {body}");
+    let origins = origins(&saved.record_on_disk());
+    assert!(
+        origins.iter().any(|o| o.contains("src/payout/signer.ts")),
+        "the key of the inspection's commit is not recorded: {origins:?}"
+    );
+    // Read from git objects: the folder stands where it stood.
+    assert_eq!(git(&saved.checkout, &["rev-parse", "HEAD"]), now);
+    assert_eq!(git(&saved.checkout, &["status", "--porcelain"]), "");
 }
 
 #[tokio::test]
 #[serial_test::serial(process_env)]
-async fn a_repository_with_uncommitted_changes_refuses_and_writes_nothing() {
-    let key = wallet_hex_key(32);
+async fn a_repository_with_uncommitted_changes_is_checked_at_the_inspections_commit() {
+    let (key, later) = (wallet_hex_key(32), wallet_hex_key(37));
     let saved = Saved::new(&files_with_a_key(&key));
-    // The key is taken out of the file but not committed: reading the folder would miss it.
-    write(
-        &saved.checkout,
-        "src/payout/signer.ts",
-        "export const signer = null;\n",
+    // The key is taken out of the file and another is written, neither committed.
+    let changed = format!("export const signer = \"{later}\";\n");
+    write(&saved.checkout, "src/payout/signer.ts", &changed);
+
+    let (status, body) = saved.check().await;
+
+    assert_eq!(status, StatusCode::OK, "the check answered: {body}");
+    let KeyValueRecord::Recorded { set, .. } = saved.record_on_disk() else {
+        panic!("not recorded");
+    };
+    assert!(
+        !set.find_in(&key).is_empty(),
+        "the committed key is not recorded"
     );
-    assert_refused_and_nothing_written(&saved, "uncommitted changes").await;
+    assert!(
+        set.find_in(&later).is_empty(),
+        "a change that was never committed was recorded"
+    );
+    assert_eq!(
+        std::fs::read_to_string(saved.checkout.join("src/payout/signer.ts")).expect("read"),
+        changed,
+        "the check changed the folder"
+    );
 }
 
 #[tokio::test]
@@ -801,15 +845,23 @@ async fn no_found_value_is_printed_or_logged_by_the_check_or_its_refusals() {
     assert_eq!(status, StatusCode::OK);
     let (status, after) = saved.triage_log().await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
-    // A refused check: the checkout moved on.
+    // The checkout moved on: read from history this time.
     write(&saved.checkout, "src/later.ts", "export const later = 1;\n");
     git(&saved.checkout, &["add", "-A"]);
     git(&saved.checkout, &["commit", "-q", "-m", "Later work"]);
+    let (status, from_history) = saved.check().await;
+    assert_eq!(status, StatusCode::OK);
+    // A refused check: the history was rewritten.
+    std::fs::remove_dir_all(saved.checkout.join(".git")).expect("removed");
+    git(&saved.checkout, &["init", "-q", "-b", "main"]);
+    git(&saved.checkout, &["add", "-A"]);
+    git(&saved.checkout, &["commit", "-q", "-m", "A new history"]);
     let (status, refused) = saved.check().await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
 
     assert_holds_none("the export's refusal before the check", &before, &forms);
     assert_holds_none("the check's answer", &checked, &forms);
+    assert_holds_none("the check's answer from history", &from_history, &forms);
     assert_holds_none("the sweep's refusal after the check", &after, &forms);
     assert_holds_none("the refused check's answer", &refused, &forms);
     let logged = String::from_utf8_lossy(&log.0.lock().expect("log")).into_owned();

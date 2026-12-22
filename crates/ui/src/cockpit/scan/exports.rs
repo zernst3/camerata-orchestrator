@@ -25,7 +25,15 @@ pub(in crate::cockpit) fn opened_inspection() -> Option<String> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(in crate::cockpit) struct ExportRefusal {
     pub message: String,
-    pub key_value_check: bool,
+    /// The route of the key-value check the server offered, for the inspection it refused.
+    pub key_value_check: Option<String>,
+}
+
+/// A refusal shown with its action: the server's sentence and the route of its check.
+#[derive(Debug, Clone, PartialEq)]
+pub(in crate::cockpit) struct CheckOffer {
+    pub message: String,
+    pub route: String,
 }
 
 impl ExportRefusal {
@@ -33,7 +41,7 @@ impl ExportRefusal {
     pub(in crate::cockpit) fn plain(e: impl std::fmt::Display) -> Self {
         Self {
             message: e.to_string(),
-            key_value_check: false,
+            key_value_check: None,
         }
     }
 
@@ -46,7 +54,8 @@ impl ExportRefusal {
             .unwrap_or_else(|| fallback.to_string());
         let key_value_check = body
             .as_ref()
-            .is_some_and(|v| v.get("key_value_check").is_some_and(|o| o.is_object()));
+            .and_then(|v| v["key_value_check"]["route"].as_str())
+            .map(String::from);
         Self {
             message,
             key_value_check,
@@ -105,8 +114,7 @@ pub(in crate::cockpit) fn DeepReportExportPanel(project_id: String, soc2_enabled
     // An earlier inspection's deep report is refused by the server: only the latest one is kept.
     let opened = opened_inspection();
     // #1005: the refusal of an inspection with no key-value record, shown with its action.
-    let mut needs_check: Signal<Option<String>> = use_signal(|| None);
-    let check_project = project_id.clone();
+    let mut needs_check: Signal<Option<CheckOffer>> = use_signal(|| None);
 
     rsx! {
         div { class: "deep-export-panel",
@@ -138,7 +146,9 @@ pub(in crate::cockpit) fn DeepReportExportPanel(project_id: String, soc2_enabled
                                 needs_check.set(None);
                                 report_md.set(Some(md));
                             }
-                            Err(r) if r.key_value_check => needs_check.set(Some(r.message)),
+                            Err(ExportRefusal { message, key_value_check: Some(route) }) => {
+                                needs_check.set(Some(CheckOffer { message, route }))
+                            }
                             Err(r) => crate::toast::push_toast(
                                 toasts,
                                 crate::toast::ToastKind::Error,
@@ -150,7 +160,7 @@ pub(in crate::cockpit) fn DeepReportExportPanel(project_id: String, soc2_enabled
                 },
                 if loading() { "Exporting\u{2026}" } else { "Export deep report (Markdown)" }
             }
-            super::key_value_check::KeyValueCheckOffer { project_id: check_project, refusal: needs_check }
+            super::key_value_check::KeyValueCheckOffer { refusal: needs_check }
             if let Some(md) = report_md.read().clone() {
                 div { class: "deep-export-modal-overlay",
                     onclick: move |_| report_md.set(None),
@@ -348,7 +358,7 @@ fn OperatorFiles(
     project_id: String,
     inspection: Option<String>,
     /// The panel's key-value check offer (#1005): a refusal for a missing record lands here.
-    needs_check: Signal<Option<String>>,
+    needs_check: Signal<Option<CheckOffer>>,
 ) -> Element {
     let mut needs_check = needs_check;
     let toasts = use_context::<Signal<Vec<crate::toast::Toast>>>();
@@ -377,7 +387,9 @@ fn OperatorFiles(
                                     );
                                 }
                             }
-                            Err(r) if r.key_value_check => needs_check.set(Some(r.message)),
+                            Err(ExportRefusal { message, key_value_check: Some(route) }) => {
+                                needs_check.set(Some(CheckOffer { message, route }))
+                            }
                             Err(r) => crate::toast::push_toast(
                                 toasts,
                                 crate::toast::ToastKind::Error,
@@ -427,8 +439,7 @@ pub(in crate::cockpit) fn AuditReportExportPanel(
     let mut summary_override = use_signal(String::new);
     // #1005: the refusal of an inspection with no key-value record, shown with its action. The
     // package and the triage log share it: one record serves every export.
-    let mut needs_check: Signal<Option<String>> = use_signal(|| None);
-    let check_project = project_id.clone();
+    let mut needs_check: Signal<Option<CheckOffer>> = use_signal(|| None);
 
     rsx! {
         div { class: "audit-export-panel",
@@ -524,7 +535,9 @@ pub(in crate::cockpit) fn AuditReportExportPanel(
                                         crate::toast::push_toast(toasts, crate::toast::ToastKind::Info, "Product export saved.");
                                     }
                                 }
-                                Err(r) if r.key_value_check => needs_check.set(Some(r.message)),
+                                Err(ExportRefusal { message, key_value_check: Some(route) }) => {
+                                needs_check.set(Some(CheckOffer { message, route }))
+                            }
                                 Err(r) => crate::toast::push_toast(toasts, crate::toast::ToastKind::Error, r.message),
                             }
                             loading.set(false);
@@ -533,7 +546,7 @@ pub(in crate::cockpit) fn AuditReportExportPanel(
                     if loading() { "Exporting\u{2026}" } else { "{heading}" }
                 }
             }
-            super::key_value_check::KeyValueCheckOffer { project_id: check_project, refusal: needs_check }
+            super::key_value_check::KeyValueCheckOffer { refusal: needs_check }
             OperatorFiles { project_id: operator_project, inspection: operator_inspection, needs_check }
         }
     }

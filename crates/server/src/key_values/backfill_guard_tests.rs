@@ -364,14 +364,13 @@ async fn an_unreadable_record_is_replaced_by_the_checks_record_and_the_export_pa
     assert_eq!(status, StatusCode::OK, "the triage log is still refused");
 }
 
-// ── An earlier inspection (#790) is never offered the check: the check reads the latest only ──
+// ── An earlier inspection (#790) is offered the check of that inspection ─────────────────────
 
-/// The triage log of an earlier inspection may be exported (#790), but the check makes the record
-/// of the latest inspection only. A button there would check another inspection and leave this
-/// refusal standing, so the refusal offers none and says why.
+/// The triage log of an earlier inspection may be exported (#790). Its refusal offers the check
+/// of that inspection, not of the latest, and after it the export passes.
 #[tokio::test]
 #[serial_test::serial(process_env)]
-async fn an_earlier_inspection_with_no_record_is_refused_without_the_offer() {
+async fn an_earlier_inspection_with_no_record_is_offered_its_own_check() {
     let saved = Saved::new(&files_with_a_key(&wallet_hex_key(52)));
     let earlier = saved
         .state
@@ -413,7 +412,7 @@ async fn an_earlier_inspection_with_no_record_is_refused_without_the_offer() {
         axum::extract::State(saved.state.clone()),
         axum::extract::Path(saved.project_id.clone()),
         axum::extract::Query(crate::served_inspection::InspectionQuery {
-            inspection: Some(earlier),
+            inspection: Some(earlier.clone()),
         }),
     )
     .await;
@@ -424,22 +423,38 @@ async fn an_earlier_inspection_with_no_record_is_refused_without_the_offer() {
         "the earlier inspection's triage log: {body}"
     );
     let answer: serde_json::Value = serde_json::from_str(&body).expect("json");
-    assert!(
-        answer["key_value_check"].is_null(),
-        "an earlier inspection was offered a check that reads another inspection: {body}"
-    );
-    let message = answer["message"].as_str().expect("a message");
-    assert!(
-        !message.contains(super::ACTION_LABEL),
-        "the sentence sends the operator to a check that cannot help: {message}"
-    );
-    // The product owner's sentence (PR 1017 ruling, round 2), word for word, after the record's.
+    let route = answer["key_value_check"]["route"]
+        .as_str()
+        .unwrap_or_else(|| panic!("no check offered: {body}"));
     assert_eq!(
-        message,
-        "This inspection was saved by a build that did not record the key values its secret \
-         search found, so no export of it can be checked for them yet. The key-value check covers \
-         only the latest inspection of a project, so this earlier inspection cannot be checked \
-         and its exports stay refused. Open the latest inspection to export."
+        route,
+        super::super::check_route::route_for_inspection(&saved.project_id, &earlier)
+    );
+    assert_eq!(
+        answer["message"],
+        format!(
+            "This inspection was saved by a build that did not record the key values its secret \
+             search found, so no export of it can be checked for them yet. {}",
+            crate::key_values::KEY_VALUE_CHECK_WAY_OUT
+        )
+    );
+
+    let (status, body) = saved.check_of(&earlier).await;
+    assert_eq!(status, StatusCode::OK, "the check answered: {body}");
+    let resp = crate::export_triage_log(
+        axum::extract::State(saved.state.clone()),
+        axum::extract::Path(saved.project_id.clone()),
+        axum::extract::Query(crate::served_inspection::InspectionQuery {
+            inspection: Some(earlier),
+        }),
+    )
+    .await;
+    // Past the key-value gate. (This fixture's earlier entry has no saved run, so a later gate
+    // of the export is not this test's subject.)
+    let (_, body) = super::tests::body_of(resp).await;
+    assert!(
+        !body.contains("\"gate\":\"key_values\"") && !body.contains("key_value_check"),
+        "still refused for the key values: {body}"
     );
 }
 

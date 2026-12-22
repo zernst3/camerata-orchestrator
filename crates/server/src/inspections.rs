@@ -34,7 +34,7 @@
 //! acceptable for the dozens of inspections a project realistically accumulates. If histories
 //! reach hundreds, the next step is one file per entry (the atomic rename keeps working).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
@@ -184,6 +184,24 @@ pub struct InspectionStore {
     /// Rule snapshots kept by an in-memory store (digest -> file bytes). A file-backed store keeps
     /// them on disk instead ([`rule_snapshots`]).
     snapshots: Arc<Mutex<BTreeMap<String, Arc<Vec<u8>>>>>,
+    /// Files that did not read when the store opened and could not be moved aside either (they
+    /// still carry their `.json` name). See [`InspectionStore::unread_files`].
+    not_moved: Arc<Mutex<Vec<String>>>,
+    /// The project files this store has read (at open) or written itself since, by name. A
+    /// `*.json` in the folder that is not here was put there while the app runs (restored,
+    /// repaired or copied in): its inspections are not in memory. See
+    /// [`InspectionStore::files_not_read`].
+    read: Arc<Mutex<BTreeSet<String>>>,
+}
+
+/// The suffix a project file that did not read is moved aside to.
+pub const SET_ASIDE_SUFFIX: &str = ".json.corrupt";
+
+fn file_name_of(path: &Path) -> String {
+    path.file_name().map_or_else(
+        || path.display().to_string(),
+        |n| n.to_string_lossy().into_owned(),
+    )
 }
 
 /// One entry by name: what a route needs to know which inspection it serves.
@@ -255,6 +273,8 @@ impl InspectionStore {
     /// reported with `tracing::warn!`.
     pub fn at(dir: PathBuf) -> Self {
         let mut mem: BTreeMap<String, Vec<InspectionEntry>> = BTreeMap::new();
+        let mut not_moved: Vec<String> = Vec::new();
+        let mut loaded: BTreeSet<String> = BTreeSet::new();
         if let Ok(read) = std::fs::read_dir(&dir) {
             let mut files: Vec<PathBuf> = read
                 .filter_map(Result::ok)
@@ -269,6 +289,7 @@ impl InspectionStore {
                         serde_json::from_str::<ProjectFile>(&s).map_err(|e| e.to_string())
                     }) {
                     Ok(file) => {
+                        loaded.insert(file_name_of(&path));
                         for mut entry in file.entries {
                             entry.report.normalize_loaded();
                             mem.entry(entry.project_id.clone()).or_default().push(entry);
@@ -282,7 +303,9 @@ impl InspectionStore {
                             moved_to = %aside.display(),
                             "inspection file did not parse; moving it aside"
                         );
-                        let _ = std::fs::rename(&path, &aside);
+                        if std::fs::rename(&path, &aside).is_err() {
+                            not_moved.push(file_name_of(&path));
+                        }
                     }
                 }
             }
@@ -291,7 +314,70 @@ impl InspectionStore {
             dir: Some(Arc::new(dir)),
             mem: Arc::new(Stamped::new(mem)),
             snapshots: Arc::default(),
+            not_moved: Arc::new(Mutex::new(not_moved)),
+            read: Arc::new(Mutex::new(loaded)),
         }
+    }
+
+    /// The inspection files this store cannot read, by name, never their content (#1006). The
+    /// key values the inspections in them found are unknown, so a text sent to a code host
+    /// cannot be checked against them and the send refuses (fail closed). Read now, not at
+    /// open: every `*.json.corrupt` in the folder (a file moved aside at this open or an earlier
+    /// one), a file that could be neither read nor moved aside, and the folder itself when it
+    /// exists but cannot be listed. Removing a set-aside file clears it at once; a file put back
+    /// under its `.json` name is then one of [`Self::files_not_read`] until the next start.
+    pub fn unread_files(&self) -> Vec<String> {
+        let mut out: Vec<String> = self
+            .not_moved
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        if let Some(dir) = self.dir.as_deref() {
+            match std::fs::read_dir(dir) {
+                Ok(read) => {
+                    let mut aside: Vec<String> = read
+                        .filter_map(Result::ok)
+                        .map(|e| e.file_name().to_string_lossy().into_owned())
+                        .filter(|name| name.ends_with(SET_ASIDE_SUFFIX))
+                        .collect();
+                    aside.sort();
+                    out.extend(aside);
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(_) => out.push("the inspections folder".to_string()),
+            }
+        }
+        out.dedup();
+        out
+    }
+
+    /// The project files in the folder this store has neither read nor written, by name (#1006
+    /// review round 2): a file restored, repaired or copied in while the app runs, or every file
+    /// when the folder could not be listed at open. Their inspections are not in memory, so the
+    /// key values they found are unknown and a send refuses until Camerata restarts and reads
+    /// them. A file in [`Self::unread_files`] is not repeated here.
+    pub fn files_not_read(&self) -> Vec<String> {
+        let Some(dir) = self.dir.as_deref() else {
+            return Vec::new();
+        };
+        let Ok(listing) = std::fs::read_dir(dir) else {
+            return Vec::new();
+        };
+        let read = self.read.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        let not_moved = self
+            .not_moved
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        let mut out: Vec<String> = listing
+            .filter_map(Result::ok)
+            .filter(|e| e.path().is_file())
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .filter(|name| name.ends_with(".json"))
+            .filter(|name| !read.contains(name) && !not_moved.contains(name))
+            .collect();
+        out.sort();
+        out
     }
 
     /// The directory the store persists into, if any.
@@ -303,6 +389,12 @@ impl InspectionStore {
     /// when a project and all its data are deleted, so nothing is served or written back after.
     pub fn forget_project(&self, project_id: &str) {
         self.lock().remove(project_id);
+        if let Some(path) = self.file_for(project_id) {
+            self.read
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .remove(&file_name_of(&path));
+        }
     }
 
     /// The file one project's entries are persisted in, if the store is file-backed. The
@@ -473,6 +565,14 @@ impl InspectionStore {
             .cloned()
     }
 
+    /// Call `f` with every entry of every project, under the lock and without cloning. How the
+    /// key-value check of a send reads every saved inspection's list (#1006).
+    pub fn for_each_entry(&self, mut f: impl FnMut(&InspectionEntry)) {
+        for entry in self.lock().values().flatten() {
+            f(entry);
+        }
+    }
+
     /// Every entry for a project, newest first.
     pub fn list(&self, project_id: &str) -> Vec<InspectionEntry> {
         self.lock()
@@ -516,6 +616,26 @@ impl InspectionStore {
             return Ok(false);
         }
         last.report.ledger.record_key_values(record);
+        self.persist_locked(project_id, list).map(|()| true)
+    }
+
+    /// [`Self::record_key_values`] for the entry with the id `entry_id`, whichever place it has
+    /// in the list: the check of an earlier inspection. `Ok(false)` when the project holds no
+    /// such entry any more.
+    pub fn record_key_values_of(
+        &self,
+        project_id: &str,
+        entry_id: &str,
+        record: crate::key_values::KeyValueRecord,
+    ) -> Result<bool, std::io::Error> {
+        let mut guard = self.lock();
+        let Some(list) = guard.get_mut(project_id) else {
+            return Ok(false);
+        };
+        let Some(entry) = list.iter_mut().find(|e| e.id == entry_id) else {
+            return Ok(false);
+        };
+        entry.report.ledger.record_key_values(record);
         self.persist_locked(project_id, list).map(|()| true)
     }
 
@@ -599,6 +719,16 @@ impl InspectionStore {
         let (Some(dir), Some(path)) = (self.dir.as_ref(), self.file_for(project_id)) else {
             return Ok(());
         };
+        // A file this store has not read holds inspections that are not in memory: writing the
+        // list over it would lose them for good. It is kept as it is until a restart reads it.
+        let name = file_name_of(&path);
+        let mut read = self.read.lock().unwrap_or_else(|e| e.into_inner());
+        if !read.contains(&name) && std::fs::symlink_metadata(&path).is_ok() {
+            return Err(std::io::Error::other(format!(
+                "the inspection file {name} has not been read since Camerata started, so it is \
+                 not written over; restart Camerata to read it"
+            )));
+        }
         std::fs::create_dir_all(dir.as_path())?;
         let json = serde_json::to_vec(&ProjectFileRef {
             version: FILE_VERSION,
@@ -607,7 +737,9 @@ impl InspectionStore {
         .map_err(std::io::Error::other)?;
         let tmp = path.with_extension("json.tmp");
         std::fs::write(&tmp, json)?;
-        std::fs::rename(&tmp, &path)
+        std::fs::rename(&tmp, &path)?;
+        read.insert(name);
+        Ok(())
     }
 }
 

@@ -70,24 +70,29 @@ pub(in crate::cockpit) struct ArmResultView {
     /// The governance branch created/pushed (Apply step).
     #[serde(default)]
     pub branch: Option<String>,
-    /// `client_delivery` when the server refused this repository on a client engagement (#814):
-    /// the screen shows `message` as the delivery notice under the control, not as a failure.
+    /// `client_delivery` when the server refused this repository on a client engagement (#814),
+    /// `key_values` when its governance update holds a key value the secret search found (#1006):
+    /// the screen shows `message` as the notice under the control, not as a failure.
     #[serde(default)]
     pub refused: Option<String>,
 }
 
 impl ArmResultView {
-    /// Whether this repository was refused by the delivery guard (#814).
+    /// Whether this repository was refused by the delivery guard (#814) or the key-value check
+    /// (#1006).
     pub(in crate::cockpit) fn is_refused(&self) -> bool {
         crate::delivery_notice::is_refused(self.refused.as_deref())
     }
 
-    /// The notice to show for a refused repository: the server's sentence, else the owner's.
+    /// The notice to show for a refused repository: the server's sentence, else the fallback of
+    /// its kind.
     pub(in crate::cockpit) fn notice(&self) -> String {
         self.message
             .clone()
             .filter(|m| !m.trim().is_empty())
-            .unwrap_or_else(|| crate::delivery_notice::NOTICE.to_string())
+            .unwrap_or_else(|| {
+                crate::delivery_notice::fallback_notice(self.refused.as_deref()).to_string()
+            })
     }
 }
 

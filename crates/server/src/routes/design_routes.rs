@@ -219,6 +219,10 @@ pub(crate) async fn design_publish(
         }
     });
 
+    // Every node's issue, labels included, passes the key-value check (#1006); a refused node is
+    // a warning carrying the check's sentence, like any other node that failed to create.
+    let keys = crate::key_values::FoundKeyValues::of(&state);
+
     // A quick lookup from draft story_id -> node for authoring/attachments/labels.
     let by_id: std::collections::HashMap<&str, &crate::uow::UnitOfWork> =
         tree.iter().map(|n| (n.story_id.as_str(), n)).collect();
@@ -262,6 +266,7 @@ pub(crate) async fn design_publish(
         let node_issue_body = embed_diagram(&node_issue_body, node.diagram.as_deref());
         let (html_url, child_db_id) = match crate::github_issues::create_issue_returning_id(
             &state.projects,
+            &keys,
             &coord.owner,
             &coord.repo,
             &token,
@@ -297,6 +302,7 @@ pub(crate) async fn design_publish(
             let label = format!("type:{}", node_type.to_lowercase());
             if let Err(e) = crate::github_issues::add_labels_to_issue(
                 &state.projects,
+                &keys,
                 &coord.owner,
                 &coord.repo,
                 number,

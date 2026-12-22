@@ -157,5 +157,8 @@ async fn the_download_calls_the_triage_log_route() {
         .await
         .expect_err("a refusal");
     assert_eq!(refused.message, "No scan results.");
-    assert!(!refused.key_value_check, "a plain refusal offers no check");
+    assert!(
+        refused.key_value_check.is_none(),
+        "a plain refusal offers no check"
+    );
 }
