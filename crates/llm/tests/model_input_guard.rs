@@ -207,6 +207,12 @@ const NOT_SENDERS: &[(&str, &str, &[&str])] = &[
         &["reqwest::", "api."],
     ),
     (
+        "crates/server/src/dev_implement_run_change_tests.rs",
+        "test module: points the governed run at its own fake `claude` script, which the run starts \
+         through the transports; it sends nothing itself",
+        &["reqwest::", "api."],
+    ),
+    (
         "crates/server/src/model_input_chat_tests.rs",
         "test module: runs its own recording fake `claude` script once to warm it; the request \
          itself goes through the chat handler and the transports",
