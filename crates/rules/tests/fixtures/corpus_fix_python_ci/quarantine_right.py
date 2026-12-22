@@ -9,6 +9,6 @@ import pytest
 from shop.search import search
 
 
-@pytest.mark.quarantine(bug="ACME-412", owner="search team", fix_by="2027-01-31")
+@pytest.mark.quarantine(bug="ACME-412", owner="search team", fix_by="2031-01-31")
 def test_search_ranks_exact_matches_first():
     assert search("tea")[0].name == "tea"

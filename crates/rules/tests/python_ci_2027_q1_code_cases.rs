@@ -111,7 +111,7 @@ const CASES: &[Case] = &[
         rule: "TESTING-DETERMINISTIC-1",
         name: "quarantine",
         ext: "py",
-        allowed: "owner=\"search team\", fix_by=\"2027-01-31\"",
+        allowed: "owner=\"search team\", fix_by=\"2031-01-31\"",
         fault: "@pytest.mark.quarantine\n",
         named: "with no owner and no date for the fix",
     },
