@@ -19,6 +19,10 @@ from app.bus import bus
 from app.shipping import ship_order
 
 bus.subscribe("order.paid", ship_order)
+=== nobody-handles | right | app/__init__.py
+from app import pay, ship
+
+__all__ = ["pay", "ship"]
 === nobody-sends | planted | app/low_stock.py
 from app.bus import bus
 from app.mail import mail_buyer
@@ -285,3 +289,72 @@ from app.payments import save_payment
 def pay(order_id, user_id):
     save_payment(order_id)
     posthog.capture("order_paid", distinct_id=user_id, properties={"order": order_id})
+=== only-a-test-sends | planted | app/stock.py
+from app.bus import bus
+from app.supplier import order_more
+
+
+@bus.on("stock.low")
+def refill(event):
+    order_more(event["product"])
+=== only-a-test-sends | planted | tests/test_stock.py
+from app.bus import bus
+from app.supplier import orders
+
+
+def test_orders_more_when_the_stock_is_low():
+    bus.emit("stock.low", {"product": "p1"})
+    assert "p1" in orders()
+=== only-a-test-sends | right | app/stock.py
+from app.bus import bus
+from app.supplier import order_more
+
+
+@bus.on("stock.low")
+def refill(event):
+    order_more(event["product"])
+=== only-a-test-sends | right | app/shelf.py
+from app.bus import bus
+from app.counts import count_of
+
+
+def check_shelf(product):
+    if count_of(product) < 5:
+        bus.emit("stock.low", {"product": product})
+=== component-offers | planted | app/dialog.py
+from app.bus import bus
+from app.windows import windows
+
+
+def close_dialog(name):
+    windows.pop(name, None)
+    bus.emit("dialog.closed", name)
+=== component-offers | right | app/dialog.py
+from textual.message import Message
+from textual.widgets import Button, Static
+
+
+class Dialog(Static):
+    class Closed(Message):
+        """Sent when the dialog closes. A screen can listen to it."""
+
+    def on_button_pressed(self, event: Button.Pressed) -> None:
+        self.post_message(self.Closed())
+        self.remove()
+=== started-from-outside | planted | app/rebuild.py
+from app.bus import bus
+from app.search import rebuild_index
+
+bus.subscribe("index.rebuild", rebuild_index)
+=== started-from-outside | right | app/rebuild.py
+from celery import shared_task
+
+from app.search import rebuild_index
+
+
+@shared_task(name="index.rebuild")
+def rebuild():
+    rebuild_index()
+=== started-from-outside | right | app/settings.py
+INSTALLED_APPS = ["django_celery_beat", "app"]
+CELERY_BEAT_SCHEDULER = "django_celery_beat.schedulers:DatabaseScheduler"

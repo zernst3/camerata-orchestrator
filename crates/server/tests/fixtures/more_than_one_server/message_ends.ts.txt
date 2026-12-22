@@ -19,6 +19,11 @@ import { bus } from "./bus";
 import { shipOrder } from "./shipping";
 
 bus.on("order.paid", shipOrder);
+=== nobody-handles | right | src/index.ts
+import "./ship";
+import { server } from "./server";
+
+server.listen(3000);
 === nobody-sends | planted | src/low-stock.ts
 import { bus } from "./bus";
 import { mailBuyer } from "./mail";
@@ -254,3 +259,83 @@ export async function pay(orderId: string, userId: string) {
   await savePayment(orderId);
   posthog.capture({ distinctId: userId, event: "order_paid", properties: { orderId } });
 }
+=== only-a-test-sends | planted | src/stock.ts
+import { bus } from "./bus";
+import { orderMore } from "./supplier";
+
+export function start() {
+  bus.on("stock.low", (event) => orderMore(event.productId));
+}
+=== only-a-test-sends | planted | tests/stock.test.ts
+import { expect, test } from "vitest";
+import { bus } from "../src/bus";
+import { orders } from "../src/supplier";
+import { start } from "../src/stock";
+
+test("orders more when the stock is low", () => {
+  start();
+  bus.emit("stock.low", { productId: "p1" });
+  expect(orders()).toContain("p1");
+});
+=== only-a-test-sends | right | src/stock.ts
+import { bus } from "./bus";
+import { orderMore } from "./supplier";
+
+export function start() {
+  bus.on("stock.low", (event) => orderMore(event.productId));
+}
+=== only-a-test-sends | right | src/shelf.ts
+import { bus } from "./bus";
+import { countOf } from "./counts";
+
+export async function checkShelf(productId: string) {
+  if ((await countOf(productId)) < 5) bus.emit("stock.low", { productId });
+}
+=== component-offers | planted | src/dialog.ts
+import { bus } from "./bus";
+
+export function closeDialog(name: string) {
+  document.getElementById(name)?.remove();
+  bus.emit("dialog.closed", name);
+}
+=== component-offers | right | src/AppDialog.vue
+<script setup lang="ts">
+const emit = defineEmits<{ close: []; resize: [width: number] }>();
+</script>
+
+<template>
+  <section @transitionend="emit('resize', $el.offsetWidth)">
+    <slot />
+    <button type="button" @click="emit('close')">Close</button>
+  </section>
+</template>
+=== component-offers | right | src/App.vue
+<script setup lang="ts">
+import { ref } from "vue";
+import AppDialog from "./AppDialog.vue";
+
+const open = ref(true);
+</script>
+
+<template>
+  <AppDialog v-if="open" @close="open = false">Welcome</AppDialog>
+</template>
+=== started-from-outside | planted | src/rebuild.ts
+import { bus } from "./bus";
+import { rebuildIndex } from "./search";
+
+bus.on("index.rebuild", rebuildIndex);
+=== started-from-outside | right | src/rebuild.ts
+import { Agenda } from "agenda";
+import { rebuildIndex } from "./search";
+
+// The times are kept in the database and set on the staff page of the agenda.
+export const agenda = new Agenda({ db: { address: process.env.MONGO_URL! } });
+
+agenda.define("index.rebuild", rebuildIndex);
+await agenda.start();
+=== component-offers | right | src/main.ts
+import { createApp } from "vue";
+import App from "./App.vue";
+
+createApp(App).mount("#app");
