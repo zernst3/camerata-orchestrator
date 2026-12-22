@@ -13,6 +13,8 @@ mod ai_reader_tests;
 mod ai_signal_tests;
 #[cfg(test)]
 mod general_rules_tests;
+#[cfg(test)]
+mod rule_reach_tests;
 
 /// Map a file extension to a language label.
 pub(crate) fn lang_for_ext(path: &str) -> Option<&'static str> {
@@ -2455,11 +2457,11 @@ mod tests {
     }
 
     /// #1642: slow work inside a request is a problem on every stack. Calls that wait in line are
-    /// one where the language has a plain way to run them together: the parallel rule is suggested
-    /// for JavaScript, Python, Go, C# and Rust and not for Ruby, PHP or Java, where its fix would
-    /// not work or would break the app. The rule on a query for each row is suggested wherever the
-    /// parallel rule is, because that one hands such a loop over. On Rails the general slow work
-    /// rule is not sent the Ruby files (`tests/applies_to_corpus.rs`).
+    /// one where the language has a documented way to run them together: the parallel rule is
+    /// suggested for JavaScript, Python, Go, C#, Rust, Java and Ruby and not for PHP, where its
+    /// fix would not work. The rule on a query for each row is suggested wherever the parallel
+    /// rule is, because that one hands such a loop over. On Rails the general slow work rule is
+    /// not sent the Ruby files (`tests/applies_to_corpus.rs`).
     #[tokio::test]
     async fn the_waiting_rules_are_proposed_for_every_server_stack() {
         for (repo, path, manifest, manifest_body) in [
@@ -2530,8 +2532,7 @@ mod tests {
                     .iter()
                     .find(|r| r.id == id)
                     .unwrap_or_else(|| panic!("{id} must be proposed for {repo}"));
-                let offered = id != "ARCH-PARALLEL-INDEPENDENT-1"
-                    || !["acme/rails-app", "acme/laravel-app", "acme/spring-app"].contains(&repo);
+                let offered = id != "ARCH-PARALLEL-INDEPENDENT-1" || repo != "acme/laravel-app";
                 assert_eq!(rule.recommended, offered, "{repo}: {id} is suggested");
                 assert_eq!(rule.is_auto_recommended, offered, "{repo}: {id}");
                 assert_eq!(rule.repos, vec![repo.to_string()], "{id}");

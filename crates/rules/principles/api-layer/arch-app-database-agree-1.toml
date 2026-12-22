@@ -1,0 +1,49 @@
+id = "ARCH-APP-DATABASE-AGREE-1"
+version = 1
+title = "Queries ask the database only for what its schema holds"
+domain = "api-layer"
+layer = "universal"
+enforcement = "structured"
+kind = "defect"
+inspectable = true
+max_severity = "high"
+default = true
+verification = "grounded"
+applies_to = { paths = ["**/*.js", "**/*.jsx", "**/*.mjs", "**/*.cjs", "**/*.ts", "**/*.tsx", "**/*.mts", "**/*.cts", "**/*.vue", "**/*.svelte", "**/*.astro", "**/*.py", "**/*.go", "**/*.rs", "**/*.java", "**/*.kt", "**/*.cs", "**/*.cshtml", "**/*.razor", "**/*.rb", "**/*.sql", "**/*.prisma"] }
+qualifies = "Applies to an app whose repository holds both the queries and the schema of its database (SQL migrations, a Prisma schema or Drizzle schema files): a query or a database function call that names a table, a column, a function or an argument that the schema does not create. When the schema in the repository is not the whole schema of the database, the answer is \"not determined\". Coverage is by review of the code; there is no mechanical check."
+
+# Source note: PGRST202, PGRST204, PGRST205 and 42P01 are the errors for a missing function, column or table. Opened 2026-12-22.
+[[sources]]
+url = "https://docs.postgrest.org/en/stable/references/errors.html"
+title = "PostgREST documentation: errors"
+
+# Source note: a query returns data and error, so a wrong name comes back as an error value and throws nothing. Opened 2026-12-22.
+[[sources]]
+url = "https://supabase.com/docs/reference/javascript/select"
+title = "Supabase JavaScript reference: select"
+
+[decision]
+question = "Do the tables and columns the app asks for exist in the schema the repository holds?"
+default = "queries-match-the-schema"
+why = "A query for a column that does not exist fails when it runs. In an app that talks to the database straight from the page this shows as an empty page or a save that does nothing, and often only on the one screen that nobody tried."
+
+[[option]]
+id = "queries-match-the-schema"
+label = "Each table, column, function and argument that a query names exists in the schema"
+directive = "Compare what the queries ask for with the final state of the schema after all migrations. Reported: a query, insert or update that names a table or column that no migration or schema file creates, or one that a later migration renamed or removed. Reported: a call to a database function that does not exist or with a missing or misspelled argument (rpc in Supabase). This covers supabase-js, supabase-py, Prisma, Drizzle and SQL written in the code. Each finding names the place in the app and the schema file of the table. Not reported: names that are built at run time, views, tables of an extension or of the platform (such as the auth and storage schemas), names that the client maps to other names and queries whose types are generated from the schema and checked by the compiler. When the repository holds no schema files, or several tables the app uses are created by none of them, the database is changed outside the repository: the answer is \"not determined\" and no single column is reported. When you have not seen the schema of a table, the answer is \"not determined\"."
+remediation = """
+At <path> use the name that the schema holds, or add a migration that creates what the query needs. If the database was changed by hand, write that change down as a migration so that the two agree. Verify by running the query against a database built only from the migrations: it succeeds.
+"""
+effort = "medium"
+why = "Every query names things that exist, so no screen fails on a missing column."
+
+[[option]]
+id = "queries-name-what-the-schema-lacks"
+violates = true
+label = "A query names a table, column, function or argument that the schema does not create"
+directive = "The app asks the database for a table, a column, a function or an argument that the schema in the repository does not hold."
+remediation = """
+At <path> use the name that the schema holds, or add a migration that creates what the query needs. If the database was changed by hand, write that change down as a migration so that the two agree. Verify by running the query against a database built only from the migrations: it succeeds.
+"""
+effort = "medium"
+why = "The query asks for something the database does not have, so it fails when a user reaches it. The page stays empty or the save is lost, and a test that does not touch this screen will not notice."

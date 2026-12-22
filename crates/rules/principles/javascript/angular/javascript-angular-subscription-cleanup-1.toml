@@ -1,5 +1,5 @@
 id = "JAVASCRIPT-ANGULAR-SUBSCRIPTION-CLEANUP-1"
-version = 6
+version = 7
 title = "Observable subscriptions are ended when the component is destroyed"
 domain = "javascript:angular"
 layer = "framework"
@@ -34,7 +34,7 @@ why = "An Observable subscription that is not cleaned up continues to emit and c
 [[option]]
 id = "subscriptions-are-cleaned-up-with-takeuntildestroy"
 label = "Observable subscriptions are ended when the component is destroyed"
-directive = "Observable subscriptions are terminated automatically using one of three patterns: (1) the takeUntilDestroyed() operator, which pipes into an Observable chain and terminates the subscription when the component is destroyed, (2) the async pipe in the template, which subscribes and unsubscribes automatically or (3) toSignal(), which unsubscribes when the component or service that called it is destroyed. A subscription that is handled manually conforms when ngOnDestroy (or DestroyRef.onDestroy) unsubscribes from it. Angular's pages show only the automatic ways: that cleaning up by hand is enough is this library's own reading. A manual .subscribe() that nothing ends is forbidden. An HttpClient request usually completes by itself, so a missing cleanup there is a low risk, although ending it is still recommended."
+directive = "Observable subscriptions are terminated automatically using one of three patterns: (1) the takeUntilDestroyed() operator, which pipes into an Observable chain and terminates the subscription when the component is destroyed, (2) the async pipe in the template, which subscribes and unsubscribes automatically or (3) toSignal(), which unsubscribes when the component or service that called it is destroyed. A subscription that is handled manually is not at fault when ngOnDestroy (or DestroyRef.onDestroy) unsubscribes from it. Angular's pages show only the automatic ways: that cleaning up by hand is enough is this library's own reading. A manual .subscribe() that nothing ends is forbidden. An HttpClient request usually completes by itself, so a missing cleanup there is a low risk, although ending it is still recommended."
 remediation = """
 Add the takeUntilDestroyed() operator to the Observable chain, or replace the manual .subscribe() call with toSignal() or the async pipe in the template, instead of leaving the subscription to run past the component's lifetime. Verify by destroying the component and confirming the subscription's callback no longer fires afterward.
 """

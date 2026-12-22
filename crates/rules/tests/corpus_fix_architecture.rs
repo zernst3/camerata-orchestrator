@@ -169,7 +169,7 @@ async fn a_domain_type_that_guards_its_own_rules_is_no_second_validation() {
 async fn an_rfc_9457_problem_body_is_a_structured_error() {
     check(&[Case {
         rule: "ARCH-STRUCTURED-ERRORS-1",
-        correct_code: &["RFC 9457", "application/problem+json", "conforms too"],
+        correct_code: &["RFC 9457", "application/problem+json", "is accepted too"],
         still_a_fault: &["Every 4xx and 5xx response uses the same shape"],
         gone: &[],
     }])
@@ -458,7 +458,7 @@ async fn a_librarys_default_place_for_the_login_is_one_low_problem() {
             rule: "ARCH-TOKEN-REFRESH-ROTATION-1",
             correct_code: &[
                 "at most an hour",
-                "leaves these settings alone or does not mention them conforms",
+                "leaves these settings alone or does not mention them is not at fault",
                 "The app can't change that, so it is no fault here",
                 "that rule reports the setting and this one stays silent about it",
             ],

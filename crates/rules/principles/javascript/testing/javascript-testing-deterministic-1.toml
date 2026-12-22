@@ -1,5 +1,5 @@
 id = "JAVASCRIPT-TESTING-DETERMINISTIC-1"
-version = 6
+version = 7
 title = "Tests are deterministic: clocks, timers and random values are controlled; no real I/O or network calls in unit tests"
 domain = "javascript:testing"
 layer = "language"
@@ -46,7 +46,7 @@ why = "A test is only valuable if it produces the same result on every run. A te
 [[option]]
 id = "tests-are-deterministic-clocks-timers-and-randoms-are-controlled"
 label = "Tests are deterministic: clocks, timers and random values are controlled; no real I/O or network calls in unit tests"
-directive = "Unit tests call jest.useFakeTimers() (vi.useFakeTimers() in Vitest) whenever the result under test depends on Date, setTimeout, setInterval or setImmediate. They set a fixed date when the result depends on the date, because the fake clock starts at the real one. Waiting for an asynchronous result with waitFor or a findBy query, as Testing Library documents it, conforms. jest.useRealTimers() (vi.useRealTimers() in Vitest) is called in afterEach to prevent timer-fake leakage across tests. Math.random() calls in the module under test are replaced by a fixed value, such as jest.spyOn(Math, 'random').mockReturnValue(fixed), when the test needs deterministic random output. No unit test makes a real HTTP request, reads from a real database or reads from the real filesystem; those calls are mocked (see JAVASCRIPT-TESTING-MOCK-AT-BOUNDARIES-1). In a Jest project the eslint-plugin-jest rules expect-expect and no-conditional-expect are configured at error severity (the recommended config only warns for expect-expect)."
+directive = "Unit tests call jest.useFakeTimers() (vi.useFakeTimers() in Vitest) whenever the result under test depends on Date, setTimeout, setInterval or setImmediate. They set a fixed date when the result depends on the date, because the fake clock starts at the real one. Waiting for an asynchronous result with waitFor or a findBy query, as Testing Library documents it, is not at fault. jest.useRealTimers() (vi.useRealTimers() in Vitest) is called in afterEach to prevent timer-fake leakage across tests. Math.random() calls in the module under test are replaced by a fixed value, such as jest.spyOn(Math, 'random').mockReturnValue(fixed), when the test needs deterministic random output. No unit test makes a real HTTP request, reads from a real database or reads from the real filesystem; those calls are mocked (see JAVASCRIPT-TESTING-MOCK-AT-BOUNDARIES-1). In a Jest project the eslint-plugin-jest rules expect-expect and no-conditional-expect are configured at error severity (the recommended config only warns for expect-expect)."
 remediation = """
 Add jest.useFakeTimers() (vi.useFakeTimers() in Vitest) to this test, with a fixed date if the result depends on the date, and restore the real timers in afterEach. Remove any real network call or fixed sleep from the unit test and wait for an asynchronous result with waitFor or a findBy query. Verify by running the test repeatedly and confirming its outcome does not depend on wall-clock timing.
 """

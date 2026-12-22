@@ -45,7 +45,7 @@ const CORRECTIONS: &[Correction] = &[
         rule: "JAVASCRIPT-TYPESCRIPT-STRICT-MODE-1",
         good: "the-compiler-runs-in-strict-mode",
         correct_case:
-            "From TypeScript 6.0 strict is on by default, so a tsconfig without the line conforms",
+            "From TypeScript 6.0 strict is on by default, so a tsconfig without the line is not at fault",
         fault: "the-compiler-runs-with-strict-mode-off-or-with-i",
         unsafe_case: "\"strict\": false, or no strict line before TypeScript 6.0",
         gone: "tsconfig sets \"strict\": true at the root, enabling",
@@ -54,7 +54,7 @@ const CORRECTIONS: &[Correction] = &[
         rule: "JAVASCRIPT-NEXT-DUAL-API-1",
         good: "two-sanctioned-api-helpers-client-vs-server-only",
         correct_case:
-            "A data library such as SWR or React Query whose fetcher is that helper conforms",
+            "A data library such as SWR or React Query whose fetcher is that helper is not at fault",
         fault: "api-calls-are-made-via-raw-fetch-at-each-call-si",
         unsafe_case: "API calls are made via raw fetch at each call site",
         gone: "automatic request memoization and caching",
@@ -64,7 +64,7 @@ const CORRECTIONS: &[Correction] = &[
         good: "tests-are-deterministic-clocks-timers-and-randoms-are-controlled",
         correct_case:
             "Waiting for an asynchronous result with waitFor or a findBy query, as Testing Library \
-                       documents it, conforms.",
+                       documents it, is not at fault.",
         fault: "tests-use-real-timers-and-may-include-live-network-calls",
         unsafe_case: "on the real clock with fixed sleeps",
         gone: "waitFor helpers",
@@ -81,7 +81,7 @@ const CORRECTIONS: &[Correction] = &[
         rule: "JAVASCRIPT-ANGULAR-ONPUSH-CHANGE-DETECTION-1",
         good: "components-use-onpush-change-detection-by-default",
         correct_case:
-            "From Angular 22 OnPush is the default, so a component without the line conforms.",
+            "From Angular 22 OnPush is the default, so a component without the line is not at fault.",
         fault: "components-use-default-change-detection-for-simpli",
         unsafe_case: "components set Angular's Eager change detection strategy",
         gone: "All new components set changeDetection",
@@ -97,7 +97,7 @@ const CORRECTIONS: &[Correction] = &[
     Correction {
         rule: "JAVASCRIPT-ANGULAR-SUBSCRIPTION-CLEANUP-1",
         good: "subscriptions-are-cleaned-up-with-takeuntildestroy",
-        correct_case: "A subscription that is handled manually conforms when ngOnDestroy (or \
+        correct_case: "A subscription that is handled manually is not at fault when ngOnDestroy (or \
                        DestroyRef.onDestroy) unsubscribes from it.",
         fault: "manual-subscribe-calls-are-tracked-and-unsubscrib",
         unsafe_case: "nothing ends them when the component is destroyed",
@@ -106,7 +106,7 @@ const CORRECTIONS: &[Correction] = &[
     Correction {
         rule: "JAVASCRIPT-VUE-PROPS-DOWN-EVENTS-UP-1",
         good: "props-down-events-up",
-        correct_case: "so a child that assigns to its model conforms",
+        correct_case: "so a child that assigns to its model is not at fault",
         fault: "direct-method-calls-and-shared-state",
         unsafe_case: "Parent and child components share and mutate the same state object.",
         gone: "Direct parent-to-child method calls (via template refs, .value.$refs, etc.)",

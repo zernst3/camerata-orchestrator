@@ -1,0 +1,50 @@
+id = "ARCH-DESTRUCTIVE-MIGRATION-1"
+version = 1
+title = "A database change keeps the data that is already there"
+domain = "api-layer"
+layer = "universal"
+enforcement = "structured"
+kind = "default_with_exceptions"
+inspectable = true
+min_severity = "medium"
+max_severity = "high"
+default = true
+verification = "grounded"
+applies_to = { paths = ["**/*.sql", "**/*.prisma", "**/*.ts", "**/*.js", "**/*.mjs", "**/*.cjs", "**/*.py", "**/*.rb", "**/*.cs", "**/*.rs", "**/*.java", "**/*.kt", "**/*.go"] }
+qualifies = "Applies to database migrations (SQL, Supabase, Prisma, Drizzle, Knex, TypeORM, Django, Alembic, Rails, EF Core, SQLx and SeaORM): a change that throws data away without saving it first, or that fails on the rows already there. Whether a table held rows is not in the code, so the finding is worded \"If this table was already in use\". Not a problem: data copied first, a table made and removed in the same release, seed and test tables, views, indexes, functions and down migrations. Coverage is by review of the code; there is no mechanical check."
+
+# Source note: DROP COLUMN makes the column invisible to SQL, SET NOT NULL requires that no row holds a null and a unique constraint is checked against the existing rows. Opened 2026-12-22.
+[[sources]]
+url = "https://www.postgresql.org/docs/current/sql-altertable.html"
+title = "PostgreSQL documentation: ALTER TABLE"
+
+# Source note: a renamed field generates a drop and a create that lose the data, and the page shows how to write RENAME COLUMN and expand-and-contract. Opened 2026-12-22.
+[[sources]]
+url = "https://www.prisma.io/docs/orm/prisma-migrate/workflows/customizing-migrations"
+title = "Prisma documentation: customizing migrations"
+
+[decision]
+question = "What happens to the rows that are already in the database when this change runs?"
+default = "data-is-kept-or-moved-first"
+why = "A migration runs once against real data. A removed column is gone with what was in it, and only a backup brings it back. A change that existing rows do not fit fails in the middle of a release."
+
+[[option]]
+id = "data-is-kept-or-moved-first"
+label = "Data is copied or moved before a table or column is removed, renamed or narrowed"
+directive = "A migration keeps the data that is already there. Reported: DROP TABLE, DROP COLUMN, TRUNCATE or a DELETE or UPDATE with no condition on a table that an earlier migration created, when no earlier step copies the data. Reported: a change of type that can cut or refuse values, such as text to a shorter text or a number to a smaller one. Reported: a new NOT NULL column with no default, or a new unique constraint, on a table that already exists, because the migration fails on real rows. Reported: a rename that is carried out as drop and create, which is what some schema tools generate. Severity is high when the names point to payments, orders, users, files or messages. Not reported: data that is copied in the same or an earlier migration, a comment in the file that says where the data went and why, a table that is created and dropped in the same release, seed and test tables, a view, an index, a function, a down migration and the first migration of a repository whose history was squashed. Make one finding for each table, with its places. The code does not show whether the table held rows, so say: If this table was already in use, its data is gone. When you cannot see whether an earlier step copied the data, the answer is \"not determined\"."
+remediation = """
+At <path> copy the data to its new place before the old one is removed, and remove the old one in a later release. Use RENAME for a rename. Give a new NOT NULL column a default or fill it first, and remove duplicate rows before adding a unique constraint. Verify by running the migration on a copy of real data and comparing the row counts and values before and after.
+"""
+effort = "medium"
+why = "The data that is there survives the change."
+
+[[option]]
+id = "changes-throw-data-away"
+violates = true
+label = "A migration removes or narrows data without saving it, or adds a rule that existing rows do not meet"
+directive = "A migration drops, empties, narrows or recreates a table or column that held data, with no step that keeps it, or adds a constraint that the existing rows can break."
+remediation = """
+At <path> copy the data to its new place before the old one is removed, and remove the old one in a later release. Use RENAME for a rename. Give a new NOT NULL column a default or fill it first, and remove duplicate rows before adding a unique constraint. Verify by running the migration on a copy of real data and comparing the row counts and values before and after.
+"""
+effort = "medium"
+why = "If this table was already in use, this change destroys what was in it or stops half way through a release. A removed column comes back only from a backup, together with the loss of everything written since."

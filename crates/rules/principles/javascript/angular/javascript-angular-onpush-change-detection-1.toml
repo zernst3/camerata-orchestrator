@@ -1,5 +1,5 @@
 id = "JAVASCRIPT-ANGULAR-ONPUSH-CHANGE-DETECTION-1"
-version = 5
+version = 6
 title = "Components use OnPush change detection by default for performance"
 domain = "javascript:angular"
 layer = "framework"
@@ -26,7 +26,7 @@ why = "OnPush is Angular's default strategy from version 22. Before that the def
 [[option]]
 id = "components-use-onpush-change-detection-by-default"
 label = "Components use OnPush change detection by default for performance"
-directive = "All new components use OnPush change detection. Before Angular 22 each sets changeDetection: ChangeDetectionStrategy.OnPush. From Angular 22 OnPush is the default, so a component without the line conforms. A component re-renders only when an input changes by reference, when an event is handled in it or in one of its children, when a signal read in its template changes or when change detection is explicitly triggered via ChangeDetectorRef.markForCheck() or ChangeDetectorRef.detectChanges(). Components that handle async data (subscriptions, timers) do so with a signal, with the async pipe or by explicitly triggering change detection after the update arrives. Switching a component to ChangeDetectionStrategy.Eager (named Default before Angular 22) requires documented justification, and the decision is reviewed during code review."
+directive = "All new components use OnPush change detection. Before Angular 22 each sets changeDetection: ChangeDetectionStrategy.OnPush. From Angular 22 OnPush is the default, so a component without the line is not at fault. A component re-renders only when an input changes by reference, when an event is handled in it or in one of its children, when a signal read in its template changes or when change detection is explicitly triggered via ChangeDetectorRef.markForCheck() or ChangeDetectorRef.detectChanges(). Components that handle async data (subscriptions, timers) do so with a signal, with the async pipe or by explicitly triggering change detection after the update arrives. Switching a component to ChangeDetectionStrategy.Eager (named Default before Angular 22) requires documented justification, and the decision is reviewed during code review."
 remediation = """
 Add changeDetection: ChangeDetectionStrategy.OnPush to the component (from Angular 22 remove the line that sets Eager or Default instead), and confirm its inputs are only ever replaced by reference (not mutated in place) so change detection still fires when they update. Use ChangeDetectorRef.markForCheck() for any state change that occurs outside Angular's normal input/event flow. Verify by confirming the component re-renders when an @Input() reference changes and does not re-render on unrelated parent re-renders.
 """

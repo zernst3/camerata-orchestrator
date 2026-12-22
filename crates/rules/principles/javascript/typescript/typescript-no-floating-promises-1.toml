@@ -1,5 +1,5 @@
 id = "JAVASCRIPT-TYPESCRIPT-NO-FLOATING-PROMISES-1"
-version = 6
+version = 7
 title = "Every Promise is awaited, returned or explicitly handled"
 domain = "javascript:typescript"
 layer = "language"
@@ -23,7 +23,7 @@ why = "A Promise whose result is discarded is a floating promise: the asynchrono
 [[option]]
 id = "every-promise-is-awaited-returned-or-explicitly"
 label = "Every Promise is awaited, returned or explicitly handled"
-directive = "Every expression that returns a Promise is awaited, returned to the caller or chained with a .catch handler. A genuinely fire-and-forget call is marked with the void operator AND attaches its own rejection handler, so the discard is deliberate and the error path is still covered. A bare Promise-returning call whose result is dropped is forbidden."
+directive = "Every expression that returns a Promise is awaited, returned to the caller or chained with a .catch handler. A genuinely fire-and-forget call is marked with the void operator AND attaches its own rejection handler, so the discard is deliberate and the error path is still covered. A bare Promise-returning call whose result is dropped is forbidden. A call whose failure is ignored is reported here when this rule covers the place, so ARCH-FAILED-CALL-HANDLED-1 does not report it again."
 remediation = """
 Add await, a return or a .catch handler to the Promise-returning call that currently isn't handled. If the call is genuinely fire-and-forget, mark it with the void operator and attach its own rejection handler so the discard is deliberate. Verify by confirming the @typescript-eslint/no-floating-promises rule passes on this file and an intentionally-triggered rejection is no longer swallowed silently.
 """

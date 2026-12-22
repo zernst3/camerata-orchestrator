@@ -1,5 +1,5 @@
 id = "JAVASCRIPT-VUE-COMPUTED-OVER-METHODS-1"
-version = 5
+version = 6
 title = "Use computed properties for derived state, not methods with side effects"
 domain = "javascript:vue"
 layer = "framework"
@@ -32,7 +32,7 @@ why = "A computed property derives a value from reactive data and caches the res
 [[option]]
 id = "computed-for-derived-state"
 label = "Use computed properties for derived state"
-directive = "Derived values that depend on reactive data are computed properties. A computed property transforms or filters reactive data without side effects and is only recomputed when its dependencies change. Methods are used for event handlers and for actions with side effects (API calls, mutations). A method also conforms where a computed property cannot do the work: a value that takes an argument (one per item of a nested v-for) or one that must not be cached."
+directive = "Derived values that depend on reactive data are computed properties. A computed property transforms or filters reactive data without side effects and is only recomputed when its dependencies change. Methods are used for event handlers and for actions with side effects (API calls, mutations). A method also is not at fault where a computed property cannot do the work: a value that takes an argument (one per item of a nested v-for) or one that must not be cached."
 remediation = """
 Convert the method that derives a value from reactive data with no side effects into a computed property, and have the template reference the computed property instead of calling the method. Verify by confirming the derived value is only recalculated when its underlying reactive dependencies change, not on every re-render or template access.
 """

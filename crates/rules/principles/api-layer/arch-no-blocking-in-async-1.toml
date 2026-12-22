@@ -1,0 +1,68 @@
+id = "ARCH-NO-BLOCKING-IN-ASYNC-1"
+version = 1
+title = "Work done while a request is served does not stop an async server from serving others"
+domain = "api-layer"
+layer = "universal"
+enforcement = "structured"
+# Python is left to PYTHON-NO-BLOCKING-IO-ASYNC-1 and Go needs no rule, so neither language's files are sent.
+kind = "default_with_exceptions"
+inspectable = true
+max_severity = "medium"
+default = true
+cwe = ["CWE-1322"]
+verification = "grounded"
+applies_to = { paths = ["**/*.js", "**/*.jsx", "**/*.mjs", "**/*.cjs", "**/*.ts", "**/*.tsx", "**/*.mts", "**/*.cts", "**/*.vue", "**/*.svelte", "**/*.astro", "**/*.cs", "**/*.cshtml", "**/*.razor", "**/*.rs", "**/*.java", "**/*.kt", "**/*.rb"] }
+qualifies = "Applies to code that runs on a server which handles many requests on one thread or on a small pool of threads that must not wait: Node.js, ASP.NET Core, an async Rust runtime, a reactive Java stack and a Ruby server such as Falcon. The problem is a synchronous file, process or crypto call, a wait on a task or heavy computation that holds that thread. Not a problem: start-up code, scripts, build steps, command line tools, tests and servers that give each request its own thread. Python is covered by PYTHON-NO-BLOCKING-IO-ASYNC-1. When the code does not show how the server runs the code, the answer is \"not determined\". Coverage is by review of the code; there is no mechanical check."
+
+# Source note: names fs, child_process, zlib and crypto synchronous calls and heavy computation. Opened 2026-12-22.
+[[sources]]
+url = "https://nodejs.org/en/learn/asynchronous-work/dont-block-the-event-loop"
+title = "Node.js documentation: Don't Block the Event Loop: synchronous file, process, compression and crypto APIs are not intended for use in a server"
+
+# Source note: blocking calls lead to thread pool starvation. Opened 2026-12-22.
+[[sources]]
+url = "https://learn.microsoft.com/en-us/aspnet/core/fundamentals/best-practices"
+title = "ASP.NET Core best practices: do not block with Task.Wait or Task.Result"
+
+[[sources]]
+url = "https://docs.rs/tokio/latest/tokio/task/fn.spawn_blocking.html"
+title = "Tokio documentation: spawn_blocking: blocking or heavy work in a future stops the executor from driving other tasks"
+
+# Source note: recommends Schedulers.boundedElastic with subscribeOn. Opened 2026-12-22.
+[[sources]]
+url = "https://projectreactor.io/docs/core/release/reference/faq.html"
+title = "Reactor reference FAQ: a synchronous blocking call is run on a scheduler made for blocking work"
+
+[[sources]]
+url = "https://docs.ruby-lang.org/en/3.4/Fiber/Scheduler.html"
+title = "Ruby documentation: Fiber::Scheduler: waiting on input and output gives way to other fibers, work that does not wait cannot be interrupted"
+
+[[sources]]
+url = "https://cwe.mitre.org/data/definitions/1322.html"
+title = "CWE-1322: Use of Blocking Code in Single-threaded, Non-blocking Context"
+
+[decision]
+question = "Can work done for one request stop the server from serving the others?"
+default = "request-code-never-holds-a-shared-thread"
+why = "An async server serves many requests with very few threads. While one of those threads reads a file in the blocking way, waits on a task or computes for a long time, every request behind it stands still. The fault does not show with one user and appears as a server that hangs when several arrive at once."
+
+[[option]]
+id = "request-code-never-holds-a-shared-thread"
+label = "Code that serves a request never holds up the thread that serves the other requests"
+directive = "In a server that handles many requests on one thread or on a few threads that must not wait, code that runs while a request is served never holds such a thread. Reported: in JavaScript and TypeScript, a synchronous file, process, compression or crypto call (readFileSync, execSync, pbkdf2Sync and the like) or a long loop over data that grows with use, in a request handler or in code that a handler calls. In C#, a wait on a task that may not be finished with .Result, .Wait() or GetAwaiter().GetResult() in code that serves a request. In Rust, a blocking call or heavy computation directly inside an async function, without spawn_blocking or block_in_place. In Java reactive code (WebFlux, Reactor or an event loop), a blocking call or block() on a thread that must not wait, with no scheduler made for blocking work. In Ruby served by an async server such as Falcon, long computation or a library call that waits without giving way to other requests. Not reported: start-up code and code that runs once when a module is loaded, command line tools, scripts, build steps and tests. Not reported: servers that give each request its own thread (a servlet container with Spring MVC, Puma or Unicorn), functions on a platform that gives each request its own instance, Go code (its runtime moves other work to other threads) and Python code (PYTHON-NO-BLOCKING-IO-ASYNC-1 covers it). Not reported: reading .Result of a task that was already awaited and a lock that is held for a moment with no waiting inside it. Where one of these rules is in your list, it alone reports its place: RUST-TOKIO-NO-BLOCKING-IN-ASYNC-1, and CSHARP-ASPNETCORE-ASYNC-ACTIONS-1 for controller actions and endpoint handlers. Slow work whose result the user does not need in the answer is reported by ARCH-SLOW-WORK-OUT-OF-REQUEST-1 alone. When the code does not show how the server runs the code or how large the data can be, the answer is \"not determined\" and no fault is asserted."
+remediation = """
+At <path> use the asynchronous form of the call: the promise based file and process functions in Node.js, await instead of .Result or .Wait() in C#, spawn_blocking for blocking work in Rust, subscribeOn with Schedulers.boundedElastic in Reactor. Move heavy computation to a worker thread, a separate process or a job queue. Verify by sending a second request while the first is inside this code: the second one is answered at once.
+"""
+effort = "medium"
+why = "The server keeps serving other requests while one request waits or computes."
+
+[[option]]
+id = "blocking-work-on-a-shared-thread"
+violates = true
+label = "Work that serves a request blocks the thread that other requests depend on"
+directive = "A request handler in an async server reads files, runs programs, waits on tasks or computes for a long time in a way that stops other requests until it is done."
+why = "While this code runs, the server cannot serve anyone else on the same thread. With several users at once requests queue up behind each other, time out or fail, although each one alone looks fast."
+remediation = """
+At <path> use the asynchronous form of the call: the promise based file and process functions in Node.js, await instead of .Result or .Wait() in C#, spawn_blocking for blocking work in Rust, subscribeOn with Schedulers.boundedElastic in Reactor. Move heavy computation to a worker thread, a separate process or a job queue. Verify by sending a second request while the first is inside this code: the second one is answered at once.
+"""
+effort = "medium"

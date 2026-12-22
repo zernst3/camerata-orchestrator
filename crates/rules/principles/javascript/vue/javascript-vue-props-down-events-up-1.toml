@@ -1,5 +1,5 @@
 id = "JAVASCRIPT-VUE-PROPS-DOWN-EVENTS-UP-1"
-version = 5
+version = 6
 title = "Props flow down; events flow up; avoid direct parent-to-child method calls and shared mutable state"
 domain = "javascript:vue"
 layer = "framework"
@@ -38,7 +38,7 @@ why = "Vue components are organized in a tree. A parent component should pass da
 [[option]]
 id = "props-down-events-up"
 label = "Props down; events up; no method call a prop or an event can express and no shared mutable state"
-directive = "Parent components pass data to children via props. Children emit events to notify parents of changes. Shared state is managed in a store (Pinia) or passed via provide/inject. v-model with defineModel() (Vue 3.4 and later) is a prop and an event, so a child that assigns to its model conforms. A parent calls a method of a child through a template ref only when props and events cannot express it (focus a field, open a dialog), and only a method the child offers with defineExpose. A child never changes a prop or an object it received as a prop, and parent and child never change the same state object."
+directive = "Parent components pass data to children via props. Children emit events to notify parents of changes. Shared state is managed in a store (Pinia) or passed via provide/inject. v-model with defineModel() (Vue 3.4 and later) is a prop and an event, so a child that assigns to its model is not at fault. A parent calls a method of a child through a template ref only when props and events cannot express it (focus a field, open a dialog), and only a method the child offers with defineExpose. A child never changes a prop or an object it received as a prop, and parent and child never change the same state object."
 remediation = """
 Replace the parent-to-child method call that a prop or an event can express, or the shared mutable state object with props flowing down from the parent and an emitted event flowing back up from the child. Move genuinely cross-tree shared state into a Pinia store or provide/inject instead of a directly shared object. Verify by confirming the child component no longer calls a parent method directly and the parent no longer mutates a state object the child also mutates.
 """

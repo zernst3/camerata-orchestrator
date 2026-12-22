@@ -1,5 +1,5 @@
 id = "JAVASCRIPT-ASYNC-REJECTION-HANDLED-1"
-version = 4
+version = 5
 title = "Async event handlers, effects and callbacks catch the failure of every awaited call and show or report it, so no rejection goes unhandled"
 domain = "javascript"
 layer = "language"
@@ -64,7 +64,7 @@ why = "React calls an event handler and ignores what it returns, so an async han
 [[option]]
 id = "async-handlers-catch-and-surface-rejections"
 label = "Every awaited call in an async event handler, effect or callback is inside a try/catch or a .catch that shows or reports the failure"
-directive = "Every async function that no caller awaits (an event handler passed to an event prop, an async function started from an effect, a timer, listener or subscription callback, a request handler on a runtime that does not catch rejections) wraps its awaited calls in try/catch, or ends its promise chain with .catch, and the catch does something visible: it resets loading state, shows the user an error and reports the error to logging or monitoring, or rethrows into a path that handles it. A call that reports failure in its result instead of throwing (the Supabase client's { data, error }) has its error checked before the code proceeds. A handler that writes data (insert, update, delete, payment, upload) never reports success until the write has succeeded. A global unhandledrejection listener is a backstop, never the handling."
+directive = "Every async function that no caller awaits (an event handler passed to an event prop, an async function started from an effect, a timer, listener or subscription callback, a request handler on a runtime that does not catch rejections) wraps its awaited calls in try/catch, or ends its promise chain with .catch, and the catch does something visible: it resets loading state, shows the user an error and reports the error to logging or monitoring, or rethrows into a path that handles it. A call that reports failure in its result instead of throwing (the Supabase client's { data, error }) has its error checked before the code proceeds. A handler that writes data (insert, update, delete, payment, upload) never reports success until the write has succeeded. A global unhandledrejection listener is a backstop, never the handling. A call whose failure is ignored is reported here when this rule covers the place, so ARCH-FAILED-CALL-HANDLED-1 does not report it again."
 remediation = """
 Wrap the awaited calls in the handler at <path> in try/catch (or add .catch to the chain): in the catch, reset any loading state set before the call, show the user that the action failed and report the error to the project's logging or monitoring. Where the call resolves with an error object instead of throwing, check that error and handle it the same way before proceeding. For a write, report success only after the write succeeded. Verify by making the call fail (block the request in the browser's network tools, or point it at a missing record) and confirming the user sees an error, the loading state clears and no unhandled rejection appears in the console.
 """

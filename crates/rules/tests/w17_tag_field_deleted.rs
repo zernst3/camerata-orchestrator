@@ -173,7 +173,7 @@ fn req_w17_layer_is_untouched_on_every_corpus_rule() {
         // (#371, the first ai-app rule), ARCH-SLOW-WORK-OUT-OF-REQUEST-1 (#1642), the three rules
         // on saved data (#1664) and the four for an app on more than one server (#1667), new rules,
         // not re-labelled ones.
-        ("universal", 156),
+        ("universal", 161),
     ]
     .into_iter()
     .map(|(k, v)| (k.to_owned(), v))

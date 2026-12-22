@@ -1,5 +1,5 @@
 id = "ARCH-STRUCTURED-ERRORS-1"
-version = 7
+version = 8
 title = "Error responses use a structured envelope with stable machine-readable codes"
 domain = "api-layer"
 layer = "universal"
@@ -26,7 +26,7 @@ why = "Stringly-typed error messages are a leading source of brittle client code
 [[option]]
 id = "error-responses-use-a-structured-envelope-with-stable-machine-readable-codes"
 label = "Error responses use a structured envelope with stable machine-readable codes"
-directive = "Every 4xx and 5xx response uses the same shape: a top-level error object containing a code (a stable identifier like INVALID_EMAIL or RATE_LIMITED), a message (a human-readable description) and an optional details object for field-level errors or context. Codes are documented and remain stable across releases; messages may evolve freely. Clients pattern-match on code, never on message. A body in the RFC 9457 Problem Details shape (application/problem+json) with a stable type or code conforms too, as long as the whole API uses it. Enforced at the controller layer with a single error-rendering middleware that all handlers route through."
+directive = "Every 4xx and 5xx response uses the same shape: a top-level error object containing a code (a stable identifier like INVALID_EMAIL or RATE_LIMITED), a message (a human-readable description) and an optional details object for field-level errors or context. Codes are documented and remain stable across releases; messages may evolve freely. Clients pattern-match on code, never on message. A body in the RFC 9457 Problem Details shape (application/problem+json) with a stable type or code is accepted too, as long as the whole API uses it. Enforced at the controller layer with a single error-rendering middleware that all handlers route through."
 remediation = """
 Change the error response shape for this endpoint to a structured envelope with a stable code (like INVALID_EMAIL), a human-readable message and an optional details object for field-level context. Keep the code stable across releases even if the message wording changes. Verify by triggering a 4xx/5xx from the endpoint and confirming the response body contains the code/message/details envelope instead of a plain string or empty body.
 """

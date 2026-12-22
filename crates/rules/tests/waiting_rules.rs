@@ -280,8 +280,8 @@ async fn the_optimize_rule_hands_over_what_has_a_rule_of_its_own() {
 }
 
 /// The slow work rule reaches every server language (`api-layer`). The parallel rule reaches only
-/// the languages whose publishers document a plain way to run calls together, and its fix names
-/// that way for each of them.
+/// the languages whose publishers document a way to run calls together, and its fix names that
+/// way for each of them. Java and Ruby are among them by the owner's decision of 2026-12-22.
 #[tokio::test]
 async fn the_parallel_rule_is_offered_only_where_its_fix_names_the_way() {
     let set = corpus().await;
@@ -291,13 +291,15 @@ async fn the_parallel_rule_is_offered_only_where_its_fix_names_the_way() {
     assert_says(
         PARALLEL,
         default_directive(p),
-        &["JavaScript, TypeScript, Python, Go, C# and Rust code and no other language"],
+        &["JavaScript, TypeScript, Python, Go, C#, Rust, Java and Ruby code and no other language"],
     );
     let ways = [
         ("python", "TaskGroup in an async Python function"),
         ("go", "errgroup in Go"),
         ("csharp", "Task.WhenAll in C#"),
         ("rust", "try_join! in Rust"),
+        ("java", "CompletableFuture.allOf in Java"),
+        ("ruby", "read with value, in Ruby"),
     ];
     assert_eq!(p.extra_domains, ways.map(|(domain, _)| domain.to_string()));
     for o in &p.options {
