@@ -141,6 +141,10 @@ open_words! {
         LimitReached = "limit_reached",
         /// A newer version of the app made this map, and this one may not know all it says.
         NewerVersion = "newer_version",
+        /// The build that made this map did not look for parts or connections of this kind.
+        NotLookedFor = "not_looked_for",
+        /// The saved map is damaged and could not be read.
+        MapNotRead = "map_not_read",
     }
 }
 
@@ -157,5 +161,12 @@ open_words! {
         Failed = "failed",
         /// The code of the path is not in the inspection, or its start is not determined.
         NotShown = "not_shown",
+        /// A newer version of the app made this review, and this one may not know all it says.
+        NewerVersion = "newer_version",
+        /// An older version of the app made this review, and it did not look at all that this one
+        /// does.
+        OlderVersion = "older_version",
+        /// The saved review is damaged and could not be read.
+        ReviewNotRead = "review_not_read",
     }
 }
