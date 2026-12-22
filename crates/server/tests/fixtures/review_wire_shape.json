@@ -104,6 +104,7 @@
     "cards": [
       {
         "duplicate_link": {
+          "group_id": "string",
           "hint": "string",
           "key": "string",
           "line": "number",
@@ -254,8 +255,10 @@
             }
           ],
           "merged_into": {
+            "group_id": "string",
             "key": "string",
-            "label": "string"
+            "label": "string",
+            "rule_id": "string"
           },
           "moved_from": {
             "key": "string",
@@ -269,6 +272,7 @@
             "empty"
           ],
           "possible_duplicate_of": {
+            "group_id": "string",
             "hint": "string",
             "key": "string",
             "line": "number",
@@ -907,8 +911,10 @@
           }
         ],
         "merged_into": {
+          "group_id": "string",
           "key": "string",
-          "label": "string"
+          "label": "string",
+          "rule_id": "string"
         },
         "moved_from": {
           "key": "string",
@@ -922,6 +928,7 @@
           "empty"
         ],
         "possible_duplicate_of": {
+          "group_id": "string",
           "hint": "string",
           "key": "string",
           "line": "number",

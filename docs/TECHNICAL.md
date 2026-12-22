@@ -8204,7 +8204,7 @@ the reviewer's own write, each of which could turn a quick second press into ano
   written node until the new page came in. For that moment the table gave way to "Loading sites"
   and the pane to "Select a node or a site.", the page grew shorter, the browser pulled a scrolled
   view back up and every control moved. It now keeps the rows and marks the entry `refreshing`:
-  `SiteTable` draws the rows it has, shows no "Loading the next sites" line and keeps the "Show
+  the review table (`ReviewTable`, since #1137; it was `SiteTable`) draws the rows it has, shows no "Loading the next sites" line and keeps the "Show
   more" button in its place (a press asks for nothing while the page is loading). `apply_page`
   replaces the rows and `apply_failure` clears the mark.
 
@@ -11956,6 +11956,37 @@ in an overlay toggles the same timer and returns the keyboard to that overlay wi
 (not while the overlay's reason prompt is open: the prompt owns the keyboard). Enter and Space stop
 at the button, because the overlays claim them (Enter opens a card, Space checks one); every other
 key bubbles, so Esc and the arrows still work with the button focused.
+
+*The Tree lane* (#1544). The Tree lane (`cockpit/tree.rs`, `TreeHost`) feeds the SAME timer: it
+finds the results view's `ReviewHandle` through the context `ScanResults` provides (the one the
+overlays use), so there is one timer per review session and one `ReviewLog`; the Tree's rows are
+named by site key, which is the Flat view's `finding_key` of the same finding, so a row decided in
+either lane is one entry, and switching lanes (which mounts and unmounts `TreeHost`) neither resets
+nor doubles anything. Mounted without a timer (the review lanes on their own, `liveview.rs`) the
+lane feeds nothing and draws no control. The pure feed is `camerata_ui_core::tree::timing`:
+`group_of_cursor` (a site row's group, or for a node the group of the first loaded site under it)
+is opened whenever the cursor moves and whenever a node is expanded; `site_row_ref` is a single
+decision (`decide_site`, and the viewer's and the stack's doors through it); the stack's checked
+cards are one event over the keys `RulingsDone::decided_keys` lists; a group decision
+(`commit`) is one event over `batch_rows`: the plan's keys less the rows the record answered kept
+their own decision (`Decision::kept_own`), plus the held head ruled on by name beside a place
+record (#1200). Each key's group comes from `BatchPlan::groups` (site key to `group_key`, filled by
+`batch_plan` from the rows it read and by `place_plan` from the carrier and what it carries, all in
+the carrier's repo); it is internal and never part of a request. **Apply to them too** records the
+kept rows when it goes through. The site detail (`DetailCtl::timed`) reports a merge or a ruling on
+a thrown-out row (`times_decision`: an `EngineRestored` put-back is not a decision). Undo: the
+`TreeUndo` bar carries `timed_rows` (its own record's rows) and `also_timed_rows` (the head's), and
+a revoke that went through calls `ReviewHandle::undone` for them (a half-done undo for the first
+record's rows only, the rest stay with the re-armed bar); the detail's bar remembers its row beside
+the moment it was armed. Activity: the lane's root (`.tree-lane`) carries `data-review-surface`.
+Focus and blur come from the results view's one bridge, as before. The control: `ReviewShell` draws
+`OverlayTimerControl` (`TREE_TIMER_BUTTON_ID`, focus back to `TREE_REGION_ID`) at the end of the
+strip while the Tree lane shows. The click-through build (feature `liveview-review`) can move the
+timer's clocks forward by the milliseconds in the file `CAMERATA_REVIEW_CLOCK_FILE` names
+(`clock_skew_ms`), so a test puts a known stretch of work before a decision and lets three idle
+minutes pass at once; the shipped build never reads the variable. The Escalations lane does not
+feed the timer yet. Nothing new is serialized: the log's keys are the ones already listed in
+`camerata_api_types::review_timing`.
 
 *The estimate* (`eta(undecided, recent_active_ms) -> Option<Duration>`): `None` until
 `ETA_MIN_DECISIONS` (20) decisions exist; else the median (mean of the middle two for an even
@@ -15960,3 +15991,129 @@ A run whose every part is done and whose only unfinished step is the client rele
 - **The rule selection is compared like with like (#858).** The record keeps one fingerprint of the run's rule selection, `RunRecord::rules_fingerprint`, which is the scan key's `directives_fingerprint` (`scan_cache::directives_fingerprint`: FNV-1a over the sorted `id` and directive pairs) of the STARTED selection: every rule `camerata inspect` curated (`inspect_cmd.rs`, `AiScanKey::new` over `curated_rule_selection`). The report keeps another kind, `provenance.rules_fingerprint` (`scan_cache::rules_fingerprint_with_content`: FNV-1a over the sorted `id@repos#content_hash`, made for the scan cache), and `provenance.audited_rule_ids`, both over the SCANNED selection: `audit_repos` first drops every rule marked `inspectable = false` (`inspectable_rules_for_scan`, the process rules a scan cannot assess). The import never reads the report's fingerprint. `onboard::selection::started_selection_matches` rebuilds the started selection from the report: the audited ids exactly, plus the never-scanned rules `curated_rule_selection` picks for `report.stacks` (each through `domains_for_stack` and `propose_rules_from_library`, as the scan did), each under its default directive. If the stacks do not reproduce them, every combination of the stack-dependent never-scanned rules (at most 8; the bundled library has 2) is tried beside the universal and agentic ones, which every stack selects; over that limit the import refuses and says so (it never passes). Only never-scanned rules are ever added, so a scanned rule more or less, a run started with a directive that is not the default, a scanned id the rules do not hold or one they mark never scanned is refused (`EnginePinMismatch`). The rules are the run's own snapshot (`rule_snapshot::read_run_dir`, verified against the pinned digest), not the live library, so a library that has changed since does not refuse the import, and the app reviews and exports with the same snapshot. A missing or damaged snapshot is refused (`RulesNotKept`, which names `camerata run snapshot-rules` for a run saved before snapshots). A record saved before the fix holds exactly what this needs, so it imports with no rerun and no new field. A cockpit run started with an option the reviewer chose instead of the default is refused by this check (it fails closed); the cockpit already stores its own inspection in the app when the scan ends.
 - **Re-import of a rechecked run.** A report whose ledger names a later rerun than the stored entry's replaces that entry in place (`InspectionStore::replace_report`, same entry id), after the same project, exact-repos and engagement checks. Reviewer work lives in the decision and edit stores keyed by site key, so it carries over by key, but site key ordinals are always unique, so `reviewer_losses` compares the (repo, path, fingerprint) group of each key (size and, for repeats, the lines and advisory ids the ordinal follows) between the stored and the new report. It covers decisions (and merge targets), site edits (a split, a Subgroup edit keyed by the site, survives while its site does: its rule group is built by the overlay from the reviewer's label and never exists as a sealed node), text edits of a tree node (Summary, WhyBusiness, WhyTechnical, keyed by node id: refused when the stored tree had the node and the rechecked tree does not) and standards rulings (the rule and option must exist), for sites the stored inspection holds only. A site gone or a group changed refuses with counts per kind (`DecisionsWouldBeLost`, no client text), leaving the store byte-identical. An entry amended by an alternatives rescan (`InspectionEntry.amended`, `AmendedInApp`) is not replaced. An entry with a package stays frozen as released (#417, #646): the rechecked report is added as a new entry beside it in the same project, after the same loss check, so the decisions carry over by site key and only the new rows need one. `InspectionStore::find_run` returns the newest entry of the run, and `set_package` never overwrites a recorded package (the earlier one moves to `InspectionEntry::earlier_packages`). The app's recorded model sessions are kept (union), except that sessions forgotten with a deleted checkout (`model_sessions_cleared`) are not added back. The liveness probe runs before the record is read and again after the report.
 - **Not carried.** The run's pin and reruns have no field in `InspectionEntry` (the ledger keeps the last rerun), and an app export does not update `run.json`.
+
+## The review table (#1137)
+
+The Tree lane draws one `CamerataTable<ReviewRow>` (`crates/ui/src/cockpit/tree/review_table.rs`)
+instead of a node header and a small table per group. `TreeState` still owns the cursor, the open
+set, the ticks, the decisions and the pages; the table draws it and reports clicks.
+
+- **Rows and groups.** One row per loaded site, grouped by three hidden columns that hold node ids
+  (category, rule, sub-group), so the group header's label is the node id and the header looks the
+  node up in the `TreeIndex`. A group with no rows has no header, so `TreeHost` reads the first page
+  of every sub-group when the tree loads (`ui-core tree/table.rs::first_pages_to_read`). A write
+  marks closed sub-groups `stale` (`LoadedSites::stale`) and opening one reads it again, so a
+  decision does not re-read every group.
+  A read of a closed sub-group that is out when a write is answered may be from before that write
+  (`LoadedSites::overtaken`): the page it brings adds rows, replaces none and has the sub-group
+  read again, so a saved decision never goes back to undecided on screen. A `stale` mark is
+  cleared only by a read that starts after it.
+- **Two open sets.** Chorale keeps collapsed groups; the tree keeps `open`. `open_sync` compares the
+  tree's, the table's and the set both last agreed on: a click on the table's own chevron is
+  followed by the tree, a key or a jump in the tree is followed by the table.
+  `CamerataTable::open_groups` mounts the table with the tree's open groups open.
+- **Cells that act.** A chorale cell renderer is `Fn + Send + Sync` and cannot hold a `Callback`,
+  so the tick and the jump links write one `CellAction` to a global signal that the table reads.
+- **The view.** `TreeState::view` (`ui-core tree/views.rs::ViewState`: a state tab, chips and a
+  search) is applied in `visible` (the keyboard cursor), `ordered_sites` (the table rows) and
+  `group_outliers`. `reveal` gives the view that shows a jump's target (its own tab, the chips it
+  carries, the search cleared).
+- **Widths.** `CamerataTable::widths_key` ("review") keeps dragged widths in local storage and
+  draws "Reset widths". Eight columns have a fixed width (`review_columns`); File:line and Headline
+  have none and share what the box has left (a fixed-layout table splits the unsized columns
+  equally). The table's minimum (`.review-table table { min-width }` in the stylesheet) is the eight
+  fixed widths, 67px of File:line and 67px of Headline (its header needs 64); a narrower box scrolls the
+  table sideways inside itself. chorale starts the drag of a column that has no width from 100px, so
+  the column would first shrink: `HEADLINE_DRAG_JS` (a gap in chorale, worked around here and not
+  hidden) reads the press on those two handles in the capture phase, stops it before chorale,
+  starts from the column's drawn width and sends each width to `set_column_width`. A double-click
+  reset is still chorale's. When chorale starts a drag from the drawn width, the script goes.
+  The floors (67px each, the equal shares two unsized columns get from the 666px minimum) hold at every window width: the table's minimum is not
+  a constant but `--review-min-width` on `.review-table` (`review_min_width`: the eight fixed columns
+  at their dragged or default width, plus File:line and Headline at the larger of their dragged width
+  and their floor; 666px with nothing dragged, the stylesheet's fallback). A box narrower than that
+  scrolls the table sideways inside itself, so no drag (of a flexible column, or a wide drag of Kind
+  or Stage 2) and no saved width in a narrower window squeezes a column that has no width of its own
+  under its floor. The script does not cap a drag: the minimum already holds the floors, and a cap
+  would stop File:line and Headline from widening in a box that scrolls. A headline is clamped to two
+  lines with an ellipsis at every width (#1714, which replaces the three and four line limits of
+  round 16): a deterministic rule's own text is its headline and made one row 330px tall. The room for
+  it: the pane is `clamp(380px, 50% - 210px, 520px)` and the table takes the rest of the lane, and the
+  Inspection page (`.onboard`, 1180px for its forms) opens to 1800px while the review shell is in it.
+  `clickthrough/headline_room.rs` measures this in the whole app at 1280, 1440 and 1920. The Headline text keeps the cell's 4px padding (chorale draws a 2px outline
+  on a clicked cell, and the text stays under its header).
+- **Fallback font.** The widths above are measured in Inter. A machine without Inter (the Linux test
+  image has only DejaVu Sans, Noto CJK and Noto Color Emoji) would draw the page in DejaVu Sans, which
+  sets 4 to 12 percent wider: headers such as "Stage 2 why" and "Confidence" were cut, "Unresolved" and
+  "Confirmed" broke mid word and an ordinary headline took four lines at 1440. The stylesheet names
+  "Camerata Sans Fallback" after "Inter" and before `system-ui`: two `@font-face` rules that read
+  `local("DejaVu Sans")` at `size-adjust: 92%` (weights up to 549) and `local("DejaVu Sans Bold")` at
+  86% (550 and up), which bring DejaVu's widths to Inter's or just under. Buttons do not inherit the
+  page's font, so `.review-table button` names `-apple-system`, `BlinkMacSystemFont`, the fallback,
+  then `system-ui`. A machine with Inter, or without DejaVu Sans (a stock Mac), never uses the fallback
+  and draws as before. A
+  gallery unit test pins the faces and both orders; the click-throughs in `review_one_table` check the
+  layout itself.
+- **The code around the row.** It is read once the cursor rests, after the pane is open. Its place
+  (`.pane-ctx-slot`) has one height from the start, so the decision buttons below it do not move when
+  it comes (the fault of #779).
+- **Back.** `JumpOrigin` (row level, in `TreeHost`) and `LaneOrigin` (the lane a door left, kept by
+  the shell in `review_shell.rs`).
+- **Wire.** `DuplicateView.group_id` and `MergedIntoView.rule_id` and `.group_id` are additive,
+  optional fields (empty is skipped); the wire-shape snapshot has the added lines only.
+
+### The old Queue's controls in the one table (#1588)
+
+- **Order.** `ui-core tree/order.rs::ReviewOrder` is `CategoryFirst` (default) or `Flat`, kept in
+  `TreeState::order`. In `Flat`, `TreeState::visible` is `flat_stops`: every loaded row the view
+  shows, in tree order, closed groups included, and no node (the same rows as `ordered_sites`, so
+  the keyboard walks what is drawn). `set_order` moves a cursor on a node to its first row;
+  `press_left` keeps a row; `stop_near_hidden_cursor` sends a cursor left on a node (Shift+Left,
+  a hidden row) to that node's first row instead of the top. `TreeScreen` mounts one
+  `ReviewTable` per order (keyed by the slug), because chorale groups a table once, when it
+  mounts: `Flat` mounts with no `group_by` and `load_all`, and skips `open_sync` (it has no groups
+  to agree on, so the tree's open set is left for `Category first`).
+- **Saved order.** No new draft field: the order is read from and written to the draft's
+  `order_preset`, which the Queue already saves. `ReviewOrder::from_preset` reads `CriticalFirst`
+  as `Flat` and the other three as `CategoryFirst`; `saved_as` keeps a saved preset that already
+  means the order picked (picking the order on screen never turns `ByFile` into `Curated`). The
+  results screen provides `tree/table_extras.rs::ReviewLink` (the `order_preset` signal and the
+  rules' standards); `TreeHost` reads the saved order in an effect, so a draft that loads after the
+  lane mounts still sets it. The liveview build provides a link of its own whose order lasts for
+  the page.
+- **Export CSV.** `ui-core tree/csv.rs::review_csv` writes `ordered_sites` (the rows the view
+  shows, in table order, closed groups included) with the header `REVIEW_CSV_HEADER`; every cell
+  goes through `rules::csv_field`, which quotes and neutralizes formula cells. `TreeHost` saves it
+  through the platform as `camerata-review.csv`.
+- **Palette.** `PaletteAction::SetTableOrder` and `ExportTableCsv`, listed by
+  `palette::table_entries(order)` (the order not in use, and the export) only while the shell's
+  lane is Tree and a table is mounted. The shell hands a run line to the table through
+  `TableBridge` (its `order` is `None` while no table is mounted). The Queue's palette never lists
+  them.
+- **Side pane.** `SiteDetailView` takes `under_snippet`; the Tree lane puts
+  `table_extras::SiteExtras` there: the cited standard from `ReviewLink::standards` (rule id to the
+  chosen option's directive, else the rule title, built where the Queue builds it) and the code
+  window from `use_pane_context` with `ContextTarget::for_site` (keyed by the site key, read at the
+  repo's `audited_shas` commit).
+- **Held.** No separate column: a 56px Held column takes the table's minimum from 666px to 722px,
+  past the 671px the lane has beside its pane at 1280 (`tree_states` gallery test). The held chip
+  leads the Markers column (it is first in `marker_chips`' precedence) with the hold reason as its
+  hover, the Held tab shows only held rows, and `row-held` marks the row.
+
+
+### How the Tree lane reads its sites (#1137, round 2)
+
+The table needs every sub-group's first page before it can draw that group's header, so the lane
+reads them through `tree::feed::Feed` (held by the state as `SharedFeed`): at most `FEED_WIDTH` (3,
+the design's number, not measured against another) reads are out at once, each is sent once, and
+each has `READ_TIMEOUT_SECONDS` (30) before it counts as failed. A reader that finishes frees its
+place and takes the next read without writing the state; pages that arrive are held and written to the
+state together (twenty, or 300 ms, or nothing left in line), because every write regroups the
+table. `FeedStatus` (from the tree's own totals) gives the lane its lines: "Loaded N of M sites"
+while reads are out, "N groups could not be read" with Retry (`retry_failed`) when a first read
+failed, and the toolbar's "N sites are not read yet and are not searched" with **Read them**
+(`TreeState::read_rest`). A closed group a decision made stale goes through the same line.
+Rows are held as `Arc<SiteRow>` so the table, the headers and the detail share them. The reader loop is `cockpit/tree/reader.rs` (`run_reader`: a read with its limit, free the place, hold the page, write held pages together, keep one ready read and start a reader for each other one, so the width is the number of readers); the door of a jump is `cockpit/tree/door.rs` (`jump_to_site`: locate, reveal, open, wait for the feed's first page, read later pages with the same limit, focus). A page upserts the rows it names and never drops one read past it; a write marks stale the closed sub-groups whose node changed between the old and the new tree and those holding a row at the place of a held row of a changed group (`mark_changed_stale`; partial, because a changed group with more sites than are held has rows at places that are not held, and the complete fix is a count on the node that moves when a row is promoted or carried, tracked in #1172). An open or stale group re-reads as many rows as it held and goes on until every held row is named or the pages end (`reread_left`, `unnamed`); only the pages of the refresh's own request stamp count for that (`epoch`, raised by each refresh and stamped on every read made from the entry, handed back with the page by the reader, and taken by the door from the snapshot it read under), whatever their offset, so a page asked for before the write (Read them, Show next, a jump) that lands during it only adds the rows not held, and a failed read of an older stamp is ignored; a Retry of a refresh that did not finish starts it again from the first page; a held row the re-read never named is dropped, because a severity edit moves a row on the server. A jump to a
+row past the first page reads pages until the row is held (`pages_until_row`), or says it could not
+and leaves no "Back to". After a decision hides the cursor's row, Up and Down go to the next shown
+stop around where it was (`stop_near_hidden_cursor`), never the top.

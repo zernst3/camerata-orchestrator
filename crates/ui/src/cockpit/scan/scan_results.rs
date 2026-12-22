@@ -450,6 +450,19 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
     // reload comes back to the same cut. Lifted here so it outlives the table, which remounts
     // on a triage-view switch.
     let order_preset = use_signal(OrderPreset::default);
+    // The one table reads the same saved order (#1588: Category first or Flat) and cites each
+    // rule's standard in its side pane, as the Queue's pane did.
+    let mut review_standards =
+        use_signal(|| std::sync::Arc::new(std::collections::HashMap::<String, String>::new()));
+    use_effect(use_reactive((&descriptions,), move |(d,)| {
+        if *review_standards.peek().as_ref() != d {
+            review_standards.set(std::sync::Arc::new(d));
+        }
+    }));
+    use_context_provider(|| crate::cockpit::tree::ReviewLink {
+        order_preset,
+        standards: review_standards,
+    });
     // THE REVIEW TIMER (INTERNAL ONLY, step 7a): per-group active time and the per-row reviewed
     // record. Created here so it outlives the table, which remounts on a triage-view switch; its
     // log is saved in the draft beside the dispositions. The bridge starts with it and stops when
@@ -2061,14 +2074,7 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
 
                 if review_open() {
                     crate::cockpit::review_shell::ReviewShellHost { project_id: project_id.clone(),
-                        div { class: "pane-empty",
-                            "The flat view is the Queue tab above. "
-                            button {
-                                class: "btn-edit-sm",
-                                onclick: move |_| review_open.set(false),
-                                "Open the Queue"
-                            }
-                        }
+                        crate::cockpit::tree::FlatLanePointer {}
                     }
                 } else if patterns_open() {
                     PatternsPanel {

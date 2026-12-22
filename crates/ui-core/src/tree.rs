@@ -15,12 +15,20 @@
 //! - [`shell`]: the lane switcher and the progress strip;
 //! - [`export`]: the export-blocked panel's rows.
 
+pub mod after_decision;
 pub mod batch;
+pub mod csv;
 pub mod export;
+pub mod feed;
+pub mod jump;
 pub mod keys;
+pub mod order;
 pub mod place;
 pub mod shell;
 pub mod state;
+pub mod table;
+pub mod timing;
+pub mod views;
 
 use camerata_api_types::audit::FindingKind;
 use camerata_api_types::decisions::DecisionState;
