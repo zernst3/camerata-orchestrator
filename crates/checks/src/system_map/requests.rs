@@ -3,7 +3,7 @@
 //! is shown by its name. A request whose address the code puts together is said to be not shown.
 //!
 //! In JavaScript and TypeScript `links/` follows the requests. What is read here is only kept for the
-//! hosts that no connection leads to.
+//! requests that it does not know.
 
 use camerata_api_types::system_map::{CodeSpot, NotDeterminedReason, PartKind};
 

@@ -148,9 +148,11 @@ impl Resolver<'_, '_> {
                 Ok(Some((id, sure)))
             }
             Target::Company(name) => {
+                map.call_of(name, at);
                 Ok(outside::part(name, at.clone(), service, map).map(|id| (id, true)))
             }
             Target::Host(name) => {
+                map.call_of(&name, at);
                 Ok(outside::part(&name, at.clone(), service, map).map(|id| (id, true)))
             }
             Target::Missing(miss) => Err(miss),

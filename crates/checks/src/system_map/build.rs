@@ -81,9 +81,11 @@ pub(super) struct Builder {
     pub(super) schedules: Vec<Schedule>,
     /// The outside services that JavaScript and TypeScript import, at the first place.
     pub(super) imported: BTreeMap<&'static str, CodeSpot>,
-    /// The hosts that a request in JavaScript or TypeScript names, for the ones that no connection
-    /// leads to in the end.
+    /// The hosts that a request in JavaScript or TypeScript names, for the places that `links/` does
+    /// not take for a call.
     pub(super) hosts: Vec<(String, CodeSpot)>,
+    /// The places that it does, by the name of the service.
+    called: BTreeSet<(String, String, u32)>,
     /// Libraries that `links/` follows. Each is said when no part of its kind came out of it.
     pub(super) followed: Vec<(&'static str, PartKind, CodeSpot)>,
     links: Vec<Link>,
@@ -121,6 +123,7 @@ impl Builder {
             schedules: Vec::new(),
             imported: BTreeMap::new(),
             hosts: Vec::new(),
+            called: BTreeSet::new(),
             followed: Vec::new(),
             links: Vec::new(),
             gaps: BTreeMap::new(),
@@ -245,6 +248,21 @@ impl Builder {
         }
         let all = folders.values().flatten();
         all.filter(fit).take(2).cloned().collect()
+    }
+
+    /// `links/` takes `at` for a call of the outside service `name`.
+    pub(super) fn call_of(&mut self, name: &str, at: &CodeSpot) {
+        let place = (name.to_string(), at.path.clone(), at.line);
+        self.called.insert(place);
+    }
+
+    /// Whether the request at `at` is one of them. A call that is written on several lines is known
+    /// by the first one.
+    pub(super) fn is_call_of(&self, name: &str, at: &CodeSpot) -> bool {
+        const LINES: u32 = 5;
+        let on = |line| (name.to_string(), at.path.clone(), line);
+        let near = on(at.line.saturating_sub(LINES))..=on(at.line);
+        self.called.range(near).next().is_some()
     }
 
     /// The kinds of the parts, each with the services whose code uses one.

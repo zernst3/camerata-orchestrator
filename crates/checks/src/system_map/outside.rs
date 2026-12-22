@@ -299,17 +299,11 @@ pub(super) fn read(
     }
 }
 
-/// The hosts of requests that no connection leads to: the service is in the map all the same, and
-/// the map says that its use is not shown.
+/// The requests that `links/` does not take for a call: the service is in the map all the same, and
+/// the map says that its use there is not shown.
 pub(super) fn rest(services: &Services, map: &mut Builder) {
-    let mut hosts = std::mem::take(&mut map.hosts);
-    hosts.sort();
-    hosts.dedup_by(|b, a| a.0 == b.0);
-    for (name, at) in hosts {
-        if !map
-            .of_name(&PartKind::OutsideService, &name, "", |_| true)
-            .is_empty()
-        {
+    for (name, at) in std::mem::take(&mut map.hosts) {
+        if map.is_call_of(&name, &at) {
             continue;
         }
         let service = services.of(&at.path);

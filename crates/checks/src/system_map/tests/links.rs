@@ -491,3 +491,28 @@ fn a_host_that_is_shown_is_enough_when_the_path_is_built_at_run_time() {
         ["address_built_at_run_time calls endpoint - @ app/api/a/route.ts:5 x2"]
     );
 }
+
+#[test]
+fn a_request_that_is_not_followed_is_said_although_another_one_goes_to_the_same_host() {
+    let map = map_of(&[
+        ("package.json", r#"{ "dependencies": { "next": "15" } }"#),
+        (
+            "app/api/a/route.ts",
+            "export async function GET() {\n  await fetch(\n    'https://pay.example/a');\n}",
+        ),
+        (
+            "app/api/b/route.ts",
+            "import { client } from '../../../lib/client';\nexport async function GET() {\n  \
+             await client.post('https://pay.example/b');\n}",
+        ),
+        ("lib/client.ts", "export const client = make();"),
+    ]);
+    assert_eq!(
+        linked(&map),
+        ["GET /api/a calls pay.example @ app/api/a/route.ts:2 exact"]
+    );
+    assert_eq!(
+        open_ends(&map),
+        ["action_not_shown calls outside_service - @ app/api/b/route.ts:3 x1"]
+    );
+}
