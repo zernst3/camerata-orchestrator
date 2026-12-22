@@ -91,7 +91,8 @@ const MOVED: [(&str, &str); 10] = [
     ),
     (
         "GO-SQL-PARAMETERIZED-1",
-        "Enforced by a static-analysis gate (Bandit-equivalent or s",
+        // Corrected by the quarterly review 2027-Q1 (#1221), not by the migration.
+        "Enforced by a static-analysis gate (gosec rules G201, G202",
     ),
 ];
 
