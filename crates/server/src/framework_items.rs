@@ -121,7 +121,7 @@ pub fn pdf_sentence(count: usize, framework_name: &str) -> String {
 
 /// The Row ids of an item as the sheet's cell prints them.
 pub fn ids_cell(item: &FrameworkItem) -> String {
-    item.finding_ids.join(", ")
+    crate::xlsx_export::listed_cell(&item.finding_ids, ", ", "rows")
 }
 
 #[cfg(test)]

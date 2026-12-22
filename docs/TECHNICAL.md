@@ -2124,7 +2124,12 @@ many of its rows carry it; when one problem relates to an item and another is ev
 the item reads `evidence for`. Items are ordered as the references are (framework in file order,
 then reference in natural order). Only open problems count: a ruled-out row is not on All
 problems and adds to no item, and an item no problem relates to is not listed, so the view never
-reads as a clean bill for the rest of a framework. `xlsx_export::framework_items` builds the
+reads as a clean bill for the rest of a framework. A list cell the release gate reads back (the Row ids here,
+the Tasks sheet's Fix ids, the Framework references of All problems and the Fix plan) goes
+through `xlsx_export::listed_cell` on both sides: past 8,000 characters it holds the first
+entries that fit, how many more there are and the name of `json/inspection.json`, which lists
+every one. The items are built once for an export (`build_report_json`), and not at all when no
+rule of the snapshot has a mapping. `xlsx_export::framework_items` builds the
 list from the same Layout as the workbook, and it is held three ways when the package switch is
 on: the Framework items sheet (a What we checked tab after Rules checked: Framework, Reference,
 Title, Relation, Problems, Row ids, with the disclaimer and the limits note in rows above the

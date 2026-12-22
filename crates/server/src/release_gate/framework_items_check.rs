@@ -25,6 +25,15 @@ use crate::xlsx_export::vocabulary as v;
 
 type Entries = BTreeMap<String, Vec<u8>>;
 
+/// The start of a long value, so a refusal names the difference without printing a whole list.
+fn short(value: &str) -> String {
+    const MAX: usize = 120;
+    match value.char_indices().nth(MAX) {
+        Some((end, _)) => format!("{}...", &value[..end]),
+        None => value.to_string(),
+    }
+}
+
 /// The opening every sentence of the PDF's paragraph shares.
 const SENTENCE_START: &str = "Findings in this inspection relate to ";
 
@@ -115,7 +124,8 @@ fn item_differences(want: &[FrameworkItem], found: &[FrameworkItem]) -> Vec<(Str
                 name,
                 format!(
                     "its Row ids are {:?} and the problems that relate to it are {:?}",
-                    f.finding_ids, item.finding_ids
+                    short(&f.finding_ids.join(", ")),
+                    short(&item.finding_ids.join(", "))
                 ),
             )),
             Some(f) if f.relation != item.relation => out.push((
@@ -338,9 +348,10 @@ fn sheet_problems(entries: &Entries, want: &[FrameworkItem]) -> Vec<Problem> {
                     &sheet,
                     &at,
                     format!(
-                        "{name}: the {} cell is {:?}, not {value:?}",
+                        "{name}: the {} cell is {:?}, not {:?}",
                         want_header[c],
-                        cell(c)
+                        short(cell(c)),
+                        short(&value)
                     ),
                 ));
             }

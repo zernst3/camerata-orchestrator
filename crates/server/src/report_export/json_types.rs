@@ -1408,6 +1408,10 @@ pub struct AuditReportJson {
     /// relates to, then the disclaimer once. Absent when the package has no framework item.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub framework_items: Option<FrameworkItemsPdfJson>,
+    /// The items those sentences count, kept so `json/inspection.json` lists the same ones
+    /// without building them again. Not part of the PDF's data.
+    #[serde(skip)]
+    pub framework_item_list: Vec<crate::framework_items::FrameworkItem>,
     pub three_things: ThreeThingsJson,
     pub scorecard: ScorecardJson,
     pub matrix: MatrixJson,

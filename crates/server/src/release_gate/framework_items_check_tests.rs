@@ -20,6 +20,7 @@ use crate::framework_items::FrameworkItem;
 use crate::onboard::ScanReport;
 use crate::report_export::{build_report_json, render_data_json, DispositionWire};
 use crate::rule_fit::{FitOutcome, RuleFitBlock};
+use crate::xlsx_export::framework_item_builds;
 use crate::xlsx_export::vocabulary as v;
 use camerata_api_types::package_paths::INSPECTION_JSON;
 use camerata_rules::{FRAMEWORK_LIMITS_NOTE, FRAMEWORK_REFERENCES_DISCLAIMER};
@@ -830,4 +831,79 @@ fn the_new_text_passes_the_wording_contract() {
         assert!(hits.is_empty(), "{text:?}: {hits:?}");
         assert!(!text.contains('\u{2014}'), "no dash: {text:?}");
     }
+}
+
+/// The size the testing standard names, 13 repositories and 8,500 findings under mapped rules:
+/// each item's Row ids are far past what a cell holds. The cell is cut and says where the rest
+/// is, the gate's framework checks read the same form and pass it, and the items are built once.
+#[tokio::test]
+async fn a_package_with_thousands_of_problems_per_item_clears_the_framework_checks_built_once() {
+    const FINDINGS: usize = 8_500;
+    let rules = fx::snapshot(true).await;
+    let mut report = scan_report();
+    report.repos = (0..13).map(|i| format!("acme/app{i}")).collect();
+    report.findings = (0..FINDINGS)
+        .map(|i| {
+            let mut f = fx::row(fx::SQL_RULE, &format!("src/q{i}.rs"), 7, "medium");
+            f.repo = report.repos[i % 13].clone();
+            f
+        })
+        .collect();
+    report.assign_site_keys();
+    let sealed = report.seal();
+    let dispositions = HashMap::new();
+    let reviewed = || crate::report_export::ReviewedReport::unreviewed(&sealed, &dispositions);
+    let options = client_options();
+    framework_item_builds::taken();
+    let json = build_report_json(&reviewed(), Some(&rules), &options);
+    let data = render_data_json(&json).expect("data.json renders");
+    let package = assemble_package(
+        &reviewed(),
+        Some(&rules),
+        &options,
+        fx::STEM,
+        (json, data, b"%PDF-1.7 stand-in for the gate tests".to_vec()),
+    )
+    .expect("the package assembles");
+    assert_eq!(framework_item_builds::taken(), 1);
+    // The checks that read these cells, not the whole gate: in a test build its secret scan
+    // alone takes many minutes over this many rows.
+    let zip = zip_package(&package, &package.pdf).expect("the package zips");
+    let entries = read_zip_entries(&zip).expect("the zip reads");
+    for problems in [
+        archive_problems(&entries, None, &BTreeMap::new()),
+        pdf_data_problems(&entries, &package.data_json),
+        super::super::framework_refs_check::archive_problems(&entries),
+    ] {
+        assert!(problems.is_empty(), "{problems:?}");
+    }
+
+    let listed = fx::inspection(&entries)["framework_items"][0]["finding_ids"]
+        .as_array()
+        .expect("the ids")
+        .len();
+    assert_eq!(listed, FINDINGS, "the JSON file lists every one");
+    let grid = xlsx_sheet_grid(fx::workbook(&entries), v::FRAMEWORK_ITEMS).expect("the sheet");
+    let at = grid[0]
+        .iter()
+        .position(|h| h == v::H_ROW_IDS)
+        .expect("a Row ids column");
+    let cell = &grid[1][at];
+    let shown = cell.matches(", ").count();
+    assert!(cell.chars().count() <= 8_000, "{}", cell.chars().count());
+    assert!(
+        cell.ends_with(&format!(
+            " and {} more rows, see {INSPECTION_JSON}",
+            FINDINGS - shown
+        )),
+        "{}",
+        &cell[cell.len() - 80..]
+    );
+}
+
+#[tokio::test]
+async fn a_package_whose_rules_map_nothing_builds_no_items() {
+    framework_item_builds::taken();
+    released(false, &[]).await;
+    assert_eq!(framework_item_builds::taken(), 0);
 }

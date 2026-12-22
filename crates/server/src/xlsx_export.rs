@@ -1171,6 +1171,38 @@ fn site_list_cell_within(items: &[String], max_chars: usize) -> String {
     out
 }
 
+/// A list the release gate reads back, as one cell: `items` joined by `separator`, or past
+/// [`SITE_LIST_CELL_MAX_CHARS`] the first ones that fit and how many more `noun` the JSON file
+/// lists. The sheet and the gate both call this, so a long list is one form on both sides.
+pub(crate) fn listed_cell(items: &[String], separator: &str, noun: &str) -> String {
+    let joined = items.join(separator);
+    if joined.chars().count() <= SITE_LIST_CELL_MAX_CHARS {
+        return joined;
+    }
+    let pointer = |left_out: usize| {
+        let json = camerata_api_types::package_paths::INSPECTION_JSON;
+        format!("and {left_out} more {noun}, see {json}")
+    };
+    // Sized for the worst case (every item left out) so the pointer always fits.
+    let reserved = pointer(items.len()).chars().count() + 1;
+    let mut shown = 0usize;
+    let mut used = 0usize;
+    for item in items {
+        let cost = item.chars().count() + separator.chars().count();
+        if used + cost + reserved > SITE_LIST_CELL_MAX_CHARS {
+            break;
+        }
+        used += cost;
+        shown += 1;
+    }
+    let mut out = items[..shown].join(separator);
+    if shown > 0 {
+        out.push_str(if separator == "\n" { "\n" } else { " " });
+    }
+    out.push_str(&pointer(items.len() - shown));
+    out
+}
+
 /// The row of the export a source row hangs under.
 #[derive(Clone, Copy)]
 enum SiteParent<'a> {
@@ -3154,6 +3186,12 @@ pub fn framework_items(
     chosen_options: &HashMap<String, String>,
     internal: bool,
 ) -> Vec<crate::framework_items::FrameworkItem> {
+    // No rule of the snapshot maps to anything: there is no item, so nothing is built.
+    if corpus.is_none_or(|c| c.iter().all(|rule| rule.frameworks.is_empty())) {
+        return Vec::new();
+    }
+    #[cfg(test)]
+    framework_item_builds::count();
     let (rows, dep_rows) = partition_rows_for(reviewed, corpus, chosen_options, internal);
     let plan_rows = subgroups::in_plan_order(subgroups::fix_facts(
         reviewed, &rows, &dep_rows, corpus, false,
@@ -3162,6 +3200,20 @@ pub fn framework_items(
     let multi_repo = reviewed.report().repos.len() > 1;
     let lay = sheets::Layout::new(&rows, &plan_rows, &sorted_deps, internal, multi_repo);
     framework_items_sheet::items_of_layout(&lay)
+}
+
+/// How many times [`framework_items`] built its rows, plan and layout on this thread.
+#[cfg(test)]
+pub(crate) mod framework_item_builds {
+    thread_local!(static BUILDS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) });
+
+    pub(super) fn count() {
+        BUILDS.with(|b| b.set(b.get() + 1));
+    }
+
+    pub(crate) fn taken() -> usize {
+        BUILDS.with(|b| b.replace(0))
+    }
 }
 
 pub fn build_findings_export(
@@ -3178,13 +3230,9 @@ pub fn build_findings_export(
         let plan: Vec<&subgroups::FixFacts> = plan.iter().collect();
         tasks::tasks_json(&plan, &tasks::tasks_of(&plan))
     };
-    let framework_items = Some(framework_items(
-        reviewed,
-        corpus,
-        chosen_options,
-        report_json.internal,
-    ))
-    .filter(|items| !items.is_empty());
+    // Built once for the export, by `build_report_json`.
+    let framework_items =
+        Some(report_json.framework_item_list.clone()).filter(|items| !items.is_empty());
     let findings: Vec<FindingRow> = rows.into_iter().filter(|r| !r.is_fp).collect();
     let framework_references_note =
         shows_framework_references(&findings.iter().collect::<Vec<_>>())
@@ -3401,6 +3449,9 @@ mod triage_log_tests;
 /// groups applied and the stacks read under the general rules only.
 #[cfg(test)]
 mod coverage_not_read_tests;
+
+#[cfg(test)]
+mod listed_cell_tests;
 
 #[cfg(test)]
 mod tests {

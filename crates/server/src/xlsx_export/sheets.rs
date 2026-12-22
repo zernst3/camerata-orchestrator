@@ -970,7 +970,8 @@ pub(super) fn references_cell(rows: &[&FindingRow]) -> String {
     if let Ok(registry) = crate::framework_refs::registry() {
         crate::framework_refs::sort(&mut refs, registry);
     }
-    crate::framework_refs::labels(&refs).join(crate::framework_refs::CELL_SEPARATOR)
+    let labels = crate::framework_refs::labels(&refs);
+    super::listed_cell(&labels, crate::framework_refs::CELL_SEPARATOR, "references")
 }
 
 /// Every row on All problems (each place's members) that belongs to the Fix `fix_id`, in the
@@ -1244,14 +1245,12 @@ pub(super) fn tasks_table(lay: &Layout, no_tree_note: &str) -> Table {
             .put(v::H_TASK_ID, Cell::text(&task.id))
             .put(
                 v::H_FIX_IDS,
-                // Every id, never cut: the release gate reads this cell against the tickets.
-                Cell::wrap(
-                    fixes
-                        .iter()
-                        .map(|g| g.id.as_str())
-                        .collect::<Vec<_>>()
-                        .join("\n"),
-                ),
+                // The release gate reads this cell against the tickets, cut the same way.
+                Cell::wrap(super::listed_cell(
+                    &fixes.iter().map(|g| g.id.clone()).collect::<Vec<_>>(),
+                    "\n",
+                    "Fix ids",
+                )),
             );
         table.rows.push(cells.assemble(&table.cols));
     }

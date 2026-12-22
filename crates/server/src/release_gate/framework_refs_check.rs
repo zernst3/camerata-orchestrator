@@ -405,7 +405,10 @@ fn workbook_problems(
                 continue;
             };
             let cell = row.get(column).map(String::as_str).unwrap_or("");
-            if split_cell(cell, refs::CELL_SEPARATOR) != want {
+            let printed =
+                crate::xlsx_export::listed_cell(&want, refs::CELL_SEPARATOR, "references");
+            if split_cell(cell, refs::CELL_SEPARATOR) != split_cell(&printed, refs::CELL_SEPARATOR)
+            {
                 problems.push(problem(
                     &sheet,
                     &format!("row {} ({id_header} {id})", i + 1),
