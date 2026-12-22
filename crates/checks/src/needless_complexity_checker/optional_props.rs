@@ -7,11 +7,13 @@
 //! known and passes the prop. The guards on the component itself are here: it must start with a
 //! capital, render JSX, take exactly one parameter typed by an inline object type or by a
 //! non-exported interface or object type alias that nothing else in the file names, and have no
-//! type parameters. A member with a default in the parameter's destructuring, and `children`, are
-//! never candidates.
+//! type parameters. A member with a default in the parameter's destructuring, a member the
+//! component keeps no branch for ([`super::fallback`]), and `children`, are never candidates.
+//! Neither is a component in a folder of shared or copied-in components.
 
 use tree_sitter::{Node, Tree};
 
+use super::fallback::{branches, Branches};
 use crate::extract::ecma_walk::{descendants, has_jsx, line, named_children, text};
 
 /// One optional member of a component's props type.
@@ -19,6 +21,8 @@ use crate::extract::ecma_walk::{descendants, has_jsx, line, named_children, text
 pub(super) struct OptionalMember {
     pub(super) name: String,
     pub(super) line: usize,
+    /// The branches the component keeps for the member's absence.
+    pub(super) branches: Branches,
 }
 
 /// A component whose props type has at least one optional member that could be needless.
@@ -29,6 +33,27 @@ pub(super) struct Candidate<'t> {
     /// The identifier that declares it.
     pub(super) declaration: Node<'t>,
     pub(super) members: Vec<OptionalMember>,
+}
+
+/// Folders of components that are shared, published or copied in (`components/ui`): their
+/// optional props are for callers still to come.
+const LIBRARY_SEGMENTS: &[&str] = &[
+    "ui",
+    "ui-kit",
+    "uikit",
+    "shared",
+    "common",
+    "primitives",
+    "design-system",
+    "component-library",
+];
+
+/// Whether the path lies in a folder of shared or copied-in components.
+pub(super) fn is_component_library(path: &str) -> bool {
+    let lower = path.to_ascii_lowercase();
+    lower
+        .rsplit_once('/')
+        .is_some_and(|(dir, _)| dir.split('/').any(|s| LIBRARY_SEGMENTS.contains(&s)))
 }
 
 pub(super) fn candidates<'t>(tree: &'t Tree, source: &str) -> Vec<Candidate<'t>> {
@@ -149,11 +174,13 @@ fn optional_members(
                     return None;
                 }
                 let name = text(name, source);
-                (name != "children" && !defaults.iter().any(|d| d == name)).then(|| {
-                    OptionalMember {
-                        name: name.to_string(),
-                        line: line(m),
-                    }
+                if name == "children" || defaults.iter().any(|d| d == name) {
+                    return None;
+                }
+                Some(OptionalMember {
+                    name: name.to_string(),
+                    line: line(m),
+                    branches: branches(function, pattern, name, source)?,
                 })
             })
             .collect(),

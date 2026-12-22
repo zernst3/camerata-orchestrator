@@ -50,6 +50,7 @@ pub use facts::{
     NameSite, NamedDisagreement, RuleFacts, Site,
 };
 pub use judge::{judge_input, JudgeDisagreement, JudgeInput, JudgeMember, JudgeNameSite};
+pub(crate) use names::split_words;
 
 use context::Ctx;
 
