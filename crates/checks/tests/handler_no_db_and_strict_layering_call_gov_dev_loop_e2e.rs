@@ -71,7 +71,7 @@ async fn worktree_with_direct_db_call_in_a_handler_is_bounced_under_both_rule_id
     write_file(
         dir.path(),
         "src/routes/orders.ts",
-        "export function listOrders(db: Db) {\n  return db.query('select 1');\n}\n",
+        "export function listOrders(db: Db) {\n  return db.query('select * from orders');\n}\n",
     );
 
     let runner = runner_for_worktree(dir.path());
@@ -119,7 +119,7 @@ async fn worktree_with_compliant_layering_passes_clean() {
     write_file(
         dir.path(),
         "src/repositories/orders_repo.ts",
-        "export class OrdersRepo {\n  constructor(private db: Db) {}\n  fetchAll() { return this.db.query('select 1'); }\n}\n",
+        "export class OrdersRepo {\n  constructor(private db: Db) {}\n  fetchAll() { return this.db.query('select * from orders'); }\n}\n",
     );
 
     let runner = runner_for_worktree(dir.path());
@@ -145,7 +145,7 @@ async fn unarmed_rules_do_not_bounce_the_combined_runner() {
     write_file(
         dir.path(),
         "src/routes/orders.ts",
-        "export function listOrders(db: Db) {\n  return db.query('select 1');\n}\n",
+        "export function listOrders(db: Db) {\n  return db.query('select * from orders');\n}\n",
     );
 
     let runner = runner_for_worktree(dir.path());
@@ -176,7 +176,7 @@ async fn unconfigured_worktree_with_the_same_shape_does_not_bounce() {
     write_file(
         dir.path(),
         "src/routes/orders.ts",
-        "export function listOrders(db: Db) {\n  return db.query('select 1');\n}\n",
+        "export function listOrders(db: Db) {\n  return db.query('select * from orders');\n}\n",
     );
 
     let runner = runner_for_worktree(dir.path());

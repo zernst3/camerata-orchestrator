@@ -82,7 +82,7 @@ pub mod client_server;
 
 /// Pass 4b-2 — the first CONFIG-GATED checker on the AST-extractor layer:
 /// `ImportBoundaryChecker` builds the intra-repo import graph ([`extract::resolver`]) once and
-/// answers `ARCH-NO-CROSS-BOUNDARY-IMPORTS-1`, `ARCH-API-DTOS-1`, and the import facet of
+/// answers `ARCH-NO-CROSS-BOUNDARY-IMPORTS-1` and the import facet of
 /// `ARCH-STRICT-LAYERING-1` against the `.camerata/architecture.toml` boundary map
 /// ([`architecture_config`]). See `docs/design/2026-07-27_ast-extractor-layer.md` §4 Group C
 /// and the "Pass 4b-2 landed" note.
@@ -127,6 +127,8 @@ pub mod handler_no_db_checker;
 /// `[db].tx_flow_control_in` exemption scoped to an actual `.transaction(...)` call. See
 /// `docs/design/2026-07-27_ast-extractor-layer.md` §4 Group D.
 pub mod strict_layering_call_checker;
+
+mod database_calls;
 
 /// Pass 4c — the spawn facet of `ARCH-RESOURCE-LIFECYCLE-1`: a `syn`-based scan for a
 /// `tokio::process::Command` builder chain (inline or variable-tracked) that reaches

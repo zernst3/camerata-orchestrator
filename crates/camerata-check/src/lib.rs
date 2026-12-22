@@ -663,7 +663,6 @@ mod tests {
         o.rule_ids = [
             "ARCH-STRICT-LAYERING-1",
             "ARCH-NO-CROSS-BOUNDARY-IMPORTS-1",
-            "ARCH-API-DTOS-1",
         ]
         .into_iter()
         .map(String::from)
