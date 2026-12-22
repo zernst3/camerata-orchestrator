@@ -45,7 +45,7 @@ why = "Semgrep is a mature, deterministic static-analysis engine. Camerata compo
 [[option]]
 id = "semgrep-community-edition"
 label = "Semgrep Community Edition (free, LGPL-2.1 OSS CLI)"
-directive = "Run the free Semgrep Community Edition CLI in CI. CE is licensed LGPL-2.1, runs on ANY repository including private/closed-source ones at no cost and analyzes a single file at a time (no whole-program build), which keeps it fast. Install the CLI (`pip install semgrep` or the official container/binary), pin an exact version and run it against a pinned config, typically `--config p/ci` or the curated community rule packs (the registry holds community rules for many languages). The engine and the rules have different licenses: the registry rules that Semgrep maintains are under the Semgrep Rules License, which allows their use only inside your own business. Do not copy them into a product or run them as part of a service for others; write your own rules for that. Pin the rule selection and severity threshold in the repo so the gate does not drift, emit SARIF (`--sarif --output results.sarif`) for stable rule ids and fail the CI job on findings at or above the chosen severity threshold."
+directive = "Run the free Semgrep Community Edition CLI in CI. CE is licensed LGPL-2.1, runs on ANY repository including private/closed-source ones at no cost and analyzes a single file at a time (no whole-program build), which keeps it fast. Install the CLI (`pip install semgrep` or the official container/binary), pin an exact version and run it against a pinned config, typically `--config p/ci` or the curated community rule packs (the registry holds community rules for many languages). The engine and the rules have different licenses: the registry rules that Semgrep maintains are under the Semgrep Rules License, which allows internal business use only. It does not allow you to distribute them or to run them as part of a service for others; write your own rules for that. Pin the rule selection and severity threshold in the repo so the gate does not drift, emit SARIF (`--sarif --output results.sarif`) for stable rule ids and fail the CI job on findings at or above the chosen severity threshold."
 remediation = """
 Install the free Semgrep Community Edition CLI and wire it into CI (and the local scan preview, if applicable) to run its security rule set against the codebase on every relevant run. Verify by confirming a CI run produces Semgrep findings and that the tool completes within the pipeline's time budget.
 """
@@ -61,3 +61,7 @@ Adopt the paid Semgrep AppSec Platform, wire its CI integration into the pipelin
 """
 effort = "medium"
 why = "The paid Pro tier buys cross-file taint analysis and the much larger Pro rule set plus centralized findings governance, at a per-seat cost. It is a CI/platform-tier capability, heavier and licensed, so it belongs in CI rather than the scan preview or the in-loop path."
+
+[[sources]]
+url = "https://semgrep.dev/legal/rules-license/"
+title = "Semgrep Rules License (registry rules: internal business use only)"

@@ -362,7 +362,7 @@ const FIXES: &[Fix] = &[
         rule: "CICD-SEMGREP-SECURITY-SCAN-1",
         silent: &[
             "Semgrep Rules License",
-            "only inside your own business",
+            "allows internal business use only. It does not allow you to distribute them or to run them as part of a service for others",
         ],
         reported: &[
             "pin an exact version and run it against a pinned config",
