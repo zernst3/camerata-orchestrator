@@ -476,6 +476,18 @@ const NOT_SENDERS: &[(&str, &str, &[&str])] = &[
          API host, written to a temp folder and read by the rule",
         &["reqwest::", "Command::new", ".spawn(", ".output(", ".post("],
     ),
+    (
+        "crates/checks/src/ai_app/patterns/browser_provider/key_origin_tests.rs",
+        "the browser rule's tests on whose key it is: client-source samples that name model API \
+         hosts, held in strings and only parsed",
+        &["reqwest::", "Command::new", ".spawn(", ".output("],
+    ),
+    (
+        "crates/checks/src/ai_app/patterns/browser_provider/hostile_key_tests.rs",
+        "the browser rule's tests on hidden and stand-in keys: client-source samples that name \
+         model API hosts, held in strings and only parsed",
+        &["reqwest::", "Command::new", ".spawn(", ".output("],
+    ),
     // The tools and stores extractor (#460): names model SDK methods, tool keys and vector store
     // libraries as DATA, to read a client's tool lists and stores. It reads syntax trees and
     // opens no connection or process.
