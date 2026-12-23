@@ -1418,6 +1418,7 @@ fn escalated_places(rows: &[FindingRow]) -> Vec<crate::report_export::EscalatedS
             crate::report_export::heading_fix::short_in_doubt(&head.fixes_in_doubt)
         };
         out.push(crate::report_export::EscalatedSiteJson {
+            site_id: head.facts.site_id.clone(),
             place: vocabulary::place_text(&head.repo, &head.path, head.line),
             rules_line: format!("{}: {}", vocabulary::H_RULES, rules.join(", ")),
             what_to_do: crate::report_export::fix_text::join_plain(&what_to_do_segments),

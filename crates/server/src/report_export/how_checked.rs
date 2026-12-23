@@ -32,6 +32,9 @@ pub(crate) struct WaysChecked {
     by_rule: HashMap<String, BTreeSet<Way>>,
     /// Rules whose candidates a model judges, from a ledger that did not keep whether it did.
     not_recorded: BTreeSet<String>,
+    /// Rules code or a tool checked in a run saved before the ledger kept whether a model took
+    /// part, with the model review on: it may have read the code for them too.
+    maybe_a_model_too: BTreeSet<String>,
     /// The ledger recorded no rule: a report saved before it existed, or one built by hand.
     no_ledger: bool,
 }
@@ -40,6 +43,10 @@ impl WaysChecked {
     pub(crate) fn of(ledger: &ScanLedger) -> Self {
         let mut by_rule: HashMap<String, BTreeSet<Way>> = HashMap::new();
         let mut not_recorded = BTreeSet::new();
+        let mut maybe_a_model_too = BTreeSet::new();
+        let review_ran = ledger
+            .rules()
+            .any(|e| e.ran && e.tier == RuleTier::Semantic);
         for e in ledger.rules() {
             if e.model_took_part == Some(true) {
                 by_rule
@@ -80,11 +87,15 @@ impl WaysChecked {
                 RuleTier::Semantic => Way::Model,
                 RuleTier::Unloaded => continue,
             };
+            if review_ran && way != Way::Model && e.model_took_part.is_none() {
+                maybe_a_model_too.insert(e.rule_id.clone());
+            }
             by_rule.entry(e.rule_id.clone()).or_default().insert(way);
         }
         Self {
             by_rule,
             not_recorded,
+            maybe_a_model_too,
             no_ledger: ledger.rules().next().is_none(),
         }
     }
@@ -145,7 +156,14 @@ impl WaysChecked {
         provenances: impl IntoIterator<Item = &'a str>,
     ) -> String {
         let mut ways = self.by_rule.get(rule_id).cloned().unwrap_or_default();
-        ways.extend(provenances.into_iter().filter_map(|p| match p {
+        let mut from_rows = provenances.into_iter().peekable();
+        if from_rows.peek().is_none()
+            && self.maybe_a_model_too.contains(rule_id)
+            && !ways.contains(&Way::Model)
+        {
+            return v::HOW_NOT_RECORDED.to_string();
+        }
+        ways.extend(from_rows.filter_map(|p| match p {
             DETERMINISTIC => Some(Way::Code),
             MODEL => Some(Way::Model),
             p => match p.strip_prefix(TOOL_PREFIX)? {

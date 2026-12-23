@@ -11038,7 +11038,11 @@ saved before the entries were kept by repo one entry names no repo: it is the ba
 repo the rule applies to and the rulings apply to it like to any other (`patterns_matrix::RuleRows`).
 
 "Not fully checked" is one number everywhere: the rules the Not checked sheet names as "Rule not run" or
-"Rule checked part of the files". Rules the engine always runs are in it when they did not run, also when
+"Rule checked part of the files" or "Rule checked in part" (`vocabulary::GAPS_COUNTED`). The last one is a
+rule a model worked on (`model_took_part`) while the rest of its check did not run or did not finish, such
+as a rule of an outside tool that did not run: its reason says that a model read the code, then why the tool
+did not run, and its `result` is `partly_checked`. `findings_count` counts places with a finding: a row that
+says that the check could not be completed is none. Rules the engine always runs are in it when they did not run, also when
 they were not selected. A rule with no file to look at is listed as "Nothing to check here" and is not in
 the number. A rule that read every file it is written for is listed as "Rule checked the files in its
 scope" and is not in it either.
@@ -11075,7 +11079,8 @@ nothing identifies is the model's, never deterministic on a guess. A row of the 
 Whether a model took part in a rule whose ledger tier is not the model's is kept in
 `RuleLedgerEntry::model_took_part`, set by what ran: `record_in_ledger` and the recheck set it from the
 judge's counts, `record_rule` when the semantic pass read a rule that code recorded first. `None` is a
-ledger saved before the field; for a judged rule that reads "Not recorded" instead of a guess. "How we checked" (`how_checked` in
+ledger saved before the field; for a judged rule that reads "Not recorded" instead of a guess, and so does
+a rule code or a tool checks that has no row, when the model review ran in that inspection. "How we checked" (`how_checked` in
 the coverage dataset) joins the ledger entries that ran for the rule with the sources of its rows, so a
 rule that code checks and the model also found a problem of reads "Deterministic, Model-reviewed", and a
 rule nothing ran for reads "Not checked". A report saved without a ledger reads "Not recorded". With the checks by code turned off
@@ -11109,7 +11114,8 @@ with nothing to print it says `vocabulary::NO_FIX_WRITTEN`.
 serious problems and on All problems must be the fix the machine file holds for the same row, or say for
 which place or rule it was written. It also holds the rows of the machine files and the PDF's list
 against the fixes as they were before the export changed anything (`own_fixes`, taken at assembly),
-because files that were changed alike agree with each other. Tickets take their text from the same fixes
+row by row (`site_id`), because files that were changed alike agree with each other. A row that had no fix
+of its own is not held there: a second problem of the same rule on the same line can have none. Tickets take their text from the same fixes
 and are held by tests.
 
 ### When a tool did not run

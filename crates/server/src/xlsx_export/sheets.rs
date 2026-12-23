@@ -797,6 +797,7 @@ fn place_decision(members: &[&FindingRow]) -> String {
 /// other rules at the place ask for. Where there are several, each one stands under the name of its
 /// rule, the first too (#1772). A critical or high problem with no text at all says so.
 fn what_to_do_here(rep: &FindingRow, members: &[&FindingRow]) -> String {
+    use crate::report_export::heading_fix;
     let text_of = |r: &FindingRow| -> String {
         r.fix_specific
             .clone()
@@ -807,13 +808,24 @@ fn what_to_do_here(rep: &FindingRow, members: &[&FindingRow]) -> String {
         .iter()
         .copied()
         .filter(|r| r.facts.site_id != rep.facts.site_id);
-    let parts: Vec<(String, String)> = std::iter::once(rep)
-        .chain(others)
-        .map(|r| (r.rule_title.clone(), text_of(r)))
+    let own = text_of(rep);
+    // A second problem of the same rule has its own fix. Where the heading's row has none, that
+    // text says that it is not the heading's, as in the PDF's list.
+    let of_other = |r: &FindingRow| {
+        let text = text_of(r);
+        if own.trim().is_empty() && !text.trim().is_empty() && r.rule_title == rep.rule_title {
+            heading_fix::for_another_rule(
+                &r.rule_title,
+                heading_fix::own_part(&r.rule_title, &text),
+            )
+        } else {
+            text
+        }
+    };
+    let parts: Vec<(String, String)> = std::iter::once((rep.rule_title.clone(), own.clone()))
+        .chain(others.map(|r| (r.rule_title.clone(), of_other(r))))
         .collect();
-    let text = crate::report_export::heading_fix::join_fixes(
-        parts.iter().map(|(r, t)| (r.as_str(), t.as_str())),
-    );
+    let text = heading_fix::join_fixes(parts.iter().map(|(r, t)| (r.as_str(), t.as_str())));
     if text.is_empty() && matches!(rep.severity.as_str(), "critical" | "high") {
         return v::NO_FIX_WRITTEN.to_string();
     }
@@ -1462,6 +1474,15 @@ pub(super) fn dependencies_table(
 
 /// The Result of a rule with no place to show, from what the ledger says of it. A rule that is
 /// not clean never reads as clean: the reason of a gap is on Not checked.
+/// Whether the gaps of a rule are all in repos where a model did work on it: then no repo is one
+/// where the rule was "not reviewed".
+fn worked_on_everywhere(by_repo: &[super::CoverageRepoCell]) -> bool {
+    use crate::report_export::tool_not_run::IN_PART_LABEL;
+    use camerata_api_types::not_checked::NOT_REVIEWED_PREFIX;
+    let any = |label: &str| by_repo.iter().any(|c| c.result.starts_with(label));
+    any(IN_PART_LABEL) && !any(NOT_REVIEWED_PREFIX)
+}
+
 fn result_without_places(result: RuleResult) -> &'static str {
     match result {
         RuleResult::Clean => "Clean",
@@ -1504,13 +1525,14 @@ pub(super) fn rules_checked_table(
         // A result in words, not a bare integer: "0" does not say whether the rule was clean or
         // never ran, and the never-ran rules are named on Not checked.
         let has_problems = lay.first_problem_of_rule.contains_key(&row.rule_id);
-        let mut result = if row.findings_count == 0 {
+        let could_not_finish = !has_problems && lay.not_checked_rules.contains(&row.rule_id);
+        let mut result = if row.findings_count == 0 && could_not_finish {
+            "Could not be completed".to_string()
+        } else if row.findings_count == 0 {
             result_without_places(row.result).to_string()
         } else if !has_problems && lay.convention_place_of_rule.contains_key(&row.rule_id) {
             // A convention is what the code does, not a place with a problem.
             "Convention noted, no problem".to_string()
-        } else if !has_problems && lay.not_checked_rules.contains(&row.rule_id) {
-            "Could not be completed".to_string()
         } else {
             format!(
                 "Found {} {}",
@@ -1522,14 +1544,18 @@ pub(super) fn rules_checked_table(
                 }
             )
         };
-        if row.not_fully_checked && row.findings_count > 0 {
+        if row.not_fully_checked && (row.findings_count > 0 || could_not_finish) {
             result.push_str("\nNot fully checked, see the Not checked sheet");
         }
         if !row.by_repo.is_empty() {
             let everywhere = row.by_repo.iter().all(|c| c.result == "Clean");
             if row.findings_count == 0 && row.result == RuleResult::Clean && !everywhere {
                 result = "Clean where it applies".to_string();
-            } else if row.findings_count == 0 && row.result == RuleResult::PartlyChecked {
+            } else if row.findings_count == 0
+                && row.result == RuleResult::PartlyChecked
+                && !could_not_finish
+                && !worked_on_everywhere(&row.by_repo)
+            {
                 result = "Not reviewed in every service".to_string();
             }
             for cell in &row.by_repo {
@@ -1800,6 +1826,7 @@ pub(super) fn not_checked_table(n: &NotChecked, corpus: Option<&camerata_rules::
         push(
             match gap.kind {
                 GapKind::PartOfFiles => v::GAP_RULE_PART_OF_FILES,
+                GapKind::InPart => v::GAP_RULE_IN_PART,
                 GapKind::NotRun => v::GAP_RULE_NOT_RUN,
                 GapKind::NothingToCheck => v::GAP_NOTHING_TO_CHECK,
             },

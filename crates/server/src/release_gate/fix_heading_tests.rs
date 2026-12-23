@@ -672,3 +672,130 @@ async fn the_gate_refuses_a_fix_that_moved_behind_another_rules() {
         "{found}"
     );
 }
+
+/// The gate's messages but for the reviewer's decisions, which are a step of its own.
+fn messages_on_fixes(package: ProductPackage) -> String {
+    gate_messages(package)
+        .lines()
+        .filter(|m| !m.contains("no reviewer decision is recorded for it"))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+const SECOND_HEADING: &str = "The export of the orders is open too";
+
+/// Two problems of one rule on one line: the inspection's with a fix, and one the reviewer added
+/// with none.
+fn one_with_a_fix_and_one_without(rule: &str, severities: [&str; 2]) -> ScanReport {
+    let mut added = problem(rule, "src/a.ts", 3, severities[1], SECOND_HEADING, None);
+    added.snippet = "exportOrders()".to_string();
+    added.captures.insert(
+        crate::report_export::overlay::PROVENANCE_CAPTURE.to_string(),
+        crate::report_export::overlay::REVIEWER_PROVENANCE.to_string(),
+    );
+    report_of(vec![
+        problem(
+            rule,
+            "src/a.ts",
+            3,
+            severities[0],
+            "Orders are read raw",
+            Some("Wrap the order query in safe_read."),
+        ),
+        added,
+    ])
+}
+
+/// The gate holds each row against its own fix: a row that never had one moved nothing, whichever
+/// of the two heads the place and with or without a fix of the rule itself.
+#[tokio::test]
+async fn a_second_problem_of_the_rule_with_no_fix_of_its_own_is_released() {
+    let corpus = library().await;
+    let mut refused = Vec::new();
+    for rule in [OWN_RULE, SERVER] {
+        for severities in [["medium", "medium"], ["high", "medium"], ["medium", "high"]] {
+            let (package, entries) = built(
+                one_with_a_fix_and_one_without(rule, severities),
+                Some(&corpus),
+            );
+            let doc = inspection(&entries);
+            assert_eq!(doc["findings"].as_array().unwrap().len(), 2, "both rows");
+            let found = messages_on_fixes(package);
+            if !found.is_empty() {
+                refused.push(format!("{rule} {severities:?}:\n{found}"));
+            }
+        }
+    }
+    assert!(refused.is_empty(), "{}", refused.join("\n"));
+}
+
+/// Where the row without a fix heads the place, both lists say that the text is the other one's.
+#[tokio::test]
+async fn the_fix_of_a_second_problem_is_not_printed_as_the_headings_own() {
+    let corpus = library().await;
+    let report = one_with_a_fix_and_one_without(OWN_RULE, ["medium", "high"]);
+    let (package, _) = built(report, Some(&corpus));
+    let headings = sheet_column(&package, v::ALL_PROBLEMS, v::H_PROBLEM);
+    assert!(headings[0].starts_with(SECOND_HEADING), "{headings:?}");
+    let what = sheet_column(&package, v::ALL_PROBLEMS, v::H_WHAT_TO_DO_HERE);
+    let list = escalated_at(&package, 3).what_to_do;
+    assert_eq!(what[0], list, "the sheet and the PDF");
+    let (name, text) = what[0].split_once(": ").expect("a name");
+    assert!(name.starts_with("Also flagged as "), "{name}");
+    assert_eq!(text, "Wrap the order query in safe_read.");
+}
+
+/// And the row that has one is still held, beside the one that has none.
+#[tokio::test]
+async fn the_gate_still_holds_the_row_with_the_fix() {
+    let corpus = library().await;
+    let report = one_with_a_fix_and_one_without(OWN_RULE, ["medium", "medium"]);
+    let (mut package, _) = built(report, Some(&corpus));
+    let mut doc: Value = serde_json::from_slice(&package.findings_json).unwrap();
+    for row in doc["findings"].as_array_mut().unwrap() {
+        let heading = row["headline"].as_str().unwrap();
+        if heading.starts_with("Orders are read raw") {
+            row["fix_specific"] = "Do something else.".into();
+        }
+    }
+    package.findings_json = serde_json::to_vec(&doc).unwrap();
+    let found = messages_on_fixes(package);
+    let told: Vec<&str> = found
+        .lines()
+        .filter(|m| m.contains("no longer opens with the fix written for it"))
+        .collect();
+    assert_eq!(told.len(), 1, "{found}");
+    assert!(told[0].contains("Orders are read raw"), "{found}");
+}
+
+/// Three rows at one place: the first has two named fixes, and the third is of the first one's rule
+/// with a text of its own, which joins the first text under the same name.
+#[tokio::test]
+async fn a_third_row_of_the_same_rule_at_the_place_is_released() {
+    let corpus = library().await;
+    let record = "Insert a row into audit_log with the admin who granted the role.";
+    let mut report = a_heading_in_other_words(Some("Call requireOwner() first."), record);
+    let mut third = problem(
+        SERVER,
+        "db/roles.sql",
+        12,
+        "high",
+        "The role list is open to everyone",
+        Some("Limit the list to owners."),
+    );
+    third.snippet = "listRoles()".to_string();
+    report.findings.push(third);
+    let (package, _) = built(report, Some(&corpus));
+    let what = sheet_column(&package, v::ALL_PROBLEMS, v::H_WHAT_TO_DO_HERE);
+    assert_eq!(
+        what[0],
+        both_named(
+            (
+                &title(&corpus, SERVER),
+                "Call requireOwner() first.\n\nLimit the list to owners."
+            ),
+            (AUDIT_TITLE, record)
+        )
+    );
+    assert_eq!(messages_on_fixes(package), "");
+}

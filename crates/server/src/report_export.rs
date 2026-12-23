@@ -1488,7 +1488,7 @@ pub fn build_report_json_with_counts(
     use rule_results::RuleResult;
     let outcomes = reviewed.rule_outcomes();
     // The area of a rule the engine always runs is listed too when that rule was not checked.
-    for rid in outcomes.unselected_gaps() {
+    for (rid, _) in outcomes.unselected_gaps() {
         by_category.entry(category_for(rid, corpus)).or_default();
     }
     let mut scorecard_rows: Vec<CategoryRowJson> = Vec::new();
@@ -1549,8 +1549,8 @@ pub fn build_report_json_with_counts(
         .with_unselected_gaps(
             outcomes
                 .unselected_gaps()
-                .filter(|rid| category_for(rid, corpus) == *category)
-                .count(),
+                .filter(|(rid, _)| category_for(rid, corpus) == *category)
+                .map(|(_, result)| result),
         );
         let nothing_found = critical + high + medium + low == 0;
         // C4-P2: "rules checked" for this category is the selected rules the ledger shows as

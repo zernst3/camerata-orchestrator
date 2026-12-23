@@ -2450,15 +2450,21 @@ fn build_coverage_rows(
             // nothing. Sites first (one per primary row + one per absorbed `also_locations`
             // entry under this rule); when the rule left no site record at all, same-location
             // `also_matches` demotions still count, so a fired rule can never read clean.
+            // #1772: a row that says the check could not be completed is no place where the rule
+            // found something, and neither is what was folded into it.
+            let is_place =
+                |f: &crate::onboard::Finding| !matches!(f.kind, Some(FindingKind::NotAssessed(_)));
             let primary_rows = rows
                 .iter()
                 .filter(|r| !r.is_fp && &r.rule_id == rid)
+                .filter(|r| !matches!(r.kind.0, Some(FindingKind::NotAssessed(_))))
                 .count();
             // A ruling on the row answers for its own rule's sites merged into it, never for
             // another rule's.
             let absorbed_sites = report
                 .findings
                 .iter()
+                .filter(|f| is_place(f))
                 .flat_map(|f| f.also_locations.iter().map(move |l| (f, l)))
                 .filter(|(_, l)| &l.rule_id == rid)
                 .filter(|(f, l)| {
@@ -2471,6 +2477,7 @@ fn build_coverage_rows(
             let fitted_rows = report
                 .findings
                 .iter()
+                .filter(|f| is_place(f))
                 .filter(|f| crate::rule_fit::fitted_rule(f) == Some(rid.as_str()))
                 .filter(|f| !crate::report_export::is_ruled_out(dispositions, f))
                 .count();
@@ -2479,10 +2486,17 @@ fn build_coverage_rows(
                 findings_count = report
                     .findings
                     .iter()
-                    .filter(|f| f.also_matches.iter().any(|m| m == rid))
+                    .filter(|f| is_place(f) && f.also_matches.iter().any(|m| m == rid))
                     .count();
             }
             let outcome = outcomes.get(rid);
+            let could_not_finish = || {
+                rows.iter().any(|r| {
+                    !r.is_fp
+                        && &r.rule_id == rid
+                        && matches!(r.kind.0, Some(FindingKind::NotAssessed(_)))
+                })
+            };
             let by_repo = outcome
                 .filter(|_| report.repos.len() > 1)
                 .into_iter()
@@ -2509,6 +2523,8 @@ fn build_coverage_rows(
                 result: outcome.map_or(
                     if findings_count > 0 {
                         RuleResult::Found
+                    } else if could_not_finish() {
+                        RuleResult::NotChecked
                     } else {
                         RuleResult::Clean
                     },

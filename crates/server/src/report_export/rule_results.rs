@@ -64,6 +64,11 @@ pub(crate) struct RepoOutcome {
     pub(crate) state: CellState,
     /// The rule applies to the repo and was not checked there in full.
     pub(crate) gap: bool,
+    /// Of a gap: a model worked on the rule there, and the rest of its check did not run or did not
+    /// finish.
+    pub(crate) in_part: bool,
+    /// Of those: the model read the code for the rule and only its tool did not run.
+    pub(crate) read_by_model: bool,
 }
 
 /// What came of one rule.
@@ -93,6 +98,8 @@ pub(crate) enum GapKind {
     NotRun,
     /// The rule ran on part of the code, so the sheet never says that it did not run.
     PartOfFiles,
+    /// A model worked on the rule, and its tool did not run or not every candidate got an answer.
+    InPart,
     /// Nothing the rule covers is in the code: listed, and not counted as a gap.
     NothingToCheck,
 }
@@ -159,11 +166,11 @@ impl RuleOutcomes {
 
     /// The rules the engine always runs that were not selected and were not checked in full. The
     /// Not checked sheet names them, so every "not fully checked" number counts them.
-    pub(crate) fn unselected_gaps(&self) -> impl Iterator<Item = &str> {
+    pub(crate) fn unselected_gaps(&self) -> impl Iterator<Item = (&str, RuleResult)> {
         self.rules
             .iter()
             .filter(|(_, o)| o.gap && !o.selected)
-            .map(|(id, _)| id.as_str())
+            .map(|(id, o)| (id.as_str(), o.result))
     }
 
     /// The tally of the whole report. `None` for a report with no ledger.
@@ -175,7 +182,7 @@ impl RuleOutcomes {
                     .filter(|o| o.selected)
                     .map(|o| (o.result, o.gap)),
             )
-            .with_unselected_gaps(self.unselected_gaps().count())
+            .with_unselected_gaps(self.unselected_gaps().map(|(_, result)| result))
         })
     }
 }
@@ -214,11 +221,14 @@ fn outcome_of(
             clean |= state == CellState::Clean;
             harmless |= not_reviewed && judged_harmless;
             convention |= rows.convention_in(repo);
-            ran |= (applies || gap) && entry.is_some_and(|e| e.ran);
+            let in_part = gap && entry.is_some_and(|e| e.checked_in_part_by_a_model());
+            ran |= in_part || ((applies || gap) && entry.is_some_and(|e| e.ran));
             RepoOutcome {
                 repo: repo.clone(),
                 state,
                 gap,
+                in_part,
+                read_by_model: in_part && entry.is_some_and(|e| e.only_a_model_read_it()),
             }
         })
         .collect();
@@ -259,16 +269,35 @@ fn listed_rules(report: &ScanReport, rules: &BTreeMap<String, RuleOutcome>) -> V
     reasons
         .into_iter()
         .map(|(rule_id, reason)| {
+            let ran_somewhere = report.ledger.rule(rule_id).is_some_and(|e| e.ran);
+            let gaps = || {
+                let by_repo = rules.get(rule_id).into_iter().flat_map(|o| &o.by_repo);
+                by_repo.filter(|r| r.gap)
+            };
             let kind = if !rules.get(rule_id).is_some_and(|o| o.gap) {
                 GapKind::NothingToCheck
-            } else if report.ledger.rule(rule_id).is_some_and(|e| e.ran) {
+            } else if gaps().any(|r| r.in_part) {
+                GapKind::InPart
+            } else if ran_somewhere {
                 GapKind::PartOfFiles
             } else {
                 GapKind::NotRun
             };
+            // Where the rule ran for another repo the ledger's own text names each repo.
+            let read: Vec<&str> = gaps()
+                .filter(|r| r.read_by_model && !ran_somewhere)
+                .map(|r| r.repo.as_str())
+                .collect();
+            let reason = if read.is_empty() {
+                super::tool_not_run::client_reason(reason)
+            } else if read.len() == gaps().count() {
+                super::tool_not_run::read_by_a_model_only(&[], reason)
+            } else {
+                super::tool_not_run::read_by_a_model_only(&read, reason)
+            };
             RuleGap {
                 rule_id: rule_id.to_string(),
-                reason: super::tool_not_run::client_reason(reason),
+                reason,
                 kind,
             }
         })
@@ -283,7 +312,7 @@ pub(crate) struct ResultTally {
     pub(crate) clean: usize,
     /// Every rule not checked in full, those that found something included.
     pub(crate) with_gap: usize,
-    /// The rules of `with_gap` that found something: they are in `checked` too.
+    /// The rules of `with_gap` that found something. The selected ones are in `checked` too.
     pub(crate) found_with_gap: usize,
     /// The rules of `with_gap` that ran on part of the code and have no open problem.
     pub(crate) partly: usize,
@@ -306,9 +335,15 @@ impl ResultTally {
         t
     }
 
-    /// This tally with `n` more rules not checked in full that were not selected.
-    pub(crate) fn with_unselected_gaps(mut self, n: usize) -> Self {
-        self.with_gap += n;
+    /// This tally with the rules not checked in full that were not selected, by their results.
+    pub(crate) fn with_unselected_gaps(
+        mut self,
+        results: impl Iterator<Item = RuleResult>,
+    ) -> Self {
+        for result in results {
+            self.with_gap += 1;
+            self.found_with_gap += usize::from(result == RuleResult::Found);
+        }
         self
     }
 }

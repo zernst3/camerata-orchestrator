@@ -102,6 +102,17 @@ fn expected(facts: &Facts) -> (&'static str, bool) {
     (result, gap)
 }
 
+/// How many places with a problem the rule has. `None` where a followed convention stands in the
+/// row's count, which is not what these tests are about.
+fn places(facts: &Facts) -> Option<usize> {
+    let of = |found: &Found| match found {
+        Found::Problem | Found::ProblemAccepted | Found::ProblemAndUnread => Some(1),
+        Found::Nothing | Found::ProblemRuledOut => Some(0),
+        Found::Convention => None,
+    };
+    facts.iter().map(|(_, found)| of(found)).sum()
+}
+
 /// How the ledger names the repos.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Entries {
@@ -311,6 +322,10 @@ fn assert_true_everywhere(repos: &[&str], rules: &BTreeMap<String, Facts>, entri
         if got != want[id] {
             wrong.push(format!("json {:?}: {got:?}, not {:?}", rules[id], want[id]));
         }
+        let count = row["findings_count"].as_u64().map(|n| n as usize);
+        if places(&rules[id]).is_some_and(|n| Some(n) != count) {
+            wrong.push(format!("json {:?}: {count:?} places", rules[id]));
+        }
     }
     let csv_name = csv_path(DS_COVERAGE);
     let (_, bytes) = package
@@ -322,12 +337,16 @@ fn assert_true_everywhere(repos: &[&str], rules: &BTreeMap<String, Facts>, entri
     let head = reader.headers().expect("a header").clone();
     let at = |h: &str| head.iter().position(|c| c == h).expect("the column");
     let (id_at, result_at, gap_at) = (at("rule_id"), at("result"), at("not_fully_checked"));
+    let count_at = at("findings_count");
     let mut csv_rows = 0;
     for row in reader.records().map(|r| r.expect("a row")) {
         csv_rows += 1;
         let id = &row[id_at];
         if (&row[result_at], &row[gap_at] == "true") != want[id] {
             wrong.push(format!("csv {:?}: {row:?}", rules[id]));
+        }
+        if places(&rules[id]).is_some_and(|n| n.to_string() != row[count_at]) {
+            wrong.push(format!("csv {:?}: {} places", rules[id], &row[count_at]));
         }
     }
     assert_eq!(csv_rows, rules.len());
@@ -345,13 +364,26 @@ fn assert_true_everywhere(repos: &[&str], rules: &BTreeMap<String, Facts>, entri
         if first.starts_with("Found") != (word == "found") {
             wrong.push(format!("sheet {:?}: {result:?} is not {word}", rules[id]));
         }
+        // The whole text of a rule with problems, but for the lines of the single repos.
+        if let Some(n) = places(&rules[id]).filter(|n| *n > 0) {
+            let mut text = format!("Found {n} {}", if n == 1 { "place" } else { "places" });
+            if gap {
+                text.push_str("\nNot fully checked, see the Not checked sheet");
+            }
+            let of_repos = result
+                .strip_prefix(&text)
+                .map(|rest| rest.is_empty() || (repos.len() > 1 && rest.starts_with("\nacme/")));
+            if of_repos != Some(true) {
+                wrong.push(format!("sheet {:?}: {result:?}, not {text:?}", rules[id]));
+            }
+        }
     }
 
     // The Not checked sheet and the list of the PDF data.
     let listed = by_rule(&package, v::NOT_CHECKED, v::H_GAP);
     let named: Vec<&str> = listed
         .iter()
-        .filter(|(_, g)| g == v::GAP_RULE_NOT_RUN || g == v::GAP_RULE_PART_OF_FILES)
+        .filter(|(_, g)| v::GAPS_COUNTED.contains(&g.as_str()))
         .map(|(id, _)| id.as_str())
         .collect();
     assert_eq!(named, gaps.iter().copied().collect::<Vec<_>>());
@@ -637,4 +669,27 @@ fn an_export_works_the_rules_out_once() {
     let package = package_of(&reviewed);
     assert_eq!(package.report_json.counts.other.rules_checked, 20);
     assert_eq!(work::seen(), (1, 20, 20 * 60), "passes, rules and rows");
+}
+
+/// A rule the engine always runs, not selected, that found something and read part of the code: the
+/// sentence that counts it among the rules not fully checked counts it among the ones that found
+/// something too.
+#[test]
+fn the_first_line_counts_an_unselected_rule_in_both_of_its_numbers() {
+    let rules = numbered([vec![(Ran::InPart, Found::Problem)]]);
+    let reviewed = reviewed_of(&[API], &rules, Entries::ByRepo);
+    let mut report: ScanReport = (**reviewed.report()).clone();
+    let mut f = report.findings[0].clone();
+    f.rule_id = ALWAYS_RUN.to_string();
+    f.path = "src/always.rs".to_string();
+    f.site_key = String::new();
+    report.findings.push(f);
+    record(&mut report, API, ALWAYS_RUN, Ran::InPart, 1);
+    let package = package_of(&ReviewedReport::unreviewed(&report.seal(), &HashMap::new()));
+    assert_eq!(
+        start_line(&package),
+        "We checked 1 rule against this codebase, and every one found something to look at. 2 \
+         rules could not be fully checked in this inspection and are named on the Not checked \
+         sheet, with the reason; 2 of them also found something."
+    );
 }

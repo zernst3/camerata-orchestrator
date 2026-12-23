@@ -19,7 +19,7 @@ use camerata_api_types::package_paths::{
     json_path, ALL_FINDINGS_JSON, DS_COVERAGE, INSPECTION_JSON,
 };
 
-/// The selected rules no entry of the ledger shows as run and no finding of the report carries.
+/// The selected rules no entry of the ledger shows as run or worked on by a model and no finding of the report carries.
 /// Empty for a report whose ledger recorded no rule at all (one saved before the ledger existed).
 fn never_ran(report: &ScanReport) -> BTreeSet<&str> {
     if report.ledger.rules().next().is_none() {
@@ -28,7 +28,7 @@ fn never_ran(report: &ScanReport) -> BTreeSet<&str> {
     let ran: BTreeSet<&str> = report
         .ledger
         .rules()
-        .filter(|e| e.ran)
+        .filter(|e| e.ran || e.model_took_part == Some(true))
         .map(|e| e.rule_id.as_str())
         .collect();
     let mut found: BTreeSet<&str> = BTreeSet::new();
@@ -59,7 +59,7 @@ fn not_in_full(report: &ScanReport) -> BTreeSet<&str> {
         .collect()
 }
 
-/// The rules the workbook's Not checked sheet names as not run or run on part of the files.
+/// The rules the workbook's Not checked sheet names as not run or checked in part.
 fn rules_on_not_checked(xlsx: &[u8]) -> Result<BTreeSet<String>, String> {
     let grid = xlsx_sheet_grid(xlsx, v::NOT_CHECKED)?;
     let (Some(id_at), Some(gap_at)) = (column_of(&grid, v::H_RULE_ID), column_of(&grid, v::H_GAP))
@@ -71,7 +71,7 @@ fn rules_on_not_checked(xlsx: &[u8]) -> Result<BTreeSet<String>, String> {
         .skip(1)
         .filter(|row| {
             row.get(gap_at)
-                .is_some_and(|g| g == v::GAP_RULE_NOT_RUN || g == v::GAP_RULE_PART_OF_FILES)
+                .is_some_and(|g| v::GAPS_COUNTED.contains(&g.as_str()))
         })
         .filter_map(|row| row.get(id_at).cloned())
         .collect())

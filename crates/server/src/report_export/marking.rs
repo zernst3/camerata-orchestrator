@@ -7,6 +7,10 @@ use super::*;
 /// group reviewer wrote about the site (its reason, rank or words) is in it.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 pub struct EscalatedSiteJson {
+    /// The row that heads the place, so the export gate holds the text against that row's own fix.
+    /// Not serialized: the client's file keeps its fields.
+    #[serde(skip)]
+    pub site_id: String,
     /// The sub-group the place sits in.
     pub group: String,
     /// The Fix the place is in.
@@ -288,9 +292,7 @@ pub fn pattern_cell_label(state: &crate::scan_ledger::CellState) -> String {
         CellState::Clean => "Clean".to_string(),
         CellState::NotApplicable { reason } => format!("Not applicable: {reason}"),
         // The whole text, not the reason alone: the words for a tool are found by their start.
-        CellState::NotReviewed { reason } => {
-            super::tool_not_run::client_reason(&format!("Not reviewed: {reason}"))
-        }
+        CellState::NotReviewed { reason } => super::tool_not_run::not_reviewed_cell(reason),
     }
 }
 

@@ -249,11 +249,16 @@ async fn a_rule_that_found_something_and_could_not_finish_says_both() {
 
     let checked = sheet(&package, v::RULES_CHECKED);
     let result = &of_rule(&checked, v::H_RULE_ID, RULES_FILES)[v::H_RESULT];
-    assert!(result.starts_with("Found "), "{result}");
-    assert!(
-        result.contains("Not fully checked, see the Not checked sheet"),
-        "{result}"
+    assert_eq!(
+        result,
+        "Found 1 place\nNot fully checked, see the Not checked sheet"
     );
+    // The same number as the rows the client can count.
+    let on_all_problems = sheet_column(&package, v::ALL_PROBLEMS, v::H_RULE_IDS)
+        .iter()
+        .filter(|id| *id == RULES_FILES)
+        .count();
+    assert_eq!(on_all_problems, 1);
 
     let gaps: Vec<String> = sheet(&package, v::NOT_CHECKED)
         .iter()
@@ -270,10 +275,16 @@ async fn a_rule_that_found_something_and_could_not_finish_says_both() {
     let row = json_of(&coverage, RULES_FILES);
     assert_eq!(row["result"], "found");
     assert_eq!(row["not_fully_checked"], true);
+    assert_eq!(row["findings_count"], 1);
     let csv = csv_rows(&entries, "csv/coverage.csv");
+    let of_csv = of_rule(&csv, "rule_id", RULES_FILES);
     assert_eq!(
-        of_rule(&csv, "rule_id", RULES_FILES)["not_fully_checked"],
-        "true"
+        (
+            of_csv["result"].as_str(),
+            of_csv["not_fully_checked"].as_str(),
+            of_csv["findings_count"].as_str()
+        ),
+        ("found", "true", "1")
     );
 
     // One number everywhere: this is the only rule of the report with a gap, and it found a
@@ -288,6 +299,38 @@ async fn a_rule_that_found_something_and_could_not_finish_says_both() {
         .map(|r| r.rules_with_gap)
         .sum();
     assert_eq!(of_areas, 1);
+}
+
+/// Rules checked as a whole: every rule of the report with its whole result.
+#[tokio::test]
+async fn every_result_of_the_report_reads_in_full() {
+    let corpus = library().await;
+    let (package, _) = built(all_three(), Some(&corpus));
+    let mut said: Vec<(String, String, String)> = sheet(&package, v::RULES_CHECKED)
+        .into_iter()
+        .filter(|r| !r[v::H_RULE_ID].is_empty())
+        .map(|r| {
+            let cell = |h: &str| r[h].clone();
+            (
+                cell(v::H_RULE_ID),
+                cell(v::H_RESULT),
+                cell(v::H_HOW_WE_CHECKED),
+            )
+        })
+        .collect();
+    said.sort();
+    let want = [
+        (SERVER, "Found 1 place", "Model-reviewed"),
+        (DUPLICATE, "Found 2 places", "Deterministic, Model-reviewed"),
+        (
+            RULES_FILES,
+            "Found 1 place\nNot fully checked, see the Not checked sheet",
+            "Deterministic",
+        ),
+        (AUDIT, "Found 1 place", "Model-reviewed"),
+    ]
+    .map(|(a, b, c)| (a.to_string(), b.to_string(), c.to_string()));
+    assert_eq!(said, want);
 }
 
 /// The gate reads the rows of the package itself: a coverage file that hides that the check did not

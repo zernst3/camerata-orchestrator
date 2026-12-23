@@ -574,6 +574,10 @@ pub const TERM_ALSO_MATCHES: &str = "Also matches";
 pub const GAP_RULE_COULD_NOT_COMPLETE: &str = "Rule could not be completed";
 pub const GAP_RULE_NOT_RUN: &str = "Rule not run";
 pub const GAP_RULE_PART_OF_FILES: &str = "Rule checked part of the files";
+/// A model worked on the rule and the rest of its check did not run or did not finish.
+pub const GAP_RULE_IN_PART: &str = "Rule checked in part";
+/// The kinds of gap of the rules every "not fully checked" number counts.
+pub const GAPS_COUNTED: [&str; 3] = [GAP_RULE_NOT_RUN, GAP_RULE_PART_OF_FILES, GAP_RULE_IN_PART];
 /// A rule with nothing to look at in this code. Listed, and never counted as not fully checked.
 pub const GAP_NOTHING_TO_CHECK: &str = "Nothing to check here";
 /// A rule that read every file it is written for, which is not every file.

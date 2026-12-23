@@ -23,9 +23,17 @@ const TOOLS: [(&str, &str, &str); 4] = [
 
 const DID_NOT_RUN: &str = " did not run: ";
 
-/// What the ledger puts between the repos of one rule: the end of a stored reason that stands
-/// inside a longer text.
-const NEXT_REPO: &str = "; not run for ";
+/// Where a stored reason that stands inside a longer text ends: the ledger goes on with other
+/// repos of the rule.
+fn next_repo(text: &str) -> Option<usize> {
+    [
+        crate::scan_ledger::NOT_RUN_FOR,
+        crate::scan_ledger::IN_PART_ON,
+    ]
+    .iter()
+    .filter_map(|opening| text.find(&format!("; {opening}")))
+    .min()
+}
 
 /// The most rules one line names. The Not checked sheet lists every one.
 const MAX_RULES_NAMED: usize = 8;
@@ -83,7 +91,7 @@ pub(crate) fn client_reason(stored: &str) -> String {
         let mut from = 0;
         while let Some(at) = out[from..].find(&marker).map(|i| from + i) {
             let raw_at = at + marker.len();
-            let end = out[raw_at..].find(NEXT_REPO).map(|i| raw_at + i);
+            let end = next_repo(&out[raw_at..]).map(|i| raw_at + i);
             let raw = &out[raw_at..end.unwrap_or(out.len())];
             let ran = if is_about_some_rules_only(raw) {
                 " did not run this rule: "
@@ -103,6 +111,52 @@ pub(crate) fn client_reason(stored: &str) -> String {
         );
     }
     out
+}
+
+/// `text` with its first letter a capital.
+fn as_a_sentence(text: &str) -> String {
+    let mut chars = text.chars();
+    chars.next().map_or_else(String::new, |first| {
+        first.to_uppercase().collect::<String>() + chars.as_str()
+    })
+}
+
+/// Why the tool of a rule did not run, as the sentence after one that says that a model read the
+/// code for the rule (#1772): it never begins with "Not reviewed".
+fn after_a_model_read_it(stored: &str) -> String {
+    let stored = stored.strip_prefix(NOT_REVIEWED_PREFIX).unwrap_or(stored);
+    // With the prefix the words for the tool are found by their start.
+    let text = client_reason(&format!("{NOT_REVIEWED_PREFIX}{stored}"));
+    as_a_sentence(text.strip_prefix(NOT_REVIEWED_PREFIX).unwrap_or(&text))
+}
+
+/// The gap of a rule whose tool ran nowhere and whose code a model read: on `repos`, or wherever
+/// the rule applies when none is named.
+pub(crate) fn read_by_a_model_only(repos: &[&str], stored: &str) -> String {
+    let on = match repos {
+        [] => String::new(),
+        repos => format!(" on {}", repos.join(", ")),
+    };
+    format!(
+        "A model read the code for this rule{on}. {}",
+        after_a_model_read_it(stored)
+    )
+}
+
+/// Opens the label of a repo where a model did work on the rule.
+pub(crate) const IN_PART_LABEL: &str = "Not fully checked: ";
+
+/// The label of a cell that is not reviewed in full, from the reason the ledger gives.
+pub(crate) fn not_reviewed_cell(reason: &str) -> String {
+    use crate::scan_ledger::{A_MODEL_READ_IT, NOT_FULLY_CHECKED};
+    let Some(rest) = reason.strip_prefix(NOT_FULLY_CHECKED) else {
+        return client_reason(&format!("{NOT_REVIEWED_PREFIX}{reason}"));
+    };
+    let rest = match rest.strip_prefix(A_MODEL_READ_IT) {
+        Some(stored) => format!("{A_MODEL_READ_IT}{}", after_a_model_read_it(stored)),
+        None => client_reason(rest),
+    };
+    format!("{IN_PART_LABEL}{rest}")
 }
 
 /// One line of the "Not checked in full" list: a tool and a repo, one reason, its rules.

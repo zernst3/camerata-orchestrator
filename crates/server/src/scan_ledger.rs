@@ -228,7 +228,7 @@ pub struct RuleLedgerEntry {
     pub pass_not_run: Option<PassNotRun>,
     /// #1772: whether a model took part in checking a rule whose [`Self::tier`] is not the model's:
     /// it decided which of the candidates our own code found are real, or it read the code for the
-    /// rule too. `Some(false)` for a rule a model would have judged and did not: there was no
+    /// rule too. `Some(false)` when it did not, from the entry's first record on. `Some(false)` for a rule a model would have judged and did not: there was no
     /// candidate, so code alone settled it, or no answer came back, and then [`Self::ran`] is false. `None` when the run did not say: the tier is all there is, and a
     /// ledger saved before the field was kept reads so. Set by [`ScanLedger::record_rule`] and
     /// [`ScanLedger::note_model_took_part`].
@@ -308,6 +308,12 @@ pub enum CellState {
     NotReviewed { reason: String },
 }
 
+/// Opens the reason of a [`CellState::NotReviewed`] cell of a rule a model did work on: its label
+/// says that instead of "Not reviewed" (`report_export::pattern_cell_label`).
+pub(crate) const NOT_FULLY_CHECKED: &str = "not fully checked: ";
+/// Stands before the reason a tool did not run, for a rule whose code the model read.
+pub(crate) const A_MODEL_READ_IT: &str = "a model read the code for this rule. ";
+
 impl RuleLedgerEntry {
     /// This entry's [`CellState`], decided in this order: findings first (a rule that found
     /// something is violated whatever else is true of it), then a judged-not-applicable rule,
@@ -346,6 +352,13 @@ impl RuleLedgerEntry {
                     .strip_prefix(camerata_api_types::not_checked::NOT_REVIEWED_PREFIX)
                     .map(str::to_string)
                     .unwrap_or(reason);
+                let reason = if self.only_a_model_read_it() {
+                    format!("{NOT_FULLY_CHECKED}{A_MODEL_READ_IT}{reason}")
+                } else if self.checked_in_part_by_a_model() {
+                    format!("{NOT_FULLY_CHECKED}{reason}")
+                } else {
+                    reason
+                };
                 CellState::NotReviewed { reason }
             };
         }
@@ -381,6 +394,19 @@ impl RuleLedgerEntry {
             };
         }
         CellState::Clean
+    }
+
+    /// A model worked on the rule here, and the rest of its check did not run or did not finish
+    /// (#1772): an outside tool that did not run, or candidates without an answer. "Not run" is
+    /// not what happened.
+    pub(crate) fn checked_in_part_by_a_model(&self) -> bool {
+        !self.ran && self.model_took_part == Some(true)
+    }
+
+    /// Of those, a rule whose code the model read: the other ones judge candidates of our own code
+    /// ([`RuleTier::Architectural`]), and their reason says how far they came.
+    pub(crate) fn only_a_model_read_it(&self) -> bool {
+        self.checked_in_part_by_a_model() && self.tier != RuleTier::Architectural
     }
 
     /// The entry's own record that its repo was not checked in full: the rule did not run there
@@ -3010,7 +3036,8 @@ impl ScanLedger {
                 scope_coverage: None,
                 repo_level: false,
                 pass_not_run: None,
-                model_took_part: None,
+                // Known from the first record on, so a missing answer is an older run's.
+                model_took_part: (tier != RuleTier::Semantic).then_some(false),
             });
         self.invalidate_merged();
         self.rules.get(&key).expect("just inserted")
@@ -3415,7 +3442,12 @@ impl ScanLedger {
             || self
                 .not_applicable_pending
                 .contains(&(repo.to_string(), rule_id.clone()));
-        let model_took_part = self.rules.get(&key).and_then(|e| e.model_took_part);
+        let model_took_part = match self.rules.get(&key) {
+            // The model read the code for the rule before the tool's result came in.
+            Some(e) if e.ran && e.tier == RuleTier::Semantic => Some(true),
+            Some(e) => e.model_took_part,
+            None => Some(false),
+        };
         let judged_not_a_problem = self.rules.get(&key).is_some_and(|e| e.judged_not_a_problem)
             || self
                 .not_a_problem_pending
@@ -4085,6 +4117,11 @@ fn gap_reason(
     })
 }
 
+/// Opens the repos a partly checked rule did not run for.
+pub(crate) const NOT_RUN_FOR: &str = "not run for ";
+/// Opens the repos where only a model worked on it.
+pub(crate) const IN_PART_ON: &str = "checked in part, by a model, on ";
+
 /// Merge one rule's per-repo entries into the entry the project-wide readers see.
 ///
 /// This is where "ran on one repo" stops reading as "ran". The merged entry is `ran` when any
@@ -4155,21 +4192,40 @@ fn merge_rule_entries(
         // Repos that missed the rule for the same reason are listed together. Repos whose
         // findings came from another check share one text with the findings of all of them
         // (#937: two repos with one finding each read the plural, never "The finding").
-        let mut by_reason: Vec<(String, Vec<&str>)> = Vec::new();
+        // A repo whose code a model read did have a check: it is never "not run for" (#1772).
+        let mut by_reason: Vec<(bool, String, Vec<&str>)> = Vec::new();
         for e in &gaps {
             let reason = gap_reason(e, &gaps, final_counts)
                 .unwrap_or_else(|| NOT_RUN_PLACEHOLDER.to_string());
-            match by_reason.iter_mut().find(|(r, _)| *r == reason) {
-                Some((_, repos)) => repos.push(repo_label(&e.repo)),
-                None => by_reason.push((reason, vec![repo_label(&e.repo)])),
+            let in_part = e.checked_in_part_by_a_model();
+            // The model did review it there, so its reason never says "Not reviewed".
+            let reason =
+                match reason.strip_prefix(camerata_api_types::not_checked::NOT_REVIEWED_PREFIX) {
+                    Some(rest) if in_part => rest.to_string(),
+                    _ => reason,
+                };
+            match by_reason
+                .iter_mut()
+                .find(|(p, r, _)| *p == in_part && *r == reason)
+            {
+                Some((_, _, repos)) => repos.push(repo_label(&e.repo)),
+                None => by_reason.push((in_part, reason, vec![repo_label(&e.repo)])),
             }
         }
         let missed = by_reason
             .iter()
-            .map(|(reason, repos)| format!("not run for {}: {reason}", repos.join(", ")))
+            .map(|(in_part, reason, repos)| {
+                let how = if *in_part { IN_PART_ON } else { NOT_RUN_FOR };
+                format!("{how}{}: {reason}", repos.join(", "))
+            })
             .collect::<Vec<_>>()
             .join("; ");
-        parts.push(format!("checked on {} only; {missed}", ran_on.join(", ")));
+        let checked = if by_reason.iter().any(|(in_part, ..)| *in_part) {
+            "checked in full on"
+        } else {
+            "checked on"
+        };
+        parts.push(format!("{checked} {} only; {missed}", ran_on.join(", ")));
     }
 
     let scope_coverage = entries

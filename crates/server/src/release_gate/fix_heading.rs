@@ -57,34 +57,40 @@ fn fix_of(row: &Value) -> String {
     }
 }
 
-/// A fix as it was written for a row, before the export put anything beside it.
+/// What a row had as its fix before the export put anything beside it: nothing, for many rows.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OwnFix {
+    /// The row's id in every file of the package (`report_export::site_id`).
+    site_id: String,
     repo: String,
     path: String,
     line: u64,
     rule_id: String,
+    /// Empty when no fix was written for the row.
     text: String,
 }
 
-/// The fixes written for the rows of `report` (its reviewed rows, so a reviewer's own text is the
-/// row's). A text copied from another place's row was not written for this one.
+/// The rows of `report` (its reviewed rows, so a reviewer's own text is the row's), each with the
+/// fix written for it. A text copied from another place's row was not written for this one.
 pub(super) fn own_fixes(report: &ScanReport) -> Vec<OwnFix> {
     crate::report_export::sanitize_report_findings(report)
         .findings
         .iter()
-        .filter(|f| !f.captures.contains_key(WRITTEN_FOR_CAPTURE))
-        .filter_map(|f| {
-            let text = flat(&crate::report_export::fix_text::plain(
-                f.fix_specific.as_deref()?,
-            ));
-            (!text.is_empty()).then(|| OwnFix {
+        .map(|f| {
+            let written = f
+                .fix_specific
+                .as_deref()
+                .filter(|_| !f.captures.contains_key(WRITTEN_FOR_CAPTURE));
+            OwnFix {
+                site_id: crate::report_export::site_id(&f.site_key),
                 repo: f.repo.clone(),
                 path: f.path.clone(),
                 line: f.line as u64,
                 rule_id: f.rule_id.clone(),
-                text,
-            })
+                text: written.map_or_else(String::new, |text| {
+                    flat(&crate::report_export::fix_text::plain(text))
+                }),
+            }
         })
         .collect()
 }
@@ -102,14 +108,18 @@ fn opens_with(text: &str, own: &str) -> bool {
             .is_some_and(|t| after_a_name(t).any(|t| t.starts_with(own)))
 }
 
-/// The rows and list entries whose first text is not the one written for them.
+/// The rows and list entries whose first text is not the one written for them. Row by row: a second
+/// problem of the same rule on the same line can have no fix of its own, and then nothing of it
+/// can have moved.
 fn moved(own: &[OwnFix], entries: &Entries, report: &AuditReportJson) -> Vec<Problem> {
-    let mut at: HashMap<(&str, &str, u64, &str), Vec<&str>> = HashMap::new();
+    let mut at: HashMap<(&str, &str, &str, u64, &str), Vec<&str>> = HashMap::new();
     for o in own {
-        at.entry((&o.repo, &o.path, o.line, &o.rule_id))
+        at.entry((&o.site_id, &o.repo, &o.path, o.line, &o.rule_id))
             .or_default()
             .push(&o.text);
     }
+    // An id is one row's. Should two share one, a row without a fix leaves nothing to hold.
+    at.retain(|_, own| own.iter().all(|text| !text.is_empty()));
     let mut out = Vec::new();
     let mut say = |file: &str, place: String, headline: &str| {
         out.push(problem(
@@ -132,8 +142,9 @@ fn moved(own: &[OwnFix], entries: &Entries, report: &AuditReportJson) -> Vec<Pro
             });
         for r in rows.iter().filter_map(Value::as_array).flatten() {
             let (repo, path, line) = place_of(r);
-            let rule = text(r, "rule_id");
+            let (id, rule) = (text(r, "site_id"), text(r, "rule_id"));
             let key = (
+                id.as_str(),
                 repo.as_str(),
                 path.as_str(),
                 line.parse().unwrap_or(0),
@@ -150,6 +161,7 @@ fn moved(own: &[OwnFix], entries: &Entries, report: &AuditReportJson) -> Vec<Pro
     }
     for item in &report.escalations.items {
         let key = (
+            item.site_id.as_str(),
             item.repo.as_str(),
             item.path.as_str(),
             item.line as u64,
@@ -303,9 +315,12 @@ fn sheet_problems(xlsx_name: &str, xlsx: &[u8], rows: &[Value]) -> Vec<Problem> 
         };
         let said = flat(cell(what));
         let fix = fix_of(row);
-        // The cell goes on with what the other rules at the place ask for.
+        // The cell goes on with what the other rows at the place ask for: another row of the same
+        // rule right behind the first text, before the texts of the other rules in `fix`.
+        let next = format!(" {ALSO_FLAGGED}");
+        let first = fix.split(next.as_str()).next().unwrap_or(&fix);
         let why = if !fix.is_empty() {
-            (!starts_alike(&fix, &said) && !opens_with(&said, &fix))
+            (!starts_alike(&fix, &said) && !opens_with(&said, first))
                 .then_some("does not open with its own fix")
         } else {
             let serious = matches!(text(row, "severity").as_str(), "critical" | "high");
