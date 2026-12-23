@@ -55,7 +55,7 @@ use crate::md::md_to_html;
 
 // The model selector's data shapes + option-group building now live in the framework-agnostic core
 // (RUST-HEADLESS-CORE-1); this crate is the Dioxus adapter that renders them.
-use camerata_ui_core::models::{chat_model_groups, ModelOption, ModelsResp};
+use camerata_ui_core::models::{chat_picker_groups, ModelOption, ModelsResp};
 
 mod context_layers;
 mod prompt;
@@ -117,7 +117,7 @@ pub fn ChatBubble(props: ChatBubbleProps) -> Element {
         .map(|m| m.default.clone())
         .filter(|d| !d.is_empty());
 
-    let mut model = use_signal(String::new);
+    let mut model = use_signal(|| camerata_ui_core::chat_router::ROUTER_CHOICE.to_string());
     // True once the user picks a model in this chat session, so the seeding effect below
     // stops overriding their choice.
     let mut user_override = use_signal(|| false);
@@ -161,14 +161,12 @@ pub fn ChatBubble(props: ChatBubbleProps) -> Element {
                 .clone()
                 .flatten()
                 .filter(|m| !m.trim().is_empty());
-            if let Some(m) = project_role.or(app) {
-                if !user_override() {
-                    model.set(m);
-                }
-            } else if model().is_empty() {
-                if let Some(d) = &default_model {
-                    model.set(d.clone());
-                }
+            // The router unless a pick is saved (#1558): a new chat never starts on a model.
+            if !user_override() {
+                model.set(camerata_ui_core::chat_router::initial_picker_value(
+                    project_role.as_deref(),
+                    app.as_deref(),
+                ));
             }
         });
     }
@@ -365,6 +363,10 @@ pub fn ChatBubble(props: ChatBubbleProps) -> Element {
         .map(|m| m.models.iter().map(|o| o.id.clone()).collect())
         .unwrap_or_default();
     let allowed_btn = allowed_kd.clone();
+    // The model a turn uses when the router names none (never the picker's router sentinel).
+    let fallback_model = default_model
+        .clone()
+        .unwrap_or_else(|| camerata_api_types::project::DEFAULT_MODEL.to_string());
     let block_kd = send_block.clone();
     let block_btn = send_block.clone();
     // Marks for the mounted tests that drive the panel from another screen (#454).
@@ -422,7 +424,7 @@ pub fn ChatBubble(props: ChatBubbleProps) -> Element {
                         // model, so this selector can never render empty/invisible (the
                         // recurring "model selector disappeared" bug). Guarded by the
                         // chat_model_groups_* unit tests.
-                        for (group_label , opts) in chat_model_groups(&models, &model()).into_iter() {
+                        for (group_label , opts) in chat_picker_groups(&models, &model()).into_iter() {
                             optgroup { label: "{group_label}",
                                 for opt in opts.into_iter() {
                                     option { key: "{opt.id}", value: "{opt.id}", "{opt.label}" }
@@ -461,13 +463,14 @@ pub fn ChatBubble(props: ChatBubbleProps) -> Element {
                                 }
                             }
                         }
-                        if ctx_extra_rows > 0 {
-                            button {
-                                class: "chat-context-toggle",
-                                aria_expanded: "{ctx_expanded()}",
-                                onclick: move |_| ctx_expanded.toggle(),
-                                if ctx_expanded() { "see less" } else { "see more ({ctx_extra_rows} more)" }
-                            }
+                    }
+                    if ctx_extra_rows > 0 {
+                        button {
+                            class: "chat-context-toggle",
+                            "data-test": "chat-context-toggle",
+                            aria_expanded: "{ctx_expanded()}",
+                            onclick: move |_| ctx_expanded.toggle(),
+                            if ctx_expanded() { "see less" } else { "see more ({ctx_extra_rows} more)" }
                         }
                     }
                     if let Some(why) = send_block.as_deref() {
@@ -550,6 +553,7 @@ pub fn ChatBubble(props: ChatBubbleProps) -> Element {
                         onkeydown: {
                             let catalog_kd2 = catalog_kd;
                             let allowed_kd2 = allowed_kd;
+                            let fallback_kd = fallback_model.clone();
                             let finding_kd = finding_now.clone();
                             move |e: Event<KeyboardData>| {
                                 if e.key() == Key::Enter && !e.modifiers().shift() {
@@ -559,8 +563,10 @@ pub fn ChatBubble(props: ChatBubbleProps) -> Element {
                                     if prompt.is_empty() || sending() || block_kd.is_some() {
                                         return;
                                     }
-                                    let mdl = model();
-                                    let picked_in_header = user_override();
+                                    let (mdl, picked_in_header) = camerata_ui_core::chat_router::picker_to_choice(
+                                        &model(),
+                                        &fallback_kd,
+                                    );
                                     let allowed_send = allowed_kd2.clone();
                                     // Snapshot prior turns BEFORE appending the new user message —
                                     // the server renders history + the new prompt separately.
@@ -629,8 +635,10 @@ pub fn ChatBubble(props: ChatBubbleProps) -> Element {
                                     if prompt.is_empty() || sending() || block_btn.is_some() {
                                         return;
                                     }
-                                    let mdl = model();
-                                    let picked_in_header = user_override();
+                                    let (mdl, picked_in_header) = camerata_ui_core::chat_router::picker_to_choice(
+                                        &model(),
+                                        &fallback_model,
+                                    );
                                     let allowed_send = allowed_btn2.clone();
                                     // Snapshot prior turns BEFORE appending the new user message —
                                     // the server renders history + the new prompt separately.

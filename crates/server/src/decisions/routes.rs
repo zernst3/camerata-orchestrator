@@ -23,7 +23,7 @@ use super::{
     MigrationOutcome, NewDecisionReq, PostDecisionsReq, RevokeReq, RevokeResp, Scope, MIGRATED_BY,
     REPLACES_CHANGED_CODE, REPLACES_CHANGED_MESSAGE,
 };
-use crate::served_inspection::{served, writable, InspectionQuery};
+use crate::served_inspection::{served_name, writable, InspectionQuery};
 use crate::AppState;
 
 fn now() -> String {
@@ -101,26 +101,23 @@ pub(crate) async fn get_decisions(
         return corrupt_response();
     }
     // What the decisions say about the sites of the inspection served (the latest without an id).
-    let shown = match served(&state, &id, q.id()) {
-        Ok(shown) => shown.map(|s| s.entry),
+    let shown = match served_name(&state, &id, q.id()) {
+        Ok(shown) => shown,
         Err(r) => return r,
     };
     let decisions = state.decisions.list(&id);
     // The stale standing the review screens show (#1012): one source for every reader.
-    let standings = match shown {
-        Some(shown) => {
-            let (_, reviewed) = crate::edits::routes::review_of(&state, &id, &shown);
-            super::stale::standings(&state, &id, &shown, &reviewed).sites
-        }
-        None => Vec::new(),
-    };
+    let standings = shown
+        .and_then(|shown| crate::kept_review::review(&state, &id, &shown.id))
+        .map(|review| review.standings().sites)
+        .unwrap_or_default();
     Json(DecisionsResp {
         decisions,
         standings,
         migrated_from_draft: state.decisions.migrated_from_draft_at(&id).is_some(),
         latest_run_id: state
             .inspections
-            .latest(&id)
+            .named(&id, None)
             .map(|e| e.id)
             .unwrap_or_default(),
     })
@@ -150,18 +147,14 @@ pub(crate) async fn post_decisions(
 }
 
 async fn decide(state: &AppState, id: &str, req: &NewDecisionReq) -> Response {
-    let Some(latest) = state.inspections.latest(id) else {
+    let Some(latest) = state.inspections.named(id, None) else {
         return no_inspection();
     };
     // Putting back a finding is only for a finding the engine threw out: there must be a row
     // under that key in the inspection's thrown-out list (A12 item 2).
     if req.state == DecisionState::EngineRestored {
         let thrown_out = matches!(req.scope, Scope::Site)
-            && latest
-                .report
-                .discarded
-                .iter()
-                .any(|f| f.site_key == req.key.trim());
+            && state.inspections.latest_threw_out(id, req.key.trim());
         if !thrown_out {
             return refusal(
                 StatusCode::CONFLICT,
@@ -182,9 +175,10 @@ async fn decide(state: &AppState, id: &str, req: &NewDecisionReq) -> Response {
         )
     {
         let key = req.key.trim();
-        let thrown_out = latest.report.discarded.iter().any(|f| f.site_key == key);
-        let active = state.decisions.active(id);
-        if thrown_out && !camerata_api_types::decisions::restored_keys(&active).contains(key) {
+        if state.inspections.latest_threw_out(id, key)
+            && !camerata_api_types::decisions::restored_keys(&state.decisions.active(id))
+                .contains(key)
+        {
             return refusal(
                 StatusCode::CONFLICT,
                 "thrown_out_decision",
@@ -213,27 +207,50 @@ async fn decide(state: &AppState, id: &str, req: &NewDecisionReq) -> Response {
         engine_version: env!("CARGO_PKG_VERSION"),
         now: &when,
     };
-    // Building the reviewed report reads every row of the inspection, and a Confirm all in the
-    // Queue sends one request per row. A decision on one row needs it only for the stale decision
-    // waiting on a moved row, so with no moved row it is not built (#1103).
-    if matches!(req.scope, Scope::Site)
-        && super::stale::moved_sites(state, id, &latest).0.is_empty()
-    {
-        return record_one_site(state, id, req, None, ctx);
-    }
-    // The reviewed report the screens show: the stale list below and a group decision's holds
-    // are both read from it.
-    let (_, reviewed) = crate::edits::routes::review_of(state, id, &latest);
-    // The stale decisions waiting on moved rows of the latest run (#798), from the one source the
-    // screens read (#1012). A new decision on such a row replaces the stale one and says so in its
-    // record; it never retires it silently.
-    let stale = super::stale::pending_stale(state, id, &latest, &reviewed);
     let recorded = match &req.scope {
         Scope::Site => {
-            let pending = stale.get(req.key.trim()).cloned();
-            return record_one_site(state, id, req, pending, ctx);
+            // The stale decision waiting on a moved row of the latest run (#798), by the rule the
+            // screens read (#1012). A new decision on such a row replaces the stale one and says
+            // so in its record; it never retires it silently.
+            let pending =
+                crate::kept_review::stale_waiting_on(state, id, &latest.id, req.key.trim());
+            let sent = req
+                .replaces
+                .as_deref()
+                .map(str::trim)
+                .filter(|r| !r.is_empty());
+            // The screen named the stale decision it showed: it must still be the one waiting,
+            // or the reviewer decided against a screen that is out of date (fail closed).
+            if let Some(sent) = sent {
+                if pending.as_deref() != Some(sent) {
+                    return refusal(
+                        StatusCode::CONFLICT,
+                        REPLACES_CHANGED_CODE,
+                        REPLACES_CHANGED_MESSAGE,
+                    );
+                }
+            }
+            let with_link = NewDecisionReq {
+                replaces: pending,
+                ..req.clone()
+            };
+            state
+                .decisions
+                .record_site(id, &with_link, ctx)
+                .map(|decision| DecisionRecorded {
+                    replaced: usize::from(decision.replaces.is_some()),
+                    decision,
+                    inherited_count: 0,
+                })
         }
         Scope::Node(node_id) => {
+            // The reviewed report the screens show: the group's rows, its holds and the stale
+            // decisions its rows replace are all read from it.
+            let Some(review) = crate::kept_review::review(state, id, &latest.id) else {
+                return no_inspection();
+            };
+            let reviewed = review.reviewed();
+            let stale = super::stale::pending_stale(review.standings());
             // The tree the screens show: the reviewed report's, which holds the rows the reviewer
             // added and the splits made. The sealed tree lacks both, so a place with an added
             // finding had no member to write (#1215).
@@ -266,19 +283,20 @@ async fn decide(state: &AppState, id: &str, req: &NewDecisionReq) -> Response {
                      written. Look again and decide.",
                 );
             };
-            let seen: std::collections::HashSet<&str> = seen.iter().map(String::as_str).collect();
+            let seen: BTreeMap<&str, bool> =
+                seen.iter().map(|m| (m.key.as_str(), m.held)).collect();
+            let what = if node_id.starts_with(crate::review_tree::PLACE_PREFIX) {
+                "place"
+            } else if node_id.starts_with(crate::review_tree::FIX_PREFIX) {
+                "Fix"
+            } else {
+                "group"
+            };
             let added = members
                 .iter()
-                .filter(|m| !seen.contains(m.as_str()))
+                .filter(|m| !seen.contains_key(m.as_str()))
                 .count();
             if added > 0 {
-                let what = if node_id.starts_with(crate::review_tree::PLACE_PREFIX) {
-                    "place"
-                } else if node_id.starts_with(crate::review_tree::FIX_PREFIX) {
-                    "Fix"
-                } else {
-                    "group"
-                };
                 return refusal(
                     StatusCode::CONFLICT,
                     "members_changed",
@@ -297,24 +315,98 @@ async fn decide(state: &AppState, id: &str, req: &NewDecisionReq) -> Response {
             let mut with_held = req.clone();
             // The rule corpus the review screens and the gate read, so a row critical only at
             // export is left out of the group decision as the gate would hold it.
-            let corpus = match crate::routes::load_review_corpus_strict(
-                state,
-                id,
-                latest.report.run_id.as_deref(),
-            )
-            .await
-            {
-                Ok(corpus) => corpus,
-                Err(message) => {
-                    return refusal(
-                        StatusCode::SERVICE_UNAVAILABLE,
-                        "corpus_unavailable",
-                        message,
-                    )
-                }
+            let corpus =
+                match crate::routes::load_review_corpus_strict(state, id, latest.run_id.as_deref())
+                    .await
+                {
+                    Ok(corpus) => corpus,
+                    Err(message) => {
+                        return refusal(
+                            StatusCode::SERVICE_UNAVAILABLE,
+                            "corpus_unavailable",
+                            message,
+                        )
+                    }
+                };
+            // The hold each member has now, as the screens show it: the same gate holds with the
+            // same corpus. A member whose hold changed since the screen read it (ruled on in
+            // another tab, say) was decided against a screen that is out of date.
+            let held_now = crate::release_gate::holds::hold_set_with(reviewed, Some(&corpus))
+                .awaiting_a_ruling;
+            // A held head's own ruling by name is posted before the place record by the same
+            // commit (#1200, #1207): a direct site decision with the same state, reason, run and
+            // decider on the place's head, which the place request leaves out. The hold it clears
+            // is this commit's own doing, not a change another tab made; any other hold change,
+            // and a head write by another tab, is still a stale screen and is refused.
+            let active = state.decisions.active(id);
+            let live = camerata_api_types::decisions::live_by_key(&active);
+            let decided_by = super::decider(&req.decided_by);
+            let run_id = if req.run_id.trim().is_empty() {
+                latest.id.clone()
+            } else {
+                req.run_id.trim().to_string()
             };
+            let reason = req.reason.trim();
+            let place = if node_id.starts_with(crate::review_tree::PLACE_PREFIX) {
+                tree.place(node_id)
+            } else {
+                None
+            };
+            let head_ruled_by_this_commit = |key: &str| -> bool {
+                let Some(place) = place else {
+                    return false;
+                };
+                if !req.except.iter().any(|k| k == key) {
+                    return false;
+                }
+                let Some(latest_record) = live.get(key).and_then(|list| list.last()) else {
+                    return false;
+                };
+                let is_this_commit = matches!(&latest_record.scope, Scope::Site)
+                    && latest_record.inherited_from.is_none()
+                    && latest_record.state == req.state
+                    && latest_record.reason == reason
+                    && latest_record.run_id == run_id
+                    && latest_record.decided_by == decided_by;
+                if !is_this_commit {
+                    return false;
+                }
+                // The row was the place's head before that write: once the write closes it, the
+                // head moves on to the next open row.
+                let closed_before = |member: &str| {
+                    let records: &[&Decision] = live.get(member).map(Vec::as_slice).unwrap_or(&[]);
+                    let before = if member == key {
+                        records.len().checked_sub(2).and_then(|at| records.get(at))
+                    } else {
+                        records.last()
+                    };
+                    before.is_some_and(|d| d.state.is_closing())
+                };
+                place.head(&closed_before) == key
+            };
+            let hold_changed = members
+                .iter()
+                .filter(|m| {
+                    let key = m.as_str();
+                    let held = *seen
+                        .get(key)
+                        .expect("every member is in the seen list after the added check");
+                    held != held_now.contains(key) && !(held && head_ruled_by_this_commit(key))
+                })
+                .count();
+            if hold_changed > 0 {
+                return refusal(
+                    StatusCode::CONFLICT,
+                    "members_changed",
+                    format!(
+                        "This {what} changed since you opened it: the held state of \
+                         {hold_changed} {} changed. Look again and decide.",
+                        if hold_changed == 1 { "row" } else { "rows" }
+                    ),
+                );
+            }
             let keep =
-                crate::release_gate::holds::kept_out_for_node(&reviewed, node_id, Some(&corpus));
+                crate::release_gate::holds::kept_out_for_node(reviewed, node_id, Some(&corpus));
             with_held.except.extend(
                 members
                     .iter()
@@ -340,11 +432,8 @@ async fn decide(state: &AppState, id: &str, req: &NewDecisionReq) -> Response {
             // them and they must not be rewritten unseen. While the stored carrier heads the
             // place the prompt draws every member and plans to write them, so they are written.
             if node_id.starts_with(crate::review_tree::PLACE_PREFIX) {
-                let active = state.decisions.active(id);
-                let closed = camerata_api_types::decisions::live_by_key(&active);
                 let is_closed = |m: &str| {
-                    closed
-                        .get(m)
+                    live.get(m)
                         .and_then(|list| list.last())
                         .is_some_and(|d| d.state.is_closing())
                 };
@@ -378,7 +467,7 @@ async fn decide(state: &AppState, id: &str, req: &NewDecisionReq) -> Response {
                 .map(String::as_str)
                 .collect();
             if let Some(refused) =
-                place_ruling_refusal(&reviewed, node_id, head.as_deref(), &written, &with_held)
+                place_ruling_refusal(reviewed, node_id, head.as_deref(), &written, &with_held)
             {
                 return refused;
             }
@@ -392,53 +481,10 @@ async fn decide(state: &AppState, id: &str, req: &NewDecisionReq) -> Response {
                 })
         }
     };
-    answer(recorded)
-}
-
-fn answer(recorded: Result<DecisionRecorded, DecisionStoreError>) -> Response {
     match recorded {
         Ok(done) => (StatusCode::OK, Json(done)).into_response(),
         Err(e) => store_refusal(&e),
     }
-}
-
-/// Record a decision on one row. `pending` is the stale decision waiting on it, when the row moved
-/// since that decision was made: the new record names it as replaced.
-fn record_one_site(
-    state: &AppState,
-    id: &str,
-    req: &NewDecisionReq,
-    pending: Option<String>,
-    ctx: DecisionCtx<'_>,
-) -> Response {
-    let sent = req
-        .replaces
-        .as_deref()
-        .map(str::trim)
-        .filter(|r| !r.is_empty());
-    // The screen named the stale decision it showed: it must still be the one waiting, or the
-    // reviewer decided against a screen that is out of date (fail closed).
-    if sent.is_some() && pending.as_deref() != sent {
-        return refusal(
-            StatusCode::CONFLICT,
-            REPLACES_CHANGED_CODE,
-            REPLACES_CHANGED_MESSAGE,
-        );
-    }
-    let with_link = NewDecisionReq {
-        replaces: pending,
-        ..req.clone()
-    };
-    answer(
-        state
-            .decisions
-            .record_site(id, &with_link, ctx)
-            .map(|decision| DecisionRecorded {
-                replaced: usize::from(decision.replaces.is_some()),
-                decision,
-                inherited_count: 0,
-            }),
-    )
 }
 
 /// Whether a row rated `severity` stops a ruling on the whole place (#333):
@@ -747,7 +793,10 @@ pub(crate) async fn apply_to_kept(
              applied to a rule decided on its own. Decide that rule by name.",
         );
     }
-    let (_, reviewed) = crate::edits::routes::review_of(&state, &id, &latest);
+    let Some(review) = crate::kept_review::review(&state, &id, &latest.id) else {
+        return no_inspection();
+    };
+    let reviewed = review.reviewed();
     let corpus = match crate::routes::load_review_corpus_strict(
         &state,
         &id,
@@ -765,7 +814,7 @@ pub(crate) async fn apply_to_kept(
         }
     };
     let mut allowed =
-        crate::release_gate::holds::kept_out_for_node(&reviewed, &node_id, Some(&corpus)).kept_own;
+        crate::release_gate::holds::kept_out_for_node(reviewed, &node_id, Some(&corpus)).kept_own;
     // A decision made on a Fix before it was split by repository covers every repository. The
     // explicit action acts on what the reviewer sees, so it names the per-repository Fix and
     // changes only that repository's rows (#611).
@@ -925,8 +974,8 @@ pub(crate) async fn get_standards(
     if state.decisions.is_corrupt(&id) {
         return corrupt_response();
     }
-    let shown = match served(&state, &id, q.id()) {
-        Ok(Some(shown)) => shown.entry,
+    let shown = match served_name(&state, &id, q.id()) {
+        Ok(Some(shown)) => shown,
         Ok(None) => return no_inspection(),
         Err(r) => return r,
     };

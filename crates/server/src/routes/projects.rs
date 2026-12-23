@@ -36,17 +36,20 @@ pub(crate) async fn create_project(
     }
 }
 
-/// `POST /api/apps` — Part 2 of the Rust-fullstack scaffolder
+/// `POST /api/apps`: Part 2 of the Rust-fullstack scaffolder
 /// (`crate::create_app::run_create_app`). Body is an `AppRequirements`-shaped JSON
 /// document. `FromScratch` returns `{ ok:true, strategy:"from_scratch", reason }`
 /// without touching disk or GitHub; `Skeleton` scaffolds the app, creates + pushes a
 /// private GitHub repo, and registers an already-onboarded Camerata project (with the
 /// two invented rules seeded as CUSTOM rules), returning `{ ok:true,
-/// strategy:"skeleton", path, repo_url, project_id }`. Fail-soft on any error (missing
-/// workspace root, missing GitHub token, a GitHub API failure): `{ ok:false, message
-/// }`, never a 500 — mirrors this crate's other best-effort endpoints.
+/// strategy:"skeleton", path, repo_url, project_id }`. The route refuses a client
+/// engagement or an unreadable project store first, before `choose_strategy`, with the
+/// `409` refusal body; a refusal raised later by the pusher comes back as the same `409`
+/// refusal body. Fail-soft on any other error (missing workspace root, missing GitHub
+/// token, a GitHub API failure): `{ ok:false, message }`, never a 500, mirroring this
+/// crate's other best-effort endpoints.
 ///
-/// Builds a REAL `ReqwestTransport` (using whatever GitHub token is configured — an
+/// Builds a REAL `ReqwestTransport` (using whatever GitHub token is configured; an
 /// empty placeholder is harmless when the request turns out to be `FromScratch`,
 /// since that path never calls it) and the real [`crate::create_app::LiveRepoPusher`];
 /// this is a deliberate, explicitly user-invoked side effect (creating a repo), never
@@ -54,7 +57,11 @@ pub(crate) async fn create_project(
 pub(crate) async fn create_app(
     State(state): State<AppState>,
     Json(reqs): Json<camerata_scaffold::AppRequirements>,
-) -> Json<serde_json::Value> {
+) -> axum::response::Response {
+    use axum::response::IntoResponse;
+    if let Err(refusal) = crate::create_app::refuse_create_app(&state) {
+        return refusal.into_response();
+    }
     let token = state.github_token().unwrap_or_default();
     let transport = match camerata_worktracker::ReqwestTransport::new(format!("Bearer {token}")) {
         Ok(t) => t,
@@ -63,12 +70,34 @@ pub(crate) async fn create_app(
                 "ok": false,
                 "message": format!("failed to build GitHub HTTP client: {e}"),
             }))
+            .into_response()
         }
     };
     let pusher = crate::create_app::LiveRepoPusher(state.projects.clone());
-    match crate::create_app::run_create_app(&state, reqs, &transport, &pusher).await {
-        Ok(body) => Json(body),
-        Err(message) => Json(serde_json::json!({ "ok": false, "message": message })),
+    create_app_with(&state, reqs, &transport, &pusher).await
+}
+
+/// The route's answer after the early guard, with the GitHub transport and the git pusher
+/// injected so a test can reach a refusal raised by the pusher without the network.
+pub(crate) async fn create_app_with(
+    state: &AppState,
+    reqs: camerata_scaffold::AppRequirements,
+    transport: &dyn camerata_worktracker::HttpTransport,
+    pusher: &dyn crate::create_app::RepoPusher,
+) -> axum::response::Response {
+    use axum::response::IntoResponse;
+    match crate::create_app::run_create_app_error(state, reqs, transport, pusher).await {
+        Ok(body) => Json(body).into_response(),
+        // A refusal raised later by the pusher answers the same `409` refusal body the early
+        // guard sends, so the screen shows the notice under the control.
+        Err(e) => match crate::client_delivery::refusal_in(&e) {
+            Some(refusal) => refusal.into_response(),
+            None => Json(serde_json::json!({
+                "ok": false,
+                "message": format!("{e}"),
+            }))
+            .into_response(),
+        },
     }
 }
 
@@ -402,9 +431,12 @@ pub(crate) async fn set_active_project(
 /// of any detected stack — feeds the Rules view's all-rules reference table and the
 /// option-switch editor. `propose_corpus_rules` with no repos returns the whole library
 /// (un-suggested, repos empty); the Rules view cross-references each against the project's
-/// selections to show which repos it's applied to.
+/// selections to show which repos it's applied to. It holds the rules of the switched-off
+/// languages too (#1787): a saved rule and an earlier inspection still show their titles. The
+/// screens leave them out where a rule is offered.
 pub(crate) async fn corpus_rules() -> Json<Vec<crate::onboard::ProposedRule>> {
-    Json(crate::onboard::propose_corpus_rules(&[]).await)
+    let every_language = crate::feature_flags::LanguageParking::none();
+    Json(crate::onboard::propose_corpus_rules_parked(&[], every_language).await)
 }
 
 /// Export the project's ruleset as JSON (the portable source of truth).
@@ -413,9 +445,23 @@ pub(crate) async fn export_project_ruleset(
     Path(id): Path<String>,
 ) -> Json<serde_json::Value> {
     match state.projects.get(&id) {
-        Some(p) => Json(serde_json::json!({ "ok": true, "ruleset": p.ruleset })),
+        // The repositories say what a rule saved for the whole project applies to.
+        Some(p) => Json(serde_json::json!({ "ok": true, "ruleset": p.ruleset, "repos": p.repos })),
         None => Json(serde_json::json!({ "ok": false, "message": "no such project" })),
     }
+}
+
+/// Change a project's rules, and put the change into its open onboarding draft: completing
+/// onboarding must not undo what was saved beside it.
+pub(crate) fn update_rules(
+    state: &AppState,
+    id: &str,
+    change: impl FnOnce(&mut crate::project::Project),
+) -> Option<crate::project::Project> {
+    let before = state.projects.get(id)?.ruleset;
+    let project = state.projects.update(id, change)?;
+    crate::draft_rules::follow(&state.draft, id, &before, &project.ruleset);
+    Some(project)
 }
 
 /// Import a ruleset: upsert the BASE rules (selections / cross-repo / process)
@@ -426,7 +472,7 @@ pub(crate) async fn import_project_ruleset(
     Json(incoming): Json<crate::project::ProjectRuleset>,
 ) -> Json<serde_json::Value> {
     let corpus = load_corpus_for_baseline().await;
-    let updated = state.projects.update(&id, |p| {
+    let updated = update_rules(&state, &id, |p| {
         let known_before = selected_rule_ids(&p.ruleset);
         p.upsert_base_rules(
             incoming.selections.clone(),
@@ -1319,6 +1365,11 @@ pub(crate) async fn rescan_alternatives_handler(
     // Re-reads the project's source and calls the model, all inside this request: while it
     // does, deleting that source is refused rather than raced.
     let _scan_claim = state.source_ops.begin_scan(&project.id);
+    if let Some(why) =
+        crate::client_source::guard::tree_busy_refusal(&state, &project.id, &project.repos)
+    {
+        return Json(serde_json::json!({ "ok": false, "message": why }));
+    }
 
     // Dedup by rule id (uppercased) — last override for a given rule wins. Blank ids/options
     // are dropped rather than causing a hard error (defensive against a malformed request).
@@ -1344,6 +1395,7 @@ pub(crate) async fn rescan_alternatives_handler(
     }
     let (corpus, errs) = camerata_rules::load_corpus_lenient(&corpus_path).await;
     crate::log_corpus_load_errors("rerun with overrides", &errs);
+    let corpus = corpus.parked_by(state.feature_flags.language_parking());
 
     // Validate every override AGAINST the corpus before any model call. A rule id that isn't a
     // real multi-option semantic rule, or an option id that isn't real on that rule, is
@@ -1355,7 +1407,15 @@ pub(crate) async fn rescan_alternatives_handler(
     > = std::collections::HashMap::new();
     let mut invalid: Vec<String> = Vec::new();
     for (rid, opt_id) in &forced {
-        match corpus.get_by_id(rid) {
+        let rule = corpus.get_by_id(rid);
+        if let Some(language) = rule.and_then(|r| corpus.parked_language(r)) {
+            invalid.push(format!(
+                "{rid}: the rules for {} are switched off in inspections",
+                language.name
+            ));
+            continue;
+        }
+        match rule {
             Some(rule) if crate::onboard::is_semantic_multi_option_rule(rule) => {
                 let options: Vec<crate::onboard::RuleOptionView> = rule
                     .options
@@ -1365,7 +1425,7 @@ pub(crate) async fn rescan_alternatives_handler(
                         label: o.label.clone(),
                         directive: o.directive.clone(),
                         why: o.why.clone(),
-                        violates: o.violates,
+                        violates: crate::choice_rules::is_fault(rid, &o.id, o.violates),
                     })
                     .collect();
                 if !options.iter().any(|o| &o.id == opt_id) {
@@ -1546,7 +1606,10 @@ pub(crate) async fn rescan_alternatives_handler(
                 continue;
             }
             Err(e) => {
-                run_notes.push(format!("{spec}: rescan task failed ({e})"));
+                run_notes.push(format!(
+                    "{spec}: rescan task failed ({})",
+                    crate::crash_text::of_join(&e)
+                ));
                 continue;
             }
         };
@@ -1659,6 +1722,10 @@ pub(crate) async fn rescan_alternatives_handler(
 pub(crate) struct AcceptAlternativesReq {
     #[serde(default)]
     pub(crate) rule_ids: Vec<String>,
+    /// The reviewer's answers for the rules whose option differs between repositories: rule id
+    /// to option id.
+    #[serde(default)]
+    pub(crate) choices: std::collections::HashMap<String, String>,
 }
 
 /// `POST /api/projects/:id/accept-alternatives` — persist the CURRENT per-rule selection (the
@@ -1666,6 +1733,11 @@ pub(crate) struct AcceptAlternativesReq {
 /// where a `rescan-alternatives` call already updated it) into `RuleSelection.chosen_option`,
 /// via the existing `ProjectStore` mutator path. Body `{}` accepts every rule in the last
 /// scan's `recommendations` map; `{ "rule_ids": [...] }` accepts only the named subset.
+/// A rule whose option differs between repositories is a question (`ok: false` with `conflicts`,
+/// as completing onboarding asks it, answered in `choices`), and nothing is saved before every
+/// answer. An option set with **Change** takes the place of the recommendation, and the picks of the
+/// open draft count like saved options. A rule with no recommendation keeps its option and is listed in `skipped`, as is a rule
+/// the project has not saved yet; `options` names the option of every rule that has one.
 /// Returns the updated ruleset. 404s (via `ok: false`, no HTTP-status signaling — matching
 /// every other per-project mutator in this file) when the project has no completed scan to
 /// read recommendations from.
@@ -1674,9 +1746,9 @@ pub(crate) async fn accept_alternatives_handler(
     Path(id): Path<String>,
     Json(req): Json<AcceptAlternativesReq>,
 ) -> Json<serde_json::Value> {
-    if state.projects.get(&id).is_none() {
+    let Some(project) = state.projects.get(&id) else {
         return Json(serde_json::json!({ "ok": false, "message": "no such project" }));
-    }
+    };
     let Some(report) = state.get_last_scan(&id) else {
         return Json(serde_json::json!({
             "ok": false,
@@ -1691,18 +1763,45 @@ pub(crate) async fn accept_alternatives_handler(
                 .collect()
         });
 
-    let mut accepted = 0usize;
-    let mut skipped: Vec<String> = Vec::new();
-    for (rid, rec) in &report.recommendations {
-        if let Some(ids) = &target_ids {
-            if !ids.contains(rid) {
-                continue;
-            }
+    let choices = req
+        .choices
+        .iter()
+        .map(|(rule, option)| (rule.trim().to_ascii_uppercase(), option.clone()))
+        .collect();
+    // What the reviewer set with Change on this inspection, and what the open draft has picked.
+    let rulings = state
+        .inspections
+        .latest(&id)
+        .map(|run| crate::conventions::rulings_for_run(&state.decisions.standards(&id), &run.id))
+        .unwrap_or_default();
+    let draft = state
+        .draft
+        .load(&id)
+        .and_then(|v| serde_json::from_value::<crate::draft_rules::Draft>(v).ok())
+        .map(|d| d.held())
+        .unwrap_or_default();
+    let from = crate::accept_options::Sources {
+        report: &report,
+        project: &project,
+        rulings: &rulings,
+        draft: &draft,
+    };
+    let settled = match crate::accept_options::settle(&from, target_ids.as_ref(), &choices) {
+        Ok(settled) => settled,
+        Err(conflicts) => {
+            return Json(serde_json::json!({
+                "ok": false,
+                "message": crate::draft_rules::conflict_message(&conflicts, "accept again"),
+                "conflicts": conflicts,
+            }))
         }
-        match state
-            .projects
-            .set_rule_chosen_option(&id, rid, &rec.recommended_option_id)
-        {
+    };
+
+    let before = project.ruleset;
+    let mut accepted = 0usize;
+    let mut skipped: Vec<String> = settled.none;
+    for (rid, option) in &settled.options {
+        match state.projects.set_rule_chosen_option(&id, rid, option) {
             Some(true) => accepted += 1,
             Some(false) => skipped.push(rid.clone()),
             None => {
@@ -1711,11 +1810,16 @@ pub(crate) async fn accept_alternatives_handler(
         }
     }
 
-    match state.projects.get(&id) {
+    let after = state.projects.get(&id);
+    if let Some(p) = &after {
+        crate::draft_rules::follow(&state.draft, &id, &before, &p.ruleset);
+    }
+    match after {
         Some(p) => Json(serde_json::json!({
             "ok": true,
             "accepted": accepted,
             "skipped": skipped,
+            "options": settled.options,
             "ruleset": p.ruleset,
         })),
         None => Json(serde_json::json!({ "ok": false, "message": "no such project" })),
@@ -2120,13 +2224,20 @@ pub(crate) async fn reconcile_project(
         project
     } else {
         let (selections, custom) = crate::reconcile::adopt_from_applied(&applied);
-        state
-            .projects
-            .update(&id, |p| {
+        // The repos are the ground truth only while this app writes the rules into them. In
+        // version 1 the project's own rules are, so what was read is added and nothing removed.
+        let mirrored = state
+            .feature_flags
+            .is_on(crate::feature_gate::Feature::EmitRulesToRepos);
+        update_rules(&state, &id, |p| {
+            if mirrored {
                 p.ruleset.selections = selections.clone();
-                p.merge_custom(&custom);
-            })
-            .unwrap_or(project)
+            } else {
+                crate::draft_rules::add_read(&mut p.ruleset, &selections);
+            }
+            p.merge_custom(&custom);
+        })
+        .unwrap_or(project)
     };
     Json(serde_json::json!({ "ok": true, "applied": applied, "project": project }))
 }

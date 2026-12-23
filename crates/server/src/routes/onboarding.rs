@@ -11,6 +11,10 @@ pub(crate) struct JobStatusResponse {
     pub(crate) job: crate::jobs::JobState,
     pub(crate) idle_ms: Option<u128>,
     pub(crate) cancel_requested: bool,
+    /// A wait the provider asked for, while one runs (#948): the live view shows it in place of
+    /// the stall warning. Absent when the job is not waiting on the provider.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) provider_wait: Option<crate::jobs::ProviderWait>,
 }
 
 pub(crate) async fn onboard_audit_job(
@@ -22,13 +26,21 @@ pub(crate) async fn onboard_audit_job(
         .unwrap_or_default()
         .as_millis();
     match state.jobs.get(&id) {
-        Some(job) => {
+        Some(mut job) => {
+            // Left out of the answer only: what is saved is the whole report.
+            if let Some(report) = &mut job.report {
+                crate::feature_gate::withhold_integration_contract(&state.feature_flags, report);
+            }
             let idle_ms = state.jobs.idle_ms(&id, now_ms);
             let cancel_requested = state.jobs.is_cancel_requested(&id);
+            let provider_wait = state
+                .jobs
+                .provider_wait(&id, tokio::time::Instant::now(), now_ms);
             Json(Some(JobStatusResponse {
                 job,
                 idle_ms,
                 cancel_requested,
+                provider_wait,
             }))
             .into_response()
         }
@@ -110,6 +122,9 @@ pub(crate) struct FindingFixQuery {
     /// The project whose inspection the modal shows; the active project when absent.
     #[serde(default)]
     pub(crate) project_id: Option<String>,
+    /// The finding's repository: each one can have run with another option.
+    #[serde(default)]
+    pub(crate) repo: String,
 }
 
 /// `GET /api/onboard/finding-fix?rule_id=` — the recommended-fix lookup for the scan-review
@@ -142,15 +157,26 @@ pub(crate) async fn onboard_finding_fix(
         .clone()
         .filter(|p| !p.trim().is_empty())
         .or_else(|| state.projects.active().map(|p| p.id));
-    let corpus = project_id.as_deref().and_then(|id| {
-        let latest = state.inspections.latest(id)?;
+    let latest = project_id
+        .as_deref()
+        .and_then(|id| Some((id, state.inspections.latest(id)?)));
+    let corpus = latest.as_ref().and_then(|(id, latest)| {
         crate::export_rules::rules_for_review(&state, id, latest.report.run_id.as_deref())
     });
+    // The option the inspection ran the rule with, as the package reads it. With no repository to
+    // go by, only an option that every repository used.
+    let options = latest
+        .as_ref()
+        .and_then(|(id, latest)| {
+            let saved = crate::project_chosen_options(&state.projects.get(id)?);
+            Some(crate::run_options::for_report(&latest.report, &saved))
+        })
+        .unwrap_or_default();
     let fix = crate::report_export::resolve_fix(
         &q.rule_id,
         corpus.as_ref(),
         &crate::onboard::Finding::default(),
-        None,
+        crate::run_options::of(&options, &q.repo, &q.rule_id),
     );
     Json(serde_json::json!({ "fix": fix }))
 }
@@ -966,10 +992,25 @@ pub(crate) async fn onboard_draft_get(State(state): State<AppState>) -> axum::re
 pub(crate) async fn onboard_draft_save(
     State(state): State<AppState>,
     Json(body): Json<serde_json::Value>,
-) -> Json<serde_json::Value> {
+) -> axum::response::Response {
     let pid = active_project_id(&state);
-    state.draft.save(&pid, body);
-    Json(serde_json::json!({ "ok": true }))
+    // A draft that did not reach the disk is gone once the app closes, so it is never answered as
+    // saved: the screen shows the reason in place of "Auto-saved at".
+    match state.draft.save_checked(&pid, body) {
+        Ok(()) => Json(serde_json::json!({ "ok": true })).into_response(),
+        Err(e) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(serde_json::json!({
+                "ok": false,
+                "code": "draft_not_written",
+                "message": format!(
+                    "The review draft could not be written to disk ({e}). It is kept while \
+                     Camerata is open and is lost when Camerata closes."
+                ),
+            })),
+        )
+            .into_response(),
+    }
 }
 
 /// Drop the active project's onboarding draft (completed, or starting fresh).
@@ -1220,110 +1261,65 @@ pub(crate) struct CiRulesReq {
 
 /// Finish onboarding for the active project. The post-scan steps (audit, triage, Apply,
 /// wire-CI) are all optional, so this is the explicit "I'm done" action — and it must
-/// PERSIST the onboarding result, not just flip a flag: it rebuilds the project's repos +
-/// selected rules from the draft (the repos/rules otherwise only save at Apply), marks the
-/// repos onboarded, and clears the draft.
+/// PERSIST the onboarding result, not just flip a flag: it folds the draft's ticks and picks into
+/// the project's rules ([`crate::draft_rules::complete`]), adds the scanned repos, marks them
+/// onboarded, and clears the draft. A rule with different options per repository is answered with
+/// the question instead, and nothing is changed.
 pub(crate) async fn onboard_complete(State(state): State<AppState>) -> Json<serde_json::Value> {
     let Some(active) = state.projects.active() else {
         return Json(serde_json::json!({ "ok": false, "message": "no active project" }));
     };
     let pid = active.id.clone();
 
-    // The draft is UI-owned JSON; we read only the fields we need to recover the result.
-    #[derive(serde::Deserialize)]
-    struct DraftRule {
-        #[serde(default)]
-        id: String,
-        #[serde(default)]
-        scope: String,
-        #[serde(default)]
-        default_option: Option<String>,
-    }
-    #[derive(serde::Deserialize)]
-    struct DraftScan {
-        #[serde(default)]
-        repos: Vec<String>,
-        /// Repos the scan could not read (`(repo, reason)`). They belong to the project all
-        /// the same, so completing onboarding keeps them rather than saving the survivors.
-        #[serde(default)]
-        repos_not_inspected: Vec<(String, String)>,
-        #[serde(default)]
-        proposed_rules: Vec<DraftRule>,
-    }
-    #[derive(serde::Deserialize)]
-    struct DraftForComplete {
-        scan: DraftScan,
-        #[serde(default)]
-        repo_selection: std::collections::HashMap<String, Vec<String>>,
-        #[serde(default)]
-        custom: Vec<crate::project::CustomRule>,
-    }
-
-    let parsed = state
+    let draft = state
         .draft
         .load(&pid)
-        .and_then(|v| serde_json::from_value::<DraftForComplete>(v).ok());
-
-    let (repos, selections, cross_repo, process, custom) = if let Some(d) = parsed {
-        use crate::project::RuleSelection;
-        // rule_id -> the repos that selected it.
-        let mut by_rule: std::collections::BTreeMap<String, Vec<String>> = Default::default();
-        for (repo, ids) in &d.repo_selection {
-            for id in ids {
-                by_rule.entry(id.clone()).or_default().push(repo.clone());
+        .and_then(|v| serde_json::from_value::<crate::draft_rules::Draft>(v).ok());
+    // A proposal this version does not show was never the user's to untick.
+    let contract_hidden = !state
+        .feature_flags
+        .is_on(crate::feature_gate::Feature::GovernedDevelopment);
+    let parking = state.feature_flags.language_parking();
+    let hidden = |id: &str, scope: &str, domain: &str| {
+        (contract_hidden
+            && camerata_api_types::features::is_proposed_integration_contract(id, scope))
+            || parking.language_of(domain).is_some()
+    };
+    let (repos, rules, custom) = match draft {
+        None => (active.repos.clone(), None, Vec::new()),
+        Some(d) => {
+            let rules =
+                match crate::draft_rules::complete(&active.ruleset, &active.repos, &d, hidden) {
+                    Ok(rules) => rules,
+                    Err(conflicts) => {
+                        return Json(serde_json::json!({
+                            "ok": false,
+                            "message": crate::draft_rules::conflict_message(
+                                &conflicts,
+                                "complete onboarding again",
+                            ),
+                            "conflicts": conflicts,
+                        }))
+                    }
+                };
+            let mut repos = d.scan.repos;
+            for (repo, _) in d.scan.repos_not_inspected {
+                if !repos.contains(&repo) {
+                    repos.push(repo);
+                }
             }
+            (repos, Some(rules), d.custom)
         }
-        let by_id: std::collections::HashMap<&str, &DraftRule> = d
-            .scan
-            .proposed_rules
-            .iter()
-            .map(|r| (r.id.as_str(), r))
-            .collect();
-        let (mut selections, mut cross_repo, mut process) = (Vec::new(), Vec::new(), Vec::new());
-        for (rule_id, mut repos) in by_rule {
-            repos.sort();
-            repos.dedup();
-            let Some(pr) = by_id.get(rule_id.as_str()) else {
-                continue;
-            };
-            let sel = RuleSelection {
-                rule_id: rule_id.clone(),
-                chosen_option: pr.default_option.clone(),
-                repos,
-                ..Default::default()
-            };
-            match pr.scope.as_str() {
-                "cross-repo" => cross_repo.push(sel),
-                "process" => process.push(sel),
-                _ => selections.push(sel),
-            }
-        }
-        let mut repos = d.scan.repos;
-        for (repo, _) in d.scan.repos_not_inspected {
-            if !repos.contains(&repo) {
-                repos.push(repo);
-            }
-        }
-        (repos, selections, cross_repo, process, d.custom)
-    } else {
-        (
-            active.repos.clone(),
-            Vec::new(),
-            Vec::new(),
-            Vec::new(),
-            Vec::new(),
-        )
     };
 
-    let has_rules = !selections.is_empty() || !cross_repo.is_empty() || !process.is_empty();
-    let corpus = if has_rules {
+    let corpus = if rules.is_some() {
         load_corpus_for_baseline().await
     } else {
         None
     };
     state.projects.update(&pid, |p| {
-        if has_rules {
-            // Replace the base rules from onboarding; custom rules are preserved. Goes
+        if let Some([selections, cross_repo, process]) = &rules {
+            // The saved rules with the draft folded in; custom rules are preserved. Goes
             // through `upsert_base_rules` so a baseline written by an earlier Apply is
             // carried across this rebuild-from-draft instead of erased; rules new to the
             // project are baselined from the corpus.
@@ -2142,7 +2138,7 @@ pub(crate) async fn onboard_greenfield(
         }
         Err(e) => {
             return Json(
-                serde_json::json!({ "ok": false, "message": format!("scaffold task: {e}") }),
+                serde_json::json!({ "ok": false, "message": format!("scaffold task: {}", crate::crash_text::of_join(&e)) }),
             );
         }
     };

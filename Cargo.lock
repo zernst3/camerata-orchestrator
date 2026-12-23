@@ -774,6 +774,7 @@ dependencies = [
  "camerata-gateway",
  "camerata-intake",
  "camerata-maintenance",
+ "camerata-process-tree",
  "camerata-rules",
  "camerata-secrets",
  "camerata-server",
@@ -794,6 +795,7 @@ dependencies = [
  "serial_test",
  "tempfile",
  "tokio",
+ "toml",
  "tower",
  "wiremock",
  "zip",
@@ -808,6 +810,7 @@ dependencies = [
  "camerata-api-types",
  "camerata-core",
  "camerata-liveness",
+ "camerata-process-tree",
  "camerata-secrets",
  "camerata-test-env",
  "camerata-worktracker",
@@ -866,6 +869,7 @@ version = "0.0.0"
 dependencies = [
  "anyhow",
  "assert_cmd",
+ "camerata-api-types",
  "camerata-checks",
  "camerata-rules",
  "clap",
@@ -883,10 +887,13 @@ dependencies = [
  "anyhow",
  "async-trait",
  "camerata-ai-detect",
+ "camerata-api-types",
  "camerata-core",
  "camerata-liveness",
+ "camerata-process-tree",
  "camerata-rules",
  "camerata-secrets",
+ "camerata-test-env",
  "chrono",
  "fs2",
  "gix",
@@ -960,6 +967,7 @@ dependencies = [
  "camerata-core",
  "camerata-gateway",
  "camerata-intake",
+ "camerata-process-tree",
  "camerata-rules",
  "serde",
  "serde_json",
@@ -975,6 +983,7 @@ dependencies = [
  "async-trait",
  "camerata-agent",
  "camerata-core",
+ "camerata-process-tree",
  "camerata-rules",
  "camerata-secrets",
  "camerata-test-env",
@@ -1000,6 +1009,7 @@ dependencies = [
  "async-trait",
  "camerata-api-types",
  "camerata-core",
+ "camerata-process-tree",
  "camerata-secrets",
  "camerata-test-env",
  "serde",
@@ -1039,6 +1049,7 @@ dependencies = [
  "anyhow",
  "async-trait",
  "camerata-api-types",
+ "camerata-process-tree",
  "camerata-secrets",
  "camerata-test-env",
  "keyring",
@@ -1115,6 +1126,7 @@ name = "camerata-preview"
 version = "0.0.0"
 dependencies = [
  "anyhow",
+ "camerata-process-tree",
  "camerata-test-env",
  "serde",
  "serial_test",
@@ -1124,10 +1136,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "camerata-process-tree"
+version = "0.0.0"
+dependencies = [
+ "camerata-test-env",
+ "rustix",
+ "tokio",
+]
+
+[[package]]
 name = "camerata-rules"
 version = "0.0.0"
 dependencies = [
  "anyhow",
+ "camerata-api-types",
  "camerata-core",
  "chrono",
  "serde",
@@ -1185,10 +1207,12 @@ dependencies = [
  "camerata-llm",
  "camerata-orchestrator-core",
  "camerata-persistence",
+ "camerata-process-tree",
  "camerata-rules",
  "camerata-scaffold",
  "camerata-secrets",
  "camerata-server",
+ "camerata-sighup-probe",
  "camerata-test-env",
  "camerata-ui-core",
  "camerata-worktracker",
@@ -1269,6 +1293,7 @@ dependencies = [
  "camerata",
  "camerata-api-types",
  "camerata-app-core",
+ "camerata-process-tree",
  "camerata-server",
  "camerata-test-env",
  "camerata-ui-core",
@@ -1403,9 +1428,9 @@ dependencies = [
 
 [[package]]
 name = "chorale-core"
-version = "0.3.0"
+version = "0.3.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "837f6df02b9e2606ca7735236d55254c2a9d4dba50cc50482005493e3c7026cc"
+checksum = "2e1098d0d1afa9fbd09822f8b5abdc5904d630a2014777f8792a2d2b1d0464ea"
 dependencies = [
  "chrono",
  "thiserror 2.0.18",
@@ -1414,9 +1439,9 @@ dependencies = [
 
 [[package]]
 name = "chorale-dioxus"
-version = "0.3.0"
+version = "0.3.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f7df32b1c40174be196515722cdc4c2e501686902c375d66fa4e81c70234fc1e"
+checksum = "81232e0078082d2d8068f10476483b27c5ee352a3e81ef3ca7edc9dff35d02ce"
 dependencies = [
  "chorale-core",
  "dioxus",
@@ -3833,7 +3858,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "23347fa4a29a440eebf045d0bc21da465c0dc70434c2a4bcdfcc658f16c9e27e"
 dependencies = [
  "bstr",
- "hashbrown 0.15.5",
+ "hashbrown 0.17.1",
 ]
 
 [[package]]

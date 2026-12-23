@@ -37,6 +37,7 @@ fn history(data: &Path, project: &str) -> Output {
         .env("CAMERATA_STATE_DIR", data.join("state"))
         .env("CAMERATA_NO_KEYCHAIN", "1")
         .env("CAMERATA_OFFLINE", "1")
+        .env("CAMERATA_FEATURE_SCHEDULED_INSPECTIONS", "true")
         .output()
         .unwrap()
 }
@@ -139,6 +140,7 @@ fn released_on_is_the_local_date_of_the_release() {
         .env("CAMERATA_STATE_DIR", data.path().join("state"))
         .env("CAMERATA_NO_KEYCHAIN", "1")
         .env("CAMERATA_OFFLINE", "1")
+        .env("CAMERATA_FEATURE_SCHEDULED_INSPECTIONS", "true")
         .env("TZ", "EST5EDT,M3.2.0,M11.1.0")
         .output()
         .unwrap();
@@ -228,4 +230,23 @@ fn the_command_writes_nothing() {
             .exists(),
         "reading an unknown project creates no file"
     );
+}
+
+#[test]
+fn with_scheduled_inspections_off_the_command_says_so_and_reads_nothing() {
+    let data = data_dir_with_fixture();
+    let out = camerata_test_env::offline_command(env!("CARGO_BIN_EXE_camerata"))
+        .args(["schedule", "history", PROJECT])
+        .current_dir(data.path())
+        .env("CAMERATA_DATA_DIR", data.path())
+        .env("CAMERATA_STATE_DIR", data.path().join("state"))
+        .env("CAMERATA_NO_KEYCHAIN", "1")
+        .env("CAMERATA_OFFLINE", "1")
+        .env_remove("CAMERATA_FEATURE_SCHEDULED_INSPECTIONS")
+        .output()
+        .unwrap();
+    assert!(!out.status.success());
+    assert!(out.stdout.is_empty(), "nothing of the history is printed");
+    assert!(String::from_utf8_lossy(&out.stderr)
+        .contains("This part of Camerata is switched off in this version."));
 }

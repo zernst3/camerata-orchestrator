@@ -51,12 +51,20 @@
 //!   reviewed record, the stats) as a deny-list the export tests check every client artifact
 //!   against. Names only, no shapes: the shapes live in `camerata-ui-core`.
 //!
+//! - [`efficiency`]: the token-efficiency switches (`EfficiencyConfig`), relocated from
+//!   `camerata_server::efficiency` so the run controls and the cockpit estimate read one parser
+//!   for `fix_on_haiku` and every other measure.
+//!
 //! - [`decisions`]: the reviewer's decisions on sites (state, scope, reason, the per-site records a
 //!   node decision writes) and the request and response shapes of the decision routes, shared by
 //!   the server's decision store and the review UI.
 //!
 //! - [`site_key`]: the stable name of one finding row across reruns (repo, path, fingerprint and an
 //!   ordinal, never the line), shared by the server, the export code and the review UI.
+//!
+//! - [`system_map`]: the system map of an inspection (its services, parts and connections and what
+//!   the code does not show) and the review of the app's main paths over it (#1674). A saved
+//!   format shared by the checks, the finder, the report and the review screen.
 //!
 //! Every relocated module's origin re-exports everything below so existing call sites
 //! (`camerata_app_core::uow::X`, `crate::llm::LlmResponse`, etc.) resolve unchanged.
@@ -73,17 +81,24 @@ pub mod credentials;
 pub mod data_dir;
 pub mod decisions;
 pub mod edits;
+pub mod efficiency;
+pub mod env_file;
+pub mod features;
 pub mod feedback;
 pub mod fingerprint;
 pub mod governance;
+/// #1124: how sure a saved inspection's remaining-cost figure is (known, at least, not known).
+pub mod inspection_estimate;
 pub mod lifecycle;
 pub mod limits;
 pub mod llm;
 pub mod model_registry;
 pub mod not_checked;
 pub mod package_paths;
+pub mod parked_languages;
 pub mod process_alive;
 pub mod project;
+pub mod rescan;
 pub mod review;
 pub mod review_timing;
 pub mod review_view;
@@ -96,5 +111,7 @@ pub mod snippet;
 pub mod state_dir;
 pub mod stories;
 pub mod symbol;
+pub mod system_map;
+pub mod tool_reinstall;
 pub mod uow;
 pub mod workitems;

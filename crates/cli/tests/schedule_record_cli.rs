@@ -83,7 +83,8 @@ fn schedule(data: &Path, with_key: bool, args: &[&str]) -> Output {
         .env("CAMERATA_DATA_DIR", data)
         .env("CAMERATA_STATE_DIR", data.join("state"))
         .env("CAMERATA_NO_KEYCHAIN", "1")
-        .env("CAMERATA_OFFLINE", "1");
+        .env("CAMERATA_OFFLINE", "1")
+        .env("CAMERATA_FEATURE_SCHEDULED_INSPECTIONS", "true");
     if with_key {
         cmd.env("ANTHROPIC_API_KEY", DUMMY_KEY);
     } else {

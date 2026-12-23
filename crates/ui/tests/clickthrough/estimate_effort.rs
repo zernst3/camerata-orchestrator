@@ -66,7 +66,13 @@ fn figure(line: &str, label: &str) -> f64 {
 }
 
 #[test]
+#[serial_test::serial(process_env)]
 fn a_raised_stage_effort_raises_that_stage_in_the_inspection_estimate() {
+    // The server's fix_on_haiku setting is off: the fix stage moves off Haiku to the
+    // calibration model, and the estimate names that model and prices the fix stage at it. The
+    // guard stays alive for the whole test: the server reads the setting when the screen asks
+    // for the models.
+    let _env = camerata_test_env::EnvGuard::set("CAMERATA_EFFICIENCY", "fix_on_haiku=off");
     let stack = Stack::open_app(Seed::WithProposedRule);
 
     // Opening the project brings the saved scan back with its estimate.
@@ -79,17 +85,25 @@ fn a_raised_stage_effort_raises_that_stage_in_the_inspection_estimate() {
     stack.wait_for_screen(&INSPECTION);
     stack.settle(before, INSPECTION.boot_reads);
     stack.wait_text(STAGES, "group review about $");
+    // The fix model comes from a read of its own and changes the figure: wait for it first.
+    stack.wait_text("#inspection-estimate", "Fix stage on Claude Opus 5.5.");
     let base = stack.text(STAGES);
     assert!(
         base.contains("Finder stage about $") && base.contains("fix stage about $"),
         "the figure is every stage the plan prices: {base}"
     );
+    let estimate_text = stack.text("#inspection-estimate");
     assert!(
-        stack.text("#inspection-estimate").contains(
-            "The rule fit judge and the duplicate check are extra and are not in the figure."
-        ),
-        "{}",
-        stack.page_text()
+        estimate_text.contains("Fix stage on Claude Opus 5.5."),
+        "the fix stage follows the fix_on_haiku setting: {estimate_text}"
+    );
+    assert!(
+        !estimate_text.contains("Fix stage on Claude Haiku 5.5."),
+        "{estimate_text}"
+    );
+    assert!(
+        base.contains("rule fit judge about $") && base.contains("duplicate check about $"),
+        "the rule fit judge and the duplicate check are in the figure: {base}"
     );
 
     // Settings, This project, Limits: the group review at high (its default is medium).
@@ -101,10 +115,7 @@ fn a_raised_stage_effort_raises_that_stage_in_the_inspection_estimate() {
         js_str(GROUP_REVIEW_EFFORT)
     ));
     stack.click("[data-control='limits-save']", "Save limits");
-    stack.wait_text(
-        ".toast-msg",
-        "Limits saved. They apply from the next run start.",
-    );
+    stack.wait_toast("Limits saved. They apply from the next run start.");
 
     // Back on Inspection: the group review's share rose; the finder stage's did not move.
     stack.open_screen(&INSPECTION);

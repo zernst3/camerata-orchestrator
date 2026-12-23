@@ -119,6 +119,7 @@ exceptions = [
     { crate = "camerata-orchestrator-core", allow = ["PolyForm-Noncommercial-1.0.0"] },
     { crate = "camerata-persistence", allow = ["PolyForm-Noncommercial-1.0.0"] },
     { crate = "camerata-preview", allow = ["PolyForm-Noncommercial-1.0.0"] },
+    { crate = "camerata-process-tree", allow = ["PolyForm-Noncommercial-1.0.0"] },
     { crate = "camerata-rules", allow = ["PolyForm-Noncommercial-1.0.0"] },
     { crate = "camerata-scaffold", allow = ["PolyForm-Noncommercial-1.0.0"] },
     { crate = "camerata-secrets", allow = ["PolyForm-Noncommercial-1.0.0"] },

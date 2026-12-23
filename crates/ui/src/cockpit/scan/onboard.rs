@@ -266,9 +266,10 @@ pub(in crate::cockpit) fn OnboardView(connection: Option<ProviderView>) -> Eleme
             saved_plan.set(Some((run_id, plan)));
         });
     });
-    // "Run what remains" (`restart` false) and "Start again on this build" (`restart` true, for an
-    // inspection another build started) run the same way: one job, the Bombe held throughout.
-    let start_saved_job = move |run_id: String, restart: bool| {
+    // "Run what remains" (`restart` `None`) and "Start again on this build" (`restart` holds the
+    // limit to start it under, for an inspection another build started) run the same way: one
+    // job, the Bombe held throughout.
+    let start_saved_job = move |run_id: String, restart: Option<Option<f64>>| {
         let repos = saved_for_resume
             .iter()
             .find(|r| r.id == run_id)
@@ -284,10 +285,12 @@ pub(in crate::cockpit) fn OnboardView(connection: Option<ProviderView>) -> Eleme
             let result = run_what_remains(
                 loading_count,
                 || async {
-                    if restart {
-                        super::saved_inspections::start_again_on_this_build(&run_id).await
-                    } else {
-                        resume_start(&run_id).await
+                    match restart {
+                        Some(limit) => {
+                            super::saved_inspections::start_again_on_this_build(&run_id, limit)
+                                .await
+                        }
+                        None => resume_start(&run_id).await,
                     }
                 },
                 |jid| async move {
@@ -303,7 +306,7 @@ pub(in crate::cockpit) fn OnboardView(connection: Option<ProviderView>) -> Eleme
             saved_busy.set(false);
             saved_epoch += 1;
             if let Err(why) = result {
-                let lead = if restart {
+                let lead = if restart.is_some() {
                     "Cannot start it again now"
                 } else {
                     "Cannot resume now"
@@ -314,11 +317,13 @@ pub(in crate::cockpit) fn OnboardView(connection: Option<ProviderView>) -> Eleme
     };
     let on_saved_resume = {
         let mut start = start_saved_job.clone();
-        EventHandler::new(move |run_id: String| start(run_id, false))
+        EventHandler::new(move |run_id: String| start(run_id, None))
     };
     let on_saved_restart = {
         let mut start = start_saved_job;
-        EventHandler::new(move |run_id: String| start(run_id, true))
+        EventHandler::new(move |again: super::saved_inspections::StartAgain| {
+            start(again.run_id, Some(again.max_cost_usd))
+        })
     };
 
     // Greenfield-specific state: the new repo's name, the local directory to create,
@@ -405,7 +410,7 @@ pub(in crate::cockpit) fn OnboardView(connection: Option<ProviderView>) -> Eleme
     };
 
     // The flow steps differ slightly by path; both are gated on a connection.
-    let steps: &[(&str, &str)] = match path() {
+    let all_steps: &[(&str, &str)] = match path() {
         OnboardPath::Brownfield => &[
             ("Point at the repo(s)", "Name the existing owner/repo(s) your token can reach, or browse to a local folder."),
             ("Propose rules per repo", "Camerata detects each repo's stack and proposes a starter ruleset per repo. You review it and do not author from scratch."),
@@ -420,6 +425,20 @@ pub(in crate::cockpit) fn OnboardView(connection: Option<ProviderView>) -> Eleme
             ("Scaffold + arm", "Create the repo with CONVENTIONS.md/AGENTS.md, the CI gate, and the gate config already in place — governed from the first commit."),
         ],
     };
+    // A step that only a switched-off part offers is not listed.
+    let steps: Vec<(&str, &str)> = all_steps
+        .iter()
+        .filter(|(title, _)| match *title {
+            "Add rules to repo(s)" => {
+                crate::features::on(crate::features::Feature::EmitRulesToRepos)
+            }
+            "Wire mechanical rules into CI" => {
+                crate::features::on(crate::features::Feature::CiGateSetup)
+            }
+            _ => true,
+        })
+        .copied()
+        .collect();
 
     rsx! {
         div { class: "onboard",
@@ -428,17 +447,19 @@ pub(in crate::cockpit) fn OnboardView(connection: Option<ProviderView>) -> Eleme
                 p { class: "onboard-sub", "Choose rules, inspect, then review and export." }
                 // The inspection's start screen carries the "Guided inspection" switch.
                 crate::walkthrough::GuidedSwitch {}
+                if crate::features::on(crate::features::Feature::ScheduledInspections) {
                 button {
                     class: if show_schedule_health() { "limits-view-btn selected" } else { "limits-view-btn" },
                     "data-control": MARK_SCHEDULE_HEALTH,
                     onclick: move |_| show_schedule_health.toggle(),
                     "Schedule health"
                 }
+                }
             }
 
             // The Schedule health view: the scheduler entry, one per Mac, so every project shows
             // the same row.
-            if show_schedule_health() {
+            if show_schedule_health() && crate::features::on(crate::features::Feature::ScheduledInspections) {
                 super::super::schedule::ScheduleHealthView {}
             }
 
@@ -464,6 +485,7 @@ pub(in crate::cockpit) fn OnboardView(connection: Option<ProviderView>) -> Eleme
             }
 
             // Path chooser.
+            if crate::features::on(crate::features::Feature::CreateApp) {
             div { class: "onboard-paths",
                 button {
                     class: "{brownfield_cls}",
@@ -478,11 +500,12 @@ pub(in crate::cockpit) fn OnboardView(connection: Option<ProviderView>) -> Eleme
                     span { class: "onboard-path-d", "Scaffold a new repo, governed from commit zero." }
                 }
             }
+            }
 
             // No GitHub gate: onboarding reads LOCAL code only. A token is only needed LATER
             // (development time) to push the governance branch / open a PR — surface that when
             // it's missing, but never block onboarding on it.
-            if !connected {
+            if !connected && crate::features::on(crate::features::Feature::EmitRulesToRepos) {
                 div { class: "onboard-note",
                     "Onboarding works on your local repo folders — no GitHub connection needed here. (A token is only needed later, to push the governance branch and open a PR.)"
                 }
@@ -613,7 +636,7 @@ pub(in crate::cockpit) fn OnboardView(connection: Option<ProviderView>) -> Eleme
                                     let scan_key = format!(
                                         "{}|{}",
                                         report.repos.join(","),
-                                        report.proposed_rules.len()
+                                        report.shown_proposal_count()
                                     );
                                     rsx! { ScanResults { key: "{scan_key}", report } }
                                 }

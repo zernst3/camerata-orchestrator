@@ -291,6 +291,8 @@ fn fixture() -> (SealedReport, HashMap<String, DispositionWire>) {
         recommendations_by_repo: Vec::new(),
         conventions: Vec::new(),
         patterns_across_services: Default::default(),
+        system_map: None,
+        architecture_review: None,
         volume_by_repo: Default::default(),
         repos: vec!["acme/portal".to_string()],
         stacks: Vec::new(),
@@ -340,10 +342,12 @@ fn fixture() -> (SealedReport, HashMap<String, DispositionWire>) {
             model_sessions: Vec::new(),
             scanned_with: None,
             inspection_started_at: None,
+            batch_highlight_budget_seconds: None,
         },
         recommendations,
         failed_passes: Vec::new(),
         ledger: camerata_server::scan_ledger::ScanLedger::new(),
+        ai_call_map: Default::default(),
     };
     (report.seal(), dispositions)
 }
@@ -581,11 +585,15 @@ fn line_text(row: &Value) -> String {
     }
 }
 
+const NO_FIX_WRITTEN: &str =
+    "No fix was written for this place in this inspection. Start from the \
+                              explanation of the problem on the All problems sheet.";
+
 fn source_text(row: &Value) -> String {
     let provenance = text(row, "provenance");
     match provenance.strip_prefix("Preview: ") {
         Some(tool) => format!("Tool: {tool}"),
-        None if provenance == "Deterministic" => provenance,
+        None if provenance == "Deterministic" || provenance == "Reviewer" => provenance,
         None => "Model-reviewed".to_string(),
     }
 }
@@ -614,11 +622,15 @@ fn problem_projection() -> Projection {
         c("Code seen", |r| text(r, "snippet")),
         c("More detail", |r| text(r, "detail")),
         c("What to do here", |r| {
-            let specific = text(r, "fix_specific");
-            if specific.is_empty() {
-                text(r, "fix")
-            } else {
-                specific
+            let written = [text(r, "fix_specific"), text(r, "fix")]
+                .into_iter()
+                .find(|t| !t.is_empty());
+            let serious = matches!(text(r, "severity").as_str(), "critical" | "high");
+            // The data file leaves a missing fix empty; the sheet says it in words (#1772).
+            match written {
+                Some(fix) => fix,
+                None if serious => NO_FIX_WRITTEN.to_string(),
+                None => String::new(),
             }
         }),
         c("Kind", |r| text(r, "kind")),
@@ -1087,6 +1099,8 @@ fn check_dependencies(xlsx: &[u8], rows: &[Value]) {
             "package",
             "advisory",
             "severity",
+            "scope",
+            "severity_adjustments",
             "repo",
             "fixed_version",
             "action",
@@ -1114,6 +1128,10 @@ fn check_dependencies(xlsx: &[u8], rows: &[Value]) {
         c("Package", |r| text(r, "package")),
         c("Advisory", |r| text(r, "advisory")),
         c("Severity", |r| title_case(&text(r, "severity"))),
+        c("Dependency scope", |r| title_case(&text(r, "scope"))),
+        c("Why the severity changed", |r| {
+            text(r, "severity_adjustments")
+        }),
         c("Repo", |r| text(r, "repo")),
         c("Fixed in", |r| {
             r["fixed_version"]
@@ -1174,7 +1192,6 @@ fn check_coverage(
     not_assessed: &[Value],
 ) {
     assert_uniform_keys("coverage", rows);
-    // `citation_kind` is the machine tag behind the worksheet's "How we checked" wording.
     assert_key_accounting(
         "coverage",
         rows,
@@ -1185,20 +1202,16 @@ fn check_coverage(
             "citation_kind",
             "citation_label",
             "rule_id",
+            "result",
+            "not_fully_checked",
+            "how_checked",
         ],
         &[],
     );
     let projection: Projection = vec![
         c("Area", |r| text(r, "category")),
         c("Rule", |r| text(r, "title")),
-        c("How we checked", |r| {
-            match r["citation_kind"].as_str().unwrap() {
-                "grounded" => "Deterministic",
-                "preview" => "Tool",
-                _ => "Model-reviewed",
-            }
-            .to_string()
-        }),
+        c("How we checked", |r| text(r, "how_checked")),
         c("Standard cited", |r| text(r, "citation_label")),
         c("Rule id", |r| text(r, "rule_id")),
     ];
@@ -1210,7 +1223,7 @@ fn check_coverage(
         .filter(|r| r["Result"] != "Alternative chosen")
         .collect();
     assert_sheet_matches("Rules checked", &checked, &refs, &projection);
-    // The Result, derived from the datasets: clean is clean; a rule with a problem row reads
+    // The Result, derived from the datasets: clean is clean only when the rule ran; a rule with a problem row reads
     // "Found n places"; a rule with no problem row whose rows are conventions reads "Convention
     // noted, no problem"; one whose rows are unfinished reads "Could not be completed".
     let rule_in = |set: &[Value], id: &str| set.iter().any(|r| text(r, "rule_id") == id);
@@ -1224,16 +1237,32 @@ fn check_coverage(
         let has_problem = all_findings
             .iter()
             .any(|f| is_findings_sheet_kind(f) && text(f, "rule_id") == id);
-        let expected = if n == 0 {
-            "Clean".to_string()
+        // A row that says the check could not be completed is no place where the rule found something.
+        let unfinished = !has_problem && !rule_in(conventions, &id) && rule_in(not_assessed, &id);
+        assert!(!unfinished || n == 0, "{id} counts {n} places");
+        let expected = if unfinished {
+            "Could not be completed".to_string()
+        } else if n == 0 {
+            // Clean only when the file says the rule ran everywhere it applies.
+            match text(r, "result").as_str() {
+                "clean" => "Clean",
+                "nothing_to_check" => "Nothing to check here",
+                "partly_checked" | "not_checked" => "Not fully checked, see the Not checked sheet",
+                other => panic!("{id} has no place on the sheet and reads {other:?}"),
+            }
+            .to_string()
         } else if !has_problem && rule_in(conventions, &id) {
             "Convention noted, no problem".to_string()
-        } else if !has_problem && rule_in(not_assessed, &id) {
-            "Could not be completed".to_string()
         } else if n == 1 {
             "Found 1 place".to_string()
         } else {
             format!("Found {n} places")
+        };
+        // A rule with something to show and a gap says both.
+        let expected = if (n > 0 || unfinished) && r["not_fully_checked"] == true {
+            format!("{expected}\nNot fully checked, see the Not checked sheet")
+        } else {
+            expected
         };
         assert_eq!(line["Result"], expected, "Result of {id}");
     }

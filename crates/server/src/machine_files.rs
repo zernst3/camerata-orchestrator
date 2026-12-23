@@ -140,6 +140,8 @@ pub(crate) fn columns_of(dataset: &str) -> Option<Vec<&'static str>> {
             "fixed_version",
             "ownership",
             "action",
+            "scope",
+            "severity_adjustments",
         ],
         DS_COVERAGE => &[
             "rule_id",
@@ -148,6 +150,9 @@ pub(crate) fn columns_of(dataset: &str) -> Option<Vec<&'static str>> {
             "citation_kind",
             "citation_label",
             "findings_count",
+            "result",
+            "not_fully_checked",
+            "how_checked",
         ],
         DS_RULES_APPLIED => &["rule_id", "chosen", "evidence", "applicable"],
         _ => return None,

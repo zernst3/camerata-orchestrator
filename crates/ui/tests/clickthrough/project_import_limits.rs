@@ -37,11 +37,15 @@ fn non_default(row: &Value) -> u64 {
     }
 }
 
-fn field(stack: &Stack, key: &str) -> String {
-    stack.js_string(&format!(
-        "document.querySelector({}).value",
-        js_str(&format!("[data-control='limit-input-{key}']"))
-    ))
+fn wait_field(stack: &Stack, what: &str, key: &str, value: &str) {
+    stack.wait_reads(
+        what,
+        &format!(
+            "document.querySelector({}).value",
+            js_str(&format!("[data-control='limit-input-{key}']"))
+        ),
+        value,
+    );
 }
 
 #[test]
@@ -79,17 +83,22 @@ fn every_travelling_limit_comes_in_with_the_import_and_every_budget_stays_behind
     // Import it with the real button; the file picker answers with the export.
     stack.script_platform(&json!({ "files": [file] }));
     stack.click("[data-test='import-project']", "Import project (JSON)");
-    stack.wait_text(".toast-msg", "Limits brought in: Agents at once 4 runs");
+    stack.wait_toast("Limits brought in: Agents at once 4 runs");
+    // What the toast said, from the page's record of it: the toast itself leaves after a few
+    // seconds (#775). The page's own text is checked too for what must not be there.
+    let said = stack.toasts().join("\n");
     let page = stack.page_text();
-    assert!(page.contains("Loop guard 2 passes"), "{page}");
-    assert!(
-        !page.contains("Per-unit budget 11"),
-        "no budget is brought in: {page}"
-    );
-    assert!(
-        !page.contains("Not imported"),
-        "the export carried no budget to leave out: {page}"
-    );
+    assert!(said.contains("Loop guard 2 passes"), "{said}");
+    for shown in [&said, &page] {
+        assert!(
+            !shown.contains("Per-unit budget 11"),
+            "no budget is brought in: {shown}"
+        );
+        assert!(
+            !shown.contains("Not imported"),
+            "the export carried no budget to leave out: {shown}"
+        );
+    }
 
     // The imported project is open; its Limits show what travelled.
     stack.wait_for_screen(&INSPECTION);
@@ -97,15 +106,12 @@ fn every_travelling_limit_comes_in_with_the_import_and_every_budget_stays_behind
     stack.click(".limits-view-btn", "Run limits");
     for row in &rows {
         let key = row["key"].as_str().expect("a key");
-        let shown = field(&stack, key);
         if STAYING.contains(&key) {
-            assert_eq!(shown, "", "{key} stays behind: blank, its default");
+            let what = format!("{key} stays behind: blank, its default");
+            wait_field(&stack, &what, key, "");
         } else {
-            assert_eq!(
-                shown,
-                non_default(row).to_string(),
-                "{key} came in with the import"
-            );
+            let what = format!("{key} came in with the import");
+            wait_field(&stack, &what, key, &non_default(row).to_string());
         }
     }
     stack.assert_no_model_calls();
@@ -157,24 +163,20 @@ fn the_export_carries_no_effort_and_an_older_file_with_effort_leaves_this_machin
     stack.script_platform(&json!({ "files": [file] }));
     stack.click("[data-test='import-project']", "Import project (JSON)");
     stack.click("[data-test='import-overwrite']", "Overwrite");
-    stack.wait_text(
-        ".toast-msg",
-        "Effort settings were not brought in: this machine's effort settings apply.",
-    );
+    stack.wait_toast("Effort settings were not brought in: this machine's effort settings apply.");
 
     stack.wait_for_screen(&INSPECTION);
     stack.open_screen(&LIMITS_ON_SETTINGS);
     stack.click(".limits-view-btn", "Effort");
-    assert!(
-        !stack.js_bool(
-            "document.querySelector(\"[data-control='limits-automatic-effort']\").checked"
-        ),
-        "Automatic effort is still off on this machine"
+    stack.wait_reads(
+        "Automatic effort still off on this machine",
+        "document.querySelector(\"[data-control='limits-automatic-effort']\").checked",
+        false,
     );
-    assert_eq!(
-        stack.js_string("document.querySelector(\"[data-control='limits-tier-opus']\").value"),
+    stack.wait_reads(
+        "Opus to keep this machine's effort",
+        "document.querySelector(\"[data-control='limits-tier-opus']\").value",
         "max",
-        "Opus keeps this machine's effort"
     );
     stack.assert_no_model_calls();
 }

@@ -126,11 +126,11 @@ fn direct_and_transitive_advisories_make_one_fix_per_upgrade_action() {
         .map(|n| n.label.as_str())
         .collect();
     assert!(
-        labels.contains(&"Upgrade lodash to >= 4.17.21"),
+        labels.contains(&"Upgrade lodash from 4.17.0 to >= 4.17.21"),
         "{labels:?}"
     );
     assert!(
-        labels.contains(&"Update the lockfile to pull in qs 6.2.0 or later"),
+        labels.contains(&"Update the lockfile to move qs from 6.0.1 to >= 6.2.0"),
         "{labels:?}"
     );
     // every advisory row is in exactly one sub-group
@@ -175,7 +175,7 @@ fn a_package_in_two_lockfiles_of_one_repo_is_one_fix_with_the_highest_fixed_vers
         .find(|n| n.id.starts_with("sub:DEP-AUDIT-1/"))
         .unwrap();
     assert_eq!(node.id, "sub:DEP-AUDIT-1/1");
-    assert_eq!(node.label, "Upgrade lodash to >= 4.17.21");
+    assert_eq!(node.label, "Upgrade lodash from 4.16.0 to >= 4.17.21");
     assert_eq!(
         node.members.len(),
         3,
@@ -303,9 +303,18 @@ fn a_classic_yarn_lock_is_read_for_its_tree() {
     // web asks for qs at `range`: the tree says web brings qs in, and the range says whether a
     // lockfile refresh reaches the fixed version (#827).
     for (range, label) in [
-        ("^6.0.0", "Update the lockfile to pull in qs 6.0.4 or later"),
-        ("~6.0.0", "Update the lockfile to pull in qs 6.0.4 or later"),
-        ("6.0.1", "Upgrade web to pull in qs 6.0.4 or later"),
+        (
+            "^6.0.0",
+            "Update the lockfile to move qs from 6.0.1 to >= 6.0.4",
+        ),
+        (
+            "~6.0.0",
+            "Update the lockfile to move qs from 6.0.1 to >= 6.0.4",
+        ),
+        (
+            "6.0.1",
+            "Upgrade web from 1.0.0 to pull in qs 6.0.4 or later",
+        ),
     ] {
         let dir = tempfile::tempdir().unwrap();
         write(
@@ -363,11 +372,11 @@ fn advisories_a_refresh_fixes_and_ones_that_need_the_parent_are_two_fixes() {
         .map(|n| n.label.as_str())
         .collect();
     assert!(
-        labels.contains(&"Update the lockfile to pull in qs 6.0.4 or later"),
+        labels.contains(&"Update the lockfile to move qs from 6.0.1 to >= 6.0.4"),
         "{labels:?}"
     );
     assert!(
-        labels.contains(&"Upgrade web to pull in qs 6.2.0 or later"),
+        labels.contains(&"Upgrade web from 1.0.0 to pull in qs 6.2.0 or later"),
         "{labels:?}"
     );
     assert_eq!(fix_count(&report), 3, "{labels:?}");
@@ -467,7 +476,7 @@ fn a_row_the_regroup_skips_never_stays_on_an_old_path_that_a_new_group_reuses() 
     let tree = report.tree.as_ref().unwrap();
     let node = tree.nodes.iter().find(|n| n.id == live_sub).unwrap();
     assert_eq!(
-        node.label, "Upgrade qs to >= 6.0.4",
+        node.label, "Upgrade qs from 6.0.1 to >= 6.0.4",
         "the label names its own package"
     );
     assert_eq!(node.members.len(), 1);
@@ -532,7 +541,7 @@ fn a_carried_or_waived_advisory_is_grouped_with_its_upgrade_not_set_aside() {
         .iter()
         .find(|n| n.id == sub_of(&report, &keys[0]))
         .unwrap();
-    assert_eq!(node.label, "Upgrade qs to >= 6.0.5");
+    assert_eq!(node.label, "Upgrade qs from 6.0.1 to >= 6.0.5");
 }
 
 #[test]
@@ -553,7 +562,7 @@ fn a_scoped_package_name_is_kept_whole() {
         .iter()
         .find(|n| n.id.starts_with("sub:DEP-AUDIT-1/"))
         .unwrap();
-    assert_eq!(node.label, "Upgrade @scope/pkg to >= 1.3.0");
+    assert_eq!(node.label, "Upgrade @scope/pkg from 1.2.3 to >= 1.3.0");
 }
 
 #[test]
@@ -650,7 +659,7 @@ fn a_package_at_two_versions_is_one_upgrade() {
         .iter()
         .find(|n| n.id.starts_with("sub:DEP-AUDIT-1/"))
         .unwrap();
-    assert_eq!(node.label, "Upgrade lodash to >= 4.17.21");
+    assert_eq!(node.label, "Upgrade lodash from 3.10.1 to >= 4.17.21");
 }
 
 #[cfg(unix)]
@@ -756,7 +765,10 @@ fn an_npm_workspace_members_direct_dependency_is_an_upgrade_not_an_override() {
         "the member's dependency is direct"
     );
     let text = tree_label_of(&report, 0);
-    assert!(text.starts_with("Upgrade qs to >= 6.0.4"), "{text}");
+    assert!(
+        text.starts_with("Upgrade qs from 6.0.1 to >= 6.0.4"),
+        "{text}"
+    );
     assert!(!text.contains("override"), "{text}");
 }
 
@@ -797,7 +809,10 @@ fn a_yarn_workspace_members_direct_dependency_is_an_upgrade_not_an_override() {
         "the member's dependency is direct"
     );
     let text = tree_label_of(&report, 0);
-    assert!(text.starts_with("Upgrade qs to >= 6.0.4"), "{text}");
+    assert!(
+        text.starts_with("Upgrade qs from 6.0.1 to >= 6.0.4"),
+        "{text}"
+    );
     assert!(!text.contains("override"), "{text}");
 }
 

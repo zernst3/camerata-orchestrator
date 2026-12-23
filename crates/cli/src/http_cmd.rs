@@ -18,6 +18,7 @@
 //! split is what makes the handlers directly unit-testable against a `wiremock` mock
 //! server without spawning a subprocess.
 
+use camerata_api_types::rescan::{CHANGED_RULES_WITH_FINDINGS, NOTHING_CHANGED};
 use camerata_api_types::run::StartRunRequest;
 use camerata_api_types::workitems::AssignWorkItemRequest;
 use camerata_client::{Client, ClientError};
@@ -103,9 +104,120 @@ pub async fn handle_feedback(client: &Client, project_id: &str) -> Result<String
     Ok(to_json_string(&reports))
 }
 
+/// `rescan-changes --project <ID> --repo <OWNER/NAME>`: the app's **Rescan changes**
+/// (`POST /api/projects/:id/repos/:repo/rescan-changes`, via [`Client::rescan_changes`]), in the
+/// words the Repository Workspace shows (#1635).
+pub async fn handle_rescan_changes(
+    client: &Client,
+    project_id: &str,
+    repo: &str,
+) -> Result<String, ClientError> {
+    let answer = client.rescan_changes(project_id, repo).await?;
+    let mut lines = Vec::new();
+    if let Some(job) = &answer.job_id {
+        let files = match answer.changed_files {
+            Some(1) => " (1 file changed)".to_string(),
+            Some(n) => format!(" ({n} files changed)"),
+            None => String::new(),
+        };
+        lines.push(format!("Started job {job}{files}."));
+        lines.extend(answer.notes.iter().cloned());
+    }
+    if let Some(rules) = &answer.rules {
+        lines.push(rules.message.clone());
+        if !rules.with_findings.is_empty() {
+            lines.push(CHANGED_RULES_WITH_FINDINGS.to_string());
+            lines.extend(
+                rules
+                    .with_findings
+                    .iter()
+                    .map(|r| format!("  {}", r.line())),
+            );
+            lines.extend(rules.more_line().map(|more| format!("  {more}")));
+        }
+    }
+    if answer.nothing_changed {
+        lines.push(NOTHING_CHANGED.to_string());
+    }
+    if lines.is_empty() {
+        // Never "nothing changed" for an answer that says neither.
+        lines.push(to_json_string(&answer));
+    }
+    Ok(lines.join("\n"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    async fn rescan_answer(answer: serde_json::Value) -> String {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/api/projects/p1/repos/acme%2Fapp/rescan-changes"))
+            .and(body_json(serde_json::json!({})))
+            .respond_with(ResponseTemplate::new(200).set_body_json(answer))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let client = Client::with_base(server.uri());
+        handle_rescan_changes(&client, "p1", "acme/app")
+            .await
+            .expect("must succeed")
+    }
+
+    const RULES_MESSAGE: &str = "The code hasn't changed since the last inspection, but 2 rules \
+        have. Run a full inspection to use them.";
+
+    fn rules() -> serde_json::Value {
+        serde_json::json!({
+            "compared": true, "changed": 2, "message": RULES_MESSAGE,
+            "with_findings": [
+                { "rule_id": "MADE-UP-1", "title": "A made up rule", "findings": 3 },
+            ],
+        })
+    }
+
+    /// #1635: the command line gives the app's answer, word for word.
+    #[tokio::test]
+    async fn rescan_changes_says_when_only_the_rules_changed() {
+        let said = rescan_answer(serde_json::json!({
+            "ok": true, "nothing_changed": false, "rules": rules(),
+        }))
+        .await;
+        assert_eq!(
+            said,
+            format!(
+                "{RULES_MESSAGE}\nChanged rules with findings in the last inspection:\n  \
+                 MADE-UP-1: A made up rule (3 findings)"
+            )
+        );
+    }
+
+    #[tokio::test]
+    async fn rescan_changes_says_nothing_changed() {
+        let said = rescan_answer(serde_json::json!({ "ok": true, "nothing_changed": true })).await;
+        assert_eq!(said, "Nothing changed since the inspected commit.");
+    }
+
+    #[tokio::test]
+    async fn rescan_changes_names_the_job_it_started_and_the_rules_that_changed_too() {
+        let mut changed = rules();
+        changed["message"] = "2 rules have also changed since the last inspection, so every file \
+                              is inspected again."
+            .into();
+        let said = rescan_answer(serde_json::json!({
+            "ok": true, "job_id": "job-9", "notes": ["a note"], "changed_files": 1,
+            "rules": changed,
+        }))
+        .await;
+        assert!(
+            said.starts_with(
+                "Started job job-9 (1 file changed).\na note\n2 rules have also changed since the \
+                 last inspection, so every file is inspected again.\n"
+            ),
+            "{said}"
+        );
+    }
     use wiremock::matchers::{body_json, method, path};
     use wiremock::{Mock, MockServer, ResponseTemplate};
 

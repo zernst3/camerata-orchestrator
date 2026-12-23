@@ -202,7 +202,8 @@ pub fn count_repo(root: &Path, scope: &RepoScope) -> anyhow::Result<RepoCount> {
         &extracted.files,
         &ai_manifests,
     );
-    let general_rules_only = super::propose::general_rules_only_lines(&stack);
+    let general_rules_only =
+        super::propose::general_rules_only_lines(&stack, &crate::parked_rules::operator_parking());
 
     Ok(RepoCount {
         languages,
@@ -292,6 +293,7 @@ fn not_read_groups(extracted: &super::files::ExtractedRepo) -> Vec<NotReadGroup>
         (SkipReason::NotInspectedVersionsOnly, &versions),
         (SkipReason::SmartContract, &smart_contract),
         (SkipReason::Symlink, &extracted.symlinks),
+        (SkipReason::Submodule, &extracted.submodules),
         (SkipReason::NameNotText, &extracted.names_not_text),
         (SkipReason::BinaryFile, &split.binary),
         (SkipReason::CompiledBuild, &split.compiled),

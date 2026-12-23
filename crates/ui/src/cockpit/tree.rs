@@ -33,26 +33,23 @@ use std::rc::Rc;
 use camerata_api_types::review_view::{SiteRow, TreeNodeView, TreeView, SITES_PAGE_SIZE};
 use camerata_ui_core::edits::context_for;
 use camerata_ui_core::edits::replaces::replaced_count_sentence;
+use camerata_ui_core::tree::after_decision;
 use camerata_ui_core::tree::batch::{
     batch_allowed, batch_blocked_reason, batch_heading, batch_plan, decision_request,
     decision_state_for, plan_sentence, stale_summary_note, summary_edit_request, summary_text,
     why_text, BatchPlan, TreeUndo,
 };
 use camerata_ui_core::tree::export::Door;
-use camerata_ui_core::tree::keys::{keys_hint, tree_command, tree_keys_armed, TreeCommand};
+use camerata_ui_core::tree::keys::{
+    claimed_keys, keys_hint, tree_command, tree_keys_armed, TreeCommand,
+};
 use camerata_ui_core::tree::shell::{lane_for_key, NOT_GROUP_REVIEWED, NO_INSPECTION};
-use camerata_ui_core::tree::state::{
-    Load, LoadedSites, SitesRequest, TreeIndex, TreeRef, TreeState,
-};
-use camerata_ui_core::tree::{
-    count_terms, decision_cell, dom_token, file_line, indent_px, is_fully_decided, is_outlier,
-    kind_tag_of, marker_cell, severity_badge, severity_label, stage1_cell, stage2_cell, thousands,
-    CountTone, DecisionTone,
-};
+use camerata_ui_core::tree::state::{SitesRequest, TreeIndex, TreeRef, TreeState};
+use camerata_ui_core::tree::thousands;
+use camerata_ui_core::tree::timing;
 use camerata_ui_core::triage::{KeyMods, PaneCommand, PaneFocus, TriageState};
 use dioxus::prelude::*;
 
-use super::scan::kind_chip_parts;
 use super::site_detail::code_bridge::use_code_bridge;
 use super::site_detail::{use_detail, DetailEvent, DetailPanel, SiteDetailView};
 use camerata_ui::review_io::{fetch_page, read_all_sites, ReviewApi};
@@ -164,10 +161,15 @@ pub(crate) struct UndoBanner {
 pub(crate) struct KeptOffer {
     pub decision_id: String,
     pub count: usize,
+    /// The rows it would apply to, as the review timer records them once it is applied (#1544).
+    pub rows: Vec<camerata_ui_core::review_timer::RowRef>,
 }
 
 /// The two reasons the screen is not just the tree.
 const SKELETON_ROWS: usize = 5;
+
+/// How many outliers a group's detail lists as links before it says how many more there are.
+const OUTLIERS_LISTED: usize = 12;
 
 // ── The screen ────────────────────────────────────────────────────────────────────────────
 
@@ -199,8 +201,31 @@ pub(crate) fn TreeScreen(
     /// Open another row of the same place: its key, rule id and sub-group.
     #[props(default)]
     on_goto: Callback<(String, String, String)>,
+    /// The words of the "Back to" control after a jump to another finding; `None` when the
+    /// reviewer has not jumped (#1137).
+    #[props(default)]
+    back_label: Option<String>,
+    #[props(default)] on_back: Callback<()>,
     #[props(default)] on_more: Callback<String>,
+    /// The reviewer chose another state tab, chip or search (#1137).
+    #[props(default)]
+    on_view: Callback<camerata_ui_core::tree::views::ViewState>,
     #[props(default)] on_retry_node: Callback<String>,
+    /// Retry on "N groups could not be read" (#1137).
+    #[props(default)]
+    on_retry_feed: Callback<()>,
+    /// "Read them": every page that is left (#1137).
+    #[props(default)]
+    on_read_rest: Callback<()>,
+    /// The reviewer picked another order in the Order select (#1588).
+    #[props(default)]
+    on_order: Callback<camerata_ui_core::tree::order::ReviewOrder>,
+    /// Export CSV: the rows the table shows (#1588).
+    #[props(default)]
+    on_export: Callback<()>,
+    /// The commit each repo was inspected at, for the code around the focused row (#1588).
+    #[props(default)]
+    audited_shas: BTreeMap<String, String>,
     #[props(default)] on_retry: Callback<()>,
     #[props(default)] on_batch: Callback<TriageState>,
     #[props(default)] on_edit_summary: Callback<()>,
@@ -225,10 +250,42 @@ pub(crate) fn TreeScreen(
     let armed = tree_keys_armed(focus);
     let prompt_open = prompt.is_some();
     let cursor_kind = state.cursor_kind();
-    let blocks = tree_blocks(&index, &state);
+    // The table's own keyboard handling stops a key it acts on from rising to the region, so the
+    // lane's keys would never be heard. A capture listener on the region hands each key the lane
+    // claims (`claimed_keys`, derived from `tree_command`) to the region as a copy and stops the
+    // original; typing in a field and every other key are left alone.
+    let claimed = serde_json::to_string(&claimed_keys(focus, cursor_kind)).unwrap_or_default();
+    use_effect(use_reactive!(|claimed| {
+        let script = format!(
+            "window.__camerataClaimed = {claimed};
+             const region = document.getElementById('{TREE_REGION_ID}');
+             if (region && !region.__camerataCapture) {{
+               region.__camerataCapture = true;
+               region.addEventListener('keydown', e => {{
+                 if (e.__camerataCopy || e.ctrlKey || e.altKey || e.metaKey) return;
+                 const tag = (e.target && e.target.nodeName) || '';
+                 if (['INPUT', 'TEXTAREA', 'SELECT'].includes(tag)) return;
+                 // A button keeps Enter and Space (they press it); the arrows and letters are the
+                 // cursor's even after a click left the focus on a group's arrow.
+                 if (tag === 'BUTTON' && (e.key === 'Enter' || e.key === ' ')) return;
+                 if (!(window.__camerataClaimed || []).includes(e.key)) return;
+                 e.preventDefault();
+                 e.stopPropagation();
+                 const copy = new KeyboardEvent('keydown', {{ key: e.key, code: e.code, shiftKey: e.shiftKey, bubbles: true, cancelable: true }});
+                 copy.__camerataCopy = true;
+                 region.dispatchEvent(copy);
+               }}, true);
+             }}"
+        );
+        let _ = dioxus::document::eval(&script);
+    }));
     let focused_node = match &state.cursor {
         Some(TreeRef::Node(id)) => index.node(id).cloned(),
         _ => None,
+    };
+    let outliers = match &focused_node {
+        Some(n) => camerata_ui_core::tree::table::group_outliers(&index, &state, &n.id),
+        None => Vec::new(),
     };
     let focused_site = match &state.cursor {
         Some(TreeRef::Site { node, key }) => {
@@ -254,7 +311,8 @@ pub(crate) fn TreeScreen(
                 KeptOfferBar { offer, on_apply: on_apply_kept, on_dismiss: on_dismiss_kept }
             }
         }
-        div { class: "{narrow_class}",
+        // Keys and clicks in the lane are the reviewer's activity for the review timer.
+        div { class: "{narrow_class}", "data-review-surface": "true",
             div { class: "tree-left",
                 if !group_reviewed && status == TreeStatus::Ready {
                     p { class: "review-note", "{NOT_GROUP_REVIEWED}" }
@@ -306,35 +364,26 @@ pub(crate) fn TreeScreen(
                             }
                             on_key.call((key, mods));
                         },
-                        for block in blocks {
-                            {
-                                match block {
-                                    Block::Node { node, open, focused } => rsx! {
-                                        NodeRow {
-                                            key: "n-{node.id}",
-                                            node: *node,
-                                            open,
-                                            focused,
-                                            on_toggle,
-                                            on_focus: on_focus_node,
-                                        }
-                                    },
-                                    Block::Sites { node, loaded, cursor_key } => rsx! {
-                                        SiteTable {
-                                            key: "s-{node}",
-                                            node,
-                                            loaded,
-                                            cursor_key,
-                                            ticked: state.ticked.clone(),
-                                            on_focus_site,
-                                            on_tick,
-                                            on_goto,
-                                            on_more,
-                                            on_retry: on_retry_node,
-                                        }
-                                    },
-                                }
-                            }
+                        // One table per order: the grouped and the flat table are laid out once, when
+                        // they mount, so a change of order mounts the other.
+                        for order in std::iter::once(state.order) {
+                        review_table::ReviewTable {
+                            key: "{order.slug()}",
+                            index: index.clone(),
+                            state: state.clone(),
+                            on_order,
+                            on_export,
+                            on_toggle,
+                            on_focus_node,
+                            on_focus_site,
+                            on_tick,
+                            on_goto,
+                            on_more,
+                            on_view,
+                            on_retry: on_retry_node,
+                            on_retry_feed,
+                            on_read_rest,
+                        }
                         }
                     }
                     div { class: "pane-actions tree-keys",
@@ -346,6 +395,15 @@ pub(crate) fn TreeScreen(
                 }
             }
             div { class: "tree-right",
+                if let Some(label) = back_label {
+                    button {
+                        id: "tree-jump-back",
+                        class: "btn-edit-sm tree-jump-back",
+                        title: "Return to the row you came from",
+                        onclick: move |_| on_back.call(()),
+                        "{label}"
+                    }
+                }
                 if let Some(node) = focused_node {
                     NodeSide {
                         crumbs: index.breadcrumb(&node.id),
@@ -359,6 +417,8 @@ pub(crate) fn TreeScreen(
                         on_prompt_commit,
                         on_prompt_cancel,
                         on_apply_kept,
+                        outliers,
+                        on_goto,
                     }
                 } else if let Some((node, row)) = focused_site {
                     {
@@ -373,6 +433,12 @@ pub(crate) fn TreeScreen(
                             _ => false,
                         });
                         let node_label = if row.place_id.is_empty() { node_label } else { "this place".to_string() };
+                        let extras = rsx! {
+                            table_extras::SiteExtras {
+                                row: row.clone(),
+                                sha: audited_shas.get(&row.repo).cloned(),
+                            }
+                        };
                         rsx! {
                             SiteDetailView {
                                 position: site_position(&state, &node, &row),
@@ -381,6 +447,7 @@ pub(crate) fn TreeScreen(
                                 panel: detail.clone(),
                                 ctx,
                                 row,
+                                under_snippet: extras,
                                 on_event: on_detail,
                                 if let Some(p) = site_prompt {
                                     TreePromptView {
@@ -417,379 +484,6 @@ fn site_position(state: &TreeState, node: &str, row: &SiteRow) -> String {
     format!("{at} of {}", thousands(loaded.total.max(loaded.rows.len())))
 }
 
-// ── Blocks ────────────────────────────────────────────────────────────────────────────────
-
-/// One piece of the left column: a node header, or the sites of an open sub-group under it.
-#[derive(Clone, PartialEq, Debug)]
-pub(crate) enum Block {
-    Node {
-        node: Box<TreeNodeView>,
-        open: bool,
-        focused: bool,
-    },
-    Sites {
-        node: String,
-        loaded: LoadedSites,
-        cursor_key: Option<String>,
-    },
-}
-
-/// The left column as blocks, in order: only what shows (the top level, and under an open node
-/// its children, or for an open sub-group its sites).
-pub(crate) fn tree_blocks(index: &TreeIndex, state: &TreeState) -> Vec<Block> {
-    let mut out = Vec::new();
-    let mut stack: Vec<String> = index.roots().map(|n| n.id.clone()).collect();
-    stack.reverse();
-    while let Some(id) = stack.pop() {
-        let Some(node) = index.node(&id) else {
-            continue;
-        };
-        let open = state.is_open(&id);
-        out.push(Block::Node {
-            node: Box::new(node.clone()),
-            open,
-            focused: state.cursor == Some(TreeRef::Node(id.clone())),
-        });
-        if !open {
-            continue;
-        }
-        if index.holds_sites(&id) {
-            if let Some(loaded) = state.loaded.get(&id) {
-                let cursor_key = match &state.cursor {
-                    Some(TreeRef::Site { node, key }) if *node == id => Some(key.clone()),
-                    _ => None,
-                };
-                out.push(Block::Sites {
-                    node: id.clone(),
-                    loaded: loaded.clone(),
-                    cursor_key,
-                });
-            }
-        } else {
-            let kids: Vec<String> = index.children(&id).map(|n| n.id.clone()).collect();
-            stack.extend(kids.into_iter().rev());
-        }
-    }
-    out
-}
-
-// ── A node header ─────────────────────────────────────────────────────────────────────────
-
-/// One node of the tree: chevron, a green check when every site is decided, the label and the
-/// counts line (spec section 2).
-#[component]
-fn NodeRow(
-    node: TreeNodeView,
-    open: bool,
-    focused: bool,
-    on_toggle: Callback<String>,
-    on_focus: Callback<String>,
-) -> Element {
-    let token = dom_token(&node.id);
-    let indent = indent_px(node.level);
-    let terms = count_terms(&node.counts);
-    let decided = is_fully_decided(&node.counts);
-    let id_toggle = node.id.clone();
-    let id_focus = node.id.clone();
-    let class = match (focused, node.thrown_out) {
-        (true, true) => "tree-node focused thrown-out",
-        (true, false) => "tree-node focused",
-        (false, true) => "tree-node thrown-out",
-        (false, false) => "tree-node",
-    };
-    let flags = node.flags.join("\n");
-    let n_flags = node.flags.len();
-    rsx! {
-        div {
-            class: "{class}",
-            id: "tree-node-{token}",
-            "data-node": "{token}",
-            style: "margin-left: {indent}px",
-            onclick: move |_| on_focus.call(id_focus.clone()),
-            button {
-                class: "tree-chevron",
-                title: if open { "Close" } else { "Open" },
-                "aria-expanded": "{open}",
-                onclick: move |e| {
-                    e.stop_propagation();
-                    on_toggle.call(id_toggle.clone());
-                },
-                if open { "v" } else { ">" }
-            }
-            if decided {
-                span { class: "tree-check", title: "Every site here is decided", "\u{2713}" }
-            }
-            span { class: "tree-label", title: "{node.label}", "{node.label}" }
-            if n_flags > 0 {
-                span { class: "tree-flag", title: "{flags}",
-                    if n_flags == 1 { "1 flag" } else { "{n_flags} flags" }
-                }
-            }
-            span { class: "tree-counts",
-                for (i, term) in terms.into_iter().enumerate() {
-                    span {
-                        key: "{i}",
-                        class: match term.tone {
-                            CountTone::Plain => "",
-                            CountTone::Amber => "count-amber",
-                            CountTone::Orange => "count-orange",
-                            CountTone::Red => "count-red",
-                        },
-                        if i > 0 { "\u{b7} " }
-                        "{term.text}"
-                    }
-                }
-            }
-        }
-    }
-}
-
-// ── The sites of a sub-group ──────────────────────────────────────────────────────────────
-
-/// The sites loaded so far under an open sub-group, with "Show next 500" under them.
-#[component]
-fn SiteTable(
-    node: String,
-    loaded: LoadedSites,
-    cursor_key: Option<String>,
-    ticked: BTreeSet<String>,
-    on_focus_site: Callback<(String, String)>,
-    on_tick: Callback<String>,
-    on_goto: Callback<(String, String, String)>,
-    on_more: Callback<String>,
-    on_retry: Callback<String>,
-) -> Element {
-    let indent = indent_px(camerata_api_types::review_view::TreeLevel::Subgroup) + 16;
-    let node_token = dom_token(&node);
-    let more_label = loaded.show_more_label();
-    let first_load = loaded.rows.is_empty() && loaded.load == Load::Loading;
-    rsx! {
-        div { class: "tree-sites", style: "margin-left: {indent}px", "data-node": "{node_token}",
-            if first_load {
-                p { class: "sites-loading", "Loading sites" }
-            }
-            if !loaded.rows.is_empty() {
-                table { class: "site-table",
-                    // Fixed widths so every column, the Decision column included, is on screen
-                    // at the spec's 1440 and 1000 pixel widths; long cells clip with a tooltip.
-                    // The Decision cell wraps instead, with "inherited" on its own line.
-                    colgroup {
-                        col { style: "width: 22px" }
-                        col { style: "width: 15%" }
-                        col { style: "width: 9%" }
-                        col { style: "width: 9%" }
-                        col { style: "width: 20%" }
-                        col { style: "width: 14%" }
-                        col { style: "width: 9%" }
-                        col { style: "width: 8%" }
-                        col { style: "width: 16%" }
-                        col { style: "width: 56px" }
-                    }
-                    thead {
-                        tr {
-                            th { class: "col-tick", "" }
-                            th { "Markers" }
-                            th { "Severity" }
-                            th { "Kind" }
-                            th { "File:line" }
-                            th { "Headline" }
-                            th { "Stage 1" }
-                            th { "Stage 2" }
-                            th { "Decision" }
-                            th { class: "col-ask", "Ask" }
-                        }
-                    }
-                    tbody {
-                        for row in loaded.rows.iter().cloned() {
-                            SiteRowView {
-                                key: "{dom_token(&row.site_key)}",
-                                node: node.clone(),
-                                focused: cursor_key.as_deref() == Some(row.site_key.as_str()),
-                                ticked: ticked.contains(&row.site_key),
-                                row,
-                                on_focus_site,
-                                on_tick,
-                                on_goto,
-                            }
-                        }
-                    }
-                }
-            }
-            {
-                match &loaded.load {
-                    Load::Failed(message) => rsx! {
-                        div { class: "sites-error",
-                            span { "{message}" }
-                            button {
-                                class: "btn-edit-sm",
-                                onclick: {
-                                    let node = node.clone();
-                                    move |_| on_retry.call(node.clone())
-                                },
-                                "Retry"
-                            }
-                        }
-                    },
-                    // A refresh after a write keeps the rows and says nothing: a line that came
-                    // and went under the table would move the tree below it (#799).
-                    Load::Loading if !first_load && !loaded.refreshing => rsx! {
-                        p { class: "sites-loading", "Loading the next sites" }
-                    },
-                    _ => rsx! {},
-                }
-            }
-            if let Some(label) = more_label {
-                // Kept through a refresh after a write, so the tree below does not move; a press
-                // then asks for nothing until the page is in (`request_more`).
-                if loaded.load == Load::Idle || loaded.refreshing {
-                    div { class: "sites-more",
-                        button {
-                            class: "btn-edit-sm",
-                            onclick: {
-                                let node = node.clone();
-                                move |_| on_more.call(node.clone())
-                            },
-                            "{label}"
-                        }
-                        span { "{thousands(loaded.rows.len())} of {thousands(loaded.total)} loaded" }
-                    }
-                }
-            }
-        }
-    }
-}
-
-/// One site row (spec section 5, "Columns of a site row").
-#[component]
-fn SiteRowView(
-    node: String,
-    row: SiteRow,
-    focused: bool,
-    ticked: bool,
-    on_focus_site: Callback<(String, String)>,
-    on_tick: Callback<String>,
-    on_goto: Callback<(String, String, String)>,
-) -> Element {
-    let token = dom_token(&row.site_key);
-    let cell = marker_cell(&row);
-    let also = camerata_ui_core::tree::place::also_match_chip(&row);
-    let pointer = camerata_ui_core::tree::place::carried_pointer(&row);
-    let carrier = row.carried_by.clone();
-    let fold = cell.fold_label();
-    let fold_tip = cell.fold_tip();
-    let (kind_class, kind_label, kind_tip) = kind_chip_parts(kind_tag_of(&row));
-    let decision = decision_cell(&row);
-    let outlier = is_outlier(&row);
-    let escalated = row
-        .markers
-        .contains(&camerata_api_types::review_view::Marker::Escalated);
-    let mut class = String::from("site-row");
-    if row.severity == "critical" {
-        class.push_str(" finding-row-critical");
-    }
-    if escalated {
-        class.push_str(" row-escalated");
-    }
-    if row.held.is_some() {
-        class.push_str(" row-held");
-    }
-    if row.carried_by.is_some() {
-        class.push_str(" row-carried");
-    }
-    if focused {
-        class.push_str(" focused");
-    }
-    let stage2 = stage2_cell(&row);
-    let ask = crate::cockpit::ask::AskTarget::of_site(&row);
-    let key_row = row.site_key.clone();
-    let key_tick = row.site_key.clone();
-    let node_row = node.clone();
-    rsx! {
-        tr {
-            class: "{class}",
-            id: "site-{token}",
-            "data-site": "{token}",
-            "data-node": "{dom_token(&node)}",
-            onclick: move |_| on_focus_site.call((node_row.clone(), key_row.clone())),
-            td { class: "col-tick",
-                if outlier {
-                    input {
-                        r#type: "checkbox",
-                        checked: ticked,
-                        title: "Include this outlier in the next batch decision",
-                        "aria-label": "Include this outlier in the next batch decision",
-                        onclick: move |e| e.stop_propagation(),
-                        onchange: move |_| on_tick.call(key_tick.clone()),
-                    }
-                }
-            }
-            td { class: "col-markers",
-                span { class: "mark-cell",
-                    for chip in cell.shown.iter() {
-                        span { key: "{chip.class}", class: "{chip.class}", title: "{chip.tip}", "{chip.label}" }
-                    }
-                    if let Some(fold) = fold {
-                        span { class: "mark-fold", title: "{fold_tip}", "{fold}" }
-                    }
-                    if let Some(chip) = also {
-                        span { class: "{chip.class}", title: "{chip.tip}", "{chip.label}" }
-                    }
-                }
-            }
-            td { class: "col-sev",
-                span { class: "tree-badge tree-badge-{severity_badge(&row.severity)}",
-                    "{severity_label(&row.severity)}"
-                }
-            }
-            td { class: "col-kind",
-                span { class: "{kind_class}", title: "{kind_tip}", "{kind_label}" }
-            }
-            td { class: "col-loc", title: "{row.repo}", "{file_line(&row)}" }
-            td { class: "col-headline", title: "{row.headline}",
-                if let (Some(text), Some(by)) = (pointer, carrier) {
-                    a {
-                        class: "carried-pointer",
-                        href: "#",
-                        title: "Open the row that carries this rule",
-                        onclick: move |e| {
-                            e.prevent_default();
-                            e.stop_propagation();
-                            on_goto.call((by.site_key.clone(), by.rule_id.clone(), by.node_id.clone()));
-                        },
-                        "{text}"
-                    }
-                } else {
-                    "{row.headline}"
-                }
-            }
-            td { class: "col-s1", title: "{row.stage1.reason}", "{stage1_cell(&row)}" }
-            td { class: "col-s2",
-                title: row.stage2.as_ref().map(|s| s.why.clone()).unwrap_or_default(),
-                "{stage2}"
-            }
-            td { class: "col-dec",
-                span {
-                    class: match decision.tone {
-                        DecisionTone::Decided => "dec-decided",
-                        DecisionTone::Unresolved => "dec-unresolved",
-                    },
-                    "{decision.label}"
-                }
-                if decision.inherited {
-                    span { class: "dec-inherited", "inherited" }
-                }
-                if let Some(note) = decision.note.clone() {
-                    span { class: "dec-carried-note", "{note}" }
-                }
-            }
-            // #454: ask the chat about this row.
-            td { class: "col-ask",
-                crate::cockpit::ask::AskButton { target: ask }
-            }
-        }
-    }
-}
-
 // ── The right pane: a node ────────────────────────────────────────────────────────────────
 
 /// The focused node: breadcrumb, summary, the four batch decisions, the counts.
@@ -806,7 +500,13 @@ fn NodeSide(
     on_prompt_commit: Callback<()>,
     on_prompt_cancel: Callback<()>,
     on_apply_kept: Callback<String>,
+    /// The outliers of this group that the table shows, each a jump to its row (#1137).
+    #[props(default)]
+    outliers: Vec<camerata_ui_core::tree::table::OutlierLink>,
+    #[props(default)] on_goto: Callback<(String, String, String)>,
 ) -> Element {
+    let shown_outliers = outliers.len().min(OUTLIERS_LISTED);
+    let more_outliers = outliers.len() - shown_outliers;
     let allowed = batch_allowed(&node);
     let blocked = batch_blocked_reason(&node).unwrap_or_default();
     let c = node.counts;
@@ -888,6 +588,23 @@ fn NodeSide(
                         p { class: "node-summary-none", "None written for this node." }
                     } else {
                         p { class: "node-summary", "{why_text(&node, field)}" }
+                    }
+                }
+            }
+            if !outliers.is_empty() {
+                div { class: "node-outliers",
+                    span { class: "node-outliers-label", "Outliers" }
+                    for link in outliers.iter().take(shown_outliers).cloned() {
+                        button {
+                            key: "{link.key}",
+                            class: "btn-edit-sm node-outlier-link",
+                            title: "Open this outlier: {link.rule_id} at {link.label}",
+                            onclick: move |_| on_goto.call((link.key.clone(), link.rule_id.clone(), link.node_id.clone())),
+                            "{link.label}"
+                        }
+                    }
+                    if more_outliers > 0 {
+                        span { class: "node-outliers-more", "and {more_outliers} more" }
                     }
                 }
             }
@@ -1323,6 +1040,9 @@ pub(crate) fn TreeHost(
     let lanes = try_use_context::<super::review_shell::LaneControl>();
     let toasts = try_use_context::<Signal<Vec<crate::toast::Toast>>>();
     let epoch = use_hook(std::time::Instant::now);
+    // THE REVIEW TIMER (INTERNAL ONLY, #1544): the results view's one timer, the one the Flat view
+    // feeds. `None` where the lane is mounted without it (the review lanes on their own).
+    let review = try_use_context::<super::review::ReviewHandle>();
 
     let mut loaded_tree = use_signal(|| Option::<TreeView>::None);
     let mut tree_error = use_signal(|| Option::<String>::None);
@@ -1332,6 +1052,8 @@ pub(crate) fn TreeHost(
     let mut prompt = use_signal(|| Option::<TreePrompt>::None);
     let mut undo = use_signal(|| Option::<TreeUndo>::None);
     let mut kept_offer = use_signal(|| Option::<KeptOffer>::None);
+    // The row a reviewer left by a jump to another finding (#1137), for the "Back to" control.
+    let mut jump_origin = use_signal(|| Option::<camerata_ui_core::tree::jump::JumpOrigin>::None);
     let mut now_ms = use_signal(|| 0u64);
 
     let index = use_memo(move || {
@@ -1344,12 +1066,26 @@ pub(crate) fn TreeHost(
         )
     });
 
+    // The order the draft saved (#1588), read when the lane mounts and again when the draft or
+    // the Flat view lane changes it.
+    let link = try_use_context::<table_extras::ReviewLink>();
+    use_effect(move || {
+        if let Some(order) = table_extras::saved_order(link) {
+            if state.peek().order != order {
+                let idx = index.peek().clone();
+                state.write().set_order(&idx, order);
+            }
+        }
+    });
+
     // The tree: load it, and load it again after every write. What loaded stays when a reload
     // fails.
+    // Only the answer to the newest read of the tree is shown. The pages of sites have several
+    // reads of one group out at once (the next page, a jump), all of them wanted, so they are told
+    // apart by the write they were asked after (`SitesRequest::epoch`) and not by a ticket.
     let reads = use_hook(SharedReads::default);
     let reload_tree = use_callback({
         let api = api.clone();
-        let reads = reads.clone();
         move |()| {
             let api = api.clone();
             let reads = reads.clone();
@@ -1362,6 +1098,12 @@ pub(crate) fn TreeHost(
                 }
                 match answer {
                     Ok(t) => {
+                        // Closed sub-groups whose node changed are read again; the others are
+                        // left alone (a decision must not cost a read of every group).
+                        let before = index.peek().clone();
+                        state
+                            .write()
+                            .mark_changed_stale(&before, &TreeIndex::new(&t));
                         loaded_tree.set(Some(t));
                         tree_error.set(None);
                     }
@@ -1373,26 +1115,24 @@ pub(crate) fn TreeHost(
     });
     use_hook(|| reload_tree.call(()));
 
-    // Read what the state asks for, one page per request. A node's sites are asked for again
-    // after a write, so only the newest read of each node is shown.
+    // Read what the state asks for, one page per request. A read has a time limit, and a reader
+    // that finishes frees its place in the feed and takes the next first-page read, so no more
+    // than `FEED_WIDTH` first reads are ever out. Pages that arrive are held and written to the
+    // state together (every write regroups the table), when twenty are in, or a third of a
+    // second has passed, or nothing else is in line (#1137).
+    let arrived = use_hook(reader::new_held);
     let fetch = use_callback({
         let api = api.clone();
         move |requests: Vec<SitesRequest>| {
-            for req in requests {
-                let api = api.clone();
-                let reads = reads.clone();
-                let ticket = reads.borrow_mut().ask(&format!("sites:{}", req.node));
-                spawn(async move {
-                    let answer = fetch_page(&*api.reads, &req).await;
-                    if !reads.borrow().is_latest(&ticket) {
-                        return;
-                    }
-                    match answer {
-                        Ok(page) => state.write().apply_page(&page),
-                        Err(e) => state.write().apply_failure(&req.node, &e.message),
-                    }
-                });
-            }
+            spawn_readers(
+                ReaderCtx {
+                    api: api.clone(),
+                    held: arrived.clone(),
+                    state,
+                    index,
+                },
+                requests,
+            );
         }
     });
 
@@ -1409,6 +1149,19 @@ pub(crate) fn TreeHost(
         if let Some(mut r) = refresh {
             *r.0.write() += 1;
         }
+    });
+
+    // The review table holds the sites of every sub-group (a group with no rows has no header),
+    // so the first page of each is read as soon as the tree is, open or not (#1137). A write
+    // marks the closed ones stale instead (`TreeState::reload_under`), so this asks only for
+    // what has never been read or failed.
+    use_effect(move || {
+        let idx = index.read().clone();
+        if idx.is_empty() {
+            return;
+        }
+        let requests = camerata_ui_core::tree::table::first_pages_to_read(&idx, &mut state.write());
+        fetch.call(requests);
     });
 
     let toast = use_callback(move |(kind, message): (crate::toast::ToastKind, String)| {
@@ -1447,16 +1200,47 @@ pub(crate) fn TreeHost(
 
     // The site detail: the open form, its undo bar and its writes. A write reloads the tree and
     // the shell like any other; a closed form gives the keyboard back to the tree.
+    let detail_timed = use_callback({
+        let review = review.clone();
+        move |event: super::site_detail::DetailTimed| {
+            let Some(review) = review.as_ref() else {
+                return;
+            };
+            match event {
+                super::site_detail::DetailTimed::Decided(row) => {
+                    review.decided_rows(&[timing::site_row_ref(&row)]);
+                }
+                super::site_detail::DetailTimed::Undone(key) => review.undone(&[key]),
+            }
+        }
+    });
     let detail = use_detail(
         after_write,
         Callback::new(move |()| super::viewer::focus_element(TREE_REGION_ID)),
-    );
+    )
+    .timed(detail_timed);
     // Another site (or a node) under the cursor: the form that was open was for the one before.
     let cursor_now = use_memo(move || state.read().cursor.clone());
     use_effect(move || {
         let _ = cursor_now();
         detail.reset();
     });
+    // The cursor on a group or a site row opens that group for the review timer: it starts the
+    // timer, and the time from here on is that group's. A memo, so the effect runs when the GROUP
+    // changes and not on every move within it (each opening saves the draft), as in the Flat view.
+    let cursor_group = use_memo(move || {
+        let st = state.read();
+        let cursor = st.cursor.as_ref()?;
+        timing::group_of_cursor(cursor, &st, &index.read())
+    });
+    {
+        let review = review.clone();
+        use_effect(move || {
+            if let (Some(review), Some(group)) = (review.as_ref(), cursor_group()) {
+                review.open_group(&group);
+            }
+        });
+    }
     // The site under the cursor and what the detail needs to know about its surroundings.
     let cursor_site = move || -> Option<(SiteRow, camerata_ui_core::edits::DetailContext)> {
         let st = state.peek();
@@ -1476,7 +1260,7 @@ pub(crate) fn TreeHost(
             .loaded
             .iter()
             .flat_map(|(node, l)| l.rows.iter().map(move |r| (node.clone(), r.clone())))
-            .collect::<Vec<(String, SiteRow)>>()
+            .collect::<Vec<(String, std::sync::Arc<SiteRow>)>>()
     });
 
     let run_id = move || {
@@ -1519,21 +1303,29 @@ pub(crate) fn TreeHost(
                         key,
                         rule_id,
                         node_id,
-                    } => match locate_site(&*api.reads, &idx, &node_id, &rule_id, &key).await {
-                        Ok(Some(sub)) => {
-                            let requests = state.write().open_path(&idx, &sub);
-                            fetch.call(requests);
-                            state.write().focus_site(&sub, &key);
+                    } => {
+                        let source = api.reads.clone();
+                        let limit = std::time::Duration::from_secs(
+                            camerata_ui_core::tree::feed::READ_TIMEOUT_SECONDS,
+                        );
+                        let host = door::JumpHost {
+                            source: &*source,
+                            index: &idx,
+                            snapshot: &|| state.peek().clone(),
+                            edit: &|f| {
+                                let mut state = state;
+                                f(&mut state.write());
+                            },
+                            fetch: &|requests| fetch.call(requests),
+                            limit,
+                        };
+                        if let Err(fail) = door::jump_to_site(&host, &key, &rule_id, &node_id).await
+                        {
+                            // No row to go back from: the control must not stay.
+                            jump_origin.set(None);
+                            toast.call((fail.kind, fail.message));
                         }
-                        Ok(None) => toast.call((
-                            crate::toast::ToastKind::Info,
-                            "That row is not in the tree any more.".to_string(),
-                        )),
-                        Err(message) => toast.call((
-                            crate::toast::ToastKind::Error,
-                            format!("Could not read the sites to find that row: {message}"),
-                        )),
-                    },
+                    }
                 }
                 door_slot.set(None);
             });
@@ -1577,17 +1369,29 @@ pub(crate) fn TreeHost(
             false
         },
     );
+    let mut saving = use_signal(after_decision::Saving::default);
     let decide_site = use_callback({
         let api = api.clone();
+        let review = review.clone();
         move |(node, key, st, reason): (String, String, TriageState, String)| {
             if refuses.call((node.clone(), key.clone(), st)) {
+                return;
+            }
+            // One decision of a row at a time: a second key pressed before the first is saved is
+            // for the next row, and would replace this one's record.
+            let started = saving.write().begin(&key, st);
+            if let Err(why) = started {
+                if let Some(why) = why {
+                    toast.call((crate::toast::ToastKind::Info, why));
+                }
                 return;
             }
             let row = state.peek().site(&node, &key).cloned();
             let run = run_id();
             let api = api.clone();
+            let review = review.clone();
             spawn(async move {
-                match super::site_detail::post_ruling(
+                let answer = super::site_detail::post_ruling(
                     &*api.writes,
                     row.as_ref(),
                     &key,
@@ -1595,16 +1399,24 @@ pub(crate) fn TreeHost(
                     &reason,
                     &run,
                 )
-                .await
-                {
+                .await;
+                saving.write().done(&key);
+                match answer {
                     Ok((decision, note)) => {
+                        // The row says so now, and leaves a tab it is not under any more, so the
+                        // next key cannot find it while the pages are read again.
+                        state.write().row_decided(&key, &decision);
+                        if let (Some(review), Some(row)) = (review.as_ref(), row.as_ref()) {
+                            review.decided_rows(&[timing::site_row_ref(row)]);
+                        }
                         undo.set(Some(
                             TreeUndo::for_site(
                                 &decision.id,
                                 st,
                                 crate::cockpit::undo_clock::now_ms(epoch),
                             )
-                            .with_note(note),
+                            .with_note(note)
+                            .with_timed_rows(vec![key.clone()], Vec::new()),
                         ));
                         prompt.set(None);
                         let _ = node;
@@ -1631,6 +1443,7 @@ pub(crate) fn TreeHost(
     // end when any of them replaced an earlier decision (#798). The undo bar is the last row's.
     let decide_rows = use_callback({
         let api = api.clone();
+        let review = review.clone();
         move |(rows, st, reason): (Vec<(String, String)>, TriageState, String)| {
             let with_rows: Vec<(Option<SiteRow>, String)> = rows
                 .iter()
@@ -1638,18 +1451,30 @@ pub(crate) fn TreeHost(
                 .collect();
             let run = run_id();
             let api = api.clone();
+            let review = review.clone();
             spawn(async move {
                 let done =
                     super::site_detail::post_rulings(&*api.writes, &with_rows, st, &reason, &run)
                         .await;
+                // The checked cards are one decision event: its time is split across them.
+                if let Some(review) = review.as_ref() {
+                    let timed: Vec<_> = with_rows
+                        .iter()
+                        .filter(|(_, key)| done.decided_keys.contains(key))
+                        .filter_map(|(row, _)| row.as_ref().map(timing::site_row_ref))
+                        .collect();
+                    review.decided_rows(&timed);
+                }
                 if let Some((decision, note)) = done.last.clone() {
+                    let last_key = done.decided_keys.last().cloned().into_iter().collect();
                     undo.set(Some(
                         TreeUndo::for_site(
                             &decision.id,
                             st,
                             crate::cockpit::undo_clock::now_ms(epoch),
                         )
-                        .with_note(note),
+                        .with_note(note)
+                        .with_timed_rows(last_key, Vec::new()),
                     ));
                     after_write.call(());
                 } else if done.reads_again() {
@@ -1718,20 +1543,28 @@ pub(crate) fn TreeHost(
             spawn(async move {
                 let progress_node = node.clone();
                 let ticked = state.peek().ticked.clone();
-                let planned = plan_batch(&*api.reads, &node, &decision, &ticked, |read, total| {
-                    let still_planning = matches!(
-                        prompt.peek().as_ref(),
-                        Some(TreePrompt::Planning { node: n, .. }) if *n == progress_node
-                    );
-                    if still_planning {
-                        prompt.set(Some(TreePrompt::Planning {
-                            node: progress_node.clone(),
-                            state: st,
-                            read,
-                            total,
-                        }));
-                    }
-                })
+                let view = state.peek().view.clone();
+                let planned = plan_batch_in_view(
+                    &*api.reads,
+                    &node,
+                    &decision,
+                    &ticked,
+                    &view,
+                    |read, total| {
+                        let still_planning = matches!(
+                            prompt.peek().as_ref(),
+                            Some(TreePrompt::Planning { node: n, .. }) if *n == progress_node
+                        );
+                        if still_planning {
+                            prompt.set(Some(TreePrompt::Planning {
+                                node: progress_node.clone(),
+                                state: st,
+                                read,
+                                total,
+                            }));
+                        }
+                    },
+                )
                 .await;
                 // The reviewer may have closed the prompt while the sites were coming.
                 if !matches!(prompt.peek().as_ref(), Some(TreePrompt::Planning { node: n, .. }) if *n == node)
@@ -1786,7 +1619,22 @@ pub(crate) fn TreeHost(
         }));
         true
     });
+    // A jump to another finding (#1137): remember the row the reviewer is on, so "Back to" can
+    // return to it, then open the named row through the same door the export panel uses.
     let goto = use_callback(move |(key, rule_id, node_id): (String, String, String)| {
+        let leaving = match state.peek().cursor.clone() {
+            Some(TreeRef::Site { node, key: here }) => state
+                .peek()
+                .site(&node, &here)
+                .map(|row| camerata_ui_core::tree::jump::JumpOrigin::of_row(&node, row)),
+            _ => None,
+        };
+        let next = camerata_ui_core::tree::jump::origin_after_jump(
+            jump_origin.peek().clone(),
+            leaving,
+            &key,
+        );
+        jump_origin.set(next);
         if let Some(mut d) = door {
             d.0.set(Some(Door::Site {
                 key,
@@ -1795,9 +1643,24 @@ pub(crate) fn TreeHost(
             }));
         }
     });
+    // "Back to": open the row the jump left, and drop the control (it is one step, not a trail).
+    let go_back = use_callback(move |()| {
+        let Some(origin) = jump_origin.peek().clone() else {
+            return;
+        };
+        jump_origin.set(None);
+        if let Some(mut d) = door {
+            d.0.set(Some(Door::Site {
+                key: origin.site_key,
+                rule_id: origin.rule_id,
+                node_id: origin.node_id,
+            }));
+        }
+    });
 
     let commit = use_callback({
         let api = api.clone();
+        let review = review.clone();
         move |()| {
             let current = prompt.peek().clone();
             match current {
@@ -1811,10 +1674,25 @@ pub(crate) fn TreeHost(
                 }) => {
                     let api = api.clone();
                     let run = run_id();
+                    let review = review.clone();
                     spawn(async move {
                         match commit_batch_partial(&*api.writes, &plan, &reason, &run).await {
                             Ok((recorded, also)) => {
                                 let decision_id = recorded.decision.id.clone();
+                                // The rows the record and the head's own record decided: one
+                                // decision event for the timer, its time split across them.
+                                let kept_own = &recorded.decision.kept_own;
+                                let record_rows = timing::record_keys(&plan, kept_own);
+                                let head_rows = if also.is_empty() {
+                                    Vec::new()
+                                } else {
+                                    timing::head_keys(&plan)
+                                };
+                                if let Some(review) = review.as_ref() {
+                                    let mut keys = record_rows.clone();
+                                    keys.extend(head_rows.iter().cloned());
+                                    review.decided_rows(&timing::rows_of_keys(&plan, &keys));
+                                }
                                 let kept = camerata_ui_core::tree::batch::kept_own_to_offer(
                                     &recorded.decision,
                                     &plan,
@@ -1826,6 +1704,7 @@ pub(crate) fn TreeHost(
                                 kept_offer.set(offer.then(|| KeptOffer {
                                     decision_id: decision_id.clone(),
                                     count: kept.len(),
+                                    rows: timing::rows_of_keys(&plan, &kept),
                                 }));
                                 undo.set(Some(
                                     TreeUndo::for_batch(
@@ -1840,7 +1719,8 @@ pub(crate) fn TreeHost(
                                     .with_also_revoke(
                                         also,
                                         &camerata_ui_core::tree::batch::head_rule_name(&plan),
-                                    ),
+                                    )
+                                    .with_timed_rows(record_rows, head_rows),
                                 ));
                                 state.write().ticked.retain(|k| !plan.keys.contains(k));
                                 prompt.set(None);
@@ -1850,11 +1730,18 @@ pub(crate) fn TreeHost(
                             // would write it again), arm Undo for it and refresh the screen.
                             Err(failure) if failure.head_written.is_some() => {
                                 let head_id = failure.head_written.unwrap_or_default();
-                                undo.set(Some(TreeUndo::for_site(
-                                    &head_id,
-                                    st,
-                                    crate::cockpit::undo_clock::now_ms(epoch),
-                                )));
+                                let head_rows = timing::head_keys(&plan);
+                                if let Some(review) = review.as_ref() {
+                                    review.decided_rows(&timing::rows_of_keys(&plan, &head_rows));
+                                }
+                                undo.set(Some(
+                                    TreeUndo::for_site(
+                                        &head_id,
+                                        st,
+                                        crate::cockpit::undo_clock::now_ms(epoch),
+                                    )
+                                    .with_timed_rows(head_rows, Vec::new()),
+                                ));
                                 prompt.set(None);
                                 toast.call((crate::toast::ToastKind::Error, failure.message));
                                 after_write.call(());
@@ -2062,24 +1949,34 @@ pub(crate) fn TreeHost(
                     detail.open(key, &row, &ctx);
                 }
             }
+            TreeCommand::RowLeft => toast.call((
+                crate::toast::ToastKind::Info,
+                state.peek().why_no_key().to_string(),
+            )),
             TreeCommand::OpenCode => open_code.call(()),
             TreeCommand::OpenStack => open_stack.call(()),
             TreeCommand::Site(_) => {}
         }
     });
 
-    let on_toggle = use_callback(move |id: String| {
-        let idx = index.peek().clone();
-        if state.peek().is_open(&id) {
-            state.write().close_node(&idx, &id);
-        } else {
-            let requests = state.write().open_node(&idx, &id);
-            fetch.call(requests);
+    let on_toggle = use_callback({
+        let review = review.clone();
+        move |id: String| {
+            let idx = index.peek().clone();
+            if state.peek().is_open(&id) {
+                state.write().close_node(&idx, &id);
+            } else {
+                let requests = state.write().open_node(&idx, &id);
+                fetch.call(requests);
+                // Opening a group starts the review timer on it, as the cursor does.
+                open_timer_group(review.as_ref(), &TreeRef::Node(id), &state.peek(), &idx);
+            }
         }
     });
 
     let on_undo = use_callback({
         let api = api.clone();
+        let review = review.clone();
         move |()| {
             let Some(entry) = undo.peek().clone() else {
                 return;
@@ -2100,9 +1997,14 @@ pub(crate) fn TreeHost(
             super::viewer::focus_element(TREE_REGION_ID);
             let armed = entry.armed_at_ms;
             let api = api.clone();
+            let review = review.clone();
             spawn(async move {
                 match revoke_undo(&*api.writes, &entry).await {
                     Ok(()) => {
+                        // Undone rows are no longer reviewed, as in the Flat view.
+                        if let Some(review) = review.as_ref() {
+                            review.undone(&entry.all_timed_rows());
+                        }
                         // Only if the dock is still this one (another decision may have replaced it).
                         let current = undo.peek().clone();
                         if let Some(mut cur) = current.filter(|u| u.used && u.armed_at_ms == armed)
@@ -2120,6 +2022,10 @@ pub(crate) fn TreeHost(
                             crate::cockpit::undo_clock::now_ms(epoch),
                         );
                         if let Some(dock) = left_dock {
+                            // The first record is revoked: its rows are no longer reviewed.
+                            if let Some(review) = review.as_ref() {
+                                review.undone(&entry.timed_rows);
+                            }
                             undo.set(Some(dock));
                             after_write.call(());
                         }
@@ -2133,12 +2039,23 @@ pub(crate) fn TreeHost(
     // The explicit action: apply a group decision to the rows that kept their own decision.
     let on_apply_kept = use_callback({
         let api = api.clone();
+        let review = review.clone();
         move |decision_id: String| {
+            let rows = kept_offer
+                .peek()
+                .as_ref()
+                .filter(|o| o.decision_id == decision_id)
+                .map(|o| o.rows.clone())
+                .unwrap_or_default();
             kept_offer.set(None);
             let api = api.clone();
+            let review = review.clone();
             spawn(async move {
                 match api.writes.apply_to_kept(&decision_id).await {
                     Ok(done) => {
+                        if let Some(review) = review.as_ref() {
+                            review.decided_rows(&rows);
+                        }
                         toast.call((
                             crate::toast::ToastKind::Info,
                             applied_message(done.inherited_count),
@@ -2148,6 +2065,49 @@ pub(crate) fn TreeHost(
                     Err(e) => toast.call((crate::toast::ToastKind::Error, e.message)),
                 }
             });
+        }
+    });
+
+    // The order and Export CSV (#1588): the toolbar's select and button, and the palette's lines.
+    let set_order = use_callback(move |order: camerata_ui_core::tree::order::ReviewOrder| {
+        let idx = index.peek().clone();
+        state.write().set_order(&idx, order);
+        table_extras::save_order(link, order);
+    });
+    let export_csv = use_callback(move |()| {
+        let csv = {
+            let idx = index.peek().clone();
+            camerata_ui_core::tree::csv::review_csv(&idx, &state.peek())
+        };
+        spawn(async move {
+            let _ = super::scan::save_csv("camerata-review.csv", csv).await;
+        });
+    });
+    // The shell's palette lists the table's lines while this lane is mounted, and hands back the
+    // line the reviewer ran.
+    let bridge = try_use_context::<table_extras::TableBridge>();
+    use_effect(move || {
+        let order = state.read().order;
+        if let Some(mut b) = bridge {
+            if *b.order.peek() != Some(order) {
+                b.order.set(Some(order));
+            }
+        }
+    });
+    use_drop(move || {
+        if let Some(mut b) = bridge {
+            b.order.set(None);
+        }
+    });
+    use_effect(move || {
+        let Some(mut b) = bridge else { return };
+        let Some(request) = *b.request.read() else {
+            return;
+        };
+        b.request.set(None);
+        match request {
+            table_extras::TableRequest::SetOrder(order) => set_order.call(order),
+            table_extras::TableRequest::ExportCsv => export_csv.call(()),
         }
     });
 
@@ -2173,6 +2133,8 @@ pub(crate) fn TreeHost(
             on_focus_node: move |id: String| state.write().focus_node(&id),
             on_focus_site: move |(node, key): (String, String)| state.write().focus_site(&node, &key),
             on_goto: goto,
+            back_label: jump_origin.read().as_ref().map(|o| o.label()),
+            on_back: go_back,
             on_tick: move |key: String| {
                 let found = {
                     let st = state.peek();
@@ -2186,9 +2148,28 @@ pub(crate) fn TreeHost(
                     state.write().toggle_tick(&key, &row);
                 }
             },
+            on_view: move |view: camerata_ui_core::tree::views::ViewState| {
+                state.write().set_view(view);
+            },
             on_more: move |node: String| {
                 let request = state.write().request_more(&node);
                 fetch.call(request.into_iter().collect());
+            },
+            on_read_rest: move |()| {
+                let idx = index.peek().clone();
+                state.write().read_rest = true;
+                let requests =
+                    camerata_ui_core::tree::table::first_pages_to_read(&idx, &mut state.write());
+                fetch.call(requests);
+            },
+            on_order: set_order,
+            on_export: export_csv,
+            audited_shas: audited_shas.read().clone(),
+            on_retry_feed: move |()| {
+                let idx = index.peek().clone();
+                let requests =
+                    camerata_ui_core::tree::table::retry_failed(&idx, &mut state.write());
+                fetch.call(requests);
             },
             on_retry_node: move |node: String| {
                 let idx = index.peek().clone();
@@ -2296,6 +2277,21 @@ pub(crate) fn TreeHost(
     }
 }
 
+/// Open, for the review timer, the group `cursor` is in (`timing::group_of_cursor`). Nothing
+/// without a timer, or while nothing under a node is loaded.
+fn open_timer_group(
+    review: Option<&super::review::ReviewHandle>,
+    cursor: &TreeRef,
+    state: &TreeState,
+    index: &TreeIndex,
+) {
+    if let Some(review) = review {
+        if let Some(group) = timing::group_of_cursor(cursor, state, index) {
+            review.open_group(&group);
+        }
+    }
+}
+
 fn open_summary(index: &TreeIndex, node: &str, mut prompt: Signal<Option<TreePrompt>>) {
     let Some(view) = index.node(node) else {
         return;
@@ -2311,6 +2307,7 @@ fn open_summary(index: &TreeIndex, node: &str, mut prompt: Signal<Option<TreePro
 /// What a batch decision of `decision` at `node` would write. Reads every page of the node (500
 /// at a time), works out the plan and keeps none of the rows: the tree holds only the sites it
 /// has opened. `on_page` is told how many sites have been read so far.
+#[cfg(test)]
 pub(crate) async fn plan_batch(
     reads: &dyn camerata_ui::review_source::ReviewSource,
     node: &str,
@@ -2318,10 +2315,33 @@ pub(crate) async fn plan_batch(
     ticked: &BTreeSet<String>,
     on_page: impl FnMut(usize, usize),
 ) -> Result<BatchPlan, String> {
+    plan_batch_in_view(
+        reads,
+        node,
+        decision,
+        ticked,
+        &camerata_ui_core::tree::views::ViewState::default(),
+        on_page,
+    )
+    .await
+}
+
+/// The same plan, with a count of the rows `view` hides that the decision still covers: the
+/// prompt says "including N the view hides" (#1137).
+pub(crate) async fn plan_batch_in_view(
+    reads: &dyn camerata_ui::review_source::ReviewSource,
+    node: &str,
+    decision: &camerata_api_types::decisions::DecisionState,
+    ticked: &BTreeSet<String>,
+    view: &camerata_ui_core::tree::views::ViewState,
+    on_page: impl FnMut(usize, usize),
+) -> Result<BatchPlan, String> {
     let rows = read_all_sites(reads, node, on_page)
         .await
         .map_err(|e| e.message)?;
-    Ok(batch_plan(node, decision, &rows, ticked))
+    let mut plan = batch_plan(node, decision, &rows, ticked);
+    camerata_ui_core::tree::batch::note_hidden_by_view(&mut plan, &rows, view);
+    Ok(plan)
 }
 
 /// Record the batch decision. Returns the id of the node record (the one the undo bar revokes).
@@ -2461,6 +2481,7 @@ pub(crate) async fn commit_summary(
 /// The sub-group a site sits in, found by reading the pages of its node (the sites route reads one
 /// node; there is no read by key). `Ok(None)` when the tree has no such node or its sites do not
 /// include the key; `Err` when a page could not be read, so the panel can say so.
+#[cfg(test)]
 pub(crate) async fn locate_site(
     source: &dyn camerata_ui::review_source::ReviewSource,
     index: &TreeIndex,
@@ -2468,6 +2489,19 @@ pub(crate) async fn locate_site(
     rule_id: &str,
     key: &str,
 ) -> Result<Option<String>, String> {
+    Ok(locate_site_row(source, index, node_id, rule_id, key)
+        .await?
+        .and_then(|row| row.group_path.get(2).cloned()))
+}
+
+/// The row itself, for a jump that must know whether the view shows it (#1137).
+pub(crate) async fn locate_site_row(
+    source: &dyn camerata_ui::review_source::ReviewSource,
+    index: &TreeIndex,
+    node_id: &str,
+    rule_id: &str,
+    key: &str,
+) -> Result<Option<SiteRow>, String> {
     // The row's own sub-group when the server named it; else the rule node its id spells, which
     // is right only for a native rule (a model-named or tool row lives elsewhere).
     let read_node = if node_id.is_empty() {
@@ -2485,7 +2519,7 @@ pub(crate) async fn locate_site(
             .await
             .map_err(|e| e.message)?;
         if let Some(row) = page.rows.iter().find(|r| r.site_key == key) {
-            return Ok(row.group_path.get(2).cloned());
+            return Ok(Some(row.clone()));
         }
         let Some(next) = page.next_cursor else {
             return Ok(None);
@@ -2494,9 +2528,74 @@ pub(crate) async fn locate_site(
     }
 }
 
+/// What a reader of the Tree lane's feed needs (`reader::run_reader`).
+#[derive(Clone)]
+struct ReaderCtx {
+    api: ReviewApi,
+    held: reader::Held,
+    state: Signal<TreeState>,
+    index: Memo<Rc<TreeIndex>>,
+}
+
+/// Start a reader for each request. A reader that has more ready than it can take starts readers
+/// for the rest, so the feed's width is the number of readers (#1137).
+fn spawn_readers(ctx: ReaderCtx, requests: Vec<SitesRequest>) {
+    for req in requests {
+        let ctx = ctx.clone();
+        spawn(async move {
+            let feed = ctx.state.peek().feed.clone();
+            let source = ctx.api.reads.clone();
+            let limit =
+                std::time::Duration::from_secs(camerata_ui_core::tree::feed::READ_TIMEOUT_SECONDS);
+            let (state, index) = (ctx.state, ctx.index);
+            let more_ctx = ctx.clone();
+            reader::run_reader(
+                &move |req: SitesRequest| {
+                    let source = source.clone();
+                    async move { fetch_page(&*source, &req).await }
+                },
+                limit,
+                &feed,
+                &ctx.held,
+                req,
+                &move |items| {
+                    let mut state = state;
+                    let mut st = state.write();
+                    for item in items {
+                        match item {
+                            Ok((page, epoch)) => st.apply_page_for(&page, epoch),
+                            Err((node, message, epoch)) => {
+                                st.apply_failure_for(&node, &message, epoch);
+                            }
+                        }
+                    }
+                    if st.read_rest || st.rereading() {
+                        let idx = index.peek().clone();
+                        camerata_ui_core::tree::table::first_pages_to_read(&idx, &mut st)
+                    } else {
+                        Vec::new()
+                    }
+                },
+                &move |rest| spawn_readers(more_ctx.clone(), rest),
+            )
+            .await;
+        });
+    }
+}
+
+mod door;
+mod reader;
+mod review_table;
+mod table_extras;
+pub(crate) use table_extras::{FlatLanePointer, ReviewLink, TableBridge, TableRequest};
+
 #[cfg(test)]
 mod replaces_tests;
 #[cfg(test)]
 mod ruling_tests;
 #[cfg(test)]
+mod table_extras_tests;
+#[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod timer_tests;

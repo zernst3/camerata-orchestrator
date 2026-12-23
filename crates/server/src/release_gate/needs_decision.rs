@@ -74,90 +74,57 @@ pub fn why(f: &Finding) -> Option<Why> {
     }
 }
 
-#[cfg(test)]
-thread_local! {
-    /// How many times this thread worked out the rulings of a report ([`RowRulings::of`]).
-    pub(crate) static RULINGS_READ: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+/// Whether the reviewer decided `f` in person: the effective record for the row (the latest
+/// live one) is its own, not one inherited from a group decision, or the reviewer changed the
+/// row's severity themselves. A severity edit is the reviewer's decision whichever way the
+/// severity moved (Zach, 2026-11-20: "If I manually update the severity at all, that is my
+/// decision regardless."); an edit of the wording or the location is not. The edit is on THIS
+/// row's own record, so it counts beside a group record. A group record that came after the
+/// reviewer's own overwrites it, and then the row is undecided again. With no record at all (an
+/// older client's request dispositions) the row's own disposition counts.
+fn decided_in_person(f: &Finding, reviewed: &ReviewedReport) -> bool {
+    if decided_alone(f, reviewed) {
+        return true;
+    }
+    matches!(
+        reviewed.record_in_force(&f.site_key).and_then(|r| r.inherited_from.as_deref()),
+        Some(parent) if decided_with_its_fix(parent, reviewed)
+    )
 }
 
-/// Which rows the reviewer decided, and how, worked out once for all the rows of a report. The
-/// questions below are asked of every row, so answering each from the records would read all the
-/// records once per row: with 8,000 rows and 1,200 decisions one read of the review took minutes.
-pub(crate) struct RowRulings<'a> {
-    reviewed: &'a ReviewedReport,
-    /// Each row's effective record: its latest live one.
-    effective: std::collections::HashMap<&'a str, &'a camerata_api_types::decisions::Decision>,
-    /// The live group decisions made on a Fix or a rule group.
-    fix_decisions: std::collections::HashSet<&'a str>,
+/// Whether the reviewer decided `f` on the row itself: its effective record is its own, or the
+/// reviewer set its severity. A group decision never overwrites such a row
+/// ([`super::holds::kept_out_for_node`]).
+pub(crate) fn decided_alone(f: &Finding, reviewed: &ReviewedReport) -> bool {
+    if crate::report_export::overlay::reviewer_edited_field(
+        f,
+        camerata_api_types::edits::EditField::Severity,
+    ) {
+        return true;
+    }
+    match reviewed.record_in_force(&f.site_key) {
+        Some(record) => record.inherited_from.is_none(),
+        None => reviewed.has_decision(f),
+    }
 }
 
-impl<'a> RowRulings<'a> {
-    pub(crate) fn of(reviewed: &'a ReviewedReport) -> Self {
-        #[cfg(test)]
-        RULINGS_READ.with(|n| n.set(n.get() + 1));
-        Self {
-            reviewed,
-            effective: camerata_api_types::decisions::effective_by_key(reviewed.records()),
-            fix_decisions: reviewed
-                .records()
-                .iter()
-                .filter(|d| d.is_active())
-                .filter(|d| {
-                    matches!(&d.scope, camerata_api_types::decisions::Scope::Node(id) if is_fix_scope(id))
-                })
-                .map(|d| d.id.as_str())
-                .collect(),
-        }
-    }
+/// Whether the row's effective record is one the reviewer made on the row itself (not a group's
+/// record, and not a severity edit, which has no record to replace).
+pub(crate) fn decided_by_own_record(f: &Finding, reviewed: &ReviewedReport) -> bool {
+    reviewed
+        .record_in_force(&f.site_key)
+        .is_some_and(|r| r.inherited_from.is_none())
+}
 
-    /// Whether the reviewer decided `f` in person: the effective record for the row (the latest
-    /// live one) is its own, not one inherited from a group decision, or the reviewer changed the
-    /// row's severity themselves. A severity edit is the reviewer's decision whichever way the
-    /// severity moved (Zach, 2026-11-20: "If I manually update the severity at all, that is my
-    /// decision regardless."); an edit of the wording or the location is not. The edit is on THIS
-    /// row's own record, so it counts beside a group record. A group record that came after the
-    /// reviewer's own overwrites it, and then the row is undecided again. With no record at all (an
-    /// older client's request dispositions) the row's own disposition counts.
-    ///
-    /// A group decision made on a Fix or a rule group counts too (#611). The review screen lists
-    /// every major and unsure member of the node before the decision, and the decision names the
-    /// rows it covers (`applies_to`) and the ones it left out (`except`), so a row it covers was
-    /// decided by a person who was shown it. A rule, an area and a place are not: they hold rows of
-    /// different causes the reviewer is not shown together. A live record inherited from a node is
-    /// only live while its node record is live and lists the row, so finding the node record live
-    /// is enough here.
-    fn in_person(&self, f: &Finding) -> bool {
-        self.alone(f)
-            || self
-                .effective
-                .get(f.site_key.as_str())
-                .and_then(|r| r.inherited_from.as_deref())
-                .is_some_and(|parent| self.fix_decisions.contains(parent))
-    }
-
-    /// Whether the reviewer decided `f` on the row itself: its effective record is its own, or the
-    /// reviewer set its severity. A group decision never overwrites such a row
-    /// ([`super::holds::kept_out_for_node`]).
-    pub(crate) fn alone(&self, f: &Finding) -> bool {
-        if crate::report_export::overlay::reviewer_edited_field(
-            f,
-            camerata_api_types::edits::EditField::Severity,
-        ) {
-            return true;
-        }
-        match self.effective.get(f.site_key.as_str()) {
-            Some(record) => record.inherited_from.is_none(),
-            None => self.reviewed.has_decision(f),
-        }
-    }
-
-    /// Whether the row's effective record is one the reviewer made on the row itself (not a
-    /// group's record, and not a severity edit, which has no record to replace).
-    pub(crate) fn by_own_record(&self, f: &Finding) -> bool {
-        self.effective
-            .get(f.site_key.as_str())
-            .is_some_and(|r| r.inherited_from.is_none())
-    }
+/// Whether the group decision `parent` is one the reviewer made on a Fix or a rule group (#611).
+/// The review screen lists every major and unsure member of the node before the decision, and
+/// the decision names the rows it covers (`applies_to`) and the ones it left out (`except`), so a
+/// row it covers was decided by a person who was shown it. A rule, an area and a place are not:
+/// they hold rows of different causes the reviewer is not shown together. The caller has already
+/// found the row's record live, and a live record inherited from a node is only live while its
+/// node record is live and lists the row, so the node record is found and checked here.
+fn decided_with_its_fix(parent: &str, reviewed: &ReviewedReport) -> bool {
+    reviewed.is_decision_on_a_fix(parent)
 }
 
 /// A node id the reviewer decides as a Fix or a rule group.
@@ -172,11 +139,10 @@ pub fn undecided<'a>(
     findings: &'a [Finding],
     reviewed: &'a ReviewedReport,
 ) -> impl Iterator<Item = (&'a Finding, Why)> {
-    let rulings = RowRulings::of(reviewed);
     findings
         .iter()
         .filter_map(|f| why(f).map(|w| (f, w)))
-        .filter(move |(f, _)| !rulings.in_person(f))
+        .filter(|(f, _)| !decided_in_person(f, reviewed))
 }
 
 /// [`undecided`], and also every row the exports SHOW at critical or high (`shown_major`, the Row
@@ -188,7 +154,6 @@ pub(crate) fn undecided_as_shown<'a>(
     reviewed: &'a ReviewedReport,
     shown_major: &'a std::collections::HashMap<&'a str, Why>,
 ) -> impl Iterator<Item = (&'a Finding, Why)> {
-    let rulings = RowRulings::of(reviewed);
     findings
         .iter()
         .filter_map(move |f| {
@@ -199,7 +164,7 @@ pub(crate) fn undecided_as_shown<'a>(
                 .or_else(|| why(f))
                 .map(|w| (f, w))
         })
-        .filter(move |(f, _)| !rulings.in_person(f))
+        .filter(|(f, _)| !decided_in_person(f, reviewed))
 }
 
 /// The site keys of the rows the gate needs a decision on, decided or not: major (critical or

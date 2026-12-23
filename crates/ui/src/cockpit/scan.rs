@@ -98,8 +98,9 @@ pub(super) use camerata_ui_core::triage::{
 // in `camerata_ui_core::adopt`, unit-tested with no VirtualDom. This layer owns the pixels,
 // the two HTTP calls and the focus handling; it owns none of the decisions.
 pub(super) use camerata_ui_core::adopt::{
-    adoptable_conventions, adoption_key, commit_gate, merge_adoptions, split_rules,
-    AdoptableConvention, AdoptedRule, AdoptionModel, CommitPlan, ProjectRulesetView, SplitRule,
+    adoptable_conventions, adoption_key, commit_gate, merge_adoptions, saved_elsewhere,
+    split_rules, AdoptableConvention, AdoptedRule, AdoptionModel, CommitPlan, ProjectRulesetView,
+    SavedElsewhere, SplitRule,
 };
 
 mod audit_calls;
@@ -110,16 +111,23 @@ mod detected_stacks;
 mod exports;
 mod findings_table;
 mod inspection_run;
+mod key_value_check;
 mod onboard;
+/// One figure for one run on every screen, in the pre-flight, the saved offer and the CLI.
+#[cfg(test)]
+mod one_figure_tests;
 mod preflight_panel;
 mod queue_reread;
 mod queue_table;
+mod reinstall_button;
 mod repo_health;
 pub(crate) mod repo_picker;
 mod rescan;
+mod rule_draft;
 mod rule_options;
 mod run_figures_panel;
 mod scan_results;
+mod start_panel;
 mod wire;
 pub use audit_calls::*;
 pub use banners_panels::*;
@@ -132,11 +140,14 @@ pub(crate) use inspection_run::*;
 pub use onboard::*;
 pub(crate) use preflight_panel::*;
 pub use queue_table::*;
+pub(crate) use reinstall_button::*;
 pub use repo_health::*;
 pub use rescan::*;
+use rule_draft::*;
 pub(crate) use rule_options::*;
 pub(crate) use run_figures_panel::*;
 pub use scan_results::*;
+pub(super) use start_panel::*;
 pub(super) use wire::*;
 
 /// The export dialog has no triage log box (the log left the client package) and offers it in an
@@ -149,6 +160,8 @@ mod export_panel_inspection_tests;
 /// Held rows live in the triage table; the export panel keeps one line (work order E).
 #[cfg(test)]
 mod held_rows_tests;
+#[cfg(test)]
+mod reinstall_button_tests;
 
 /// The Queue and the decision store agree: a decision made in Review reaches the Queue, so a group
 /// action there never writes over it, and one the store did not take is said and sent again.
@@ -203,6 +216,8 @@ mod deep_report_refusal_tests;
 #[cfg(test)]
 mod delivery_triage_click_tests;
 #[cfg(test)]
+mod key_value_check_click_tests;
+#[cfg(test)]
 mod repo_picker_tests;
 #[cfg(test)]
 mod rule_hub_tests;
@@ -228,6 +243,11 @@ mod rule_index_refusal_banner_tests;
 // actually consults those functions rather than describing them.
 #[cfg(test)]
 mod convention_commit_tests;
+#[cfg(test)]
+mod switched_off_parts_tests;
+
+#[cfg(test)]
+mod rule_draft_tests;
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Work order B.4 — THE ORDER PRESETS, mounted
@@ -266,6 +286,13 @@ mod diagnostic_bundle_button_tests;
 #[cfg(test)]
 mod over_limit_start_tests;
 
+/// The Start panel acts on the shared ticks with no rules table on the page (#1591).
+#[cfg(test)]
+mod start_panel_tests;
+// #1591: Start and Add rules send what the table shows while the saved draft is still being read.
+#[cfg(test)]
+mod start_while_loading_tests;
+
 /// The Inspection screen tells the truth (work order C): per finder, the "This run" block, the
 /// estimate, the Inspect button and the help behind "?".
 #[cfg(test)]
@@ -280,6 +307,10 @@ mod preflight_start_tests;
 #[cfg(test)]
 mod draft_load_tests;
 
+/// A draft save the server refuses is said on screen with its reason (#1579).
+#[cfg(test)]
+mod draft_save_error_tests;
+
 /// The AI app chip and its "Found in" line (#370, #723), mounted over the real stack detection
 /// of a temp repo.
 #[cfg(test)]
@@ -288,3 +319,10 @@ mod ai_app_stack_tests;
 /// The scan results panel names the repository on each coverage note (#894).
 #[cfg(test)]
 mod coverage_note_repo_tests;
+
+/// The coverage list groups a note repeated across repos into one line (#1583).
+mod coverage_groups;
+
+/// The coverage list and the not-read files sit in collapsible, scrolling, aligned containers.
+#[cfg(test)]
+mod coverage_layout_tests;

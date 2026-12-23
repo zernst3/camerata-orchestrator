@@ -111,7 +111,7 @@ pub(in crate::cockpit) async fn rescan_alternatives(
 /// `accept_alternatives_handler`). `ruleset` is intentionally not modeled here: the caller
 /// doesn't need to re-parse the project's full ruleset shape to reflect an accept — it already
 /// knows which rules it asked to accept.
-#[derive(Clone, PartialEq, Default, serde::Deserialize, serde::Serialize)]
+#[derive(Clone, PartialEq, Default, serde::Deserialize)]
 pub(in crate::cockpit) struct AcceptAlternativesResp {
     #[serde(default)]
     pub ok: bool,
@@ -119,22 +119,34 @@ pub(in crate::cockpit) struct AcceptAlternativesResp {
     pub message: Option<String>,
     #[serde(default)]
     pub accepted: usize,
+    /// The rules nothing was saved for: not one of the project's yet, or with no recommendation.
     #[serde(default)]
     pub skipped: Vec<String>,
+    /// The accepted option of every rule that has one, saved or not.
+    #[serde(default)]
+    pub options: std::collections::BTreeMap<String, String>,
+    /// The rules whose option differs between repositories: nothing is saved before the answer.
+    #[serde(default)]
+    pub conflicts: Vec<OptionConflict>,
 }
 
 /// POST `accept-alternatives`. `rule_ids: None` accepts EVERY rule in the project's last-scan
 /// recommendations (the server's `{}` "accept all" shape); `Some(ids)` scopes to that subset.
+/// `choices` answers the rules the server asked about.
 /// Not an AI call (it only persists the current selection into `chosen_option`), so — unlike
 /// `rescan_alternatives` — this does NOT take a `LoadingGuard`; no model runs.
 pub(in crate::cockpit) async fn accept_alternatives(
     project_id: &str,
     rule_ids: Option<&[String]>,
+    choices: &std::collections::HashMap<String, String>,
 ) -> Option<AcceptAlternativesResp> {
-    let body = match rule_ids {
+    let mut body = match rule_ids {
         Some(ids) => serde_json::json!({ "rule_ids": ids }),
         None => serde_json::json!({}),
     };
+    if !choices.is_empty() {
+        body["choices"] = serde_json::json!(choices);
+    }
     reqwest::Client::new()
         .post(format!(
             "{}/api/projects/{}/accept-alternatives",
@@ -302,6 +314,11 @@ pub(super) struct RegistryResp {
     models: Vec<RegistryEntryWire>,
     #[serde(default)]
     openrouter_fetched: bool,
+    /// The fix stage's model the server resolved for the active project (additive field).
+    /// Absent from an older server: the screen then shows no fix-stage price and says the model
+    /// is unknown (fail closed).
+    #[serde(default)]
+    fix_model: Option<String>,
 }
 
 /// One entry from the registry wire response. Mirrors `camerata_api_types::model_registry::RegistryEntry` (subset, fields tolerated absent).
@@ -714,6 +731,12 @@ pub(in crate::cockpit) struct AuditModelsResp {
     /// Whether the OpenRouter portion of the registry has been fetched.
     #[serde(default)]
     pub openrouter_fetched: bool,
+    /// The fix stage's model the server resolved for the active project with the same resolver
+    /// and `fix_on_haiku` setting the run reads. The estimate names and prices only this model;
+    /// `None` (an older server or a missing field) shows no fix-stage price and says the model
+    /// is unknown.
+    #[serde(default)]
+    pub fix_model: Option<String>,
 }
 
 impl AuditModelsResp {
@@ -792,6 +815,7 @@ pub(in crate::cockpit) async fn fetch_audit_models() -> Option<AuditModelsResp> 
         models,
         default,
         openrouter_fetched: resp.openrouter_fetched,
+        fix_model: resp.fix_model,
     })
 }
 
@@ -799,6 +823,12 @@ pub(in crate::cockpit) async fn fetch_audit_models() -> Option<AuditModelsResp> 
 #[cfg(test)]
 #[path = "det_panel_truth_tests.rs"]
 mod det_panel_truth_tests;
+
+/// A wait the provider asked for shows in place of the stall warning (#948), from the real
+/// inspection screen.
+#[cfg(test)]
+#[path = "provider_wait_tests.rs"]
+mod provider_wait_tests;
 
 /// One deterministic-scan tool's live progress (mirror of the server's `DetToolProgress`).
 #[derive(Clone, PartialEq, serde::Deserialize, serde::Serialize, Default)]
@@ -973,6 +1003,39 @@ pub(in crate::cockpit) struct JobStatusEnvelope {
     #[allow(dead_code)]
     #[serde(default)]
     pub cancel_requested: bool,
+    /// A wait the provider asked for, while one runs (#948): the live view shows it in place of
+    /// the stall warning. Absent when the job is not waiting on the provider.
+    #[serde(default)]
+    pub provider_wait: Option<ProviderWaitView>,
+}
+
+/// A wait the provider asked for, as the job poll serves it (#948): a rate limit or an overload
+/// the scan is waiting out, and how long until the retry goes out.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Deserialize)]
+pub(in crate::cockpit) struct ProviderWaitView {
+    /// `rate_limit` or `overload`.
+    pub reason: String,
+    /// Milliseconds until the retry goes out, as of the poll.
+    pub retry_in_ms: u128,
+}
+
+/// The live view's line for a wait the provider asked for: "Waiting on the provider's rate
+/// limit, retrying in 3m 20s". An overload says so; a reason this screen does not know reads as
+/// the provider asking to wait, never as a rate limit it may not be.
+pub(in crate::cockpit) fn provider_wait_line(wait: &ProviderWaitView) -> String {
+    let what = match wait.reason.as_str() {
+        "rate_limit" => "Waiting on the provider's rate limit",
+        "overload" => "Waiting out a provider overload",
+        _ => "Waiting on the provider",
+    };
+    if wait.retry_in_ms < 1_000 {
+        format!("{what}, retrying now")
+    } else {
+        format!(
+            "{what}, retrying in {}",
+            crate::cockpit::format_idle(wait.retry_in_ms)
+        )
+    }
 }
 
 /// The execution mode a scan job is started with for the picked scan mode. "Background job" is
@@ -1247,6 +1310,9 @@ pub(in crate::cockpit) async fn poll_job(
     mut cost_checkpoint: Signal<Option<camerata_api_types::cost_checkpoint::CostCheckpoint>>,
     mut active_audit_job: Signal<Option<String>>,
     mut scan_idle_ms: Signal<Option<u128>>,
+    // The wait the provider asked for as of the latest poll (#948), shown in place of the stall
+    // warning; cleared when the poll ends.
+    mut scan_provider_wait: Signal<Option<ProviderWaitView>>,
     // Set on `failed` (with the server's reason) or when the job vanishes mid-poll; cleared
     // by the caller when a fresh scan starts. `None` renders nothing (`ScanJobFailedBanner`).
     mut job_failed_message: Signal<Option<String>>,
@@ -1279,6 +1345,7 @@ pub(in crate::cockpit) async fn poll_job(
             PollAnswer::Status(js) => {
                 misses = 0;
                 scan_idle_ms.set(js.idle_ms);
+                scan_provider_wait.set(js.provider_wait.clone());
                 job_progress.set(Some((
                     js.job.done,
                     js.job.total,
@@ -1340,6 +1407,8 @@ pub(in crate::cockpit) async fn poll_job(
             }
         }
     }
+    // A wait shows only while the job is followed: a later scan never starts on this one's.
+    scan_provider_wait.set(None);
 }
 
 /// What the screen says when the server answers that it does not know the scan's job: it was

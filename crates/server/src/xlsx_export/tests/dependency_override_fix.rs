@@ -89,7 +89,7 @@ fn row<'a>(report: &'a ScanReport, id: &str) -> &'a Finding {
 /// The What to do cell of each `orphan` row on the Dependencies sheet, by advisory.
 fn sheet_actions(deps: &[DepRow]) -> Vec<(String, String)> {
     let sorted = sheets::sorted_deps(deps);
-    let table = sheets::dependencies_table(&sorted, None);
+    let table = sheets::dependencies_table(&sorted, String::new(), None);
     let col = table
         .cols
         .iter()
@@ -112,7 +112,7 @@ fn an_override_row_names_the_override_on_every_surface() {
     let dir = project();
     let report = settled(rows(), &sources(&dir));
 
-    // The Fix itself, as #610 wrote it: the producer every row text now reads.
+    // The Fix itself, with the installed version (#1609).
     let node = report
         .tree
         .as_ref()
@@ -121,7 +121,10 @@ fn an_override_row_names_the_override_on_every_surface() {
         .iter()
         .find(|n| n.id.starts_with("sub:DEP-AUDIT-1/"))
         .expect("the override Fix");
-    assert_eq!(node.label, "Add an override for orphan to >= 1.1.0");
+    assert_eq!(
+        node.label,
+        "Add an override for orphan from 1.0.0 to >= 1.1.0"
+    );
 
     // The row's own Fix: what the app's detail shows (the Fix field) and the findings exports read.
     // Each row names its own advisory's fixed version, as a direct row does.
@@ -174,8 +177,15 @@ fn an_override_row_names_the_override_on_every_surface() {
         .iter()
         .find(|f| f.to_do.iter().any(|s| s.headline.starts_with("orphan@")))
         .expect("the orphan Fix");
-    assert_eq!(fix.label, "Add an override for orphan to >= 1.1.0");
-    assert_eq!(fix.fix, OVERRIDE_FIX, "the Fix's fix");
+    assert_eq!(
+        fix.label,
+        "Add an override for orphan from 1.0.0 to >= 1.1.0"
+    );
+    assert_eq!(
+        fix.fix,
+        format!("{OVERRIDE_FIX} This upgrade closes 2 advisories."),
+        "the Fix's fix"
+    );
     assert_eq!(fix.worked_example, OVERRIDE_FIX, "the worked example");
     for text in [&fix.label, &fix.summary, &fix.fix, &fix.worked_example] {
         assert!(!text.contains("Upgrade orphan"), "{text:?}");
@@ -272,6 +282,10 @@ fn the_override_worked_example_names_the_highest_version_when_a_lower_row_comes_
         .iter()
         .find(|f| f.to_do.iter().any(|s| s.headline.starts_with("orphan@")))
         .expect("the orphan Fix");
-    assert_eq!(fix.fix, OVERRIDE_FIX, "the Fix's fix");
+    assert_eq!(
+        fix.fix,
+        format!("{OVERRIDE_FIX} This upgrade closes 2 advisories."),
+        "the Fix's fix"
+    );
     assert_eq!(fix.worked_example, OVERRIDE_FIX, "the worked example");
 }

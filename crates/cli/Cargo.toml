@@ -22,6 +22,8 @@ path = "src/main.rs"
 pdf-text = ["dep:pdf-extract"]
 
 [dependencies]
+# The stop listener's forced exit kills every child's process group (#867).
+camerata-process-tree = { path = "../process-tree" }
 camerata-core = { path = "../core" }
 camerata-intake = { path = "../intake" }
 camerata-gateway = { path = "../gateway" }
@@ -60,6 +62,8 @@ chrono = { version = "0.4", features = ["serde"] }
 dotenvy = "0.15"
 # Arg parsing (Phase F). Same version/features as tools/corpus-verifier's clap pin.
 clap = { version = "4", features = ["derive"] }
+# The keys of the proof apps (#1663) are TOML files (`camerata arch-proof compare`).
+toml = "0.8"
 
 # The stop listener (#851): on the first SIGHUP, point each standard stream that was a terminal
 # at /dev/null through rustix's safe dup2 calls (the workspace forbids unsafe code outside

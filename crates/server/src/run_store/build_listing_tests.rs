@@ -150,6 +150,7 @@ fn the_scanning_build_is_read_from_the_pin() {
         },
         corpus_version: "sha256:abc".to_string(),
         clone_judge_model: "m".to_string(),
+        parked_languages: Vec::new(),
         rule_fit_model: String::new(),
     };
     let built = engine_pin::ScanBuild::from_pin(&pin);

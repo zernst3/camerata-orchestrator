@@ -32,8 +32,8 @@
 //!
 //! Mirrors the layer-2 runners' fail-closed posture, adapted for an ADVISORY
 //! pass: a missing tool or an unrunnable rule must NEVER be reported as a clean
-//! preview. Instead the pass emits a benign NOTE finding ("could not preview X —
-//! enforces once wired"). A preview uses Camerata's tool version, which may differ
+//! preview. Instead the pass emits a benign NOTE finding (a tool that failed says so; a rule
+//! no tool checks and no ledger entry shows as run is named in an "unrouted" note). A preview uses Camerata's tool version, which may differ
 //! from what the repo eventually pins — the preview is indicative, the gate is
 //! authoritative.
 
@@ -247,15 +247,20 @@ pub async fn run_scan_tools<'r>(
                 });
             }
             Err(e) => {
-                let note = CoverageNote {
-                    tool_failed: tool_invoked_and_failed(&e),
-                    repo: None,
-                    tool: tool.name().to_string(),
-                    message: format!(
+                let message = match e.downcast_ref::<InstallChangedNotRun>() {
+                    // #709: the sentence is the whole reason the rules read as not assessed.
+                    Some(changed) => changed.0.clone(),
+                    None => format!(
                         "Could not preview {} rule(s) with {}: {e}. It enforces once wired into CI.",
                         rules.len(),
                         tool.name()
                     ),
+                };
+                let note = CoverageNote {
+                    tool_failed: tool_invoked_and_failed(&e),
+                    repo: None,
+                    tool: tool.name().to_string(),
+                    message,
                 };
                 // It checked nothing: never zero findings on the panel (#198).
                 if let Some((jstore, jid)) = progress {
@@ -299,3 +304,5 @@ mod tests_parsers;
 mod tests_routing;
 #[cfg(test)]
 mod tests_run;
+#[cfg(test)]
+mod tests_unrouted;

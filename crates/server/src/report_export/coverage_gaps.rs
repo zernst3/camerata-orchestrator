@@ -116,6 +116,10 @@ pub struct CoverageGapsJson {
     /// "Kotlin: read under the general rules only; no rules written for Kotlin yet."
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub general_rules_only: Vec<RepoNoteJson>,
+    /// #1787: per repo and language, the selected rules that were not run because the rules for
+    /// that language were not applied, whether or not the repo has code in it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub selected_rules_not_applied: Vec<RepoNoteJson>,
 }
 
 /// One Coverage statement about one repo (#855).
@@ -289,6 +293,7 @@ fn skipped_core_sentence(totals: &SkippedTotals, hits: &[FileCapHit]) -> Option<
         SkipReason::NotInspectedVersionsOnly,
         SkipReason::SmartContract,
         SkipReason::Symlink,
+        SkipReason::Submodule,
         SkipReason::NameNotText,
         SkipReason::BinaryFile,
         SkipReason::CompiledBuild,
@@ -320,6 +325,12 @@ fn skipped_core_sentence(totals: &SkippedTotals, hits: &[FileCapHit]) -> Option<
                 "symbolic link (not read through)".to_string()
             }
             SkipReason::Symlink => "symbolic links (not read through)".to_string(),
+            SkipReason::Submodule if totals.of(r) == 1 => {
+                "Git submodule that was not fetched (none of its files were read)".to_string()
+            }
+            SkipReason::Submodule => {
+                "Git submodules that were not fetched (none of their files were read)".to_string()
+            }
             // The sentence part says the cause; the label gives the full reason in the table.
             SkipReason::NameNotText => "with a file name that is not UTF-8 text".to_string(),
             _ => in_a_list(&r.label()),
@@ -521,6 +532,7 @@ impl CoverageGapsJson {
             && self.scope_limited_rules.is_empty()
             && self.unrecognized_types.is_empty()
             && self.general_rules_only.is_empty()
+            && self.selected_rules_not_applied.is_empty()
     }
 }
 
@@ -605,22 +617,41 @@ pub fn coverage_gaps(report: &crate::onboard::ScanReport) -> CoverageGapsJson {
             .collect(),
         rules_applied: Vec::new(),
         general_rules_only: general_rules_only(report),
+        selected_rules_not_applied: selected_rules_not_applied(report),
     }
 }
 
 /// #855: one entry per detected language or framework of each repo with no rule group of its own
-/// (`onboard::propose::general_rules_only_lines`), in report order.
+/// (`onboard::propose::general_rules_only_lines`) or whose rules were off in this inspection
+/// (#1787), in report order.
 pub fn general_rules_only(report: &crate::onboard::ScanReport) -> Vec<RepoNoteJson> {
+    let parking = report.ledger.parked_rules().parking();
+    repo_notes(report, |stack| {
+        crate::onboard::propose::general_rules_only_lines(stack, &parking)
+    })
+}
+
+/// #1787: the selected rules this inspection did not run for their language, one entry per repo
+/// and language. A project keeps such a rule for a repo whatever code the repo has now, so the
+/// entry says nothing about how the repo was read.
+pub fn selected_rules_not_applied(report: &crate::onboard::ScanReport) -> Vec<RepoNoteJson> {
+    let parked = report.ledger.parked_rules();
+    repo_notes(report, |stack| parked.not_run_lines(&stack.repo))
+}
+
+/// `lines` of each repo's stack, each with its repo.
+fn repo_notes(
+    report: &crate::onboard::ScanReport,
+    lines: impl Fn(&crate::onboard::RepoStack) -> Vec<String>,
+) -> Vec<RepoNoteJson> {
     report
         .stacks
         .iter()
         .flat_map(|stack| {
-            crate::onboard::propose::general_rules_only_lines(stack)
-                .into_iter()
-                .map(|text| RepoNoteJson {
-                    repo: stack.repo.clone(),
-                    text,
-                })
+            lines(stack).into_iter().map(|text| RepoNoteJson {
+                repo: stack.repo.clone(),
+                text,
+            })
         })
         .collect()
 }
@@ -672,10 +703,14 @@ pub fn rules_applied(
 /// letter capitalised. A repo with no lockfiles at all is a completed check, not a gap.
 pub fn dependency_gaps(report: &crate::onboard::ScanReport) -> Vec<String> {
     let mut gaps: Vec<String> = Vec::new();
-    // `provenance.osv_scanner_version` is stamped only when the deterministic tier (and with it
-    // the dependency audit) ran. `None` is an AI-only scan: nothing was checked, and no note
-    // says so, because the audit never started.
-    if report.provenance.osv_scanner_version.is_none() {
+    // An audit that never started, or that ran in no repo, may leave no note of its own.
+    let failure_noted = report
+        .coverage_notes
+        .iter()
+        .any(|n| n.tool == "osv-scanner" && !crate::dep_audit::note_proves_clean(n));
+    if report.provenance.osv_scanner_version.is_none()
+        || (!super::dependency_claim::audit_ran(report) && !failure_noted)
+    {
         gaps.push(
             "Dependency audit (osv-scanner) did not run in this inspection, so known vulnerable \
              dependencies were not checked."

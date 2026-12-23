@@ -192,6 +192,8 @@ pub fn render_repo_digest(
     // truncated. Read DIRECTLY from disk (not via `files`): the file reader only returns
     // code-extension files, so Markdown docs would otherwise be invisible. Secret files are
     // never doc basenames, so no redaction concern here.
+    // Never through a link: it can lead to any file on this machine.
+    let is_own_file = |path: &Path| crate::onboard::files::is_regular_file_inside(dir, path);
     let mut seen_doc = false;
     let mut emit_doc = |s: &mut String, name: &str, content: &str| {
         if !seen_doc {
@@ -211,7 +213,7 @@ pub fn render_repo_digest(
             .flatten()
             .filter_map(|e| {
                 let name = e.file_name().to_string_lossy().into_owned();
-                if name.to_ascii_lowercase().starts_with("readme") && e.path().is_file() {
+                if name.to_ascii_lowercase().starts_with("readme") && is_own_file(&e.path()) {
                     Some((name, e.path()))
                 } else {
                     None
@@ -227,7 +229,7 @@ pub fn render_repo_digest(
     }
     for doc in DOC_BASENAMES {
         let path = dir.join(doc);
-        if path.is_file() {
+        if is_own_file(&path) {
             if let Ok(content) = std::fs::read_to_string(&path) {
                 emit_doc(&mut s, doc, &content);
             }
@@ -418,6 +420,27 @@ mod tests {
         assert!(!out.contains("SECRET=abc123"));
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A repository can carry its README or its agent files as links to somewhere else on the
+    /// operator's machine; the digest goes to a model, so it holds only the repository's own files.
+    #[cfg(unix)]
+    #[test]
+    fn digest_reads_no_doc_through_a_link() {
+        let dir = tempfile::tempdir().unwrap();
+        let outside = dir.path().join("private-notes.txt");
+        std::fs::write(&outside, "not part of the repository").unwrap();
+        let repo = dir.path().join("repo");
+        std::fs::create_dir(&repo).unwrap();
+        std::fs::write(repo.join("AGENTS.md"), "the repository's own words").unwrap();
+        for name in ["README.md", "CLAUDE.md"] {
+            std::os::unix::fs::symlink(&outside, repo.join(name)).unwrap();
+        }
+
+        let out = render_repo_digest("o/demo", &repo, &crate::onboard::scope::ScanScope::none())
+            .expect("digest");
+        assert!(out.contains("the repository's own words"));
+        assert!(!out.contains("not part of the repository"), "{out}");
     }
 
     #[test]

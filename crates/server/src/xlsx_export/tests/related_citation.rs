@@ -239,7 +239,12 @@ fn the_glossary_source_definitions_are_accurate_and_free_of_dashes() {
         model.contains("may cite a related standard"),
         "Model-reviewed may cite a related standard: {model}"
     );
-    assert!(meaning_of("Deterministic").contains("authoritative published standard"));
+    // Who found it, not which standard the rule cites (#1772).
+    let deterministic = meaning_of("Deterministic");
+    assert!(
+        deterministic.contains("not by a model") && !deterministic.contains("standard"),
+        "{deterministic}"
+    );
     assert!(meaning_of("Tool").contains("outside analysis tool"));
     // The definitions are client-facing: no em dash in them.
     for row in &glossary {

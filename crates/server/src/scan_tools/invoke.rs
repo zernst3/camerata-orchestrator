@@ -85,6 +85,21 @@ impl std::fmt::Display for ProvisioningFailed {
 
 impl std::error::Error for ProvisioningFailed {}
 
+/// A tool whose install changed after Camerata installed it (#709): not run. Its text is the one
+/// sentence that names the tool and the first file that differs, and it is the whole note. It is
+/// a failed part, not a disclosed limit (the EM ruling on PR 1094 round 1): it locks a client
+/// export, and once the operator deletes the tool's folder a resume runs the tool again.
+#[derive(Debug)]
+pub(super) struct InstallChangedNotRun(pub(super) String);
+
+impl std::fmt::Display for InstallChangedNotRun {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for InstallChangedNotRun {}
+
 fn provisioning_error(tool: ScanTool, e: tool_provisioning::ProvisionError) -> anyhow::Error {
     use tool_provisioning::ProvisionError as P;
     match e {
@@ -95,6 +110,7 @@ fn provisioning_error(tool: ScanTool, e: tool_provisioning::ProvisionError) -> a
         | P::RealToolingProtected { .. } => {
             tool_not_run(format!("{} provisioning: {e}", tool.name()))
         }
+        P::InstallChanged { sentence, .. } => anyhow::Error::new(InstallChangedNotRun(sentence)),
         other => anyhow::Error::new(ProvisioningFailed(other.to_string())),
     }
 }
@@ -103,6 +119,11 @@ fn provisioning_error(tool: ScanTool, e: tool_provisioning::ProvisionError) -> a
 /// was not run (see [`ToolNotRun`]). A program that cannot be started because it is not on the
 /// machine (`NotFound`) was never run, so it is the absence case.
 pub(crate) fn tool_invoked_and_failed(error: &anyhow::Error) -> bool {
+    // A changed install (#709) was not started, but it is a failed part to run again, not a
+    // limit of the scope: it counts with the tools that failed.
+    if error.downcast_ref::<InstallChangedNotRun>().is_some() {
+        return true;
+    }
     if error.downcast_ref::<ToolNotRun>().is_some() {
         return false;
     }
@@ -145,7 +166,8 @@ fn tool_command(tool: ScanTool) -> &'static str {
     }
 }
 
-/// The `cargo clippy` argument vector: the selected lints as warnings, and every lint capped at
+/// The `cargo clippy` argument vector: the selected lints as warnings that no `allow` in the
+/// repository turns off (`--force-warn`, see [`ruff_args`]), and every lint capped at
 /// `warn` so the repository's own `#![deny(warnings)]` or `[lints]` deny settings cannot turn a
 /// lint into a build error. Without the cap such a repository would fail the run and every
 /// finding would be lost, while every lint still reports as a warning with it.
@@ -166,10 +188,32 @@ pub(super) fn clippy_args(selectors: &[String]) -> Vec<String> {
         } else {
             format!("clippy::{sel}")
         };
-        args.push("-W".into());
+        args.push("--force-warn".into());
         args.push(lint);
     }
     args
+}
+
+/// What `cargo clippy` gets on top of [`clippy_args`], so that no file of the repository quiets
+/// it: `RUSTFLAGS` set, and empty, wins over the `rustflags` of every `.cargo/config.toml`, and
+/// `CLIPPY_CONF_DIR` names the folder clippy reads its settings from in place of the package's.
+/// `settings` is a folder [`clippy_settings_folder`] made.
+pub(super) fn clippy_env(settings: &Path) -> Vec<(&'static str, &Path)> {
+    vec![
+        ("CARGO_ENCODED_RUSTFLAGS", Path::new("")),
+        ("RUSTFLAGS", Path::new("")),
+        ("CLIPPY_CONF_DIR", settings),
+    ]
+}
+
+/// A folder of our own for clippy's settings, removed when the value is dropped. It holds an
+/// empty `clippy.toml`, because clippy goes on to the folders above when it finds none.
+pub(super) fn clippy_settings_folder() -> std::io::Result<tempfile::TempDir> {
+    let folder = tempfile::Builder::new()
+        .prefix("camerata-clippy-")
+        .tempdir()?;
+    std::fs::write(folder.path().join("clippy.toml"), "")?;
+    Ok(folder)
 }
 
 /// `cargo clippy` builds the package in its working directory, so a repository with no
@@ -285,10 +329,14 @@ pub(super) fn clippy_killed() -> anyhow::Error {
 /// `--isolated`: ruff otherwise reads the client's own `pyproject.toml` / `ruff.toml`, which can
 /// change what the preview checks and which files it skips. Camerata's rule selection is the only
 /// configuration it should see.
+///
+/// `--ignore-noqa`: a `noqa` comment in the client's code hides nothing from an inspection. It is
+/// counted and named instead ([`crate::client_suppressions`]), as is every tool's own comment.
 pub(super) fn ruff_args(select: &str) -> Vec<String> {
     [
         "check",
         "--isolated",
+        "--ignore-noqa",
         "--no-respect-gitignore",
         "--no-cache",
         "--output-format",
@@ -307,10 +355,13 @@ pub(super) fn ruff_args(select: &str) -> Vec<String> {
 ///
 /// `--metrics=off`: semgrep's default sends anonymous usage metrics (rule ids and hashes, no
 /// code) to its vendor, which a client engagement must not do (D2).
+///
+/// `--disable-nosem`: a `nosemgrep` comment in the client's code hides nothing (see [`ruff_args`]).
 pub(super) fn semgrep_args(rules_dir: &str) -> Vec<String> {
     [
         "--sarif",
         "--metrics=off",
+        "--disable-nosem",
         "--no-git-ignore",
         "--config",
         rules_dir,
@@ -331,7 +382,8 @@ pub(super) fn tool_process(dir: &Path, program: &str, args: &[&str]) -> tokio::p
 }
 
 /// [`tool_process`] plus extra environment variables for this one tool (for example
-/// `CARGO_TARGET_DIR` for `cargo clippy` on a mirror).
+/// `CARGO_TARGET_DIR` for `cargo clippy` on a mirror). Its callers start it through the process
+/// tree (#867), so a stopped scan kills the tool and everything it started.
 pub(super) fn tool_process_env(
     dir: &Path,
     program: &str,
@@ -339,7 +391,8 @@ pub(super) fn tool_process_env(
     envs: &[(&str, &Path)],
 ) -> tokio::process::Command {
     let mut cmd = tokio::process::Command::new(program);
-    cmd.args(args).current_dir(dir).kill_on_drop(true);
+    cmd.args(args).current_dir(dir);
+    camerata_api_types::claude_cli::scrub_credentials_env(cmd.as_std_mut());
     for (key, value) in envs {
         cmd.env(key, value);
     }
@@ -382,12 +435,15 @@ pub(super) async fn run_capture_status_env(
     envs: &[(&str, &Path)],
     on_progress: Option<&HeartbeatFn>,
 ) -> std::io::Result<(String, std::process::ExitStatus, String)> {
+    use camerata_process_tree::TreeCommand;
     use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader};
 
     match on_progress {
         None => {
             // Fast path: no heartbeat needed. Buffer everything.
-            let out = tool_process_env(dir, program, args, envs).output().await?;
+            let out = tool_process_env(dir, program, args, envs)
+                .output_tree()
+                .await?;
             let stdout = String::from_utf8_lossy(&out.stdout).into_owned();
             let stderr =
                 crate::scan_mirror::scrub_mirror_path(&String::from_utf8_lossy(&out.stderr), dir);
@@ -396,33 +452,39 @@ pub(super) async fn run_capture_status_env(
         Some(cb) => {
             // Streaming path: read stdout line-by-line, firing the heartbeat on
             // every line.  Stderr is captured separately (piped, read to the end
-            // AFTER stdout closes) so it doesn't interleave with the JSON stdout
+            // beside stdout) so it doesn't interleave with the JSON stdout
             // the parsers expect but is still available as failure evidence.
             let mut child = tool_process_env(dir, program, args, envs)
                 .stdout(std::process::Stdio::piped())
                 .stderr(std::process::Stdio::piped())
-                .spawn()?;
+                .spawn_tree()?;
 
-            let stdout = child.stdout.take().expect("stdout is piped");
-            let mut err_pipe = child.stderr.take();
+            let stdout = child.take_stdout().expect("stdout is piped");
+            let mut err_pipe = child.take_stderr();
             let mut lines = BufReader::new(stdout).lines();
             let mut accumulated = String::new();
-
-            while let Ok(Some(line)) = lines.next_line().await {
-                cb();
-                accumulated.push_str(&line);
-                accumulated.push('\n');
-            }
+            let read_stdout = async {
+                while let Ok(Some(line)) = lines.next_line().await {
+                    cb();
+                    accumulated.push_str(&line);
+                    accumulated.push('\n');
+                }
+            };
 
             // Read stderr to EOF rather than dropping the pipe. Best-effort: a
             // read failure must never turn a successful tool run into an error,
             // so it degrades to an empty string.
             let mut stderr = String::new();
-            if let Some(pipe) = err_pipe.as_mut() {
-                let _ = pipe.read_to_string(&mut stderr).await;
-            }
+            let read_stderr = async {
+                if let Some(pipe) = err_pipe.as_mut() {
+                    let _ = pipe.read_to_string(&mut stderr).await;
+                }
+            };
 
-            let status = child.wait().await?;
+            // The wait runs beside the reads: when the tool exits, whatever it left running in
+            // its group is killed, so a process holding a pipe open cannot keep the reads going.
+            let ((), (), status) = tokio::join!(read_stdout, read_stderr, child.wait());
+            let status = status?;
             // The message is cut to a short excerpt later, so the private copy's folder is
             // removed from it now, before it can be cut in the middle.
             let stderr = crate::scan_mirror::scrub_mirror_path(&stderr, dir);
@@ -556,13 +618,7 @@ pub(super) async fn run_one_tool<'r>(
     let selectors: Vec<String> = rules
         .iter()
         .filter_map(|sr| lookup(&sr.id))
-        .flat_map(|rule| {
-            rule.sources
-                .iter()
-                .filter_map(|s| s.linter.as_deref())
-                .filter_map(selector_for_linter)
-                .collect::<Vec<_>>()
-        })
+        .flat_map(rule_tool_selectors)
         .collect();
 
     match tool {
@@ -593,9 +649,20 @@ pub(super) async fn run_one_tool<'r>(
             let bin_str = semgrep_bin.to_string_lossy().into_owned();
             let args = semgrep_args(&rules_str);
             let arg_refs: Vec<&str> = args.iter().map(String::as_str).collect();
-            let (stdout, _ok, stderr) =
-                run_capture_stdout_env(dir, &bin_str, &arg_refs, &path_env, on_progress.as_ref())
-                    .await?;
+            // No compiled module is written into the pinned CPython or the venv (#709): see
+            // `pinned_tools::semgrep`'s `python_child`.
+            let semgrep_env: [(&str, &Path); 2] = [
+                ("PATH", child_path.as_path()),
+                ("PYTHONDONTWRITEBYTECODE", Path::new("1")),
+            ];
+            let (stdout, _ok, stderr) = run_capture_stdout_env(
+                dir,
+                &bin_str,
+                &arg_refs,
+                &semgrep_env,
+                on_progress.as_ref(),
+            )
+            .await?;
             match parse_sarif(repo, ScanTool::Semgrep, &stdout) {
                 Ok(fs) => Ok((fs, Vec::new())),
                 Err(e) => Err(tool_output_error(
@@ -647,10 +714,9 @@ pub(super) async fn run_one_tool<'r>(
             // On a scan mirror, cargo builds into the run's own folder (removed with the
             // mirror), never into a `target/` beside the checkout.
             let target = crate::scan_mirror::cargo_target_dir_for(dir);
-            let envs: Vec<(&str, &Path)> = target
-                .iter()
-                .map(|t| ("CARGO_TARGET_DIR", t.as_path()))
-                .collect();
+            let settings = clippy_settings_folder()?;
+            let mut envs = clippy_env(settings.path());
+            envs.extend(target.iter().map(|t| ("CARGO_TARGET_DIR", t.as_path())));
             let (stdout, status, stderr) =
                 run_capture_status_env(dir, "cargo", &arg_refs, &envs, on_progress.as_ref())
                     .await?;
@@ -714,17 +780,7 @@ pub(super) async fn run_one_tool<'r>(
             let (runnable, unresolvable) = partition_eslint_selectors(&selectors, &workspace);
             let mut gaps: Vec<CoverageNote> = unresolvable
                 .iter()
-                .map(|(sel, pkg)| CoverageNote {
-                    tool_failed: false,
-                    repo: None,
-                    tool: ScanTool::Eslint.name().to_string(),
-                    message: format!(
-                        "Could not preview the eslint rule `{sel}`: its plugin package \
-                         `{pkg}` is not installed in Camerata's eslint workspace, so eslint \
-                         cannot resolve the rule. Every OTHER selected eslint rule was still \
-                         previewed. It enforces once wired into CI."
-                    ),
-                })
+                .map(|(sel, pkg)| eslint_unresolvable_note(sel, pkg))
                 .collect();
             if runnable.is_empty() {
                 return Err(tool_not_run(format!(

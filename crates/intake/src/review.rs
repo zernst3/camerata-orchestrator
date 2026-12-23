@@ -338,12 +338,16 @@ impl ClaudeRefinementReviewer {
         cmd.arg("-p")
             .arg("--model")
             .arg(&self.model)
+            // The closed list: with permissions skipped, `--allowedTools` alone leaves every
+            // other built-in in the session. No MCP server is loaded either.
+            .arg("--tools")
+            .arg(crate::engine::READ_ONLY_TOOLS.join(","))
+            .arg("--strict-mcp-config")
             .arg("--allowedTools")
             .arg(crate::engine::READ_ONLY_TOOLS.join(" "))
             .arg("--dangerously-skip-permissions")
             .arg("--output-format")
-            .arg("json")
-            .kill_on_drop(true);
+            .arg("json");
         // Isolation: the repo as cwd when bound, else an empty engine-owned directory; never the
         // launcher's directory, and no project settings or operator memory.
         camerata_api_types::claude_cli::isolate_claude_call(
@@ -724,6 +728,30 @@ mod tests {
                 .as_std()
                 .get_envs()
                 .any(|(k, v)| k == "CLAUDE_CODE_DISABLE_AUTO_MEMORY" && v.is_some()));
+        }
+    }
+
+    /// The session has the read-only built-ins and no other tool, whatever the CLI ships.
+    #[test]
+    fn the_tools_of_the_call_are_a_closed_read_only_list() {
+        for cmd in [
+            ClaudeRefinementReviewer::new().build_command(),
+            ClaudeRefinementReviewer::new()
+                .with_repo_dir("/tmp/repo")
+                .build_command(),
+        ] {
+            let args: Vec<String> = cmd
+                .as_std()
+                .get_args()
+                .map(|a| a.to_string_lossy().into_owned())
+                .collect();
+            let at = args.iter().position(|a| a == "--tools");
+            assert_eq!(
+                at.map(|i| args[i + 1].as_str()),
+                Some("Read,Glob,Grep,LS"),
+                "{args:?}"
+            );
+            assert!(args.iter().any(|a| a == "--strict-mcp-config"), "{args:?}");
         }
     }
 

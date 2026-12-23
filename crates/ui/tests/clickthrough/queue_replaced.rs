@@ -55,11 +55,7 @@ fn a_queue_decision_on_a_moved_row_says_it_replaces_an_earlier_decision() {
     let stack = Stack::open_app(MOVED_QUEUE);
     stack.click("[data-test='open-project']", "");
     stack.click("button", "Continue where you left off");
-    stack.wait_for(
-        "the Queue tab",
-        "T.all('.kind-tab').some(e => e.textContent.includes('Queue'))",
-    );
-    stack.click(".kind-tab", "Queue");
+    stack.open_queue_tab();
     stack.wait_for(
         "the SQL rule's header",
         &format!("T.count('.queue-hdr[data-rule={}]') > 0", js_str(SQL_RULE)),

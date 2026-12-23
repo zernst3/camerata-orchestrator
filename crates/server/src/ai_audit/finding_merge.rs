@@ -336,7 +336,7 @@ pub(super) const PLACEHOLDER_SEVERITY_CEILING: &str = "low";
 
 /// The floor rule about committed secret-bearing files (`.env.production`, key files): a secret
 /// rule with no value shape of its own.
-pub(super) const SECRET_FILE_RULE: &str = "SEC-NO-SECRET-FILE-1";
+pub(super) const SECRET_FILE_RULE: &str = crate::onboard::audit::SECRET_FILE_RULE;
 
 /// Whether `rule_id` is one of the secret rules: a rule the secrets crate detects values for, or
 /// the secret-file rule. NOT every `SEC-` rule: the prefix also covers injection, transport and
@@ -951,6 +951,8 @@ pub(super) fn structural_objects(f: &Finding) -> std::collections::HashSet<Strin
 /// [`root_cause_credential_identities`], which is why they must be excluded here as well and not
 /// only while the merge stages run.
 pub const BOOKKEEPING_CAPTURE_KEYS: &[&str] = &[
+    // The place a copied fix text was written for: true of every copy of one row.
+    crate::report_export::heading_fix::WRITTEN_FOR_CAPTURE,
     crate::onboard::PRODUCED_TIER_CAPTURE,
     crate::report_export::CARRIED_FROM_CAPTURE,
     // The sentence a severity bound or verdict leaves when it moves a severity. The AI tier writes

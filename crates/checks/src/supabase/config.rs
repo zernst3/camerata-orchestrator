@@ -20,30 +20,23 @@ use std::collections::BTreeSet;
 /// Never panics: malformed TOML, a missing `[api]` table, or an empty/absent `schemas` array
 /// all fall back to the default set.
 pub fn parse_exposed_schemas(config_toml: &str) -> BTreeSet<String> {
+    named_exposed_schemas(config_toml).unwrap_or_else(default_schemas)
+}
+
+/// The schemas a `supabase/config.toml` names itself in `[api].schemas`, or `None` when it names
+/// none (malformed TOML, no `[api]` table or an empty list), so that nothing is known from it.
+pub(super) fn named_exposed_schemas(config_toml: &str) -> Option<BTreeSet<String>> {
     // Behind the depth check (#990): a config nested too deep to parse safely is treated like a
     // malformed one (the scan's file walk lists it as not read, so it never reaches here there).
-    let value = match camerata_ai_detect::toml_guard::parse_table(config_toml) {
-        Ok(table) => toml::Value::Table(table),
-        Err(_) => return default_schemas(),
-    };
-    let schemas = value
-        .get("api")
-        .and_then(|api| api.get("schemas"))
-        .and_then(|s| s.as_array());
-    match schemas {
-        Some(arr) => {
-            let set: BTreeSet<String> = arr
-                .iter()
-                .filter_map(|v| v.as_str().map(str::to_string))
-                .collect();
-            if set.is_empty() {
-                default_schemas()
-            } else {
-                set
-            }
-        }
-        None => default_schemas(),
-    }
+    let table = camerata_ai_detect::toml_guard::parse_table(config_toml).ok()?;
+    let schemas: BTreeSet<String> = table
+        .get("api")?
+        .get("schemas")?
+        .as_array()?
+        .iter()
+        .filter_map(|v| v.as_str().map(str::to_string))
+        .collect();
+    (!schemas.is_empty()).then_some(schemas)
 }
 
 fn default_schemas() -> BTreeSet<String> {

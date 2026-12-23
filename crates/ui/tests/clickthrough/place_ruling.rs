@@ -49,7 +49,8 @@ fn open_the_rule_of(stack: &Stack, site: &Value) -> String {
 /// carried, and what its "+N also match" chip and Decision cell say.
 fn row_of_rule(stack: &Stack, sub: &str, place: &str) -> (bool, String, String) {
     let row = format!(
-        "[...document.querySelectorAll('.site-row[data-node=\"{}\"]')].find(r => \
+        "[...document.querySelectorAll('.site-row')].find(r => \
+         r.querySelector('.site-loc[data-node=\"{}\"]') && \
          (r.querySelector('.col-loc')||{{textContent:''}}).textContent.includes({}))",
         token(sub),
         support::js_str(place)
@@ -247,6 +248,10 @@ fn false_positive_for_the_whole_place_on_a_held_head_rules_on_the_head_by_name()
     let model = Model::load();
     let stack = Stack::open(Seed::HeldMediumCarrier);
     let (carrier, carried, place) = the_place(&model);
+    stack.wait_for(
+        "the Medium head to be held",
+        "/Held 1\\b/.test(T.text('.review-strip'))",
+    );
     assert_eq!(stack.strip().held, 1, "the Medium head is held");
     let head_key = key_of_row(
         &stack.api,
@@ -487,6 +492,10 @@ fn confirmed_on_a_held_carrier_that_carries_a_merged_duplicate_writes_its_own_ru
     let model = Model::load();
     let stack = Stack::open(Seed::HeldCarrier);
     let (carrier, carried, place) = the_place(&model);
+    stack.wait_for(
+        "the critical carrier to be held",
+        "/Held 1\\b/.test(T.text('.review-strip'))",
+    );
     assert_eq!(stack.strip().held, 1, "the critical carrier is held");
     assert_eq!(stack.gate_held().len(), 1, "the gate holds it");
 
@@ -495,7 +504,8 @@ fn confirmed_on_a_held_carrier_that_carries_a_merged_duplicate_writes_its_own_ru
     let carrier_sub = open_the_rule_of(&stack, &carrier);
     let carried_sub = open_the_rule_of(&stack, &carried);
     stack.js(&format!(
-        "[...document.querySelectorAll('.site-row[data-node=\"{}\"] .col-loc')].find(e => \
+        "[...document.querySelectorAll('.site-row .site-loc[data-node=\"{}\"]')].map(e => \
+         e.closest('.col-loc')).find(e => \
          e.textContent.includes({})).click()",
         token(&carried_sub),
         support::js_str(&place)
@@ -527,7 +537,8 @@ fn confirmed_on_a_held_carrier_that_carries_a_merged_duplicate_writes_its_own_ru
     let (_, chip, _) = row_of_rule(&stack, &carrier_sub, &place);
     assert!(chip.contains("also match"), "{chip}");
     stack.js(&format!(
-        "[...document.querySelectorAll('.site-row[data-node=\"{}\"] .col-loc')].find(e => \
+        "[...document.querySelectorAll('.site-row .site-loc[data-node=\"{}\"]')].map(e => \
+         e.closest('.col-loc')).find(e => \
          e.textContent.includes({})).click()",
         token(&carrier_sub),
         support::js_str(&place)
@@ -558,7 +569,9 @@ fn confirmed_on_a_held_carrier_that_carries_a_merged_duplicate_writes_its_own_ru
         "T.count('.export-clear .btn-run') === 1",
     );
     assert_eq!(stack.js("T.count('.export-blocked')").as_u64(), Some(0));
-    // The strip's counts are a read of their own: they can land after the gate's.
+    // The strip and the export gate are two reads fired by the same refresh, and either can land
+    // first. The server agrees on both (one gate), so wait for the strip to catch up before
+    // asserting on it (#1385).
     stack.wait_for(
         "the held count to clear",
         "!/Held [1-9]/.test(T.text('.review-strip'))",
@@ -622,6 +635,10 @@ fn confirmed_on_a_held_head_with_an_open_rule_writes_two_records_and_undo_takes_
     let model = Model::load();
     let stack = Stack::open(Seed::HeldCarrier);
     let (carrier, carried, place) = the_place(&model);
+    stack.wait_for(
+        "the critical head to be held",
+        "/Held 1\\b/.test(T.text('.review-strip'))",
+    );
     assert_eq!(stack.strip().held, 1);
     let (site_before, place_before) = confirmed_counts(&stack);
     press_confirmed_on_the_carrier(&stack, &carrier, &place);
@@ -686,6 +703,10 @@ fn confirmed_on_a_non_critical_held_head_shows_no_apply_to_them_too_offer() {
     let model = Model::load();
     let stack = Stack::open(Seed::HeldMediumCarrier);
     let (carrier, _, place) = the_place(&model);
+    stack.wait_for(
+        "the Medium head to be held",
+        "/Held 1\\b/.test(T.text('.review-strip'))",
+    );
     assert_eq!(stack.strip().held, 1);
     let head_key = key_of_row(
         &stack.api,
@@ -831,7 +852,8 @@ fn confirmed_on_a_held_critical_place_that_carries_a_merged_duplicate_clears_the
     let (other_rule, other_sub) = subs.iter().find(|(r, _)| *r != head_rule).cloned().unwrap();
     let click_row = |sub: &str| {
         stack.js(&format!(
-            "[...document.querySelectorAll('.site-row[data-node=\"{}\"] .col-loc')].find(e => \
+            "[...document.querySelectorAll('.site-row .site-loc[data-node=\"{}\"]')].map(e => \
+         e.closest('.col-loc')).find(e => \
              e.textContent.includes({})).click()",
             token(sub),
             support::js_str(place)
@@ -969,11 +991,7 @@ fn a_finding_added_after_the_screen_loaded_refuses_the_decision_and_refreshes_th
         toast.contains("This place changed since you opened it: 1 row added."),
         "{toast}"
     );
-    assert_eq!(
-        stack.js("T.count('.queue-reason-prompt')").as_u64(),
-        Some(0),
-        "the prompt is closed"
-    );
+    stack.wait_reads("the prompt to close", "T.count('.queue-reason-prompt')", 0);
     assert_eq!(
         stack.store("decisions")["decisions"]
             .as_array()

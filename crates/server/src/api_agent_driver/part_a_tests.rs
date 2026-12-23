@@ -697,6 +697,52 @@ fn jail_denies_write_through_in_worktree_symlink() {
     let _ = std::fs::remove_dir_all(&base);
 }
 
+/// The write tool on a worktree whose repository carries links: a link to a file that does not
+/// exist yet is refused (writing through it would create the file outside), a link to a protected
+/// folder does not hide the folder from the path rules, and a link inside the worktree works.
+#[cfg(unix)]
+#[test]
+fn a_write_through_a_link_is_judged_by_where_it_lands() {
+    use std::os::unix::fs::symlink;
+    let dir = tempfile::tempdir().unwrap();
+    let base = std::fs::canonicalize(dir.path()).unwrap();
+    let (wt, outside) = (base.join("worktree"), base.join("outside"));
+    for folder in [&wt.join("src"), &wt.join(".camerata"), &outside] {
+        std::fs::create_dir_all(folder).unwrap();
+    }
+    symlink(outside.join("created"), wt.join("notes.txt")).unwrap();
+    symlink(".camerata", wt.join("tools")).unwrap();
+    symlink("src", wt.join("source")).unwrap();
+
+    let role = all_rules_role();
+    let driver = ApiAgentDriver::new(Arc::new(StubCompleter("x".into())), "stub", wt.clone())
+        .with_rule_subset(role.rule_subset.clone());
+    let write = |path: &str| {
+        let inv = ToolInvocation {
+            id: "w1".to_string(),
+            name: GATED_WRITE.to_string(),
+            input: serde_json::json!({ "path": path, "content": "made-up content" }),
+        };
+        execute_gated_write(&driver, &role, &inv)
+    };
+
+    let (said, denial) = write("notes.txt");
+    assert!(denial.is_some(), "{said}");
+    assert!(!outside.join("created").exists());
+
+    let (said, denial) = write("tools/checks.toml");
+    assert!(denial.is_some(), "{said}");
+    assert!(
+        said.starts_with("DENIED by SEC-NO-CAMERATA-CONFIG-1"),
+        "{said}"
+    );
+    assert!(!wt.join(".camerata/checks.toml").exists());
+
+    let (said, denial) = write("source/new.rs");
+    assert!(denial.is_none(), "{said}");
+    assert!(wt.join("src/new.rs").is_file());
+}
+
 // ── tool normalization ─────────────────────────────────────────────────────
 
 #[test]

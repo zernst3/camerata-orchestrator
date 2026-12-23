@@ -123,9 +123,7 @@ pub fn build_triage_log(
             *tally.reasons.entry(reason).or_insert(0) += 1;
             continue;
         }
-        let chosen = chosen_options
-            .get(&f.rule_id.to_ascii_uppercase())
-            .map(String::as_str);
+        let chosen = crate::run_options::of(chosen_options, &f.repo, &f.rule_id);
         let disposition = classify(f, wire);
         let severity = crate::severity_bounds::bounded_severity(f, corpus);
         let bucket = crate::report_export::effective_bucket_with(

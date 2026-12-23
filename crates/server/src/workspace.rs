@@ -12,6 +12,7 @@
 //! `x-access-token` URL, and the persisted `origin` is rewritten to the tokenless URL
 //! so the secret never lands in `.git/config` on disk.
 
+use camerata_process_tree::TreeCommand;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -150,14 +151,24 @@ pub fn git_vars_to_remove(mode: GitEnv, ambient: impl Iterator<Item = String>) -
 /// Arguments that stop git running a command the repository's own configuration names when it
 /// inspects the working tree. A checkout handed to Camerata (a client's folder, linked rather
 /// than cloned) carries its own `.git/config`, and `core.fsmonitor` there is an executable git
-/// runs on `git status` and other index refreshes. Passed before the subcommand on every git
-/// Camerata runs inside a checkout.
-pub const GIT_NO_REPO_COMMANDS: [&str; 2] = ["-c", "core.fsmonitor=false"];
+/// runs on `git status` and other index refreshes. `log.showSignature` and
+/// `merge.verifySignatures` start the signature program it names, on a log or a merge. Passed
+/// before the subcommand on every git Camerata runs inside a checkout.
+pub const GIT_NO_REPO_COMMANDS: [&str; 6] = [
+    "-c",
+    "core.fsmonitor=false",
+    "-c",
+    "log.showSignature=false",
+    "-c",
+    "merge.verifySignatures=false",
+];
 
-/// THE ONE way this crate starts `git`: in `cwd`, killed if the future is dropped
-/// (ARCH-RESOURCE-LIFECYCLE-1), with the repository-redirecting variables removed
-/// ([`REPO_REDIRECTING_VARS`], and `GIT_CONFIG*` per [`GitEnv`]) and `GIT_OPTIONAL_LOCKS=0` so a
-/// read never takes the index lock.
+/// THE ONE way this crate starts `git`: in `cwd`, with the repository-redirecting variables removed
+/// ([`REPO_REDIRECTING_VARS`], and `GIT_CONFIG*` per [`GitEnv`]), without the filter commands the
+/// repository's own configuration defines ([`crate::client_source::own_filters`]) and with
+/// `GIT_OPTIONAL_LOCKS=0` so a read never takes the index lock. Every caller starts it through the
+/// process tree (`output_tree`, #867), so a dropped future kills git and everything it started (a
+/// remote helper, ssh, a credential helper, a hook) (ARCH-RESOURCE-LIFECYCLE-1).
 pub fn git_command(cwd: Option<&Path>, mode: GitEnv) -> Command {
     let mut cmd = Command::new("git");
     cmd.args(GIT_NO_REPO_COMMANDS);
@@ -167,8 +178,13 @@ pub fn git_command(cwd: Option<&Path>, mode: GitEnv) -> Command {
     for name in git_vars_to_remove(mode, std::env::vars().map(|(k, _)| k)) {
         cmd.env_remove(name);
     }
+    if let Some(dir) = cwd {
+        for (arg, variable, value) in crate::client_source::own_filters::for_system_git(dir) {
+            cmd.arg(arg).env(variable, value);
+        }
+    }
+    camerata_api_types::claude_cli::scrub_credentials_env(cmd.as_std_mut());
     cmd.env("GIT_OPTIONAL_LOCKS", "0");
-    cmd.kill_on_drop(true);
     #[cfg(test)]
     test_seams::on_command(&mut cmd, mode);
     cmd
@@ -203,6 +219,17 @@ pub(crate) mod test_seams {
     pub(crate) fn rewrite_remote(from: &str, to: &str) -> RewriteGuard {
         INSTEAD_OF.with(|r| r.borrow_mut().push((from.to_string(), to.to_string())));
         RewriteGuard
+    }
+
+    /// Where this thread's rewrites send `address`, as git picks one: the longest that matches.
+    pub(crate) fn answered_at(address: &str) -> Option<String> {
+        INSTEAD_OF.with(|r| {
+            r.borrow()
+                .iter()
+                .filter(|(from, _)| address.starts_with(from.as_str()))
+                .max_by_key(|(from, _)| from.len())
+                .map(|(from, to)| format!("{to}{}", &address[from.len()..]))
+        })
     }
 
     pub(crate) struct RewriteGuard;
@@ -269,7 +296,7 @@ pub(crate) async fn git(
 ) -> std::io::Result<std::process::Output> {
     let mut cmd = git_command(cwd, GitEnv::Network);
     cmd.args(args);
-    cmd.output().await
+    cmd.output_tree().await
 }
 
 pub(crate) fn stderr_of(out: &std::process::Output) -> String {
@@ -450,8 +477,8 @@ pub async fn clone_or_pull(root: &Path, repo: &str, token: &str) -> RepoCheckout
     if is_git_repo(&dir) {
         // Fetch from the authenticated URL and fast-forward only (never clobber local
         // work; a dirty/diverged tree just stays as-is and is reported).
-        let _ = git(Some(&dir), &["fetch", "--prune", &authed]).await;
-        let _ = git(Some(&dir), &["merge", "--ff-only", "FETCH_HEAD"]).await;
+        let _ = git_network_step(&dir, &["fetch", "--prune"], &authed, &[]).await;
+        let _ = git_without_own_programs(&dir, &["merge", "--ff-only", "FETCH_HEAD"]).await;
         return checkout_status(root, repo).await;
     }
 
@@ -705,7 +732,12 @@ pub async fn detect_origin(path: &Path) -> Result<String, OriginError> {
     let dir = path.to_path_buf();
     tokio::task::spawn_blocking(move || detect_origin_blocking(&dir))
         .await
-        .map_err(|e| OriginError::Git(format!("the origin read stopped: {e}")))?
+        .map_err(|e| {
+            OriginError::Git(format!(
+                "the origin read stopped: {}",
+                crate::crash_text::of_join(&e)
+            ))
+        })?
 }
 
 /// [`detect_origin`] on the calling thread, for a caller that is not async.
@@ -955,7 +987,12 @@ pub async fn repo_resolution(
                 let (at, name) = (root.clone(), repo.to_string());
                 let same = tokio::task::spawn_blocking(move || root_is_repo_blocking(&at, &name))
                     .await
-                    .unwrap_or_else(|e| Err(format!("the origin read stopped: {e}")));
+                    .unwrap_or_else(|e| {
+                        Err(format!(
+                            "the origin read stopped: {}",
+                            crate::crash_text::of_join(&e)
+                        ))
+                    });
                 return match same {
                     Ok(()) => RepoResolution::not_root(repo, path_str, &root),
                     Err(why) => RepoResolution::on_disk(repo, Some(path_str), false, why),
@@ -1035,6 +1072,212 @@ pub async fn apply_local_and_push(
     .await
 }
 
+/// [`git`] for a step that writes in a folder that may be a client's: the hooks do not run, and a
+/// commit is not signed when the repository's own configuration chooses the signing program. A
+/// signing program the operator set up for the whole machine is still used.
+async fn git_without_own_programs(
+    dir: &Path,
+    args: &[&str],
+) -> std::io::Result<std::process::Output> {
+    let (off, _) = own_programs_off(dir).await?;
+    git_command(Some(dir), GitEnv::Network)
+        .args(off)
+        .args(args)
+        .output_tree()
+        .await
+}
+
+/// The settings that switch off, for a git command in `dir`, the programs its own configuration
+/// names, and the names of the settings that configuration holds. `Err` when the folder keeps its
+/// files elsewhere.
+async fn own_programs_off(dir: &Path) -> std::io::Result<(Vec<&'static str>, Vec<String>)> {
+    let own = own_settings(dir).await?;
+    if own.iter().any(|name| name == "core.worktree") {
+        files_are_in(dir).await?;
+    }
+    let mut off = vec!["-c", "core.hooksPath=/dev/null"];
+    if own.iter().any(|name| name.starts_with("gpg.")) {
+        off.extend(["-c", "commit.gpgSign=false"]);
+    }
+    // The clean-up git starts after a step asks this program what to keep.
+    if own.iter().any(|name| name == "gc.recentobjectshook") {
+        off.extend(["-c", "maintenance.auto=false"]);
+    }
+    Ok((off, own))
+}
+
+/// The names of the settings the repository's own configuration holds: its `config`, its
+/// `config.worktree` and every file those include. Git writes the section and the last part of a
+/// name in lower case.
+async fn own_settings(dir: &Path) -> std::io::Result<Vec<String>> {
+    let out = git(
+        Some(dir),
+        &[
+            "config",
+            "--list",
+            "--name-only",
+            "--show-scope",
+            "--includes",
+            "-z",
+        ],
+    )
+    .await?;
+    if !out.status.success() {
+        return Err(std::io::Error::other(format!(
+            "the folder's git configuration could not be read: {}",
+            stderr_of(&out)
+        )));
+    }
+    let listed = String::from_utf8_lossy(&out.stdout);
+    let mut fields = listed.split('\0');
+    let mut own = Vec::new();
+    while let (Some(scope), Some(name)) = (fields.next(), fields.next()) {
+        if matches!(scope, "local" | "worktree") {
+            own.push(name.to_string());
+        }
+    }
+    Ok(own)
+}
+
+/// `Ok` when git would write the files of the repository at `dir` into `dir`. A repository's own
+/// `core.worktree` can name any folder of the machine.
+async fn files_are_in(dir: &Path) -> std::io::Result<()> {
+    let out = git(Some(dir), &["rev-parse", "--show-toplevel"]).await?;
+    let top = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    let same = matches!(
+        (std::fs::canonicalize(&top), std::fs::canonicalize(dir)),
+        (Ok(top), Ok(dir)) if top == dir
+    );
+    if out.status.success() && same {
+        return Ok(());
+    }
+    Err(std::io::Error::other(
+        "the folder's own git configuration (core.worktree) keeps its files in another folder, so \
+         the step was not run",
+    ))
+}
+
+/// Settings for a step that talks to the remote. No sign-in program, no push signing, no program
+/// that lists a borrowed object store, no submodule (git runs those with their own configuration
+/// and hooks) and no second download address. The address carries all the sign-in a step needs.
+const NETWORK_STEP_SETTINGS: [&str; 18] = [
+    "-c",
+    "credential.helper=",
+    "-c",
+    "core.askPass=",
+    "-c",
+    "core.sshCommand=ssh",
+    "-c",
+    "push.gpgSign=false",
+    "-c",
+    "core.alternateRefsCommand=",
+    "-c",
+    "fetch.recurseSubmodules=false",
+    "-c",
+    "submodule.recurse=false",
+    "-c",
+    "push.recurseSubmodules=no",
+    "-c",
+    "fetch.bundleURI=",
+];
+
+/// The `http.*` settings a folder may bring: sizes, times and what is sent along. Any other
+/// decides which server gets the sign-in or how it is checked.
+const HARMLESS_HTTP_SETTINGS: [&str; 9] = [
+    "extraheader",
+    "lowspeedlimit",
+    "lowspeedtime",
+    "maxrequests",
+    "minsessions",
+    "noepsv",
+    "postbuffer",
+    "useragent",
+    "version",
+];
+
+/// The first of `own` that decides how a connection is made.
+fn own_connection_setting(own: &[String]) -> Option<&str> {
+    own.iter().map(String::as_str).find(|name| {
+        name.starts_with("http.")
+            && name
+                .rsplit('.')
+                .next()
+                .is_some_and(|last| !HARMLESS_HTTP_SETTINGS.contains(&last))
+    })
+}
+
+/// The transports git may use in a network step, for the step's own address and for any other the
+/// folder brings up. None of them starts a program the folder names.
+pub(crate) const STEP_TRANSPORTS: &str = "https";
+
+/// Where a step for `address` goes and the transports git may use for it: the address itself, by
+/// [`STEP_TRANSPORTS`]. A test's remote is a folder or a local server.
+fn network_target(address: &str) -> (String, &'static str) {
+    #[cfg(test)]
+    if let Some(to) = test_seams::answered_at(address) {
+        return (to, "https:http:file");
+    }
+    (address.to_string(), STEP_TRANSPORTS)
+}
+
+/// A fetch, a pull or a push (`step`) with `address`, then `refs`: every step whose address holds
+/// a sign-in goes through here. No program of the repository runs, the step goes to that address
+/// and to no other, and the folder's log of ref changes records it by a fixed name: git would
+/// otherwise write the step's arguments there, the address among them.
+async fn git_network_step(
+    dir: &Path,
+    step: &[&str],
+    address: &str,
+    refs: &[&str],
+) -> std::io::Result<std::process::Output> {
+    let (off, own) = own_programs_off(dir).await?;
+    if let Some(name) = own_connection_setting(&own) {
+        return Err(std::io::Error::other(format!(
+            "the folder's own git configuration sets {name}, which decides how the connection to \
+             GitHub is made, so the step was not run. Remove it there, or set it in your own git \
+             configuration (git config --global)."
+        )));
+    }
+    let (target, transports) = network_target(address);
+    let mut cmd = git_command(Some(dir), GitEnv::Network);
+    cmd.args(off);
+    // Git follows the longest rewrite rule that matches, and none is longer than the address.
+    for rule in ["insteadOf", "pushInsteadOf"] {
+        cmd.arg("-c").arg(format!("url.{target}.{rule}={address}"));
+    }
+    cmd.args(NETWORK_STEP_SETTINGS)
+        .args(step)
+        .arg(address)
+        .args(refs)
+        .env("GIT_ALLOW_PROTOCOL", transports)
+        // A partial clone would fetch the objects it left out from a remote its configuration names.
+        .env("GIT_NO_LAZY_FETCH", "1")
+        .env("GIT_REFLOG_ACTION", "camerata")
+        .output_tree()
+        .await
+}
+
+/// Create the Camerata-managed `branch` at HEAD and switch to it, or switch to it when it exists.
+async fn create_managed_branch(dir: &Path, branch: &str) -> anyhow::Result<()> {
+    let created = git_without_own_programs(dir, &["checkout", "-b", branch]).await?;
+    if created.status.success() {
+        return Ok(());
+    }
+    let switched = git_without_own_programs(dir, &["checkout", branch]).await?;
+    if switched.status.success() {
+        return Ok(());
+    }
+    anyhow::bail!("git checkout {branch}: {}", stderr_of(&switched))
+}
+
+/// Whether `full`, or a folder on the way to it from `root`, is a link: a write there would land
+/// somewhere else, possibly outside the repository.
+fn crosses_a_link(root: &Path, full: &Path) -> bool {
+    full.ancestors()
+        .take_while(|at| *at != root)
+        .any(|at| std::fs::symlink_metadata(at).is_ok_and(|m| m.file_type().is_symlink()))
+}
+
 /// Apply governance files into the repo's LOCAL clone, with optional escalation. This is the
 /// staged primitive behind the Rules-page "Emit rules locally" cascade (each level requires
 /// the previous):
@@ -1091,11 +1334,19 @@ pub async fn apply_local(
     // Only switch to the managed branch when the caller wants the emit committed there. Without
     // it, the files land on whatever branch is currently checked out, uncommitted.
     if do_branch {
-        create_branch_at(dir, branch).await?;
+        // The folder may be a client's, so nothing it brings is started: not a hook, not the
+        // signing program its configuration names.
+        create_managed_branch(dir, branch).await?;
     }
     // Write the governance files into the working copy, creating parent dirs as needed.
     for (rel, content) in files {
         let full = dir.join(rel);
+        if crosses_a_link(dir, &full) {
+            anyhow::bail!(
+                "{repo}: {rel} is a link in this repository, or is in a linked folder, so it was \
+                 not written. Replace the link with a real file or folder and try again."
+            );
+        }
         if let Some(parent) = full.parent() {
             tokio::fs::create_dir_all(parent)
                 .await
@@ -1114,13 +1365,13 @@ pub async fn apply_local(
         let rels: Vec<&str> = files.iter().map(|(rel, _)| rel.as_str()).collect();
         let mut add_args: Vec<&str> = vec!["add", "--"];
         add_args.extend_from_slice(&rels);
-        let add = git(Some(dir), &add_args).await?;
+        let add = git_without_own_programs(dir, &add_args).await?;
         if !add.status.success() {
             anyhow::bail!("git add: {}", stderr_of(&add));
         }
         let mut commit_args: Vec<&str> = vec!["commit", "-m", commit_msg, "--"];
         commit_args.extend_from_slice(&rels);
-        let commit = git(Some(dir), &commit_args).await?;
+        let commit = git_without_own_programs(dir, &commit_args).await?;
         if !commit.status.success() {
             let err = stderr_of(&commit);
             let out = String::from_utf8_lossy(&commit.stdout);
@@ -1145,19 +1396,30 @@ pub async fn apply_local(
         // stale remote one left by a prior Apply, so an ordinary push is rejected non-fast-forward.
         // Force-pushing makes origin mirror the freshly regenerated branch, which is exactly the
         // intent. It only ever touches `camerata/onboard-governance`, never the repo's own branches.
-        let push = git(
-            Some(dir),
-            &[
-                "push",
-                "--force",
-                "--set-upstream",
-                &authed_url(repo, token),
-                branch,
-            ],
+        let push = git_network_step(
+            dir,
+            &["push", "--force"],
+            &authed_url(repo, token),
+            &[branch],
         )
         .await?;
         if !push.status.success() {
             anyhow::bail!("git push {branch}: {}", stderr_of(&push));
+        }
+        // The branch follows its namesake on origin. `--set-upstream` would record the address
+        // of the push instead.
+        for (key, value) in [
+            ("remote", "origin".to_string()),
+            ("merge", format!("refs/heads/{branch}")),
+        ] {
+            let set = git(
+                Some(dir),
+                &["config", &format!("branch.{branch}.{key}"), &value],
+            )
+            .await?;
+            if !set.status.success() {
+                anyhow::bail!("git config branch.{branch}.{key}: {}", stderr_of(&set));
+            }
         }
     }
     Ok(dir.to_string_lossy().into_owned())
@@ -2117,7 +2379,7 @@ pub async fn commit_merge_with_message(dir: &Path, message: &str) -> anyhow::Res
 /// `origin/<branch>` ref is current before the merge. No fast-forward of any local branch.
 pub async fn fetch_branch(dir: &Path, repo: &str, branch: &str, token: &str) -> anyhow::Result<()> {
     require_github_repo(repo)?;
-    let out = git(Some(dir), &["fetch", &authed_url(repo, token), branch]).await?;
+    let out = git_network_step(dir, &["fetch"], &authed_url(repo, token), &[branch]).await?;
     if out.status.success() {
         return Ok(());
     }
@@ -2131,13 +2393,11 @@ pub async fn fetch_branch(dir: &Path, repo: &str, branch: &str, token: &str) -> 
 /// touches the working tree or any local branch — a pure network refresh.
 pub async fn fetch_all(dir: &Path, repo: &str, token: &str) -> anyhow::Result<String> {
     require_github_repo(repo)?;
-    let out = git(
-        Some(dir),
-        &[
-            "fetch",
-            &authed_url(repo, token),
-            "+refs/heads/*:refs/remotes/origin/*",
-        ],
+    let out = git_network_step(
+        dir,
+        &["fetch"],
+        &authed_url(repo, token),
+        &["+refs/heads/*:refs/remotes/origin/*"],
     )
     .await?;
     if out.status.success() {
@@ -2150,8 +2410,12 @@ pub async fn fetch_all(dir: &Path, repo: &str, token: &str) -> anyhow::Result<St
     anyhow::bail!("git fetch --all: {}", stderr_of(&out));
 }
 
+/// What [`commit_all`] answers when the working tree held nothing to commit.
+pub(crate) const NOTHING_TO_COMMIT: &str = "nothing to commit: working tree clean";
+
 /// Stage all changes with `git add -A` then commit with `message`. Returns the
-/// commit output (or a "nothing to commit" notice if the tree was already clean).
+/// commit output, or [`NOTHING_TO_COMMIT`] if the tree was already clean: a caller that needs
+/// work to have been done must check for it, this is not a failure here.
 pub async fn commit_all(dir: &Path, message: &str) -> anyhow::Result<String> {
     let add = git(Some(dir), &["add", "-A"]).await?;
     if !add.status.success() {
@@ -2165,7 +2429,7 @@ pub async fn commit_all(dir: &Path, message: &str) -> anyhow::Result<String> {
     let err = stderr_of(&commit);
     let stdout = String::from_utf8_lossy(&commit.stdout);
     if err.contains("nothing to commit") || stdout.contains("nothing to commit") {
-        return Ok("nothing to commit — working tree clean".to_string());
+        return Ok(NOTHING_TO_COMMIT.to_string());
     }
     anyhow::bail!("git commit: {err}");
 }
@@ -2225,7 +2489,7 @@ pub async fn set_origin(dir: &Path, repo: &str) -> anyhow::Result<()> {
 pub async fn snapshot_worktree(dir: &Path, task: &str) -> anyhow::Result<Option<String>> {
     let msg = format!("camerata: snapshot {task}");
     match commit_all(dir, &msg).await {
-        Ok(out) if out.contains("nothing to commit") => Ok(None),
+        Ok(out) if out == NOTHING_TO_COMMIT => Ok(None),
         Ok(out) => {
             // Extract the short SHA from the commit output (git prints e.g. "[branch abc1234] ...")
             let sha = out
@@ -2239,7 +2503,7 @@ pub async fn snapshot_worktree(dir: &Path, task: &str) -> anyhow::Result<Option<
 }
 
 /// Push `branch` to origin using an authenticated transient URL (token never lands
-/// in `.git/config`).
+/// in `.git/config`), without the repository's own programs (`tests/network_steps.rs`).
 ///
 /// Who calls it:
 /// - Operator actions: the Git settings push (`routes/settings_git.rs`), opening a PR for a
@@ -2275,7 +2539,7 @@ pub async fn push_branch(
     }
     require_github_repo(repo)?;
     camerata_api_types::uow::validate_repo_name(repo).map_err(|e| anyhow::anyhow!(e))?;
-    let out = git(Some(dir), &["push", &authed_url(repo, token), branch]).await?;
+    let out = git_network_step(dir, &["push"], &authed_url(repo, token), &[branch]).await?;
     if out.status.success() {
         return Ok(());
     }
@@ -2291,9 +2555,11 @@ pub async fn pull_branch(
 ) -> anyhow::Result<String> {
     require_github_repo(repo)?;
     camerata_api_types::uow::validate_repo_name(repo).map_err(|e| anyhow::anyhow!(e))?;
-    let out = git(
-        Some(dir),
-        &["pull", "--ff-only", &authed_url(repo, token), branch],
+    let out = git_network_step(
+        dir,
+        &["pull", "--ff-only"],
+        &authed_url(repo, token),
+        &[branch],
     )
     .await?;
     if out.status.success() {
@@ -2374,7 +2640,7 @@ pub async fn ship(
         anyhow::bail!("{repo} is not cloned yet");
     }
     // 1. Push the branch using the authenticated URL (token stays out of config).
-    let push = git(Some(&dir), &["push", &authed_url(repo, token), branch]).await?;
+    let push = git_network_step(&dir, &["push"], &authed_url(repo, token), &[branch]).await?;
     if !push.status.success() {
         anyhow::bail!("git push {branch}: {}", stderr_of(&push));
     }

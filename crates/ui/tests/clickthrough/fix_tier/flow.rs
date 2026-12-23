@@ -43,6 +43,7 @@
 
 use std::collections::BTreeMap;
 use std::io::Read;
+use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
@@ -50,7 +51,7 @@ use serde_json::{json, Value};
 use super::script::{PullRequestEnd, Script};
 use super::seed::shop_project;
 use super::shop_planted::{self, PROJECT, REPOSITORIES};
-use super::support::{get_json, js_str, Screen, Seed, Stack};
+use super::support::{get_json, js_str, Screen, Seed, Stack, INSPECTION};
 
 /// How long a step waits for what the flow says it shows: the harness's own patience with a page.
 const STEP_PATIENCE: Duration = Duration::from_secs(30);
@@ -60,11 +61,7 @@ const BUDGET: &str = "50";
 
 /// Where the shop project lands when it is opened: its Inspection tab, on the results of the
 /// sealed inspection (the seed saved them as the project's onboarding draft).
-const LANDING: Screen = Screen {
-    tab: "Inspection",
-    shows: (".onboard-title", "Inspection"),
-    boot_reads: &["/api/inspections", "/api/corpus-rules"],
-};
+const LANDING: Screen = INSPECTION;
 
 // ── The steps and who builds them ─────────────────────────────────────────────────────────
 
@@ -758,6 +755,53 @@ fn the_fix_package_stops_the_walk_until_its_issue_decides_it() {
     the_fix_package_is_the_samples(&stack, "no project");
 }
 
+/// Wait for the pair the test below needs: the first label holding "high" is the severity filter
+/// **2 high**, not the label **high** itself. The results' export panel, which
+/// [`open_the_sealed_results`] waits for, can show before the filters are drawn.
+fn wait_for_the_pair(stack: &Stack, limit: Duration) {
+    stack.wait_reads_within(
+        "the severity filter \"2 high\" ahead of the label \"high\"",
+        "T.find('label', 'high').textContent.trim()",
+        "2 high",
+        limit,
+    );
+}
+
+/// The pair is waited for while it is not drawn yet, and missed when it is really gone. The page
+/// takes the severity filter away: first for 60 of its own frames, then for good.
+#[test]
+fn the_pair_is_waited_for_when_it_draws_late_and_missed_when_it_is_gone() {
+    let stack = Stack::open_app(Seed::ShopPlanted);
+    open_the_sealed_results(&stack);
+    wait_for_the_pair(&stack, STEP_PATIENCE);
+    let first = "(T.find('label', 'high') || { textContent: '' }).textContent.trim()";
+
+    let drawn_late = "(() => { \
+         const held = T.all('label').filter(e => e.textContent.includes('high')) \
+           .map(e => { const gap = document.createComment(''); e.replaceWith(gap); return [gap, e]; }); \
+         const at = T.frames() + 60; \
+         (function back() { if (T.frames() < at) return requestAnimationFrame(back); \
+           held.forEach(([gap, e]) => gap.replaceWith(e)); })(); \
+         return T.find('label', 'high') ? 'drawn' : 'held back'; })()";
+    assert_eq!(stack.js_string(drawn_late), "held back");
+    wait_for_the_pair(&stack, STEP_PATIENCE);
+
+    let filter = "T.find('label', 'high').remove()";
+    stack.js(filter);
+    // read at once: the script above took the filter away itself
+    assert_ne!(stack.js_string(first), "2 high", "the filter is gone");
+    let said = catch_unwind(AssertUnwindSafe(|| {
+        wait_for_the_pair(&stack, Duration::from_secs(2));
+    }))
+    .expect_err("the pair is gone, so the wait for it must fail");
+    let said = said.downcast_ref::<String>().expect("a message");
+    assert!(
+        said.contains("the severity filter \"2 high\" ahead of the label \"high\"")
+            && said.contains("not \"2 high\""),
+        "the failure names the pair and what it read: {said}"
+    );
+}
+
 /// The walk presses the control named exactly, never a longer one holding its name. Today's
 /// results screen has such a pair: the severity filter **2 high** comes before the label
 /// **high**, so a match on "holds the text" takes the filter.
@@ -766,11 +810,7 @@ fn the_walk_presses_the_control_named_exactly_never_a_longer_one_holding_its_nam
     let stack = Stack::open_app(Seed::ShopPlanted);
     open_the_sealed_results(&stack);
     let walk = Walk { stack: &stack };
-    let first_holding = stack.js_string("T.find('label', 'high').textContent.trim()");
-    assert_eq!(
-        first_holding, "2 high",
-        "the pair this test needs is still on the screen"
-    );
+    wait_for_the_pair(&stack, STEP_PATIENCE);
     walk.gate_exact(START, "label", "high");
     let tagged = |find: &str| {
         let text = stack.js_string(&with_helpers(&format!(

@@ -32,6 +32,9 @@ camerata-secrets = { path = "../secrets" }
 # launch a GATED child `claude -p` (gated_write only, delegate disabled). agent
 # depends only on core + worktracker, so this adds no normal-build cycle.
 camerata-agent = { path = "../agent" }
+# The gateway is itself a member of the lead's process tree: on the lead's stop (SIGTERM) and
+# at the end of its input it stops the trees its delegates run in (#867).
+camerata-process-tree = { path = "../process-tree" }
 rmcp = { version = "1.7", features = ["server", "transport-io"] }
 tokio = { workspace = true }
 serde = { workspace = true }
@@ -51,7 +54,7 @@ tracing = { workspace = true }
 tracing-subscriber = { workspace = true }
 
 [dev-dependencies]
-tokio = { workspace = true, features = ["sync"] }
+tokio = { workspace = true, features = ["sync", "io-util", "time"] }
 # Env-mutating tests use EnvGuard (restore-on-drop) and the workspace-wide
 # `#[serial_test::serial(process_env)]` key (async-safe: held across a test's awaits). This
 # replaced two uncoordinated tokio Mutexes (`ENV_LOCK`, `CLARIFY_ENV_LOCK`) that both guarded

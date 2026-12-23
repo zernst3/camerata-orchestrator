@@ -18,6 +18,8 @@ use std::path::Path;
 use camerata::inspect_cmd::{run_inspect_with_key_presence, InspectArgs};
 use camerata_server::llm::ProjectBackend;
 
+mod tool_lines;
+
 /// Copy the checked-in fixture tree into `dest` (a fresh temp dir), then turn `dest` into a
 /// real one-commit git repo so the scan's provenance capture (`git rev-parse HEAD` etc.)
 /// succeeds. Mirrors `crates/server/tests/e2e_report_pipeline.rs`'s helper of the same name.
@@ -469,45 +471,15 @@ async fn headless_inspect_discloses_when_the_commodity_taint_pass_does_not_run()
         outcome.ledger_summary
     );
 
-    let bytes = std::fs::read(&export_path).expect("read the written export zip");
-    let mut archive =
-        zip::ZipArchive::new(std::io::Cursor::new(bytes)).expect("the export must be a valid zip");
-    let mut findings_json = String::new();
-    {
-        use std::io::Read;
-        let mut f = archive
-            .by_name("json/inspection.json")
-            .expect("the export must contain json/inspection.json");
-        f.read_to_string(&mut findings_json)
-            .expect("json/inspection.json must be valid UTF-8");
-    }
-    let parsed: serde_json::Value =
-        serde_json::from_str(&findings_json).expect("json/inspection.json must be valid JSON");
-    let failed_passes = parsed["summary"]["failed_passes"]
-        .as_array()
-        .expect("json/inspection.json summary must carry a failed_passes array");
-    // The exact rule id(s) the commodity taint layer claims to cover for a Python repo (a
-    // universal id like `SEC-NO-RAW-SQL-CONCAT-1`, a Python-specific one like
-    // `PYTHON-PARAMETERIZED-SQL-1`, or both, depending on the stack-exception mechanism —
-    // see `crates/rules/principles/universal/sec-no-raw-sql-concat-1.toml`'s
-    // `stack_exceptions`) isn't this test's concern; what matters is that AT LEAST ONE
-    // semgrep-covered rule discloses the pass never ran, for EVERY such rule selected this
-    // scan — never silence.
-    let taint_disclosures: Vec<&str> = failed_passes
-        .iter()
-        .filter_map(|v| v.as_str())
-        .filter(|s| s.contains("commodity taint pass"))
-        .collect();
-    assert!(
-        !taint_disclosures.is_empty(),
-        "the exported product must disclose that the commodity taint pass did not run — got \
-         failed_passes: {failed_passes:?}"
-    );
-    for d in &taint_disclosures {
-        // Every such disclosure must say the pass did NOT run, never phrase it as a clean
-        // result — and must name the real reason it couldn't (the forced test-isolation var),
-        // not a vague placeholder.
-        assert!(d.contains("did not run"), "{d}");
-        assert!(d.contains("CAMERATA_DISABLE_SEMGREP"), "{d}");
-    }
+    // The client reads one line about it: that the Semgrep check did NOT run on this repo, never a
+    // clean result, the real reason (this test turned it off) in plain words, and EVERY selected
+    // rule only Semgrep checks by machine, by id. The ids come from the run (its Coverage list).
+    let repo = repo_dir.path().file_name().unwrap().to_str().unwrap();
+    tool_lines::assert_one_line_names_every_rule(
+        &export_path,
+        "Semgrep",
+        repo,
+        "it was turned off for this inspection",
+    )
+    .await;
 }

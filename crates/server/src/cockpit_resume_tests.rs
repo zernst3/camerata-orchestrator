@@ -162,7 +162,7 @@ pub(crate) async fn finished(state: &AppState, id: &str) -> crate::jobs::JobStat
 
 /// The fake `claude` of these rigs plays the engine's scan passes, and a new project runs the
 /// agent finder, so the engine rigs choose the engine finder explicitly.
-fn use_engine_finder(state: &AppState, project_id: &str) {
+pub(crate) fn use_engine_finder(state: &AppState, project_id: &str) {
     let project = state.projects.get(project_id).unwrap();
     state
         .projects
@@ -2494,9 +2494,13 @@ async fn an_inspection_another_build_started_is_started_again_on_this_build() {
     let audits_before = audit_calls(&rig.log);
     assert!(audits_before > 0, "the first scan called the model");
 
-    let restart = run_restart_start(State(rig.state.clone()), Path(rig.run_id.clone()))
-        .await
-        .into_response();
+    let restart = run_restart_start(
+        State(rig.state.clone()),
+        Path(rig.run_id.clone()),
+        axum::extract::Query(Default::default()),
+    )
+    .await
+    .into_response();
     assert_eq!(restart.status(), StatusCode::OK);
     let job_id = body_json(restart).await["job_id"]
         .as_str()
@@ -2541,9 +2545,13 @@ async fn an_inspection_another_build_started_is_started_again_on_this_build() {
         "the saved run is left as it was"
     );
     // A run that is not this project's, or not the app's, is refused with no job.
-    let missing = run_restart_start(State(rig.state.clone()), Path("no-such-run".to_string()))
-        .await
-        .into_response();
+    let missing = run_restart_start(
+        State(rig.state.clone()),
+        Path("no-such-run".to_string()),
+        axum::extract::Query(Default::default()),
+    )
+    .await
+    .into_response();
     assert_eq!(missing.status(), StatusCode::NOT_FOUND);
 }
 

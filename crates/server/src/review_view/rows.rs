@@ -1,7 +1,7 @@
 //! One site row (review UI spec sections 5 and 8): the same row serves the tree, the queue, the
 //! Engine Check card and the detail pane.
 
-use camerata_api_types::decisions::Decision;
+use camerata_api_types::decisions::{Decision, SeenMember};
 use camerata_api_types::edits::{Edit, EditField};
 use camerata_api_types::review::EscalationState;
 use camerata_api_types::review_view::{
@@ -44,20 +44,20 @@ fn replaced_view(d: &Decision) -> ReplacedDecisionView {
 impl<'a> ReviewComposer<'a> {
     /// The view of a live decision record, by id.
     pub(super) fn decision_by_id(&self, id: &str) -> Option<DecisionView> {
-        self.records.get(id).map(|d| decision_view(d))
+        self.record(id).map(decision_view)
     }
 
     /// The decision that applies to a site now, as the row shows it, with the earlier decision
     /// it replaced (#798) when that record is still in the file.
     pub(super) fn decision_of(&self, key: &str) -> Option<DecisionView> {
-        let applied = self.standings.get(key)?.decision.as_ref()?;
-        let record = self.records.get(applied.decision_id.as_str())?;
+        let applied = self.index.standings.get(key)?.decision.as_ref()?;
+        let record = self.record(&applied.decision_id)?;
         let mut view = decision_view(record);
         view.replaces = record
             .replaces
             .as_deref()
-            .and_then(|earlier| self.records.get(earlier))
-            .map(|d| replaced_view(d));
+            .and_then(|earlier| self.record(earlier))
+            .map(replaced_view);
         Some(view)
     }
 
@@ -69,7 +69,7 @@ impl<'a> ReviewComposer<'a> {
                 id: id.clone(),
                 label: self
                     .tree
-                    .and_then(|t| self.node_at.get(id.as_str()).map(|i| &t.nodes[*i]))
+                    .and_then(|t| self.index.node_at.get(id.as_str()).map(|i| &t.nodes[*i]))
                     .map_or_else(|| id.clone(), |n| n.label.clone()),
             })
             .collect()
@@ -100,13 +100,8 @@ impl<'a> ReviewComposer<'a> {
         let record = crate::ai_audit::stage1_of(f);
         // Stage 1 said what the row said before a reviewer's severity edit replaced it.
         let severity = self
-            .edits_by_key
-            .get(f.site_key.as_str())
-            .and_then(|edits| {
-                edits.iter().find(|e| {
-                    e.field == EditField::Severity && !self.stale_edits.contains_key(e.id.as_str())
-                })
-            })
+            .edits_of(&f.site_key)
+            .find(|e| e.field == EditField::Severity && self.stale_edit(&e.id).is_none())
             .map_or_else(|| f.severity.clone(), |e| e.old.clone());
         Stage1View {
             severity,
@@ -146,7 +141,7 @@ impl<'a> ReviewComposer<'a> {
     }
 
     fn edit_view(&self, e: &Edit, f: &Finding) -> EditView {
-        let stale = self.stale_edits.get(e.id.as_str());
+        let stale = self.stale_edit(&e.id);
         EditView {
             id: e.id.clone(),
             field: e.field,
@@ -167,7 +162,7 @@ impl<'a> ReviewComposer<'a> {
     /// The markers of `f`, in precedence order.
     fn markers_of(&self, f: &Finding, has_stale_edit: bool) -> Vec<Marker> {
         let key = f.site_key.as_str();
-        let standing = self.standings.get(key);
+        let standing = self.index.standings.get(key);
         let candidate = self.candidate(key);
         let mut out = Vec::new();
         if self.hold_of(key).is_some() {
@@ -186,7 +181,7 @@ impl<'a> ReviewComposer<'a> {
             Some(_) => out.push(Marker::Candidate),
             None => {}
         }
-        if self.outliers.contains(key) || f.review.outlier_reason.is_some() {
+        if self.index.outliers.contains(key) || f.review.outlier_reason.is_some() {
             out.push(Marker::Outlier);
         }
         if standing.is_some_and(|s| s.new_since_decision.is_some()) {
@@ -198,7 +193,7 @@ impl<'a> ReviewComposer<'a> {
         if self.inputs.moved.contains_key(key) {
             out.push(Marker::Moved);
         }
-        if f.possible_duplicate_of.is_some() || !self.dup.of(f).is_empty() {
+        if f.possible_duplicate_of.is_some() || !self.index.dup.of(f).is_empty() {
             out.push(Marker::PossibleDuplicate);
         }
         if self.carried_by_view(key).is_some() {
@@ -219,12 +214,13 @@ impl<'a> ReviewComposer<'a> {
         if crate::engine_discard::reason_of(f).is_some() {
             return None;
         }
-        self.fp.of(f)
+        self.index.fp.of(f)
     }
 
     /// The other causes with a row at the same place as `f`, for the operator, each with its title.
     pub(super) fn same_place_as(&self, f: &Finding) -> Vec<SamePlaceView> {
-        self.dup
+        self.index
+            .dup
             .of(f)
             .iter()
             .map(|link| SamePlaceView {
@@ -243,6 +239,7 @@ impl<'a> ReviewComposer<'a> {
     /// shared cause found" group, the headline of the row the link opens.
     fn cause_title(&self, link: &crate::possible_duplicate::DupLink) -> String {
         let label = self
+            .index
             .node_at
             .get(link.group_id.as_str())
             .zip(self.tree)
@@ -280,6 +277,9 @@ impl<'a> ReviewComposer<'a> {
             rule_id: target.map(|t| t.rule_id.clone()).unwrap_or_default(),
             path: target.map(|t| t.path.clone()).unwrap_or_default(),
             line: target.map_or(0, |t| t.line),
+            group_id: target
+                .and_then(|t| t.group_path.get(2).cloned())
+                .unwrap_or_default(),
         })
     }
 
@@ -304,8 +304,11 @@ impl<'a> ReviewComposer<'a> {
                     escalation_reason: candidate.map(|c| c.reason),
                     escalation_rank: candidate.map(|c| c.global_rank),
                     decision: self.decision_of(&f.site_key),
-                    needs_own_decision: self.needs_own.contains(&f.site_key),
-                    decided_alone: self.rulings.alone(f),
+                    needs_own_decision: self.index.needs_own.contains(&f.site_key),
+                    decided_alone: crate::release_gate::needs_decision::decided_alone(
+                        f,
+                        self.inputs.reviewed,
+                    ),
                 }
             })
             .collect()
@@ -328,15 +331,24 @@ impl<'a> ReviewComposer<'a> {
         })
     }
 
+    /// The framework references the inspection's rule snapshot holds for its rules and rows
+    /// (#762), for the screens that read the scan's own rows: the Queue's detail pane, its full
+    /// detail modal and the Rule Hub. The same derivation as each [`SiteRow`]'s own.
+    pub fn framework_references(
+        &self,
+    ) -> camerata_api_types::review_view::SnapshotFrameworkReferences {
+        crate::framework_refs::snapshot_view(
+            self.report.run_id.as_deref().unwrap_or_default(),
+            self.report.findings.iter().chain(&self.report.discarded),
+            self.inputs.corpus,
+        )
+    }
+
     /// One site row.
     pub(super) fn site_row(&self, f: &Finding) -> SiteRow {
         let key = f.site_key.as_str();
-        let standing = self.standings.get(key);
-        let edits: Vec<EditView> = self
-            .edits_by_key
-            .get(key)
-            .map(|list| list.iter().map(|e| self.edit_view(e, f)).collect())
-            .unwrap_or_default();
+        let standing = self.index.standings.get(key);
+        let edits: Vec<EditView> = self.edits_of(key).map(|e| self.edit_view(e, f)).collect();
         let has_stale_edit = edits.iter().any(|e| e.stale);
         let fix = self
             .tree
@@ -369,7 +381,15 @@ impl<'a> ReviewComposer<'a> {
                 .unwrap_or_default(),
             place_members: self
                 .place_of(key)
-                .map(|p| p.members.clone())
+                .map(|p| {
+                    p.members
+                        .iter()
+                        .map(|m| SeenMember {
+                            key: m.clone(),
+                            held: self.hold_of(m).is_some(),
+                        })
+                        .collect()
+                })
                 .unwrap_or_default(),
             carries: self.carried_rule_views(key),
             carried_by: self.carried_by_view(key),
@@ -388,13 +408,9 @@ impl<'a> ReviewComposer<'a> {
                     node_id: n.node_id.clone(),
                     decided_at: n.decided_at.clone(),
                     covered: self
-                        .records
-                        .get(n.decision_id.as_str())
+                        .record(&n.decision_id)
                         .map_or(0, |d| d.applies_to.len()),
-                    node_state: self
-                        .records
-                        .get(n.decision_id.as_str())
-                        .map(|d| d.state.clone()),
+                    node_state: self.record(&n.decision_id).map(|d| d.state.clone()),
                 }),
             moved_from: self.inputs.moved.get(key).cloned(),
             flagged_by: Self::flagged_by_views(f),
@@ -404,10 +420,21 @@ impl<'a> ReviewComposer<'a> {
                 label: self
                     .row(target)
                     .map_or_else(String::new, |t| format!("{}:{}", t.path, t.line)),
+                rule_id: self
+                    .row(target)
+                    .map(|t| t.rule_id.clone())
+                    .unwrap_or_default(),
+                group_id: self
+                    .row(target)
+                    .and_then(|t| t.group_path.get(2).cloned())
+                    .unwrap_or_default(),
             }),
             held: self.hold_of(key),
-            needs_own_decision: self.needs_own.contains(key),
-            decided_alone: self.rulings.alone(f),
+            needs_own_decision: self.index.needs_own.contains(key),
+            decided_alone: crate::release_gate::needs_decision::decided_alone(
+                f,
+                self.inputs.reviewed,
+            ),
             review_level: self.inputs.reviewed.review_level(f).cloned(),
             added_by_reviewer: f
                 .captures
@@ -418,6 +445,9 @@ impl<'a> ReviewComposer<'a> {
             possible_false_positive: self.possible_false_positive(f),
             same_place_as: self.same_place_as(f),
             severity_bounds: self.severity_bounds(f),
+            framework_references: crate::framework_refs::view_of(
+                &crate::framework_refs::references_of_finding(f, self.inputs.corpus),
+            ),
         }
     }
 }

@@ -28,7 +28,7 @@ use camerata_api_types::edits::{
 use super::{added_finding_from_request, EditCtx, EditDraft, EditStoreError, DEFAULT_EDITOR};
 use crate::decisions::{restored_keys_of, DecisionCtx, DecisionStoreError};
 use crate::inspections::InspectionEntry;
-use crate::onboard::{Finding, SealedReport};
+use crate::onboard::{Finding, ScanReport, SealedReport};
 use crate::report_export::overlay::current_value;
 use crate::report_export::{apply_overlay_with_standards, re_mark_line, ReviewedReport};
 use crate::served_inspection::{served, writable, InspectionQuery};
@@ -125,44 +125,62 @@ fn guard(state: &AppState, id: &str) -> Result<(), Response> {
     Ok(())
 }
 
-#[cfg(test)]
-thread_local! {
-    /// How many reviewed reports this thread has built.
-    pub(crate) static REVIEWS_BUILT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
-/// The latest inspection sealed with the project's restores, and the overlay over it.
+/// The latest inspection sealed with the project's restores, and the overlay over it, worked out
+/// from the stores now. A route a screen waits for reads the kept one
+/// ([`crate::kept_review::review`]), which is built from the same two steps.
 pub(crate) fn review_of(
     state: &AppState,
     id: &str,
     latest: &InspectionEntry,
 ) -> (SealedReport, ReviewedReport) {
-    #[cfg(test)]
-    REVIEWS_BUILT.with(|n| n.set(n.get() + 1));
-    let decisions = state.decisions.list(id);
     let restored = restored_keys_of(&state.decisions.active(id));
-    let sealed = latest.report.clone().seal_with_restored(&restored);
-    // The line the project's settings give now, the same one the exports ship.
     let rules = crate::export_rules::rules_for_review(state, id, latest.report.run_id.as_deref());
-    let sealed = state.projects.get(id).map_or_else(
-        || sealed.clone(),
-        |p| re_mark_line(&sealed, &p.review, rules.as_ref()),
+    let settings = state.projects.get(id).map(|p| p.review);
+    let sealed = sealed_with_line(
+        latest.report.clone(),
+        &restored,
+        settings.as_ref(),
+        rules.as_ref(),
     );
+    let reviewed = overlay_of(state, id, &latest.id, &sealed);
+    (sealed, reviewed)
+}
+
+/// `report` sealed with the reviewer's restores, the line the project's settings give now (the
+/// same one the exports ship) marked on it. The part of a review a decision does not change.
+pub(crate) fn sealed_with_line(
+    report: ScanReport,
+    restored: &crate::engine_discard::RestoredKeys,
+    settings: Option<&camerata_api_types::project::ReviewSettings>,
+    rules: Option<&camerata_rules::RuleSet>,
+) -> SealedReport {
+    let mut sealed = report.seal_with_restored(restored);
+    if let Some(settings) = settings {
+        sealed = re_mark_line(&sealed, settings, rules);
+    }
     // A report saved before the convention model gets its records from what it has (section 9).
-    let sealed = sealed.overlaid(crate::conventions::upgrade);
-    let reviewed = apply_overlay_with_standards(
-        &sealed,
-        &decisions,
+    sealed.overlaid(crate::conventions::upgrade)
+}
+
+/// The reviewer's work as the stores hold it now, laid over `sealed`, the inspection `inspection`.
+pub(crate) fn overlay_of(
+    state: &AppState,
+    id: &str,
+    inspection: &str,
+    sealed: &SealedReport,
+) -> ReviewedReport {
+    apply_overlay_with_standards(
+        sealed,
+        &state.decisions.list(id),
         &state.edits.list(id),
         &state.edits.added(id),
-        &crate::conventions::rulings_for_run(&state.decisions.standards(id), &latest.id),
+        &crate::conventions::rulings_for_run(&state.decisions.standards(id), inspection),
     )
     .with_engine_check(
         state
             .engine_check
-            .evidence_for(id, &latest.id, state.edits.active(id)),
-    );
-    (sealed, reviewed)
+            .evidence_for(id, inspection, state.edits.active(id)),
+    )
 }
 
 /// The row with `key` in the latest inspection as the engine sealed it (the fingerprint an edit
@@ -289,7 +307,10 @@ pub(crate) async fn get_edits(
         .map(|e| e.id)
         .unwrap_or_default();
     let shown = shown.entry;
-    let (_, reviewed) = review_of(&state, &id, &shown);
+    let Some(review) = crate::kept_review::review(&state, &id, &shown.id) else {
+        return no_inspection();
+    };
+    let reviewed = review.reviewed();
     let stale = reviewed
         .stale_edits()
         .iter()
@@ -323,10 +344,13 @@ pub(crate) async fn post_edit(
     let Some(latest) = state.inspections.latest(&id) else {
         return no_inspection();
     };
-    let (sealed, reviewed) = review_of(&state, &id, &latest);
+    let Some(review) = crate::kept_review::review(&state, &id, &latest.id) else {
+        return no_inspection();
+    };
+    let (sealed, reviewed) = (review.sealed(), review.reviewed());
     let draft = if req.field.is_node_scope() {
         // A summary is edited at its node: the key is a node id (spec U4).
-        let Some(draft) = node_draft_for(&reviewed, &req) else {
+        let Some(draft) = node_draft_for(reviewed, &req) else {
             return refusal(
                 StatusCode::NOT_FOUND,
                 "unknown_node",
@@ -335,7 +359,7 @@ pub(crate) async fn post_edit(
         };
         draft
     } else {
-        let Some((sealed_row, reviewed_row)) = rows_of(&sealed, &reviewed, req.key.trim()) else {
+        let Some((sealed_row, reviewed_row)) = rows_of(sealed, reviewed, req.key.trim()) else {
             return refusal(
                 StatusCode::NOT_FOUND,
                 "unknown_site",
@@ -389,10 +413,13 @@ pub(crate) async fn post_split(
             "A split names the sites to move.",
         );
     }
-    let (sealed, reviewed) = review_of(&state, &id, &latest);
+    let Some(review) = crate::kept_review::review(&state, &id, &latest.id) else {
+        return no_inspection();
+    };
+    let (sealed, reviewed) = (review.sealed(), review.reviewed());
     let mut drafts = Vec::with_capacity(req.keys.len());
     for key in &req.keys {
-        let Some((sealed_row, reviewed_row)) = rows_of(&sealed, &reviewed, key.trim()) else {
+        let Some((sealed_row, reviewed_row)) = rows_of(sealed, reviewed, key.trim()) else {
             return refusal(
                 StatusCode::NOT_FOUND,
                 "unknown_site",
@@ -426,6 +453,38 @@ pub(crate) async fn post_split(
     }
 }
 
+/// Whether `edit` is a split whose sub-group carries a live node decision, so discarding it would
+/// leave that decision under a node the tree no longer has.
+fn split_carries_live_node_decision(state: &AppState, id: &str, edit: &Edit) -> bool {
+    if edit.field != EditField::Subgroup || !edit.is_active() {
+        return false;
+    }
+    let Some(latest) = state.inspections.latest(id) else {
+        return false;
+    };
+    let (_, reviewed) = review_of(state, id, &latest);
+    let Some(tree) = reviewed.report().tree.as_ref() else {
+        return false;
+    };
+    let Some(rule_node) = tree
+        .nodes
+        .iter()
+        .find(|n| {
+            n.level == crate::review_tree::NodeLevel::Subgroup
+                && n.members.iter().any(|m| m == &edit.key)
+        })
+        .and_then(|n| n.parent.as_deref())
+    else {
+        return false;
+    };
+    let node_id = crate::report_export::overlay::split_subgroup_id(rule_node, &edit.new);
+    state
+        .decisions
+        .active(id)
+        .iter()
+        .any(|d| matches!(&d.scope, Scope::Node(node) if node == &node_id))
+}
+
 /// `POST /api/projects/:id/edits/:edit_id/discard`.
 pub(crate) async fn discard_edit(
     State(state): State<AppState>,
@@ -443,6 +502,19 @@ pub(crate) async fn discard_edit(
         if let Err(e) = serde_json::from_slice::<DiscardReq>(&body) {
             return refusal(StatusCode::UNPROCESSABLE_ENTITY, "bad_body", e.to_string());
         }
+    }
+    if state
+        .edits
+        .list(&id)
+        .into_iter()
+        .find(|e| e.id == edit_id)
+        .is_some_and(|edit| split_carries_live_node_decision(&state, &id, &edit))
+    {
+        return refusal(
+            StatusCode::CONFLICT,
+            "split_has_decision",
+            "Undo the decision on this group first.",
+        );
     }
     match state.edits.discard(&id, &edit_id, &now()) {
         Ok(edit) => Json(EditDiscarded { edit }).into_response(),
@@ -480,7 +552,10 @@ pub(crate) async fn reapply_edit(
     if old.discarded_at.is_some() {
         return store_refusal(&EditStoreError::AlreadyDiscarded(edit_id));
     }
-    let (sealed, reviewed) = review_of(&state, &id, &latest);
+    let Some(review) = crate::kept_review::review(&state, &id, &latest.id) else {
+        return no_inspection();
+    };
+    let (sealed, reviewed) = (review.sealed(), review.reviewed());
     if !reviewed.stale_edits().iter().any(|s| s.edit.id == old.id) {
         return refusal(
             StatusCode::CONFLICT,
@@ -500,7 +575,7 @@ pub(crate) async fn reapply_edit(
             "The engine did not find where this site went. Name the site to reapply it to.",
         );
     }
-    let Some((sealed_row, reviewed_row)) = rows_of(&sealed, &reviewed, &target_key) else {
+    let Some((sealed_row, reviewed_row)) = rows_of(sealed, reviewed, &target_key) else {
         return refusal(
             StatusCode::NOT_FOUND,
             "unknown_site",
@@ -587,7 +662,10 @@ pub(crate) async fn post_added_finding(
     };
     let files = source_of(&state, &id, req.repo.trim(), req.path.trim()).await;
     let when = now();
-    let (_, reviewed) = review_of(&state, &id, &latest);
+    let Some(review) = crate::kept_review::review(&state, &id, &latest.id) else {
+        return no_inspection();
+    };
+    let reviewed = review.reviewed();
     let ctx = EditCtx {
         run_id: &latest.id,
         now: &when,
@@ -627,12 +705,15 @@ pub(crate) async fn post_merge(
     let Some(latest) = state.inspections.latest(&id) else {
         return no_inspection();
     };
-    let (sealed, reviewed) = review_of(&state, &id, &latest);
+    let Some(review) = crate::kept_review::review(&state, &id, &latest.id) else {
+        return no_inspection();
+    };
+    let (sealed, reviewed) = (review.sealed(), review.reviewed());
     for (what, key) in [
         ("merged away", req.key.trim()),
         ("merged into", req.target.trim()),
     ] {
-        if rows_of(&sealed, &reviewed, key).is_none() {
+        if rows_of(sealed, reviewed, key).is_none() {
             return refusal(
                 StatusCode::NOT_FOUND,
                 "unknown_site",
@@ -642,7 +723,7 @@ pub(crate) async fn post_merge(
     }
     // A merge on a moved row with a stale decision waiting replaces it and says so in its
     // record, as a decision through `/decisions` does (#798).
-    let replaces = crate::decisions::stale::pending_stale(&state, &id, &latest, &reviewed)
+    let replaces = crate::decisions::stale::pending_stale(review.standings())
         .get(req.key.trim())
         .cloned();
     let decision = NewDecisionReq {
@@ -772,10 +853,12 @@ pub(crate) async fn get_reviewed_report(
         Ok(None) => return no_inspection(),
         Err(r) => return r,
     };
-    let (_, reviewed) = review_of(&state, &id, &latest);
+    let Some(review) = crate::kept_review::review(&state, &id, &latest.id) else {
+        return no_inspection();
+    };
+    let reviewed = review.reviewed();
     let report = reviewed.report();
-    let corpus = crate::routes::load_review_corpus(&state, &id, &latest);
-    let held: Vec<String> = crate::release_gate::holds::hold_set_with(&reviewed, corpus.as_ref())
+    let held: Vec<String> = crate::release_gate::holds::hold_set_with(reviewed, review.corpus())
         .awaiting_a_ruling
         .into_iter()
         .collect();

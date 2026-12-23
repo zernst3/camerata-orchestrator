@@ -8,8 +8,10 @@ use std::collections::HashMap;
 use super::sheets::RowCells;
 use super::tables::{Cell, Col, Table};
 use super::vocabulary as v;
+use super::{DepRow, FindingRow};
 use crate::report_export::decisions_file::DecisionRowJson;
 use crate::report_export::tree_view::TreeNodeView;
+use crate::review_tree::{place_list, Listed, RowPlaces};
 
 /// Places under a node at a review level: the wire name, or every review-with-others for the
 /// prefix.
@@ -45,9 +47,53 @@ fn yes(b: bool) -> Cell {
     }
 }
 
+/// A cell that prints its text, or stays blank when there is none.
+fn text_or_empty(s: &str) -> Cell {
+    if s.is_empty() {
+        Cell::Empty
+    } else {
+        Cell::text(s)
+    }
+}
+
+/// The ruling scope in the client's words, or blank on a record that carries none.
+fn ruling_scope_cell(scope: &str) -> Cell {
+    match scope {
+        "this_rule" => Cell::text(v::RULING_SCOPE_THIS_RULE),
+        "whole_place" => Cell::text(v::RULING_SCOPE_WHOLE_PLACE),
+        _ => Cell::Empty,
+    }
+}
+
 /// The How problems were grouped sheet. The plain columns name each group by its label and its
 /// parent by label; the ids sit in the technical band.
-pub(super) fn grouped_table(nodes: &[TreeNodeView], internal: bool) -> Table {
+///
+/// Places is the list "to do" of the rows under the node, as in the Fix plan (#1772). The other
+/// numbers count rows.
+pub(super) fn grouped_table(
+    nodes: &[TreeNodeView],
+    rows: &[FindingRow],
+    deps: &[DepRow],
+    internal: bool,
+) -> Table {
+    let parent_of: HashMap<&str, &str> = nodes
+        .iter()
+        .map(|n| (n.id.as_str(), n.parent.as_str()))
+        .collect();
+    let mut under: HashMap<&str, Vec<&RowPlaces>> = HashMap::new();
+    let rows = rows.iter().map(|r| (&r.facts, &r.places));
+    for (facts, places) in rows.chain(deps.iter().map(|d| (&d.facts, &d.places))) {
+        under.entry(&facts.fix_id).or_default().push(places);
+        let mut at = Some(facts.group.as_str());
+        while let Some(id) = at {
+            under.entry(id).or_default().push(places);
+            at = parent_of.get(id).copied().filter(|p| !p.is_empty());
+        }
+    }
+    let places = |id: &str| {
+        let rows = under.get(id).into_iter().flatten().copied();
+        place_list(rows, Listed::ToDo).len()
+    };
     let mut cols = vec![
         Col::plain(v::H_GROUP, 44.0),
         Col::plain(v::H_WITHIN, 10.0),
@@ -91,7 +137,7 @@ pub(super) fn grouped_table(nodes: &[TreeNodeView], internal: bool) -> Table {
             )
             .put(v::H_CAUSE, Cell::wrap(&n.cause))
             .put(v::H_SUMMARY, Cell::wrap(&n.summary))
-            .put(v::H_PLACES, Cell::Num(n.sites as f64))
+            .put(v::H_PLACES, Cell::Num(places(&n.id) as f64))
             .put(v::H_RULED_OUT_COUNT, Cell::Num(n.false_positives as f64))
             .put(
                 v::H_REVIEWED_IN_PERSON,
@@ -130,10 +176,12 @@ pub(super) fn decisions_table(rows: &[DecisionRowJson]) -> Table {
             Col::plain(v::H_DECISION_ID, 16.0),
             Col::plain(v::H_SCOPE, 8.0),
             Col::plain(v::H_STATE, 16.0),
-            Col::plain(v::H_PLACES_COVERED, 10.0),
+            Col::plain(v::H_ROWS_COVERED, 10.0),
             Col::plain(v::H_REASON_RECORDED, 10.0),
             Col::plain(v::H_REASON, 50.0),
             Col::plain(v::H_REVOKED, 9.0),
+            Col::plain(v::H_RULING_SCOPE, 12.0),
+            Col::plain(v::H_CARRIER, 18.0),
             Col::technical(v::H_ROW_ID, 18.0),
             Col::technical(v::H_GROUP_ID, 34.0),
             Col::technical(v::H_MERGED_INTO, 18.0),
@@ -148,10 +196,20 @@ pub(super) fn decisions_table(rows: &[DecisionRowJson]) -> Table {
                 Cell::text(if d.scope == "node" { "Group" } else { "Place" }),
             )
             .put(v::H_STATE, Cell::text(&d.state))
-            .put(v::H_PLACES_COVERED, Cell::Num(d.applies_to.len() as f64))
+            // A decision on one place carries no list: a 0 here would say it covers nothing.
+            .put(
+                v::H_ROWS_COVERED,
+                if d.scope == "node" {
+                    Cell::Num(d.applies_to.len() as f64)
+                } else {
+                    Cell::text("")
+                },
+            )
             .put(v::H_REASON_RECORDED, yes(d.has_reason))
             .put(v::H_REASON, Cell::wrap(&d.reason))
             .put(v::H_REVOKED, yes(d.revoked))
+            .put(v::H_RULING_SCOPE, ruling_scope_cell(&d.ruling_scope))
+            .put(v::H_CARRIER, text_or_empty(&d.carrier))
             .put(v::H_ROW_ID, Cell::text(&d.site_id))
             .put(v::H_GROUP_ID, Cell::text(&d.node_id))
             .put(v::H_MERGED_INTO, Cell::text(&d.merged_into))

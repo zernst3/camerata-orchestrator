@@ -19,6 +19,18 @@ mod support;
 #[path = "clickthrough/place_ruling.rs"]
 mod place_ruling;
 
+#[path = "clickthrough/waits.rs"]
+mod waits;
+
+#[path = "clickthrough/seed_copies.rs"]
+mod seed_copies;
+
+#[path = "clickthrough/shared_chrome.rs"]
+mod shared_chrome;
+
+#[path = "clickthrough/cleanup.rs"]
+mod cleanup;
+
 #[path = "clickthrough/held_tree.rs"]
 mod held_tree;
 
@@ -61,14 +73,37 @@ mod saved_subfolder;
 #[path = "clickthrough/limits_settings.rs"]
 mod limits_settings;
 
+/// #1609: a dependency upgrade in Review names its versions, its advisories and a major version.
+#[path = "clickthrough/dependency_upgrade.rs"]
+mod dependency_upgrade;
+
+/// #487: the app names the deep tier "Deep security review", as the client package does.
+#[path = "clickthrough/deep_tier_label.rs"]
+mod deep_tier_label;
 /// #790: an earlier inspection opened by its id is read only; Open latest shows the latest.
 #[path = "clickthrough/earlier_inspection.rs"]
 mod earlier_inspection;
+
+/// #1005: a saved inspection with no key-value record, checked from the export refusal.
+#[path = "clickthrough/key_value_check.rs"]
+mod key_value_check;
+
 #[path = "clickthrough/not_read_groups.rs"]
 mod not_read_groups;
 /// #800: the Queue's group headers, the Rule options view and the G / Esc keys.
 #[path = "clickthrough/queue_headers.rs"]
 mod queue_headers;
+
+/// #1137: the review surface's duplicate jump, kept column widths and header fit.
+#[path = "clickthrough/review_one_table.rs"]
+mod review_one_table;
+
+// #1714: a rule's own text as the headline leaves the table readable on a laptop.
+#[path = "clickthrough/headline_room.rs"]
+mod headline_room;
+// #1588: the old Queue's controls in the one table.
+#[path = "clickthrough/review_queue_parity.rs"]
+mod review_queue_parity;
 
 /// #877: an export and import carries every travelling Run limit and no budget.
 #[path = "clickthrough/project_import_limits.rs"]
@@ -78,6 +113,12 @@ mod project_import_limits;
 #[path = "clickthrough/import_overwrite_toast.rs"]
 mod import_overwrite_toast;
 
+/// #1558: the chat panel's context list stays bounded; a new chat uses the router.
+#[path = "clickthrough/chat_panel.rs"]
+mod chat_panel;
+/// #1509: every place of the Inspection page opens through `Stack::open_inspection`.
+#[path = "clickthrough/inspection_places.rs"]
+mod inspection_places;
 /// #791: Rescan changes with Also read files that import a changed file ticked.
 #[path = "clickthrough/read_importers.rs"]
 mod read_importers;
@@ -100,6 +141,10 @@ mod coverage_note_repos;
 #[path = "clickthrough/estimate_effort.rs"]
 mod estimate_effort;
 
+/// The pre-flight, the Inspection estimate, the saved offer and the resume plan show one number.
+#[path = "clickthrough/estimate_agreement.rs"]
+mod estimate_agreement;
+
 /// #798 and #799: a fresh decision names the stale one it replaces; nothing that arrives or
 /// leaves after a round trip moves a control under the pointer.
 #[path = "clickthrough/anchor.rs"]
@@ -107,6 +152,20 @@ mod anchor;
 
 #[path = "clickthrough/anthropic_key.rs"]
 mod anthropic_key;
+
+/// #1591: Start is held and released as before from its own panel; ticks come back per repository.
+#[path = "clickthrough/start_panel.rs"]
+mod start_panel;
+
+#[path = "clickthrough/framework_items.rs"]
+mod framework_items;
+/// #488: framework references on each finding, read from the package the Export button saves.
+#[path = "clickthrough/framework_refs.rs"]
+mod framework_refs;
+
+/// #762: the finding detail's Framework references block, per finding, as the export prints it.
+#[path = "clickthrough/framework_refs_detail.rs"]
+mod framework_refs_detail;
 
 /// #1007: the Queue table's undo bar says a decision replaced an earlier one.
 #[path = "clickthrough/queue_replaced.rs"]
@@ -116,6 +175,29 @@ mod queue_replaced;
 /// restart with a decision waiting.
 #[path = "clickthrough/queue_store.rs"]
 mod queue_store;
+
+/// #1137, round 2: bounded reading, keys after a decision, the jump into a closed group, Enter on
+/// a toolbar button, and the Tree at 10,000 more sites.
+#[path = "clickthrough/review_round2.rs"]
+mod review_round2;
+
+/// Decision keys pressed one after another under each tab, in both orders: each decides the row
+/// that shows the cursor and no other.
+#[path = "clickthrough/decision_keys.rs"]
+mod decision_keys;
+
+/// #1544: the internal review timer runs in the Tree lane: a row and a group decided there are
+/// read back from the saved draft with their decision time, Undo takes them out, the Queue feeds
+/// the same log, and idle minutes are not counted.
+#[path = "clickthrough/tree_review_timer.rs"]
+mod tree_review_timer;
+
+/// Markdown a person or a model wrote shows as text and links, and builds nothing else.
+#[path = "clickthrough/markdown_text.rs"]
+mod markdown_text;
+/// #927: Start again on this build takes a new spend limit.
+#[path = "clickthrough/restart_limit.rs"]
+mod restart_limit;
 
 use support::{Seed, Stack};
 
@@ -323,11 +405,12 @@ impl Model {
 fn liveview_serves_only_the_review_lanes() {
     let stack = Stack::open(Seed::Base);
     // The five lanes of the review shell, in order, and nothing of the cockpit around them.
-    let tabs = stack.js_string(
+    stack.wait_reads(
+        "the five lanes, in order",
         "T.all('.triage-tab').map(e => e.innerText.trim().split(/\\s+\\d/)[0]).join('|')",
+        "Tree|Escalations|Engine Check|Flat view|Settings",
     );
-    assert_eq!(tabs, "Tree|Escalations|Engine Check|Flat view|Settings");
-    assert_eq!(stack.js("T.count('.review-shell')"), 1);
+    stack.wait_reads("the review shell", "T.count('.review-shell')", 1);
     for foreign in [
         ".cockpit-nav",
         ".cockpit-nav-tab",
@@ -374,7 +457,11 @@ fn liveview_serves_only_the_review_lanes() {
 /// chevron, and wait for its sites.
 fn open_subgroup(stack: &Stack, category: &str, rule: &str, subgroup: &str, sites: usize) {
     for node in [category, rule, subgroup] {
-        let sel = format!(".tree-node[data-node=\"{}\"] .tree-chevron", token(node));
+        // The chevron is the table's own (chorale's group toggle), on the node's header row.
+        let sel = format!(
+            "tr:has(.tree-node[data-node=\"{}\"]) .chorale-group-toggle",
+            token(node)
+        );
         stack.click(&sel, "");
         // The next node (or the sites) draws once this one is open.
     }
@@ -453,10 +540,10 @@ fn tree_descend_and_batch_confirm_with_two_outliers_ticked() {
         &subgroup,
         members.len(),
     );
-    assert_eq!(
-        stack.js("T.count('.site-row .col-tick input')"),
+    stack.wait_reads(
+        "a tick on each outlier row",
+        "T.count('.site-row .col-tick input')",
         2,
-        "an outlier row has a tick"
     );
 
     // Tick both outliers, then put the cursor on the sub-group and ask to confirm all of it.
@@ -636,7 +723,9 @@ fn lowering_the_line_sends_nothing_but_the_queue_reload() {
     let before_look = stack.mark();
     stack.click(".review-queue-below button", "Show below the line");
     stack.wait_for("the candidates", "T.count('.mark-cand') === 2");
-    std::thread::sleep(std::time::Duration::from_millis(600));
+    // A quiet stretch of the page's own frames (about 600 ms of them at 60 a second), in which a
+    // request the look should not send would have gone out.
+    stack.wait_frames(36);
     assert_eq!(
         stack.requests_since(before_look),
         vec![],
@@ -649,7 +738,7 @@ fn lowering_the_line_sends_nothing_but_the_queue_reload() {
     );
     stack.click(".review-queue-below button", "Hide the candidates");
     stack.wait_for("the candidates to hide", "T.count('.mark-cand') === 0");
-    std::thread::sleep(std::time::Duration::from_millis(300));
+    stack.wait_frames(18);
     assert!(
         stack.requests_since(before_look).is_empty(),
         "hiding them sends nothing either"
@@ -803,10 +892,13 @@ fn engine_check_no_wrong_severity_change_it_and_the_row_is_no_longer_held() {
     // Review shows the row as decided by the edit: no held line, and the export panel counts it out.
     stack.click(".triage-tab", "Tree");
     open_site(&stack, "cat:injection", "SEC-NO-RAW-SQL-CONCAT-1", &place);
-    let detail = stack.text(".site-detail");
-    assert!(
-        !detail.contains("Held from export"),
-        "Review no longer holds the row after its severity edit: {detail}"
+    stack.wait_for(
+        "Review no longer to hold the row after its severity edit",
+        &format!(
+            "T.has('.site-detail .site-detail-where', {}) && \
+             !T.text('.site-detail').includes('Held from export')",
+            support::js_str(&place)
+        ),
     );
     stack.wait_for(
         "the export panel to count the row out",
@@ -1013,10 +1105,7 @@ fn workbook_sheet_rows(zip_bytes: &[u8], sheet_name: &str) -> Vec<Vec<String>> {
 fn an_export_is_seen_saved_after_its_toast_has_gone() {
     let stack = Stack::open(Seed::Clean);
     let export = start_export(&stack);
-    stack.wait_for(
-        "the saved toast",
-        "T.has('.toast-host', 'Product export saved.')",
-    );
+    stack.wait_toast("Product export saved.");
     stack.wait_for(
         "the saved toast to go",
         "!T.has('.toast-host', 'Product export saved.')",
@@ -1032,8 +1121,8 @@ fn edit_a_headline_and_the_workbook_export_carries_it() {
     let clean = model.clean_strip();
     stack.assert_shell_counts(&clean);
     // The gate is clear: the Export button is there and no blocked panel.
+    stack.wait_reads("the Export button", "T.count('.export-clear .btn-run')", 1);
     assert_eq!(stack.js("T.count('.export-blocked')"), 0);
-    assert_eq!(stack.js("T.count('.export-clear .btn-run')"), 1);
 
     // Edit the headline of sql-05 in the tree.
     let site = model.site("sql-05");
@@ -1115,8 +1204,8 @@ fn merge_into_a_target_and_the_row_remains() {
     let rule = "SEC-NO-RAW-SQL-CONCAT-1";
     let (source, target) = (place_of(&model, "sql-04"), place_of(&model, "sql-03"));
     open_site(&stack, "cat:injection", rule, &source);
-    let rows_before = stack.js("T.count('.site-row')").as_u64().unwrap();
-    assert_eq!(rows_before, 13);
+    let rows_before = 13;
+    stack.wait_reads("the sub-group's rows", "T.count('.site-row')", rows_before);
 
     stack.click(".site-detail-merge", "");
     stack.wait_for("the merge form", "T.count('.site-detail-merge-form') === 1");
@@ -1201,6 +1290,11 @@ fn a_rerun_with_a_moved_line_shows_the_stale_chip_and_reapply_clears_it() {
     };
     // The rerun moved two rows and left one decision and one edit behind on their old keys.
     assert_eq!(stale_of(&stack), (1, 1, 2, 1));
+    // The first run's 32 rows and the new one.
+    stack.wait_for(
+        "the strip to count 33 rows",
+        "/\\bof 33\\b/.test(T.text('.review-strip'))",
+    );
     let opening = stack.strip();
     assert_eq!(opening.total, 33, "the first run's 32 rows and the new one");
 
@@ -1213,6 +1307,7 @@ fn a_rerun_with_a_moved_line_shows_the_stale_chip_and_reapply_clears_it() {
         &format!("sub:{rule}/0"),
         1,
     );
+    stack.wait_reads("the two stale chips", "T.count('.site-row .mark-stale')", 2);
     // The cell shows at most two chips and folds the rest into `+N`, whose tooltip lists them
     // (the noise rule), so read both. The decided row is high and its decision stayed on the old
     // key, so it is held for a decision of its own (#1133) and the held chip comes first.
@@ -1259,10 +1354,12 @@ fn a_rerun_with_a_moved_line_shows_the_stale_chip_and_reapply_clears_it() {
         "the stale edit to clear",
         "T.count('.site-detail-stale') === 0",
     );
+    // One write. The code around the row is read with a POST too (its body names the row), if the
+    // cursor rests there long enough before the press: it writes nothing.
     let posts: Vec<_> = stack
         .requests_since(before)
         .into_iter()
-        .filter(|r| r.method == "POST")
+        .filter(|r| r.method == "POST" && r.path() != "/api/onboard/finding-context/batch")
         .collect();
     assert_eq!(posts.len(), 1, "{posts:?}");
     assert!(
@@ -1395,6 +1492,43 @@ fn the_undo_window_closing_does_not_move_the_pane_under_the_pointer() {
     );
     assert_eq!(stack.js("T.count('.site-detail-undo')"), 0);
     stack.assert_no_model_calls();
+}
+
+/// The code around a row is read after its detail is open. Its place is kept, so the decision
+/// buttons stand still when it comes: a button that moves under the pointer decides the row wrongly.
+#[test]
+fn the_code_arriving_in_the_pane_does_not_move_the_decision_buttons() {
+    let model = Model::load();
+    // The code is held back on its way, so the buttons are measured before and after it.
+    let stack = Stack::open_holding(
+        Seed::Moved,
+        "/api/onboard/finding-context/batch",
+        std::time::Duration::from_secs(4),
+    );
+    let rule = "SEC-NO-RAW-SQL-CONCAT-1";
+    open_subgroup(
+        &stack,
+        "cat:injection",
+        &format!("rule:{rule}"),
+        &format!("sub:{rule}/0"),
+        1,
+    );
+    stack.click(".site-row .col-loc", &moved_place(&model, "sql-03"));
+    stack.wait_for(
+        "the detail",
+        "T.count('.site-detail-actions .pane-dispose') > 0",
+    );
+    let top = "T.count('[data-pane-context]') + ':' + (e => e.getBoundingClientRect().top - e.closest('.tree-right').getBoundingClientRect().top)(T.find('.site-detail-actions .pane-dispose', 'Confirmed'))";
+    let before = stack.js_string(top);
+    let before = before
+        .strip_prefix("0:")
+        .expect("measured before the code came");
+    stack.wait_for("the code", "T.count('[data-pane-context]') === 1");
+    assert_eq!(
+        stack.js_string(top),
+        format!("1:{before}"),
+        "the code moved the decision buttons"
+    );
 }
 
 /// A live undo dock above the columns: its window is still open.
@@ -1547,15 +1681,11 @@ fn pressing_undo_edit_leaves_a_spent_bar_so_a_double_click_cannot_land_elsewhere
     // Wait for the discard write to land (the edits file holds one more discarded edit) and the
     // reload after it, then check the bar: it still reads "Undone." and is
     // where it was.
-    let start = std::time::Instant::now();
-    while discarded(&stack) <= discarded_before {
-        assert!(
-            start.elapsed() < std::time::Duration::from_secs(30),
-            "the discard never landed: {}",
-            stack.store("edits")
-        );
-        std::thread::sleep(std::time::Duration::from_millis(100));
-    }
+    stack.wait_on_state(
+        "the discard to land in the edits store",
+        || discarded(&stack) > discarded_before,
+        || stack.store("edits").to_string(),
+    );
     // The reload after the write is what drops the head's "edited" chip: wait for that, not for
     // a fixed time, so the checks below read the page after it.
     stack.wait_for(
@@ -1653,17 +1783,13 @@ fn pressing_the_docks_undo_leaves_an_undone_bar_and_the_lane_does_not_move() {
     );
     assert_eq!(stack.js(LIVE_DOCK), 0);
     assert_eq!(stack.js("T.count('.tree-undo-dock .pane-undo.spent')"), 1);
-    // Wait for the revoke to land in the decisions file (a deadline, never a fixed sleep); the
-    // dock still reads "Undone." and the lane is where it was.
-    let start = std::time::Instant::now();
-    while revoked(&stack) <= revoked_before {
-        assert!(
-            start.elapsed() < std::time::Duration::from_secs(30),
-            "the revoke never landed: {}",
-            stack.store("decisions")
-        );
-        std::thread::sleep(std::time::Duration::from_millis(100));
-    }
+    // Wait for the revoke to land in the decisions file; the dock still reads "Undone." and the
+    // lane is where it was.
+    stack.wait_on_state(
+        "the revoke to land in the decisions store",
+        || revoked(&stack) > revoked_before,
+        || stack.store("decisions").to_string(),
+    );
     // The revoke's reload of the queue has landed and nothing is in flight: only now is the lane
     // measured, so a slow reload cannot hide a late move.
     stack.settle(reads, &["/review/queue"]);
@@ -1739,7 +1865,7 @@ fn changing_the_rate_moves_the_budget_sentence_and_the_ledger_block() {
     stack.wait_text(".review-settings-budget", &format!("budget {budget}"));
     let mark = stack.mark();
     stack.click(".review-settings-apply", "");
-    stack.wait_text(".toast-host", "No model call was made.");
+    stack.wait_toast("No model call was made.");
     let posts: Vec<_> = stack
         .requests_since(mark)
         .into_iter()
@@ -1747,7 +1873,7 @@ fn changing_the_rate_moves_the_budget_sentence_and_the_ledger_block() {
         .collect();
     assert_eq!(posts.len(), 1, "one write: {posts:?}");
     assert!(posts[0].path().ends_with("/escalation-budget"), "{posts:?}");
-    let toast = stack.text(".toast-host");
+    let toast = stack.toasts().join("\n");
     assert!(
         toast.contains(&format!(
             "{} candidates moved above the line.",
@@ -1771,9 +1897,7 @@ fn changing_the_rate_moves_the_budget_sentence_and_the_ledger_block() {
         !counts.contains("over budget"),
         "nothing is over a budget of {budget}: {counts}"
     );
-    assert!(stack
-        .text(".triage-tab:nth-child(2)")
-        .contains(&escalated.to_string()));
+    stack.wait_text(".triage-tab:nth-child(2)", &escalated.to_string());
 
     // The export follows the line as it stands now. The PDF is a summary and states no budget (the
     // sentence is for the operator), but it prints one entry in "The most serious problems" for
@@ -1805,6 +1929,11 @@ fn adding_a_finding_with_a_stale_snippet_is_held_and_the_gate_refuses_the_export
     let stack = Stack::open_without_commit(Seed::Clean);
     let clean = model.clean_strip();
     stack.assert_shell_counts(&clean);
+    stack.wait_reads(
+        "the Export button: the gate starts clear",
+        "T.count('.export-clear .btn-run')",
+        1,
+    );
     assert_eq!(
         stack.js("T.count('.export-blocked')"),
         0,
@@ -1957,7 +2086,12 @@ fn keyboard_descend_opens_the_sub_group_and_focuses_its_first_site() {
         if !then_on.is_empty() {
             stack.wait_for(&format!("the cursor on {then_on}"), &node_is(then_on));
         } else {
-            std::thread::sleep(std::time::Duration::from_millis(250));
+            // Right on a closed node opens it: the cursor stays, its chevron (the table's own, on
+            // the node's header row) reads open.
+            stack.wait_for(
+                "the node under the cursor to open",
+                "T.count('tr:has(.tree-node.focused) .chorale-group-toggle[aria-expanded=\"true\"]') === 1",
+            );
         }
     }
     stack.key("ArrowRight");
@@ -1996,11 +2130,7 @@ fn held_count_rises_and_falls_through_the_engine_check_and_the_export_panel_door
     let clean = model.clean_strip();
     assert_eq!(clean.held, 0);
     stack.assert_shell_counts(&clean);
-    assert_eq!(
-        stack.js("T.count('.export-clear .btn-run')"),
-        1,
-        "the Export button is there"
-    );
+    stack.wait_reads("the Export button", "T.count('.export-clear .btn-run')", 1);
 
     // Engine Check, card 1: press N, pick "wrong severity" with its digit, change it to high,
     // commit. The Held count stays where it was and the card says corrected.
@@ -2091,15 +2221,15 @@ fn held_count_rises_and_falls_through_the_engine_check_and_the_export_panel_door
     // Correct it: the Held count falls and the Export button is back.
     stack.click(".engine-card button", "Correct it");
     stack.wait_for("the correction form", "T.count('.engine-correction') === 1");
+    // The correction picks a severity the row does not already have, below critical (the row's
+    // own severity is read from the form). Any severity edit is the reviewer's decision on the
+    // row, so this test is about the Engine Check hold falling whichever way it goes.
+    let current = stack.js_string("T.find('.engine-correction select').value");
     stack.type_into(
         ".engine-correction .queue-reason-input",
         "",
         "this one is a real finding, just a medium one",
     );
-    // The correction picks a severity the row does not already have, below critical (the row's
-    // own severity is read from the form). Any severity edit is the reviewer's decision on the
-    // row, so this test is about the Engine Check hold falling whichever way it goes.
-    let current = stack.js_string("T.find('.engine-correction select').value");
     let chosen = if current == "medium" { "low" } else { "medium" };
     stack.js(&format!("(() => {{ const s = T.find('.engine-correction select'); s.value = '{chosen}'; s.dispatchEvent(new Event('change', {{ bubbles: true }})); return s.value; }})()"));
     stack.click(".engine-correction .queue-prompt-commit", "");
@@ -2190,10 +2320,10 @@ fn the_add_forms_file_picker_goes_through_the_platform_and_fills_the_path() {
     stack.wait_for("the add form", "T.count('.site-detail-add-form') === 1");
     stack.type_into(".site-detail-add-form input", "", "acme/portal");
     let file_field = "T.all('.site-detail-add-form input.addressee-input')[1].value";
-    assert_eq!(
-        stack.js_string(file_field),
+    stack.wait_reads(
+        "the form to start on the open site's own file",
+        file_field,
         "src/orders/repo.rs",
-        "the form starts on the open site's own file"
     );
 
     // The dialog answers a path inside a clone of the repo; the field takes the part inside it.
@@ -2211,13 +2341,12 @@ fn the_add_forms_file_picker_goes_through_the_platform_and_fills_the_path() {
     // A cancelled dialog changes nothing.
     stack.click(".site-detail-add-form .site-detail-pick-path", "");
     stack.wait_for("the second dialog", "true");
-    let calls = loop {
-        let calls = stack.platform_calls();
-        if calls.len() == 2 {
-            break calls;
-        }
-        std::thread::sleep(std::time::Duration::from_millis(50));
-    };
+    stack.wait_on_state(
+        "the platform to have been asked for two paths",
+        || stack.platform_calls().len() == 2,
+        || format!("{:?}", stack.platform_calls()),
+    );
+    let calls = stack.platform_calls();
     assert_eq!(stack.js_string(file_field), "src/reports/weekly.rs");
     assert!(calls.iter().all(|c| c["call"] == "pick_path"), "{calls:?}");
     assert_eq!(calls[0]["answer"], serde_json::json!(picked), "{calls:?}");
@@ -2342,7 +2471,7 @@ fn o_opens_real_code_and_y_copies_the_permalink_through_the_platform() {
 
     // Y copies the permalink: the request goes to the platform, not to the page.
     stack.key("y");
-    stack.wait_for("the copy", "T.has('.toast-host', 'Copied the permalink.')");
+    stack.wait_toast("Copied the permalink.");
     let calls = stack.platform_calls();
     let copies: Vec<_> = calls.iter().filter(|c| c["call"] == "copy_text").collect();
     assert_eq!(copies.len(), 1, "{calls:?}");
@@ -2360,9 +2489,10 @@ fn o_opens_real_code_and_y_copies_the_permalink_through_the_platform() {
     stack.wait_for("the search box", "T.count('.cv-search-input') === 1");
     let first_line = copied.lines().next().unwrap();
     stack.type_into(".cv-search-input", "", first_line);
-    assert_eq!(
-        stack.js_string("T.find('.cv-search-input').value"),
-        first_line
+    stack.wait_reads(
+        "the pasted line in the search box",
+        "T.find('.cv-search-input').value",
+        first_line,
     );
 
     stack.key("Escape");
@@ -2386,6 +2516,7 @@ fn a_copy_without_the_clipboard_bridge_selects_the_text_and_asks_the_webview_to_
     );
     let bridge = bridge_copy_script(text).expect("encodes");
     assert_eq!(
+        // read at once: the script's own answer, nothing the app draws
         stack.js(&format!("(function () {{ {bridge} }})()")),
         Value::Bool(false),
         "with no bridge, the bridge script does not claim the copy"
@@ -2400,6 +2531,7 @@ fn a_copy_without_the_clipboard_bridge_selects_the_text_and_asks_the_webview_to_
     );
     let copy = copy_script(text).expect("encodes");
     assert_eq!(
+        // read at once: the script's own answer, nothing the app draws
         stack.js(&format!("(function () {{ {copy} }})()")),
         Value::Bool(true),
         "the page-script copy reports the copy"
@@ -2535,6 +2667,12 @@ fn a_place_with_two_rules_is_decided_once_a_rule_decided_alone_wins_and_the_gate
             support::js_str(&carried_place)
         ),
     );
+    // The group was closed when the decision was written; opening it reads it again, so wait for
+    // the row to show the decision (the stale rows are kept until the page arrives).
+    stack.wait_for(
+        "the carried row to read the decision",
+        "T.has('.site-row.row-carried .col-dec', 'inherited')",
+    );
     let carried_row = stack.js_string(
         "(document.querySelector('.site-row.row-carried .col-dec')||{textContent:''}).textContent",
     );
@@ -2628,7 +2766,9 @@ fn open_returns_only_after_the_first_tree_read_has_landed() {
         stack.requests()
     );
     let opened = stack.mark();
-    std::thread::sleep(std::time::Duration::from_millis(2000));
+    // Two seconds of the page's own frames (120 at 60 a second): a boot read that was going to
+    // land late has that long to show itself, and a loaded machine draws fewer frames a second.
+    stack.wait_frames(120);
     assert_eq!(
         stack.requests_since(opened),
         vec![],
@@ -2650,6 +2790,24 @@ fn a_click_survives_the_target_being_redrawn_under_it() {
 }
 
 #[test]
+fn a_click_survives_the_target_being_redrawn_before_it_is_found() {
+    let stack = Stack::open(Seed::Base);
+    // The app re-draws the node as soon as it is marked, before Chrome looks the mark up: the
+    // copy has no mark, so Chrome finds nothing. Nothing was pressed yet: it is marked again.
+    assert!(stack.js_bool(
+        "(() => { window.tSwapped = 0; const seen = new MutationObserver(() => { \
+           const e = document.querySelector('[data-t-click]'); if (!e) return; \
+           seen.disconnect(); const copy = e.cloneNode(true); \
+           copy.removeAttribute('data-t-click'); e.replaceWith(copy); window.tSwapped += 1; }); \
+         seen.observe(document.body, { subtree: true, attributeFilter: ['data-t-click'] }); \
+         return true; })()"
+    ));
+    stack.click(".triage-tab", "Escalations");
+    assert_eq!(stack.js("window.tSwapped").as_u64(), Some(1));
+    stack.wait_text(".review-queue-budget", "Budget");
+}
+
+#[test]
 fn a_press_that_lands_off_its_target_is_pressed_again() {
     let stack = Stack::open(Seed::Base);
     // While the press is down, something covers the page (a re-draw moves what is under the
@@ -2666,7 +2824,7 @@ fn a_press_that_lands_off_its_target_is_pressed_again() {
              }, { capture: true, once: true }); return true; })()"
         ));
     });
-    assert_eq!(stack.js("T.count('#t-cover')").as_u64(), Some(0));
+    stack.wait_reads("the cover to be gone", "T.count('#t-cover')", 0);
     stack.wait_text(".review-queue-budget", "Budget");
 }
 
@@ -2786,9 +2944,9 @@ fn a_press_on_a_twin_in_another_row_with_no_id_fails_the_test() {
 fn a_press_inside_another_row_that_listens_fails_the_test() {
     let stack = Stack::open(Seed::Base);
     // The liveview marks each node it listens on, as it does a tree node's click handler.
-    assert!(
-        stack.js_bool("!!document.querySelector('.tree-node[data-dioxus-id]')"),
-        "the liveview no longer marks the nodes it listens on"
+    stack.wait_for(
+        "the liveview's mark on the nodes it listens on",
+        "!!document.querySelector('.tree-node[data-dioxus-id]')",
     );
     // Between the find and the press, the target's row is removed and the press lands on the
     // next row's text. Nothing there is a control, but the row has a click handler (a site row

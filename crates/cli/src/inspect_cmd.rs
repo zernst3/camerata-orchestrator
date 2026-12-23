@@ -374,6 +374,8 @@ impl InspectArgs {
             finder_model: self.finder.model.clone(),
             finder_force_pieces: self.finder.force_pieces,
             checkpoint: camerata_server::cost_checkpoint::CheckpointSettings::default(),
+            // No project on the command line: the setting's default (#1023).
+            batch_highlight_budget: Default::default(),
         })
     }
 }
@@ -1221,7 +1223,20 @@ async fn run_inspect_pipeline_as(
     // The operator's stop records itself in the failure report beside this ledger.
     control.set_ledger_file(ledger_file.clone());
     // ── Phase 1: stack detection + rule proposal ────────────────────────────────────────
-    let scan = camerata_server::onboard::scan_repos(&sources, Vec::new(), &controls.scope).await;
+    // #1787: the languages whose rules this inspection leaves out: the setting, or what the run
+    // that is resumed or rerun started with.
+    let parking = seams
+        .resume
+        .as_deref()
+        .and_then(camerata_server::run_store::languages_parked_in)
+        .unwrap_or_else(camerata_server::parked_rules::operator_parking);
+    let scan = camerata_server::onboard::scan_repos_parked(
+        &sources,
+        Vec::new(),
+        &controls.scope,
+        parking.clone(),
+    )
+    .await;
     let selected = curated_rule_selection(&scan.proposed_rules);
 
     // ── Phase 2: load the corpus ONCE + derive the preview list ─────────────────────────
@@ -1232,7 +1247,7 @@ async fn run_inspect_pipeline_as(
     // architectural engine (`repo_selected_ids`) and to build its own semantic/AI prompt,
     // which now includes every selected, code-auditable rule (CI-tier or not).
     let (_ai_scannable_only, excluded_mechanical, preview_rules, corpus, corpus_load_failures) =
-        camerata_server::split_scannable_rules(selected.clone()).await;
+        camerata_server::split_scannable_rules_parked(selected.clone(), parking).await;
     // #816: a rule library that did not load in full starts nothing: no estimate, no model call
     // and no run folder. The same sentence as the app's, naming each file or folder; exit 1.
     camerata_server::refuse_short_rule_library(&corpus_load_failures)
@@ -1362,6 +1377,13 @@ async fn run_inspect_pipeline_as(
                 .stored_usd_for_limit(controls.max_cost_usd)
                 .map_err(InspectError::Failed)?
         };
+        // The batch gate counts the estimate the run saved, as the app's resume does; a batch
+        // resume under a limit with none it can read is refused before any call (#926).
+        if !rerun {
+            controls.estimate_hint_usd = store
+                .resume_batch_hint(controls.max_cost_usd, batch)
+                .map_err(InspectError::Failed)?;
+        }
         // The group reviewer stays on the model the run started with, whatever the default is now.
         let notice = store
             .hold_group_review_model(&mut controls, args.group_review_model.as_deref())
@@ -1550,6 +1572,8 @@ async fn run_inspect_pipeline_as(
                 &audit_model,
             ),
             group_review_model: controls.group_review_model_for(),
+            rule_fit_model: controls.rule_fit_model_for(),
+            duplicate_check_model: controls.dup_check_model_for(),
             model: audit_model,
             repos: &facts,
             incremental: incremental_prior.is_some(),
@@ -1615,13 +1639,19 @@ async fn run_inspect_pipeline_as(
                     if let Some(prior) = &incremental_prior {
                         store.save_prior_manifest(prior);
                     }
-                    let _ = camerata_server::run_store::prune_runs(
+                    let pruned = camerata_server::run_store::prune_runs(
                         &project_key,
                         camerata_server::run_store::DEFAULT_KEEP_RUNS,
                         camerata_server::client_source::storage::StorageRoots::from_environment()
                             .claude_projects_dir
                             .as_deref(),
                     );
+                    for (run_id, why) in &pruned.failed {
+                        eprintln!(
+                            "The cleanup of older saved runs could not remove run {run_id} \
+                             ({why}). It is kept, and the next cleanup or delete finishes it."
+                        );
+                    }
                     Some(store)
                 }
                 // A client engagement is paid for: without its run folder an interruption or a

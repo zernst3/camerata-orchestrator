@@ -490,80 +490,18 @@ fn append_gate_record(record: &GateDecisionRecord) {
 /// that performs the actual write, so the jail has to live here, not in a rule.
 pub const WORKTREE_ROOT_ENV: &str = "CAMERATA_WORKTREE_ROOT";
 
-/// Lexically normalize a path: resolve `.` and `..` WITHOUT touching the filesystem
-/// (so it works for not-yet-created files).
-fn normalize_lexical(p: &std::path::Path) -> std::path::PathBuf {
-    use std::path::Component;
-    let mut out = std::path::PathBuf::new();
-    for comp in p.components() {
-        match comp {
-            Component::ParentDir => {
-                out.pop();
-            }
-            Component::CurDir => {}
-            other => out.push(other.as_os_str()),
-        }
-    }
-    out
-}
-
-/// Resolve symlinks in the EXISTING ancestor prefix of `p`, returning the canonical
-/// existing prefix rejoined with the remaining not-yet-created tail. Walk up from `p`
-/// to the deepest ancestor that exists on disk, `canonicalize` it (which resolves every
-/// symlink in that prefix), then re-append the stripped tail verbatim. The tail names a
-/// path that does not exist yet, so none of its components can themselves be symlinks.
-///
-/// This is what stops a repo-committed symlink directory (e.g. `worktree/link -> /etc`)
-/// from smuggling a gated write outside the jail: a purely lexical `starts_with` check
-/// would see `worktree/link/passwd` as in-jail, but canonicalizing the existing
-/// `worktree/link` prefix exposes the real `/private/etc/passwd` destination.
-fn canonicalize_existing_prefix(p: &std::path::Path) -> std::path::PathBuf {
-    let mut ancestor = p.to_path_buf();
-    let mut tail: Vec<std::ffi::OsString> = Vec::new();
-    loop {
-        if let Ok(canon) = std::fs::canonicalize(&ancestor) {
-            let mut resolved = canon;
-            for seg in tail.iter().rev() {
-                resolved.push(seg);
-            }
-            return resolved;
-        }
-        match ancestor.file_name() {
-            Some(name) => {
-                tail.push(name.to_os_string());
-                if !ancestor.pop() {
-                    return normalize_lexical(p);
-                }
-            }
-            // No file_name (root `/` or a prefix) that still fails to canonicalize:
-            // fall back to the lexical form rather than looping forever.
-            None => return normalize_lexical(p),
-        }
-    }
-}
-
 /// Resolve `target` to the absolute path it must be WRITTEN to inside `root`, or `None`
 /// when it escapes the jail. Relative targets resolve against `root` (the jail root, NOT
 /// the process cwd — so the returned path is what the caller must actually write to,
 /// keeping check and effect the same path: GATE-F4). Absolute targets are taken as-is.
 /// Both the target and the root have symlinks in their existing prefix resolved
-/// ([`canonicalize_existing_prefix`]) BEFORE the component-wise prefix check, so a
+/// (`write_jail::resolve_links`) BEFORE the component-wise prefix check, so a
 /// symlinked directory component cannot smuggle a write outside the jail (GATE-F1), and a
 /// legitimate absolute write under a symlinked root prefix (e.g. macOS `/tmp` ->
 /// `/private/tmp`) is not falsely denied (GATE-F5). An absolute path outside the
-/// worktree, or a `..` climb above it, returns `None`.
+/// worktree, a `..` climb above it or a link that leads to nothing yet returns `None`.
 fn resolve_in_jail(root: &std::path::Path, target: &str) -> Option<std::path::PathBuf> {
-    let t = std::path::Path::new(target);
-    let abs = if t.is_absolute() {
-        t.to_path_buf()
-    } else {
-        root.join(t)
-    };
-    let target_resolved = canonicalize_existing_prefix(&normalize_lexical(&abs));
-    let root_resolved = canonicalize_existing_prefix(&normalize_lexical(root));
-    target_resolved
-        .starts_with(&root_resolved)
-        .then_some(target_resolved)
+    camerata_gateway::write_jail::resolve_write_target(root, target)
 }
 
 /// Whether `target` resolves to a path inside `root`. Thin boolean wrapper over
@@ -766,12 +704,29 @@ impl Gateway {
     /// ARCH-NO-SECRETS-IN-URL-1) key off `content`. Omitting `content` here
     /// would silently disable every content rule over the live transport — the
     /// gate would load them, report them, and never enforce them.
-    fn evaluate(&self, path: &str, content: &str) -> Result<(), String> {
+    ///
+    /// With a jail, the path rules also see `write_target`, the path the write reaches once links
+    /// are resolved (`write_jail::evaluate_write`).
+    fn evaluate(
+        &self,
+        path: &str,
+        content: &str,
+        write_target: &std::path::Path,
+    ) -> Result<(), String> {
         let call = ToolCall {
             tool: "gated_write".to_string(),
             input: serde_json::json!({ "path": path, "content": content }),
         };
-        match evaluate_call(&self.rule_subset, &call) {
+        let decision = match &self.jail_root {
+            Some(root) => camerata_gateway::write_jail::evaluate_write(
+                &self.rule_subset,
+                &call,
+                root,
+                write_target,
+            ),
+            None => evaluate_call(&self.rule_subset, &call),
+        };
+        match decision {
             Decision::Allow => Ok(()),
             Decision::Deny { reason, .. } => Err(reason),
         }
@@ -814,7 +769,7 @@ impl Gateway {
         };
         let decision = match jail_check {
             Err(()) => format!("DENIED [JAIL: outside the worktree] path={path}"),
-            Ok(write_target) => match self.evaluate(&path, &content) {
+            Ok(write_target) => match self.evaluate(&path, &content, &write_target) {
                 Err(rule) => format!("DENIED [{rule}] path={path}"),
                 Ok(()) => match std::fs::write(&write_target, content.as_bytes()) {
                     Ok(()) => format!("ALLOWED: wrote {} bytes to {path}", content.len()),
@@ -1195,8 +1150,16 @@ async fn main() -> anyhow::Result<()> {
             .join(",")
     );
     let service = Gateway::with_rules(subset).serve(stdio()).await?;
-    service.waiting().await?;
-    Ok(())
+    // This gateway is in the lead agent's process group, and its delegates run in groups of
+    // their own (#867). The lead's stop reaches it as SIGTERM; a lead that is gone closes its
+    // input. Either way the delegates' trees are stopped before it exits.
+    match camerata_process_tree::serve_until_stopped(service.waiting()).await? {
+        Some(ended) => {
+            ended?;
+            Ok(())
+        }
+        None => std::process::exit(143),
+    }
 }
 
 #[cfg(test)]
@@ -1674,6 +1637,9 @@ mod jail_tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 }
+
+#[cfg(all(test, unix))]
+mod gated_write_link_tests;
 
 #[cfg(test)]
 mod fan_out_gate_invariant_tests {

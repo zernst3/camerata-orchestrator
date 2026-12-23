@@ -1,8 +1,9 @@
 use super::{
-    applied_rule_columns, apply_repos_to_ruleset, corpus_columns, custom_columns,
+    applied_rule_columns, apply_repos_to_ruleset, chosen_key, corpus_columns, custom_columns,
     domain_from_rule_id, is_inline_only_rule_id, resolve_selection_repos, rule_columns,
-    selection_key, AppliedRuleRow, CellValue, ColumnId, CustomRuleView, ProposedRuleView,
-    RuleOptionView, RuleSelectionView, SelectionBucket, SINGLE_REPO_SELECTION_KEY,
+    selection_key, ticked_rule_ids, unresolved_rule_ids, AppliedRuleRow, CellValue, ColumnId,
+    CustomRuleView, ProposedRuleView, RuleOptionView, RuleSelectionView, SelectionBucket,
+    SINGLE_REPO_SELECTION_KEY,
 };
 
 /// Find a column by its `ColumnId` string and run its `accessor` against `row`,
@@ -99,7 +100,7 @@ fn selection_key_repo_name_passes_through() {
 // These tests verify the pure logic of the effect-ordering fix:
 // the writeback must not fire until AFTER the one-shot restore has applied
 // the saved picks to the table. In the reactive layer this is enforced by
-// the `selection_restored` gate (`if !draft_loaded() || !selection_restored()`).
+// the `selection_restored` gate (`if saved_ticks_in() && !selection_restored()`).
 // The tests below verify the equivalent pure-logic checks on the data structures
 // that the effects operate on.
 
@@ -242,7 +243,7 @@ fn fresh_view_no_saved_entry_restore_unblocks_writeback_with_recommended_seed() 
     assert!(saved.is_none(), "no saved entry on fresh view");
     // selection_restored is set unconditionally (fixed behavior vs. old code that only
     // set it inside `if let Some(...)` — old code would have left it false, permanently
-    // blocking the writeback for fresh views after draft_loaded = true).
+    // blocking the writeback once the saved ticks are in the map).
     let selection_restored = true; // unconditional set in fixed code
 
     // Writeback fires because selection_restored is true.
@@ -410,6 +411,7 @@ fn applied_row_domain_prefers_corpus_over_prefix_fallback() {
         sources: vec![],
     };
     let row = AppliedRuleRow {
+        parked_language: None,
         selection: RuleSelectionView {
             rule_id: "RUST-DIOXUS-12".to_string(),
             chosen_option: Some("a".to_string()),
@@ -465,6 +467,7 @@ fn row(
     corpus: Option<ProposedRuleView>,
 ) -> AppliedRuleRow {
     AppliedRuleRow {
+        parked_language: None,
         selection: RuleSelectionView {
             rule_id: rule_id.to_string(),
             chosen_option: chosen.map(String::from),
@@ -868,6 +871,7 @@ fn applied_rule_columns_extractors_cover_each_cell() {
         c
     };
     let r = AppliedRuleRow {
+        parked_language: None,
         selection: RuleSelectionView {
             rule_id: "RUST-DIOXUS-12".to_string(),
             chosen_option: Some("a".to_string()),
@@ -895,6 +899,7 @@ fn applied_rule_columns_fallbacks_when_no_corpus_join() {
     // No corpus: provenance falls back to "draft", type to empty, "Applies to" to em-dash
     // for an empty repo-local selection, and a cross-repo bucket shows "all repos".
     let r_local = AppliedRuleRow {
+        parked_language: None,
         selection: RuleSelectionView {
             rule_id: "CUSTOM-7".to_string(),
             chosen_option: None,
@@ -911,6 +916,7 @@ fn applied_rule_columns_fallbacks_when_no_corpus_join() {
     assert_eq!(text(cell(&cols, "option", &r_local)), "\u{2014}");
 
     let r_cross = AppliedRuleRow {
+        parked_language: None,
         selection: RuleSelectionView {
             rule_id: "INTEGRATION-API-CONTRACT-1".to_string(),
             chosen_option: None,
@@ -1052,3 +1058,107 @@ fn effective_auto_recommended_honors_server_flag_only() {
 }
 
 // (default_draft_is_draft_and_drives_serde_default moved to camerata-ui-core::rules.)
+
+// ── The ticks the rules table opens with and the Start panel acts on (#1591) ─────────────────
+
+fn tick_rule(id: &str, recommended: bool, options: bool) -> ProposedRuleView {
+    let options = if options {
+        serde_json::json!([{ "id": "a", "label": "A", "directive": "Do A" }])
+    } else {
+        serde_json::json!([])
+    };
+    serde_json::from_value(serde_json::json!({
+        "id": id, "title": id, "kind": "semantic", "is_auto_recommended": recommended,
+        "options": options,
+    }))
+    .expect("a rule")
+}
+
+fn ticks_of(entries: &[(&str, &[&str])]) -> std::collections::HashMap<String, Vec<String>> {
+    entries
+        .iter()
+        .map(|(repo, ids)| {
+            let ids = ids.iter().map(|id| (*id).to_string()).collect();
+            ((*repo).to_string(), ids)
+        })
+        .collect()
+}
+
+#[test]
+fn ticked_rule_ids_is_the_saved_entry_or_the_recommended_rules_while_there_is_none() {
+    let rules = [
+        tick_rule("R-1", true, false),
+        tick_rule("R-2", false, false),
+    ];
+    let none = ticks_of(&[]);
+    assert_eq!(ticked_rule_ids(&none, "", &rules), ["R-1"]);
+    let saved = ticks_of(&[(SINGLE_REPO_SELECTION_KEY, &["R-2"]), ("me/web", &[])]);
+    assert_eq!(ticked_rule_ids(&saved, "", &rules), ["R-2"]);
+    // Every rule unticked is an answer of its own, never the recommended rules again.
+    assert!(ticked_rule_ids(&saved, "me/web", &rules).is_empty());
+    assert_eq!(ticked_rule_ids(&saved, "me/api", &rules), ["R-1"]);
+}
+
+#[test]
+fn unresolved_rule_ids_names_ticked_rules_of_every_repo_with_no_alternative_chosen() {
+    let rules = [
+        tick_rule("R-3", false, true),
+        tick_rule("R-1", false, true),
+        tick_rule("R-2", false, false),
+    ];
+    let saved = ticks_of(&[("me/api", &["R-2"]), ("me/web", &["R-3"])]);
+    let mut chosen = std::collections::HashMap::new();
+    let live = ["R-1".to_string(), "R-2".to_string()];
+    // The ticks given for the repo in view win over its entry in the map; the other repo's count.
+    assert_eq!(
+        unresolved_rule_ids(&rules, &saved, "me/api", &live, "me/api", &chosen),
+        ["R-1", "R-3"]
+    );
+    // One repository: only its own ticks, whatever else the map holds.
+    assert_eq!(
+        unresolved_rule_ids(&rules, &saved, "", &live, "me/api", &chosen),
+        ["R-1"]
+    );
+    chosen.insert(chosen_key("me/api", "R-1"), "a".to_string());
+    assert!(unresolved_rule_ids(&rules, &saved, "", &live, "me/api", &chosen).is_empty());
+}
+
+/// With governed development off the saved integration contract is not shown, and a save still
+/// carries it.
+#[test]
+fn the_saved_integration_contract_is_hidden_but_kept_while_governed_development_is_off() {
+    use crate::cockpit::rules::applied_rules::shown_cross_repo;
+    use crate::features::{provide_only, Feature};
+    use dioxus::prelude::*;
+
+    fn project() -> super::ProjectView {
+        project_from_json(serde_json::json!({
+            "id": "p", "name": "n",
+            "ruleset": { "selections": [], "process": [], "custom": [], "cross_repo": [
+                { "rule_id": "INTEGRATION-API-CONTRACT-1", "chosen_option": null, "repos": [] },
+                { "rule_id": "OTHER-1", "chosen_option": null, "repos": [] },
+            ]},
+        }))
+    }
+    fn shown(on: &[Feature]) -> Element {
+        provide_only(on);
+        let project = project();
+        let ids: Vec<&str> = shown_cross_repo(&project)
+            .into_iter()
+            .map(|s| s.rule_id.as_str())
+            .collect();
+        rsx! { {ids.join(" ")} }
+    }
+    let render = |app: fn() -> Element| {
+        let mut vdom = VirtualDom::new(app);
+        vdom.rebuild_in_place();
+        dioxus_ssr::render(&vdom)
+    };
+    assert_eq!(render(|| shown(&[])), "OTHER-1");
+    assert_eq!(
+        render(|| shown(&[Feature::GovernedDevelopment])),
+        "INTEGRATION-API-CONTRACT-1 OTHER-1"
+    );
+    let saved = super::build_ruleset_json(&project());
+    assert_eq!(saved["cross_repo"].as_array().unwrap().len(), 2);
+}

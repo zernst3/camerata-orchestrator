@@ -25,6 +25,7 @@
 //! table still does it, and an ungrouped one asks with `load_all`.
 
 use super::{ColumnId, PaginationMode, RowCellRenderers, RowClass, RowId, Table, Theme};
+use camerata_ui_core::table_widths;
 use chorale_dioxus::{GroupHeaderContext, UseTableHandle};
 use dioxus::prelude::*;
 
@@ -32,6 +33,13 @@ use dioxus::prelude::*;
 /// any realistic single-screen dataset (the cockpit tables are bounded by a project's rules or a
 /// repo's findings). It is a "no pages" setting, not part of collapsing groups.
 pub(super) const LOAD_ALL_PAGE_SIZE: usize = 5000;
+
+/// The page size a table that shows every row in one view needs for `rows` rows: the usual
+/// `LOAD_ALL_PAGE_SIZE`, or the row count when there are more (a grouped table is one view, and
+/// a view of 5,000 rows would otherwise drop the rest without a word, #1137).
+pub(super) fn page_size_for(rows: usize) -> usize {
+    rows.max(LOAD_ALL_PAGE_SIZE)
+}
 
 /// Group `handle`'s table by `group_by` (outermost first; empty = a flat list) and collapse every
 /// group: the sequence [`CamerataTable`] runs on mount, as one function so a table that is
@@ -48,9 +56,71 @@ pub(super) fn apply_grouping<TRow: Clone + 'static>(
     handle.set_grouping(group_by.to_vec());
     if load_all {
         handle.set_pagination_mode(PaginationMode::InfiniteScroll);
-        let _ = handle.set_page_size(LOAD_ALL_PAGE_SIZE);
+        let rows = handle.signal().peek().rows.len();
+        let _ = handle.set_page_size(page_size_for(rows));
     }
     handle.collapse_all_groups();
+}
+
+/// The ids of every column of `handle`'s table.
+fn column_ids<TRow: Clone + 'static>(handle: UseTableHandle<TRow>) -> Vec<(ColumnId, String)> {
+    handle
+        .signal()
+        .read()
+        .columns
+        .iter()
+        .map(|c| (c.id, c.id.0.to_string()))
+        .collect()
+}
+
+/// Apply the widths saved as `text` (see [`table_widths::decode`]) to `handle`'s columns. Text
+/// that is unreadable, a column the table no longer has and a width that is not keepable are all
+/// skipped: the column keeps its default width.
+pub(super) fn apply_saved_widths<TRow: Clone + 'static>(handle: UseTableHandle<TRow>, text: &str) {
+    let columns = column_ids(handle);
+    let known: Vec<String> = columns.iter().map(|(_, name)| name.clone()).collect();
+    for (name, width) in table_widths::decode(text, &known) {
+        if let Some((id, _)) = columns.iter().find(|(_, n)| *n == name) {
+            let _ = handle.set_column_width(*id, width);
+        }
+    }
+}
+
+/// Drop every dragged width of `handle`'s table: each column goes back to its default.
+pub(super) fn reset_widths<TRow: Clone + 'static>(handle: UseTableHandle<TRow>) {
+    for (id, _) in column_ids(handle) {
+        handle.reset_column_width(id);
+    }
+}
+
+/// The dragged widths of `handle`'s table, by column name.
+fn dragged_widths<TRow: Clone + 'static>(handle: UseTableHandle<TRow>) -> Vec<(String, f64)> {
+    handle
+        .signal()
+        .read()
+        .column_widths
+        .iter()
+        .map(|(id, w)| (id.0.to_string(), *w))
+        .collect()
+}
+
+/// The script that reads a view's saved widths and sends them back as text (or null).
+fn read_widths_js(storage_key: &str) -> String {
+    let key = serde_json::to_string(storage_key).unwrap_or_default();
+    format!(
+        "var v = null; try {{ v = localStorage.getItem({key}); }} catch (e) {{}} dioxus.send(v);"
+    )
+}
+
+/// The script that keeps `text` as a view's widths, or forgets them when `text` is the empty
+/// object (a reset leaves no key behind).
+fn write_widths_js(storage_key: &str, text: &str) -> String {
+    let key = serde_json::to_string(storage_key).unwrap_or_default();
+    if text == "{}" {
+        return format!("try {{ localStorage.removeItem({key}); }} catch (e) {{}}");
+    }
+    let value = serde_json::to_string(text).unwrap_or_default();
+    format!("try {{ localStorage.setItem({key}, {value}); }} catch (e) {{}}")
 }
 
 /// The central Camerata table. Wraps chorale's [`Table`] and applies the house
@@ -111,6 +181,15 @@ pub(super) fn CamerataTable<TRow: Clone + PartialEq + 'static>(
     /// chorale's own label.
     #[props(default)]
     group_header_renderer: Option<Callback<GroupHeaderContext, Element>>,
+    /// The name of this table's view (#1137). When set, the widths a reviewer drags are kept in
+    /// the app's storage under this name, restored on the next load, and a "Reset widths" control
+    /// clears them. One name per view, never shared. `None` (default) keeps nothing.
+    #[props(default)]
+    widths_key: Option<String>,
+    /// Groups to leave open after the collapse-by-default on mount (#1137): the review table
+    /// mounts with the groups the tree has open already open. Ignored unless grouped.
+    #[props(default)]
+    open_groups: Vec<chorale_core::GroupKey>,
 ) -> Element {
     // Collapse-by-default, ONCE on mount, for grouped tables. Ungrouped tables (`group_by` empty)
     // skip this entirely and keep chorale's default pagination, unless `load_all`.
@@ -121,11 +200,71 @@ pub(super) fn CamerataTable<TRow: Clone + PartialEq + 'static>(
                 // A grouped table loads every row into one view, as it always did: a paged
                 // select-all would select only the current page.
                 apply_grouping(handle, &group_by, load_all || !group_by.is_empty());
+                for key in open_groups {
+                    handle.toggle_group(key);
+                }
             }
         });
     }
 
+    // Saved widths (#1137): read once on mount, and written whenever a drag or a reset changes
+    // them. Nothing is written before the read has come back, so a slow read cannot be undone by
+    // the first write.
+    let mut widths_restored = use_signal(|| false);
+    let mut last_written = use_signal(String::new);
+    let storage_key = widths_key.as_deref().map(table_widths::storage_key);
+    {
+        let storage_key = storage_key.clone();
+        use_hook(move || {
+            let Some(key) = storage_key else {
+                return;
+            };
+            spawn(async move {
+                let mut ev = dioxus::document::eval(&read_widths_js(&key));
+                if let Ok(Some(text)) = ev.recv::<Option<String>>().await {
+                    apply_saved_widths(handle, &text);
+                    last_written.set(text);
+                }
+                widths_restored.set(true);
+            });
+        });
+    }
+    {
+        let storage_key = storage_key.clone();
+        use_effect(move || {
+            let Some(key) = storage_key.clone() else {
+                return;
+            };
+            let widths = dragged_widths(handle);
+            if !widths_restored() {
+                return;
+            }
+            let text = table_widths::encode(&widths);
+            if text == *last_written.peek() {
+                return;
+            }
+            last_written.set(text.clone());
+            let _ = dioxus::document::eval(&write_widths_js(&key, &text));
+        });
+    }
+    let has_dragged = !handle.signal().read().column_widths.is_empty();
+
     rsx! {
+        if resize_enabled && storage_key.is_some() {
+            div {
+                class: "table-widths-bar",
+                // A key pressed on this bar is the bar's: the lane's keys must not see it.
+                onkeydown: move |e: KeyboardEvent| e.stop_propagation(),
+                button {
+                    class: "btn-edit-sm table-widths-reset",
+                    "data-control": "reset-widths",
+                    title: "Put every column back to its own width",
+                    disabled: !has_dragged,
+                    onclick: move |_| reset_widths(handle),
+                    "{table_widths::RESET_LABEL}"
+                }
+            }
+        }
         Table {
             handle,
             sort_enabled,
@@ -341,6 +480,18 @@ mod render_tests {
         });
     }
 
+    /// #1137: no table that shows every row in one view drops rows past the usual size.
+    #[test]
+    fn the_one_view_holds_every_row_however_many_there_are() {
+        assert_eq!(super::page_size_for(0), super::LOAD_ALL_PAGE_SIZE);
+        assert_eq!(super::page_size_for(4_999), super::LOAD_ALL_PAGE_SIZE);
+        assert_eq!(super::page_size_for(5_000), super::LOAD_ALL_PAGE_SIZE);
+        assert!(super::page_size_for(5_001) >= 5_001);
+        assert!(super::page_size_for(30_000) >= 30_000);
+        // The size only grows with the rows, so a read that adds rows never shrinks the view.
+        assert!(super::page_size_for(30_000) >= super::page_size_for(12_000));
+    }
+
     /// Item 1 (PR 934 round 1): a grouped table without `load_all` still loads every row into
     /// one view, as it did before chorale 0.3.0 (a paged select-all would select only a page).
     #[test]
@@ -356,6 +507,89 @@ mod render_tests {
                 chorale_core::PaginationMode::InfiniteScroll
             );
             assert_eq!(st.page_size, super::LOAD_ALL_PAGE_SIZE);
+        });
+    }
+
+    /// #1137: a resizable table that names its view shows "Reset widths"; one that does not
+    /// (nothing is kept for it) shows none. A harness per case, since the prop is per table.
+    fn widths_harness() -> Element {
+        let handle = use_table(|| TableState::new(rows(), columns()));
+        HANDLE.with(|h| *h.borrow_mut() = Some(handle));
+        rsx! {
+            CamerataTable { handle, resize_enabled: true, widths_key: "test-view".to_string() }
+        }
+    }
+
+    fn unnamed_resizable_harness() -> Element {
+        let handle = use_table(|| TableState::new(rows(), columns()));
+        rsx! { CamerataTable { handle, resize_enabled: true } }
+    }
+
+    #[test]
+    fn a_resizable_table_with_a_view_name_offers_reset_widths() {
+        let mut vdom = VirtualDom::new(widths_harness);
+        vdom.rebuild_in_place();
+        let html = dioxus_ssr::render(&vdom);
+        assert!(html.contains("Reset widths"), "no control in:\n{html}");
+        assert!(
+            html.contains("data-control=\"reset-widths\""),
+            "no hook for the click test in:\n{html}"
+        );
+    }
+
+    #[test]
+    fn with_no_dragged_width_the_reset_control_is_off() {
+        let mut vdom = VirtualDom::new(widths_harness);
+        vdom.rebuild_in_place();
+        let html = dioxus_ssr::render(&vdom);
+        let at = html
+            .find("data-control=\"reset-widths\"")
+            .expect("the control");
+        let open = html[..at].rfind("<button").expect("a button");
+        let close = at + html[at..].find('>').expect("the tag ends");
+        assert!(
+            html[open..close].contains("disabled"),
+            "nothing to reset, so the control is off:\n{}",
+            &html[open..close]
+        );
+    }
+
+    #[test]
+    fn a_table_with_no_view_name_keeps_nothing_and_offers_no_reset() {
+        let mut vdom = VirtualDom::new(unnamed_resizable_harness);
+        vdom.rebuild_in_place();
+        let html = dioxus_ssr::render(&vdom);
+        assert!(!html.contains("Reset widths"), "{html}");
+    }
+
+    #[test]
+    fn a_dragged_width_is_applied_to_the_known_column_only() {
+        let mut vdom = VirtualDom::new(widths_harness);
+        vdom.rebuild_in_place();
+        let handle = HANDLE.with(|h| h.borrow().expect("harness stored the handle"));
+        vdom.in_scope(ScopeId::APP, || {
+            super::apply_saved_widths(handle, "{\"name\": 321, \"gone\": 500, \"domain\": 9}");
+            let sig = handle.signal();
+            let st = sig.read();
+            assert_eq!(st.column_widths.get(&ColumnId("name")), Some(&321.0));
+            assert_eq!(
+                st.column_widths.len(),
+                1,
+                "an unknown column and a sliver are dropped"
+            );
+        });
+    }
+
+    #[test]
+    fn resetting_clears_every_dragged_width() {
+        let mut vdom = VirtualDom::new(widths_harness);
+        vdom.rebuild_in_place();
+        let handle = HANDLE.with(|h| h.borrow().expect("harness stored the handle"));
+        vdom.in_scope(ScopeId::APP, || {
+            super::apply_saved_widths(handle, "{\"name\": 321, \"domain\": 200}");
+            assert_eq!(handle.signal().read().column_widths.len(), 2);
+            super::reset_widths(handle);
+            assert!(handle.signal().read().column_widths.is_empty());
         });
     }
 }

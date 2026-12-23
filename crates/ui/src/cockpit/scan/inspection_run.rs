@@ -53,7 +53,7 @@ pub(crate) struct RunControlsProps {
     pub on_full: EventHandler<bool>,
     pub spend_limit: String,
     pub on_spend_limit: EventHandler<String>,
-    /// The deep compliance tier: shown only when its feature flag is on and the run uses a model.
+    /// The deep security review tier: shown only when its feature flag is on and the run uses a model.
     pub deep_available: bool,
     pub deep: bool,
     pub on_deep: EventHandler<bool>,
@@ -161,10 +161,10 @@ pub(crate) fn InspectionRunControls(props: RunControlsProps) -> Element {
                     HelpButton { topic: help_text::spend_limit_topic() }
                 }
             }
-            // Deep compliance and security: opt-in, advisory and the most expensive tier.
-            if props.deep_available {
+            // Deep security review: opt-in, advisory and the most expensive tier.
+            if props.deep_available && crate::features::on(crate::features::Feature::DeepSecurityReview) {
                 div { class: "audit-model-row",
-                    label { class: "audit-model-label", "Deep compliance and security (opt-in)" }
+                    label { class: "audit-model-label", "Deep security review (opt-in)" }
                     label { class: "audit-thorough-toggle",
                         input {
                             r#type: "checkbox",
@@ -195,6 +195,8 @@ pub(crate) enum EstimateBlock {
         /// What the figure is priced on (GitHub #336): API prices, and the batch discount when
         /// the run is priced as a batch.
         basis_line: &'static str,
+        /// The fix stage's model, the one the run will call: "Fix stage on Claude Haiku 5.5."
+        fix_model_line: String,
         deep_on: bool,
         finder_backend: (ProjectFinder, ProjectBackend),
     },
@@ -219,13 +221,14 @@ pub(crate) fn InspectionEstimate(block: EstimateBlock) -> Element {
     rsx! {
         div { id: ESTIMATE_ID, class: "audit-cost",
             match block {
-                EstimateBlock::Engine { dollars, meta, repo_lines, scope_line, basis_line, deep_on, finder_backend } => rsx! {
+                EstimateBlock::Engine { dollars, meta, repo_lines, scope_line, basis_line, fix_model_line, deep_on, finder_backend } => rsx! {
                     div { class: "audit-cost-main",
                         span { class: "audit-cost-label", "Estimated cost" }
                         span { class: "audit-cost-val", "{dollars}" }
                         span { class: "audit-cost-meta", "{meta}" }
                         HelpButton { topic: help_text::estimate_topic(finder_backend.0, finder_backend.1) }
                     }
+                    p { class: "audit-cost-range", "{fix_model_line}" }
                     if !repo_lines.is_empty() {
                         ul { class: "audit-cost-repos",
                             for line in repo_lines.iter() {
@@ -250,6 +253,7 @@ pub(crate) fn InspectionEstimate(block: EstimateBlock) -> Element {
                     }
                     p { class: "audit-cost-range", "{text.model_line}" }
                     p { class: "audit-cost-stages", "{text.stages}" }
+                    p { class: "audit-cost-range", "{text.fix_model_line}" }
                     if !text.repo_lines.is_empty() {
                         ul { class: "audit-cost-repos",
                             for line in text.repo_lines.iter() {
@@ -257,7 +261,9 @@ pub(crate) fn InspectionEstimate(block: EstimateBlock) -> Element {
                             }
                         }
                     }
-                    p { class: "audit-cost-note", "{text.extra}" }
+                    if !text.extra.is_empty() {
+                        p { class: "audit-cost-note", "{text.extra}" }
+                    }
                     p { class: "audit-cost-basis", "{text.basis}" }
                 },
                 EstimateBlock::Unavailable { sentence, finder_backend } => rsx! {
@@ -302,10 +308,10 @@ pub(in crate::cockpit) type SizesState = Option<Option<Vec<RepoSizeView>>>;
 /// sizes the answer is the sentence that the estimate is not available, with the reason.
 ///
 /// The figure is the finder stage (the sizes route's own figure) and the stages after it, the
-/// group review and the fix stage, priced per repo from the same plan by the run estimate's
-/// arithmetic at each stage's effort (#891): the command line's pre-flight figure. A stage the
-/// screen cannot price (no list price for its model, or a repo whose rules are not chosen yet) is
-/// named as not priced, never shown as free.
+/// group review, the rule fit judge, the duplicate check and the fix stage, priced per repo from
+/// the same plan by the run estimate's arithmetic at each stage's effort (#891): the command
+/// line's pre-flight figure. A stage the screen cannot price (no list price for its model, or a
+/// repo whose rules are not chosen yet) is named as not priced, never shown as free.
 #[allow(clippy::too_many_arguments)]
 pub(in crate::cockpit) fn agent_estimate_block(
     report: &ScanReportView,
@@ -347,7 +353,16 @@ pub(in crate::cockpit) fn agent_estimate_block(
         ));
     };
     let priced = ScreenModels::of(models, project);
-    let run_models = priced.run_models();
+    // The clone judge runs when a clone rule is ticked, as the run decides it.
+    let judge_runs = repo_selection
+        .values()
+        .flatten()
+        .any(|id| camerata_ui_core::scan::inspection_run::CLONE_RULE_IDS.contains(&id.as_str()));
+    let mut run_models = priced.run_models();
+    if judge_runs {
+        run_models.clone_judge = priced.clone_judge_model();
+    }
+    let fix_model_name = priced.fix_model_name();
     let est_mode = estimate_mode(run_mode, backend).to_string();
     let flags = RunFlags {
         deep: false,
@@ -369,7 +384,7 @@ pub(in crate::cockpit) fn agent_estimate_block(
     for z in sizes {
         match (&z.error, &z.agent_finder) {
             (None, Some(a)) => {
-                let (group_review_usd, fix_usd) = match rules_of(&z.repo) {
+                let later = match rules_of(&z.repo) {
                     Some(rules) => agent_later_stages(
                         &RunRepoInput {
                             repo: z.repo.clone(),
@@ -384,7 +399,7 @@ pub(in crate::cockpit) fn agent_estimate_block(
                         &run_models,
                         flags,
                     ),
-                    None => (None, None),
+                    None => Default::default(),
                 };
                 figures.push(AgentRepoFigure {
                     repo: z.repo.clone(),
@@ -395,8 +410,11 @@ pub(in crate::cockpit) fn agent_estimate_block(
                     high_usd: a.high_usd,
                     less_certain: a.less_certain,
                     default_prices: a.default_prices,
-                    group_review_usd,
-                    fix_usd,
+                    group_review_usd: later.group_review,
+                    rule_fit_usd: later.rule_fit,
+                    duplicate_check_usd: later.duplicate_check,
+                    fix_usd: later.fix,
+                    clone_judge_usd: judge_runs.then_some(later.clone_judge),
                 })
             }
             (Some(why), _) => unreadable.push((z.repo.clone(), why.clone())),
@@ -405,7 +423,7 @@ pub(in crate::cockpit) fn agent_estimate_block(
             }
         }
     }
-    match agent_estimate_view(&figures, &unreadable, finder_model) {
+    match agent_estimate_view(&figures, &unreadable, finder_model, &fix_model_name) {
         AgentEstimateView::Figure(text) => EstimateShown {
             short: text.value.clone(),
             block: EstimateBlock::Agent {
@@ -418,10 +436,11 @@ pub(in crate::cockpit) fn agent_estimate_block(
 }
 
 /// The models a run uses as the screen knows them, with their list prices: the project's Scan,
-/// Calibration and group review models (else the built-in defaults the route stores for a new
-/// project) and the fix stage's default model. The scan and calibration models fall back to a
-/// standard price so the Engine figure always shows; the group review and the fix stage are
-/// priced only when the model list prices them, and are named as not priced otherwise.
+/// Calibration, group review, rule fit and duplicate check models (else the built-in defaults) and
+/// the fix stage's model the server reported on the models response. The scan and calibration
+/// models fall back to a standard price so the Engine figure always shows; the other stages are
+/// priced only when the model list prices them, and are never priced at a guess otherwise. When the server did not report the fix model, the screen prices no fix stage
+/// and names the model as unknown (fail closed).
 struct ScreenModels {
     scan_id: String,
     scan: (f64, f64),
@@ -429,8 +448,14 @@ struct ScreenModels {
     calibration: (f64, f64),
     group_review_id: String,
     group_review: Option<(f64, f64)>,
-    fix_id: &'static str,
+    rule_fit_id: String,
+    rule_fit: Option<(f64, f64)>,
+    duplicate_check_id: String,
+    duplicate_check: Option<(f64, f64)>,
+    fix_id: String,
     fix: Option<(f64, f64)>,
+    clone_judge_id: String,
+    clone_judge: Option<(f64, f64)>,
 }
 
 impl ScreenModels {
@@ -460,24 +485,65 @@ impl ScreenModels {
         );
         let scan = listed(&scan_id).unwrap_or((3.0, 15.0));
         let calibration = listed(&calibration_id).unwrap_or(scan);
-        // The fix stage runs on its default model (the server's `fix_on_haiku` switch is on by
-        // default); priced when the model list prices it.
-        let fix_id = camerata_api_types::project::FIX_STAGE_HAIKU_MODEL;
+        // The server resolves the fix stage's model with the same resolver and `fix_on_haiku`
+        // setting the run reads and reports it on the models response; the screen names and
+        // prices only that model and never reads the setting itself. A missing field leaves
+        // `fix_id` empty: no fix-stage price, and the line says the model is unknown.
+        let fix_id = models
+            .and_then(|m| m.fix_model.as_deref())
+            .map(str::trim)
+            .filter(|m| !m.is_empty())
+            .unwrap_or_default()
+            .to_string();
         // The group reviewer runs on the project's group review model, else its built-in default.
         let group_review_id = stored(
             project.map(|p| p.review.group_review_model.as_str()),
             camerata_api_types::project::STAGE2_DEFAULT_MODEL,
         );
+        let rule_fit_id = stored(
+            project.map(|p| p.review.rule_fit_model.as_str()),
+            camerata_api_types::project::RULE_FIT_DEFAULT_MODEL,
+        );
+        let duplicate_check_id = stored(
+            project.map(|p| p.review.dup_check_model.as_str()),
+            camerata_api_types::project::DUP_CHECK_DEFAULT_MODEL,
+        );
+        let clone_judge_id = stored(
+            project.map(|p| p.review.clone_judge_model.as_str()),
+            camerata_api_types::project::CLONE_JUDGE_DEFAULT_MODEL,
+        );
         Self {
+            clone_judge: listed(&clone_judge_id),
+            clone_judge_id,
             scan,
             calibration,
             group_review: listed(&group_review_id),
-            fix: listed(fix_id),
+            rule_fit: listed(&rule_fit_id),
+            duplicate_check: listed(&duplicate_check_id),
+            rule_fit_id,
+            duplicate_check_id,
+            fix: (!fix_id.is_empty()).then(|| listed(&fix_id)).flatten(),
             scan_id,
             calibration_id,
             group_review_id,
             fix_id,
         }
+    }
+
+    /// The clone judge's model and price, when the model list prices it.
+    fn clone_judge_model(&self) -> Option<camerata_ui_core::scan::PricedModel<'_>> {
+        self.clone_judge.map(
+            |(price_in, price_out)| camerata_ui_core::scan::PricedModel {
+                id: &self.clone_judge_id,
+                price_in,
+                price_out,
+            },
+        )
+    }
+
+    /// The fix stage's model as a person reads it (`Claude Haiku 5.5`), for the estimate line.
+    fn fix_model_name(&self) -> String {
+        camerata_api_types::project::model_display_name(&self.fix_id)
     }
 
     fn run_models(&self) -> camerata_ui_core::scan::RunModels<'_> {
@@ -493,7 +559,11 @@ impl ScreenModels {
             scan: priced(&self.scan_id, self.scan),
             calibration: priced(&self.calibration_id, self.calibration),
             group_review: self.group_review.map(|p| priced(&self.group_review_id, p)),
-            fix: self.fix.map(|p| priced(self.fix_id, p)),
+            rule_fit: self.rule_fit.map(|p| priced(&self.rule_fit_id, p)),
+            duplicate_check: self
+                .duplicate_check
+                .map(|p| priced(&self.duplicate_check_id, p)),
+            fix: self.fix.map(|p| priced(&self.fix_id, p)),
             clone_judge: None,
         }
     }
@@ -535,6 +605,11 @@ pub(in crate::cockpit) fn engine_estimate_block(
     };
     let priced_models = ScreenModels::of(models, project);
     let run_models = priced_models.run_models();
+    let fix_model_name = priced_models.fix_model_name();
+    let fix_model_line = camerata_ui_core::scan::inspection_run::fix_model_line(
+        &fix_model_name,
+        run_models.fix.is_some(),
+    );
     let multi_option_selected = report
         .proposed_rules
         .iter()
@@ -553,17 +628,8 @@ pub(in crate::cockpit) fn engine_estimate_block(
         terse_output: true,
         efforts: camerata_ui_core::scan::RunEfforts::of(&efforts),
     };
-    let run_estimate = |inputs: &[RunRepoInput]| {
-        cockpit_run_estimate(
-            inputs,
-            &est_mode,
-            run_models.scan,
-            run_models.calibration,
-            run_models.group_review,
-            run_models.fix,
-            flags,
-        )
-    };
+    let run_estimate =
+        |inputs: &[RunRepoInput]| cockpit_run_estimate(inputs, &est_mode, &run_models, flags);
     // Several repos: one estimate per repo, summed (each repo is chunked and calibrated on its
     // own). One repo, or sizes not back yet: the one-stream estimate.
     let all_sizes: Option<Vec<RepoSizeView>> = sizes.clone().flatten();
@@ -633,6 +699,7 @@ pub(in crate::cockpit) fn engine_estimate_block(
             repo_lines,
             scope_line: camerata_ui_core::scan::inspection_run::engine_scope_line(incremental),
             basis_line,
+            fix_model_line,
             deep_on,
             finder_backend: (ProjectFinder::Engine, backend),
         },

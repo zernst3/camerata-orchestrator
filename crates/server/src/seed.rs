@@ -49,7 +49,9 @@ use std::path::{Path, PathBuf};
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
-use camerata_api_types::decisions::{DecisionRecorded, DecisionState, NewDecisionReq, Scope};
+use camerata_api_types::decisions::{
+    DecisionRecorded, DecisionState, NewDecisionReq, Scope, SeenMember,
+};
 use camerata_api_types::edits::{EditField, MergeReq, NewEditReq};
 use camerata_api_types::review::{
     re_mark, EscalationBudget, EscalationCandidate, EscalationReason, OutlierReason,
@@ -389,7 +391,21 @@ pub enum Variant {
     /// The Agent Pack's project: the clean inspection of a made-up client's sample repository,
     /// whose clone also holds the files a coding tool reads (see [`pack`]).
     Pack,
+    /// The base project and a great many more sites (see [`SCALE_SITES`]) in many rules, so the
+    /// Tree lane can be tried at the size of a real inspection. The held rows and the Engine
+    /// Check are the base project's own.
+    Scale,
+    /// The clean project, its inspection saved as a build before #924 saved it: with no record of
+    /// the key values its secret search found, so every export is refused until the key-value
+    /// check of the saved inspection (#1005) makes one.
+    CleanBeforeKeyValues,
 }
+
+/// How many generated sites the `scale` variant adds to the base run (#1137).
+pub const SCALE_SITES: usize = 10_000;
+
+/// How many rules the generated sites are spread over, so the Tree has many sub-groups.
+pub const SCALE_RULES: usize = 40;
 
 /// What the caller asked for besides the two paths.
 #[derive(Debug, Clone, Copy, Default)]
@@ -483,7 +499,44 @@ pub async fn seed_review(
     std::fs::create_dir_all(&dir)
         .map_err(|e| SeedError::Store(format!("cannot create {}: {e}", dir.display())))?;
     let state = AppState::from_data_dir(&dir);
-    Seeding::new(state, dir, fixture).run(options.variant).await
+    let seeded = Seeding::new(state, dir, fixture)
+        .run(options.variant)
+        .await?;
+    if options.variant == Variant::CleanBeforeKeyValues {
+        forget_key_values(&seeded)?;
+    }
+    Ok(seeded)
+}
+
+/// Take the key-value record out of every saved inspection of the seeded project, in its file, as
+/// a build before #924 saved it (the field is not there).
+fn forget_key_values(seeded: &Seeded) -> Result<(), SeedError> {
+    let path = seeded.store_dir.join("inspections").join(format!(
+        "{}.json",
+        crate::inspections::file_stem(&seeded.project_id)
+    ));
+    let text = std::fs::read_to_string(&path)
+        .map_err(|e| SeedError::Store(format!("cannot read {}: {e}", path.display())))?;
+    let mut file: Value = serde_json::from_str(&text)
+        .map_err(|e| SeedError::Store(format!("{} is not JSON: {e}", path.display())))?;
+    let Some(entries) = file.get_mut("entries").and_then(Value::as_array_mut) else {
+        return Err(SeedError::Store(format!(
+            "{} has no entries",
+            path.display()
+        )));
+    };
+    for entry in entries {
+        if let Some(ledger) = entry
+            .pointer_mut("/report/ledger")
+            .and_then(Value::as_object_mut)
+        {
+            ledger.remove("key_values");
+        }
+    }
+    let text = serde_json::to_string_pretty(&file)
+        .map_err(|e| SeedError::Store(format!("cannot write {}: {e}", path.display())))?;
+    std::fs::write(&path, text)
+        .map_err(|e| SeedError::Store(format!("cannot write {}: {e}", path.display())))
 }
 
 /// Refuse a data directory with anything in it, unless `force`. Never removes anything.
@@ -552,6 +605,9 @@ impl Seeding {
         }
         self.rules = rules;
         self.sample = variant == Variant::Pack;
+        if variant == Variant::Scale {
+            self.add_scale_sites()?;
+        }
         let project = self
             .state
             .projects()
@@ -594,8 +650,8 @@ impl Seeding {
         self.apply_overlays(&first.keys).await?;
 
         let last_keys = match variant {
-            Variant::Base => first.keys,
-            Variant::Clean => {
+            Variant::Base | Variant::Scale => first.keys,
+            Variant::Clean | Variant::CleanBeforeKeyValues => {
                 self.apply_clean(&first.keys).await?;
                 first.keys
             }
@@ -617,7 +673,10 @@ impl Seeding {
             }
         };
 
-        self.check_expected_held(variant, &last_keys).await?;
+        // The generated sites may be held by the gate in ways the fixture does not list.
+        if variant != Variant::Scale {
+            self.check_expected_held(variant, &last_keys).await?;
+        }
         let shell: ReviewShellView = self.fetch("the review shell", "review").await?;
         let clone_dir = self.clone_dir();
         Ok(Seeded {
@@ -627,6 +686,41 @@ impl Seeding {
             shell,
             clone_dir,
         })
+    }
+
+    /// The `scale` variant: [`SCALE_SITES`] generated sites added to the run, spread over the
+    /// first [`SCALE_RULES`] rules of the bundled library, in 100 files of 100 lines each.
+    fn add_scale_sites(&mut self) -> Result<(), SeedError> {
+        let ids: Vec<String> = self
+            .rules
+            .iter()
+            .map(|r| r.id.0.clone())
+            .take(SCALE_RULES)
+            .collect();
+        if ids.len() < SCALE_RULES {
+            return Err(SeedError::Store(format!(
+                "the scale variant needs {SCALE_RULES} rules and the library has {}",
+                ids.len()
+            )));
+        }
+        // The Engine Check cards of the base project name sites the draw no longer reaches once
+        // thousands more are in the run, so the scale project has no recorded judgments.
+        self.fixture.overlays.engine_check.clear();
+        for i in 0..SCALE_SITES {
+            let site: SiteSpec = serde_json::from_value(json!({
+                "id": format!("scale-{i:05}"),
+                "path": format!("src/scale/file{:03}.rs", i / 100),
+                "line": 1 + (i % 100),
+                "rule_id": ids[i % SCALE_RULES],
+                "severity": if i % 7 == 0 { "high" } else { "medium" },
+                "title": format!("Generated finding number {i}"),
+                "body": "A made-up finding that fills the table at scale.",
+                "snippet": format!("call_{i}();"),
+            }))
+            .map_err(|e| SeedError::Fixture(format!("a generated site did not build: {e}")))?;
+            self.fixture.run.sites.push(site);
+        }
+        Ok(())
     }
 
     /// Build the run (the first, or the moved one) and append it to the inspection store.
@@ -1040,6 +1134,13 @@ impl Seeding {
                 // it: the member list a screen would have sent for this node (#1215).
                 let (_, reviewed) =
                     crate::edits::routes::review_of(&self.state, &self.project_id, &latest);
+                let (corpus, _) = crate::routes::review_corpus_with_problem(
+                    &self.state,
+                    &self.project_id,
+                    latest.report.run_id.as_deref(),
+                );
+                let held = crate::release_gate::holds::hold_set_with(&reviewed, corpus.as_deref())
+                    .awaiting_a_ruling;
                 let tree = reviewed.report().tree.as_ref();
                 let node = tree
                     .and_then(|t| {
@@ -1050,7 +1151,15 @@ impl Seeding {
                     .ok_or_else(|| {
                         SeedError::Fixture(format!("{site} is in no node of that level"))
                     })?;
-                seen_members = tree.map(|t| t.batch_members(&node.id));
+                seen_members = tree.map(|t| {
+                    t.batch_members(&node.id)
+                        .into_iter()
+                        .map(|key| SeenMember {
+                            held: held.contains(&key),
+                            key,
+                        })
+                        .collect()
+                });
                 (Scope::Node(node.id.clone()), String::new())
             }
             _ => {
@@ -1144,10 +1253,12 @@ impl Seeding {
     /// The rows the release gate refuses must be the rows the fixture says it does.
     async fn check_expected_held(&self, variant: Variant, keys: &Keys) -> Result<(), SeedError> {
         let expected = match variant {
-            Variant::Base => &self.fixture.overlays.expected_held.base,
+            Variant::Base | Variant::Scale => &self.fixture.overlays.expected_held.base,
             Variant::Moved => &self.fixture.overlays.expected_held.moved,
             Variant::MovedClean => &self.fixture.overlays.expected_held.moved_clean,
-            Variant::Clean | Variant::Pack => &self.fixture.overlays.expected_held.clean,
+            Variant::Clean | Variant::Pack | Variant::CleanBeforeKeyValues => {
+                &self.fixture.overlays.expected_held.clean
+            }
         };
         let mut want: Vec<(String, String)> = Vec::new();
         for h in expected {

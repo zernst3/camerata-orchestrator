@@ -42,9 +42,15 @@ pub struct JobMeta {
     /// The end the body asked for while `end_held` was set, applied by
     /// [`JobStore::release_end`].
     held_end: Option<end_hold::HeldEnd>,
+    /// The waits the provider asked for that are running now (#948), served by the job poll
+    /// ([`JobStore::provider_wait`]).
+    provider_waits: provider_wait::Marks,
 }
 
 mod end_hold;
+mod provider_wait;
+
+pub use provider_wait::{ProviderWait, ProviderWaitGuard, ProviderWaitReason};
 
 /// The lifecycle status of one deterministic scan tool, mirroring how the AI passes stream
 /// `running` → `done` into the transcript. Stable wire strings so the UI can style each state.
@@ -237,11 +243,24 @@ impl JobStore {
             preview_corpus: None,
             end_held: false,
             held_end: None,
+            provider_waits: provider_wait::Marks::new(),
         };
         if let Ok(mut m) = self.job_meta.lock() {
             m.insert(id.clone(), meta);
         }
         id
+    }
+
+    /// Run `f` on the job's metadata, if the job is known.
+    fn with_meta<F: FnOnce(&mut JobMeta)>(&self, id: &str, f: F) {
+        if let Some(meta) = self
+            .job_meta
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get_mut(id)
+        {
+            f(meta);
+        }
     }
 
     fn with<F: FnOnce(&mut JobState)>(&self, id: &str, f: F) {
@@ -516,6 +535,16 @@ impl JobStore {
         }
     }
 
+    /// `llm`, telling this job while each of its turns streams (#984): every content event moves
+    /// the job's activity clock, so a single long turn never reads as a stall. Keepalives do not
+    /// ([`camerata_llm::turn_progress`]).
+    pub(crate) fn watch_turns(&self, id: &str, llm: crate::llm::Llm) -> crate::llm::Llm {
+        let (jobs, id) = (self.clone(), id.to_string());
+        llm.with_turn_progress(camerata_llm::TurnProgress::new(move || {
+            jobs.touch_activity(&id);
+        }))
+    }
+
     /// The label the job's liveness tracker last recorded (`calibration: 6 of 6 ended`), which
     /// outlives the stage's progress line.
     #[cfg(test)]
@@ -705,6 +734,34 @@ impl JobStore {
             .map(|(_, found)| found)
     }
 
+    /// Put the key-value record of a saved inspection (#1005) on every finished job of
+    /// `project_id` whose report is that inspection (the run that started at `started_at`), so
+    /// the deep report export reads the same record as the other exports. Returns how many jobs
+    /// took it.
+    pub fn record_key_values(
+        &self,
+        project_id: &str,
+        started_at: &str,
+        record: &crate::key_values::KeyValueRecord,
+    ) -> usize {
+        let Ok(mut guard) = self.inner.lock() else {
+            return 0;
+        };
+        let mut n = 0;
+        for job in guard.values_mut() {
+            if job.project_id.as_deref() != Some(project_id) {
+                continue;
+            }
+            if let Some(report) = job.report.as_mut() {
+                if report.provenance.started_at == started_at {
+                    report.ledger.record_key_values(record.clone());
+                    n += 1;
+                }
+            }
+        }
+        n
+    }
+
     /// Whether a scan job that could be touching `project_id`'s repos is still `running`. A job
     /// created with no active project (`project_id == None`) might be scanning ANY repo, so it
     /// counts for every project: source deletion errs toward refusing, never toward removing a
@@ -788,6 +845,7 @@ mod tests {
             also_matches: Vec::new(),
             preview: false,
             preview_tool: None,
+            tool_fixable: None,
             in_test: false,
             needs_review: false,
             confidence: None,

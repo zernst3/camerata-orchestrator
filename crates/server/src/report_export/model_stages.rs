@@ -180,7 +180,7 @@ impl ClientStage {
             ClientStage::Calibration => "Calibration",
             ClientStage::FindingDetail => "Problem detail",
             ClientStage::Alternatives => "Alternative options",
-            ClientStage::DeepReview => "Deep compliance and security review",
+            ClientStage::DeepReview => "Deep security review",
         }
     }
 

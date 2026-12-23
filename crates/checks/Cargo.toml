@@ -9,10 +9,14 @@ version = "0.0.0"
 workspace = true
 
 [dependencies]
+# Every child process starts through the process tree, so a stop reaches what it started (#867).
+camerata-process-tree = { path = "../process-tree" }
 camerata-core = { path = "../core" }
 # The reviewed model provider host table, shared with stack detection, so an AI pattern rule (#371)
 # reads the same hosts detection arms on. A leaf crate with no camerata dependency.
 camerata-ai-detect = { path = "../ai-detect" }
+# The saved types of the system map (#1674). A leaf crate with no camerata dependency.
+camerata-api-types = { path = "../api-types" }
 camerata-liveness = { path = "../liveness" }
 camerata-rules = { path = "../rules" }
 # The clone judge's input is redacted here, so it is safe whichever host assembled the files.
@@ -69,3 +73,5 @@ tree-sitter-rust = "0.24"
 [dev-dependencies]
 # subprocess streaming tests (spawn sh to emit lines and verify heartbeat fires).
 tempfile = "3"
+# The planted grandchild of the process tree tests (#867).
+camerata-test-env = { path = "../test-env" }

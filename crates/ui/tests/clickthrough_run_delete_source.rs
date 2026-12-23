@@ -28,14 +28,7 @@ use std::path::PathBuf;
 use camerata_server::llm::ModelSession;
 use camerata_server::run_store::{ModelsRecord, NewRun, RunOrigin, RunStore};
 
-use support::{Screen, Seed, SeededProject, Stack};
-
-/// The Inspection tab, where the seeded project lands.
-const INSPECTION: Screen = Screen {
-    tab: "Inspection",
-    shows: (".onboard-title", "Inspection"),
-    boot_reads: &["/api/inspections", "/api/corpus-rules"],
-};
+use support::{Seed, SeededProject, Stack, INSPECTION};
 
 const FIRST: &str = "6f1d2c3a-1111-4222-8333-444455556666";
 const SECOND: &str = "6f1d2c3a-1111-4222-8333-777788889999";
@@ -136,9 +129,9 @@ fn delete_source_on_a_saved_runs_row_removes_its_session_files() {
         !session_path(FIRST).exists() && !session_path(SECOND).exists(),
         "both session files are gone"
     );
-    assert!(
-        !stack.js_bool("!!document.querySelector('.saved-run-delete-button')"),
-        "the action is gone once the sessions are"
+    stack.wait_for(
+        "the action to go once the sessions are gone",
+        "!document.querySelector('.saved-run-delete-button')",
     );
     let posts: Vec<String> = stack
         .requests_since(before)

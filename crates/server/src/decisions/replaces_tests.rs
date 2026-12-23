@@ -143,45 +143,6 @@ async fn moved_after_a_decision(
     (old_key, new_key, earlier.decision.id, second)
 }
 
-/// A Confirm all in the Queue sends one request per row (#1103), so a request that built the
-/// reviewed report would read every row of the inspection once per row confirmed.
-#[tokio::test]
-async fn a_decision_on_one_row_does_not_build_the_reviewed_report_when_no_row_moved() {
-    use crate::edits::routes::REVIEWS_BUILT;
-    let (state, app, pid) = app_with_project();
-    let run = state
-        .inspections
-        .append(crate::export_rules::test_support::with_bundled_rules(
-            &state,
-            entry_of(
-                &pid,
-                vec![
-                    row("SEC-1", "src/a.rs", 10, "let a = secret_a();"),
-                    row("SEC-1", "src/b.rs", 20, "let b = secret_b();"),
-                ],
-                "2026-11-02T10:00:00Z",
-            ),
-        ))
-        .unwrap();
-    let built = REVIEWS_BUILT.with(std::cell::Cell::get);
-    for finding in &run.report.findings {
-        let (status, body) = call(
-            &app,
-            "POST",
-            &format!("/api/projects/{pid}/decisions"),
-            Some(to_json(&PostDecisionsReq::Decide(Box::new(site_req(
-                &finding.site_key,
-                DecisionState::Confirmed,
-                "",
-            ))))),
-        )
-        .await;
-        assert_eq!(status, StatusCode::OK, "{body}");
-    }
-    assert_eq!(REVIEWS_BUILT.with(std::cell::Cell::get), built);
-    assert_eq!(state.decisions.active(&pid).len(), 2);
-}
-
 /// #1713: a decision names the one its screen last saw. When the row was decided again since, it is
 /// refused and the newer decision stands, whatever the order in which the two arrive.
 #[test]

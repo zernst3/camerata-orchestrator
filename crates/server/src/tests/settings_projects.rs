@@ -1682,6 +1682,11 @@ async fn development_context_emits_client_expected_field_names() {
     let body = body_json(resp).await;
 
     assert_eq!(body["ok"], true);
+    assert_eq!(
+        body["project_id"],
+        serde_json::json!(p.id),
+        "the response names the active project the units were read for (#1218)"
+    );
     let items = body["units_of_work"]
         .as_array()
         .expect("units_of_work array");
@@ -1725,6 +1730,41 @@ async fn development_context_emits_client_expected_field_names() {
         item.get("has_gate_provenance").is_none(),
         "stale boolean `has_gate_provenance` must be replaced by `gate_provenance`"
     );
+}
+
+/// With no active project, `GET /api/development/context` still carries the `project_id` field,
+/// as `null`, and keeps `ok` and `units_of_work` in their existing shapes (#1218).
+#[tokio::test]
+async fn development_context_names_no_project_when_none_is_active() {
+    let state = AppState::new(std::sync::Arc::new(InMemoryStoryStore::new()));
+    assert!(
+        state.projects.active().is_none(),
+        "the fixture starts with no active project"
+    );
+
+    let app = router(state.clone());
+    let resp = app
+        .oneshot(
+            Request::builder()
+                .uri("/api/development/context")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let body = body_json(resp).await;
+
+    assert_eq!(body["ok"], true);
+    assert!(
+        body.get("project_id").is_some(),
+        "the field must be present even when no project is active: {body}"
+    );
+    assert!(
+        body["project_id"].is_null(),
+        "no active project must name none: {body}"
+    );
+    assert_eq!(body["units_of_work"], serde_json::json!([]));
 }
 
 /// A project export is a backup file Zach moves between machines, not a client deliverable,
@@ -2355,4 +2395,47 @@ async fn emit_project_local_route_runs_for_onboarded_project_no_workspace_guard(
         msg.contains("workspace") || msg.contains("local") || msg.contains("emit"),
         "message must explain the missing workspace, got: {msg}"
     );
+}
+
+/// Reconcile writes the rules it finds into the project, so only a POST does it: a GET, which any
+/// link or image can cause, is refused and changes nothing.
+#[tokio::test]
+async fn reconcile_changes_the_project_on_a_post_and_never_on_a_get() {
+    let repo = tempfile::tempdir().unwrap();
+    std::fs::create_dir(repo.path().join(".camerata")).unwrap();
+    std::fs::write(
+        repo.path().join(".camerata/rules.json"),
+        r#"[{"id":"SEC-NO-HARDCODED-SECRETS-1"}]"#,
+    )
+    .unwrap();
+    let state = AppState::new(Arc::new(InMemoryStoryStore::new()));
+    let p = state
+        .projects
+        .create("Acme", vec!["acme/web".to_string()])
+        .unwrap();
+    state
+        .settings
+        .set_repo_path("acme/web", Some(repo.path().to_string_lossy().into_owned()));
+    let before = p.ruleset.selections.len();
+    let selected = |state: &AppState| -> Vec<String> {
+        let project = state.projects.get(&p.id).unwrap();
+        let rules = project.ruleset.selections.iter();
+        rules.map(|r| r.rule_id.clone()).collect()
+    };
+    let send = |method: &str| {
+        let request = Request::builder()
+            .method(method)
+            .uri(format!("/api/projects/{}/reconcile", p.id))
+            .body(Body::empty())
+            .unwrap();
+        router(state.clone()).oneshot(request)
+    };
+
+    let resp = send("GET").await.unwrap();
+    assert_eq!(resp.status(), StatusCode::METHOD_NOT_ALLOWED);
+    assert_eq!(selected(&state).len(), before, "a GET changed the project");
+
+    let resp = send("POST").await.unwrap();
+    assert_eq!(body_json(resp).await["ok"], serde_json::json!(true));
+    assert_eq!(selected(&state), ["SEC-NO-HARDCODED-SECRETS-1"]);
 }

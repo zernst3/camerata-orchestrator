@@ -127,6 +127,7 @@ pub async fn gather_scan_facts(
                 &extracted.files,
                 &ai_manifests,
             ),
+            &corpus.map(|c| c.parking().clone()).unwrap_or_default(),
         );
         out.push(RepoScanFacts {
             repo: spec.to_string(),
@@ -304,6 +305,8 @@ pub(crate) fn new_run_inputs<'a>(
             &audit_model,
         ),
         group_review_model: controls.group_review_model_for(),
+        rule_fit_model: controls.rule_fit_model_for(),
+        duplicate_check_model: controls.dup_check_model_for(),
         model: audit_model,
         repos: facts,
         incremental: calls.incremental,
@@ -748,7 +751,11 @@ pub(crate) async fn onboard_preflight(
             ));
         }
     };
-    let facts = gather_scan_facts(&local.sources, &[], None, &scope).await;
+    // No rule is picked yet, so the library is an empty one: it says only which languages' rules an
+    // inspection would leave out (#1787).
+    let languages = camerata_rules::RuleSet::default();
+    let languages = languages.parked_by(state.feature_flags.language_parking());
+    let facts = gather_scan_facts(&local.sources, &[], Some(&languages), &scope).await;
     let mut sizes = repo_sizes(&req.repos, &facts, &local.unresolved, Some(&finder_model));
     let checks = unmatched_of(&scope, &facts);
     let notes = crate::onboard::scope::unmatched_notes(&checks.unmatched, scope.repos());

@@ -109,19 +109,88 @@ impl Workspaces {
         if specifier.starts_with('.') || specifier.starts_with('/') || specifier.contains(':') {
             return None; // a path, a `node:` built-in or a URL: never a package of the workspace
         }
+        let (package, subpath) = self.package(importer, specifier)?;
+        only_one(entry_files(package, subpath, path_set))
+    }
+
+    /// The file a package's built entry is made from: `src/index.ts` for `dist/index.js`. Only
+    /// when the entry itself is not in the repository and exactly one source fits.
+    pub(super) fn resolve_source(
+        &self,
+        importer: &str,
+        specifier: &str,
+        path_set: &HashSet<&str>,
+    ) -> Option<String> {
+        if specifier.starts_with(['.', '/']) || specifier.contains(':') {
+            return None;
+        }
+        let (package, subpath) = self.package(importer, specifier)?;
+        if !entry_files(package, subpath, path_set).is_empty() {
+            return None;
+        }
+        let sources = entry_paths(package, subpath)
+            .iter()
+            .filter_map(|entry| source_of(&package.dir, entry, path_set))
+            .collect();
+        only_one(sources)
+    }
+
+    /// The package `specifier` names for a file, and the path below it.
+    fn package<'a>(&self, importer: &str, specifier: &'a str) -> Option<(&Package, &'a str)> {
         let workspace = self
             .workspaces
             .iter()
             .find(|w| w.root.is_empty() || importer.starts_with(&format!("{}/", w.root)))?;
         let (name, subpath) = split_package_name(specifier)?;
-        let package = workspace.packages.get(name)?.as_ref()?;
-        let files: BTreeSet<String> = entry_files(package, subpath, path_set);
-        let mut files = files.into_iter();
-        match (files.next(), files.next()) {
-            (Some(only), None) => Some(only),
-            _ => None,
-        }
+        Some((workspace.packages.get(name)?.as_ref()?, subpath))
     }
+}
+
+fn only_one(files: BTreeSet<String>) -> Option<String> {
+    let mut files = files.into_iter();
+    match (files.next(), files.next()) {
+        (Some(only), None) => Some(only),
+        _ => None,
+    }
+}
+
+/// The paths a package gives as its entry for `subpath`, as its `package.json` writes them.
+fn entry_paths(package: &Package, subpath: &str) -> Vec<String> {
+    match package.manifest.get("exports").filter(|e| !e.is_null()) {
+        Some(exports) if subpath.is_empty() => export_targets(exports, "."),
+        Some(exports) => export_targets(exports, &format!("./{subpath}")),
+        None if subpath.is_empty() => ["module", "main"]
+            .iter()
+            .filter_map(|field| package.manifest.get(*field)?.as_str())
+            .map(str::to_string)
+            .collect(),
+        None => vec![subpath.to_string()],
+    }
+}
+
+/// `src/sdk.ts` for `./dist/esm/sdk.d.ts`: folders that builds write to are left out.
+fn source_of(dir: &str, entry: &str, path_set: &HashSet<&str>) -> Option<String> {
+    let built = |folder: &str| {
+        matches!(
+            folder,
+            "dist" | "build" | "lib" | "out" | "output" | "esm" | "cjs" | "es" | "types"
+        )
+    };
+    let mut rest = entry.trim_start_matches("./");
+    let mut is_built = false;
+    while let Some((folder, inner)) = rest.split_once('/').filter(|(f, _)| built(f)) {
+        (rest, is_built) = (inner, !folder.is_empty());
+    }
+    let (folders, file) = rest.rsplit_once('/').unwrap_or(("", rest));
+    let stem = file
+        .split('.')
+        .next()
+        .filter(|s| !s.is_empty() && is_built)?;
+    let source = normalize_join(dir, "src");
+    try_ecma_extensions(
+        &normalize_join(&normalize_join(&source, folders), stem),
+        path_set,
+    )
 }
 
 /// `@scope/name/rest` → (`@scope/name`, `rest`); `name/rest` → (`name`, `rest`). `rest` is `""`

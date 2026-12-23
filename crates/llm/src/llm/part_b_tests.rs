@@ -76,6 +76,7 @@ fn make_llm() -> std::sync::Arc<Llm> {
         sessions: None,
         sleeper: None,
         messages_url: None,
+        turn_progress: None,
     })
 }
 
@@ -502,17 +503,17 @@ fn env_secs_falls_back_on_missing_invalid_or_zero() {
 // `claude`, so they are fast and deterministic.
 
 /// Spawn `/bin/sh -c <script>` wired up exactly like the real `claude` child
-/// (stdin null, stdout/stderr piped, kill_on_drop) so `read_cli_stream` sees the same
-/// shape it sees in production.
-fn spawn_scripted_cli(script: &str) -> tokio::process::Child {
+/// (stdin null, stdout/stderr piped, started through the process tree) so `read_cli_stream`
+/// sees the same shape it sees in production.
+fn spawn_scripted_cli(script: &str) -> camerata_process_tree::TreeChild {
+    use camerata_process_tree::TreeCommand;
     tokio::process::Command::new("/bin/sh")
         .arg("-c")
         .arg(script)
-        .kill_on_drop(true)
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
-        .spawn()
+        .spawn_tree()
         .expect("spawn the scripted stand-in for `claude`")
 }
 
@@ -759,6 +760,7 @@ fn a_refused_api_call_is_recorded_in_the_ledger_before_it_fails() {
         sessions: None,
         sleeper: None,
         messages_url: None,
+        turn_progress: None,
     };
     let refused = serde_json::json!({
         "model": "claude-opus-5-5", "content": [], "stop_reason": "refusal",

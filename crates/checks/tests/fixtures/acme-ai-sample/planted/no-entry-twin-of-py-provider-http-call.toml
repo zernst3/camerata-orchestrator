@@ -1,0 +1,8 @@
+# #835: the no-entry twin of `py-provider-http-call`, beside it in the same file: a request to the app's own endpoint, not a model API. The map must hold no
+# entry for this line.
+id = "no-entry-twin-of-py-provider-http-call"
+issue = 835
+file = "py-service/app/plain_http.py"
+marker = "planted: no-entry-twin-of-py-provider-http-call"
+expect = "no entry"
+twin_of = "py-provider-http-call"

@@ -121,28 +121,31 @@ pub(crate) async fn stream_subprocess_with_stdin(
     inactivity_window: std::time::Duration,
     total_timeout: std::time::Duration,
 ) -> Result<(String, std::process::ExitStatus), AgentError> {
+    use camerata_process_tree::TreeCommand;
     use tokio::io::{AsyncBufReadExt, BufReader};
 
-    cmd.kill_on_drop(true)
-        .stdout(std::process::Stdio::piped())
+    cmd.stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped());
     if stdin_prompt.is_some() {
         cmd.stdin(std::process::Stdio::piped());
     }
 
-    let mut child = cmd.spawn().map_err(AgentError::Spawn)?;
+    // The agent leads a process group of its own (#867): its tools, MCP servers and shells stop
+    // with it on every early return below (a stall, a kill, an error) and when this future is
+    // dropped (a stopped run).
+    let mut child = cmd.spawn_tree().map_err(AgentError::Spawn)?;
     // On its own task: a child that answers before it has read everything must not block on a
     // full pipe. Dropping the writer (every early return below: a stall, a kill, an error) aborts
     // the task.
-    let writer = match (stdin_prompt, child.stdin.take()) {
+    let writer = match (stdin_prompt, child.take_stdin()) {
         (Some(prompt), Some(stdin)) => Some(camerata_api_types::claude_cli::PromptWriter::start(
             stdin,
             prompt.into_bytes(),
         )),
         _ => None,
     };
-    let stdout = child.stdout.take().expect("stdout is piped");
-    let stderr_handle = child.stderr.take().expect("stderr is piped");
+    let stdout = child.take_stdout().expect("stdout is piped");
+    let stderr_handle = child.take_stderr().expect("stderr is piped");
 
     let mut lines = BufReader::new(stdout).lines();
     let mut accumulated = String::new();
@@ -197,15 +200,16 @@ pub(crate) async fn stream_subprocess_with_stdin(
         Ok(Ok(())) => {}
     }
 
-    // Collect stderr for error reporting.
+    // Collect stderr for error reporting while waiting: the wait kills what the agent left
+    // running in its group once it exits, so a process that inherited stderr cannot hold it open.
     let mut stderr_buf = Vec::new();
-    {
+    let read_stderr = async {
         use tokio::io::AsyncReadExt;
         let mut stderr_reader = BufReader::new(stderr_handle);
         let _ = stderr_reader.read_to_end(&mut stderr_buf).await;
-    }
-
-    let status = child.wait().await.map_err(AgentError::Spawn)?;
+    };
+    let ((), status) = tokio::join!(read_stderr, child.wait());
+    let status = status.map_err(AgentError::Spawn)?;
 
     // How the prompt write ended. Any failure (a broken pipe, the child closing its input early,
     // included) means the prompt did not arrive whole, so the output is the answer to a truncated
@@ -281,7 +285,8 @@ pub const PROPOSE_MEMORY_TOOL: &str = "mcp__camerata__propose_memory";
 pub const PROPOSE_DECISION_TOOL: &str = "mcp__camerata__propose_decision";
 
 /// Read-only built-ins an agent always needs (they cannot mutate the worktree,
-/// so they are safe to allow alongside the governed write path).
+/// so they are safe to allow alongside the governed write path). They are also the ONLY built-ins
+/// the session has: `--tools` names exactly these, so a tool a newer CLI adds is not there.
 pub const READONLY_BUILTINS: &[&str] = &["Read", "Glob", "Grep", "LS"];
 
 /// Derive the `--allowedTools` list for a role (NON-orchestrator agents).
@@ -333,8 +338,9 @@ pub struct ClaudeCliDriver {
     /// Built-in tools EXPLICITLY denied so the agent cannot bypass the gate, even if
     /// `--allowedTools` is not strictly exclusive. Covers the direct write/exec tools
     /// AND `Task` (subagent spawning), which could otherwise launch a child agent that
-    /// regains Write/Bash. This denylist must be re-audited on every Claude Code CLI
-    /// upgrade: a new write/exec/spawn tool added by the CLI must be added here.
+    /// regains Write/Bash. The second fence: the first is `--tools`, which names the only
+    /// built-ins the session has ([`READONLY_BUILTINS`]), so it holds for a tool this list does
+    /// not know.
     pub disallowed_builtins: Vec<String>,
     /// Optional worktree the agent is bound to. When set it becomes the child
     /// process cwd AND is passed via `--add-dir`, scoping the agent to its
@@ -527,6 +533,11 @@ impl ClaudeCliDriver {
             "--strict-mcp-config".to_string(),
             "--mcp-config".to_string(),
             self.mcp_config_path.clone(),
+            // The closed list of built-ins: everything else the CLI ships (web access, skills,
+            // workflows, schedules, whatever a later version adds) does not exist in the session.
+            // MCP tools are not built-ins, so the gateway's tools are unaffected.
+            "--tools".to_string(),
+            READONLY_BUILTINS.join(","),
             "--allowedTools".to_string(),
             allowed.join(" "),
             "--disallowedTools".to_string(),
@@ -642,6 +653,9 @@ impl AgentDriver for ClaudeCliDriver {
 }
 
 // ─── tests (ORCH-NEW-PATH-TESTS-1) ───────────────────────────────────────────
+
+#[cfg(test)]
+mod process_tree_tests;
 
 #[cfg(test)]
 mod tests {
@@ -865,6 +879,23 @@ mod tests {
                 !allowed.split(' ').any(|t| t == tool),
                 "{tool} must never be on the allowlist"
             );
+        }
+    }
+
+    /// Whatever the mode, the session's built-ins are a closed list: the read-only ones.
+    #[test]
+    fn the_built_in_tools_are_a_closed_list_in_every_mode() {
+        let base = ClaudeCliDriver::new("/tmp/mcp.json");
+        for driver in [
+            base.clone(),
+            base.clone().as_orchestrator(true),
+            base.clone().with_clarification(true),
+            base.with_escalation(true),
+        ] {
+            let args = driver.build_args(&role());
+            let at: Vec<usize> = (0..args.len()).filter(|i| args[*i] == "--tools").collect();
+            assert_eq!(at.len(), 1, "exactly one closed list: {args:?}");
+            assert_eq!(args[at[0] + 1], "Read,Glob,Grep,LS");
         }
     }
 

@@ -38,6 +38,11 @@ impl<T> SaveQueue<T> {
         }
     }
 
+    /// Whether everything submitted has been sent and answered.
+    pub fn is_idle(&self) -> bool {
+        !self.in_flight
+    }
+
     /// The save that was in flight has finished. `Some(value)`: the newest pending value, to send
     /// next (the slot stays taken). `None`: nothing waiting, the slot is free.
     pub fn complete(&mut self) -> Option<T> {
@@ -66,7 +71,9 @@ mod tests {
             "3 replaces 2: the older one is never sent"
         );
         assert_eq!(q.complete(), Some(3));
+        assert!(!q.is_idle(), "3 is on its way");
         assert_eq!(q.complete(), None);
+        assert!(q.is_idle());
         // The slot is free again.
         assert_eq!(q.submit(4), Some(4));
     }

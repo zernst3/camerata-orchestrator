@@ -26,11 +26,15 @@ use camerata_api_types::review_view::EscalationBudgetOutcome;
 use camerata_ui::review_io::ReviewApi;
 use camerata_ui_core::queue::applied_budget_stands;
 use camerata_ui_core::review_settings::effect_sentence;
+use camerata_ui_core::tree::jump::{lane_origin_after_door, LaneOrigin};
 
 /// A request, from the shell's palette to the Escalations lane, to put the cursor on the first row
 /// that still needs a decision. The lane clears it once it has done so.
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) struct NeedsDecisionRequest(pub Signal<bool>);
+
+/// The DOM id of the review timer's Pause / Resume button on the Tree lane's strip (#1544).
+pub(crate) const TREE_TIMER_BUTTON_ID: &str = "camerata-tree-timer-toggle";
 
 /// The mark of the read-only banner's **Open latest** button (a value, so a click test finds it).
 pub(crate) const OPEN_LATEST: &str = "open-latest";
@@ -62,6 +66,10 @@ pub(crate) fn ReviewShell(
     /// **Open latest** on an earlier inspection's banner (#790).
     #[props(default)]
     on_open_latest: Callback<()>,
+    /// Draw the review timer's control at the end of the strip (#1544): the lane that is showing
+    /// feeds the timer (the Tree). The control draws nothing where the screen has no timer.
+    #[props(default)]
+    timer: bool,
     children: Element,
 ) -> Element {
     rsx! {
@@ -136,6 +144,15 @@ pub(crate) fn ReviewShell(
                                 if let Some(held) = held_text(&shell.counts) {
                                     span { class: "progress-eta", " \u{b7} " }
                                     span { class: "strip-held", "{held}" }
+                                }
+                                if timer {
+                                    // The one timer control, the Flat view's; a press gives the
+                                    // keyboard back to the tree.
+                                    super::review::OverlayTimerControl {
+                                        id: TREE_TIMER_BUTTON_ID.to_string(),
+                                        return_focus: super::tree::TREE_REGION_ID.to_string(),
+                                        separator: true,
+                                    }
                                 }
                             }
                         }
@@ -248,9 +265,23 @@ fn ShellOnInspection(
 
     // A door from the export panel switches to the lane that owns what it opens: the tree for a
     // site or a node, the Engine Check lane for a held card. That lane's host takes the request.
+    // The lane a door left is kept here, in the shell, so every lane has a "Back to" (#1137).
+    let mut back = use_signal(|| Option::<LaneOrigin>::None);
     use_effect(move || {
         if let Some(wanted) = door.and_then(|d| d.0.read().clone()) {
+            let current = *lane.peek();
+            let next = lane_origin_after_door(current, wanted.lane(), *back.peek());
+            if next != *back.peek() {
+                back.set(next);
+            }
             lane.set(wanted.lane());
+        }
+    });
+    // Being back in the lane it names (by the control or by the tabs) ends the step.
+    use_effect(move || {
+        let here = lane();
+        if back.peek().is_some_and(|o| o.lane == here) {
+            back.set(None);
         }
     });
 
@@ -262,6 +293,13 @@ fn ShellOnInspection(
     let mut palette_serial = use_signal(|| 0u64);
     let mut needs_decision = use_signal(|| false);
     use_context_provider(|| NeedsDecisionRequest(needs_decision));
+    // The one table's palette lines (#1588): its order while it is mounted, and the line run.
+    let table_order = use_signal(|| Option::<camerata_ui_core::tree::order::ReviewOrder>::None);
+    let mut table_request = use_signal(|| Option::<super::tree::TableRequest>::None);
+    use_context_provider(|| super::tree::TableBridge {
+        order: table_order,
+        request: table_request,
+    });
     let run_palette = use_callback(
         move |entry: camerata_ui_core::palette::PaletteEntry| -> bool {
             use camerata_ui_core::palette::PaletteAction;
@@ -273,6 +311,14 @@ fn ShellOnInspection(
                 PaletteAction::FirstNeedingDecision => {
                     lane.set(Lane::Escalations);
                     needs_decision.set(true);
+                    true
+                }
+                PaletteAction::SetTableOrder(order) => {
+                    table_request.set(Some(super::tree::TableRequest::SetOrder(order)));
+                    true
+                }
+                PaletteAction::ExportTableCsv => {
+                    table_request.set(Some(super::tree::TableRequest::ExportCsv));
                     true
                 }
                 _ => false,
@@ -294,7 +340,16 @@ fn ShellOnInspection(
         palette_serial.set(id);
         palette_open.set(Some(super::palette::PaletteOpen {
             id,
-            entries: camerata_ui_core::palette::shell_entries(),
+            entries: {
+                let mut entries = camerata_ui_core::palette::shell_entries();
+                // The table's own lines, while the Tree lane shows it.
+                if *lane.peek() == Lane::Tree {
+                    if let Some(order) = *table_order.peek() {
+                        entries.extend(camerata_ui_core::palette::table_entries(order));
+                    }
+                }
+                entries
+            },
         }));
     });
     {
@@ -343,6 +398,21 @@ fn ShellOnInspection(
                     let mut opened = opened;
                     opened.set(None);
                 },
+                timer: active == Lane::Tree,
+                if let Some(origin) = back() {
+                    if origin.lane != active {
+                        button {
+                            id: "lane-back",
+                            class: "btn-edit-sm lane-back",
+                            title: "Return to the lane you came from",
+                            onclick: move |_| {
+                                back.set(None);
+                                lane.set(origin.lane);
+                            },
+                            "{origin.label()}"
+                        }
+                    }
+                }
                 {lane_body(active, &children, audited_shas)}
             }
         }
@@ -537,6 +607,51 @@ mod tests {
             assert!(!html.contains("not built yet"), "{html}");
         }
         assert!(lane_html(Lane::Flat).contains("the flat view"));
+    }
+
+    #[derive(Clone, PartialEq, Props)]
+    struct TimerCase {
+        timer: bool,
+        with_handle: bool,
+    }
+
+    /// The shell on the base inspection, under the results view's timer when `with_handle`.
+    #[allow(clippy::needless_pass_by_value)]
+    fn timer_harness(case: TimerCase) -> Element {
+        if case.with_handle {
+            let review = crate::cockpit::review::use_review_handle();
+            use_context_provider(|| review.clone());
+        }
+        let shell = camerata_ui_core::test_support::review_fixtures::dataset_base().shell;
+        rsx! {
+            ReviewShell { status: ViewStatus::Ready(shell), active: Lane::Tree, timer: case.timer }
+        }
+    }
+
+    fn timer_html(timer: bool, with_handle: bool) -> String {
+        crate::test_harness::render_fragment(timer_harness, TimerCase { timer, with_handle })
+    }
+
+    /// #1544: the Tree lane's strip draws the Flat view's timer control (the same component, its
+    /// state text and its Pause / Resume button), and only where there is a timer to show.
+    #[test]
+    fn the_tree_lanes_strip_draws_the_one_timer_control() {
+        let html = timer_html(true, true);
+        let strip = &html[html.find("review-strip").expect("the strip")..];
+        assert!(strip.contains(TREE_TIMER_BUTTON_ID), "{html}");
+        assert!(
+            strip.contains("Review timer starts when you open a group"),
+            "the timer's own state text: {html}"
+        );
+        assert!(strip.contains(">Pause</button>"), "{html}");
+        // A native button marked so that its own press is not activity, with no access key.
+        assert!(strip.contains("data-review-no-activity"), "{html}");
+        assert!(!strip.contains("accesskey"), "{html}");
+        // Another lane, or a screen with no timer: no control.
+        assert!(!timer_html(false, true).contains(TREE_TIMER_BUTTON_ID));
+        let alone = timer_html(true, false);
+        assert!(!alone.contains(TREE_TIMER_BUTTON_ID), "{alone}");
+        assert!(!alone.contains("Review timer"), "{alone}");
     }
 
     #[test]

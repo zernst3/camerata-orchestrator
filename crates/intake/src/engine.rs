@@ -573,6 +573,8 @@ pub(crate) fn stdin_prompt(prompt: &str) -> String {
 /// its own task so a child that answers before it has read everything cannot block on a full
 /// pipe. A write that ends early fails the call when the child exited successfully (its answer is
 /// to a truncated prompt); a child that exited with a failure is reported by its exit status.
+/// The child starts through the process tree (#867): a cancelled call stops it and every tool it
+/// started.
 pub(crate) async fn output_with_prompt(
     mut cmd: tokio::process::Command,
     prompt: &str,
@@ -580,9 +582,9 @@ pub(crate) async fn output_with_prompt(
     cmd.stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped());
-    let mut child = cmd.spawn()?;
+    let mut child = camerata_process_tree::TreeCommand::spawn_tree(&mut cmd)?;
     // Dropped (so aborted) on every way out of this function, a cancelled call included.
-    let writer = child.stdin.take().map(|stdin| {
+    let writer = child.take_stdin().map(|stdin| {
         camerata_api_types::claude_cli::PromptWriter::start(
             stdin,
             stdin_prompt(prompt).into_bytes(),
@@ -623,12 +625,16 @@ impl ClaudeLeadEngineer {
         cmd.arg("-p")
             .arg("--model")
             .arg(&self.model)
+            // The closed list: with permissions skipped, `--allowedTools` alone leaves every
+            // other built-in in the session. No MCP server is loaded either.
+            .arg("--tools")
+            .arg(READ_ONLY_TOOLS.join(","))
+            .arg("--strict-mcp-config")
             .arg("--allowedTools")
             .arg(READ_ONLY_TOOLS.join(" "))
             .arg("--dangerously-skip-permissions")
             .arg("--output-format")
-            .arg("json")
-            .kill_on_drop(true);
+            .arg("json");
         // Isolation: the repo as cwd when bound, else an empty engine-owned directory; never the
         // launcher's directory, and no project settings or operator memory.
         camerata_api_types::claude_cli::isolate_claude_call(
@@ -1017,6 +1023,30 @@ mod tests {
             "a secret value reached the claude stdin"
         );
         assert!(prompt.starts_with("Review this."), "{prompt:?}");
+    }
+
+    /// The session has the read-only built-ins and no other tool, whatever the CLI ships.
+    #[test]
+    fn the_tools_of_the_call_are_a_closed_read_only_list() {
+        for cmd in [
+            ClaudeLeadEngineer::new().build_command(),
+            ClaudeLeadEngineer::new()
+                .with_repo_dir("/tmp/repo")
+                .build_command(),
+        ] {
+            let args: Vec<String> = cmd
+                .as_std()
+                .get_args()
+                .map(|a| a.to_string_lossy().into_owned())
+                .collect();
+            let at = args.iter().position(|a| a == "--tools");
+            assert_eq!(
+                at.map(|i| args[i + 1].as_str()),
+                Some("Read,Glob,Grep,LS"),
+                "{args:?}"
+            );
+            assert!(args.iter().any(|a| a == "--strict-mcp-config"), "{args:?}");
+        }
     }
 
     /// The planning call is isolated from the launcher: with no repo it runs in the engine's

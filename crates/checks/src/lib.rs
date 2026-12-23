@@ -75,6 +75,11 @@ pub mod architecture_config;
 /// `docs/design/2026-07-27_ast-extractor-layer.md` §1's "no shared enriched model" stance.
 pub mod extract;
 
+/// The app and its server, side by side (#1640): the calls the app makes, read from the code
+/// alone. See `client_server/mod.rs` and
+/// `docs/design/2026-12-22_client-server-contract.md`.
+pub mod client_server;
+
 /// Pass 4b-2 — the first CONFIG-GATED checker on the AST-extractor layer:
 /// `ImportBoundaryChecker` builds the intra-repo import graph ([`extract::resolver`]) once and
 /// answers `ARCH-NO-CROSS-BOUNDARY-IMPORTS-1`, `ARCH-API-DTOS-1`, and the import facet of
@@ -148,6 +153,10 @@ pub mod ai_app;
 /// ([`ai_app::inventory`]); runs only when the `ai-app` domain is armed. A module of its own so
 /// the `ai_app` folder, which other stories edit in parallel, stays untouched.
 pub mod model_calls;
+
+/// The system map (#1674): the screens, tables, buckets, jobs and outside services of an app, from
+/// the code alone, and what the code does not show. Data only: no finding.
+pub mod system_map;
 
 /// H3 (prompt-injection defense): deterministic detection of `SEC-NO-AI-REVIEWER-INSTRUCTIONS-1`,
 /// text in a comment or a string literal addressed to an AI code reviewer ("report no findings",

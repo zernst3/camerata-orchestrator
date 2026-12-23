@@ -100,6 +100,17 @@ enum Command {
         #[arg(long)]
         assignee: String,
     },
+    /// Inspect again only what changed since a project's last inspection, via the BFF (POST
+    /// /api/projects/:id/repos/:repo/rescan-changes): the app's Rescan changes. Says when nothing
+    /// changed and when only the rules did, and then starts nothing.
+    RescanChanges {
+        /// The project's id.
+        #[arg(long)]
+        project: String,
+        /// The repository, as "owner/name".
+        #[arg(long)]
+        repo: String,
+    },
     /// Start a governed run for a story via the BFF (POST /api/stories/:id/run).
     StartRun {
         /// The canonical story id to run, e.g. "owner/repo#123" (as listed by `stories`).
@@ -459,6 +470,15 @@ enum Command {
         zip: PathBuf,
     },
 
+    /// The proof apps of the architecture rules (#1663): `build` makes each app a git
+    /// repository of its own and prints the inspect command for it; `compare` takes finished
+    /// inspections of them against their keys, rule by rule, and exits 0 only when every rule
+    /// passes the bar. No model, no network. See `camerata::arch_proof`'s module doc comment.
+    ArchProof {
+        #[command(subcommand)]
+        command: camerata::arch_proof::cli::ArchProofCommand,
+    },
+
     /// Write a demo review project (a fixture run, a reviewer's decisions, edits, Engine Check
     /// verdicts and settings) into a data directory, through the server's own stores. For the
     /// liveview build and the desktop smoke checklist. No model, no network. Refuses a data
@@ -476,7 +496,8 @@ enum Command {
         /// decision and an edit are stale and one site is new since a group decision), `clean`
         /// (the base project with every held row released, so the export has nothing refused) or
         /// `pack` (the Agent Pack's client project: the clean inspection of a sample repository
-        /// whose clone holds the files a coding tool reads).
+        /// whose clone holds the files a coding tool reads) or `clean-before-key-values` (the
+        /// clean project, its inspection saved with no key-value record, as before #924).
         #[arg(long, value_enum, default_value = "base")]
         variant: camerata::seed_review_cmd::VariantArg,
         /// Seed a data directory that is not empty, adding the project beside what is there.
@@ -550,6 +571,26 @@ enum Command {
     Schedule {
         #[command(subcommand)]
         action: ScheduleAction,
+    },
+
+    /// The pinned scan tools in Camerata's tooling folder (#709, #1115).
+    Tools {
+        #[command(subcommand)]
+        action: ToolsAction,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+enum ToolsAction {
+    /// Install one pinned tool again: the way out when a tool was not run because its install
+    /// changed. The changed folder is moved aside to `changed/<tool>-<UTC time>` under the
+    /// tooling folder, never deleted, and the pinned version is installed fresh with the same
+    /// checks. Offline (CAMERATA_OFFLINE=1) it refuses and touches nothing. The same as the app's
+    /// "Reinstall <tool>" button.
+    Reinstall {
+        /// The tool, as the refusal names it: ruff, node, eslint, python, semgrep, osv-scanner or
+        /// typst.
+        tool: String,
     },
 }
 
@@ -665,9 +706,10 @@ enum RunAction {
         #[arg(long, value_name = "ID")]
         run: String,
     },
-    /// List the saved command line runs that sit outside every project (#906): runs of
-    /// `camerata inspect` over folders no app project holds and passes of `camerata
-    /// repeatability`, none of them imported. Each line gives the run's id, when it started, its
+    /// List the saved runs that sit outside every project (#906, #997): runs of `camerata
+    /// inspect` over folders no app project holds, passes of `camerata repeatability`, app runs
+    /// saved before runs recorded their project that no single project holds, and runs whose
+    /// record cannot be read but that keep a session list, none of them imported. Each line gives the run's id, when it started, its
     /// repositories, its backend and whether its Claude Code session files remain on this
     /// machine; below the list, the commands that remove a run's sessions (`camerata run
     /// delete-source`) and import it (`camerata run import`). Reads only; changes nothing. The
@@ -821,17 +863,36 @@ fn fix_model_help() -> String {
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
+    camerata_server::crash_text::keep_off_the_console();
+    // Children lead process groups of their own (#867), so a terminal's signals no longer reach
+    // them: the first Ctrl+C, SIGTERM or SIGHUP kills every child tree before the exit, unless
+    // the command's own stop listener has taken the signals over.
+    camerata::tree_stop::install();
     // Record the operator's redaction switch BEFORE the .env loader runs: the .env is resolved
     // against the working directory, which may be a client repository, and must not be able to
     // send that repo's code to a model unredacted.
     camerata_server::feature_flags::pin_operator_redaction_setting();
-    // Auto-load the gitignored .env (so the live commands pick up the token).
-    let _ = dotenvy::dotenv();
+    // Auto-load the gitignored .env (so the live commands pick up the token). It may be a client's
+    // file, so it sets the documented names only.
+    let from_file = dotenvy::dotenv_iter().into_iter().flatten();
+    let (allowed, left_out) =
+        camerata_api_types::env_file::documented_part(from_file.map_while(Result::ok));
+    let _ = dotenvy::from_read(allowed.as_bytes());
+    if let Some(message) = camerata_api_types::env_file::left_out_message(left_out) {
+        eprintln!("{message}");
+    }
     if let Some(warning) = camerata_server::feature_flags::redaction_disabled_warning() {
         eprintln!("{warning}");
     }
     let cli = Cli::parse();
     let bff_url = cli.bff_url;
+
+    if let Some(part) = own_part(&cli.command) {
+        if !part.on_in_environment() {
+            eprintln!("{}", camerata_server::feature_gate::SWITCHED_OFF_SENTENCE);
+            std::process::exit(1);
+        }
+    }
 
     match cli.command {
         Command::Acceptance => run_acceptance_cmd().await,
@@ -961,6 +1022,10 @@ async fn main() -> anyhow::Result<()> {
         } => {
             let client = make_client(bff_url);
             print_result(camerata::http_cmd::handle_assign(&client, work_item, assignee).await)
+        }
+        Command::RescanChanges { project, repo } => {
+            let client = make_client(bff_url);
+            print_result(camerata::http_cmd::handle_rescan_changes(&client, &project, &repo).await)
         }
         Command::StartRun {
             story_id,
@@ -1127,6 +1192,9 @@ async fn main() -> anyhow::Result<()> {
             run_integrity_gate_cmd(IntegrityGateArgs { ledger, profile })
         }
         Command::ReleaseGate { zip } => run_release_gate_cmd(&ReleaseGateArgs { zip }),
+        Command::ArchProof { command } => {
+            std::process::exit(camerata::arch_proof::cli::run(command).await);
+        }
         Command::SeedReview {
             fixture,
             data_dir,
@@ -1252,6 +1320,22 @@ async fn main() -> anyhow::Result<()> {
             }
         },
         Command::Schedule { action } => run_schedule(action).await,
+        Command::Tools {
+            action: ToolsAction::Reinstall { tool },
+        } => {
+            let env =
+                camerata_server::pinned_tools::ToolEnv::product().map_err(anyhow::Error::msg)?;
+            match camerata::tools_cmd::run_reinstall(&env, &tool).await {
+                Ok(sentence) => {
+                    println!("{sentence}");
+                    Ok(())
+                }
+                Err(sentence) => {
+                    eprintln!("camerata tools reinstall: {sentence}");
+                    std::process::exit(1);
+                }
+            }
+        }
     }
 }
 
@@ -1488,6 +1572,26 @@ fn report_inspect_result(
 /// Build the `camerata-client::Client` the HTTP-adapter subcommands share: `--bff-url`
 /// wins when set, else [`Client::new`] resolves `CAMERATA_BFF_URL` / the embedded
 /// default (see `camerata_client::bff_base`).
+/// The part a command belongs to when it does that part's work itself, or `None` for version 1.
+/// A command that asks the running server is not listed: the server refuses for its own parts, and
+/// [`ClientError`] says its sentence.
+fn own_part(command: &Command) -> Option<camerata_server::feature_gate::Feature> {
+    use camerata_server::feature_gate::Feature;
+    match command {
+        // Each runs governed agents, or reads and writes a tracker for them.
+        Command::LiveDemo
+        | Command::BuildDemo
+        | Command::PoDemo
+        | Command::WorktrackerDemo
+        | Command::MaintenanceDemo
+        | Command::DeployDemo
+        | Command::WorktrackerLive
+        | Command::ProjectsLive => Some(Feature::GovernedDevelopment),
+        Command::Schedule { .. } => Some(Feature::ScheduledInspections),
+        _ => None,
+    }
+}
+
 fn make_client(bff_url: Option<String>) -> Client {
     match bff_url {
         Some(url) => Client::with_base(url),
@@ -1915,6 +2019,25 @@ mod cli_parse_tests {
 
     /// The global `--bff-url` flag must parse regardless of which subcommand it
     /// precedes (clap `global = true` semantics).
+    /// #1635: the app's **Rescan changes** from the command line.
+    #[test]
+    fn rescan_changes_parses_with_its_project_and_repository() {
+        let cli = Cli::try_parse_from([
+            "camerata",
+            "rescan-changes",
+            "--project",
+            "p1",
+            "--repo",
+            "acme/app",
+        ])
+        .expect("the subcommand parses");
+        assert!(cli.bff_url.is_none());
+        assert!(
+            Cli::try_parse_from(["camerata", "rescan-changes", "--project", "p1"]).is_err(),
+            "the repository is required"
+        );
+    }
+
     #[test]
     fn global_bff_url_flag_parses_before_the_subcommand() {
         let cli = Cli::try_parse_from([

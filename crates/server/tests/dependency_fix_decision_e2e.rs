@@ -127,10 +127,11 @@ async fn a_decision_on_a_dependency_fix_covers_its_advisories_and_no_other_upgra
     assert_eq!(fix.members.len(), 1, "one upgrade, one Fix");
     let fix_node = fix.node_id();
     // A Fix is not one of the tree's own nodes (no page of sites): the list is the tree's.
-    let seen = tree.batch_members(&fix_node);
+    let keys = tree.batch_members(&fix_node);
     state.inspections().append(entry).unwrap();
     keep_bundled_rules(&state, &project.id);
     let app = router(state.clone());
+    let seen = seen_members::members_with_holds(&app, &project.id, keys).await;
     let status = post(
         &app,
         &format!("/api/projects/{}/decisions", project.id),

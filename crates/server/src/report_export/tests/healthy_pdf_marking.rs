@@ -2057,7 +2057,7 @@ fn matrix_and_curated_site_bucket_fields_agree_and_a_hedged_finding_is_never_an_
 
 // ── The summary's claim about preview tools matches the ledger ─────────────────────────────
 
-const NO_PREVIEW_TOOL_CLAIM: &str = "had no preview tool available in this inspection";
+const NO_PREVIEW_TOOL_CLAIM: &str = "were not checked in this inspection";
 
 fn failed_pass_lines(report: &ScanReport) -> Vec<String> {
     build_report_json(

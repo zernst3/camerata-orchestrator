@@ -152,7 +152,30 @@ pub(crate) fn record_unresolved_repos_before_storing(
 pub(crate) async fn onboard_scan(
     State(state): State<AppState>,
     Json(req): Json<ScanReq>,
-) -> Json<crate::onboard::ScanReport> {
+) -> Json<ScanAnswer> {
+    let report = scan_for_onboarding(&state, req).await;
+    let saved_rules = state
+        .projects
+        .active()
+        .map(|p| crate::draft_rules::saved(&p, &report.repos))
+        .unwrap_or_default();
+    Json(ScanAnswer {
+        report,
+        saved_rules,
+    })
+}
+
+/// The scan's report, with the rules the project already has: the screen opens with those ticked
+/// at their saved option, so completing onboarding again does not undo them.
+#[derive(serde::Serialize)]
+pub(crate) struct ScanAnswer {
+    #[serde(flatten)]
+    pub(crate) report: crate::onboard::ScanReport,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(crate) saved_rules: Vec<crate::draft_rules::SavedRule>,
+}
+
+async fn scan_for_onboarding(state: &AppState, req: ScanReq) -> crate::onboard::ScanReport {
     let mut repos = req.repos;
     if let Some(r) = req.repo {
         repos.push(r);
@@ -162,7 +185,7 @@ pub(crate) async fn onboard_scan(
         let mut r = crate::onboard::ScanReport::gated(&repos);
         r.gated = false;
         r.message = Some("Add at least one repo (browse to its local folder) to scan.".to_string());
-        return Json(r);
+        return r;
     }
 
     // A project being deleted with all its data starts nothing.
@@ -171,7 +194,7 @@ pub(crate) async fn onboard_scan(
         .active()
         .and_then(|p| state.source_ops.deleting_refusal(&p.id))
     {
-        return Json(client_lock_blocked_report(&repos, why));
+        return client_lock_blocked_report(&repos, why);
     }
     // Local-first: scan reads the repos' local working trees, not GitHub. No token needed.
     // While it reads them, deleting that source is refused rather than raced (as for a job).
@@ -179,26 +202,33 @@ pub(crate) async fn onboard_scan(
         .projects
         .active()
         .map(|p| state.source_ops.begin_scan(&p.id));
+    if let Some(why) = state
+        .projects
+        .active()
+        .and_then(|p| crate::client_source::guard::tree_busy_refusal(state, &p.id, &repos))
+    {
+        return client_lock_blocked_report(&repos, why);
+    }
     let LocalSources {
         sources,
         notes,
         unresolved,
-    } = resolve_local_sources(&state, &repos);
+    } = resolve_local_sources(state, &repos);
     if let Some(why) = partial_run_refusal(&unresolved, repos.len(), req.allow_partial) {
         // The same shape a client-engagement refusal has (`blocked`, with the reason), which the
         // desktop already renders as a refusal banner. A bare message on an otherwise empty
         // report would show as a successful scan that found nothing.
-        return Json(client_lock_blocked_report(&repos, why));
+        return client_lock_blocked_report(&repos, why);
     }
     // An unusable list refuses the scan with its reason: it must never run on zero files.
     let scope = match crate::onboard::scope::ScanScope::of_project(state.projects.active().as_ref())
     {
         Ok(scope) => scope,
         Err(why) => {
-            return Json(client_lock_blocked_report(
+            return client_lock_blocked_report(
                 &repos,
                 format!("Cannot start: Excluded by agreement in the inspection settings cannot be used: {why}."),
-            ));
+            );
         }
     };
     // A file over the 1 MB file size limit that Excluded by agreement does not name is not read
@@ -206,7 +236,8 @@ pub(crate) async fn onboard_scan(
     let (_, file_warnings) = crate::onboard::scope::start_checks(&sources, &scope).await;
     let mut notes = notes;
     notes.extend(file_warnings);
-    let mut report = crate::onboard::scan_repos(&sources, notes, &scope).await;
+    let parking = state.feature_flags.language_parking();
+    let mut report = crate::onboard::scan_repos_parked(&sources, notes, &scope, parking).await;
     for (spec, why) in &unresolved {
         report.note_repo_not_inspected(spec, why, &[], None);
     }
@@ -218,7 +249,7 @@ pub(crate) async fn onboard_scan(
     if let Some(id) = state.projects.active().map(|p| p.id) {
         state.set_last_scan(id, report.clone());
     }
-    Json(report)
+    report
 }
 
 /// One selected rule the Phase-2 audit runs against, with its per-repo binding. An empty
@@ -370,7 +401,22 @@ pub async fn split_scannable_rules(
     Option<camerata_rules::RuleSet>,
     Vec<CorpusLoadFailure>,
 ) {
-    split_scannable_rules_from(&camerata_rules::corpus_path(), selected).await
+    split_scannable_rules_parked(selected, crate::parked_rules::operator_parking()).await
+}
+
+/// [`split_scannable_rules`] for an inspection that leaves the rules of `parking`'s languages out:
+/// the library carries it, and no preview linter runs for such a rule.
+pub async fn split_scannable_rules_parked(
+    selected: Vec<crate::onboard::SelectedRule>,
+    parking: crate::feature_flags::LanguageParking,
+) -> (
+    Vec<crate::onboard::SelectedRule>,
+    Vec<String>,
+    Vec<crate::onboard::SelectedRule>,
+    Option<camerata_rules::RuleSet>,
+    Vec<CorpusLoadFailure>,
+) {
+    split_scannable_rules_from(&camerata_rules::corpus_path(), selected, parking).await
 }
 
 /// [`split_scannable_rules`] against an EXPLICIT corpus directory.
@@ -383,6 +429,7 @@ pub async fn split_scannable_rules(
 pub async fn split_scannable_rules_from(
     corpus_dir: &std::path::Path,
     selected: Vec<crate::onboard::SelectedRule>,
+    parking: crate::feature_flags::LanguageParking,
 ) -> (
     Vec<crate::onboard::SelectedRule>,
     Vec<String>,
@@ -391,6 +438,7 @@ pub async fn split_scannable_rules_from(
     Vec<CorpusLoadFailure>,
 ) {
     let (set, load_failures) = load_corpus_for_scan(corpus_dir).await;
+    let set = set.map(|s| s.parked_by(parking));
     // A CI-tier mechanical rule is PREVIEW-runnable unless it is layer3_only. This is the ONLY
     // thing this function still partitions on — see the doc comment above for why AI-scannability
     // no longer depends on CI-tier at all.
@@ -399,6 +447,7 @@ pub async fn split_scannable_rules_from(
             .and_then(|s| s.get_by_id(id))
             .map(|r| r.enforcement.is_ci_enforced() && !r.is_layer3_only())
             .unwrap_or(false)
+            && !crate::parked_rules::is_parked(set.as_ref(), id)
     };
     let preview: Vec<crate::onboard::SelectedRule> = selected
         .iter()
@@ -815,31 +864,15 @@ pub fn unloaded_rule_files(report: &crate::onboard::ScanReport) -> Vec<String> {
     out
 }
 
-/// Extract a human-readable message from a caught panic payload (`std::panic::catch_unwind`
-/// / `futures::FutureExt::catch_unwind`'s `Err` side). A panic conventionally carries either
-/// a `&'static str` (a string-literal `panic!("...")`) or an owned `String` (a formatted
-/// `panic!("{x}")`); anything else (a custom payload type) falls back to a generic label so
-/// this ALWAYS produces a usable message rather than failing to report one at all — the
-/// whole point of catching the panic here is to surface it, never to trade one silent
-/// failure for another.
+/// The text of a caught panic (`std::panic::catch_unwind` / `futures::FutureExt::catch_unwind`'s
+/// `Err` side) that may be shown: a text written in the program. A text put together at run time
+/// can quote a client's code, so it is left out ([`crate::crash_text`]).
 ///
-/// Takes the `Box<dyn Any + Send>` BY REFERENCE, deliberately — not `&(dyn Any + Send)`.
-/// `Box<dyn Any + Send>` itself satisfies `Any`'s blanket impl, so a caller passing
-/// `&payload` where `payload: Box<dyn Any + Send>` to a `&(dyn Any + Send)` parameter
-/// would coerce via UNSIZING the box itself (treating "the Box IS the Any") rather than
-/// DEREFING into its contents, and `downcast_ref` would then always miss — silently
-/// reporting every real panic as "no panic message available". Taking `&Box<...>` here
-/// means `payload.downcast_ref()` resolves through Rust's method-call auto-deref (which
-/// unlike argument coercion, derefs through the `Box` to the `dyn Any` it targets first),
-/// so the natural call `panic_message(&panic)` is simply correct at every call site.
+/// Takes the `Box<dyn Any + Send>` BY REFERENCE, deliberately, and not `&(dyn Any + Send)`: a
+/// `&Box<dyn Any + Send>` passed as `&(dyn Any + Send)` would treat the box itself as the payload,
+/// and the text would never be found. `payload.as_ref()` reaches into the box.
 pub(crate) fn panic_message(payload: &Box<dyn std::any::Any + Send>) -> String {
-    if let Some(s) = payload.downcast_ref::<&str>() {
-        (*s).to_string()
-    } else if let Some(s) = payload.downcast_ref::<String>() {
-        s.clone()
-    } else {
-        "no panic message available".to_string()
-    }
+    crate::crash_text::of_payload(payload.as_ref()).to_string()
 }
 
 /// Run one job's background audit `body` to completion, guaranteeing `jid` lands in a

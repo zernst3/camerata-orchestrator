@@ -74,7 +74,7 @@ fn an_authored_fallback_quoting_a_key_known_by_its_context_is_masked_with_model_
         failures: vec![FixFailure::MethodologyLeak("a scan".to_string())],
     };
     let _off = crate::onboard::redact::RedactionOffOnThisThread::hold();
-    settle_fix_wording(&mut findings, 0, &[worse], Some(&corpus));
+    settle_fix_wording(&mut findings, 0, &[worse], Some(&corpus), None);
     let fix = findings[0]
         .fix_specific
         .as_deref()

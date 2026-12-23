@@ -756,6 +756,7 @@ fn applied_table_includes_and_finds_process_rules() {
     // (2) The SEARCH finds it: drive the ACTUAL "Rule" column filter predicate the
     // search box uses (FilterKind::Text → CellValue::matches_filter(FilterValue::Text)).
     let process_row = AppliedRuleRow {
+        parked_language: None,
         selection: RuleSelectionView {
             rule_id: "PROCESS-BRANCH-NAMING-1".to_string(),
             chosen_option: Some("b".to_string()),
@@ -954,5 +955,77 @@ fn client_engagement_editor_off_hides_the_tooling_opt_in() {
     assert!(
         !html.contains("Run client tooling"),
         "no opt-in to offer when nothing is withheld; html=\n{html}"
+    );
+}
+
+// ── A language whose rules are off in inspections (#1787) ───────────────────────────────────
+
+/// The Rules screen offers no rule of a language that is off, says which languages those are, and
+/// keeps showing a saved one with what happens to it.
+#[test]
+fn a_rule_of_a_language_that_is_off_is_not_offered_and_a_saved_one_is_marked() {
+    use crate::cockpit::rules::rules_view::{rules_not_offered, rules_offered};
+    use crate::features::LanguageParking;
+    let corpus = [
+        proposed_rule("GO-A-1", "Go handlers are thin", "go:gin", "repo-local"),
+        proposed_rule("SEC-A-1", "No keys in code", "universal", "repo-local"),
+    ];
+    let off = LanguageParking::all_but::<&str>(&[]);
+    let offered = |parking: &LanguageParking| -> Vec<String> {
+        let rules = rules_offered(&corpus, parking).into_iter();
+        rules.map(|r| r.id).collect()
+    };
+    assert_eq!(offered(&off), ["SEC-A-1"]);
+    assert_eq!(offered(&LanguageParking::none()), ["GO-A-1", "SEC-A-1"]);
+    assert_eq!(rules_not_offered(&LanguageParking::none()), None);
+    assert_eq!(
+        rules_not_offered(&off).as_deref(),
+        Some(
+            "Not in this list: the rules for C# (.NET), Go, Java, Ruby, Rust. They are switched \
+             off in inspections, and code in these languages is read under the general rules only."
+        )
+    );
+}
+
+/// The table of the project's own rules, with the languages of `parking` off.
+fn saved_go_rule(parking: crate::features::LanguageParking) -> Element {
+    crate::features::provide_parking(parking);
+    provide_rule_table_contexts();
+    let project: ProjectView = serde_json::from_value(serde_json::json!({
+        "id": "p", "name": "n", "repos": ["me/api"],
+        "ruleset": { "cross_repo": [], "process": [], "custom": [], "selections": [
+            { "rule_id": "GO-A-1", "chosen_option": null, "repos": ["me/api"] },
+        ]},
+    }))
+    .expect("a project");
+    let corpus = vec![proposed_rule(
+        "GO-A-1",
+        "Go handlers are thin",
+        "go:gin",
+        "repo-local",
+    )];
+    let refresh = use_signal(|| 0u32);
+    let goto_repo = use_signal(|| Option::<String>::None);
+    rsx! { ProjectRulesTable { project, corpus, refresh, goto_repo } }
+}
+
+#[test]
+fn a_saved_rule_of_a_language_that_is_off_stays_on_the_projects_list() {
+    use crate::features::LanguageParking;
+    let render = |app: fn() -> Element| {
+        let mut vdom = VirtualDom::new(app);
+        vdom.rebuild_in_place();
+        dioxus_ssr::render(&vdom)
+    };
+    let note = "saved, not run: the rules for Go are switched off in inspections";
+    let off = render(|| saved_go_rule(LanguageParking::all_but::<&str>(&[])));
+    assert!(
+        off.contains("Go handlers are thin") && off.contains(note),
+        "{off}"
+    );
+    let on = render(|| saved_go_rule(LanguageParking::none()));
+    assert!(
+        on.contains("Go handlers are thin") && !on.contains(note),
+        "{on}"
     );
 }

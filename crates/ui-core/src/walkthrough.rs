@@ -150,7 +150,7 @@ pub const STEPS: [Step; 12] = [
         screen: Screen::Onboard,
         title: "Add the client repository",
         body: "Browse to the local copy of the client's repository, which Camerata only reads. That copy is deleted after delivery.",
-        how_to_get_there: "Open the project, press Inspection in the top bar, and choose Brownfield.",
+        how_to_get_there: "Open the project and press Inspection in the top bar.",
         advance: Advance::Click,
         focus_on_exit: ExitFocus::Control,
     },

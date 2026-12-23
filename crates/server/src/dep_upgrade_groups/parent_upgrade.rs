@@ -193,7 +193,7 @@ fn either(items: &[String]) -> String {
 }
 
 /// `a`, `a and b`, `a, b and c`: no serial comma.
-fn all_of(items: &[String]) -> String {
+pub(super) fn all_of(items: &[String]) -> String {
     match items {
         [] => String::new(),
         [one] => one.clone(),
@@ -395,19 +395,21 @@ pub(crate) fn fix_text(ups: &[&ParentUpgrade]) -> Option<String> {
     ))
 }
 
-/// The Fix's short name: "Upgrade web to pull in qs 6.2.0 or later", "Upgrade api and web to pull
-/// in fixed dependencies", or "Update the lockfile to pull in qs 6.2.0 or later" when a refresh
-/// is enough.
-pub(crate) fn label(ups: &[&ParentUpgrade]) -> Option<String> {
+/// The Fix's short name, with the versions in use (#1609): "Upgrade web from 1.0.0 to pull in qs
+/// 6.2.0 or later", "Upgrade api from 2.0.0 and web from 1.0.0 to pull in fixed dependencies", or
+/// "Update the lockfile to move qs from 6.0.1 to >= 6.2.0" when a refresh is enough. `moved` is
+/// [`super::Upgrade::moves_in_words`] of the same rows: the parents to upgrade, or the packages a
+/// refresh moves.
+pub(crate) fn label(ups: &[&ParentUpgrade], moved: &str) -> Option<String> {
     let g = gathered(ups)?;
     let what = match g.needs.iter().next() {
         Some((p, v)) if g.needs.len() == 1 => format!("{p} {v} or later"),
         _ => "fixed dependencies".to_string(),
     };
     Some(if g.chain == Chain::Refresh {
-        format!("Update the lockfile to pull in {what}")
+        format!("Update the lockfile to move {moved}")
     } else {
-        format!("Upgrade {} to pull in {what}", all_of(&g.named))
+        format!("Upgrade {moved} to pull in {what}")
     })
 }
 

@@ -226,6 +226,15 @@ pub struct RuleLedgerEntry {
     /// still loads and reads "did not run." as before; left out of the JSON when absent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pass_not_run: Option<PassNotRun>,
+    /// #1772: whether a model took part in checking a rule whose [`Self::tier`] is not the model's:
+    /// it decided which of the candidates our own code found are real, or it read the code for the
+    /// rule too. `Some(false)` when it did not, from the entry's first record on: also for a rule a
+    /// model would have judged, when there was no candidate, so code alone settled it, or no answer
+    /// came back, and then [`Self::ran`] is false. `None` for a rule of the model's own tier, and in
+    /// a ledger saved before the field was kept. Set by [`ScanLedger::record_rule`] and
+    /// [`ScanLedger::note_model_took_part`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model_took_part: Option<bool>,
 }
 
 /// The pass of a rule that did not run and the engine's own reason (#999). Never the tool's own
@@ -300,6 +309,12 @@ pub enum CellState {
     NotReviewed { reason: String },
 }
 
+/// Opens the reason of a [`CellState::NotReviewed`] cell of a rule a model did work on: its label
+/// says that instead of "Not reviewed" (`report_export::pattern_cell_label`).
+pub(crate) use camerata_api_types::not_checked::NOT_FULLY_CHECKED;
+/// Stands before the reason a tool did not run, for a rule whose code the model read.
+pub(crate) const A_MODEL_READ_IT: &str = "a model read the code for this rule. ";
+
 impl RuleLedgerEntry {
     /// This entry's [`CellState`], decided in this order: findings first (a rule that found
     /// something is violated whatever else is true of it), then a judged-not-applicable rule,
@@ -312,6 +327,13 @@ impl RuleLedgerEntry {
                 sites: self.findings_emitted,
             };
         }
+        self.state_beside_findings()
+    }
+
+    /// What the entry says once its findings are answered for elsewhere (each is a followed
+    /// convention or was ruled out by the reviewer). A ruling changes what was found, never how
+    /// much was checked: a rule that read part of the code is still a rule that read part of it.
+    pub(crate) fn state_beside_findings(&self) -> CellState {
         if self.not_applicable {
             return CellState::NotApplicable {
                 reason: "judged not applicable: no evidence the concern exists here".to_string(),
@@ -331,6 +353,13 @@ impl RuleLedgerEntry {
                     .strip_prefix(camerata_api_types::not_checked::NOT_REVIEWED_PREFIX)
                     .map(str::to_string)
                     .unwrap_or(reason);
+                let reason = if self.only_a_model_read_it() {
+                    format!("{NOT_FULLY_CHECKED}{A_MODEL_READ_IT}{reason}")
+                } else if self.checked_in_part_by_a_model() {
+                    format!("{NOT_FULLY_CHECKED}{reason}")
+                } else {
+                    reason
+                };
                 CellState::NotReviewed { reason }
             };
         }
@@ -347,7 +376,7 @@ impl RuleLedgerEntry {
         if self.judged_not_a_problem {
             return CellState::NotReviewed {
                 reason: "the model judged the rule's wording unmet here but not a problem; not \
-                         shown compliant (see the operator's notes)"
+                         shown clean (see the operator's notes)"
                     .to_string(),
             };
         }
@@ -356,12 +385,38 @@ impl RuleLedgerEntry {
         // read as "this service handles the rule differently" against a service that violates
         // it. (Carried results and the semantic tier legitimately evaluate no FRESH file and
         // stay clean; a repo-level rule has no files by design.)
-        if self.tier == RuleTier::Architectural && self.files_evaluated == 0 && !self.repo_level {
+        if self.tier == RuleTier::Architectural
+            && self.files_evaluated == 0
+            && self.findings_emitted == 0
+            && !self.repo_level
+        {
             return CellState::NotApplicable {
                 reason: "no files in scope".to_string(),
             };
         }
         CellState::Clean
+    }
+
+    /// A model worked on the rule here, and the rest of its check did not run or did not finish
+    /// (#1772): an outside tool that did not run, or candidates without an answer. "Not run" is
+    /// not what happened.
+    pub(crate) fn checked_in_part_by_a_model(&self) -> bool {
+        !self.ran && self.model_took_part == Some(true)
+    }
+
+    /// Of those, a rule whose code the model read: the other ones judge candidates of our own code
+    /// ([`RuleTier::Architectural`]), and their reason says how far they came.
+    pub(crate) fn only_a_model_read_it(&self) -> bool {
+        self.checked_in_part_by_a_model() && self.tier != RuleTier::Architectural
+    }
+
+    /// The entry's own record that its repo was not checked in full: the rule did not run there
+    /// though it should have, or it ran on part of the code. Findings and rulings do not enter.
+    pub(crate) fn not_checked_in_full(&self) -> bool {
+        self.partial_reason.is_some()
+            || (!self.ran
+                && !self.not_applicable
+                && !is_out_of_scope_skip(self.skip_reason.as_deref()))
     }
 
     /// The one predicate every "what's healthy" / scorecard "Clean" derivation must use
@@ -533,6 +588,27 @@ impl StageLedgerEntry {
     }
 }
 
+/// How many places the ledger names for each repository and kind of exception.
+pub const PLACES_KEPT: usize = 50;
+
+/// How many exceptions of one kind one client repository holds.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SuppressionTotal {
+    pub repo: String,
+    pub kind: crate::client_suppressions::SuppressionKind,
+    /// Exceptions; a baseline file holds many in one place.
+    pub entries: usize,
+    /// Places, those not listed included.
+    pub places: usize,
+}
+
+/// An external tool that ran on one repository.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PreviewToolRan {
+    pub repo: String,
+    pub tool: String,
+}
+
 /// One dependency file (a manifest or a lockfile) the dependency audit was given.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AuditedDependencyFile {
@@ -567,6 +643,10 @@ pub struct ScanLedger {
     #[serde(skip)]
     final_findings_under_rule: BTreeMap<(String, String), usize>,
     stages: Vec<StageLedgerEntry>,
+    /// The run's settings turned the deterministic checks off. A flag of its own, because the
+    /// model review records the same rules after it and clears the reason on their entries.
+    #[serde(default)]
+    deterministic_deselected: bool,
     /// The keyed digests of every key value the secret search found (#924,
     /// [`crate::key_values`]): every export is checked against them. A ledger saved before they
     /// were recorded loads as `SavedBeforeRecording`, and a record that does not load as
@@ -696,6 +776,18 @@ pub struct ScanLedger {
     /// existed, or by a caller that does not record one.
     #[serde(default)]
     engagement: Option<crate::client_lock::EngagementRecord>,
+    /// The option each rule ran with in each repository, where it is not the rule's default. The
+    /// exports read them ([`crate::run_options`]). `None` for a ledger written before the record
+    /// existed; an empty list means that every rule ran with its default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    rule_options: Option<Vec<crate::run_options::RunOption>>,
+    /// The rules this inspection left out because their language was switched off (#1787). None
+    /// for a ledger written before there was a switch, which left nothing out.
+    #[serde(
+        default,
+        skip_serializing_if = "crate::parked_rules::ParkedRules::is_none"
+    )]
+    parked_rules: crate::parked_rules::ParkedRules,
     /// Set when this ledger came from a rerun of a saved run's deterministic stages on another
     /// build (#588): the build that made the model work and the build that ran the checks. The
     /// report's "How this was done" names both. `None` for every other run.
@@ -712,10 +804,22 @@ pub struct ScanLedger {
     /// `None` for a full scan.
     #[serde(default)]
     incremental: Option<IncrementalCarry>,
-    /// Waiver comments and baseline entries found in the client's repositories and not honoured
-    /// by this first inspection. Added up over the repos. Printed once, in the counts.
+    /// Waivers and baseline entries an older ledger counted, before the count was kept for each
+    /// repository. New ledgers leave it at zero and use `client_suppression_totals`.
     #[serde(default)]
     client_suppressions_found: usize,
+    /// Waiver comments, tool comments and baseline entries found in the client's repositories,
+    /// one row for each repository and kind. Complete, whatever the list of places leaves out.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    client_suppression_totals: Vec<SuppressionTotal>,
+    /// Where those were found, in the order the files were read: at most [`PLACES_KEPT`] for each
+    /// repository and kind.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    client_suppression_places: Vec<crate::client_suppressions::SuppressionPlace>,
+    /// The external tools with at least one rule that really ran, for each repository. A comment
+    /// written for a tool that did not run was not overruled by this inspection.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    preview_tools_ran: Vec<PreviewToolRan>,
     /// The repos each selected rule is bound to, by upper-cased rule id. An empty list is a
     /// project-level rule, which applies to every repo. A rule with no record here is read as
     /// applying everywhere, so a repo with nothing recorded for it is "not reviewed", never
@@ -780,6 +884,10 @@ pub struct FinderRuleIndexRecord {
     pub not_applicable: usize,
     /// Of those, the ones given without a whole read of the rule's file.
     pub not_applicable_from_index: usize,
+    /// Of those, the rules whose text was not given to the agent (no whole read of the rule's
+    /// file), whatever their answer. A ledger saved before the field existed reads as zero.
+    #[serde(default)]
+    pub rules_text_not_given: usize,
 }
 
 /// One piece's coverage, taken from the tool trace only.
@@ -1391,6 +1499,9 @@ pub struct SkippedTotals {
     /// Symbolic links: never followed, so what one points to is not read through it.
     #[serde(default)]
     pub symlink: usize,
+    /// Git submodules that were not fetched: none of their files were there to read.
+    #[serde(default)]
+    pub submodule: usize,
     /// Tracked files whose NAME is not UTF-8 text: the file is not read, and its contents were
     /// never looked at.
     #[serde(default)]
@@ -1533,6 +1644,7 @@ impl SkippedTotals {
             SkipReason::CompiledBuild => self.compiled_build,
             SkipReason::ExcludedNeverRead => self.excluded_never_read,
             SkipReason::Symlink => self.symlink,
+            SkipReason::Submodule => self.submodule,
             SkipReason::NameNotText => self.name_not_text,
         }
     }
@@ -1555,6 +1667,7 @@ impl SkippedTotals {
             + self.binary_file
             + self.compiled_build
             + self.symlink
+            + self.submodule
             + self.name_not_text
     }
 
@@ -1587,6 +1700,7 @@ impl SkippedTotals {
             SkipReason::CompiledBuild => &mut self.compiled_build,
             SkipReason::ExcludedNeverRead => &mut self.excluded_never_read,
             SkipReason::Symlink => &mut self.symlink,
+            SkipReason::Submodule => &mut self.submodule,
             SkipReason::NameNotText => &mut self.name_not_text,
         }
     }
@@ -1768,6 +1882,8 @@ pub struct RepoSkips<'a> {
     pub excluded_never_read: Vec<String>,
     /// Symbolic links (`onboard::files::symlink_label`): never followed, so never read through.
     pub symlink: Vec<String>,
+    /// Git submodules that were not fetched (`onboard::files::submodule_label`), by path.
+    pub submodule: Vec<String>,
     /// Tracked paths whose name is not UTF-8 text (`onboard::files::name_not_text_label`), shown
     /// with each invalid byte as a hex escape: the file is not read.
     pub name_not_text: Vec<String>,
@@ -1842,6 +1958,7 @@ impl SkippedFileList {
             (smart_contract, SkipReason::SmartContract),
             (skips.excluded_never_read, SkipReason::ExcludedNeverRead),
             (skips.symlink, SkipReason::Symlink),
+            (skips.submodule, SkipReason::Submodule),
             (skips.name_not_text, SkipReason::NameNotText),
             // Last in the repo; `finish` also moves these rows after every other repo's rows.
             (split.binary, SkipReason::BinaryFile),
@@ -2009,6 +2126,9 @@ pub enum SkipReason {
     /// A symbolic link: never followed, so the file or folder it points to (inside the repository,
     /// outside it, or nothing) is not read, billed or counted through it.
     Symlink,
+    /// A Git submodule that was not fetched: its folder holds no file, so none of its code was
+    /// read, billed or searched for secrets.
+    Submodule,
     /// A tracked file whose NAME is not UTF-8 text: the file is not read (its contents were
     /// never looked at), and the name is shown with each invalid byte as a hex escape.
     NameNotText,
@@ -2041,6 +2161,7 @@ impl SkipReason {
                 "excluded by agreement; nothing here is read by default".to_string()
             }
             SkipReason::Symlink => crate::onboard::files::symlink_label(),
+            SkipReason::Submodule => crate::onboard::files::submodule_label(),
             SkipReason::NameNotText => crate::onboard::files::name_not_text_label(),
         }
     }
@@ -2376,6 +2497,40 @@ impl ScanLedger {
         self.engagement = Some(record);
     }
 
+    /// Add the options one repository's rules ran with ([`crate::run_options::recorded`]). An empty
+    /// list is a record too: that repository ran with every default.
+    pub fn record_rule_options(&mut self, options: Vec<crate::run_options::RunOption>) {
+        self.rule_options
+            .get_or_insert_with(Vec::new)
+            .extend(options);
+    }
+
+    /// Record the rules this inspection leaves out for their language. Overwrites.
+    pub fn record_parked_rules(&mut self, parked: crate::parked_rules::ParkedRules) {
+        self.parked_rules = parked;
+    }
+
+    /// Add selected rules the engine was not handed, as [`Self::record_parked_rules`] records the
+    /// ones it was.
+    pub fn add_parked_rules(
+        &mut self,
+        selected: &[crate::onboard::SelectedRule],
+        corpus: Option<&camerata_rules::RuleSet>,
+    ) {
+        let more = crate::parked_rules::ParkedRules::of_run(selected, corpus);
+        self.parked_rules.not_run.extend(more.not_run);
+    }
+
+    /// The rules this inspection left out for their language.
+    pub fn parked_rules(&self) -> &crate::parked_rules::ParkedRules {
+        &self.parked_rules
+    }
+
+    /// The options the rules ran with, when the run recorded them.
+    pub fn rule_options(&self) -> Option<&[crate::run_options::RunOption]> {
+        self.rule_options.as_deref()
+    }
+
     /// Record that this ledger came from a rerun of the deterministic stages (#588). Overwrites.
     pub fn record_rerun(&mut self, rerun: crate::run_store::engine_pin::RerunRecord) {
         self.rerun = Some(rerun);
@@ -2386,14 +2541,90 @@ impl ScanLedger {
         self.rerun.as_ref()
     }
 
-    /// Add what one repository held: waiver comments and baseline entries that were not honoured.
+    /// Add to the count an older ledger holds, which names no repository.
+    #[cfg(test)]
     pub fn add_client_suppressions(&mut self, found: usize) {
         self.client_suppressions_found += found;
     }
 
-    /// Waivers and baseline entries found in the client's repositories and not honoured.
+    /// Record what `repo` held, count and places, in place of what was recorded for it before: a
+    /// repository looked at again holds what it holds now, not both. Every place of `places` is
+    /// one of `repo`.
+    pub fn record_client_suppressions(
+        &mut self,
+        repo: &str,
+        places: Vec<crate::client_suppressions::SuppressionPlace>,
+    ) {
+        self.client_suppression_totals.retain(|t| t.repo != repo);
+        self.client_suppression_places.retain(|p| p.repo != repo);
+        let mut totals: Vec<SuppressionTotal> = Vec::new();
+        for place in places {
+            let at = totals.iter().position(|t| t.kind == place.kind);
+            let at = at.unwrap_or_else(|| {
+                totals.push(SuppressionTotal {
+                    repo: repo.to_string(),
+                    kind: place.kind,
+                    entries: 0,
+                    places: 0,
+                });
+                totals.len() - 1
+            });
+            let total = &mut totals[at];
+            total.entries += place.entries;
+            total.places += 1;
+            if total.places <= PLACES_KEPT {
+                self.client_suppression_places.push(place);
+            }
+        }
+        self.client_suppression_totals.extend(totals);
+    }
+
+    /// Record which external tools ran on which repository, in place of what was recorded before.
+    pub fn record_preview_tools_ran(&mut self, ran: Vec<PreviewToolRan>) {
+        self.preview_tools_ran = ran;
+    }
+
+    /// True when the check that `kind` of exception speaks to ran on `repo`: always for Camerata's
+    /// own two, for osv-scanner when it was given a file and for the rest when the tool ran.
+    fn overruled(&self, repo: &str, kind: crate::client_suppressions::SuppressionKind) -> bool {
+        match kind.tool() {
+            None => true,
+            Some(tool) if tool == crate::dep_audit::TOOL_NAME => {
+                self.audited_dependency_files.iter().any(|f| f.repo == repo)
+            }
+            Some(tool) => self
+                .preview_tools_ran
+                .iter()
+                .any(|r| r.repo == repo && r.tool == tool),
+        }
+    }
+
+    /// Where the waivers, tool comments and baseline entries of the client were found, for the
+    /// checks that ran. At most [`PLACES_KEPT`] for each repository and kind; see
+    /// [`Self::client_suppression_places_found`] for how many there are.
+    pub fn client_suppression_places(
+        &self,
+    ) -> impl Iterator<Item = &crate::client_suppressions::SuppressionPlace> {
+        self.client_suppression_places
+            .iter()
+            .filter(|p| self.overruled(&p.repo, p.kind))
+    }
+
+    /// How many places there are, those the ledger does not name included, for the checks that ran.
+    pub fn client_suppression_places_found(&self) -> usize {
+        self.overruled_totals().map(|t| t.places).sum()
+    }
+
+    /// Waivers and baseline entries found in the client's repositories and not honoured, for the
+    /// checks that ran.
     pub fn client_suppressions_found(&self) -> usize {
-        self.client_suppressions_found
+        self.client_suppressions_found + self.overruled_totals().map(|t| t.entries).sum::<usize>()
+    }
+
+    fn overruled_totals(&self) -> impl Iterator<Item = &SuppressionTotal> {
+        self.client_suppression_totals
+            .iter()
+            .filter(|t| self.overruled(&t.repo, t.kind))
     }
 
     /// Record that this run was incremental (H11). Overwrites: one scan, one record.
@@ -2804,6 +3035,8 @@ impl ScanLedger {
         findings_emitted: usize,
     ) -> &RuleLedgerEntry {
         let rule_id = rule_id.into();
+        self.deterministic_deselected |=
+            skip_reason.as_deref() == Some(DETERMINISTIC_DESELECTED_REASON);
         let coverage_note = self.pending_coverage_note(repo, &rule_id);
         let not_applicable = self
             .not_applicable_pending
@@ -2815,6 +3048,10 @@ impl ScanLedger {
         self.rules
             .entry(key.clone())
             .and_modify(|e| {
+                // The entry keeps its first tier, so what the model did beside it is kept here.
+                if ran && tier == RuleTier::Semantic && e.tier != RuleTier::Semantic {
+                    e.model_took_part = Some(true);
+                }
                 e.ran = e.ran || ran;
                 if e.ran {
                     e.skip_reason = None;
@@ -2846,9 +3083,27 @@ impl ScanLedger {
                 scope_coverage: None,
                 repo_level: false,
                 pass_not_run: None,
+                // Known from the first record on, so a missing answer is an older run's.
+                model_took_part: (tier != RuleTier::Semantic).then_some(false),
             });
         self.invalidate_merged();
         self.rules.get(&key).expect("just inserted")
+    }
+
+    /// Record whether a model took part in checking `rule_id` on `repo`
+    /// ([`RuleLedgerEntry::model_took_part`]). A model that did is never taken back. A rule with no
+    /// entry for the repo is left alone.
+    pub fn note_model_took_part(&mut self, repo: &str, rule_id: &str, took_part: bool) {
+        if let Some(entry) = self.rules.get_mut(&(rule_id.to_string(), repo.to_string())) {
+            entry.model_took_part = entry.model_took_part.max(Some(took_part));
+            self.invalidate_merged();
+        }
+    }
+
+    /// Whether this run turned the deterministic checks off. False on a ledger saved before the
+    /// flag was kept.
+    pub fn deterministic_deselected(&self) -> bool {
+        self.deterministic_deselected
     }
 
     /// Mark a rule that [`Self::record_rule`] already recorded for `repo` as having run on only
@@ -3013,6 +3268,7 @@ impl ScanLedger {
                     scope_coverage: None,
                     repo_level: false,
                     pass_not_run: None,
+                    model_took_part: None,
                 },
             );
         }
@@ -3233,6 +3489,12 @@ impl ScanLedger {
             || self
                 .not_applicable_pending
                 .contains(&(repo.to_string(), rule_id.clone()));
+        let model_took_part = match self.rules.get(&key) {
+            // The model read the code for the rule before the tool's result came in.
+            Some(e) if e.ran && e.tier == RuleTier::Semantic => Some(true),
+            Some(e) => e.model_took_part,
+            None => Some(false),
+        };
         let judged_not_a_problem = self.rules.get(&key).is_some_and(|e| e.judged_not_a_problem)
             || self
                 .not_a_problem_pending
@@ -3256,6 +3518,7 @@ impl ScanLedger {
                 scope_coverage: None,
                 repo_level: false,
                 pass_not_run: None,
+                model_took_part,
             },
         );
         self.invalidate_merged();
@@ -3901,6 +4164,11 @@ fn gap_reason(
     })
 }
 
+/// Opens the repos a partly checked rule did not run for.
+pub(crate) const NOT_RUN_FOR: &str = "not run for ";
+/// Opens the repos where only a model worked on it.
+pub(crate) const IN_PART_ON: &str = "checked in part, by a model, on ";
+
 /// Merge one rule's per-repo entries into the entry the project-wide readers see.
 ///
 /// This is where "ran on one repo" stops reading as "ran". The merged entry is `ran` when any
@@ -3971,21 +4239,41 @@ fn merge_rule_entries(
         // Repos that missed the rule for the same reason are listed together. Repos whose
         // findings came from another check share one text with the findings of all of them
         // (#937: two repos with one finding each read the plural, never "The finding").
-        let mut by_reason: Vec<(String, Vec<&str>)> = Vec::new();
+        // A repo whose code a model read did have a check: it is never "not run for" (#1772).
+        let mut by_reason: Vec<(bool, String, Vec<&str>)> = Vec::new();
         for e in &gaps {
             let reason = gap_reason(e, &gaps, final_counts)
                 .unwrap_or_else(|| NOT_RUN_PLACEHOLDER.to_string());
-            match by_reason.iter_mut().find(|(r, _)| *r == reason) {
-                Some((_, repos)) => repos.push(repo_label(&e.repo)),
-                None => by_reason.push((reason, vec![repo_label(&e.repo)])),
+            let in_part = e.checked_in_part_by_a_model();
+            // The model did review it there, so its reason never says "Not reviewed".
+            let reason =
+                match reason.strip_prefix(camerata_api_types::not_checked::NOT_REVIEWED_PREFIX) {
+                    Some(rest) if in_part => rest.to_string(),
+                    _ => reason,
+                };
+            match by_reason
+                .iter_mut()
+                .find(|(p, r, _)| *p == in_part && *r == reason)
+            {
+                Some((_, _, repos)) => repos.push(repo_label(&e.repo)),
+                None => by_reason.push((in_part, reason, vec![repo_label(&e.repo)])),
             }
         }
         let missed = by_reason
             .iter()
-            .map(|(reason, repos)| format!("not run for {}: {reason}", repos.join(", ")))
+            .map(|(in_part, reason, repos)| {
+                let how = if *in_part { IN_PART_ON } else { NOT_RUN_FOR };
+                format!("{how}{}: {reason}", repos.join(", "))
+            })
             .collect::<Vec<_>>()
             .join("; ");
-        parts.push(format!("checked on {} only; {missed}", ran_on.join(", ")));
+        // "Only" would contradict the repos a model worked on.
+        let only = if by_reason.iter().any(|(in_part, ..)| *in_part) {
+            ""
+        } else {
+            " only"
+        };
+        parts.push(format!("checked on {}{only}; {missed}", ran_on.join(", ")));
     }
 
     let scope_coverage = entries
@@ -4038,6 +4326,8 @@ fn merge_rule_entries(
         // The reason every repo the rule did not run on saved alike, none when they differ (PR
         // 1029 round 1): the merged entry speaks for all of them.
         pass_not_run: shared_pass_not_run(entries.iter().copied().filter(|e| !e.ran)).cloned(),
+        // True when a model took part for any repo.
+        model_took_part: entries.iter().filter_map(|e| e.model_took_part).max(),
     }
 }
 
@@ -5613,6 +5903,7 @@ mod tests {
             not_inspected_type: Vec::new(),
             excluded_never_read: Vec::new(),
             symlink: Vec::new(),
+            submodule: Vec::new(),
             name_not_text: Vec::new(),
             sizes: &sizes,
             file_cap: 20_000,
@@ -5663,6 +5954,7 @@ mod tests {
                 not_inspected_type: Vec::new(),
                 excluded_never_read: Vec::new(),
                 symlink: Vec::new(),
+                submodule: Vec::new(),
                 name_not_text: Vec::new(),
                 sizes: &sizes,
                 file_cap: 20_000,

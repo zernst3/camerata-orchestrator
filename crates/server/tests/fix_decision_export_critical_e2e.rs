@@ -503,6 +503,8 @@ impl Raised {
             &self.app,
             &format!("/api/projects/{}/decisions", self.project),
             seen_members::with_list(
+                &self.app,
+                &self.project,
                 decision(
                     Scope::Node(node.clone()),
                     "",
@@ -515,7 +517,8 @@ impl Raised {
                     .as_ref()
                     .unwrap()
                     .batch_members(&node),
-            ),
+            )
+            .await,
         )
         .await
     }

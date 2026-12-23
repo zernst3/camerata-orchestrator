@@ -4,6 +4,8 @@
 use super::*;
 use std::path::Path;
 
+mod tool_lockfiles;
+
 const REPO: &str = "acme/app";
 
 fn advisory(lock: &str, coord: &str, sev: &str, id: &str) -> Finding {

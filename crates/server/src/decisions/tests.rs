@@ -96,16 +96,15 @@ pub(super) fn node_req(node_id: &str, state: DecisionState, reason: &str) -> New
     }
 }
 
-/// [`node_req`] for a Fix or a place, with the members the screen showed: the tree's own list.
-/// (The review route lists the sites of the tree's other nodes; a Fix or a place has no such page.)
+/// [`node_req`] with the members the screen showed: each member's key and held flag.
 pub(super) fn node_req_seen(
-    tree: &ReviewTree,
+    seen: Vec<SeenMember>,
     node_id: &str,
     state: DecisionState,
     reason: &str,
 ) -> NewDecisionReq {
     let mut req = node_req(node_id, state, reason);
-    req.seen_members = Some(tree.batch_members(node_id));
+    req.seen_members = Some(seen);
     req
 }
 
@@ -953,7 +952,7 @@ pub(super) async fn with_seen_members(
         return body;
     }
     let base = decisions_uri.trim_end_matches("/decisions");
-    let mut seen: Vec<String> = Vec::new();
+    let mut seen: Vec<serde_json::Value> = Vec::new();
     let mut cursor: Option<String> = None;
     loop {
         let mut uri = format!("{base}/review/sites?node={}", query_value(&node));
@@ -966,7 +965,10 @@ pub(super) async fn with_seen_members(
             break;
         }
         for row in page["rows"].as_array().unwrap() {
-            seen.push(row["site_key"].as_str().unwrap().to_string());
+            seen.push(serde_json::json!({
+                "key": row["site_key"].as_str().unwrap(),
+                "held": !row["held"].is_null(),
+            }));
         }
         match page["next_cursor"].as_str() {
             Some(c) => cursor = Some(c.to_string()),
@@ -2049,7 +2051,7 @@ async fn a_place_decision_writes_the_node_record_and_one_site_record_per_rule_it
         "POST",
         &uri,
         Some(to_json(&PostDecisionsReq::Decide(Box::new(node_req_seen(
-            tree,
+            super::wo8_tests::reviewed_seen_members(&state, &pid, &place),
             &place,
             DecisionState::Confirmed,
             "",
@@ -2059,7 +2061,7 @@ async fn a_place_decision_writes_the_node_record_and_one_site_record_per_rule_it
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
 
     let mut req = node_req_seen(
-        tree,
+        super::wo8_tests::reviewed_seen_members(&state, &pid, &place),
         &place,
         DecisionState::Confirmed,
         "one secret, four rules",
@@ -2102,7 +2104,7 @@ async fn a_place_decision_writes_the_node_record_and_one_site_record_per_rule_it
     );
     // A merge is never a place decision.
     let mut merge = node_req_seen(
-        tree,
+        super::wo8_tests::reviewed_seen_members(&state, &pid, &place),
         &place,
         DecisionState::MergedInto(carrier.clone()),
         "same thing",
@@ -2574,7 +2576,7 @@ async fn a_new_decision_on_the_former_multi_repo_fix_is_refused_and_one_on_a_rep
         "POST",
         &uri,
         Some(to_json(&PostDecisionsReq::Decide(Box::new(node_req_seen(
-            &tree,
+            super::wo8_tests::reviewed_seen_members(&state, &pid, &former),
             &former,
             DecisionState::Confirmed,
             "all repos at once",
@@ -2591,7 +2593,7 @@ async fn a_new_decision_on_the_former_multi_repo_fix_is_refused_and_one_on_a_rep
         "POST",
         &uri,
         Some(to_json(&PostDecisionsReq::Decide(Box::new(node_req_seen(
-            &tree,
+            super::wo8_tests::reviewed_seen_members(&state, &pid, &tree.fixes[0].node_id()),
             &tree.fixes[0].node_id(),
             DecisionState::Confirmed,
             "this repo",

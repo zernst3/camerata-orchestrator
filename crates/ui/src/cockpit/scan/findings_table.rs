@@ -22,6 +22,9 @@ pub(in crate::cockpit) const DETAIL_PANE_ID: &str = "camerata-finding-pane";
 /// pane's own `focusin`/`focusout`, so it always reflects where focus actually is. Writing the
 /// signal directly would let the pane report its keys armed while the keydown handler — which
 /// lives on the pane element — received nothing.
+/// The name the Queue's dragged column widths are kept under (one name per view).
+pub(in crate::cockpit) const QUEUE_WIDTHS_KEY: &str = "queue";
+
 pub(super) fn focus_detail_pane() {
     super::viewer::focus_element(DETAIL_PANE_ID);
 }
@@ -329,6 +332,10 @@ pub(in crate::cockpit) fn FindingDetailPane(
     /// `None` shows nothing. It is the reviewer's own text from this draft, drawn as a text node.
     #[props(default)]
     previously: Option<String>,
+    /// The focused finding's framework references and the disclaimer, from the inspection's rule
+    /// snapshot (#762). The default is no block, the pane exactly as before.
+    #[props(default)]
+    framework_references: crate::cockpit::framework_refs::RefsShown,
 ) -> Element {
     let armed = pane_keys_armed(focus);
     let pane_key = row
@@ -514,6 +521,7 @@ pub(in crate::cockpit) fn FindingDetailPane(
                         p { class: "rule-modal-detail", "{fix}" }
                     }
                 }
+                crate::cockpit::framework_refs::FrameworkRefs { shown: framework_references.clone(), modal: true }
             } else {
                 p { class: "pane-empty",
                     "No finding focused. Click a row, or press Tab into this panel and use the \
@@ -1111,7 +1119,7 @@ pub(in crate::cockpit) fn FindingsTable(
     // And a fourth and fifth, for the code viewer: the finding it is handed, and the finding
     // its "enclosing block" fallback opens in the modal.
     let focused_for_viewer_modal = focused_finding.clone();
-    // THE FOCUSED RULE, as a MEMO. It has to be one: `use_resource` re-runs when a signal
+    // THE FOCUSED RULE with its repository, as a MEMO. It has to be one: `use_resource` re-runs when a signal
     // read inside its closure changes, and a plain captured `Option<String>` is not one — a
     // resource built over the captured value would fetch the first focused rule's fix once
     // and then never again, so every subsequent row would show that first rule's fix. A memo
@@ -1124,7 +1132,7 @@ pub(in crate::cockpit) fn FindingsTable(
             focused_key(&cursor.read(), &visible_keys())
                 .and_then(|k| key_to_row_id.get(&k))
                 .and_then(|rid| id_map.get(rid))
-                .map(|f| f.rule_id.clone())
+                .map(|f| (f.repo.clone(), f.rule_id.clone()))
         }
     });
     // The recommended fix for the focused rule, from the SAME server function the report's
@@ -1134,7 +1142,7 @@ pub(in crate::cockpit) fn FindingsTable(
         let rid = focused_rule();
         async move {
             match rid {
-                Some(rid) => fetch_finding_fix(&rid).await.map(|v| v.fix),
+                Some((repo, rule)) => fetch_finding_fix(&repo, &rule).await.map(|v| v.fix),
                 None => None,
             }
         }
@@ -1194,6 +1202,9 @@ pub(in crate::cockpit) fn FindingsTable(
         let focused = focused_key(&cursor.peek(), &visible_keys.peek());
         recut_table(handle, want, focused.as_deref());
     });
+    // #762: the focused finding's framework references, from the inspection's rule snapshot.
+    let pane_refs = crate::cockpit::framework_refs::use_snapshot_refs()
+        .for_site(focused_finding.as_ref().map_or("", |f| f.site_key.as_str()));
     let pane_row = focused_finding.as_ref().map(|f| {
         DetailPaneRow::from_finding(
             f,
@@ -1277,6 +1288,9 @@ pub(in crate::cockpit) fn FindingsTable(
                         Some(mut refresh) if read == Some(GateRead::Failed) => {
                             refresh.0 += 1;
                             "The gate is being read again: try again in a moment."
+                        }
+                        _ if read == Some(GateRead::NoProject) => {
+                            "Open the project first, then try again."
                         }
                         _ => "Wait for the export panel to load, then try again.",
                     };
@@ -1885,7 +1899,10 @@ pub(in crate::cockpit) fn FindingsTable(
                 }
             }
             // The review shell's own lines: this palette never lists them.
-            PaletteAction::GoLane(_) | PaletteAction::FirstNeedingDecision => return false,
+            PaletteAction::GoLane(_)
+            | PaletteAction::FirstNeedingDecision
+            | PaletteAction::SetTableOrder(_)
+            | PaletteAction::ExportTableCsv => return false,
         }
         true
     });
@@ -2408,6 +2425,8 @@ pub(in crate::cockpit) fn FindingsTable(
             filter_enabled: true,
             selection_enabled: true,
             resize_enabled: true,
+            // The widths a reviewer drags are kept for the Queue and restored on a reload (#1137).
+            widths_key: QUEUE_WIDTHS_KEY.to_string(),
             // Grouped by RULE -> file; the wrapper collapses every group on mount so a
             // long audit opens collapsed and the architect drills in deliberately.
             //
@@ -2464,6 +2483,7 @@ pub(in crate::cockpit) fn FindingsTable(
         }
         FindingDetailPane {
             row: pane_row,
+            framework_references: pane_refs,
             focus: pane_focus(),
             prompt: prompt(),
             prompt_reason: prompt_reason(),

@@ -60,7 +60,10 @@ pub(crate) fn join_and(parts: &[String]) -> String {
 /// reviewed report says how many source rows a reviewer ruled out.
 pub(crate) fn narrative(c: &ReportCounts, state: ReviewState) -> String {
     if c.rows.total == 0 {
-        return "The inspection found no problems to review in this run.".to_string();
+        return format!(
+            "The inspection found no problems to review in this run.{}",
+            no_problem_caveat(c)
+        );
     }
     let p = &c.problems;
     let found = if p.total == 0 {
@@ -112,6 +115,7 @@ pub(crate) fn narrative(c: &ReportCounts, state: ReviewState) -> String {
             crate::xlsx_export::vocabulary::RULED_OUT,
         ));
     }
+    s.push_str(&no_problem_caveat(c));
     s
 }
 
@@ -197,25 +201,29 @@ pub(crate) fn states_decision_count(state: ReviewState, internal: bool) -> bool 
 /// The methodology line: the source rows reconciled once, in row words (design 5.6).
 pub(crate) fn methodology_line(c: &ReportCounts, state: ReviewState) -> String {
     let (r, p) = (&c.rows, &c.problems);
-    // A problem that no row of its own stands for (a place another rule's ruled-out row carries)
-    // is not one of the places the problem rows are at.
+    // A problem that no row of its own stands for (one another rule's ruled-out row carries) is not
+    // one of the problems the problem rows make.
     let at_rows = p.total.saturating_sub(p.beside_ruled_out);
     let mut problem_rows = format!(
-        "{} at {}",
+        "{} for {}",
         noun(r.problem, "problem row", "problem rows"),
-        noun(at_rows, "place", "places"),
+        noun(at_rows, "problem", "problems"),
     );
     if p.beside_ruled_out > 0 {
         problem_rows.push_str(&format!(
             " and {} carried by a ruled out row",
-            noun(p.beside_ruled_out, "place", "places")
+            noun(p.beside_ruled_out, "problem", "problems")
         ));
     }
     let parts = vec![
         problem_rows,
         noun(r.dependency, "dependency advisory", "dependency advisories"),
         noun(r.convention, "convention row", "convention rows"),
-        noun(r.not_checked, "not checked row", "not checked rows"),
+        noun(
+            r.not_checked,
+            "row for a rule that could not be completed",
+            "rows for rules that could not be completed",
+        ),
         format!("{} ruled out", n(r.ruled_out)),
     ];
     let core = format!(
@@ -226,7 +234,7 @@ pub(crate) fn methodology_line(c: &ReportCounts, state: ReviewState) -> String {
     let review = if state.is_draft() {
         "This export has not yet had a human review."
     } else if c.review.reviewed_in_person == 0 {
-        "No place was reviewed in person; the engine checked every place against the code."
+        "No place was reviewed in person among those on the All problems sheet."
     } else {
         // Not "reviewed by a human reviewer": a person read only part of the places, and the
         // method text states how many.
@@ -236,15 +244,50 @@ pub(crate) fn methodology_line(c: &ReportCounts, state: ReviewState) -> String {
     format!("{core} {review}{}", suppressions_sentence(c))
 }
 
-/// The sentence that says how many waivers and baseline entries the client's repository held and
-/// that none was honoured; empty when it held none.
+/// What follows "found no problems" when rules were not checked in full; empty when a problem was
+/// found or every rule was checked.
+fn no_problem_caveat(c: &ReportCounts) -> String {
+    let gaps = c.other.rules_with_gap;
+    if gaps == 0 || c.problems.total > 0 {
+        return String::new();
+    }
+    format!(
+        " {} {} not fully checked, so there may be problems this report does not show. The {} \
+         sheet names {}.",
+        noun(gaps, "rule", "rules"),
+        if gaps == 1 { "was" } else { "were" },
+        crate::xlsx_export::vocabulary::NOT_CHECKED,
+        if gaps == 1 { "it" } else { "them" },
+    )
+}
+
+/// The sentence that says how many waivers (tool comments such as `noqa` included) and baseline
+/// entries the client's repository held, that none was honoured and where the first ones are;
+/// empty when it held none.
 pub(crate) fn suppressions_sentence(c: &ReportCounts) -> String {
     let found = c.other.client_suppressions_found;
     if found == 0 {
         return String::new();
     }
+    const NAMED: usize = 10;
+    let places = &c.other.client_suppression_places;
+    let mut list = places
+        .iter()
+        .take(NAMED)
+        .cloned()
+        .collect::<Vec<_>>()
+        .join(", ");
+    let more = places.len().saturating_sub(NAMED) + c.other.client_suppression_places_not_listed;
+    if more > 0 {
+        list.push_str(&format!(" and {} more", n(more)));
+    }
+    let named = if list.is_empty() {
+        String::new()
+    } else {
+        format!(" Found in: {list}.")
+    };
     format!(
-        " The inspected code held {}; this first inspection did not honour them, so every problem they cover is open.",
+        " The inspected code held {} for the checks that ran; this first inspection did not honour them, so every problem they cover is open.{named}",
         noun(found, "waiver or baseline entry", "waivers and baseline entries"),
     )
 }
@@ -280,6 +323,15 @@ pub(crate) fn next_steps(
             noun(c.rows.ruled_out, "source row", "source rows"),
             if c.rows.ruled_out == 1 { "is" } else { "are" },
         ));
+    }
+    if c.tasks.by_severity.sum() == 0 && c.problems.for_action + c.problems.needs_decision == 0 {
+        return format!(
+            "There are three steps from here. First, the fixes: this inspection leaves no fix to \
+             do.{status} Second, a retest: the reviewing engineer re-inspects the {rescan_object} \
+             after a later fix and writes a short addendum showing which items are closed. Third, \
+             ongoing coverage: a monthly inspection of what changed plus on-call architect \
+             availability for anything new {introduces} between engagements."
+        );
     }
     format!(
         "There are three steps from here. First, the fixes above get done, by the \
