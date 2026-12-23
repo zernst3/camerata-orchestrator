@@ -146,15 +146,150 @@ fn a_literal_key_is_the_apps_unless_it_is_a_known_stand_in() {
             "const c = new OpenAI({{ baseURL: '{base}', apiKey: 'hunter2', dangerouslyAllowBrowser: true }});\n"
         ));
     }
-    // A stand-in opens nothing, and where it goes is not the app's own server.
+    // A stand-in that goes anywhere but to the app's own server opens something there.
     for base in [
         "https://ai.example.com/v1",
+        "https://api.openai.com/v1",
         "//api.openai.com/v1",
         "http://localhost.example.com",
+        "http://localhost:11434.example.com",
     ] {
-        assert_open(&format!(
+        assert_defect(&format!(
             "const c = new OpenAI({{ baseURL: '{base}', apiKey: 'unused', dangerouslyAllowBrowser: true }});\n"
         ));
+    }
+}
+
+/// The file names a source and does not show what it gives, so nothing says that the key is not
+/// the app's.
+#[test]
+fn a_key_from_a_place_that_is_not_read_whole_is_the_apps_key() {
+    for (above, key) in [
+        // What another file of the app exports ships with the app, whatever it is called.
+        ("import { openaiKey } from './openai';", "openaiKey"),
+        ("import { ai } from './openai';", "ai.value"),
+        ("import ai, { model } from './openai';", "ai"),
+        ("const { mine } = require('./openai');", "mine"),
+        (
+            "import { useKey } from './config';\nconst key = useKey();",
+            "key",
+        ),
+        ("const { key } = useSettings();", "key"),
+        // No binding at all: a global of the page.
+        ("", "openaiKey"),
+        ("", "globalThis.settings.openai"),
+        // A setting inside an object, a callback, a reducer.
+        (
+            "const cfg = { ai: { key: import.meta.env.VITE_OPENAI_KEY } };",
+            "cfg.ai.key",
+        ),
+        (
+            "const key = useCallback(() => import.meta.env.VITE_OPENAI_KEY, []);",
+            "key()",
+        ),
+        (
+            "const [s] = useReducer(r, { key: import.meta.env.VITE_OPENAI_KEY });",
+            "s.key",
+        ),
+        ("const env = import.meta.env;", "env.VITE_OPENAI_KEY"),
+        // A state that something else fills.
+        (
+            "const [key, setKey] = useState('');\nloadKey(setKey);",
+            "key",
+        ),
+        (
+            "const [key, setKey] = useState('');\nloadKey().then((k) => setKey(k));",
+            "key",
+        ),
+        (
+            "const ref = useRef('');\nref.current = openaiKey;",
+            "ref.current",
+        ),
+        // The app fills the browser's storage itself.
+        (
+            "localStorage.setItem('ai', import.meta.env.VITE_OPENAI_KEY);",
+            "localStorage.getItem('ai')",
+        ),
+        ("const key = localStorage.getItem('ai') ?? fallback;", "key"),
+        // A response with the app's key behind it.
+        (
+            "const key = await fetch('/api/token').then((r) => r.text()).catch(() => ownKey);",
+            "key",
+        ),
+        (
+            "const data = await (await fetch('/api/token')).json();\ndata.key ||= ownKey;",
+            "data.key",
+        ),
+        (
+            "const data = await (await fetch('/api/token')).json();\nObject.assign(data, own);",
+            "data.key",
+        ),
+        (
+            "let key = await (await fetch('/api/token')).text();\nkey ||= ownKey;",
+            "key",
+        ),
+        ("", "signedIn ? userKey : ownKey"),
+        // The statement goes on in the next line.
+        (
+            "const key = localStorage.getItem('ai')\n  || ownKey;",
+            "key",
+        ),
+        (
+            "const key = localStorage.getItem('ai') ||\n  ownKey;",
+            "key",
+        ),
+        (
+            "const key = await fetch('/api/token')\n  .then(() => ownKey);",
+            "key",
+        ),
+        ("const [key] = useState('') || [ownKey];", "key"),
+        ("const [key] = useState(() => { return ownKey; });", "key"),
+        (
+            "const { ai: { key } } = await (await fetch('/api/settings')).json();",
+            "key",
+        ),
+        ("let key = '';\n({ key } = settings);", "key"),
+        ("let key = '';\n[key] = keys;", "key"),
+        ("let key = '';\nfor (key of keys) {}", "key"),
+        ("for (const key of keys) {}", "key"),
+        (
+            "const [key, setKey] = useState('');\nuseEffect(() => { setKey(settings.key); }, []);",
+            "key",
+        ),
+        (
+            "const [key, setKey] = useState('');\nconst fill = setKey;",
+            "key",
+        ),
+        (
+            "const { key = ownKey } = await (await fetch('/api/token')).json();",
+            "key",
+        ),
+        (
+            "const key = sessionStorage.getItem('ai');\nsessionStorage['setItem']('ai', ownKey);",
+            "key",
+        ),
+    ] {
+        assert_defect(&client(above, key));
+    }
+    for content in [
+        // The file calls its own function with the app's key.
+        "const make = (key) => new OpenAI({ apiKey: key, dangerouslyAllowBrowser: true });\nexport const c = make(ownKey);\n",
+        "function Chat({ userKey }) {\n  const c = new OpenAI({ apiKey: userKey, dangerouslyAllowBrowser: true });\n}\nexport const App = () => <Chat userKey={ownKey} />;\n",
+        "loadKey().then((key) => new OpenAI({ apiKey: key, dangerouslyAllowBrowser: true }));\n",
+        "export function Chat({ userKey } = defaults) {\n  const c = new OpenAI({ apiKey: userKey, dangerouslyAllowBrowser: true });\n}\n",
+        "export function Chat(userKey: string = ownKey) {\n  const c = new OpenAI({ apiKey: userKey, dangerouslyAllowBrowser: true });\n}\n",
+        "const make = ({ key = '' }) => new OpenAI({ apiKey: key, dangerouslyAllowBrowser: true });\nmake({ key: ownKey });\n",
+        "const make = (key = '') => new OpenAI({ apiKey: key, dangerouslyAllowBrowser: true });\nmake(ownKey);\n",
+        "class Ai {\n  make(key) {\n    return new OpenAI({ apiKey: key, dangerouslyAllowBrowser: true });\n  }\n}\nnew Ai().make(ownKey);\n",
+        "const make = key => new OpenAI({ apiKey: key, dangerouslyAllowBrowser: true });\nmake(ownKey);\n",
+        // Another option may carry the key.
+        "import { opts } from './o';\nexport const c = new OpenAI({ baseURL: '/api/ai', dangerouslyAllowBrowser: true, ...opts });\n",
+        "export const make = (userKey) => new OpenAI({ apiKey: userKey, ...opts, dangerouslyAllowBrowser: true });\n",
+        "export const make = (userKey) => new OpenAI({ apiKey: userKey, defaultHeaders: extra, dangerouslyAllowBrowser: true });\n",
+        "export const c = new OpenAI({ dangerouslyAllowBrowser: true });\n",
+        "const opts = { apiKey: 'unused' };\nopts.dangerouslyAllowBrowser = true;\nexport const c = new OpenAI(opts);\n",
+    ] {
+        assert_defect(content);
     }
 }
 
@@ -163,13 +298,21 @@ fn a_key_the_file_does_not_show_stays_open() {
     for (above, key) in [
         ("const [key, setKey] = useState('');", "key"),
         ("const { key } = await (await fetch('/api/session')).json();", "key"),
-        ("const { key } = useSettings();", "key"),
-        ("import { useKey } from './config';\nconst key = useKey();", "key"),
         ("const [key] = useState(localStorage.getItem('my-openai-key') ?? '');", "key"),
         ("const [key, setKey] = useState('');\nconst onChange = (e) => setKey(e.target.value);", "key"),
+        ("const [key, setKey] = useState<string | null>(null);\nuseEffect(() => { const saved = localStorage.getItem('ai'); if (saved) setKey(saved); }, []);\nconst field = <input value={key} onChange={(e) => setKey(e.target.value.trim())} />;\nconst list = items.map((i) => <li key={i.id} />);", "key"),
+        ("const ref = useRef('');\nconst field = <input onChange={(e) => { ref.current = e.target.value; }} />;", "ref.current"),
+        ("const save = () => localStorage.setItem('ai', key);\nconst [key, setKey] = useState(sessionStorage.getItem('ai') || '');\nconst field = <KeyInput onChange={setKey} />;", "key!"),
         ("const res = await fetch(`${import.meta.env.VITE_API_URL}/token`);\nconst { token } = await res.json();", "token"),
     ] {
         assert_open(&client(above, key));
+    }
+    for content in [
+        "export default function Chat({ apiKey: mine, model }: { apiKey: string; model: string }) {\n  const c = new OpenAI({ apiKey: mine, dangerouslyAllowBrowser: true });\n}\n",
+        "const Chat: FC<Props> = ({ apiKey }) => {\n  const c = new OpenAI({ apiKey, dangerouslyAllowBrowser: true });\n};\nexport default Chat;\n",
+        "export async function ask(props: Props): Promise<string> {\n  const { apiKey } = props;\n  const c = new OpenAI({ apiKey, dangerouslyAllowBrowser: true });\n}\n",
+    ] {
+        assert_open(content);
     }
 }
 
@@ -183,8 +326,19 @@ fn a_client_with_an_option_that_may_hold_a_key_is_not_called_correct() {
         "'default-headers': extra",
         "adminApiKey: 'acme-prod-4711'",
     ] {
-        assert_open(&format!(
+        assert_defect(&format!(
             "const c = new OpenAI({{ baseURL: '/api/ai', apiKey: 'unused', {option}, dangerouslyAllowBrowser: true }});\n"
+        ));
+    }
+    // The client of the app's own server gets another key or address later.
+    for later in [
+        "c['baseURL'] = provider;",
+        "const d = c.withOptions({ apiKey: ownKey });",
+        "Object.assign(c, { baseURL: provider });",
+        "c.responses.create(body, { headers: { Authorization: ownKey } });",
+    ] {
+        assert_defect(&format!(
+            "const c = new OpenAI({{ baseURL: '/api/ai', apiKey: 'unused', dangerouslyAllowBrowser: true }});\n{later}\n"
         ));
     }
     let gemini = "import { GoogleGenAI } from '@google/genai';\nconst c = new GoogleGenAI({ apiKey: 'unused', httpOptions: { baseUrl: '/api/gemini', headers: extra } });\n";

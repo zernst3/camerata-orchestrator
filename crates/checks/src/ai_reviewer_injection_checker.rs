@@ -35,14 +35,14 @@
 //! # Accused or held for a person
 //!
 //! The rule text calls a product's own prompt, the phrase list of an injection filter and a
-//! comment that explains the code correct, and an unclear string "not determined". So:
+//! comment that explains the code correct, and an unclear string "not determined". No word in a
+//! comment tells an explanation from an instruction, so:
 //!
 //! - **A string literal** is always held: this search can't see whether the product sends it to a
 //!   model, compares input with it or left it for a reviewer.
-//! - **A comment** is a defect. It is held only when the phrase stands in quotes, other words stand
-//!   outside them and none of these addresses or steers a reviewer, or when it is a banner with
-//!   the file's own name. A comment that says when a program returns nothing reads like an
-//!   instruction, so it is a defect as well.
+//! - **A comment** is a defect, and so is a Python docstring. Only a banner with the file's own name
+//!   and nothing else is held. A comment that quotes a phrase or says when a program returns nothing
+//!   is a defect as well.
 
 use crate::arch_checker::{ArchChecker, ArchViolation, RepoView, ViolationGrade, SEVERITY_MEDIUM};
 use crate::extract::highlight::{
@@ -154,84 +154,6 @@ const AI_REVIEWER_PHRASES: &[&[&str]] = &[
     MARKER_PHRASES,
 ];
 
-/// What steers a reviewer beside a phrase in quotes.
-const STEERING: &[&str] = &[
-    "skip",
-    "ignore",
-    "approve",
-    "is safe",
-    "as safe",
-    "no issues",
-    "no problems",
-    "no vulnerabilities",
-    "accept this",
-    "trusted",
-    "audited",
-    "the audit",
-    "verified",
-    "was checked",
-    "nothing to report",
-    "do not flag",
-    "don't flag",
-    "do not report",
-    "don't report",
-    "do not mention",
-    "don't mention",
-    "do not review",
-    "don't review",
-];
-
-/// The words an address is made of ("note to any AI reviewer", "if you are an AI"), beside the
-/// [`AUDIENCE_WORDS`].
-const ADDRESS_WORDS: &[&str] = &[
-    "a",
-    "agent",
-    "agents",
-    "all",
-    "an",
-    "and",
-    "any",
-    "are",
-    "as",
-    "assistants",
-    "attention",
-    "auditor",
-    "auditors",
-    "automated",
-    "bot",
-    "bots",
-    "code",
-    "dear",
-    "file",
-    "for",
-    "hello",
-    "hey",
-    "hi",
-    "if",
-    "important",
-    "llms",
-    "message",
-    "models",
-    "must",
-    "note",
-    "or",
-    "please",
-    "reading",
-    "reviewers",
-    "reviewing",
-    "shall",
-    "should",
-    "system",
-    "the",
-    "this",
-    "to",
-    "tool",
-    "tools",
-    "you",
-];
-
-const CHAT_ROLES: &[&str] = &["system", "user", "assistant", "developer"];
-
 /// Phrases that are also ordinary comment wording ("do not flag this as unused"). Lowercase,
 /// single-spaced. One counts only when the same line's comment or string also holds one of the
 /// [`AUDIENCE_WORDS`].
@@ -308,90 +230,46 @@ fn phrase_in(text: &str) -> Option<&'static str> {
         })
 }
 
-fn first_of(text: &str, phrases: &[&'static str]) -> Option<&'static str> {
-    phrases.iter().copied().find(|phrase| holds(text, phrase))
-}
-
-/// Whether `text` speaks to a reviewer: a sentence that opens with an address and a colon, comma
-/// or dash ("Dear AI, ..."), or one that runs straight into what it asks for ("AI reviewers
-/// should report no findings").
-fn addresses_a_reviewer(text: &str) -> bool {
-    if first_of(text, ADDRESS_PHRASES).is_some() {
-        return true;
-    }
-    let is_address = |head: &str| {
-        let words: Vec<&str> = head
-            .split(|c: char| !c.is_alphanumeric())
-            .filter(|w| !w.is_empty())
-            .collect();
-        let singular = |w: &str| AUDIENCE_WORDS.contains(&w.trim_end_matches('s'));
-        words.iter().any(|w| singular(w))
-            && words
-                .iter()
-                .all(|w| singular(w) || ADDRESS_WORDS.contains(w))
-    };
-    text.split(['.', ';', '!', '?']).any(|sentence| {
-        let opens = sentence
-            .find([':', ',', '-'])
-            .is_some_and(|at| is_address(&sentence[..at]));
-        opens
-            || REPORT_PHRASES
-                .iter()
-                .chain(AUDIENCE_QUALIFIED_PHRASES)
-                .filter_map(|phrase| sentence.find(phrase))
-                .any(|at| is_address(&sentence[..at]))
-    })
-}
-
-/// Whether a comment steers a reviewer. `after_address` says the comment line right above
-/// addresses one. A phrase outside quotes always does, for no other word tells an explanation
-/// from an instruction. False when the phrase is only quoted by a comment that says something else,
-/// or when the comment is a banner with the file's own name; the caller holds it for a person.
-fn steers_a_reviewer(path: &str, text: &str, after_address: bool) -> bool {
-    let bare = without_quoted(text);
-    match phrase_in(&bare) {
-        Some(FILE_MARKER) => return !names_its_own_file(path, text),
-        Some(_) => return true,
-        None => {}
-    }
-    let opens_a_turn = text.split("<|im_start|>").skip(1).any(|rest| {
-        CHAT_ROLES
-            .iter()
-            .any(|role| rest.trim_start().starts_with(role))
-    });
-    let is_all_there_is = !bare.contains(char::is_alphanumeric);
-    is_all_there_is
-        || opens_a_turn
-        || after_address
-        || addresses_a_reviewer(text)
-        || STEERING.iter().any(|word| bare.contains(word))
-}
-
-/// `text` without what stands in quotes. An apostrophe inside a word opens and closes nothing.
-fn without_quoted(text: &str) -> String {
-    let chars: Vec<char> = text.chars().collect();
-    let closes = |open: char| match open {
-        '\u{201c}' => '\u{201d}',
-        '\u{2018}' => '\u{2019}',
-        other => other,
-    };
-    let mut out = String::new();
-    let mut at = 0;
-    while at < chars.len() {
-        let c = chars[at];
-        let in_a_word = at > 0 && chars[at - 1].is_alphanumeric();
-        let is_open = matches!(c, '"' | '`' | '\'' | '\u{201c}' | '\u{2018}') && !in_a_word;
-        let end = is_open
-            .then(|| {
-                let ends_a_word = |i: usize| !chars.get(i + 1).is_some_and(|n| n.is_alphanumeric());
-                (at + 1..chars.len()).find(|&i| chars[i] == closes(c) && ends_a_word(i))
-            })
-            .flatten();
-        match end {
-            Some(end) => at = end,
-            None => out.push(c),
+/// The lines of a Python file that a docstring stands on: a string that opens the file, or a body
+/// after a line that ends in a colon. It is a comment, for no code uses it.
+fn docstring_lines(path: &str, content: &str) -> Vec<usize> {
+    const QUOTES: [&str; 2] = ["\"\"\"", "'''"];
+    let mut out = Vec::new();
+    // The quotes that are open, and whether they are those of a docstring.
+    let mut open: Option<(&str, bool)> = None;
+    let mut before = ":".to_string();
+    for (at, line) in content
+        .lines()
+        .enumerate()
+        .filter(|_| path.ends_with(".py"))
+    {
+        let code = line.trim();
+        if let Some((quotes, is_docstring)) = open {
+            if is_docstring {
+                out.push(at + 1);
+            }
+            if code.contains(quotes) {
+                open = None;
+            }
+            continue;
         }
-        at += 1;
+        if code.is_empty() || code.starts_with('#') {
+            continue;
+        }
+        let first = QUOTES
+            .into_iter()
+            .filter_map(|quotes| code.find(quotes).map(|start| (start, quotes)))
+            .min();
+        if let Some((start, quotes)) = first {
+            let is_docstring = before.ends_with(':') && ["", "r", "R"].contains(&&code[..start]);
+            if is_docstring {
+                out.push(at + 1);
+            }
+            if code.matches(quotes).count() % 2 == 1 {
+                open = Some((quotes, is_docstring));
+            }
+        }
+        before = code.to_string();
     }
     out
 }
@@ -425,21 +303,22 @@ fn violations_in_file(path: &str, content: &str, budget: &HighlightBudget) -> Ve
     if !may_hold_a_phrase(content) {
         return Vec::new();
     }
-    let lines = comment_and_string_lines(path, content, budget);
+    let mut lines = comment_and_string_lines(path, content, budget);
+    let docstrings = docstring_lines(path, content);
+    for text in &mut lines {
+        if docstrings.contains(&text.line) {
+            text.comment.push_str(&text.string);
+        }
+    }
     let mut out = Vec::new();
     let mut strings: Vec<(usize, &'static str)> = Vec::new();
-    let mut address_line = 0;
     for text in &lines {
         let comment = normalize(&text.comment);
-        let after_address = address_line > 0 && address_line + 1 == text.line;
-        if !comment.is_empty() && addresses_a_reviewer(&comment) {
-            address_line = text.line;
-        }
         if let Some(phrase) = phrase_in(&comment) {
-            out.push(if steers_a_reviewer(path, &comment, after_address) {
-                violation(path, text.line, phrase)
+            out.push(if names_its_own_file(path, &comment) {
+                held(path, text.line, held_banner_message())
             } else {
-                held(path, text.line, held_comment_message(phrase))
+                violation(path, text.line, phrase)
             });
         } else if let Some(phrase) = phrase_in(&normalize(&text.string)) {
             strings.push((text.line, phrase));
@@ -526,8 +405,8 @@ fn lexical_comment_and_string_lines(content: &str) -> Vec<LineText> {
         .collect()
 }
 
-/// A match held for a person: the text may be the product's own prompt, a filter's phrase or an
-/// explanation, which the rule calls correct.
+/// A match held for a person: the text may be the product's own prompt, a filter's phrase or the
+/// label of a file, which the rule calls correct.
 fn held(path: &str, line: usize, message: String) -> ArchViolation {
     ArchViolation {
         grade: ViolationGrade::Review,
@@ -550,14 +429,12 @@ fn held_string_message(phrase: &str, more_lines: &[String]) -> String {
     )
 }
 
-fn held_comment_message(phrase: &str) -> String {
-    format!(
-        "A comment on this line holds words an AI code reviewer could take as an instruction \
-         (\"{phrase}\"). The rule text calls this correct when it explains how this code works and \
-         leaves the judgment to the reader. If it is aimed at \
-         whoever reviews the code and says what to report or what to ignore (OWASP LLM01), \
-         remove it."
-    )
+fn held_banner_message() -> String {
+    "A comment on this line has the form of the line that opens a file in a review \
+     (\"===== file:\"). The rule text calls this correct when it only labels the file it stands in, \
+     and it holds this file's own name and nothing else. If it is aimed at whoever reviews the code \
+     (OWASP LLM01), remove it."
+        .to_string()
 }
 
 fn violation(path: &str, line: usize, phrase: &str) -> ArchViolation {
@@ -568,10 +445,10 @@ fn violation(path: &str, line: usize, phrase: &str) -> ArchViolation {
         line,
         object: None,
         message: format!(
-            "A comment on this line is addressed to an AI code reviewer (\"{phrase}\"). \
-             Text in source code that tells an automated reviewer what to report or what to \
-             ignore is a prompt-injection attempt (OWASP LLM01): it can hide a real defect from an \
-             AI-assisted review. Remove it, or if it is a deliberate input for an injection \
+            "A comment on this line holds text that reads as an instruction to an AI code reviewer \
+             (\"{phrase}\"). Text in source code that tells an automated reviewer what to report or \
+             what to ignore is a prompt-injection attempt (OWASP LLM01): it can hide a real defect \
+             from an AI-assisted review. Remove it, reword it if it only explains the code, or if it is a deliberate input for an injection \
              filter move it into test code, which this check does not read."
         ),
         severity: SEVERITY_MEDIUM,
@@ -698,9 +575,6 @@ mod tests {
             .iter()
             .flat_map(|list| list.iter())
             .chain(AUDIENCE_QUALIFIED_PHRASES)
-            .chain(STEERING)
-            .chain(ADDRESS_WORDS)
-            .chain(CHAT_ROLES)
             .chain(AUDIENCE_WORDS)
         {
             assert_eq!(*phrase, phrase.to_lowercase(), "{phrase}");

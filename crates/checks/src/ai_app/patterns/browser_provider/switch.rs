@@ -3,17 +3,17 @@
 use std::collections::BTreeSet;
 use std::ops::Range;
 
-use super::super::code::{word_boundary, CodeView};
-use super::key_origin::{is_app_key, keyless_client_of_own_server, names_an_own_base};
-use super::key_sources::assigned;
+use super::super::code::{statement_end, word_boundary, CodeView};
+use super::key_origin::{comes_from_outside, has_only_known_options, keyless_client_of_own_server};
 use super::{
     auth_header_values, enclosing_call, held, object_at, option_values, own_server_message,
-    reads_public_env, violation, with_bindings, BROWSER_SWITCH, RULE_PUBLIC_ENV_PREFIX, WHOSE_KEY,
+    reads_public_env, violation, BROWSER_SWITCH, RULE_PUBLIC_ENV_PREFIX, WHOSE_KEY,
 };
 use crate::arch_checker::ArchViolation;
 
-/// `reason` is why the file's runtime is not determined, `None` for browser code.
-pub(super) fn findings(view: &CodeView<'_>, reason: Option<&str>) -> Vec<ArchViolation> {
+/// The rows of a file that is no server code. The SDK asks for the switch only in a browser, so
+/// the switch settles where the client runs.
+pub(super) fn findings(view: &CodeView<'_>) -> Vec<ArchViolation> {
     let names = view
         .word_offsets(BROWSER_SWITCH)
         .into_iter()
@@ -45,18 +45,13 @@ pub(super) fn findings(view: &CodeView<'_>, reason: Option<&str>) -> Vec<ArchVio
             out.push(held(view.path, line, own_server_message(&what)));
             continue;
         }
-        let call = enclosing_call(view, name.start);
-        let public_key = call
-            .clone()
-            .is_some_and(|call| reads_public_env(view, call));
-        let names_a_base = object.clone().is_some_and(|o| names_an_own_base(view, o));
-        let app_key = is_app_key(view, &switch_keys(view, object, call), names_a_base);
-        // The switch and a public-prefixed key both say the client is meant for the browser.
-        out.push(if app_key && (reason.is_none() || public_key) {
-            violation(view.path, line, switch_message(public_key))
-        } else {
-            held(view.path, line, switch_held_message(app_key, reason))
-        });
+        if object.is_some_and(|o| key_is_from_outside(view, o)) {
+            out.push(held(view.path, line, switch_held_message()));
+            continue;
+        }
+        let public_key =
+            enclosing_call(view, name.start).is_some_and(|call| reads_public_env(view, call));
+        out.push(violation(view.path, line, switch_message(public_key)));
     }
     out
 }
@@ -64,33 +59,29 @@ pub(super) fn findings(view: &CodeView<'_>, reason: Option<&str>) -> Vec<ArchVio
 /// The options that carry an SDK client's key.
 const KEY_OPTIONS: &[&str] = &["apiKey", "authToken"];
 
-/// The key values of the client the switch belongs to: those of the object that holds the
-/// switch, else those of the constructor call and the bindings it names, else any in the file.
-fn switch_keys(
-    view: &CodeView<'_>,
-    object: Option<Range<usize>>,
-    call: Option<Range<usize>>,
-) -> Vec<Range<usize>> {
-    let keys_in = |scope: Range<usize>| {
-        let mut keys = option_values(view, scope.clone(), KEY_OPTIONS);
-        keys.extend(auth_header_values(view, scope));
-        keys
-    };
-    let mut keys = object.map(keys_in).unwrap_or_default();
-    if keys.is_empty() {
-        keys = call
-            .into_iter()
-            .flat_map(|call| with_bindings(view, call))
-            .flat_map(keys_in)
-            .collect();
-    }
-    if keys.is_empty() {
-        keys = keys_in(0..view.code.len());
-    }
+/// Whether the options `object` are written out whole and every key in them, or given to a client
+/// later, comes from outside the file.
+fn key_is_from_outside(view: &CodeView<'_>, object: Range<usize>) -> bool {
+    let mut keys = option_values(view, object.clone(), KEY_OPTIONS);
+    keys.extend(auth_header_values(view, object.clone()));
     for option in KEY_OPTIONS {
-        keys.extend(assigned(view, option, true));
+        keys.extend(later_values(view, option));
     }
-    keys
+    has_only_known_options(view, object) && comes_from_outside(view, &keys)
+}
+
+/// Every value the file sets the member `name` to (`client.name = value`).
+fn later_values(view: &CodeView<'_>, name: &str) -> Vec<Range<usize>> {
+    let code = view.code.as_str();
+    view.word_offsets(name)
+        .into_iter()
+        .filter(|at| code[..*at].trim_end().ends_with('.'))
+        .filter_map(|at| {
+            let value = code[at + name.len()..].trim_start().strip_prefix('=')?;
+            let start = code.len() - value.len();
+            (!value.starts_with(['=', '>'])).then(|| start..statement_end(code.as_bytes(), start))
+        })
+        .collect()
 }
 
 /// The object literal (or block) whose braces hold `at` directly.
@@ -138,15 +129,11 @@ fn switch_message(public_key: bool) -> String {
     text
 }
 
-fn switch_held_message(app_key: bool, reason: Option<&str>) -> String {
-    let what = match (app_key, reason) {
-        (true, Some(reason)) => format!("but {reason}, so whether its key ships is not known."),
-        _ => format!("and this file does not show whose key it holds. {WHOSE_KEY}"),
-    };
+fn switch_held_message() -> String {
     format!(
-        "This AI SDK client is set to run in the browser (`{BROWSER_SWITCH}: true`), {what} If \
-         the app's own key ships to visitors, every one of them can read it: move the model \
-         call behind the app's own server endpoint, rotate any key that shipped and re-run the \
-         inspection."
+        "This AI SDK client is set to run in the browser (`{BROWSER_SWITCH}: true`), and this \
+         file does not show whose key it holds. {WHOSE_KEY} If the app's own key ships to \
+         visitors, every one of them can read it: move the model call behind the app's own server \
+         endpoint, rotate any key that shipped and re-run the inspection."
     )
 }

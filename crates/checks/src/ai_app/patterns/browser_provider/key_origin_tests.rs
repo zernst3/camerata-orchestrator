@@ -90,6 +90,7 @@ fn a_short_lived_token_from_the_apps_server_is_held_not_accused() {
         &[
             "const data = await (await fetch(\"/session\")).json();\nconst EPHEMERAL_KEY = data.value;\nawait fetch(\"https://api.openai.com/v1/realtime/calls\", { method: \"POST\", body: sdp, headers: { Authorization: `Bearer ${EPHEMERAL_KEY}`, \"Content-Type\": \"application/sdp\" } });\n",
             "import { GoogleGenAI } from \"@google/genai\";\nconst token = await (await fetch(`${import.meta.env.VITE_API_URL}/live-token`)).json();\nconst c = new GoogleGenAI({ apiKey: token.name });\n",
+            "import { GoogleGenAI } from \"@google/genai\";\nconst res = await fetch(\"/api/live-token\");\nconst { name: token } = await res.json();\nconst c = new GoogleGenAI({ apiKey: token, httpOptions: { apiVersion: \"v1alpha\" } });\n",
         ],
     );
 }
@@ -98,19 +99,16 @@ fn a_short_lived_token_from_the_apps_server_is_held_not_accused() {
 fn a_session_for_the_apps_own_server_is_held_not_accused() {
     assert_all(
         ViolationGrade::Review,
-        &[
-            "const c = new OpenAI({ baseURL: \"/api/ai\", apiKey: session.access_token, dangerouslyAllowBrowser: true });\n",
-            "const c = new OpenAI({ baseURL: `${import.meta.env.VITE_SUPABASE_URL}/functions/v1/ai`, apiKey: import.meta.env.VITE_SUPABASE_ANON_KEY, dangerouslyAllowBrowser: true });\n",
-        ],
+        &["export const make = (session) => new OpenAI({ baseURL: \"/api/ai\", apiKey: session.access_token, dangerouslyAllowBrowser: true });\n"],
     );
 }
 
 #[test]
 fn a_held_row_names_the_correct_designs_and_the_fix() {
     let samples = [
-        "const c = new OpenAI({ apiKey: userKey, dangerouslyAllowBrowser: true });\n",
+        "export const make = (userKey) => new OpenAI({ apiKey: userKey, dangerouslyAllowBrowser: true });\n",
         "export const ask = (key) => fetch(\"https://api.openai.com/v1/responses\", { headers: { Authorization: key } });\n",
-        "const c = new GoogleGenAI({ apiKey: userKey });\n",
+        "export const make = (userKey) => new GoogleGenAI({ apiKey: userKey });\n",
     ];
     for sample in samples {
         let v = rows(COMPONENT, sample);
@@ -122,22 +120,21 @@ fn a_held_row_names_the_correct_designs_and_the_fix() {
     }
 }
 
+/// The switch itself says that the client is meant for a browser.
 #[test]
-fn the_switch_in_a_file_whose_runtime_is_not_shown_is_held() {
-    let literal = "export const c = new OpenAI({ apiKey: \"acme-demo-key\", dangerouslyAllowBrowser: true });\n";
-    let v = rows("src/lib/ai.ts", literal);
-    assert_eq!(v.len(), 1, "{v:?}");
-    assert_eq!(v[0].grade, ViolationGrade::Review);
-    assert!(
-        v[0].message.contains(super::super::runtime::NOT_SHOWN),
-        "{}",
-        v[0].message
-    );
-    // A public-prefixed key says the same thing the switch does: it is meant for the browser.
-    let public = "export const c = new OpenAI({ apiKey: import.meta.env.VITE_OPENAI_KEY, dangerouslyAllowBrowser: true });\n";
-    let v = rows("src/lib/ai.ts", public);
-    assert_eq!(v.len(), 1, "{v:?}");
-    assert_eq!(v[0].grade, ViolationGrade::Defect);
+fn the_switch_in_a_file_whose_runtime_is_not_shown_is_a_defect() {
+    for key in [
+        "\"acme-demo-key\"",
+        "import.meta.env.VITE_OPENAI_KEY",
+        "process.env.OPENAI_API_KEY",
+    ] {
+        let content = format!(
+            "export const c = new OpenAI({{ apiKey: {key}, dangerouslyAllowBrowser: true }});\n"
+        );
+        let v = rows("src/lib/ai.ts", &content);
+        assert_eq!(v.len(), 1, "{v:?}");
+        assert_eq!(v[0].grade, ViolationGrade::Defect, "{key}");
+    }
 }
 
 // ── The app's own key: still accused ────────────────────────────────────────────────────────
