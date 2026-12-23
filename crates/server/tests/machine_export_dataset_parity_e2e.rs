@@ -1237,7 +1237,12 @@ fn check_coverage(
         let has_problem = all_findings
             .iter()
             .any(|f| is_findings_sheet_kind(f) && text(f, "rule_id") == id);
-        let expected = if n == 0 {
+        // A row that says the check could not be completed is no place where the rule found something.
+        let unfinished = !has_problem && !rule_in(conventions, &id) && rule_in(not_assessed, &id);
+        assert!(!unfinished || n == 0, "{id} counts {n} places");
+        let expected = if unfinished {
+            "Could not be completed".to_string()
+        } else if n == 0 {
             // Clean only when the file says the rule ran everywhere it applies.
             match text(r, "result").as_str() {
                 "clean" => "Clean",
@@ -1248,15 +1253,13 @@ fn check_coverage(
             .to_string()
         } else if !has_problem && rule_in(conventions, &id) {
             "Convention noted, no problem".to_string()
-        } else if !has_problem && rule_in(not_assessed, &id) {
-            "Could not be completed".to_string()
         } else if n == 1 {
             "Found 1 place".to_string()
         } else {
             format!("Found {n} places")
         };
         // A rule with something to show and a gap says both.
-        let expected = if n > 0 && r["not_fully_checked"] == true {
+        let expected = if (n > 0 || unfinished) && r["not_fully_checked"] == true {
             format!("{expected}\nNot fully checked, see the Not checked sheet")
         } else {
             expected
