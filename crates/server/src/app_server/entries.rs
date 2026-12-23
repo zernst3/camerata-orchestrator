@@ -15,6 +15,7 @@ use camerata_api_types::app_server::{
 use super::address;
 use shown::{address_names, address_words, is_route_file, File, Lines};
 
+mod names;
 mod shown;
 
 /// The most entries kept for one part. A part is a few hundred kilobytes of code, so one that
@@ -80,6 +81,8 @@ pub struct Code<'a> {
     all_words: OnceCell<HashSet<&'a str>>,
     /// The names that stand for an address, read when the first entry needs them.
     names: OnceCell<HashMap<&'a str, HashSet<&'a str>>>,
+    /// What the files lead to.
+    reach: names::Reach<'a>,
 }
 
 impl<'a> Code<'a> {
@@ -92,6 +95,7 @@ impl<'a> Code<'a> {
             part: part.into_iter().collect(),
             all_words: OnceCell::new(),
             names: OnceCell::new(),
+            reach: names::Reach::default(),
         }
     }
 
@@ -284,6 +288,7 @@ fn one(item: &serde_json::Value, code: &Code<'_>) -> Result<Entry, Refused> {
     }
     tidy(&mut entry)?;
     check(&entry, code)?;
+    names::hold_against_code(&mut entry, code);
     Ok(entry)
 }
 

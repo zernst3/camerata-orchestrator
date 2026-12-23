@@ -6,7 +6,7 @@ fn files() -> Vec<(String, String)> {
     [
         (
             "src/orders.ts",
-            "import { api } from './client';\n\nexport const cancel = (id: string) =>\n  api(`/api/orders/${id}/cancel`, {\n    method: 'POST',\n  });\nexport const archive = (id: string) => api(ARCHIVE(id));\n",
+            "import { api } from './client';\n\nexport const cancel = (id: string) =>\n  api(`/api/orders/${id}/cancel`, {\n    method: 'POST',\n  }).then(({ order }) => order.id);\nexport const archive = (id: string) => api(ARCHIVE(id));\n",
         ),
         (
             "src/client.ts",
@@ -495,4 +495,82 @@ fn a_line_that_only_imports_shows_nothing() {
     ] {
         assert!(!shown::imports_only(line), "{line}");
     }
+}
+
+/// A server whose answer comes from a type of its own, beside an app that reads more.
+fn with_an_invented_name(gives: &[&str]) -> Vec<Entry> {
+    let files = [
+        (
+            "server/invoices.ts",
+            "import { loadInvoice } from './store';\nrouter.get('/invoices/:id', async (req, res) => {\n  res.json({ invoice: await loadInvoice(req.params.id) });\n});\n",
+        ),
+        (
+            "server/store.ts",
+            "import { InvoiceRow } from './rows';\nexport async function loadInvoice(id): Promise<InvoiceRow> {\n  return db.first(id);\n}\n",
+        ),
+        ("server/rows.ts", "export interface InvoiceRow {\n  id: string;\n  due_on: string;\n}\n"),
+        (
+            "src/page.ts",
+            "const { invoice } = await get(`/invoices/${id}`);\nshow(invoice.paid_at, invoice.due_on);\n",
+        ),
+    ]
+    .map(|(p, t)| (p.to_string(), t.to_string()));
+    let code = Code::new(&files, files.iter().map(|(p, _)| p.as_str()));
+    let route = with(
+        plain("route", "GET", "/invoices/:id", "server/invoices.ts", 2),
+        "gives",
+        json!({"names": gives, "all": true}),
+    );
+    let route = with(route, "on", json!("server"));
+    let call = with(
+        plain("call", "GET", "/invoices/{}", "src/page.ts", 1),
+        "reads",
+        json!({"names": ["invoice.paid_at"], "all": true}),
+    );
+    let text = json!([route, call]).to_string();
+    let lists = read(&[("app-server-1.json".to_string(), text)].into(), &code);
+    assert_eq!(lists.thrown_out, [], "{:?}", lists.to_repair);
+    lists.entries
+}
+
+#[test]
+fn an_invented_name_never_makes_a_call_read_as_compared() {
+    let compare = |gives: &[&str]| {
+        let lists = RepoLists {
+            entries: with_an_invented_name(gives),
+            ..RepoLists::default()
+        };
+        let saved = camerata_api_types::app_server::Saved::Read(lists);
+        crate::app_server::pair::compare(&[("acme/shop".to_string(), saved)].into())
+    };
+    // The app reads `paid_at`, and only the app's own file holds that word.
+    let out = compare(&["invoice.id", "invoice.paid_at"]);
+    assert_eq!((out.compared, out.fields_compared), (1, 0));
+    assert_eq!(out.fields_not_compared.len(), 1);
+    // The names that stand in the type the answer has are held, in any spelling.
+    let out = compare(&["invoice.id", "invoice.dueOn"]);
+    assert_eq!(out.fields_compared, 1);
+    assert_eq!(out.differences[0].names, ["invoice.paid_at"]);
+}
+
+#[test]
+fn a_method_that_is_nowhere_in_the_code_is_not_shown() {
+    let method = |entry: Value| match &read_one(entry).entries[0] {
+        Entry::Call(c) => c.method.get().cloned(),
+        Entry::Route(r) => r.method.get().cloned(),
+        _ => None,
+    };
+    assert_eq!(method(call()).as_deref(), Some("POST"));
+    assert_eq!(method(with(call(), "method", json!("PATCH"))), None);
+    // Its own lines name another one.
+    assert_eq!(method(with(call(), "method", json!("GET"))), None);
+    assert_eq!(method(with(route(), "method", json!("PUT"))), None);
+    // A request that names none is a GET.
+    let mut archive = with(call(), "address", json!("/api/orders/{}/archive"));
+    archive["line"] = json!(7);
+    archive["end_line"] = json!(7);
+    assert_eq!(
+        method(with(archive, "method", json!("GET"))).as_deref(),
+        Some("GET")
+    );
 }

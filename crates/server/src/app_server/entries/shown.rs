@@ -7,12 +7,13 @@
 
 use std::cell::OnceCell;
 use std::collections::{HashMap, HashSet};
-use std::sync::LazyLock;
+use std::sync::{Arc, LazyLock};
 
 use regex::Regex;
 
 use super::super::address::{self, normal};
 use super::super::fit::says_nothing;
+use super::names::parts_of;
 use super::words_of;
 
 /// How many names may stand between a call and its address (`url`, then `ORDERS`).
@@ -33,6 +34,7 @@ struct Facts<'a> {
     words: HashSet<&'a str>,
     in_path: HashSet<&'a str>,
     names: OnceCell<Names<'a>>,
+    spelled: OnceCell<Arc<HashSet<String>>>,
 }
 
 /// The words each name of a file is set to.
@@ -53,7 +55,18 @@ impl<'a> File<'a> {
             words: words_of(self.text).chain(words_of(self.path)).collect(),
             in_path: words_of(self.path).collect(),
             names: OnceCell::new(),
+            spelled: OnceCell::new(),
         })
+    }
+
+    /// Every word of the file and of its path as word parts, so that its spelling says nothing.
+    pub fn spelled(&self) -> Arc<HashSet<String>> {
+        let facts = self.facts();
+        let all = facts.spelled.get_or_init(|| {
+            let words = facts.words.iter().map(|w| parts_of(w).join("_"));
+            Arc::new(words.collect())
+        });
+        all.clone()
     }
 
     pub fn lines(&self) -> &[&'a str] {
@@ -194,6 +207,10 @@ impl<'a> Lines<'a> {
             words: lines.iter().flat_map(|l| words_of(l)).collect(),
             lines,
         })
+    }
+
+    pub fn words(&self) -> &HashSet<&'a str> {
+        &self.words
     }
 
     /// Whether they hold one of the words, of the ones that say something when there are such.

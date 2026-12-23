@@ -7257,7 +7257,8 @@ the agent writes the calls and the addresses of its part to `_camerata/out/app-s
 the brief is `PIECE_BRIEF` byte for byte, and such a file is a stray one.
 `entries::read_steps` reads the files of the whole conversation and checks each entry against the file and
 the line it names, over the same redacted files the agent saw (`entries/shown.rs` says what counts as
-showing it; each file is split into words once). An entry that does not fit, a file
+showing it; each file is split into words once). `entries/names.rs` looks up every name and method in the
+code the entry can take it from; a list with a name that is not there becomes "not shown". An entry that does not fit, a file
 that is no JSON and a part that wrote no list are asked for in the one repair turn. What still does
 not fit is counted by its reason, and what is missing leaves a gap. Neither fails the part. A resume
 reads the lists of a finished part from its stored conversation, at no cost.
