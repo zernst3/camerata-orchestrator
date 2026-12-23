@@ -1790,18 +1790,16 @@ pub(super) fn not_checked_table(n: &NotChecked, corpus: Option<&camerata_rules::
         push(v::GAP_DEPENDENCY, note, "", "", "", "", "");
     }
     let g = n.gaps;
-    // #855: each stack read under the general rules only. What each repo was checked against
+    // #855: each stack read under the general rules only, then the selected rules that were not
+    // applied for their language (#1787). What each repo was checked against
     // ("Rules applied") is on Rules checked: it is not a gap.
-    for note in &g.general_rules_only {
-        push(
-            v::GAP_GENERAL_RULES_ONLY,
-            &note.text,
-            "",
-            &note.repo,
-            "",
-            "",
-            "",
-        );
+    for (kind, notes) in [
+        (v::GAP_GENERAL_RULES_ONLY, &g.general_rules_only),
+        (v::GAP_SELECTED_NOT_APPLIED, &g.selected_rules_not_applied),
+    ] {
+        for note in notes {
+            push(kind, &note.text, "", &note.repo, "", "", "");
+        }
     }
     for line in g
         .failed_ai_passes

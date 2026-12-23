@@ -21,6 +21,7 @@ const ACCEPT: &str = "/api/projects/p-1/accept-alternatives";
 const CONTRACT: &str = camerata_api_types::features::INTEGRATION_CONTRACT_RULE_ID;
 /// A rule of a language whose rules are off (#1787).
 const OF_GO: &str = "GO-1";
+const GO_DIRECTIVE: &str = "Go handlers stay thin";
 const PATIENCE: Duration = Duration::from_secs(30);
 
 /// A proposed rule with the options `loose` (the default) and `strict`.
@@ -40,6 +41,7 @@ fn rule(id: &str, scope: &str, recommended: bool) -> Value {
 fn scan(repos: &[&str]) -> Value {
     let mut of_go = rule(OF_GO, "repo-local", true);
     of_go["domain"] = json!("go:gin");
+    of_go["options"][0]["directive"] = json!(GO_DIRECTIVE);
     json!({
         "repos": repos, "files_scanned": 1, "code_chars": 400, "findings": [], "gated": false,
         "proposed_rules": [
@@ -263,6 +265,48 @@ fn inspected() -> Value {
             }],
         },
     })
+}
+
+/// An earlier inspection of a Go app whose Go rule was run and found something.
+fn inspected_go_app() -> Value {
+    let mut draft = inspected();
+    let audit = &mut draft["audit"];
+    audit["findings"][1]["rule_id"] = json!(OF_GO);
+    audit["findings"][1]["path"] = json!("main.go");
+    audit["findings"][1]["evaluated_option_id"] = json!("loose");
+    let recommendation = audit["recommendations"]["R-1"].clone();
+    audit["recommendations"][OF_GO] = recommendation;
+    audit["recommendations"][OF_GO]["rule_id"] = json!(OF_GO);
+    draft
+}
+
+/// #1787: with Go off, an earlier inspection still shows what its Go rule asks for, its options
+/// and its row in **Rule options**, while the rule is not offered for the next one.
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn an_earlier_inspection_keeps_the_text_and_the_options_of_a_rule_that_is_off_now() {
+    let server = server(inspected_go_app()).await;
+    let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
+    let mut screen = Screen::mount(one_repo);
+    let start = Instant::now();
+    while !screen.html().contains(GO_DIRECTIVE) {
+        assert!(start.elapsed() < PATIENCE, "the rule's text is not shown");
+        if screen.html().contains("title=\"Expand all groups\"") {
+            screen.click_title("Expand all groups");
+        }
+        screen.pump(50).await;
+    }
+    let button = format!("data-control=\"queue-hdr-option\" data-rule=\"{OF_GO}\"");
+    until(&mut screen, "the Option button", |h| h.contains(&button)).await;
+    screen.click_control(CTRL_RULE_OPTIONS_TAB);
+    until(&mut screen, "the view", |h| {
+        h.contains(CTRL_RULE_OPTIONS_ACCEPT)
+    })
+    .await;
+    assert!(
+        screen.html().contains(">(2)<"),
+        "a row for R-1 and one for the Go rule"
+    );
 }
 
 /// Open the dialog that adopts R-2 for me/api, type the name and press **Save**.

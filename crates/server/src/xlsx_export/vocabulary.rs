@@ -580,6 +580,8 @@ pub const GAP_LEFT_TO_CI: &str = "Rule left to your CI";
 pub const RULES_APPLIED_AREA: &str = "Rules applied";
 /// #855: a detected language or framework with no rule group of its own.
 pub const GAP_GENERAL_RULES_ONLY: &str = "Read under the general rules only";
+/// #1787: selected rules of a language whose rules were not applied in this inspection.
+pub const GAP_SELECTED_NOT_APPLIED: &str = "Selected rules not applied";
 
 // ── Provenance labels (the PDF cover's words) ───────────────────────────────────────────
 

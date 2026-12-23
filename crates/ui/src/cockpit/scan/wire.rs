@@ -618,6 +618,21 @@ impl ScanReportView {
         self
     }
 
+    /// The rules the results of an inspection are read with: the ones this version shows, and
+    /// every other one that `findings` name. An earlier inspection keeps the text and the options
+    /// of its rules, whatever was switched off since (#1787).
+    pub(in crate::cockpit) fn rules_of_results(
+        &self,
+        findings: &[FindingView],
+    ) -> Vec<ProposedRuleView> {
+        let shown = shown_proposals();
+        self.proposed_rules
+            .iter()
+            .filter(|r| shown(r) || findings.iter().any(|f| f.rule_id == r.id))
+            .cloned()
+            .collect()
+    }
+
     /// How many proposals this version shows.
     pub(in crate::cockpit) fn shown_proposal_count(&self) -> usize {
         let shown = shown_proposals();

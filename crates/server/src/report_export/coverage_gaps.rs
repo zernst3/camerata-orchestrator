@@ -116,6 +116,10 @@ pub struct CoverageGapsJson {
     /// "Kotlin: read under the general rules only; no rules written for Kotlin yet."
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub general_rules_only: Vec<RepoNoteJson>,
+    /// #1787: per repo and language, the selected rules that were not run because the rules for
+    /// that language were not applied, whether or not the repo has code in it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub selected_rules_not_applied: Vec<RepoNoteJson>,
 }
 
 /// One Coverage statement about one repo (#855).
@@ -528,6 +532,7 @@ impl CoverageGapsJson {
             && self.scope_limited_rules.is_empty()
             && self.unrecognized_types.is_empty()
             && self.general_rules_only.is_empty()
+            && self.selected_rules_not_applied.is_empty()
     }
 }
 
@@ -612,26 +617,41 @@ pub fn coverage_gaps(report: &crate::onboard::ScanReport) -> CoverageGapsJson {
             .collect(),
         rules_applied: Vec::new(),
         general_rules_only: general_rules_only(report),
+        selected_rules_not_applied: selected_rules_not_applied(report),
     }
 }
 
 /// #855: one entry per detected language or framework of each repo with no rule group of its own
 /// (`onboard::propose::general_rules_only_lines`) or whose rules were off in this inspection
-/// (#1787), then the selected rules that were not run for it, in report order.
+/// (#1787), in report order.
 pub fn general_rules_only(report: &crate::onboard::ScanReport) -> Vec<RepoNoteJson> {
+    let parking = report.ledger.parked_rules().parking();
+    repo_notes(report, |stack| {
+        crate::onboard::propose::general_rules_only_lines(stack, &parking)
+    })
+}
+
+/// #1787: the selected rules this inspection did not run for their language, one entry per repo
+/// and language. A project keeps such a rule for a repo whatever code the repo has now, so the
+/// entry says nothing about how the repo was read.
+pub fn selected_rules_not_applied(report: &crate::onboard::ScanReport) -> Vec<RepoNoteJson> {
     let parked = report.ledger.parked_rules();
-    let parking = parked.parking();
+    repo_notes(report, |stack| parked.not_run_lines(&stack.repo))
+}
+
+/// `lines` of each repo's stack, each with its repo.
+fn repo_notes(
+    report: &crate::onboard::ScanReport,
+    lines: impl Fn(&crate::onboard::RepoStack) -> Vec<String>,
+) -> Vec<RepoNoteJson> {
     report
         .stacks
         .iter()
         .flat_map(|stack| {
-            crate::onboard::propose::general_rules_only_lines(stack, &parking)
-                .into_iter()
-                .chain(parked.not_run_lines(&stack.repo))
-                .map(|text| RepoNoteJson {
-                    repo: stack.repo.clone(),
-                    text,
-                })
+            lines(stack).into_iter().map(|text| RepoNoteJson {
+                repo: stack.repo.clone(),
+                text,
+            })
         })
         .collect()
 }

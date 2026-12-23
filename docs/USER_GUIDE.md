@@ -80,7 +80,7 @@ Code in one of those five languages is still inspected:
 - The report says so. **Not checked** has a line such as "Go: read under the general rules only; the rules for Go were not applied in this inspection." The PDF, the workbook and `json/inspection.json` use the same words. The start screen and `camerata count` show the line too.
 - In an app with several languages, only the languages whose rules were off are named.
 
-**Your saved choices stay.** A project that has saved such a rule keeps it. The Rules screen marks it "saved, not run". The next inspection does not run it, and the report names it: "Go: 1 selected rule was not run in this inspection: ...". An inspection you made earlier opens and exports as it was, with its findings.
+**Your saved choices stay.** A project that has saved such a rule keeps it. The Rules screen marks it "saved, not run". The next inspection does not run it, and the report names it under **Selected rules not applied**: "Go: 1 selected rule was not run, because the rules for Go were not applied in this inspection: ...". This line is also there for a repository that has no Go code. An inspection you made earlier opens and exports as it was, with its findings.
 
 **Known gap.** The general rules do not cover every good practice that a language's own rules cover. Issue #1791 lists what is missing.
 

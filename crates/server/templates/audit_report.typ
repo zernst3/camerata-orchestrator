@@ -957,13 +957,17 @@ Not performed in this engagement:
     #note.repo, #note.text \
   ]
 ]
-#if gaps.failed_ai_passes.len() > 0 or gaps.dependency_gaps.len() > 0 or gaps.skipped_files.len() > 0 or gaps.skipped_beyond_cap_total > 0 or gaps.file_limit_notes.len() > 0 or "skipped_summary" in gaps or "evidence_note" in gaps or "scope_limited_note" in gaps or gaps.at("general_rules_only", default: ()).len() > 0 or gaps.at("unrecognized_types", default: ()).len() > 0 [
+#if gaps.failed_ai_passes.len() > 0 or gaps.dependency_gaps.len() > 0 or gaps.skipped_files.len() > 0 or gaps.skipped_beyond_cap_total > 0 or gaps.file_limit_notes.len() > 0 or "skipped_summary" in gaps or "evidence_note" in gaps or "scope_limited_note" in gaps or gaps.at("general_rules_only", default: ()).len() > 0 or gaps.at("selected_rules_not_applied", default: ()).len() > 0 or gaps.at("unrecognized_types", default: ()).len() > 0 [
   #v(0.2cm)
   #card[
     #subheading[Coverage, not reviewed in this inspection]
     #v(0.1cm)
     // #855: each stack read under the general rules only (no rules written for it yet).
     #for note in gaps.at("general_rules_only", default: ()) [
+      - #note.repo, #note.text
+    ]
+    // #1787: the selected rules that were not run because their language's rules were not applied.
+    #for note in gaps.at("selected_rules_not_applied", default: ()) [
       - #note.repo, #note.text
     ]
     #for line in gaps.failed_ai_passes [

@@ -313,6 +313,8 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
         .as_ref()
         .map(|a| a.findings.clone())
         .unwrap_or_default();
+    // The rules those findings are read with; `report` has only the ones that can be picked.
+    let result_rules = scan.rules_of_results(&findings);
     // #762: the framework references of the inspection the Queue shows, for its pane, its
     // full detail modal and the Rule Hub.
     crate::cockpit::framework_refs::use_provide_snapshot_refs(
@@ -378,8 +380,7 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
 
     // rule id -> what it enforces (the chosen/default alternative's directive, else
     // the rule title), for the findings-table rule-id hover.
-    let descriptions: std::collections::HashMap<String, String> = report
-        .proposed_rules
+    let descriptions: std::collections::HashMap<String, String> = result_rules
         .iter()
         .map(|r| {
             let picked = chosen
@@ -917,8 +918,7 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
                 .as_ref()
                 .and_then(|a| a.recommendations.get(&req.rule_id))
                 .cloned()?;
-            let rule = report
-                .proposed_rules
+            let rule = result_rules
                 .iter()
                 .find(|r| r.id == req.rule_id && r.options.len() >= 2)?;
             let scoped: Vec<&FindingView> = findings
@@ -1127,8 +1127,8 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
                         &dialog.destination,
                     ),
                 };
-                with_answers(&mut plan.adopted, &dialog.answers, &report.proposed_rules);
-                let rules = report.proposed_rules.clone();
+                with_answers(&mut plan.adopted, &dialog.answers, &result_rules);
+                let rules = result_rules.clone();
                 let typed = dialog.typed.clone();
                 let commit_plan = plan.clone();
                 let project_id_commit = project_id.clone();
@@ -2185,7 +2185,7 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
                             RuleOptionsHost {
                                 key: "{audit_stamp}",
                                 project_id: project_id.clone(),
-                                proposed_rules: report.proposed_rules.clone(),
+                                proposed_rules: result_rules.clone(),
                                 findings: findings.clone(),
                                 repos: report.repos.clone(),
                                 recommendations,
