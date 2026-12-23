@@ -43,15 +43,22 @@ fn the_numbers_stand_beside_the_verdict() {
         )
     };
     let runs = [
-        run("run-a", (0..4).map(row).collect()),
-        run("run-b", (0..4).map(row).collect()),
-        run("run-c", (0..3).map(row).collect()),
+        run("run-a", (0..60).map(row).collect()),
+        run("run-b", (0..60).map(row).collect()),
+        run("run-c", (0..45).map(row).collect()),
     ];
     let said = text(&compared(&runs, true).unwrap());
-    assert!(said.contains("OUTSIDE THE BASELINE: run 3"), "{said}");
-    assert!(said.contains("between 1 and 2 0 of 8 (0.0%)"), "{said}");
-    assert!(said.contains("between 1 and 3 1 of 7 (14.3%)"), "{said}");
-    assert!(said.contains("in 3 of 3: 3"), "{said}");
+    assert!(
+        said.contains("OUTSIDE THE BASELINE: a share of run 3"),
+        "{said}"
+    );
+    assert!(
+        said.contains(
+            "steady problems it lacks: 15 of 60 (25.0%); baseline 0.0%; limit 15.0%: ABOVE IT"
+        ),
+        "{said}"
+    );
+    assert!(said.contains("in 3 of 3: 45"), "{said}");
     assert!(
         !said.contains('\u{2014}') && !said.contains('\u{2013}'),
         "no dashes"

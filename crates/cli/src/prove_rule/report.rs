@@ -188,7 +188,11 @@ pub fn text(o: &Outcome) -> String {
         writeln!(out, "{why}").ok();
     }
     for problem in &o.not_kept {
-        writeln!(out, "THIS RESULT could not be kept: {problem}").ok();
+        writeln!(
+            out,
+            "THIS RESULT could not be kept, so a later `--status` does not know it: {problem}"
+        )
+        .ok();
     }
     out
 }

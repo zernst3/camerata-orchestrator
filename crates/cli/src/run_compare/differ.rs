@@ -17,7 +17,7 @@ use camerata_server::runtime_audit::{EOL_RULE_ID, VULN_RULE_ID};
 use serde::Serialize;
 
 use super::load::LoadedRun;
-use super::settings::{differences, one_build};
+use super::settings::one_build;
 
 /// Where a problem is, and how its run rates it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -31,6 +31,13 @@ pub struct Place {
     pub counted_under: Option<String>,
     pub severity: String,
     pub tier: String,
+}
+
+impl Place {
+    /// The order places are listed in.
+    pub fn position(&self) -> (&str, &str, usize, &str) {
+        (&self.repo, &self.path, self.line, &self.rule)
+    }
 }
 
 /// One problem two runs share, with its place in each.
@@ -80,12 +87,6 @@ pub struct Share {
 }
 
 impl Share {
-    /// Whether this share is no larger than `other`, compared in whole numbers. Nothing out of
-    /// nothing is no difference.
-    pub fn within(&self, other: &Share) -> bool {
-        self.differ * other.of.max(1) <= other.differ * self.of.max(1)
-    }
-
     pub fn percent(&self) -> f64 {
         100.0 * self.differ as f64 / self.of.max(1) as f64
     }
@@ -164,33 +165,6 @@ pub struct DeterministicDifference {
     pub place: Place,
 }
 
-/// One severity group of a baseline verdict, for one kind of difference.
-#[derive(Debug, Clone, Serialize)]
-pub struct BaselineGroup {
-    /// `critical and high` or `all severities`.
-    pub severities: &'static str,
-    /// What the shares count: see [`Shares`].
-    pub difference: &'static str,
-    /// Between the two runs of the baseline.
-    pub baseline: Share,
-    /// Between the judged run and the first run of the baseline, then the second.
-    pub to_first: Share,
-    pub to_second: Share,
-    pub within: bool,
-}
-
-/// Whether a run differs from the two of the baseline by no more than they differ from each other.
-#[derive(Debug, Clone, Serialize)]
-pub struct Baseline {
-    /// The number of the judged run.
-    pub run: usize,
-    /// `None` when no verdict can be given, with the reason in `not_judged`.
-    pub within: Option<bool>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub not_judged: Option<String>,
-    pub groups: Vec<BaselineGroup>,
-}
-
 /// The tier a row is shown under: [`finding_tier`], but for two kinds of row that no model wrote
 /// and that still need not be equal. Copied code is found by comparing tokens and then judged by a
 /// model, so its rows follow the model's answer. Known vulnerabilities and ended support come from
@@ -212,11 +186,11 @@ fn severity_of(f: &Finding) -> String {
     f.severity.to_ascii_lowercase()
 }
 
-fn major(f: &Finding) -> bool {
+pub(super) fn major(f: &Finding) -> bool {
     matches!(severity_of(f).as_str(), "critical" | "high")
 }
 
-fn place(f: &Finding) -> Place {
+pub(super) fn place(f: &Finding) -> Place {
     let counted = grouping_rule_id(f);
     Place {
         repo: f.repo.clone(),
@@ -454,14 +428,13 @@ pub fn compare_pair(runs: &[LoadedRun], pairing: &Paired) -> PairComparison {
     }
 }
 
-/// In how many of the runs each problem was found, read from the same pairings the tables count.
-/// A problem of a later run joins the problem of the earliest run it pairs with, and a run holds a
-/// problem at most once.
-pub fn presence(runs: &[LoadedRun], pairings: &[Paired]) -> Vec<Presence> {
+/// Every problem as the row of each run that reports it (run and row as indices), read from the
+/// same pairings the tables count. A problem of a later run joins the problem of the earliest run
+/// it pairs with, and a run holds a problem at most once.
+pub fn group(runs: &[LoadedRun], pairings: &[Paired]) -> Vec<BTreeMap<usize, usize>> {
     // For each run, the group of each of its problems.
     let mut group_of: Vec<Vec<Option<usize>>> =
         runs.iter().map(|r| vec![None; r.problems.len()]).collect();
-    // For each group, its place in each run that found it.
     let mut groups: Vec<BTreeMap<usize, usize>> = Vec::new();
     for later in 0..runs.len() {
         for p in pairings.iter().filter(|p| p.second == later) {
@@ -482,6 +455,11 @@ pub fn presence(runs: &[LoadedRun], pairings: &[Paired]) -> Vec<Presence> {
             }
         }
     }
+    groups
+}
+
+/// In how many of the runs each problem was found.
+pub fn presence(runs: &[LoadedRun], groups: &[BTreeMap<usize, usize>]) -> Vec<Presence> {
     let mut out: Vec<Presence> = groups
         .iter()
         .filter_map(|g| {
@@ -492,17 +470,7 @@ pub fn presence(runs: &[LoadedRun], pairings: &[Paired]) -> Vec<Presence> {
             })
         })
         .collect();
-    out.sort_by(|x, y| {
-        let key = |p: &Presence| {
-            (
-                p.place.repo.clone(),
-                p.place.path.clone(),
-                p.place.line,
-                p.place.rule.clone(),
-            )
-        };
-        key(x).cmp(&key(y))
-    });
+    out.sort_by(|x, y| x.place.position().cmp(&y.place.position()));
     out
 }
 
@@ -601,121 +569,6 @@ fn missing(run: &LoadedRun, other: &LoadedRun) -> Vec<DeterministicDifference> {
             not_in_run: other.number,
             one_build: one_build(run, other),
             place: place(f),
-        })
-        .collect()
-}
-
-/// Why the first two runs are no baseline: what they differ in must come from the answers alone.
-fn no_baseline(a: &LoadedRun, b: &LoadedRun) -> Option<String> {
-    let differ = differences(a, b);
-    (!differ.is_empty()).then(|| {
-        format!(
-            "runs {} and {} are no baseline, because it needs two runs with equal settings: {}",
-            a.number,
-            b.number,
-            differ.join(", ")
-        )
-    })
-}
-
-/// Why a run cannot be judged, or be judged against: a failed part, a rule that was not assessed
-/// or a reused answer makes the runs differ, or agree, for another reason than the model's answers.
-/// The rules in `without_files` were not assessed in any of the runs, because the code they all read
-/// holds no file for them (a rule about CI files in a repository without any). That is a fact about
-/// the code, and none of the runs missed anything.
-fn not_judged(run: &LoadedRun, without_files: &BTreeSet<String>) -> Vec<String> {
-    let mut out = Vec::new();
-    let n = run.number;
-    if run.failed_part_changes_problems() {
-        out.push(format!(
-            "a part of run {n} failed, and what it did not read is no difference between answers"
-        ));
-    }
-    let rules: Vec<String> = run
-        .not_assessed()
-        .into_keys()
-        .filter(|rule| !without_files.contains(rule))
-        .collect();
-    if !rules.is_empty() {
-        out.push(format!("run {n} did not assess {}", rules.join(", ")));
-    }
-    if run.files_reused() > 0 {
-        out.push(format!(
-            "run {n} took the problems of {} from an earlier inspection, so they are no answer of \
-             its own (start a run with `--full` for this)",
-            crate::arch_proof::counted(run.files_reused(), "file", "files")
-        ));
-    }
-    out
-}
-
-/// The verdict on every run after the first two, which are the baseline.
-pub fn baselines(runs: &[LoadedRun], pairs: &[PairComparison]) -> Vec<Baseline> {
-    let [a, b, others @ ..] = runs else {
-        return Vec::new();
-    };
-    let between = |x: &LoadedRun, y: &LoadedRun| {
-        pairs
-            .iter()
-            .find(|p| p.first == x.number && p.second == y.number)
-    };
-    let Some(baseline) = between(a, b) else {
-        return Vec::new();
-    };
-    type Group = fn(&PairComparison) -> Shares;
-    type Kind = fn(Shares) -> Share;
-    let severities: [(&'static str, Group); 2] = [
-        ("critical and high", |p| p.critical_and_high),
-        ("all severities", |p| p.all_severities),
-    ];
-    let kinds: [(&'static str, Kind); 3] = [
-        (MISSING, |s| s.missing),
-        (SEVERITY, |s| s.severity),
-        (HELD, |s| s.held),
-    ];
-    others
-        .iter()
-        .filter_map(|run| {
-            let (to_a, to_b) = (between(a, run)?, between(b, run)?);
-            let mut groups = Vec::new();
-            for (severities, group) in severities {
-                for (difference, kind) in kinds {
-                    let pick = |p: &PairComparison| kind(group(p));
-                    let (base, to_first, to_second) = (pick(baseline), pick(to_a), pick(to_b));
-                    groups.push(BaselineGroup {
-                        severities,
-                        difference,
-                        baseline: base,
-                        to_first,
-                        to_second,
-                        within: to_first.within(&base) && to_second.within(&base),
-                    });
-                }
-            }
-            let mut why: Vec<String> = no_baseline(a, b).into_iter().collect();
-            let three = [a, b, run];
-            let without_files = three
-                .map(|r| -> BTreeSet<String> {
-                    let rules = r.not_assessed().into_iter();
-                    rules
-                        .filter(|(_, no_file)| *no_file)
-                        .map(|(rule, _)| rule)
-                        .collect()
-                })
-                .into_iter()
-                .reduce(|x, y| &x & &y)
-                .unwrap_or_default();
-            why.extend(
-                three
-                    .into_iter()
-                    .flat_map(|r| not_judged(r, &without_files)),
-            );
-            Some(Baseline {
-                run: run.number,
-                within: why.is_empty().then(|| groups.iter().all(|g| g.within)),
-                not_judged: (!why.is_empty()).then(|| why.join("; ")),
-                groups,
-            })
         })
         .collect()
 }

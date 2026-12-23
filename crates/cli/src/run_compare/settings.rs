@@ -1,6 +1,115 @@
-//! The settings a run was made with, as far as it records them. Two runs are a baseline only when
-//! these are equal: what they differ in then comes from the answers and from nothing else.
+//! The settings a run was made with, as far as it records them. Runs are a baseline only when these
+//! are equal: what they differ in then comes from the answers and from nothing else.
+//!
+//! Below stands every field a run records, with what this command does with it.
+//! `tests_settings.rs` reads this list and the named files: it fails when a field is added there
+//! and not decided here.
+//!
+//! `RunRecord` in `server/src/run_store.rs`
+//! - compared: `origin` (only a run of the command line records its options), `pin`, `models`,
+//!   `args`, `reruns`, `raw_model_input`
+//! - refused before when it differs (`check`): `repos`, `status`, `plan`
+//! - not compared, the same is compared from the report: `rules_fingerprint`, `ai_scan_key`
+//! - not compared, it names the run or the place it is kept: `schema`, `run_id`, `created_at`,
+//!   `updated_at`, `project_id`, `project_key`, `restarted_from`, `inspection_started_at`,
+//!   `segments`, `nonce_seed`
+//! - not compared, `pin` names the build: `engine_version`
+//! - not compared, a result or what was done with it: `attempt`, `incomplete_reasons`, `notes`,
+//!   `export_held`, `reopened_from`, `released_seal`
+//! - not compared, a guess made before the run: `estimate_usd`
+//!
+//! `ModelsRecord` in `server/src/run_store.rs`
+//! - compared: `audit`, `calibration`, `fix`, `backend`, `mode`, `group_review`, `finder`,
+//!   `finder_model`, `finder_rule_index`
+//! - refused before when it differs (`check`): `scan_exclusions`
+//! - not compared, it says how the names are written and an empty name is unknown: `resolved`
+//!
+//! `EnginePin` in `server/src/run_store/engine_pin.rs`
+//! - compared: `clone_judge_model`, `rule_fit_model`, `parked_languages`
+//! - refused before when it differs (`check`): `corpus_version`
+//! - not compared, the report names the same build: `build`
+//!
+//! `InspectArgs` in `cli/src/inspect_cmd.rs`
+//! - compared: `dup_check_model`, `escalation_rate`, `escalation_floor`, `consensus`, `finder`
+//! - not compared, what came of it is: `backend`, `batch`, `realtime`, `model`,
+//!   `calibration_model`, `fix_model`, `group_review_model`, `rule_fit_model`,
+//!   `clone_judge_model`, `efficiency`, `client_engagement`, `run_client_tooling`
+//! - refused before when it differs (`check`): `repo_names`, `exclude`
+//! - not compared, a run that reused answers or was stopped by the limit is not judged: `full`,
+//!   `max_cost_usd`
+//! - not compared, a place or a print setting: `repo`, `also_repos`, `export`, `verbose`, `client`
+//!
+//! `FinderArgs` in `cli/src/inspect_cmd/finder.rs`
+//! - compared: `force_pieces`
+//! - not compared, what came of it is: `finder`, `model`, `rule_index`
+//! - not compared, a note written after the run: `compare_with`
+//!
+//! `ScanProvenance` in `server/src/onboard.rs`
+//! - compared: `thorough`, `deep`, `scanned_with`, `osv_scanner_version`,
+//!   `batch_highlight_budget_seconds`
+//! - refused before when it differs (`check`): `rules_fingerprint`, `audited_rule_ids`
+//! - not compared, the record names the same: `audited_refs`, `audit_model`, `calibration_model`,
+//!   `group_review_model`, `clone_judge_model`, `mode`, `camerata_version`
+//! - not compared, the lists change from day to day and their rows have a tier of their own:
+//!   `vulnerability_data`
+//! - not compared, it names the run: `started_at`, `finished_at`, `inspection_started_at`,
+//!   `model_sessions`
+//!
+//! `ScanLedger` in `server/src/scan_ledger.rs`
+//! - compared: `efficiency`, `rule_options`, `engagement` (whether it was for a client and whether
+//!   the client's own tools ran)
+//! - not compared, the record names the same: `ai_key`, `parked_rules`, `rerun`, `escalation`,
+//!   `model_stages`
+//! - not compared, a run that has it is refused or not judged: `cost_cap`, `outage`, `incremental`
+//! - not compared, what the run read or found, or a count of it: `rules`, `merged`,
+//!   `final_findings_under_rule`, `stages`, `deterministic_deselected`, `key_values`,
+//!   `config_gated_pending`, `incomplete_scan_pending`, `advisory_unavailable_pending`,
+//!   `advisory_partial_pending`, `not_applicable_pending`, `not_a_problem_pending`,
+//!   `not_a_problem_notes`, `input`, `path_hygiene`, `evidence`, `content`, `discarded`,
+//!   `fix_merge`, `place_merge`, `conventions`, `group_review`, `stage_telemetry`,
+//!   `audited_dependency_files`, `client_suppressions_found`, `client_suppression_totals`,
+//!   `client_suppression_places`, `preview_tools_ran`, `rule_scopes`, `runner_notes`,
+//!   `finder_coverage`, `finder_rule_index`, `duplicate_checks`, `rule_fit`
+//!
+//! `ScanReport` in `server/src/onboard.rs`
+//! - compared: `provenance`, `ledger`
+//! - refused before (`check`): `ai_blocked_reason`, `ai_error`, `repos_not_inspected`
+//! - not judged when a part that finds problems failed: `failed_passes`
+//! - not compared, the record names the same: `repos`, `run_id`
+//! - not compared, what the run read or found, or was made from it: `stacks`, `files_scanned`,
+//!   `test_file_count`, `files_excluded`, `excluded_noise_lines`, `code_chars`, `code_lines`,
+//!   `code_lines_by_language`, `excluded_mechanical_rules`, `findings`, `proposed_rules`,
+//!   `gated`, `blocked`, `message`, `actual_usage`, `deep`, `coverage_notes`, `recommendations`,
+//!   `recommendations_by_repo`, `conventions`, `patterns_across_services`, `system_map`,
+//!   `architecture_review`, `volume_by_repo`, `tree`, `discarded`, `ai_call_map`
+//!
+//! `EngagementRecord` in `server/src/client_lock.rs`
+//! - compared: `client_engagement`, `client_tooling_allowed`
+//! - not compared, the record names the same: `backend`, `provider`, `models`
+//! - not compared, what came of it is: `client_tooling_opt_in`
+//!
+//! `ScanBuild` in `server/src/run_store/engine_pin.rs`
+//! - compared: `version`, `commit`, `dirty`
+//! - refused before when it differs (`check`): `corpus_version`
+//!
+//! `RerunRecord` in `server/src/run_store/engine_pin.rs`
+//! - compared: `deterministic_build`
+//! - not compared, the report names the same build: `model_build`
+//! - not compared, when it was and what came of it: `at`, `recheck`, `version`
+//!
+//! `RepoRecord` in `server/src/run_store.rs`
+//! - refused before when it differs (`check`): `name`, `commit`, `clean`, `tree_at_start`,
+//!   `tree_at_end`
+//! - not compared, a place: `dir`, `resolved`
+//!
+//! `AiScanKey` in `server/src/scan_cache.rs`
+//! - not compared, the record or the report names the same: `audit_model`, `calibration_model`,
+//!   `directives_fingerprint`
+//! - not compared, it is part of the build: `prompt_schema_version`
+//! - not compared, it is one of the efficiency measures: `terse_output`, `applies_to_routing`
 
+use camerata_server::client_lock::EngagementRecord;
+use camerata_server::run_options::RunOption;
 use camerata_server::run_store::RunOrigin;
 use serde_json::Value;
 
@@ -27,6 +136,20 @@ fn word(value: &str) -> Recorded {
 
 fn on(value: bool) -> Recorded {
     Recorded::Is(if value { "on" } else { "off" }.to_string())
+}
+
+fn yes(value: bool) -> Recorded {
+    Recorded::Is(if value { "yes" } else { "no" }.to_string())
+}
+
+/// The words in one order, or `none` when there are none.
+fn list(mut words: Vec<String>, none: &str) -> Recorded {
+    words.sort_unstable();
+    Recorded::Is(if words.is_empty() {
+        none.to_string()
+    } else {
+        words.join(", ")
+    })
 }
 
 /// The build that made the run: its version and commit. A build with uncommitted changes is
@@ -83,6 +206,10 @@ pub fn settings(run: &LoadedRun) -> Vec<(&'static str, Recorded)> {
             other => other.to_string(),
         })
     };
+    let engagement = |of: fn(&EngagementRecord) -> bool| {
+        let record = run.report.ledger.engagement();
+        record.map_or(Recorded::Unknown(NOT_RECORDED), |e| yes(of(e)))
+    };
     vec![
         ("backend", word(&m.backend)),
         ("mode", word(&m.mode)),
@@ -126,7 +253,51 @@ pub fn settings(run: &LoadedRun) -> Vec<(&'static str, Recorded)> {
         ("forced pieces", given("/finder/force_pieces")),
         ("escalation rate", given("/escalation_rate")),
         ("escalation floor", given("/escalation_floor")),
-        ("client tools", given("/run_client_tooling")),
+        ("client engagement", engagement(|e| e.client_engagement)),
+        (
+            "client's own tools run",
+            engagement(|e| e.client_tooling_allowed),
+        ),
+        (
+            "keys hidden from the model",
+            record
+                .raw_model_input
+                .map_or(Recorded::Unknown(NOT_RECORDED), |raw| yes(!raw)),
+        ),
+        (
+            "languages switched off",
+            pin.map_or(Recorded::Unknown(NOT_RECORDED), |p| {
+                list(p.parked_languages.clone(), "none")
+            }),
+        ),
+        (
+            "rule options",
+            run.report
+                .ledger
+                .rule_options()
+                .map_or(Recorded::Unknown(NOT_RECORDED), |options| {
+                    let words =
+                        |o: &RunOption| format!("{} {} in {}", o.rule_id, o.option_id, o.repo);
+                    list(options.iter().map(words).collect(), "all default")
+                }),
+        ),
+        (
+            "vulnerability scanner",
+            Recorded::Is(
+                provenance
+                    .osv_scanner_version
+                    .clone()
+                    .unwrap_or_else(|| "none".to_string()),
+            ),
+        ),
+        (
+            "time limit of the automatic checks per file",
+            Recorded::Is(
+                provenance
+                    .batch_highlight_budget_seconds
+                    .map_or_else(|| "none".to_string(), |s| format!("{s} seconds")),
+            ),
+        ),
         ("build", build(run)),
         ("build that ran the checks again", later_builds(run)),
     ]

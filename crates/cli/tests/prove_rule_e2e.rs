@@ -597,6 +597,25 @@ fn a_paid_result_that_cannot_be_kept_is_still_printed() {
 
 #[test]
 #[serial_test::serial(process_env)]
+fn a_failed_result_that_cannot_be_kept_says_that_status_will_not_know_it() {
+    in_a_state_folder(|| async {
+        let cases = Cases::new();
+        let break_it = |_: &str| {
+            let file = record::folder().join(format!("{RULE}.jsonl"));
+            std::fs::remove_file(&file).ok();
+            std::fs::create_dir_all(&file).unwrap();
+        };
+        let nothing = Vec::new();
+        let done = command_while(&break_it, 1, args(cases.0.path()), nothing).await;
+        let o = done.outcome();
+        assert_eq!(o.exit_code, EXIT_FAILED);
+        let text = camerata::prove_rule::report::text(o);
+        assert!(text.contains("a later `--status` does not know"), "{text}");
+    });
+}
+
+#[test]
+#[serial_test::serial(process_env)]
 fn status_refuses_an_unknown_id() {
     in_a_state_folder(|| async {
         let cases = Cases::new();

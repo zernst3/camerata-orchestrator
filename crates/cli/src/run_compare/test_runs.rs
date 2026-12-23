@@ -5,7 +5,8 @@ use serde_json::{json, Value};
 use tempfile::TempDir;
 
 use super::load::{load, LoadedRun};
-use super::{compare_loaded, CompareError, Comparison};
+use super::verdict::Margin;
+use super::{compare_loaded, Against, CompareError, Comparison};
 
 pub const REPO: &str = "acme-shop";
 /// The commit of the build every run names.
@@ -15,7 +16,13 @@ pub const BUILD: &str = "3333333333333333333333333333333333333333";
 pub fn ledger() -> Value {
     let mut ledger = camerata_server::scan_ledger::ScanLedger::default();
     ledger.record_efficiency(camerata_server::efficiency::EfficiencyConfig::default());
-    serde_json::to_value(ledger).expect("a ledger")
+    ledger.record_rule_options(Vec::new());
+    let mut ledger = serde_json::to_value(ledger).expect("a ledger");
+    ledger["engagement"] = json!({
+        "client_engagement": false, "backend": "cli", "provider": "acme", "models": [],
+        "client_tooling_opt_in": false, "client_tooling_allowed": false,
+    });
+    ledger
 }
 
 /// A saved run to write.
@@ -97,7 +104,7 @@ pub fn run(id: &str, rows: Vec<Value>) -> SavedRun {
                 "audit_model": "model-a", "calibration_model": "model-b",
                 "prompt_schema_version": 1, "directives_fingerprint": "directives-1",
             },
-            "nonce_seed": "00", "args": {},
+            "nonce_seed": "00", "args": {}, "raw_model_input": false,
             "plan": [
                 {"id": "scan", "repo": REPO, "kind": "scan", "status": "done"},
                 {"id": "export", "kind": "export", "status": "done"},
@@ -129,6 +136,11 @@ pub fn loaded(runs: &[SavedRun]) -> Vec<LoadedRun> {
         .collect()
 }
 
+/// With `baseline`: the first two runs are the baseline, with the margin a user gets.
 pub fn compared(runs: &[SavedRun], baseline: bool) -> Result<Comparison, CompareError> {
-    compare_loaded(&loaded(runs), baseline)
+    let against = baseline.then_some(Against {
+        runs: 2,
+        margin: Margin::DEFAULT,
+    });
+    compare_loaded(&loaded(runs), against)
 }

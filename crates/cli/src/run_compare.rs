@@ -11,25 +11,29 @@
 //!   of other code, of another rule library or of another rule selection.
 //! - [`differ`] pairs the problems with [`camerata_server::repeatability::pair_runs`], the one rule
 //!   for "the same problem in two runs", and counts what differs.
-//! - [`settings`] says in which settings two runs differ: a baseline needs two equal ones.
+//! - [`settings`] says in which settings two runs differ: a baseline needs equal ones.
+//! - [`verdict`] judges a run against a baseline of two or more.
 //! - [`report`] writes the result as text.
 //!
 //! Exit codes: `0` compared (with `--baseline`: every other run is within the baseline), `1` a run
 //! is outside the baseline or the deterministic tier differs, `2` the runs could not be compared
-//! or the baseline could not be judged.
+//! or the baseline could not be judged, `3` there are too few problems to tell whether a run is
+//! within the baseline.
 
 pub mod check;
 pub mod differ;
 pub mod load;
 pub mod report;
 pub mod settings;
+pub mod verdict;
 
 use std::fmt;
 
 use serde::Serialize;
 
-use differ::{Baseline, DeterministicDifference, PairComparison, Presence};
+use differ::{DeterministicDifference, PairComparison, Presence};
 use load::LoadedRun;
+use verdict::{Answer, Baseline, Margin};
 
 /// Exit code: compared, and within the baseline when one was given.
 pub const EXIT_COMPARED: i32 = 0;
@@ -37,6 +41,8 @@ pub const EXIT_COMPARED: i32 = 0;
 pub const EXIT_DIFFERS: i32 = 1;
 /// Exit code: the runs could not be compared, or the baseline could not be judged.
 pub const EXIT_CANNOT_COMPARE: i32 = 2;
+/// Exit code: too few problems to tell whether a run is within the baseline. This is no pass.
+pub const EXIT_TOO_FEW: i32 = 3;
 
 /// Why runs could not be compared, in plain words.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -136,9 +142,17 @@ pub struct Comparison {
     pub exit_code: i32,
 }
 
-/// Read, check and compare `runs`. With `baseline` the first two runs are the baseline and every
-/// later one is judged against it.
-pub fn compare(runs: &[String], baseline: bool) -> Result<Comparison, CompareError> {
+/// The runs of the baseline, given first, and the margin a later run is judged with.
+#[derive(Debug, Clone, Copy)]
+pub struct Against {
+    pub runs: usize,
+    pub margin: Margin,
+}
+
+/// Read, check and compare `runs`. With a baseline its runs come first and every later run is
+/// judged against them.
+pub fn compare(runs: &[String], baseline: Option<Against>) -> Result<Comparison, CompareError> {
+    enough(runs.len(), baseline)?;
     let loaded = runs
         .iter()
         .enumerate()
@@ -147,16 +161,26 @@ pub fn compare(runs: &[String], baseline: bool) -> Result<Comparison, CompareErr
     compare_loaded(&loaded, baseline)
 }
 
+/// Refuse too few runs.
+fn enough(given: usize, baseline: Option<Against>) -> Result<(), CompareError> {
+    let problem = match baseline {
+        Some(b) if b.runs < 2 => "--baseline needs at least two different runs",
+        Some(b) if given <= b.runs => {
+            "--baseline needs another run to judge. It takes every run after it, so give the run to \
+             judge before it: `camerata run compare RUN --baseline A B`"
+        }
+        None if given < 2 => "give at least two runs",
+        _ => return Ok(()),
+    };
+    Err(CompareError::Usage(problem.to_string()))
+}
+
 /// [`compare`] over runs already read.
-pub fn compare_loaded(runs: &[LoadedRun], baseline: bool) -> Result<Comparison, CompareError> {
-    let needed = if baseline { 3 } else { 2 };
-    if runs.len() < needed {
-        return Err(CompareError::Usage(if baseline {
-            "--baseline needs a third run to compare with the two of the baseline".to_string()
-        } else {
-            "give at least two runs".to_string()
-        }));
-    }
+pub fn compare_loaded(
+    runs: &[LoadedRun],
+    baseline: Option<Against>,
+) -> Result<Comparison, CompareError> {
+    enough(runs.len(), baseline)?;
     check::check(runs)?;
     let pairings = differ::pair_all(runs);
     let pairs: Vec<PairComparison> = pairings
@@ -164,21 +188,23 @@ pub fn compare_loaded(runs: &[LoadedRun], baseline: bool) -> Result<Comparison, 
         .map(|p| differ::compare_pair(runs, p))
         .collect();
     let deterministic_differences = differ::deterministic_differences(runs);
+    let groups = differ::group(runs, &pairings);
     let presence = if runs.len() > 2 {
-        differ::presence(runs, &pairings)
+        differ::presence(runs, &groups)
     } else {
         Vec::new()
     };
-    let baseline = if baseline {
-        differ::baselines(runs, &pairs)
-    } else {
-        Vec::new()
-    };
+    let baseline = baseline.map_or_else(Vec::new, |b| {
+        verdict::baselines(runs, &groups, b.runs, b.margin)
+    });
     let deterministic_equal = deterministic_differences.is_empty();
-    let exit_code = if !deterministic_equal || baseline.iter().any(|b| b.within == Some(false)) {
+    let any = |answer: Option<Answer>| baseline.iter().any(|b| b.answer == answer);
+    let exit_code = if !deterministic_equal || any(Some(Answer::Outside)) {
         EXIT_DIFFERS
-    } else if baseline.iter().any(|b| b.within.is_none()) {
+    } else if any(None) {
         EXIT_CANNOT_COMPARE
+    } else if any(Some(Answer::TooFew)) {
+        EXIT_TOO_FEW
     } else {
         EXIT_COMPARED
     };
@@ -193,7 +219,7 @@ pub fn compare_loaded(runs: &[LoadedRun], baseline: bool) -> Result<Comparison, 
     })
 }
 
-/// The runs in the order they are compared: the two of the baseline first, then the others. A run
+/// The runs in the order they are compared: those of the baseline first, then the others. A run
 /// of the baseline that was also given as a plain RUN is taken once.
 pub fn ordered(runs: Vec<String>, baseline: &[String]) -> Vec<String> {
     let mut all = baseline.to_vec();
@@ -203,9 +229,12 @@ pub fn ordered(runs: Vec<String>, baseline: &[String]) -> Vec<String> {
 
 /// Run `camerata run compare`; returns the exit code. The result goes to stdout, a refusal to
 /// stderr.
-pub fn run(runs: Vec<String>, baseline: Vec<String>, json: bool) -> i32 {
-    let with_baseline = !baseline.is_empty();
-    match compare(&ordered(runs, &baseline), with_baseline) {
+pub fn run(runs: Vec<String>, baseline: Vec<String>, margin: Margin, json: bool) -> i32 {
+    let against = (!baseline.is_empty()).then_some(Against {
+        runs: baseline.len(),
+        margin,
+    });
+    match compare(&ordered(runs, &baseline), against) {
         Ok(done) => {
             if json {
                 match serde_json::to_string_pretty(&done) {
@@ -237,3 +266,9 @@ mod tests_check;
 mod tests_differ;
 #[cfg(test)]
 mod tests_report;
+#[cfg(test)]
+mod tests_settings;
+#[cfg(test)]
+mod tests_simulation;
+#[cfg(test)]
+mod tests_verdict;

@@ -99,7 +99,7 @@ fn a_part_that_failed_is_shown_and_not_refused() {
 fn the_same_run_twice_is_refused_in_every_form() {
     let root = TempDir::new().unwrap();
     let a = run("run-a", vec![ai("ACME-ONE-1", "a.ts", 3, "high", "x")]).save(&root);
-    let said = compare(&[a.clone(), format!("{a}/report.json")], false)
+    let said = compare(&[a.clone(), format!("{a}/report.json")], None)
         .expect_err("refused")
         .to_string();
     assert!(said.contains("the same run id run-a"), "{said}");
@@ -141,7 +141,7 @@ fn too_few_runs_are_refused() {
     let two = [run("run-a", vec![]), run("run-b", vec![])];
     assert!(compared(&two[..1], false).is_err());
     let said = compared(&two, true).expect_err("refused").to_string();
-    assert!(said.contains("needs a third run"), "{said}");
+    assert!(said.contains("needs another run to judge"), "{said}");
 }
 
 #[test]

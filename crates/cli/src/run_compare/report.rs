@@ -6,8 +6,9 @@ use std::fmt::Write as _;
 use crate::arch_proof::counted;
 
 use super::differ::{
-    Baseline, CountRow, PairComparison, Place, Presence, Share, Shared, HELD, MISSING, SEVERITY,
+    CountRow, PairComparison, Place, Presence, Share, Shared, HELD, MISSING, SEVERITY,
 };
+use super::verdict::{Answer, Baseline, Group, Lost};
 use super::{Comparison, RunFacts};
 
 /// The whole text of a comparison.
@@ -259,41 +260,134 @@ fn presence(out: &mut String, rows: &[Presence], runs: usize) {
     }
 }
 
-fn baseline(out: &mut String, b: &Baseline) {
-    let _ = writeln!(out, "\nBaseline: runs 1 and 2 against run {}", b.run);
-    for g in &b.groups {
-        let _ = writeln!(
-            out,
-            "  {}, {}: between 1 and 2 {}, between 1 and {} {}, between 2 and {} {}: {}",
-            g.severities,
-            g.difference,
-            share(&g.baseline),
-            b.run,
-            share(&g.to_first),
-            b.run,
-            share(&g.to_second),
-            if g.within { "within" } else { "outside" }
-        );
+/// `1, 2 and 3`.
+fn numbers(runs: &[usize]) -> String {
+    let words: Vec<String> = runs.iter().map(usize::to_string).collect();
+    match words.split_last() {
+        Some((last, before)) if !before.is_empty() => format!("{} and {last}", before.join(", ")),
+        _ => words.join(""),
     }
-    let _ = match (b.within, &b.not_judged) {
-        (Some(true), _) => writeln!(
-            out,
-            "  WITHIN THE BASELINE: run {} differs from runs 1 and 2 by no more than they differ \
-             from each other, in the problems reported, in how grave they are and in what is held",
+}
+
+fn baseline(out: &mut String, b: &Baseline) {
+    let of = numbers(&b.baseline_runs);
+    let _ = writeln!(
+        out,
+        "\nBaseline: run {} against runs {of}\n  Steady is a problem more than half of the \
+         baseline's runs report. Each share of run {} may lie {} points above the mean of the same \
+         share among the runs of the baseline (`--margin`, to be fixed before the comparison). An \
+         answer needs {} steady problems.",
+        b.run, b.run, b.margin_points, b.needed
+    );
+    for g in &b.groups {
+        group(out, g, b);
+    }
+    lost(
+        out,
+        &format!(
+            "critical or high in the baseline, not reported by run {}",
             b.run
         ),
-        (Some(false), _) => writeln!(
-            out,
-            "  OUTSIDE THE BASELINE: run {} differs from run 1 or run 2 by more than they differ \
-             from each other",
+        &b.lost_critical_and_high,
+        b,
+    );
+    lost(
+        out,
+        &format!(
+            "critical or high in the baseline, rated lower by run {}",
             b.run
         ),
+        &b.lowered_critical_and_high,
+        b,
+    );
+    let _ = match (b.answer, &b.not_judged) {
+        (Some(Answer::Within), _) => writeln!(
+            out,
+            "  WITHIN THE BASELINE: no share of run {} lies more than {} points above the mean of \
+             runs {of}",
+            b.run, b.margin_points
+        ),
+        (Some(Answer::Outside), _) => writeln!(
+            out,
+            "  OUTSIDE THE BASELINE: a share of run {} lies more than {} points above the mean of \
+             runs {of}",
+            b.run, b.margin_points
+        ),
+        (Some(Answer::TooFew), _) => {
+            let few: Vec<String> = b
+                .groups
+                .iter()
+                .filter(|g| g.answer == Answer::TooFew)
+                .map(|g| format!("{} has {}", g.severities, g.steady_problems))
+                .collect();
+            writeln!(
+                out,
+                "  TOO FEW PROBLEMS TO TELL: an answer is possible from {} steady problems on{}. \
+                 This is no pass",
+                b.needed,
+                if few.is_empty() {
+                    ", and no run of the baseline reports any".to_string()
+                } else {
+                    format!(", and {}", few.join(", "))
+                }
+            )
+        }
         (None, why) => writeln!(
             out,
             "  NO VERDICT: {}",
             why.as_deref().unwrap_or("the runs cannot be judged")
         ),
     };
+}
+
+fn group(out: &mut String, g: &Group, b: &Baseline) {
+    let answer = match g.answer {
+        // Without a verdict on the runs the numbers alone are shown.
+        _ if b.answer.is_none() => "not judged",
+        Answer::Within => "within",
+        Answer::Outside => "outside",
+        Answer::TooFew => "too few to tell",
+    };
+    let _ = writeln!(
+        out,
+        "  {}, {}: {answer}",
+        g.severities,
+        counted(g.steady_problems, "steady problem", "steady problems")
+    );
+    for m in &g.measures {
+        let widest = if b.baseline_runs.len() > 2 {
+            format!(
+                ", widest {:.1}% between {}",
+                m.widest_pair.percent,
+                numbers(&m.widest_pair.runs)
+            )
+        } else {
+            String::new()
+        };
+        let _ = writeln!(
+            out,
+            "    {}: {}; baseline {:.1}%{widest}; limit {:.1}%: {}",
+            m.what,
+            share(&m.judged),
+            m.baseline_percent,
+            m.limit_percent,
+            if m.within { "not above it" } else { "ABOVE IT" }
+        );
+    }
+}
+
+fn lost(out: &mut String, title: &str, rows: &[Lost], b: &Baseline) {
+    let _ = writeln!(out, "  {title}: {}", rows.len());
+    for l in rows {
+        let _ = writeln!(
+            out,
+            "    in {} of {} (run {}): {}",
+            l.found_in.len(),
+            b.baseline_runs.len(),
+            numbers(&l.found_in),
+            line(&l.place)
+        );
+    }
 }
 
 fn share(s: &Share) -> String {

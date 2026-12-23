@@ -4,11 +4,12 @@ use serde_json::{json, Value};
 
 use super::report::text;
 use super::test_runs::{ai, compared, floor, run, SavedRun, REPO};
+use super::verdict::Answer;
 use super::Comparison;
 
-/// Six critical problems, all rated `severity`.
-fn six(severity: &str) -> Vec<Value> {
-    (0..6)
+/// Eighty problems, all rated `severity`: enough for a verdict.
+fn many(severity: &str) -> Vec<Value> {
+    (0..80)
         .map(|n| {
             ai(
                 "ACME-ONE-1",
@@ -34,19 +35,19 @@ fn judged(a: SavedRun, b: SavedRun, c: SavedRun) -> Comparison {
 
 /// Three equal runs, the second changed by `change`.
 fn second(change: impl Fn(&mut SavedRun)) -> Comparison {
-    let mut b = run("run-b", six("critical"));
+    let mut b = run("run-b", many("critical"));
     change(&mut b);
     judged(
-        run("run-a", six("critical")),
+        run("run-a", many("critical")),
         b,
-        run("run-c", six("critical")),
+        run("run-c", many("critical")),
     )
 }
 
 /// No verdict, exit 2, and the reason names `parts`.
 fn no_verdict(done: &Comparison, parts: &[&str]) {
     let why = done.baseline[0].not_judged.clone().unwrap_or_default();
-    assert_eq!(done.baseline[0].within, None, "{parts:?}");
+    assert_eq!(done.baseline[0].answer, None, "{parts:?}");
     assert_eq!(done.exit_code, 2, "{parts:?}");
     for part in parts {
         assert!(why.contains(part), "`{part}` is not in: {why}");
@@ -99,6 +100,56 @@ fn two_runs_with_other_settings_are_no_baseline() {
 }
 
 #[test]
+fn what_the_run_was_switched_to_is_a_setting() {
+    no_verdict(
+        &second(|r| r.record["raw_model_input"] = json!(true)),
+        &["keys hidden from the model (yes and no)"],
+    );
+    no_verdict(
+        &second(|r| r.record["raw_model_input"] = Value::Null),
+        &["keys hidden from the model (not recorded by run 2)"],
+    );
+    no_verdict(
+        &second(|r| r.record["pin"]["parked_languages"] = json!(["acme-lang"])),
+        &["languages switched off (none and acme-lang)"],
+    );
+    no_verdict(
+        &second(|r| {
+            r.report["ledger"]["rule_options"] =
+                json!([{"repo": REPO, "rule_id": "ACME-ONE-1", "option_id": "strict"}])
+        }),
+        &["rule options (all default and ACME-ONE-1 strict in acme-shop)"],
+    );
+    no_verdict(
+        &second(|r| r.report["ledger"]["engagement"]["client_tooling_allowed"] = json!(true)),
+        &["client's own tools run (no and yes)"],
+    );
+    no_verdict(
+        &second(|r| r.report["ledger"]["engagement"]["client_engagement"] = json!(true)),
+        &["client engagement (no and yes)"],
+    );
+    for (key, value, named) in [
+        (
+            "osv_scanner_version",
+            json!("9.9.9"),
+            "vulnerability scanner (none and 9.9.9)",
+        ),
+        (
+            "batch_highlight_budget_seconds",
+            json!(30),
+            "time limit of the automatic checks per file (none and 30 seconds)",
+        ),
+        ("thorough", json!(true), "thorough (off and on)"),
+        ("deep", json!(true), "deep (off and on)"),
+    ] {
+        no_verdict(
+            &second(|r| r.report["provenance"][key] = value.clone()),
+            &[named],
+        );
+    }
+}
+
+#[test]
 fn a_setting_a_run_does_not_record_is_named_as_unknown() {
     no_verdict(
         &second(|r| r.record["pin"] = Value::Null),
@@ -115,9 +166,9 @@ fn a_setting_a_run_does_not_record_is_named_as_unknown() {
     };
     no_verdict(
         &judged(
-            dirty(run("run-a", six("critical"))),
-            dirty(run("run-b", six("critical"))),
-            run("run-c", six("critical")),
+            dirty(run("run-a", many("critical"))),
+            dirty(run("run-b", many("critical"))),
+            run("run-c", many("critical")),
         ),
         &["build (not known for run 1 and run 2: it had uncommitted changes)"],
     );
@@ -125,16 +176,21 @@ fn a_setting_a_run_does_not_record_is_named_as_unknown() {
 
 #[test]
 fn the_judged_run_may_have_other_settings() {
-    let mut c = run("run-c", six("critical"));
+    let mut c = run("run-c", many("critical"));
     c.record["models"]["backend"] = json!("api");
     c.record["models"]["audit"] = json!("model-z");
     c.record["pin"] = Value::Null;
     let done = judged(
-        run("run-a", six("critical")),
-        run("run-b", six("critical")),
+        run("run-a", many("critical")),
+        run("run-b", many("critical")),
         c,
     );
-    assert_eq!(done.baseline[0].within, Some(true), "{:?}", done.baseline);
+    assert_eq!(
+        done.baseline[0].answer,
+        Some(Answer::Within),
+        "{:?}",
+        done.baseline
+    );
     assert_eq!(done.exit_code, 0);
 }
 
@@ -142,47 +198,38 @@ fn the_judged_run_may_have_other_settings() {
 fn problems_rated_low_and_held_are_outside() {
     let judge = |third: Vec<Value>| {
         judged(
-            run("run-a", six("critical")),
-            run("run-b", six("critical")),
+            run("run-a", many("critical")),
+            run("run-b", many("critical")),
             run("run-c", third),
         )
     };
     for (what, third) in [
-        ("low and held", held(six("low"))),
-        ("low", six("low")),
-        ("held", held(six("critical"))),
-        ("high for critical", six("high")),
+        ("low and held", held(many("low"))),
+        ("low", many("low")),
+        ("held", held(many("critical"))),
     ] {
         let done = judge(third);
-        assert_eq!(done.baseline[0].within, Some(false), "{what}");
+        assert_eq!(done.baseline[0].answer, Some(Answer::Outside), "{what}");
         assert_eq!(done.exit_code, 1, "{what}");
         assert!(text(&done).contains("OUTSIDE THE BASELINE"), "{what}");
     }
 }
 
 #[test]
-fn a_critical_problem_rated_low_is_a_difference_of_the_critical_and_high() {
-    // The baseline differs as often in severity, but between critical and high only.
+fn a_critical_problem_rated_high_crosses_no_line() {
     let done = judged(
-        run("run-a", six("critical")),
-        run("run-b", six("high")),
-        run("run-c", six("low")),
+        run("run-a", many("critical")),
+        run("run-b", many("critical")),
+        run("run-c", many("high")),
     );
-    assert_eq!(done.baseline[0].within, Some(false), "{:?}", done.baseline);
-    // The same crossing in the baseline is allowed as often in the third run.
-    let mut one_lower = six("critical");
-    one_lower[0]["severity"] = json!("low");
-    let done = judged(
-        run("run-a", six("critical")),
-        run("run-b", one_lower.clone()),
-        run("run-c", one_lower),
-    );
-    assert_eq!(done.baseline[0].within, Some(true), "{:?}", done.baseline);
+    assert_eq!(done.exit_code, 0, "{}", text(&done));
+    // The table names every one of them.
+    assert_eq!(done.pairs[1].severity_differs.len(), 80);
 }
 
 /// Three equal runs, where those in `runs` say they did not assess a rule, for `reason`.
 fn not_assessed_in(runs: &[usize], reason: &str) -> Comparison {
-    let mut rows = six("critical");
+    let mut rows = many("critical");
     rows.push(json!({
         "repo": REPO, "path": "", "line": 0, "rule_id": "ACME-TWO-1", "severity": "info",
         "snippet": "", "detail": "Made up for the test.", "status": "active",
@@ -192,7 +239,7 @@ fn not_assessed_in(runs: &[usize], reason: &str) -> Comparison {
         if runs.contains(&n) {
             rows.clone()
         } else {
-            six("critical")
+            many("critical")
         }
     };
     judged(
@@ -218,9 +265,83 @@ fn no_verdict_when_a_run_did_not_assess_a_rule() {
 #[test]
 fn a_rule_that_no_file_is_for_in_any_run_does_not_stop_the_verdict() {
     let done = not_assessed_in(&[1, 2, 3], "no_files_matched");
-    assert_eq!(done.baseline[0].within, Some(true), "{:?}", done.baseline);
+    assert_eq!(
+        done.baseline[0].answer,
+        Some(Answer::Within),
+        "{:?}",
+        done.baseline
+    );
     // It still stands above the numbers.
     assert!(text(&done).contains("not assessed: ACME-TWO-1"));
+}
+
+/// A row of `tool` that says a rule was not assessed at one place.
+fn not_assessed_row(tool: &str, rule: &str, line: usize, reason: &str) -> Value {
+    json!({
+        "repo": REPO, "path": "api/chat.ts", "line": line, "rule_id": rule, "severity": "info",
+        "snippet": "", "detail": "Made up for the test.", "status": "active", "preview": true,
+        "preview_tool": tool, "kind": "not_assessed", "reason": reason,
+        "reason_detail": "the options of this call are not shown in full",
+    })
+}
+
+#[test]
+fn a_fact_about_the_code_that_every_run_holds_does_not_stop_the_verdict() {
+    let judge = |lines: [usize; 3], tool: &str, rule: &str, reason: &str| {
+        let [a, b, c] = lines.map(|line| {
+            let mut rows = many("critical");
+            rows.push(not_assessed_row(tool, rule, line, reason));
+            run(&format!("run-{line}-{}", rows.len()), rows)
+        });
+        let [mut a, mut b, mut c] = [a, b, c];
+        for (r, id) in [(&mut a, "run-a"), (&mut b, "run-b"), (&mut c, "run-c")] {
+            r.record["run_id"] = json!(id);
+            r.report["run_id"] = json!(id);
+        }
+        judged(a, b, c)
+    };
+    let own = "camerata-arch";
+    let done = judge([7, 7, 7], own, "ACME-AI-1", "pass_failed");
+    assert_eq!(done.exit_code, 0, "{:?}", done.baseline[0]);
+    assert!(text(&done).contains("not assessed: ACME-AI-1"));
+    // Another place in one run is another row.
+    for lines in [[7, 7, 8], [7, 8, 7]] {
+        no_verdict(
+            &judge(lines, own, "ACME-AI-1", "pass_failed"),
+            &["ACME-AI-1"],
+        );
+    }
+    // Copied code is judged by a model under the same tool name, so its row follows a failed call.
+    let copies = camerata_checks::clone_rules::CloneRule::ALL[0].id();
+    no_verdict(&judge([7, 7, 7], own, copies, "pass_failed"), &[copies]);
+    // A tool that failed and a model that declined, in every run alike.
+    no_verdict(
+        &judge([7, 7, 7], own, "ACME-AI-1", "tool_failed"),
+        &["ACME-AI-1"],
+    );
+    no_verdict(
+        &judge([7, 7, 7], own, "ACME-AI-1", "model_declined"),
+        &["ACME-AI-1"],
+    );
+    no_verdict(
+        &judge([7, 7, 7], "acme-lint", "ACME-AI-1", "pass_failed"),
+        &["ACME-AI-1"],
+    );
+}
+
+#[test]
+fn one_more_lost_problem_than_the_baseline_is_no_other_behavior() {
+    let without = |id: &str, lost: std::ops::Range<usize>| {
+        let mut rows = many("critical");
+        rows.drain(lost);
+        run(id, rows)
+    };
+    let done = judged(
+        without("run-a", 0..4),
+        without("run-b", 10..14),
+        without("run-c", 20..25),
+    );
+    assert_eq!(done.exit_code, 0, "{}", text(&done));
 }
 
 #[test]

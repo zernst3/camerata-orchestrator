@@ -1,11 +1,13 @@
 //! Reading a finished run: its proof of which run it is, its saved report and its record.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::path::{Component, Path, PathBuf};
 
 use camerata_api_types::audit::{FindingKind, NotAssessedReason};
+use camerata_checks::clone_rules::CloneRule;
+use camerata_rules::merged_ids::current_id;
 use camerata_server::ai_audit::FailedPass;
-use camerata_server::onboard::{Finding, ScanReport};
+use camerata_server::onboard::{Finding, ScanReport, ARCH_PREVIEW_TOOL};
 use camerata_server::repeatability::finding_tier;
 use camerata_server::run_store::{read_record_in, runs_dir, RunRecord};
 
@@ -28,6 +30,56 @@ pub struct LoadedRun {
     pub record: RunRecord,
     /// The rows that report a problem, in the order of repository, file and line.
     pub problems: Vec<Finding>,
+}
+
+/// A row that says a rule was not assessed at one place. Two runs hold the same one when all of
+/// this is equal.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct NotAssessedRow {
+    rule: String,
+    repo: String,
+    path: String,
+    line: usize,
+    tool: Option<String>,
+    reason: String,
+    fact: bool,
+}
+
+impl NotAssessedRow {
+    fn of(f: &Finding) -> Option<Self> {
+        let Some(FindingKind::NotAssessed(n)) = &f.kind else {
+            return None;
+        };
+        let id = current_id(&f.rule_id);
+        let judged = CloneRule::ALL.iter().any(|r| current_id(r.id()) == id);
+        Some(Self {
+            rule: f.rule_id.clone(),
+            repo: f.repo.clone(),
+            path: f.path.clone(),
+            line: f.line,
+            tool: f.preview_tool.clone(),
+            reason: format!("{:?}", n.reason),
+            fact: match n.reason {
+                NotAssessedReason::NoFilesMatched => true,
+                NotAssessedReason::PassFailed => {
+                    !judged && f.preview_tool.as_deref() == Some(ARCH_PREVIEW_TOOL)
+                }
+                _ => false,
+            },
+        })
+    }
+
+    /// How a message names it: `rule in repository`.
+    pub fn name(&self) -> String {
+        format!("{} in {}", self.rule, self.repo)
+    }
+
+    /// Whether the row follows from the code alone: no file is in the scope of the rule, or one of
+    /// Camerata's own checkers cannot tell from what the code shows. The copied code rules report
+    /// under the same tool, but there a model decides, so their row follows from a call.
+    pub fn is_a_fact_about_the_code(&self) -> bool {
+        self.fact
+    }
 }
 
 /// Whether a row reports a problem. A convention, a missing convention and a rule that was not
@@ -170,18 +222,13 @@ impl LoadedRun {
             .collect()
     }
 
-    /// The rules the run says it did not assess, as `rule in repository`, each with whether the
-    /// only reason is that no file of the repository is in its scope.
-    pub fn not_assessed(&self) -> BTreeMap<String, bool> {
-        let mut out = BTreeMap::new();
-        for f in &self.report.findings {
-            if let Some(FindingKind::NotAssessed(n)) = &f.kind {
-                let no_file = n.reason == NotAssessedReason::NoFilesMatched;
-                *out.entry(format!("{} in {}", f.rule_id, f.repo))
-                    .or_insert(true) &= no_file;
-            }
-        }
-        out
+    /// The rows that say a rule was not assessed.
+    pub fn not_assessed(&self) -> BTreeSet<NotAssessedRow> {
+        self.report
+            .findings
+            .iter()
+            .filter_map(NotAssessedRow::of)
+            .collect()
     }
 
     /// The files whose problems came from an earlier inspection.
@@ -240,7 +287,11 @@ impl LoadedRun {
             build: build_of(&self.report),
             problems: self.problems.len(),
             other_rows: self.report.findings.len() - self.problems.len(),
-            not_assessed: self.not_assessed().into_keys().collect(),
+            not_assessed: {
+                let rows = self.not_assessed();
+                let names: BTreeSet<String> = rows.iter().map(NotAssessedRow::name).collect();
+                names.into_iter().collect()
+            },
             failed_parts: self.failed_lines(),
             failed_part_changes_problems: self.failed_part_changes_problems(),
             files_reused: self.files_reused(),

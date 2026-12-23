@@ -183,8 +183,8 @@ fn three_runs_say_in_how_many_each_problem_was_found() {
 }
 
 /// A run with the shared rows but `missing` of them, and `extra` rows of its own.
-fn of_ten(id: &str, missing: usize, extra: usize) -> SavedRun {
-    let mut rows: Vec<Value> = (missing..10)
+fn of_sixty(id: &str, missing: usize, extra: usize) -> SavedRun {
+    let mut rows: Vec<Value> = (missing..60)
         .map(|n| {
             ai(
                 "ACME-ONE-1",
@@ -208,89 +208,29 @@ fn of_ten(id: &str, missing: usize, extra: usize) -> SavedRun {
 }
 
 #[test]
-fn the_baseline_verdict_follows_the_shares_without_a_partner() {
-    let judge = |third: SavedRun| {
-        compared(&[of_ten("run-a", 0, 0), of_ten("run-b", 1, 1), third], true).expect("compared")
-    };
-    let within = judge(of_ten("run-c", 1, 0));
-    assert_eq!(within.baseline[0].within, Some(true));
-    assert_eq!(within.exit_code, 0);
-    assert_eq!(
-        within.baseline[0].groups[0].baseline,
-        Share { differ: 2, of: 20 }
-    );
-    // Equal is within; one more is outside.
-    assert_eq!(judge(of_ten("run-c", 0, 0)).exit_code, 0);
-    let outside = judge(of_ten("run-c", 0, 4));
-    assert_eq!(outside.baseline[0].within, Some(false));
-    assert_eq!(outside.exit_code, 1);
-}
-
-#[test]
-fn a_difference_in_high_alone_is_outside_when_the_whole_is_within() {
-    // The baseline differs in three low rows, the third run in one high row.
-    let low = |n: usize| {
-        ai(
-            "ACME-TWO-1",
-            "l.ts",
-            10 * n + 1,
-            "low",
-            &format!("low{n}();"),
-        )
-    };
-    let high = |n: usize| {
-        ai(
-            "ACME-ONE-1",
-            "h.ts",
-            10 * n + 1,
-            "high",
-            &format!("high{n}();"),
-        )
-    };
-    let a: Vec<Value> = (0..6).map(low).chain((0..4).map(high)).collect();
-    let b: Vec<Value> = (3..6).map(low).chain((0..4).map(high)).collect();
-    let c: Vec<Value> = (2..6).map(low).chain((1..4).map(high)).collect();
-    let done = compared(&[run("run-a", a), run("run-b", b), run("run-c", c)], true).unwrap();
-    let groups = &done.baseline[0].groups;
-    let missing = |severities: &str| {
-        groups
-            .iter()
-            .find(|g| g.severities == severities && g.difference == super::differ::MISSING)
-            .expect("the group")
-            .within
-    };
-    assert!(!missing("critical and high"));
-    assert!(missing("all severities"), "{groups:?}");
-    assert_eq!(done.exit_code, 1);
-}
-
-#[test]
 fn no_verdict_when_a_part_was_not_read_or_answers_were_reused() {
-    let runs = |third: SavedRun| [of_ten("run-a", 0, 0), of_ten("run-b", 1, 1), third];
-    let mut third = of_ten("run-c", 1, 0);
+    let runs = |third: SavedRun| [of_sixty("run-a", 0, 0), of_sixty("run-b", 1, 1), third];
+    let mut third = of_sixty("run-c", 1, 0);
     third.report["failed_passes"] = json!([failed("scan pass 1", &["a.ts"], "content")]);
     let done = compared(&runs(third), true).unwrap();
-    assert_eq!(done.baseline[0].within, None);
+    assert_eq!(done.baseline[0].answer, None);
     assert_eq!(done.exit_code, 2);
     // The one row the third run lacks is in the file it did not read.
     assert_eq!(done.pairs[1].only_first_not_read_in_second, 1);
 
-    let mut third = of_ten("run-c", 1, 0);
+    let mut third = of_sixty("run-c", 1, 0);
     third.report["ledger"]["incremental"] = json!({"changed": 0, "carried_files": 2});
     let done = compared(&runs(third), true).unwrap();
     assert_eq!(done.runs[2].files_reused, 2);
     assert_eq!(done.exit_code, 2);
 
     // A failed fix text changes no problem.
-    let mut third = of_ten("run-c", 1, 0);
+    let mut third = of_sixty("run-c", 1, 0);
     third.report["failed_passes"] = json!([failed("fix-specific generation", &[], "content")]);
     assert_eq!(compared(&runs(third), true).unwrap().exit_code, 0);
 }
 
 #[test]
 fn a_share_of_nothing_is_no_difference() {
-    let none = Share { differ: 0, of: 0 };
-    let some = Share { differ: 1, of: 9 };
-    assert!(none.within(&none) && none.within(&some) && !some.within(&none));
-    assert_eq!(none.percent(), 0.0);
+    assert_eq!(Share { differ: 0, of: 0 }.percent(), 0.0);
 }
