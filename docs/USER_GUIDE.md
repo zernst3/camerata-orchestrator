@@ -126,7 +126,10 @@ every other inspection and from any development server. Start the app with:
 CAMERATA_DATA_DIR=/Users/auditor/inspections/acme-2026 CAMERATA_STATE_DIR=/Users/auditor/inspections/acme-2026/state CAMERATA_SERVER_ADDR=127.0.0.1:8790 cargo run -p camerata-ui
 ```
 
-- `CAMERATA_DATA_DIR` holds the projects and the inspection results (under `camerata/`).
+- `CAMERATA_DATA_DIR` holds the projects and the inspection results (under `camerata/`) and the
+  scan tools (under `camerata/tooling`), so the first inspection in a new folder downloads its
+  tools again. To share one set of tools between folders, also set
+  `CAMERATA_TOOLING_DIR=<folder>` to the same folder each time.
 - `CAMERATA_STATE_DIR` holds the saved runs (under `camerata/runs`). **Resume** lists and finds
   only the runs in this folder, so the inspection never resumes another one's run.
 - `CAMERATA_SERVER_ADDR` is the address the app starts its server on. Use one no other server
@@ -946,8 +949,9 @@ fresh scan starts a new session; a crash mid-scan just re-runs the scan).
      another Camerata run to finish installing ruff." (with that tool's name) and waits up to 30 minutes.
    - **Licences:** [`docs/THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) lists every tool, runtime and
      package Camerata downloads, with its version, licence and source.
-   - **Another folder, or no downloads at all:** `CAMERATA_TOOLING_DIR=<folder>` puts the tooling folder
-     somewhere else. `CAMERATA_OFFLINE=1` makes Camerata download nothing: a tool that is not already in the
+   - **Another folder, or no downloads at all:** the tooling folder follows `CAMERATA_DATA_DIR` when that
+     is set, and `CAMERATA_TOOLING_DIR=<folder>` puts it somewhere else whatever the data folder is. A relative folder in either is read from the folder
+     Camerata was started in. `CAMERATA_OFFLINE=1` makes Camerata download nothing: a tool that is not already in the
      folder is a refusal ("ruff is not installed in ... and Camerata is offline (CAMERATA_OFFLINE=1), so
      nothing was downloaded"). Every Camerata test runs this way; no test downloads anything.
    - **Isolated installs:** eslint installs with `npm ci --ignore-scripts` from the lockfile built into

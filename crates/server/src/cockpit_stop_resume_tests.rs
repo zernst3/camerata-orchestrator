@@ -618,6 +618,12 @@ fn a_failed_part_of_an_app_inspection_offers_the_diagnostic_bundle() {
         let rig = rig();
         let data = tempfile::tempdir().unwrap();
         let _data = camerata_test_env::EnvGuard::set(crate::app_dirs::DATA_DIR_ENV, data.path());
+        // The tooling folder would follow the data folder (#1068) and the inspection would install
+        // its tools there. The machine's own is the one a test process leaves as it is.
+        let _tooling = camerata_test_env::EnvGuard::set(
+            crate::tool_provisioning::TOOLING_DIR_ENV,
+            crate::tool_provisioning::default_tooling_dir().expect("a data folder"),
+        );
         *rig.agent.credit_out_for.lock().unwrap() = Some("beta".to_string());
         let job = rig.start(None).await;
         assert_eq!(job.status, "done", "{:?}", job.message);

@@ -2061,11 +2061,18 @@ fn elsewhere_folders() -> ElsewhereFolders {
     for sub in ["home", "tmp", "data"] {
         std::fs::create_dir_all(root.path().join(sub)).unwrap();
     }
-    let guards = vec![
+    let mut guards = vec![
         camerata_test_env::EnvGuard::set("HOME", root.path().join("home")),
         camerata_test_env::EnvGuard::set("TMPDIR", root.path().join("tmp")),
         camerata_test_env::EnvGuard::set("CAMERATA_DATA_DIR", root.path().join("data")),
     ];
+    // The tooling folder would follow the data folder (#1068) and the run would install its tools
+    // there. The machine's own is the one a test process leaves as it is.
+    let tooling = camerata_server::tool_provisioning::default_tooling_dir().expect("a data folder");
+    guards.push(camerata_test_env::EnvGuard::set(
+        camerata_server::tool_provisioning::TOOLING_DIR_ENV,
+        tooling,
+    ));
     ElsewhereFolders {
         _root: root,
         _guards: guards,

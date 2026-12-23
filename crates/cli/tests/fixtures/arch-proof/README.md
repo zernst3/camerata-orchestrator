@@ -32,6 +32,13 @@ It prints, for each app, three `camerata inspect` lines and one compare line. Ma
 folder first, then run each inspect line once, in a new empty folder each time: each line sets
 its own `CAMERATA_DATA_DIR` and `CAMERATA_STATE_DIR` inside that folder.
 
+The scan tools follow the data folder, so each new run folder downloads its own set. To download
+them once for all runs, name one shared folder first:
+
+```bash
+export CAMERATA_TOOLING_DIR=/path/to/tools
+```
+
 What a run writes: its data and state under its folder (`data/` and `state/`, with the saved
 run and its `report.json` under `state/camerata/runs/<run id>/`). It writes `inspection.zip`
 only when the release gate lets the package out. A planted case rated high has no reviewer

@@ -23,10 +23,10 @@
 //!   [`Step`] names the stories that build it.
 //! - **The harness's doubles**: a double the step needs is not in the harness yet ([`require`]).
 //!   [`HARNESS`] says which are; each one's issue flips its flag when it lands.
-//! - **A check no flag can pass**: the restart ([`restart_app`], #974), the either-order merge of
-//!   what the app pushed ([`pushed_pull_requests_merge_either_order`], #971) and the Fix package
-//!   the inspection becomes ([`the_fix_package_is_the_samples`], #399). Each is a function that
-//!   stops the walk until its issue writes its body, so no step is ever a comment.
+//! - **A check no flag can pass**: the either-order merge of what the app pushed
+//!   ([`pushed_pull_requests_merge_either_order`], #971) and the Fix package the inspection becomes
+//!   ([`the_fix_package_is_the_samples`], #399). Each is a function that stops the walk until its
+//!   issue writes its body, so no step is ever a comment.
 //!
 //! Controls are found by the flow's own labels, matched exactly ([`Walk::click`]): **Confirm**
 //! never presses **Confirm scope**. A label may carry a count in brackets (**Owner queue (2)**).
@@ -172,10 +172,11 @@ fn missing(step: Step, issue: &str, what: &str) {
 
 // ── The checks no flag can pass ──────────────────────────────────────────────────────────
 
-/// Step 7a: stop the app and its server and start them again on the same data folder, then
-/// reopen the shop's project. #974 writes this body; until then the walk stops here.
-fn restart_app(_stack: &Stack) {
-    missing(RESTART, "#974", "restart of the whole app");
+/// Step 7a: stop the app and its server and start them again on the same data folder (#974), then
+/// reopen the shop's project on its results.
+fn restart_app(stack: &Stack) {
+    stack.restart_app();
+    open_the_sealed_results(stack);
 }
 
 /// Step 9: in the code host double's repositories, merge the pull requests the app pushed in
@@ -724,14 +725,19 @@ fn a_double_the_harness_does_not_have_stops_the_walk_naming_its_issue() {
     require(DELIVER, false, "#971", "code host double");
 }
 
+/// Step 7a on what the app keeps today: the project, its data files and every finding of the
+/// sealed inspection come back from the data folder.
 #[test]
-#[should_panic(
-    expected = "The Fix tier walk stopped at step 7a (Restart after Approve): the click-through \
-                harness has no restart of the whole app yet (#974). The walk never skips a step."
-)]
-fn the_restart_stops_the_walk_until_its_issue_writes_it() {
-    let stack = Stack::open_app(Seed::Base);
+fn the_restart_step_brings_the_shop_and_its_sealed_results_back() {
+    let stack = Stack::open_app(Seed::ShopPlanted);
+    let (shop_id, findings) = open_the_sealed_results(&stack);
+    let kept = server_state(&stack, &shop_id);
+    let first_server = stack.app_server().alive();
     restart_app(&stack);
+    assert!(first_server.upgrade().is_none(), "a new server answers");
+    assert_eq!(server_state(&stack, &shop_id), kept);
+    assert_eq!(sealed_findings(&stack, &shop_id), findings);
+    stack.assert_no_model_calls();
 }
 
 #[test]
@@ -897,7 +903,8 @@ fn sealed_findings(stack: &Stack, shop_id: &str) -> Vec<Finding> {
 /// What the shop's project holds on the server: its record and its stores, to compare before and
 /// after the restart.
 fn server_state(stack: &Stack, shop_id: &str) -> Value {
-    let project = get_json(&format!("{}/api/projects/{shop_id}", stack.server));
+    let project = shop_project(&stack.server);
+    assert_eq!(project["id"], shop_id, "{project}");
     json!({ "project": project, "stores": stack.data_fingerprint().keys().collect::<Vec<_>>() })
 }
 

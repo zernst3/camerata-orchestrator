@@ -110,6 +110,26 @@ async fn the_report_is_compiled_by_the_provisioned_typst_with_the_child_path() {
     );
 }
 
+/// An in-process PDF test whose tooling folder has no Typst runs the one Camerata installed on this
+/// machine, and looks for a `typst` on `PATH` only when there is none (#1068: the tooling folder
+/// follows a test's own data folder, so the machine's is no longer the one it reads).
+#[tokio::test]
+async fn a_pdf_test_with_a_data_folder_of_its_own_runs_the_machines_installed_typst() {
+    let own = tempfile::tempdir().unwrap();
+    let env = ToolEnv::new(own.path(), Platform::current(), Arc::new(OfflineSource));
+    let machine = tempfile::tempdir().unwrap();
+    let machines = || typst::test_machine_typst(&env, Some(machine.path().into()));
+    let on_path = machines().await.expect("a typst").expect("it is found");
+    assert_eq!(on_path.program, "typst", "nothing is installed yet");
+    super::fixtures::seed_fakes_under_the_real_pins(machine.path()).await;
+    let installed = machines().await.expect("a typst").expect("it is found");
+    assert!(
+        std::path::Path::new(&installed.program).starts_with(machine.path()),
+        "{installed:?}"
+    );
+    assert!(installed.path_env.is_some(), "started like the product's");
+}
+
 /// Offline with no Typst installed, the export is refused with the reason: it does not fall back
 /// to a `typst` on `PATH`.
 #[tokio::test]

@@ -1359,10 +1359,11 @@ pub struct Stack {
     // proxy. Chrome itself is the run's (`shared_chrome`). The watchdog goes last, once
     // everything it watches is gone.
     _context: Context,
-    _liveview: Killed,
+    /// The liveview build. Both this and the watchdog change on [`Stack::restart_app`].
+    liveview: Mutex<Killed>,
     _proxy: Proxy,
     _server: Server,
-    _watchdog: Killed,
+    watchdog: Mutex<Killed>,
     _logs: tempfile::TempDir,
     /// The folder the processes start in: it lives as long as they do.
     _work: tempfile::TempDir,
@@ -1598,16 +1599,7 @@ impl Stack {
             }
         };
         let server = format!("http://127.0.0.1:{server_port}");
-        wait_until("the server to answer /api/health", PATIENCE, || {
-            std::net::TcpStream::connect(("127.0.0.1", server_port)).is_ok()
-                && reqwest_ok(&format!("{server}/api/health"))
-        })
-        .unwrap_or_else(|timed_out| {
-            panic!(
-                "the server did not come up ({timed_out}):\n{}",
-                read_log(logs.path(), "server.log")
-            )
-        });
+        wait_for_health(server_port, logs.path());
         let api = format!("{server}/api/projects/{project}");
         if let Some(setup) = seed.setup {
             setup(&SeededProject {
@@ -1623,82 +1615,26 @@ impl Stack {
         // The proxy, and the liveview build pointed at it.
         let log: Log = Arc::default();
         let proxy = Proxy::start(server_port, log.clone(), hold);
-        let lv_log = File::create(logs.path().join("liveview.log")).expect("a log file");
-        let lv_err = File::create(logs.path().join("liveview.err")).expect("a log file");
-        let mut liveview = camerata_test_env::offline_command(liveview_binary());
-        match mount {
-            Mount::Review | Mount::ReviewStreaming => {
-                liveview.args(["liveview", "--project", &project, "--port", "0"]);
-            }
-            Mount::App => {
-                // The app's build guard compares the server's data folder with its own.
-                liveview
-                    .args(["liveview", "--app", "--port", "0"])
-                    .env("CAMERATA_DATA_DIR", &data_dir);
-            }
-        }
         // The undo windows read this manual clock, not the wall clock (#779): they stay open until
         // a test closes them with `close_undo_windows`.
-        let undo_clock = logs.path().join("undo-clock");
-        std::fs::write(&undo_clock, "0").expect("the undo clock file");
+        std::fs::write(logs.path().join("undo-clock"), "0").expect("the undo clock file");
         // The review timer's clocks run on real time, moved forward by what this file says (#1544):
         // a test lets idle minutes pass at once with `move_review_clock`.
-        let review_clock = logs.path().join("review-clock");
-        std::fs::write(&review_clock, "0").expect("the review clock file");
-        let lv_child = liveview
-            .env("CAMERATA_UNDO_CLOCK_FILE", &undo_clock)
-            .env("CAMERATA_REVIEW_CLOCK_FILE", &review_clock)
-            .env(
-                "CAMERATA_BFF_URL",
-                format!("http://127.0.0.1:{}", proxy.port),
-            )
-            .env("CAMERATA_NO_KEYCHAIN", "1")
-            // The same state folder as the server, so the app's folder check agrees with it.
-            .env("CAMERATA_STATE_DIR", &state_dir)
-            .env_remove("ANTHROPIC_API_KEY")
-            .env_remove("OPENROUTER_API_KEY")
-            .env_remove("OPENAI_API_KEY")
-            .current_dir(work.path())
-            .stdout(Stdio::from(lv_log))
-            .stderr(Stdio::from(lv_err))
-            .spawn()
-            .expect("the liveview build starts");
-        let lv_guard = Killed(lv_child);
-        let mut page = String::new();
-        wait_until(
-            "the liveview build to say where it listens",
-            PATIENCE,
-            || {
-                let out = read_log(logs.path(), "liveview.log");
-                match out.split("listening on ").nth(1) {
-                    Some(rest) if rest.contains('\n') => {
-                        page = rest.lines().next().unwrap_or_default().trim().to_string();
-                        true
-                    }
-                    _ => false,
-                }
-            },
-        )
-        .unwrap_or_else(|timed_out| {
-            panic!(
-                "the liveview build did not come up ({timed_out}):\n{}{}",
-                read_log(logs.path(), "liveview.log"),
-                read_log(logs.path(), "liveview.err")
-            )
+        std::fs::write(logs.path().join("review-clock"), "0").expect("the review clock file");
+        let (lv_guard, page) = start_liveview(&LiveviewRun {
+            mount,
+            project: &project,
+            port: 0,
+            proxy_port: proxy.port,
+            data_dir: &data_dir,
+            state_dir: &state_dir,
+            logs: logs.path(),
+            work: work.path(),
         });
 
         // Chrome: the run's one, and a browser context of this test's own in it.
         let (tab, context) = open_page();
-        let mut pids = vec![lv_guard.0.id()];
-        if let Server::Process(child) = &server_guard {
-            pids.push(child.0.id());
-        }
-        // The watchdog of this test's processes (Chrome has its own, for the whole run).
-        let watch = watchdog(
-            "click-through-watchdog",
-            &pids,
-            &logs.path().join("no-profile"),
-        );
+        let watch = watch_stack(&lv_guard, &server_guard, logs.path());
         tab.set_default_timeout(PATIENCE);
         if let Some(rate) = cpu_slowdown() {
             tab.call_method(Emulation::SetCPUThrottlingRate { rate })
@@ -1716,10 +1652,10 @@ impl Stack {
             tab,
             data,
             _context: context,
-            _liveview: lv_guard,
+            liveview: Mutex::new(lv_guard),
             _proxy: proxy,
             _server: server_guard,
-            _watchdog: watch,
+            watchdog: Mutex::new(watch),
             _logs: logs,
             _work: work,
             _serial: serial,
@@ -1917,6 +1853,68 @@ impl Stack {
         }
     }
 
+    /// Quit the whole app and start it again on the same data folder (#974): the page is left, the
+    /// liveview build is killed, the server is stopped ([`AppServer::restart`] waits until nothing
+    /// of it runs) and a new one reads the stores from disk, then a new liveview build is opened at
+    /// the Projects home. Ports, request log and undo clock stay, so [`Self::server`],
+    /// [`Self::api`] and [`Self::page`] still hold and [`Self::assert_no_model_calls`] still
+    /// covers everything since the stack opened. Whole-app stacks only.
+    #[allow(dead_code)]
+    pub fn restart_app(&self) {
+        let server = self.app_server();
+        // The first server's meter goes with it: check it while it can still be read. An
+        // inspection may be running, so a recorded reply may not have reached the meter yet.
+        let metered = get_json(&format!("{}/api/usage", self.server))["calls"]
+            .as_u64()
+            .expect("the usage meter counts calls");
+        let recorded = server.recorded() as u64;
+        assert!(
+            metered <= recorded,
+            "the usage meter counts a call that no recorded answer gave, so a model was called \
+             before the restart ({metered} calls, {recorded} recorded answers)"
+        );
+
+        self.tab
+            .navigate_to("about:blank")
+            .expect("the page is left");
+        self.tab.wait_until_navigated().expect("the page is left");
+        let mut liveview = lock(&self.liveview);
+        let _ = liveview.0.kill();
+        let _ = liveview.0.wait();
+        server.restart();
+        wait_for_health(server.port, self._logs.path());
+
+        let port = self
+            .page
+            .trim_end_matches('/')
+            .rsplit(':')
+            .next()
+            .and_then(|p| p.parse().ok())
+            .expect("the page's address ends with its port");
+        let (new, page) = start_liveview(&LiveviewRun {
+            mount: self.mount,
+            project: &self.project,
+            port,
+            proxy_port: self._proxy.port,
+            data_dir: &self.data.path().join("seed"),
+            state_dir: &self.data.path().join("state"),
+            logs: self._logs.path(),
+            work: self._work.path(),
+        });
+        assert_eq!(page, self.page, "the app is back at its address");
+        // The new watchdog runs before the old one goes, so no moment is unwatched.
+        *lock(&self.watchdog) = watch_stack(&new, &self._server, self._logs.path());
+        *liveview = new;
+        drop(liveview);
+        self.load_page();
+    }
+
+    /// The liveview build's process id.
+    #[allow(dead_code)]
+    pub fn liveview_pid(&self) -> u32 {
+        lock(&self.liveview).0.id()
+    }
+
     /// Load the page again, as a reviewer who reloads the app would: everything on screen is
     /// read from the server again.
     pub fn reload(&self) {
@@ -1933,8 +1931,9 @@ impl Stack {
         self.install_helpers();
     }
 
-    /// The page's own helper functions (`T.*`), installed after every navigation.
-    fn install_helpers(&self) {
+    /// The page's own helper functions (`T.*`), installed after every navigation. (A test installs
+    /// them again to look at the first moment of the toast record.)
+    pub(crate) fn install_helpers(&self) {
         self.tab
             .evaluate(HELPERS_JS, false)
             .expect("the helpers install");
@@ -2604,14 +2603,7 @@ impl Stack {
         // whole-app stack the recorded judgments give those. Each recorded answer is exactly one
         // call on the meter, so the count stays exact: one more is a real call.
         let recorded = match &self._server {
-            Server::InProcess(s) => {
-                s.finder.turns.load(std::sync::atomic::Ordering::SeqCst)
-                    + s.batches
-                        .accepted
-                        .lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner)
-                        .len()
-            }
+            Server::InProcess(s) => s.recorded(),
             Server::Process(_) => 0,
         };
         let usage = get_json(&format!("{}/api/usage", self.server));
@@ -2776,6 +2768,108 @@ fn start_server_process(
     (Killed(server_child), server_port)
 }
 
+/// What a stack's liveview build is started with.
+struct LiveviewRun<'a> {
+    mount: Mount,
+    project: &'a str,
+    /// The port of its page (0 for any free one).
+    port: u16,
+    proxy_port: u16,
+    data_dir: &'a Path,
+    state_dir: &'a Path,
+    logs: &'a Path,
+    work: &'a Path,
+}
+
+/// Start the liveview build, reading the server through the proxy, and wait until it says where
+/// it listens. Returns its process and its page's address.
+fn start_liveview(run: &LiveviewRun) -> (Killed, String) {
+    let lv_log = File::create(run.logs.join("liveview.log")).expect("a log file");
+    let lv_err = File::create(run.logs.join("liveview.err")).expect("a log file");
+    let port = run.port.to_string();
+    let mut liveview = camerata_test_env::offline_command(liveview_binary());
+    match run.mount {
+        Mount::Review | Mount::ReviewStreaming => {
+            liveview.args(["liveview", "--project", run.project, "--port", &port]);
+        }
+        Mount::App => {
+            // The app's build guard compares the server's data folder with its own.
+            liveview
+                .args(["liveview", "--app", "--port", &port])
+                .env("CAMERATA_DATA_DIR", run.data_dir);
+        }
+    }
+    let child = liveview
+        .env("CAMERATA_UNDO_CLOCK_FILE", run.logs.join("undo-clock"))
+        .env("CAMERATA_REVIEW_CLOCK_FILE", run.logs.join("review-clock"))
+        .env(
+            "CAMERATA_BFF_URL",
+            format!("http://127.0.0.1:{}", run.proxy_port),
+        )
+        .env("CAMERATA_NO_KEYCHAIN", "1")
+        // The same state folder as the server, so the app's folder check agrees with it.
+        .env("CAMERATA_STATE_DIR", run.state_dir)
+        .env_remove("ANTHROPIC_API_KEY")
+        .env_remove("OPENROUTER_API_KEY")
+        .env_remove("OPENAI_API_KEY")
+        .current_dir(run.work)
+        .stdout(Stdio::from(lv_log))
+        .stderr(Stdio::from(lv_err))
+        .spawn()
+        .expect("the liveview build starts");
+    let guard = Killed(child);
+    let mut page = String::new();
+    wait_until(
+        "the liveview build to say where it listens",
+        PATIENCE,
+        || {
+            let out = read_log(run.logs, "liveview.log");
+            match out.split("listening on ").nth(1) {
+                Some(rest) if rest.contains('\n') => {
+                    page = rest.lines().next().unwrap_or_default().trim().to_string();
+                    true
+                }
+                _ => false,
+            }
+        },
+    )
+    .unwrap_or_else(|timed_out| {
+        panic!(
+            "the liveview build did not come up ({timed_out}):\n{}{}",
+            read_log(run.logs, "liveview.log"),
+            read_log(run.logs, "liveview.err")
+        )
+    });
+    (guard, page)
+}
+
+/// The watchdog of a stack's own processes (Chrome has its own, for the whole run).
+fn watch_stack(liveview: &Killed, server: &Server, logs: &Path) -> Killed {
+    let mut pids = vec![liveview.0.id()];
+    if let Server::Process(child) = server {
+        pids.push(child.0.id());
+    }
+    watchdog("click-through-watchdog", &pids, &logs.join("no-profile"))
+}
+
+/// Wait until the server on `port` answers its health route.
+fn wait_for_health(port: u16, logs: &Path) {
+    wait_until("the server to answer /api/health", PATIENCE, || {
+        std::net::TcpStream::connect(("127.0.0.1", port)).is_ok()
+            && reqwest_ok(&format!("http://127.0.0.1:{port}/api/health"))
+    })
+    .unwrap_or_else(|timed_out| {
+        panic!(
+            "the server did not come up ({timed_out}):\n{}",
+            read_log(logs, "server.log")
+        )
+    });
+}
+
+fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
 fn reqwest_ok(url: &str) -> bool {
     runtime().block_on(async {
         reqwest::get(url)
@@ -2902,7 +2996,7 @@ if (!window.__recording) {
   const recorded = new WeakMap();
   window.__frames = 0;
   (function frame() { window.__frames += 1; requestAnimationFrame(frame); })();
-  new MutationObserver(() => {
+  const record = () => {
     for (const m of document.querySelectorAll('.toast-msg')) {
       const text = (m.textContent || '').trim();
       if (text && recorded.get(m) !== text) {
@@ -2911,7 +3005,11 @@ if (!window.__recording) {
         if (m.closest('.toast.error')) window.__errorToastsSeen.push(text);
       }
     }
-  }).observe(document.documentElement, { childList: true, subtree: true, characterData: true });
+  };
+  new MutationObserver(record)
+    .observe(document.documentElement, { childList: true, subtree: true, characterData: true });
+  // A toast that is already up changes nothing more, so it is read once here.
+  record();
 }
 window.T = {
   frames: () => window.__frames,

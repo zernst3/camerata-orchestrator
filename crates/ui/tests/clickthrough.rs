@@ -122,6 +122,9 @@ mod inspection_places;
 /// #791: Rescan changes with Also read files that import a changed file ticked.
 #[path = "clickthrough/read_importers.rs"]
 mod read_importers;
+/// #974: a restart of the whole app on the same data folder.
+#[path = "clickthrough/restart.rs"]
+mod restart;
 /// #787: the agent finder's Rule index row in Inspection settings.
 #[path = "clickthrough/rule_index.rs"]
 mod rule_index;

@@ -10,9 +10,8 @@
 //!
 //! The override exists so a process that must not touch the real stores (an end-to-end test, a
 //! sandboxed run) can point the whole store tree at a temporary directory. The tooling
-//! directory (`tool_provisioning::tooling_dir`) deliberately does NOT follow it: those are
-//! shared tool binaries, never client data, and re-provisioning them per sandbox would cost
-//! minutes.
+//! directory (`tool_provisioning::tooling_dir`) follows it too (#1068), so such a process reads
+//! nothing from the machine's own folder; `CAMERATA_TOOLING_DIR` points it at a shared one.
 
 use std::path::PathBuf;
 

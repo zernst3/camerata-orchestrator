@@ -889,6 +889,89 @@ fn a_cargo_test_binary_is_recognised_by_its_location() {
     );
 }
 
+/// #1068: the tooling folder follows the app's data folder rule, so a process given its own data
+/// folder reads no tool from the machine's.
+#[test]
+#[serial_test::serial(process_env)]
+fn the_tooling_folder_follows_the_data_folder_switch() {
+    let data = TempDir::new().unwrap();
+    let _data = camerata_test_env::EnvGuard::set(crate::app_dirs::DATA_DIR_ENV, data.path());
+    let _tooling = camerata_test_env::EnvGuard::remove(TOOLING_DIR_ENV);
+    let expected = data.path().join("camerata").join("tooling");
+    assert_eq!(tooling_dir(), Some(expected.clone()));
+    // Set but empty, or only spaces, is not set.
+    for blank in ["", "  "] {
+        let _blank = camerata_test_env::EnvGuard::set(TOOLING_DIR_ENV, blank);
+        assert_eq!(tooling_dir(), Some(expected.clone()), "{blank:?}");
+    }
+    // The tooling folder's own switch still wins.
+    let own = TempDir::new().unwrap();
+    let _own = camerata_test_env::EnvGuard::set(TOOLING_DIR_ENV, own.path());
+    assert_eq!(tooling_dir().as_deref(), Some(own.path()));
+    // What the test-process guard protects is the machine's own folder, whatever is set.
+    assert_eq!(
+        default_tooling_dir(),
+        dirs::data_dir().map(|d| d.join("camerata").join("tooling"))
+    );
+}
+
+/// `path` (absolute) as a path relative to this process's working folder.
+fn relative_to_the_working_folder(path: &Path) -> PathBuf {
+    let here = std::env::current_dir().unwrap();
+    let up: PathBuf = here.components().skip(1).map(|_| "..").collect();
+    up.join(path.strip_prefix("/").unwrap())
+}
+
+/// A relative folder in either switch is read from Camerata's own working folder, once: a scan
+/// tool runs in the scan mirror and Typst in a folder of its own, so a relative program path
+/// would not be found there, after the model calls are paid for.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn a_tool_under_a_relative_folder_starts_from_another_working_folder() {
+    let root = TempDir::new().unwrap();
+    let relative = relative_to_the_working_folder(root.path());
+    // Deeper than this process's own folder, so the `..`s do not reach the root from there too.
+    let other = TempDir::new().unwrap();
+    let elsewhere = other
+        .path()
+        .join("d/".repeat(relative.components().count()));
+    std::fs::create_dir_all(&elsewhere).unwrap();
+    for (switch, tooling) in [
+        (crate::app_dirs::DATA_DIR_ENV, "camerata/tooling"),
+        (TOOLING_DIR_ENV, "own"),
+    ] {
+        crate::pinned_tools::fixtures::seed_fakes_under_the_real_pins(&root.path().join(tooling))
+            .await;
+        let value = match switch {
+            TOOLING_DIR_ENV => relative.join(tooling),
+            _ => relative.clone(),
+        };
+        let _no_tooling = camerata_test_env::EnvGuard::remove(TOOLING_DIR_ENV);
+        let _switch = camerata_test_env::EnvGuard::set(switch, &value);
+        let env = crate::pinned_tools::ToolEnv::product().unwrap();
+        for program in [
+            env.ensure_ruff().await.unwrap(),
+            crate::pinned_tools::ensure_typst(&env).await.unwrap(),
+        ] {
+            let out = tokio::process::Command::new(&program)
+                .arg("--version")
+                .current_dir(&elsewhere)
+                .output()
+                .await;
+            assert!(
+                out.as_ref().is_ok_and(|o| o.status.success()),
+                "{switch}={}: {} did not start: {out:?}",
+                value.display(),
+                program.display()
+            );
+        }
+        assert!(
+            semgrep_rules_dir(&env.tooling).unwrap().is_absolute(),
+            "{switch}: semgrep's rules are named to a process in another folder too"
+        );
+    }
+}
+
 #[test]
 fn a_test_process_may_write_a_temp_tooling_dir_but_never_the_real_one() {
     let real = Path::new("/home/u/.local/share/camerata/tooling");

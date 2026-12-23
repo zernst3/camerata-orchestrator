@@ -33,8 +33,10 @@ pub async fn ensure_typst(env: &ToolEnv) -> Result<PathBuf, ProvisionError> {
 pub async fn typst_for_report() -> Result<TypstCommand, String> {
     let env = ToolEnv::product()?;
     #[cfg(any(test, feature = "test-support"))]
-    if let Some(command) = test_machine_typst(&env) {
-        return Ok(command);
+    if let Some(command) =
+        test_machine_typst(&env, crate::tool_provisioning::default_tooling_dir()).await
+    {
+        return command;
     }
     typst_for_report_in(&env).await
 }
@@ -55,17 +57,35 @@ pub async fn typst_for_report_in(env: &ToolEnv) -> Result<TypstCommand, String> 
 }
 
 /// TEST BUILDS ONLY (`cfg(test)` or the `test-support` feature, which only dev-dependencies
-/// enable): inside a cargo test binary with no pinned Typst installed, the in-process PDF tests
-/// run the test machine's own `typst`. A test binary may not download
-/// (`crates/cli/tests/no_test_downloads.rs`), and those tests gate on the machine's Typst as they
-/// did before #587. A product build does not contain this function, and even a test build's
-/// spawned `camerata` binary is not a test binary, so it provisions like the product.
+/// enable): inside a cargo test binary with no pinned Typst installed in `env`, the in-process PDF
+/// tests run the test machine's: the one Camerata installed in `machine` (this machine's own
+/// tooling folder, which a test with its own data folder no longer reads, #1068), else the `typst`
+/// on `PATH`. A test binary may not download (`crates/cli/tests/no_test_downloads.rs`), and those
+/// tests gate on the machine's Typst as they did before #587. A product build does not contain
+/// this function, and even a test build's spawned `camerata` binary is not a test binary, so it
+/// provisions like the product.
 #[cfg(any(test, feature = "test-support"))]
-fn test_machine_typst(env: &ToolEnv) -> Option<TypstCommand> {
-    (super::fetch::in_a_test_process() && !env.is_installed(Artifact::Typst)).then(|| {
-        TypstCommand {
+pub(super) async fn test_machine_typst(
+    env: &ToolEnv,
+    machine: Option<PathBuf>,
+) -> Option<Result<TypstCommand, String>> {
+    if !super::fetch::in_a_test_process() || env.is_installed(Artifact::Typst) {
+        return None;
+    }
+    let machine = machine
+        .map(|tooling| {
+            ToolEnv::new(
+                tooling,
+                env.platform,
+                std::sync::Arc::new(super::fetch::OfflineSource),
+            )
+        })
+        .filter(|machine| machine.is_installed(Artifact::Typst));
+    Some(match machine {
+        Some(machine) => typst_for_report_in(&machine).await,
+        None => Ok(TypstCommand {
             program: "typst".into(),
             path_env: None,
-        }
+        }),
     })
 }

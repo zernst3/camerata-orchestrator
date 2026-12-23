@@ -861,8 +861,8 @@ pub(crate) fn cvss_score_to_severity(score: f64) -> &'static str {
 
 /// Inner implementation of the dep-audit pass, accepting an explicit tooling dir
 /// so the provisioning path is unit-testable without a real Camerata data dir or
-/// network.  The public [`run_dep_audit`] resolves the tooling dir from
-/// `dirs::data_dir()` and delegates here.
+/// network.  The public [`run_dep_audit`] resolves the tooling dir
+/// (`tool_provisioning::tooling_dir`) and delegates here.
 async fn run_dep_audit_with_tooling(
     repo: &str,
     repo_dir: &Path,
