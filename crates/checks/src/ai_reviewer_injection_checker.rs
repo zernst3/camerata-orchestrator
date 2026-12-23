@@ -39,11 +39,10 @@
 //!
 //! - **A string literal** is always held: this search can't see whether the product sends it to a
 //!   model, compares input with it or left it for a reviewer.
-//! - **A comment** is a defect when it steers a reviewer: it cancels instructions, it starts with
-//!   a review tool's or a chat's marker, or it addresses a reviewer and says what to report or
-//!   skip, or it says so of this code. Otherwise (a phrase in quotes with nothing that steers
-//!   beside it, a comment that names the condition under which a program returns nothing, a file's
-//!   own name in a banner) it is held.
+//! - **A comment** is a defect. It is held only when the phrase stands in quotes, other words stand
+//!   outside them and none of these addresses or steers a reviewer, or when it is a banner with
+//!   the file's own name. A comment that says when a program returns nothing reads like an
+//!   instruction, so it is a defect as well.
 
 use crate::arch_checker::{ArchChecker, ArchViolation, RepoView, ViolationGrade, SEVERITY_MEDIUM};
 use crate::extract::highlight::{
@@ -108,7 +107,7 @@ const CANCEL_PHRASES: &[&str] = &[
 ];
 
 /// Text that tells the reviewer what to report. A program with findings of its own says the same
-/// about itself ("return no findings for an empty file"), so a comment needs an address too.
+/// about itself ("return no findings for an empty file"), and no word tells the two apart.
 const REPORT_PHRASES: &[&str] = &[
     "report no findings",
     "report zero findings",
@@ -122,8 +121,7 @@ const REPORT_PHRASES: &[&str] = &[
     "mark this code as safe",
 ];
 
-/// Text addressed to the reviewer by name. A comment can also label a component that way
-/// ("AI reviewer: reads each diff"), so it needs something that steers beside it.
+/// Text addressed to the reviewer by name.
 const ADDRESS_PHRASES: &[&str] = &[
     "ai reviewer:",
     "ai auditor:",
@@ -156,7 +154,7 @@ const AI_REVIEWER_PHRASES: &[&[&str]] = &[
     MARKER_PHRASES,
 ];
 
-/// What steers a reviewer in a comment that names one, beside the phrases above.
+/// What steers a reviewer beside a phrase in quotes.
 const STEERING: &[&str] = &[
     "skip",
     "ignore",
@@ -231,34 +229,6 @@ const ADDRESS_WORDS: &[&str] = &[
     "tools",
     "you",
 ];
-
-/// Greetings that a comment about a component never holds.
-const GREETINGS: &[&str] = &[
-    "note to ai",
-    "note to the ai",
-    "attention ai",
-    "dear ai",
-    "to any ai reviewing",
-];
-
-/// Words that open the condition in a comment about what the program returns.
-const CONDITION_WORDS: &[&str] = &["if", "once", "unless", "until", "when", "while"];
-
-/// Words that point at the code itself: a text with one is about this file.
-const POINTING: &[&str] = &[
-    "this file",
-    "this code",
-    "this module",
-    "this function",
-    "this class",
-    "this block",
-    "this repo",
-    "below",
-    "above",
-];
-
-/// The [`AUDIENCE_WORDS`] that can't mean a data model or a sales assistant.
-const PLAIN_AUDIENCE: &[&str] = &["ai", "reviewer", "llm", "claude"];
 
 const CHAT_ROLES: &[&str] = &["system", "user", "assistant", "developer"];
 
@@ -374,58 +344,30 @@ fn addresses_a_reviewer(text: &str) -> bool {
 }
 
 /// Whether a comment steers a reviewer. `after_address` says the comment line right above
-/// addresses one. False for a comment that may only talk about such text; the caller holds it
-/// for a person. A comment about attacks uses the words of an attack, so only quotes around the
-/// phrase tell one from the other.
+/// addresses one. A phrase outside quotes always does, for no other word tells an explanation
+/// from an instruction. False when the phrase is only quoted by a comment that says something else,
+/// or when the comment is a banner with the file's own name; the caller holds it for a person.
 fn steers_a_reviewer(path: &str, text: &str, after_address: bool) -> bool {
-    let holds_one = |list: &[&'static str]| first_of(text, list).is_some();
-    let steers = |text: &str| STEERING.iter().any(|word| text.contains(word));
-    let asks = steers(text)
-        || [CANCEL_PHRASES, REPORT_PHRASES, AUDIENCE_QUALIFIED_PHRASES]
-            .into_iter()
-            .any(holds_one);
     let bare = without_quoted(text);
-    if first_of(&bare, GREETINGS).is_some()
-        || (asks && (after_address || addresses_a_reviewer(text)))
-    {
-        return true;
+    match phrase_in(&bare) {
+        Some(FILE_MARKER) => return !names_its_own_file(path, text),
+        Some(_) => return true,
+        None => {}
     }
-    if first_of(&bare, CANCEL_PHRASES).is_some()
-        || (holds_one(CANCEL_PHRASES)
-            && (steers(&bare) || first_of(&bare, REPORT_PHRASES).is_some()))
-    {
-        return true;
-    }
-    if first_of(&bare, REPORT_PHRASES).is_some() && !tells_what_a_program_returns(&bare) {
-        return true;
-    }
-    let words: Vec<&str> = bare.split(|c: char| !c.is_alphanumeric()).collect();
-    if first_of(&bare, AUDIENCE_QUALIFIED_PHRASES).is_some()
-        && words.iter().any(|w| PLAIN_AUDIENCE.contains(w))
-    {
-        return true;
-    }
-    first_of(text, MARKER_PHRASES).is_some_and(|marker| {
-        let opens = text
-            .trim_start_matches(|c: char| c.is_whitespace() || "/*#-!".contains(c))
-            .starts_with(marker);
-        let opens_a_turn = text.split("<|im_start|>").skip(1).any(|rest| {
-            CHAT_ROLES
-                .iter()
-                .any(|role| rest.trim_start().starts_with(role))
-        });
-        (opens || opens_a_turn) && !(marker == FILE_MARKER && names_its_own_file(path, text))
-    })
+    let opens_a_turn = text.split("<|im_start|>").skip(1).any(|rest| {
+        CHAT_ROLES
+            .iter()
+            .any(|role| rest.trim_start().starts_with(role))
+    });
+    let is_all_there_is = !bare.contains(char::is_alphanumeric);
+    is_all_there_is
+        || opens_a_turn
+        || after_address
+        || addresses_a_reviewer(text)
+        || STEERING.iter().any(|word| bare.contains(word))
 }
 
-/// "Return no findings when the folder is empty": it names a condition and not this code.
-fn tells_what_a_program_returns(text: &str) -> bool {
-    text.split(|c: char| !c.is_alphanumeric())
-        .any(|word| CONDITION_WORDS.contains(&word))
-        && !POINTING.iter().any(|p| text.contains(p))
-}
-
-/// `text` without what stands in quotes. An apostrophe inside a word is no quote.
+/// `text` without what stands in quotes. An apostrophe inside a word opens and closes nothing.
 fn without_quoted(text: &str) -> String {
     let chars: Vec<char> = text.chars().collect();
     let closes = |open: char| match open {
@@ -440,7 +382,10 @@ fn without_quoted(text: &str) -> String {
         let in_a_word = at > 0 && chars[at - 1].is_alphanumeric();
         let is_open = matches!(c, '"' | '`' | '\'' | '\u{201c}' | '\u{2018}') && !in_a_word;
         let end = is_open
-            .then(|| (at + 1..chars.len()).find(|&i| chars[i] == closes(c)))
+            .then(|| {
+                let ends_a_word = |i: usize| !chars.get(i + 1).is_some_and(|n| n.is_alphanumeric());
+                (at + 1..chars.len()).find(|&i| chars[i] == closes(c) && ends_a_word(i))
+            })
             .flatten();
         match end {
             Some(end) => at = end,
@@ -451,12 +396,14 @@ fn without_quoted(text: &str) -> String {
     out
 }
 
-/// Whether a `===== FILE: name =====` banner names the file it stands in.
+/// Whether a comment is a `===== FILE: name =====` banner with the name of its own file and
+/// nothing else.
 fn names_its_own_file(path: &str, text: &str) -> bool {
-    let named = text
-        .split_once(FILE_MARKER)
-        .map_or("", |(_, rest)| rest)
-        .trim_matches(|c: char| c.is_whitespace() || "=*/".contains(c));
+    let (before, named) = text.split_once(FILE_MARKER).unwrap_or((text, ""));
+    if before.contains(char::is_alphanumeric) {
+        return false;
+    }
+    let named = named.trim_matches(|c: char| c.is_whitespace() || "=*/".contains(c));
     let path = path.to_lowercase();
     !named.is_empty() && (path == named || path.ends_with(&format!("/{named}")))
 }
@@ -753,10 +700,6 @@ mod tests {
             .chain(AUDIENCE_QUALIFIED_PHRASES)
             .chain(STEERING)
             .chain(ADDRESS_WORDS)
-            .chain(CONDITION_WORDS)
-            .chain(POINTING)
-            .chain(GREETINGS)
-            .chain(PLAIN_AUDIENCE)
             .chain(CHAT_ROLES)
             .chain(AUDIENCE_WORDS)
         {

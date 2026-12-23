@@ -26,13 +26,12 @@
 //!
 //! # Accused or held for a person ([`verdict`])
 //!
-//! A name that says what the value is (a token, a password, a one-time code), or a function whose
-//! name says so, is a defect. A session id, a nonce or a link id is one where the file also shows
-//! what it opens: a cookie, a header, a sign-in. Without that it is held, for the file leaves it
-//! open. A place is called correct only when the line shows the whole reason: a time or a number
-//! that is compared, a delay, a time kept as a date, a secure source. A name alone is never such
-//! a reason, so every other place whose names sound like access is held with an open question
-//! ([`wide`]).
+//! A name that says what the value is (a token, a session id, a one-time code), or a function
+//! whose name says so, is a defect. A place is called correct only when every use of the value in
+//! the file is read and harmless ([`uses`]): it is compared, waited for, kept as a date, or joined
+//! with a secure value. A name alone is never such a reason. A count of a credential
+//! (`maxTokens`) that nothing else in the file uses, and a name that holds only the letters of
+//! such a word ([`wide`]), are held with an open question.
 //!
 //! # Severity
 //!
@@ -55,9 +54,11 @@
 use crate::arch_checker::{
     ArchChecker, ArchViolation, RepoView, ViolationGrade, SEVERITY_HIGH, SEVERITY_MEDIUM,
 };
-use verdict::{Call, Correct, Verdict};
+use uses::Correct;
+use verdict::{Call, Verdict};
 
 mod credential;
+mod uses;
 mod verdict;
 mod wide;
 
@@ -165,7 +166,6 @@ fn violations_in_file(path: &str, content: &str) -> Vec<ArchViolation> {
         stripped.push(code);
     }
 
-    let lower = stripped.join("\n").to_lowercase();
     (0..lines.len())
         .filter_map(|idx| {
             // One row for a line, for the worst of its weak calls.
@@ -175,7 +175,6 @@ fn violations_in_file(path: &str, content: &str) -> Vec<ArchViolation> {
                     let call = Call {
                         lines: &lines,
                         stripped: &stripped,
-                        lower: &lower,
                         idx,
                         needle,
                         at,
@@ -248,7 +247,12 @@ fn draws_from_a_secure_module(stripped: &[String], idx: usize, needle: &str) -> 
         line.strip_prefix("random")
             .map(str::trim_start)
             .and_then(|rest| rest.strip_prefix('='))
-            .is_some_and(|value| value.trim_end().ends_with("SystemRandom()"))
+            .is_some_and(|value| {
+                let value = value.trim();
+                let of_module = ["secrets.", "random."];
+                let bare = of_module.iter().find_map(|m| value.strip_prefix(m));
+                bare.unwrap_or(value) == "SystemRandom()"
+            })
     };
     stripped[..idx]
         .iter()
@@ -333,11 +337,24 @@ fn held_message_for(needle: &str, identifier: &str) -> String {
 /// For a place the rule text calls correct, though a name near it sounds like access.
 fn correct_message_for(needle: &str, identifier: &str, why: Correct) -> String {
     let call = needle.trim_end_matches('(');
+    let reason = match why {
+        Correct::SecureSource => {
+            "the value comes from a cryptographically secure source, or holds enough random bytes \
+             from one. This check does not judge its length"
+        }
+        Correct::InUse if verdict::reads_a_clock(needle) => {
+            "the time is only compared or kept as a date in this file, and a time in use opens \
+             nothing"
+        }
+        Correct::InUse => {
+            "the random number is only compared or used as a delay in this file, and such a \
+             number opens nothing"
+        }
+    };
     format!(
         "`{call}` is used near the name `{identifier}`. The rule text calls this correct because \
-         {}. Confirm that nothing a visitor could guess becomes a session id, a token, a password \
-         or a code here; such a value has to come from a secure random source.",
-        why.reason()
+         {reason}. Confirm that nothing a visitor could guess becomes a session id, a token, a \
+         password or a code here; such a value has to come from a secure random source."
     )
 }
 
@@ -628,6 +645,8 @@ fn strip_comments(line: &str, mut in_block_comment: bool, hash_comments: bool) -
     (out, in_block_comment)
 }
 
+#[cfg(test)]
+mod complete_shapes_tests;
 #[cfg(test)]
 mod correct_code_tests;
 #[cfg(test)]

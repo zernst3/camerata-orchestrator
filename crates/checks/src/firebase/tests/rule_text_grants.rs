@@ -2,7 +2,7 @@
 //! the reason, and look-alikes of it still fire.
 
 use super::{files, firestore, of, rtdb, run, said, storage};
-use crate::arch_checker::{ArchViolation, ViolationGrade};
+use crate::arch_checker::ArchViolation;
 use crate::firebase::{
     RULE_AUTH_ONLY, RULE_OPEN, RULE_RECURSIVE_WILDCARD, RULE_RTDB_OPEN, RULE_STORAGE_OPEN,
     RULE_TEST_MODE,
@@ -82,44 +82,29 @@ fn a_date_that_has_passed_ends_only_its_own_alternative() {
     );
 }
 
+/// Firebase's reference for Storage rules: `create` "applies to writes to file contents", `update`
+/// to the metadata of a file that is there. So an upload may replace a file under the same name.
 #[test]
-fn an_upload_that_replaces_nothing_is_held() {
-    for path in ["/inbox/{file}", "/{all=**}", "/public/{file}"] {
-        let body = format!("    match {path} {{ allow create: if request.auth != null; }}");
-        assert_eq!(
-            said(&run(&storage(&body)), RULE_STORAGE_OPEN),
-            "held",
-            "{path}"
-        );
-    }
-}
-
-#[test]
-fn an_upload_that_may_replace_or_comes_from_anyone_still_fires() {
+fn an_upload_by_every_account_may_replace_the_files_of_others() {
     for allow in [
+        "allow create: if request.auth != null;",
+        "allow create: if request.auth != null; allow update, delete: if false;",
+        "allow create: if request.auth.uid != null && isOk();",
+        "allow read, create: if request.auth != null;",
         "allow write: if request.auth != null;",
         "allow create, update: if request.auth != null;",
         "allow create, delete: if request.auth != null;",
         "allow create: if true;",
         "allow create: if request.auth != null || isOk();",
     ] {
-        let body = format!("{OK}    match /inbox/{{file}} {{ {allow} }}");
-        assert_eq!(
-            said(&run(&storage(&body)), RULE_STORAGE_OPEN),
-            "high",
-            "{allow}"
-        );
-    }
-    // The held upload takes nothing from the read or the delete beside it.
-    for allow in [
-        "allow read, create: if request.auth != null;",
-        "allow create: if request.auth != null; allow read: if request.auth != null;",
-    ] {
-        let all = run(&storage(&format!("    match /{{all=**}} {{ {allow} }}")));
-        let read = of(&all, RULE_STORAGE_OPEN)
-            .iter()
-            .any(|v| v.grade == ViolationGrade::Defect && v.severity == "medium");
-        assert!(read, "{allow}: {all:#?}");
+        for path in ["/inbox/{file}", "/{folder}/{file}"] {
+            let body = format!("{OK}    match {path} {{ {allow} }}");
+            assert_eq!(
+                said(&run(&storage(&body)), RULE_STORAGE_OPEN),
+                "high",
+                "{path} {allow}"
+            );
+        }
     }
 }
 
@@ -172,7 +157,7 @@ fn a_narrower_rule_that_asks_for_more_is_overridden() {
             "{condition}"
         );
     }
-    // An upload that would be held alone overrides a stricter rule.
+    // An upload overrides a stricter rule as well.
     let all = run(&storage("    match /{all=**} { allow create: if request.auth != null; }\n    match /private/{f} { allow create: if false; }"));
     assert_eq!(said(&all, RULE_RECURSIVE_WILDCARD), "high");
     // Under a wildcard for everyone, every condition asks for more.

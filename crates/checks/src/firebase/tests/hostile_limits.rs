@@ -1,11 +1,11 @@
 //! Conditions that look like a limit on the caller and are none. Each keeps the grade of the same
 //! rule without them. Their certain counterparts are held with the whole reason.
 
-use super::{firestore, of, run, said, storage};
+use super::{firestore, of, run, said};
 use crate::arch_checker::ViolationGrade;
 use crate::firebase::{
     RULE_ADMIN_CLAIMS, RULE_AUTH_ONLY, RULE_FIELD_VALIDATION, RULE_OWNERSHIP,
-    RULE_RECURSIVE_WILDCARD, RULE_STORAGE_OPEN,
+    RULE_RECURSIVE_WILDCARD,
 };
 
 const ME: &str = "get(/databases/$(database)/documents/people/$(request.auth.uid)).data";
@@ -93,9 +93,6 @@ fn a_role_that_only_a_server_or_an_admin_can_give_is_held() {
         "request.auth.token.email == 'boss@example.com' && request.auth.token.email_verified == true",
         "request.auth.token.email in ['a@example.com', 'b@example.com'] && request.auth.token.email_verified",
         "exists(/databases/$(database)/documents/admins/$(request.auth.uid))",
-        "resource.data.roles[request.auth.uid] == 'editor'",
-        "resource.data.roles[request.auth.uid] in ['owner', 'editor']",
-        "resource.data.members[request.auth.uid] != null",
     ] {
         assert_eq!(ownership(check, ""), "held", "{check}");
     }
@@ -113,13 +110,43 @@ fn a_role_that_only_a_server_or_an_admin_can_give_is_held() {
     }
 }
 
+/// The roles stand in the document that is updated, and the file does not show who fills them.
 #[test]
-fn a_role_in_a_document_that_others_may_change_is_no_limit() {
-    let check = "resource.data.roles[request.auth.uid] == 'editor'";
-    let writer = "match /cards/{c} { allow update: if request.auth.uid in resource.data.viewers; }";
-    assert_eq!(ownership(check, writer), "high");
-    let writer = "match /cards/{c} { allow update: if request.auth.uid == resource.data.author; }";
-    assert_eq!(ownership(check, writer), "held");
+fn a_role_in_the_updated_document_is_no_limit() {
+    for check in [
+        "resource.data.roles[request.auth.uid] == 'editor'",
+        "resource.data.roles[request.auth.uid] in ['owner', 'editor']",
+        "resource.data.members[request.auth.uid] != null",
+    ] {
+        for writer in [
+            "",
+            "match /cards/{c} { allow update: if request.auth.uid in resource.data.viewers; }",
+            "match /cards/{c} { allow update: if request.auth.uid == resource.data.author; }",
+            "match /cards/{c} { allow update: if request.auth.uid == resource.data.invitee; }",
+            "match /cards/{c} { allow update: if resource.data.requestedBy == request.auth.uid; }",
+        ] {
+            assert_eq!(ownership(check, writer), "high", "{check} {writer}");
+        }
+    }
+}
+
+/// A value of another type is another value, and the grant may still take it.
+#[test]
+fn a_refusal_of_one_value_leaves_the_others_open() {
+    let writer = |limit: &str| {
+        format!("allow write: if request.auth.uid == id && request.resource.data.{limit};")
+    };
+    for (field, value, limit) in [
+        ("isAdmin", "true", "isAdmin != 'true'"),
+        ("isAdmin", "true", "isAdmin != \"true\""),
+        ("role", "'admin'", "role != 'admin'"),
+        ("suspended", "false", "get('suspended', true) != 'false'"),
+    ] {
+        assert_eq!(admin(&writer(limit), field, value), "high", "{limit}");
+    }
+    // Here the role is a list.
+    let list = format!("    match /people/{{id}} {{ {} }}\n    match /reports/{{r}} {{ allow read: if 'admin' in {ME}.role; }}", writer("role != 'admin'"));
+    assert_eq!(said(&run(&firestore(&list)), RULE_ADMIN_CLAIMS), "high");
 }
 
 /// The grant of the last line reads `field` of the caller's own document, beside `writer`.
@@ -228,49 +255,6 @@ fn a_wildcard_for_every_account_is_a_defect_beside_any_narrower_rule() {
     assert!(wide
         .iter()
         .any(|v| v.line == 4 && v.grade == ViolationGrade::Defect && v.severity == "high"));
-}
-
-#[test]
-fn an_upload_is_held_only_while_nobody_else_may_replace_the_file() {
-    let upload = "match /inbox/{f} { allow create: if request.auth != null; }";
-    let first = |more: &str| {
-        let all = run(&storage(&format!("    {upload}\n    {more}")));
-        let row = all
-            .iter()
-            .find(|v| v.rule_id == RULE_STORAGE_OPEN && v.line == 4);
-        let row = row.unwrap_or_else(|| panic!("{more}: {all:#?}"));
-        (
-            row.grade,
-            row.severity,
-            row.message.contains("calls this correct"),
-        )
-    };
-    for safe in [
-        "",
-        "match /inbox/{f} { allow update, delete: if false; }",
-        "match /users/{u}/{f} { allow write: if request.auth.uid == u; }",
-        "match /inbox/{f} { allow read: if request.auth != null; }",
-        "match /inbox/{f} { allow delete: if resource.metadata.owner == request.auth.uid; }",
-    ] {
-        assert_eq!(
-            first(safe),
-            (ViolationGrade::Review, "medium", true),
-            "{safe}"
-        );
-    }
-    for open in [
-        "match /inbox/{f} { allow update: if request.auth != null; }",
-        "match /inbox/{f} { allow delete: if request.resource.size < 5; }",
-        "match /inbox/{f} { allow update: if request.resource.metadata.owner == request.auth.uid; }",
-        "match /{all=**} { allow write: if request.resource.contentType == 'image/png'; }",
-        "match /{folder}/{f} { allow update: if request.auth.token.email_verified == true; }",
-    ] {
-        assert_eq!(
-            first(open),
-            (ViolationGrade::Defect, "high", false),
-            "{open}"
-        );
-    }
 }
 
 #[test]

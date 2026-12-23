@@ -26,30 +26,21 @@ const INTEREST_GLOBS: &[&str] = &[
     "**/*.mjs",
     "**/*.cjs",
     "**/*.dart",
-    "**/*.py",
-    "**/*.kt",
-    "**/*.java",
-    "**/*.swift",
-    "**/*.go",
 ];
 
-/// The calls that connect a client to the emulator of a service with rules, and the setting that
-/// connects a server or another library.
-const EMULATORS: &[(RulesKind, &[&str], &str)] = &[
+/// The calls that connect a client to the emulator of a service with rules.
+const EMULATORS: &[(RulesKind, &[&str])] = &[
     (
         RulesKind::Firestore,
         &["connectFirestoreEmulator(", "useFirestoreEmulator("],
-        "FIRESTORE_EMULATOR_HOST",
     ),
     (
         RulesKind::Rtdb,
         &["connectDatabaseEmulator(", "useDatabaseEmulator("],
-        "FIREBASE_DATABASE_EMULATOR_HOST",
     ),
     (
         RulesKind::Storage,
         &["connectStorageEmulator(", "useStorageEmulator("],
-        "FIREBASE_STORAGE_EMULATOR_HOST",
     ),
 ];
 
@@ -57,8 +48,9 @@ const EMULATORS: &[(RulesKind, &[&str], &str)] = &[
 const TESTING_LIBRARIES: &[&str] = &["@firebase/rules-unit-testing", "@firebase/testing"];
 
 /// A test runs a client against the emulator of a service in `kinds` without the library of
-/// Firebase. What it covers is for the reviewer. The setting alone also serves the Admin SDK, which
-/// passes every rule, so it counts only beside an expected refusal.
+/// Firebase and expects a refusal. What it covers is for the reviewer. The emulator alone serves
+/// tests of the app, and the setting `FIRESTORE_EMULATOR_HOST` serves the Admin SDK, which passes
+/// every rule, so neither of them counts.
 fn may_test_rules(files: &[(String, String)], kinds: &[RulesKind]) -> bool {
     files.iter().any(|(path, content)| {
         let mut folders = path.split('/');
@@ -79,12 +71,11 @@ fn may_test_rules(files: &[(String, String)], kinds: &[RulesKind]) -> bool {
             .collect();
         let lower = code.to_ascii_lowercase().replace('_', "-");
         let refusal = lower.contains("permission-denied") || lower.contains("permissiondenied");
-        EMULATORS
-            .iter()
-            .filter(|(kind, ..)| kinds.contains(kind))
-            .any(|(_, calls, setting)| {
-                calls.iter().any(|call| code.contains(call)) || (refusal && code.contains(setting))
-            })
+        refusal
+            && EMULATORS
+                .iter()
+                .filter(|(kind, _)| kinds.contains(kind))
+                .any(|(_, calls)| calls.iter().any(|call| code.contains(call)))
     })
 }
 
@@ -164,7 +155,7 @@ impl ArchChecker for FirebaseRulesTestsChecker {
             let why = "the rules refuse everything, so there is no access to test";
             message = format!("{} {message}", held(why));
         } else if may_test {
-            message.push_str(" Tests in this repo do run against the emulator without that library. If they exercise the rules, no change is needed.");
+            message.push_str(" A test in this repo does run a client against the emulator without that library and expects a refusal. If it exercises the rules, no change is needed.");
         }
         for doubt in doubts {
             message.push(' ');

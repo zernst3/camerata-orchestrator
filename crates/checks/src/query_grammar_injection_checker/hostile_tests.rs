@@ -103,8 +103,8 @@ fn a_line_that_only_names_the_value_is_no_check() {
 }
 
 #[test]
-fn a_check_that_stops_other_values_leaves_the_place_open() {
-    assert_open(&[
+fn a_check_against_a_list_or_a_function_that_the_file_does_not_show_is_no_check() {
+    assert_high_defects(&[
         ("a.ts", "const q = req.query.q;\nif (!KNOWN.has(q)) return bad();\ndb.or(`name.eq.${q}`);\n"),
         ("a.ts", "const q = req.query.q;\nif (!KNOWN.includes(q)) {\n  throw new Error('no');\n}\ndb.or(`name.eq.${q}`);\n"),
         ("a.ts", "const q = req.query.q;\nif (KNOWN.includes(q)) {\n  db.or(`name.eq.${q}`);\n}\n"),
@@ -119,11 +119,8 @@ fn a_name_that_says_escape_is_no_proof() {
     assert_high_defects(&[
         ("a.js", "const escapeLdap = (s) => s;\nclient.search(b, { filter: `(cn=${escapeLdap(req.body.name)})` });\n"),
         ("a.js", "import { escapeHtml } from './html';\nclient.search(b, { filter: `(cn=${escapeHtml(req.body.name)})` });\n"),
+        ("a.js", "import { escapeFilter } from './ldap';\nclient.search(b, { filter: `(cn=${escapeFilter(req.body.name)})` });\n"),
     ]);
-    assert_open(&[(
-        "a.js",
-        "import { escapeFilter } from './ldap';\nclient.search(b, { filter: `(cn=${escapeFilter(req.body.name)})` });\n",
-    )]);
 }
 
 #[test]
@@ -189,19 +186,9 @@ fn a_replacement_that_leaves_the_separators_is_no_check() {
             "a.py",
             "q = re.sub(r'\\s+', ' ', request.args['q'])\nrows = db.or_('name.eq.' + q)\n",
         ),
-    ]);
-    assert_open(&[
         (
             "a.ts",
             "db.or(`name.eq.${req.query.q.replace(/[,()]/g, '')}`);\n",
-        ),
-        (
-            "a.ts",
-            "db.or(`name.eq.${req.query.q.replace(/[^a-z0-9]/gi, '')}`);\n",
-        ),
-        (
-            "a.py",
-            "q = re.sub(r'[^a-z]', '', request.args['q'])\nrows = db.or_('name.eq.' + q)\n",
         ),
     ]);
 }
@@ -216,16 +203,11 @@ fn input_from_a_loop_a_callback_or_a_second_declaration_is_followed() {
         ("a.ts", "const ids = req.body.ids;\nconst all = ids.map((id) => {\n  return db.or(`id.eq.${id}`);\n});\n"),
         ("a.ts", "(req.body.ids || []).forEach(id => db.or(`id.eq.${id}`));\n"),
         ("a.py", "for term in request.json['terms']:\n    db.or_('title.eq.' + term)\n"),
+        ("a.ts", "const id = 5;\nitems.map((id) => db.or(`id.eq.${id}`));\n"),
+        ("a.ts", "const id = 5;\nconst find = (id) => db.or(`id.eq.${id}`);\n"),
     ]);
     assert_open(&[
-        (
-            "a.ts",
-            "const id = 5;\nitems.map((id) => db.or(`id.eq.${id}`));\n",
-        ),
-        (
-            "a.ts",
-            "const id = 5;\nconst find = (id) => db.or(`id.eq.${id}`);\n",
-        ),
+        ("a.ts", "const find = (id) => db.or(`id.eq.${id}`);\n"),
         (
             "a.ts",
             "for (const id of ids) {\n  db.or(`id.eq.${id}`);\n}\n",

@@ -69,16 +69,19 @@ fn a_secure_source_is_held_as_correct() {
     );
 }
 
+/// The rule text leaves some of these open. A name or a list says nothing certain, so they keep the
+/// grade that the words of the name give them.
 #[test]
-fn a_value_whose_use_the_code_does_not_show_is_held() {
+fn a_value_whose_use_the_code_does_not_show_is_a_defect() {
     assert_all(
-        ViolationGrade::Review,
+        ViolationGrade::Defect,
         &[
             (
                 "src/analytics.ts",
                 "const sessionId = Math.random().toString(36).slice(2);\n",
             ),
             ("a.ts", "const nonce = Math.random().toString(36);\n"),
+            ("a.ts", "const nonce = Date.now();\n"),
             ("a.py", "sampled_tokens = random.sample(corpus, 10)\n"),
             ("a.py", "next_token = random.choice(vocabulary)\n"),
             (
@@ -86,30 +89,32 @@ fn a_value_whose_use_the_code_does_not_show_is_held() {
                 "const token = tokens[Math.floor(Math.random() * tokens.length)];\n",
             ),
             ("a.ts", "const token = await loadToken(Date.now());\n"),
+            ("a.ts", "async function refreshToken() {\n  console.log(`token refreshed at ${Date.now()}`);\n}\n"),
+            ("a.ts", "this.tokens = Math.min(this.cap, this.tokens + (Date.now() - this.last) * this.rate);\n"),
         ],
     );
-    let v = rows("a.ts", "const sessionId = Math.random().toString(36);\n");
-    assert!(v[0].message.contains("opens nothing"), "{}", v[0].message);
-    assert!(!v[0].message.contains("credential"), "{}", v[0].message);
 }
 
-// A name that speaks of a count or of something that is no credential is no proof, so the place is
-// held with an open question and never called correct.
+// A name that only holds the letters of a word for access, or measures a credential and is used
+// nowhere, is no proof either way: the place is held with an open question.
 #[test]
 fn a_name_that_speaks_of_another_use_leaves_the_place_open() {
     let samples = [
-        ("a.py", "def create_token(user):\n    now = time.time()\n    payload = {\"sub\": user.id, \"iat\": now, \"exp\": now + 900}\n    return jwt.encode(payload, KEY)\n"),
-        ("a.ts", "async function refreshToken() {\n  console.log(`token refreshed at ${Date.now()}`);\n}\n"),
-        ("a.ts", "this.tokens = Math.min(this.cap, this.tokens + (Date.now() - this.last) * this.rate);\n"),
-        ("a.ts", "const nonce = Date.now();\n"),
-        ("a.ts", "const tokenCount = Math.floor(Math.random() * 100);\n"),
+        (
+            "a.ts",
+            "const tokenCount = Math.floor(Math.random() * 100);\n",
+        ),
         ("a.ts", "const hotPixel = Math.random();\n"),
         ("a.ts", "const sharedGridOffset = Math.random();\n"),
-        ("a.ts", "const accessibilityId = Math.random().toString(36);\n"),
+        (
+            "a.ts",
+            "const accessibilityId = Math.random().toString(36);\n",
+        ),
     ];
     assert_all(ViolationGrade::Review, &samples);
     for (path, content) in &samples {
         let message = &rows(path, content)[0].message;
+        assert!(message.contains("opens nothing"), "{message}");
         assert!(
             !message.contains("calls this correct"),
             "{content}\n{message}"

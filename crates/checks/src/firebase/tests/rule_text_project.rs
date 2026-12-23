@@ -156,19 +156,9 @@ fn tests_with_another_library_are_for_a_reviewer() {
             "tests/rules.test.ts",
             "connectFirestoreEmulator(db, 'localhost', 8080);\nawait expect(getDoc(x)).rejects.toThrow(/PERMISSION_DENIED/);\n",
         ),
-        (
-            "tests/test_rules.py",
-            "HOST = os.environ['FIRESTORE_EMULATOR_HOST']\nassert r.status == 'PERMISSION_DENIED'\n",
-        ),
     ] {
         assert_eq!(rules_tests("allow read;", SHUT_NODE, &[(path, test)]), "review", "{path}");
     }
-    // The emulator without a refusal may test the app and not the rules.
-    let app = [(
-        "tests/a.test.ts",
-        "connectFirestoreEmulator(db, 'localhost', 8080);\n",
-    )];
-    assert_eq!(rules_tests("allow read;", SHUT_NODE, &app), "review");
 }
 
 #[test]
@@ -179,8 +169,16 @@ fn code_that_only_looks_like_a_test_of_the_rules_does_not_count() {
     let comment = format!("// connectFirestoreEmulator(db, 'localhost', 8080);\n{refusal}");
     // The Admin SDK passes every rule, also in the emulator.
     let server = "import admin from 'firebase-admin';\nprocess.env.FIRESTORE_EMULATOR_HOST = 'localhost:8080';\n";
+    // A function that refuses, tested with the Admin SDK.
+    let function = format!("{server}{refusal}");
     for (path, text) in [
         ("src/firebase.ts", source.as_str()),
+        // The emulator without a refusal tests the app and not the rules.
+        (
+            "tests/a.test.ts",
+            "connectFirestoreEmulator(db, 'localhost', 8080);\n",
+        ),
+        ("tests/functions.test.ts", &function),
         ("tests/login.test.ts", &sign_in),
         ("tests/rules.test.ts", &comment),
         ("tests/orders.test.ts", server),

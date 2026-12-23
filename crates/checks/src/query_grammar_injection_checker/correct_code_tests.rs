@@ -73,19 +73,33 @@ fn sql_text_is_held_for_the_sql_rule() {
 fn a_value_the_file_does_not_explain_is_held() {
     assert_all(
         ViolationGrade::Review,
+        &[(
+            "a.ts",
+            "export function list(term: string) {\n  return q.or(`name.ilike.%${term}%`);\n}\n",
+        )],
+    );
+    let v = rows("a.ts", "q.or(`name.ilike.%${term}%`);\n");
+    assert!(v[0].message.contains("does not show"), "{}", v[0].message);
+}
+
+/// The rule text would call some of these correct. The check or the name is not read whole here, so
+/// they keep the grade of an unchecked value.
+#[test]
+fn a_check_that_this_file_does_not_show_whole_is_a_defect() {
+    assert_all(
+        ViolationGrade::Defect,
         &[
-            ("a.ts", "export function list(term: string) {\n  return q.or(`name.ilike.%${term}%`);\n}\n"),
-            // Another function's variable of the same name is not this one.
+            // Another function's variable of the same name may be what goes in.
             ("a.ts", "function a(req) {\n  const term = req.query.q;\n}\nfunction b(term) {\n  return q.or(`name.ilike.%${term}%`);\n}\n"),
             ("a.ts", "const id = req.query.id;\nif (!UUID.test(id)) return bad();\nq.or(`a.eq.${id},b.eq.${id}`);\n"),
             ("a.ts", "const { status } = Query.parse(req.query);\nq.or(`status.eq.${status},open.eq.true`);\n"),
             ("a.ts", "const status = req.query.status;\nif (!STATUSES.includes(status)) return bad();\nq.or(`status.eq.${status},open.eq.true`);\n"),
+            ("a.ts", "q.or(`${COLUMNS[req.query.sort]}.eq.1`);\n"),
+            ("a.ts", "const id = isUuid(req.query.id) ? req.query.id : null;\nq.or(`a.eq.${id}`);\n"),
             // The filter of another library.
             ("a.ts", "$('li').filter(`.${req.query.tab}`);\n"),
         ],
     );
-    let v = rows("a.ts", "q.or(`name.ilike.%${term}%`);\n");
-    assert!(v[0].message.contains("does not show"), "{}", v[0].message);
 }
 
 #[test]

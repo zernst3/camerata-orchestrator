@@ -10,12 +10,10 @@ use std::collections::BTreeSet;
 
 use chrono::NaiveDate;
 
-use super::caller_limits::{owner_or_nobody, touches};
 use super::grants::{
     changes_data, covers, creates, finding, join_words, long_date, overlap, reads, severity_rank,
     short_phrase, verbs, write_verbs, Grant, Site,
 };
-use super::held;
 use super::{
     RULE_AUTH_ONLY, RULE_OPEN, RULE_RECURSIVE_WILDCARD, RULE_STORAGE_OPEN, RULE_TEST_MODE,
 };
@@ -100,21 +98,6 @@ pub(crate) fn facts(site: &Site<'_>, breadth: Breadth) -> Facts {
     Facts { write, read }
 }
 
-/// A Storage upload by signed-in users that can't replace or delete a stored file, here or through
-/// another rule. The Storage rule calls it correct, so it is held.
-fn only_uploads(site: &Site<'_>, all: &[Site<'_>], breadth: Breadth) -> bool {
-    let methods = &site.allow.methods;
-    breadth == Breadth::AuthOnly
-        && site.file.service == Service::Storage
-        && creates(methods)
-        && !changes_data(methods)
-        && all
-            .iter()
-            .filter(|s| s.file.path == site.file.path && touches(s, &site.block.effective_path))
-            .filter(|s| changes_data(&s.allow.methods))
-            .all(owner_or_nobody)
-}
-
 /// The strongest write-side severity among `sites` that share this site's block, or sit in an
 /// ancestor recursive-wildcard block covering it.
 fn covering_write_rank(site: &Site<'_>, all: &[Site<'_>], breadth: Breadth) -> u8 {
@@ -135,7 +118,6 @@ fn covering_write_rank(site: &Site<'_>, all: &[Site<'_>], breadth: Breadth) -> u
                     })
                 ) && covers(&s.block.effective_path, &site.block.effective_path, v2))
         })
-        .filter(|s| !only_uploads(s, all, breadth))
         .filter_map(|s| facts(s, breadth).write)
         .map(|(severity, _)| severity_rank(severity))
         .max()
@@ -254,11 +236,7 @@ fn breadth_rule(
         if site.grant != wanted || &site.file.service != service || is_owned(owned, site) {
             continue;
         }
-        let mut f = facts(site, breadth);
-        let uploads = only_uploads(site, sites, breadth);
-        if uploads {
-            f.write = Some((SEVERITY_MEDIUM, ViolationGrade::Review));
-        }
+        let f = facts(site, breadth);
         let object = Some(site.display_path());
         let words = Words {
             where_: site.whereabouts(site.allow.line),
@@ -268,17 +246,11 @@ fn breadth_rule(
         };
         let write_rank = f.write.map(|(severity, _)| severity_rank(severity));
         let read_rank = f.read.map(|(s, _)| severity_rank(s));
-        // A held write never takes an asserted read with it.
-        let weaker = matches!((&f.write, &f.read), (Some((_, w)), Some((_, r)))
-            if *w == ViolationGrade::Review && *r == ViolationGrade::Defect);
-        let merged = !weaker && matches!((write_rank, read_rank), (Some(w), Some(r)) if w >= r);
+        let merged = matches!((write_rank, read_rank), (Some(w), Some(r)) if w >= r);
 
         if let Some((severity, grade)) = f.write {
             let mut body = write_body(site, breadth, &words, merged);
-            if uploads {
-                let why = "an upload by signed-in users that can't replace or delete a stored file harms nobody else's files";
-                body = format!("{} {body}", held(why));
-            } else if grade == ViolationGrade::Review {
+            if grade == ViolationGrade::Review {
                 body.push_str(&format!(
                     " The name of `{}` suggests its content is public by design; if every signed-in user is meant to be able to change it, no change is needed.",
                     words.path
