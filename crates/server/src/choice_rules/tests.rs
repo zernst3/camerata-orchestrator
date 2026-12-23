@@ -339,7 +339,12 @@ fn a_way_picked_for_this_inspection_is_read_back_from_the_directive() {
     let pick = "Use the framework's image.";
     assert_eq!(read(None, pick).as_deref(), Some("primitive"));
     assert_eq!(read(Some("hotlink"), pick).as_deref(), Some("primitive"));
-    assert_eq!(read(Some("hotlink"), DEFAULT).as_deref(), Some("hotlink"));
+    // The rule ran with its default, whatever was saved: a saved way sends its own text.
+    assert_eq!(read(Some("hotlink"), DEFAULT), None);
+    assert_eq!(read(Some("primitive"), DEFAULT), None);
+    // Text of no option says nothing about the choice.
+    let own = "Our own wording.";
+    assert_eq!(read(Some("primitive"), own).as_deref(), Some("primitive"));
     assert_eq!(read(None, DEFAULT), None);
 }
 

@@ -362,6 +362,11 @@ pub(super) fn build_standard() -> DecisionTable {
         ],
     );
     t.insert("ledger.conventions.lost_finder_rows", Node::Leaf(Number));
+    // The options the rules ran with. An option of a rule a client wrote is their text.
+    t.leaves(
+        "ledger.rule_options[]",
+        &[("repo", Repo), ("rule_id", RuleId), ("option_id", Text)],
+    );
     t.leaves(
         "ledger.group_review",
         &[

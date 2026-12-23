@@ -11,6 +11,10 @@ The navigation model is the same in every theme. A theme changes only the look, 
 - New or changed navigation requirements live in their stories. This document records the result.
 - If the code and this document disagree, the document is wrong until a story says otherwise. Fix the document in the next PR that touches that screen.
 
+## Switched-off parts
+
+With the default settings the project menu is: Projects (back), Inspection, Rules, Repository Workspace, Docs and Settings. Governed Development, Routines, Design Canvas and the other parts listed in the User Guide are switched off, so the map below shows them only when switched on with `CAMERATA_FEATURE_<NAME>=true`. A screen that is off opens Inspection.
+
 ## Terms
 
 | Term | Meaning |

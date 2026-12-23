@@ -503,6 +503,41 @@ async fn when_the_kept_copy_is_gone_the_run_folder_still_answers() {
     assert!(copy.is_file(), "the copy is kept again");
 }
 
+/// Each repository can have been inspected with another option, so the window names the finding's.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn the_finding_modal_fix_is_the_one_of_the_findings_repository() {
+    let picked = (
+        "ARCH-API-DTOS-1",
+        "the-project-uses-a-single-shared-model-type-acro",
+    );
+    let live = live_rules().await;
+    let fx = fixture(&live, |_| {}).await;
+    let mut report = fx.state.get_last_scan(&fx.project_id).expect("a scan");
+    report.repos = vec!["acme/portal".to_string(), "acme/two".to_string()];
+    let options = std::collections::HashMap::from([(picked.0.to_string(), picked.1.to_string())]);
+    report
+        .ledger
+        .record_rule_options(crate::run_options::recorded("acme/portal", &options, None));
+    fx.state.amend_last_scan(fx.project_id.clone(), report);
+    let rule = live.get_by_id(picked.0).expect("the rule");
+    let option = rule.resolved_option(Some(picked.1)).expect("the option");
+    let words = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ");
+    let fix = words(option.remediation.as_deref().expect("a fix"));
+    let start = fix.split('.').next().expect("a sentence");
+    for (repo, has_it) in [("acme%2Fportal", true), ("acme%2Ftwo", false)] {
+        let uri = format!(
+            "/api/onboard/finding-fix?rule_id={}&repo={repo}&project_id={}",
+            picked.0, fx.project_id
+        );
+        let request = Request::builder().uri(&uri).body(Body::empty()).unwrap();
+        let answer = router(fx.state.clone()).oneshot(request).await.unwrap();
+        let body = body_json(answer).await;
+        let shown = words(body["fix"].as_str().unwrap_or_default());
+        assert_eq!(shown.contains(start), has_it, "{uri}: {start}: {shown}");
+    }
+}
+
 #[tokio::test]
 #[serial_test::serial(process_env)]
 async fn the_finding_modal_fix_comes_from_the_snapshot() {

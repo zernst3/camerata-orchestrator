@@ -1119,7 +1119,7 @@ pub(in crate::cockpit) fn FindingsTable(
     // And a fourth and fifth, for the code viewer: the finding it is handed, and the finding
     // its "enclosing block" fallback opens in the modal.
     let focused_for_viewer_modal = focused_finding.clone();
-    // THE FOCUSED RULE, as a MEMO. It has to be one: `use_resource` re-runs when a signal
+    // THE FOCUSED RULE with its repository, as a MEMO. It has to be one: `use_resource` re-runs when a signal
     // read inside its closure changes, and a plain captured `Option<String>` is not one — a
     // resource built over the captured value would fetch the first focused rule's fix once
     // and then never again, so every subsequent row would show that first rule's fix. A memo
@@ -1132,7 +1132,7 @@ pub(in crate::cockpit) fn FindingsTable(
             focused_key(&cursor.read(), &visible_keys())
                 .and_then(|k| key_to_row_id.get(&k))
                 .and_then(|rid| id_map.get(rid))
-                .map(|f| f.rule_id.clone())
+                .map(|f| (f.repo.clone(), f.rule_id.clone()))
         }
     });
     // The recommended fix for the focused rule, from the SAME server function the report's
@@ -1142,7 +1142,7 @@ pub(in crate::cockpit) fn FindingsTable(
         let rid = focused_rule();
         async move {
             match rid {
-                Some(rid) => fetch_finding_fix(&rid).await.map(|v| v.fix),
+                Some((repo, rule)) => fetch_finding_fix(&repo, &rule).await.map(|v| v.fix),
                 None => None,
             }
         }

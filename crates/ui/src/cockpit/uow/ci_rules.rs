@@ -201,6 +201,14 @@ async fn file_ci_story(
 /// per-repo, and a refusal shows the delivery notice under the clicked button (#1281).
 #[component]
 pub(in crate::cockpit) fn CiRulesPanel(repos: Vec<String>, rules: Vec<CiRuleItem>) -> Element {
+    if !crate::features::on(crate::features::Feature::CiGateSetup) {
+        return rsx! {};
+    }
+    rsx! { CiRulesPanelBody { repos, rules } }
+}
+
+#[component]
+fn CiRulesPanelBody(repos: Vec<String>, rules: Vec<CiRuleItem>) -> Element {
     let mut msg = use_signal(String::new);
     let mut busy = use_signal(|| false);
     // The delivery notice under a refused CI-story button (#1281), cleared on the next click.

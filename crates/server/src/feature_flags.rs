@@ -1,9 +1,17 @@
 //! Feature flags for the Camerata server.
 //!
-//! A `FeatureFlags` struct where **every flag defaults to `true`** (opt-out
-//! model): a feature is OFF only when explicitly set to `false`. This matches
-//! the `CAMERATA_LIVE_BUILD` precedent: an absent env var means the default
-//! behaviour, not a disabled feature.
+//! A `FeatureFlags` struct with two kinds of flag.
+//!
+//! **Parts that are off by default** (one per [`Feature`]): `governed_development`,
+//! `design_canvas`, `routines`, `scheduled_inspections`, `create_app`, `repo_git_writes`,
+//! `emit_rules_to_repos`, `deep_security_review`, `walkthrough`, `rule_updates` and
+//! `ci_gate_setup`. Each is switched on by `CAMERATA_FEATURE_<NAME>=true` in the environment and
+//! by nothing else: the config file is read from the folder the app was started in, which can be
+//! an inspected repository, and a repository must never switch a part on. A missing, unknown or
+//! broken value means off. What "off" does is in [`crate::feature_gate`].
+//!
+//! **The older flags** (`soc2`, `model_prompt_redaction`) default to `true`; they are OFF only
+//! when explicitly set to `false`. The sources below are theirs.
 //!
 //! # Sources (priority order, highest wins)
 //!
@@ -35,11 +43,14 @@
 //!
 //! # Adding a new flag
 //!
-//! 1. Add a `pub <name>: bool` field to [`FeatureFlags`] with
-//!    `#[serde(default = "default_true")]`.
-//! 2. Add the env-override arm in [`FeatureFlags::apply_env_overrides`].
+//! 1. A part that is off by default: add it to [`Feature`], add a field with
+//!    `#[serde(default, skip_deserializing)]`, and give its routes to it in
+//!    [`crate::feature_gate::ROUTE_TABLE`].
+//! 2. A flag that is on by default: a field with `#[serde(default = "default_true")]` and an arm
+//!    in [`FeatureFlags::apply_env_overrides`].
 //! 3. Document it in this module comment.
 
+pub use camerata_api_types::features::Feature;
 use serde::{Deserialize, Serialize};
 
 /// serde default helper — returns `true`, which is the absence-default for
@@ -66,8 +77,8 @@ pub fn redaction_disabled_warning() -> Option<String> {
     })
 }
 
-/// All runtime feature flags. Every field defaults to `true`; a flag is OFF
-/// only when explicitly set to `false` (in the config file or via an env var).
+/// All runtime feature flags. The parts named by [`Feature`] default to off and are switched on
+/// by the environment only; the older flags default to on.
 ///
 /// # Serialisation
 ///
@@ -91,23 +102,110 @@ pub struct FeatureFlags {
     /// Set from the ENVIRONMENT only (`skip_deserializing`: a config file cannot touch it).
     #[serde(default = "default_true", skip_deserializing)]
     pub model_prompt_redaction: bool,
+    /// [`Feature::GovernedDevelopment`].
+    #[serde(default, skip_deserializing)]
+    pub governed_development: bool,
+    /// [`Feature::DesignCanvas`].
+    #[serde(default, skip_deserializing)]
+    pub design_canvas: bool,
+    /// [`Feature::Routines`].
+    #[serde(default, skip_deserializing)]
+    pub routines: bool,
+    /// [`Feature::ScheduledInspections`].
+    #[serde(default, skip_deserializing)]
+    pub scheduled_inspections: bool,
+    /// [`Feature::CreateApp`].
+    #[serde(default, skip_deserializing)]
+    pub create_app: bool,
+    /// [`Feature::RepoGitWrites`].
+    #[serde(default, skip_deserializing)]
+    pub repo_git_writes: bool,
+    /// [`Feature::EmitRulesToRepos`].
+    #[serde(default, skip_deserializing)]
+    pub emit_rules_to_repos: bool,
+    /// [`Feature::DeepSecurityReview`].
+    #[serde(default, skip_deserializing)]
+    pub deep_security_review: bool,
+    /// [`Feature::Walkthrough`].
+    #[serde(default, skip_deserializing)]
+    pub walkthrough: bool,
+    /// [`Feature::RuleUpdates`].
+    #[serde(default, skip_deserializing)]
+    pub rule_updates: bool,
+    /// [`Feature::CiGateSetup`].
+    #[serde(default, skip_deserializing)]
+    pub ci_gate_setup: bool,
 }
 
 impl Default for FeatureFlags {
-    /// All flags on by default.
+    /// The older flags on, every [`Feature`] off.
     fn default() -> Self {
         Self {
             soc2: true,
             model_prompt_redaction: true,
+            governed_development: false,
+            design_canvas: false,
+            routines: false,
+            scheduled_inspections: false,
+            create_app: false,
+            repo_git_writes: false,
+            emit_rules_to_repos: false,
+            deep_security_review: false,
+            walkthrough: false,
+            rule_updates: false,
+            ci_gate_setup: false,
         }
     }
 }
 
 impl FeatureFlags {
+    /// Every part switched on. For tests of the parts that are off by default.
+    pub fn all_on() -> Self {
+        let mut flags = Self::default();
+        for feature in Feature::ALL {
+            flags.set(feature, true);
+        }
+        flags
+    }
+
+    /// Whether `feature` is switched on.
+    pub fn is_on(&self, feature: Feature) -> bool {
+        match feature {
+            Feature::GovernedDevelopment => self.governed_development,
+            Feature::DesignCanvas => self.design_canvas,
+            Feature::Routines => self.routines,
+            Feature::ScheduledInspections => self.scheduled_inspections,
+            Feature::CreateApp => self.create_app,
+            Feature::RepoGitWrites => self.repo_git_writes,
+            Feature::EmitRulesToRepos => self.emit_rules_to_repos,
+            Feature::DeepSecurityReview => self.deep_security_review,
+            Feature::Walkthrough => self.walkthrough,
+            Feature::RuleUpdates => self.rule_updates,
+            Feature::CiGateSetup => self.ci_gate_setup,
+        }
+    }
+
+    /// Switch `feature` on or off.
+    pub fn set(&mut self, feature: Feature, on: bool) {
+        match feature {
+            Feature::GovernedDevelopment => self.governed_development = on,
+            Feature::DesignCanvas => self.design_canvas = on,
+            Feature::Routines => self.routines = on,
+            Feature::ScheduledInspections => self.scheduled_inspections = on,
+            Feature::CreateApp => self.create_app = on,
+            Feature::RepoGitWrites => self.repo_git_writes = on,
+            Feature::EmitRulesToRepos => self.emit_rules_to_repos = on,
+            Feature::DeepSecurityReview => self.deep_security_review = on,
+            Feature::Walkthrough => self.walkthrough = on,
+            Feature::RuleUpdates => self.rule_updates = on,
+            Feature::CiGateSetup => self.ci_gate_setup = on,
+        }
+    }
+
     /// Load feature flags from (in priority order):
     ///
     /// 1. `.camerata/features.toml` relative to `cwd` (if present).
-    /// 2. Defaults (`true` for every flag).
+    /// 2. Defaults.
     ///
     /// After loading from config, env overrides are applied on top.
     ///
@@ -141,6 +239,9 @@ impl FeatureFlags {
             self.soc2 = false;
         }
         self.model_prompt_redaction = model_prompt_redaction_enabled();
+        for feature in Feature::ALL {
+            self.set(feature, feature.on_in_environment());
+        }
     }
 }
 
@@ -158,6 +259,82 @@ fn is_false(value: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Every part's variable unset, so a variable of the machine running the tests has no say.
+    fn no_part_in_environment() -> Vec<camerata_test_env::EnvGuard> {
+        Feature::ALL
+            .iter()
+            .map(|f| camerata_test_env::EnvGuard::remove(f.env_var()))
+            .collect()
+    }
+
+    #[test]
+    fn every_part_is_off_by_default() {
+        let flags = FeatureFlags::default();
+        for feature in Feature::ALL {
+            assert!(!flags.is_on(feature), "{feature:?}");
+            assert!(FeatureFlags::all_on().is_on(feature), "{feature:?}");
+        }
+    }
+
+    #[test]
+    #[serial_test::serial(process_env)]
+    fn each_part_is_switched_on_by_the_exact_word_true_and_by_nothing_else() {
+        let _clear = no_part_in_environment();
+        for feature in Feature::ALL {
+            for (value, on) in [
+                ("true", true),
+                ("TRUE", false),
+                ("True", false),
+                (" true", false),
+                ("1", false),
+                ("yes", false),
+                ("false", false),
+                ("", false),
+            ] {
+                let _one = camerata_test_env::EnvGuard::set(feature.env_var(), value);
+                let mut flags = FeatureFlags::default();
+                flags.apply_env_overrides();
+                assert_eq!(flags.is_on(feature), on, "{feature:?}={value:?}");
+                for other in Feature::ALL.into_iter().filter(|o| *o != feature) {
+                    assert!(!flags.is_on(other), "{feature:?} switched {other:?} on");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_config_file_that_switches_every_part_on_changes_nothing() {
+        let text: String = Feature::ALL
+            .iter()
+            .map(|f| format!("{} = true\n", f.name()))
+            .collect();
+        assert_eq!(
+            FeatureFlags::from_config_text(&text),
+            FeatureFlags::default()
+        );
+    }
+
+    #[test]
+    fn a_missing_broken_or_unreadable_file_leaves_every_part_off() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let file = dir.path().join("features.toml");
+        assert_eq!(FeatureFlags::load_from(&file), FeatureFlags::default());
+        std::fs::write(&file, "routines = = true\n[[[").expect("write");
+        assert_eq!(FeatureFlags::load_from(&file), FeatureFlags::default());
+        std::fs::write(&file, [0xff, 0xfe, 0x00]).expect("write");
+        assert_eq!(FeatureFlags::load_from(&file), FeatureFlags::default());
+        // A folder where the file should be cannot be read at all.
+        assert_eq!(FeatureFlags::load_from(dir.path()), FeatureFlags::default());
+    }
+
+    #[test]
+    fn the_reported_names_are_the_parts_names() {
+        let json = serde_json::to_value(FeatureFlags::all_on()).expect("json");
+        for feature in Feature::ALL {
+            assert_eq!(json[feature.name()], true, "{feature:?}");
+        }
+    }
 
     #[test]
     fn default_flags_are_all_true() {

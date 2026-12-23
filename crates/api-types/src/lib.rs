@@ -83,6 +83,7 @@ pub mod decisions;
 pub mod edits;
 pub mod efficiency;
 pub mod env_file;
+pub mod features;
 pub mod feedback;
 pub mod fingerprint;
 pub mod governance;

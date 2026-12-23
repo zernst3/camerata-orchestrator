@@ -666,9 +666,7 @@ fn partition_rows_for(
                 .map(|r| r.title.clone())
                 .unwrap_or_else(|| crate::client_text::plain_rule_name(&fitted_rule_id))
         };
-        let chosen_option_for_rule = chosen_options
-            .get(&f.rule_id.to_ascii_uppercase())
-            .map(String::as_str);
+        let chosen_option_for_rule = crate::run_options::of(chosen_options, &f.repo, &f.rule_id);
         // W3 (2026-09-30), extended C4-P2: the SAME plain-language rewrite the PDF uses for its
         // curated-site headline AND detail — never the raw gate/rule-detail derivation
         // `defect_headline`/`f.detail` alone would give. Both the headline and the detail

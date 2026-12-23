@@ -178,15 +178,21 @@ pub fn app_menu_bar() -> dioxus::desktop::muda::Menu {
     // --- Help menu (last). One item, the inspection walkthrough. Its click is heard in the
     // cockpit (`walkthrough::HelpMenuListener`) by this id, and runs the same function the
     // command palette's "Start walkthrough" line runs. ---
+    let _ = menu.append_items(&[&app, &window, &edit]);
+    // The Help menu holds only the walkthrough, so it is there only when that is switched on.
+    // The menu is built before the app talks to its server, so this reads the environment.
     let help = Submenu::new("Help", true);
-    let _ = help.append_items(&[&MenuItem::with_id(
-        HELP_START_WALKTHROUGH_ID,
-        camerata_ui_core::palette::WALKTHROUGH_LABEL,
-        true,
-        None,
-    )]);
-
-    let _ = menu.append_items(&[&app, &window, &edit, &help]);
+    let walkthrough =
+        camerata_api_types::features::Feature::Walkthrough.on_in_environment() || cfg!(test);
+    if walkthrough {
+        let _ = help.append_items(&[&MenuItem::with_id(
+            HELP_START_WALKTHROUGH_ID,
+            camerata_ui_core::palette::WALKTHROUGH_LABEL,
+            true,
+            None,
+        )]);
+        let _ = menu.append_items(&[&help]);
+    }
 
     // Tell AppKit which submenu is the Window menu.  Required for AppKit to
     // auto-populate it with "Bring All to Front" and open-window entries.
@@ -200,7 +206,9 @@ pub fn app_menu_bar() -> dioxus::desktop::muda::Menu {
     window.set_as_windows_menu_for_nsapp();
     // The same for Help: AppKit adds its search field to the menu it is told is the Help menu.
     #[cfg(target_os = "macos")]
-    help.set_as_help_menu_for_nsapp();
+    if walkthrough {
+        help.set_as_help_menu_for_nsapp();
+    }
 
     menu
 }

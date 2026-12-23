@@ -152,7 +152,30 @@ pub(crate) fn record_unresolved_repos_before_storing(
 pub(crate) async fn onboard_scan(
     State(state): State<AppState>,
     Json(req): Json<ScanReq>,
-) -> Json<crate::onboard::ScanReport> {
+) -> Json<ScanAnswer> {
+    let report = scan_for_onboarding(&state, req).await;
+    let saved_rules = state
+        .projects
+        .active()
+        .map(|p| crate::draft_rules::saved(&p, &report.repos))
+        .unwrap_or_default();
+    Json(ScanAnswer {
+        report,
+        saved_rules,
+    })
+}
+
+/// The scan's report, with the rules the project already has: the screen opens with those ticked
+/// at their saved option, so completing onboarding again does not undo them.
+#[derive(serde::Serialize)]
+pub(crate) struct ScanAnswer {
+    #[serde(flatten)]
+    pub(crate) report: crate::onboard::ScanReport,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(crate) saved_rules: Vec<crate::draft_rules::SavedRule>,
+}
+
+async fn scan_for_onboarding(state: &AppState, req: ScanReq) -> crate::onboard::ScanReport {
     let mut repos = req.repos;
     if let Some(r) = req.repo {
         repos.push(r);
@@ -162,7 +185,7 @@ pub(crate) async fn onboard_scan(
         let mut r = crate::onboard::ScanReport::gated(&repos);
         r.gated = false;
         r.message = Some("Add at least one repo (browse to its local folder) to scan.".to_string());
-        return Json(r);
+        return r;
     }
 
     // A project being deleted with all its data starts nothing.
@@ -171,7 +194,7 @@ pub(crate) async fn onboard_scan(
         .active()
         .and_then(|p| state.source_ops.deleting_refusal(&p.id))
     {
-        return Json(client_lock_blocked_report(&repos, why));
+        return client_lock_blocked_report(&repos, why);
     }
     // Local-first: scan reads the repos' local working trees, not GitHub. No token needed.
     // While it reads them, deleting that source is refused rather than raced (as for a job).
@@ -179,26 +202,33 @@ pub(crate) async fn onboard_scan(
         .projects
         .active()
         .map(|p| state.source_ops.begin_scan(&p.id));
+    if let Some(why) = state
+        .projects
+        .active()
+        .and_then(|p| crate::client_source::guard::tree_busy_refusal(state, &p.id, &repos))
+    {
+        return client_lock_blocked_report(&repos, why);
+    }
     let LocalSources {
         sources,
         notes,
         unresolved,
-    } = resolve_local_sources(&state, &repos);
+    } = resolve_local_sources(state, &repos);
     if let Some(why) = partial_run_refusal(&unresolved, repos.len(), req.allow_partial) {
         // The same shape a client-engagement refusal has (`blocked`, with the reason), which the
         // desktop already renders as a refusal banner. A bare message on an otherwise empty
         // report would show as a successful scan that found nothing.
-        return Json(client_lock_blocked_report(&repos, why));
+        return client_lock_blocked_report(&repos, why);
     }
     // An unusable list refuses the scan with its reason: it must never run on zero files.
     let scope = match crate::onboard::scope::ScanScope::of_project(state.projects.active().as_ref())
     {
         Ok(scope) => scope,
         Err(why) => {
-            return Json(client_lock_blocked_report(
+            return client_lock_blocked_report(
                 &repos,
                 format!("Cannot start: Excluded by agreement in the inspection settings cannot be used: {why}."),
-            ));
+            );
         }
     };
     // A file over the 1 MB file size limit that Excluded by agreement does not name is not read
@@ -218,7 +248,7 @@ pub(crate) async fn onboard_scan(
     if let Some(id) = state.projects.active().map(|p| p.id) {
         state.set_last_scan(id, report.clone());
     }
-    Json(report)
+    report
 }
 
 /// One selected rule the Phase-2 audit runs against, with its per-repo binding. An empty

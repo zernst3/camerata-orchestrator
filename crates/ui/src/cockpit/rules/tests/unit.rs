@@ -1117,3 +1117,43 @@ fn unresolved_rule_ids_names_ticked_rules_of_every_repo_with_no_alternative_chos
     chosen.insert(chosen_key("me/api", "R-1"), "a".to_string());
     assert!(unresolved_rule_ids(&rules, &saved, "", &live, "me/api", &chosen).is_empty());
 }
+
+/// With governed development off the saved integration contract is not shown, and a save still
+/// carries it.
+#[test]
+fn the_saved_integration_contract_is_hidden_but_kept_while_governed_development_is_off() {
+    use crate::cockpit::rules::applied_rules::shown_cross_repo;
+    use crate::features::{provide_only, Feature};
+    use dioxus::prelude::*;
+
+    fn project() -> super::ProjectView {
+        project_from_json(serde_json::json!({
+            "id": "p", "name": "n",
+            "ruleset": { "selections": [], "process": [], "custom": [], "cross_repo": [
+                { "rule_id": "INTEGRATION-API-CONTRACT-1", "chosen_option": null, "repos": [] },
+                { "rule_id": "OTHER-1", "chosen_option": null, "repos": [] },
+            ]},
+        }))
+    }
+    fn shown(on: &[Feature]) -> Element {
+        provide_only(on);
+        let project = project();
+        let ids: Vec<&str> = shown_cross_repo(&project)
+            .into_iter()
+            .map(|s| s.rule_id.as_str())
+            .collect();
+        rsx! { {ids.join(" ")} }
+    }
+    let render = |app: fn() -> Element| {
+        let mut vdom = VirtualDom::new(app);
+        vdom.rebuild_in_place();
+        dioxus_ssr::render(&vdom)
+    };
+    assert_eq!(render(|| shown(&[])), "OTHER-1");
+    assert_eq!(
+        render(|| shown(&[Feature::GovernedDevelopment])),
+        "INTEGRATION-API-CONTRACT-1 OTHER-1"
+    );
+    let saved = super::build_ruleset_json(&project());
+    assert_eq!(saved["cross_repo"].as_array().unwrap().len(), 2);
+}

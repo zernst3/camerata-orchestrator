@@ -396,6 +396,9 @@ impl TourHandle {
 
     /// Start, given what owns the screen. Answers whether it started.
     pub(crate) fn start_with_gate(mut self, gate: TourGate) -> bool {
+        if !crate::features::on(crate::features::Feature::Walkthrough) {
+            return false;
+        }
         if let Some(why) = gate.refusal() {
             crate::toast::push_toast(self.toasts, crate::toast::ToastKind::Info, why);
             return false;
@@ -541,6 +544,9 @@ fn MenuBarListener() -> Element {
 /// state has been provided.
 #[component]
 pub(crate) fn GuidedSwitch() -> Element {
+    if !(crate::features::on(crate::features::Feature::Walkthrough)) {
+        return rsx! {};
+    }
     let Some(handle) = try_use_context::<TourHandle>() else {
         return rsx! {};
     };
@@ -575,6 +581,14 @@ pub(crate) fn GuidedSwitch() -> Element {
 /// state has been provided.
 #[component]
 pub(crate) fn WalkthroughOffer(projects: Option<usize>) -> Element {
+    if !crate::features::on(crate::features::Feature::Walkthrough) {
+        return rsx! {};
+    }
+    rsx! { WalkthroughOfferBody { projects } }
+}
+
+#[component]
+fn WalkthroughOfferBody(projects: Option<usize>) -> Element {
     let Some(handle) = try_use_context::<TourHandle>() else {
         return rsx! {};
     };
@@ -630,6 +644,14 @@ fn mode_of(tour: &Tour, probe: Option<&Probe>) -> PopupMode {
 /// and the highlight. Mount once, beside the shell. Renders nothing while the walkthrough is off.
 #[component]
 pub(crate) fn WalkthroughHost() -> Element {
+    if !crate::features::on(crate::features::Feature::Walkthrough) {
+        return rsx! {};
+    }
+    rsx! { WalkthroughHostBody {} }
+}
+
+#[component]
+fn WalkthroughHostBody() -> Element {
     let Some(handle) = try_use_context::<TourHandle>() else {
         return rsx! {};
     };

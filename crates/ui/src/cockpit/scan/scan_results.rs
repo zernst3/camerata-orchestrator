@@ -25,6 +25,9 @@ pub(in crate::cockpit) const DECISIONS_RETRY_CONTROL: &str = "decisions-retry";
 /// chorale tables with fresh rows.
 #[component]
 pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
+    // What is saved is the report as it came; `report` is what this version shows of it.
+    let scan = report;
+    let report = scan.clone().without_switched_off_proposals();
     // Phase 2 audit result (findings against the selected rules); None until the
     // architect picks rules and runs the audit.
     let mut audit = use_signal(|| Option::<ScanReportView>::None);
@@ -280,25 +283,9 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
     // then behaves as the original whole-set table).
     //
     // PRE-SEED every repo with its recommended rules so a repo the architect never opens
-    // still audits against a sensible default set (not just the always-on security floor).
-    let repo_seed = {
-        let mut m = std::collections::HashMap::<String, Vec<String>>::new();
-        if report.repos.len() > 1 {
-            for repo in &report.repos {
-                let ids: Vec<String> = report
-                    .proposed_rules
-                    .iter()
-                    .filter(|r| {
-                        r.effective_auto_recommended() && r.repos.iter().any(|rp| rp == repo)
-                    })
-                    .map(|r| r.id.clone())
-                    .collect();
-                m.insert(repo.clone(), ids);
-            }
-        }
-        m
-    };
-    let repo_selection = use_signal(|| repo_seed);
+    // still audits against a sensible default set (not just the always-on security floor), and
+    // with the rules the project has saved, so completing this scan does not undo them.
+    let mut repo_selection = use_signal(|| first_ticks(&report));
     // Shared so the custom-rules panel can auto-select a newly created rule for its repo(s).
     use_context_provider(|| repo_selection);
     // Which repo's rule table is in view. Defaults to the first scanned repo. Provided as
@@ -347,18 +334,8 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
 
     // The architect's PER-REPO alternative choices, keyed `chosen_key(repo, rule_id)` ->
     // option id. Per-repo so picking an alternative for a rule in one repo doesn't change
-    // another repo's choice. Seeded with each rule's default for every scanned repo.
-    let chosen = use_signal(|| {
-        let mut m = std::collections::HashMap::<String, String>::new();
-        for repo in &report.repos {
-            for r in &report.proposed_rules {
-                if let Some(d) = &r.default_option {
-                    m.insert(chosen_key(repo, &r.id), d.clone());
-                }
-            }
-        }
-        m
-    });
+    // another repo's choice. Seeded with the option the project has saved, else the rule's default.
+    let mut chosen = use_signal(|| first_picks(&report));
     use_context_provider(|| chosen);
 
     // User-authored custom rules (Custom + Custom Global), shared via context so the table, the
@@ -442,6 +419,8 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
     let mut save_error = use_signal(|| Option::<String>::None);
     let mut restart_arm = use_signal(|| false);
     let mut finishing = use_signal(|| false);
+    // Why **Complete onboarding** was refused, with the rules it asks one option for.
+    let mut complete_refusal = use_signal(|| Option::<CompleteRefusal>::None);
     let dispositions = use_signal(std::collections::HashMap::<String, Disposition>::new);
     let mut triage_view = use_signal(|| TriageState::Unresolved);
     // The Queue's Rule options view (#800): the same table, one row per multi-option rule.
@@ -474,6 +453,8 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
             camerata_ui_core::save_queue::SaveQueue::<OnboardingDraft>::default(),
         ))
     });
+    let saves_complete = save_queue.clone();
+    use_context_provider(|| -> DraftSaves { save_queue.clone() });
     super::review::use_review_clock(&review);
     // The viewer and the stacked view draw the timer's Pause / Resume control too (they cover the
     // strip), and find the one timer here.
@@ -601,6 +582,11 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
     let mut custom_rules_w = custom_rules;
     let mut order_preset_w = order_preset;
     let mut draft_loaded = use_signal(|| false);
+    // The draft's ticks of proposals this version does not show. The rules table writes back only
+    // what it lists, so they are kept here and saved with the draft again.
+    let mut hidden_ticks = use_signal(Ticks::new);
+    // Counts the changes made to the ticks from outside the rules table, which then starts anew.
+    let mut ticks_changed = use_signal(|| 0u32);
     // Set when the saved draft could not be read: nothing is written over it from this screen.
     let mut draft_unreadable = use_signal(|| false);
     // The write-through bridge to the server's decision store. `bridge_ready` is set once the
@@ -638,10 +624,12 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
     use_context_provider(|| TicksOnScreen(Signal::new(None)));
     {
         let report_repos = report.repos.clone();
+        let (scan, shown) = (scan.clone(), report.clone());
         let review_restore = review.clone();
         let decision_bridge_load = decision_bridge.clone();
         use_future(move || {
             let report_repos = report_repos.clone();
+            let (scan, shown) = (scan.clone(), shown.clone());
             let review_restore = review_restore.clone();
             let decision_bridge_load = decision_bridge_load.clone();
             async move {
@@ -694,7 +682,9 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
                         if !d.repo_selection.is_empty() {
                             // The saved ticks win over any made before the draft was read. A
                             // repository the draft has no ticks for keeps its own.
-                            repo_selection_w.write().extend(d.repo_selection);
+                            let mut ticks = d.repo_selection;
+                            hidden_ticks.set(set_hidden_aside(&scan, &shown, &mut ticks));
+                            repo_selection_w.write().extend(ticks);
                             saved_ticks_in.set(true);
                         }
                         if !d.chosen.is_empty() {
@@ -727,14 +717,14 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
         });
     }
     {
-        let report = report.clone();
+        let scan = scan.clone();
         let review_save = review.clone();
         let save_queue = save_queue.clone();
         let decision_bridge_save = decision_bridge.clone();
         use_effect(move || {
             // Track every persisted slice so the effect re-runs on any change.
             let audit_v = audit.read().clone();
-            let sel = repo_selection.read().clone();
+            let sel = with_hidden(repo_selection.read().clone(), &hidden_ticks.read());
             let cho = chosen.read().clone();
             let cust = custom_rules.read().clone();
             let disp = dispositions.read().clone();
@@ -795,7 +785,7 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
                 bridge.draft_queue(&disp)
             };
             let draft = OnboardingDraft {
-                scan: report.clone(),
+                scan: scan.clone(),
                 audit: audit_v,
                 repo_selection: sel,
                 chosen: cho,
@@ -1125,7 +1115,7 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
         //    indicator cannot disagree with the handler.
         if let Some(dialog) = commit_dialog() {
             {
-                let plan = match dialog.surface {
+                let mut plan = match dialog.surface {
                     KindSurface::NoConvention => CommitPlan::recommendations(
                         &split_rules(&findings),
                         &adoption.read(),
@@ -1137,14 +1127,26 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
                         &dialog.destination,
                     ),
                 };
+                with_answers(&mut plan.adopted, &dialog.answers, &report.proposed_rules);
+                let rules = report.proposed_rules.clone();
                 let typed = dialog.typed.clone();
                 let commit_plan = plan.clone();
                 let project_id_commit = project_id.clone();
+                let scanned = report.repos.clone();
+                let write_files =
+                    crate::features::on(crate::features::Feature::EmitRulesToRepos);
                 rsx! {
                     ConventionCommitDialog {
                         plan,
                         typed: typed.clone(),
                         busy: committing(),
+                        question: dialog.question.clone(),
+                        on_choose: Callback::new(move |(rule, option): (String, String)| {
+                            if let Some(d) = commit_dialog.write().as_mut() {
+                                d.question = d.question.take().and_then(|q| q.without(&rule));
+                                d.answers.insert(rule, option);
+                            }
+                        }),
                         on_typed: Callback::new(move |v: String| {
                             if let Some(d) = commit_dialog.write().as_mut() {
                                 d.typed = v;
@@ -1174,13 +1176,62 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
                             let project_id = project_id_commit.clone();
                             let destination = commit_plan.destination_repo.clone();
                             let adopted = commit_plan.adopted.clone();
+                            let scanned = scanned.clone();
+                            let rules = rules.clone();
+                            let (answers, asked_repos) = commit_dialog
+                                .peek()
+                                .as_ref()
+                                .map(|d| (d.answers.clone(), d.asked_repos.clone()))
+                                .unwrap_or_default();
                             committing.set(true);
                             spawn(async move {
-                                let (ok, msg) =
-                                    commit_adoptions(&project_id, &destination, &adopted).await;
+                                let done = commit_adoptions(
+                                    &project_id,
+                                    &destination,
+                                    &adopted,
+                                    &answers,
+                                    &rules,
+                                    write_files,
+                                )
+                                .await;
                                 committing.set(false);
+                                let (ok, msg) = match done {
+                                    Ok(msg) => (true, msg),
+                                    Err(refusal) if refusal.conflicts.is_empty() => {
+                                        (false, refusal.message)
+                                    }
+                                    Err(question) => {
+                                        if let Some(d) = commit_dialog.write().as_mut() {
+                                            for c in &question.conflicts {
+                                                d.asked_repos.extend(question.repos_of(&c.rule_id));
+                                            }
+                                            d.question = Some(question);
+                                        }
+                                        return;
+                                    }
+                                };
                                 if ok {
                                     commit_dialog.set(None);
+                                    // The draft holds the adoption too, or completing onboarding
+                                    // would take the rule for one nobody ticked.
+                                    adopt_on_screen(
+                                        &mut repo_selection.write(),
+                                        &mut chosen.write(),
+                                        &scanned,
+                                        &destination,
+                                        &adopted,
+                                    );
+                                    // An answer is for every repository, as the question said.
+                                    let everywhere = [scanned, asked_repos].concat();
+                                    for (rule, option) in &answers {
+                                        pick_everywhere(
+                                            &mut chosen.write(),
+                                            &everywhere,
+                                            rule,
+                                            option,
+                                        );
+                                    }
+                                    ticks_changed += 1;
                                 }
                                 crate::toast::push_toast(
                                     toasts,
@@ -1427,21 +1478,47 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
                 }
                 button {
                     class: "btn-run",
+                    "data-control": CTRL_COMPLETE,
                     disabled: finishing(),
                     onclick: move |_| {
+                        let saves = saves_complete.clone();
                         finishing.set(true);
+                        complete_refusal.set(None);
                         spawn(async move {
-                            if complete_onboarding().await {
-                                crate::toast::push_toast(toasts, crate::toast::ToastKind::Info, "Onboarding complete. Rules saved to the project.");
-                                onboard_scan.set(None);
-                                view.set(CockpitView::Stories);
-                            } else {
-                                crate::toast::push_toast(toasts, crate::toast::ToastKind::Error, "Could not complete onboarding.");
+                            draft_is_saved(&saves).await;
+                            match complete_onboarding().await {
+                                Ok(()) => {
+                                    crate::toast::push_toast(toasts, crate::toast::ToastKind::Info, "Onboarding complete. Rules saved to the project.");
+                                    onboard_scan.set(None);
+                                    view.set(CockpitView::Stories);
+                                }
+                                Err(refusal) if refusal.conflicts.is_empty() => {
+                                    crate::toast::push_toast(toasts, crate::toast::ToastKind::Error, refusal.message);
+                                }
+                                Err(refusal) => complete_refusal.set(Some(refusal)),
                             }
                             finishing.set(false);
                         });
                     },
                     if finishing() { "Finishing…" } else { "Complete onboarding" }
+                }
+            }
+            if let Some(refusal) = complete_refusal() {
+                OptionConflicts {
+                    refusal,
+                    on_choose: {
+                        let repos = report.repos.clone();
+                        Callback::new(move |(rule, option): (String, String)| {
+                            // Also where the rule is saved outside this scan.
+                            let mut everywhere = repos.clone();
+                            if let Some(refusal) = complete_refusal.peek().as_ref() {
+                                everywhere.extend(refusal.repos_of(&rule));
+                            }
+                            pick_everywhere(&mut chosen.write(), &everywhere, &rule, &option);
+                            let left = complete_refusal.peek().clone();
+                            complete_refusal.set(left.and_then(|r| r.without(&rule)));
+                        })
+                    },
                 }
             }
 
@@ -1455,7 +1532,7 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
                 "data-tour": camerata_ui_core::walkthrough::target::RULES,
                 "1. Choose rules"
             }
-            p { class: "scan-section-sub", "Camerata mapped the stack and proposes these rules. Pick the ones to enforce and choose alternatives; you own the final set (arming generates the governance PR)." }
+            ChooseRulesIntro {}
             p { class: "scan-section-sub", "Click a rule row to read its full context and choose its alternative." }
             // Per-repo view switch (multi-repo only): pick which repo's recommended-rule
             // table to view + select. Each repo keeps its own selection; the audit runs every
@@ -1514,7 +1591,7 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
                         // Key on the viewed repo + custom signature so switching repos OR adding/
                         // editing/deleting a custom rule remounts the table with the change. The
                         // key is the whole block's: the Start panel below remounts with the table.
-                        key: "{view_repo}\u{1f}{custom_sig}",
+                        key: "{view_repo}\u{1f}{custom_sig}\u{1f}{ticks_changed}",
                         rules: visible_rules.clone(),
                         view_repo: view_repo.clone(),
                         repo_selection,
@@ -1747,13 +1824,10 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
                 // and the post-inspection section below (which hosts the CI-wiring story) never
                 // renders while `code_chars == 0`. So offer it here too.
                 if report.code_chars == 0 {
-                    div { class: "onboard-final-step",
-                        span { class: "onboard-step-eyebrow", "Optional: wire CI rules into CI" }
-                        CiRulesPanel {
-                            repos: report.repos.clone(),
-                            rules: ci_rule_items_from_proposed(&report.proposed_rules),
-                        }
-                        p { class: "section-hint", "You can file the CI-wiring stories (GitHub issues) from your selected rules without running the inspection. Optional, and not required to finish onboarding." }
+                    WireCiStep {
+                        repos: report.repos.clone(),
+                        rules: ci_rule_items_from_proposed(&report.proposed_rules),
+                        hint: "You can file the CI-wiring stories (GitHub issues) from your selected rules without running the inspection. Optional, and not required to finish onboarding.",
                     }
                 }
                 // Cost: the ESTIMATE for this run, and once the inspection has run the ACTUAL billed
@@ -2235,11 +2309,10 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
                             adoption.write().mark_opened(&key);
                         }),
                         on_commit: Callback::new(move |repo: String| {
-                            commit_dialog.set(Some(CommitDialogState {
-                                surface: KindSurface::Conventions,
-                                destination: repo,
-                                typed: String::new(),
-                            }));
+                            commit_dialog.set(Some(CommitDialogState::open(
+                                KindSurface::Conventions,
+                                repo,
+                            )));
                         }),
                         // §13's "with a jump into the Queue". Byte-for-byte the rule hub's
                         // own jump (a column filter plus the kind switch), so there is one
@@ -2275,11 +2348,10 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
                             adoption.write().mark_opened(&key);
                         }),
                         on_commit: Callback::new(move |repo: String| {
-                            commit_dialog.set(Some(CommitDialogState {
-                                surface: KindSurface::NoConvention,
-                                destination: repo,
-                                typed: String::new(),
-                            }));
+                            commit_dialog.set(Some(CommitDialogState::open(
+                                KindSurface::NoConvention,
+                                repo,
+                            )));
                         }),
                     }
                 } else {
@@ -2557,17 +2629,44 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
                 // onboarding" above to finish at any point; the dev layer picks up each CI
                 // story independently.
                 if triage_counts.outstanding() == 0 {
-                    div { class: "onboard-final-step",
-                        span { class: "onboard-step-eyebrow", "Optional: wire CI rules into CI" }
-                        CiRulesPanel {
-                            repos: report.repos.clone(),
-                            rules: ci_rule_items_from_proposed(&report.proposed_rules),
-                        }
-                        p { class: "section-hint", "Optional, and independent of the tech-debt work above. This files per-tier CI-wiring stories (GitHub issues — one mechanical, one architectural); neither is required to finish onboarding — use \u{201c}Complete onboarding\u{201d} whenever you're ready." }
+                    WireCiStep {
+                        repos: report.repos.clone(),
+                        rules: ci_rule_items_from_proposed(&report.proposed_rules),
+                        hint: "Optional, and independent of the tech-debt work above. This files per-tier CI-wiring stories (GitHub issues — one mechanical, one architectural); neither is required to finish onboarding — use \u{201c}Complete onboarding\u{201d} whenever you're ready.",
                     }
                 }
             }
         }
+    }
+}
+
+/// The optional step that files the stories for wiring the selected rules into CI. Nothing of it is
+/// drawn while `ci_gate_setup` is off.
+#[component]
+pub(super) fn WireCiStep(repos: Vec<String>, rules: Vec<CiRuleItem>, hint: String) -> Element {
+    if !crate::features::on(crate::features::Feature::CiGateSetup) {
+        return rsx! {};
+    }
+    rsx! {
+        div { class: "onboard-final-step",
+            span { class: "onboard-step-eyebrow", "Optional: wire CI rules into CI" }
+            CiRulesPanel { repos, rules }
+            p { class: "section-hint", {hint} }
+        }
+    }
+}
+
+/// The first paragraph under "1. Choose rules". It names arming only while rules can be written
+/// into repositories.
+#[component]
+pub(super) fn ChooseRulesIntro() -> Element {
+    let arming = if crate::features::on(crate::features::Feature::EmitRulesToRepos) {
+        " (arming generates the governance PR)"
+    } else {
+        ""
+    };
+    rsx! {
+        p { class: "scan-section-sub", "Camerata mapped the stack and proposes these rules. Pick the ones to enforce and choose alternatives; you own the final set{arming}." }
     }
 }
 
@@ -2576,7 +2675,10 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
 pub(super) fn QueueIntro() -> Element {
     rsx! {
         p { class: "scan-section-sub",
-            {format!("The Queue holds what the scan ACCUSES the codebase of — defects and deviations. Triage each into one of four tables: leave it Unresolved, Ignore it (with a reason), save it as Tech debt, or mark it a False positive (with a reason — the tool was wrong; left out of the problem lists, kept with the reason on the {} sheet, never baselined). The other three tabs are informational: they assert nothing is wrong and need no triage. When nothing is Unresolved, Process the ignored + tech-debt buckets.", camerata_api_types::RULED_OUT_SHEET)}
+            {format!("The Queue holds what the scan ACCUSES the codebase of — defects and deviations. Triage each into one of four tables: leave it Unresolved, Ignore it (with a reason), save it as Tech debt, or mark it a False positive (with a reason — the tool was wrong; left out of the problem lists, kept with the reason on the {} sheet, never baselined). The other three tabs are informational: they assert nothing is wrong and need no triage.", camerata_api_types::RULED_OUT_SHEET)}
+            if super::queue_table::processes_buckets() {
+                " When nothing is Unresolved, Process the ignored + tech-debt buckets."
+            }
         }
     }
 }

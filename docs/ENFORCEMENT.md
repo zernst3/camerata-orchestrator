@@ -223,7 +223,7 @@ Reproduce:
 ```bash
 cargo build --release -p camerata-gateway
 cargo build --workspace
-cargo run -p camerata -- live-demo      # spawns REAL claude -p three times
+CAMERATA_FEATURE_GOVERNED_DEVELOPMENT=true cargo run -p camerata -- live-demo      # spawns REAL claude -p three times
 ```
 
 Verified by Opus 4.8 (1M), 2026-06-13, Claude Code CLI v2.1.123, on this
