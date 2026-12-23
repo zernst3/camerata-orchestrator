@@ -40,8 +40,8 @@ fn the_pack_mount_lists_the_nav_tabs_on_the_seeded_client_project() {
     stack.wait_text(".pg-card-name", PROJECT);
     stack.open_project(PROJECT, &INSPECTION);
     let tabs =
-        stack.js_string("T.all('.cockpit-nav-tab').map(e => e.textContent.trim()).join('|')");
-    assert_eq!(tabs, PACK_NAV.join("|"), "the pack project's nav, in order");
+        "[...document.querySelectorAll('.cockpit-nav-tab')].map(e => e.textContent.trim()).join('|')";
+    stack.wait_reads("the pack project's nav, in order", tabs, PACK_NAV.join("|"));
     // The project is the seed's: one repository, the sample.
     let projects = super::support::get_json(&format!("{}/api/projects", stack.server));
     let project = projects
@@ -75,6 +75,7 @@ fn the_pack_mount_404s_every_route_the_default_build_404s() {
         );
     }
     // The page is the whole app, and nothing of the review-lanes build alone.
+    stack.wait_text(".pg-card-name", PROJECT);
     assert_eq!(
         stack.js(&format!("T.count({})", js_str("[data-liveview='review']"))),
         0

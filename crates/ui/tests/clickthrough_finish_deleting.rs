@@ -164,9 +164,9 @@ fn finish_deleting_removes_the_session_file_the_first_delete_left() {
         !session_path(SECOND).exists(),
         "the stuck session is removed"
     );
-    assert!(
-        !stack.js_bool("!!document.querySelector('.finish-deleting-button')"),
-        "the action is gone once nothing is left"
+    stack.wait_for(
+        "the action to go once nothing is left",
+        "!document.querySelector('.finish-deleting-button')",
     );
     // The card's record is still the first one, with its checkout line, now showing both attempts.
     let record_link = stack.text(".ws-repo-source-summary");

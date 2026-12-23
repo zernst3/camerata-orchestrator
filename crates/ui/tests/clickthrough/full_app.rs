@@ -75,22 +75,23 @@ fn the_whole_app_opens_every_tab_and_a_zero_token_inspection_lands_on_review() {
 
     // The seeded project opens on its Inspection tab (nothing is onboarded yet).
     stack.open_project("Acme Portal", &INSPECTION);
-    let tabs =
-        stack.js_string("T.all('.cockpit-nav-tab').map(e => e.textContent.trim()).join('|')");
     let expected: Vec<&str> = std::iter::once("\u{2190} Projects")
         .chain(IN_PROJECT.iter().map(|s| s.tab))
         .collect();
-    assert_eq!(tabs, expected.join("|"), "the nav's tabs, in order");
+    stack.wait_reads(
+        "the nav's tabs, in order",
+        "T.all('.cockpit-nav-tab').map(e => e.textContent.trim()).join('|')",
+        expected.join("|"),
+    );
 
     // Every in-project tab, each to its own screen. Inspection is already showing (a tab that is
     // showing reads nothing again), so it is clicked last, where the inspection starts.
     for screen in IN_PROJECT[1..].iter().chain([&INSPECTION]) {
         stack.open_screen(screen);
-        assert_eq!(
-            stack.text(".cockpit-nav-tab.on").trim(),
+        stack.wait_reads(
+            &format!("the {:?} tab to be the one lit", screen.tab),
+            "T.text('.cockpit-nav-tab.on').trim()",
             screen.tab,
-            "the {:?} tab is the one lit",
-            screen.tab
         );
     }
 
