@@ -122,7 +122,6 @@ fn a_name_that_only_server_files_read_weighs_less_and_says_so() {
         "pages/api/users.ts",
         "supabase/functions/sync/index.ts",
         "scripts/seed.ts",
-        "src/lib/admin.server.ts",
     ] {
         let files = [(".env", env.as_str()), (path, read.as_str())];
         assert_eq!(said(&files), "high", "{path}");
@@ -155,6 +154,7 @@ fn a_name_that_a_browser_file_may_read_keeps_its_weight() {
     for (path, text) in [
         ("components/admin.tsx", read.as_str()),
         ("src/lib/supabase.ts", &read),
+        ("src/lib/admin.server.ts", &read),
         ("app/page.tsx", &read),
         ("src/lib/admin.ts", &commented),
         ("src/debug.ts", whole),
