@@ -1,27 +1,73 @@
 # Joining the version 1 rule library with the app
 
-Branch `integrate/v1-rules-app-tests`, made from `integrate/v1-rules` at `cb2df3df8`. Remove this file
-when merging.
+Branch `integrate/v1-rules-app-tests`, made from `integrate/v1-rules` at `cb2df3df8`, with
+`integrate/v1-rules` merged in up to `0a6ae36e`. Remove this file when merging.
 
 ## Result
 
-Draft: the last full test run and clippy are still running. The lists below come from the runs before it.
+**Two tests are red, and each waits for something this branch may not change:** one rule text that lost a
+fact, and one decision of the owner. Every other test passes.
+
+- Full run of the workspace: 21,399 tests, 21,365 passed, 34 failed, 21 skipped (marked as ignored).
+- One of the 34 is fixed since and passes when run by itself: `privileged_no_authz_executor_e2e` (see
+  "Decisions I took").
+- 31 more fail only because the test machine ran as root: they check that a folder that can't be
+  written gives an error, or read the machine's own Git settings. All of them pass on the same build as
+  an ordinary user.
+- Doctests: 17 passed, 1 ignored.
+- `cargo fmt --all -- --check` and `cargo clippy --workspace --all-targets -- -D warnings`: clean.
 
 ## Test counts for each crate
 
-To be filled in when the last full run is finished.
+Library and integration tests together. The 31 tests that fail only as root count as passed, because
+they pass as an ordinary user, and so does the citation test that was fixed after the run.
+
+| Crate | Tests run | Passed | Red | Ignored |
+|---|---|---|---|---|
+| `camerata-server` | 9,946 | 9,945 | 1 | 11 |
+| `camerata-checks` | 3,718 | 3,718 | 0 | 4 |
+| `camerata-check` | 56 | 56 | 0 | 0 |
+| `camerata-app-core` | 313 | 313 | 0 | 0 |
+| `camerata-gateway` | 243 | 243 | 0 | 0 |
+| `camerata` (CLI) | 755 | 754 | 1 | 2 |
+| `camerata-rules` | 573 | 573 | 0 | 0 |
+| `camerata-agent` | 75 | 75 | 0 | 0 |
+| `camerata-ai-detect` | 81 | 81 | 0 | 0 |
+| `camerata-api-types` | 273 | 273 | 0 | 0 |
+| `camerata-client` | 14 | 14 | 0 | 0 |
+| `camerata-core` | 26 | 26 | 0 | 0 |
+| `camerata-deploy` | 38 | 38 | 0 | 0 |
+| `camerata-fleet` | 59 | 59 | 0 | 0 |
+| `camerata-intake` | 147 | 147 | 0 | 0 |
+| `camerata-key-reader` | 4 | 4 | 0 | 0 |
+| `camerata-linter-registry` | 35 | 35 | 0 | 0 |
+| `camerata-liveness` | 10 | 10 | 0 | 0 |
+| `camerata-llm` | 514 | 514 | 0 | 2 |
+| `camerata-maintenance` | 39 | 39 | 0 | 0 |
+| `camerata-mcp` | 13 | 13 | 0 | 0 |
+| `camerata-orchestrator-core` | 106 | 106 | 0 | 0 |
+| `camerata-persistence` | 63 | 63 | 0 | 0 |
+| `camerata-preview` | 49 | 49 | 0 | 1 |
+| `camerata-scaffold` | 40 | 40 | 0 | 1 |
+| `camerata-secrets` | 308 | 308 | 0 | 0 |
+| `camerata-sighup-probe` | 8 | 8 | 0 | 0 |
+| `camerata-source-check` | 70 | 70 | 0 | 0 |
+| `camerata-test-env` | 108 | 108 | 0 | 0 |
+| `camerata-ui` | 2,175 | 2,175 | 0 | 0 |
+| `camerata-ui-core` | 1,296 | 1,296 | 0 | 0 |
+| `camerata-worktracker` | 232 | 232 | 0 | 0 |
+| `corpus-verifier` | 12 | 12 | 0 | 0 |
+| **All** | 21,399 | 21,397 | 2 | 21 |
 
 ## The tests that are still red, and why
 
 None of these was bent to pass. Each needs a change in a file this branch may not touch, or an owner
 decision.
 
-### A rule text lost a fact (app tests)
+### A rule text lost a fact
 
 | Test | What the rule text lost |
 |---|---|
-| `camerata-server` `ai_audit::agent_finder::run::tests::conventions::a_small_app_without_a_layer_is_described_once_and_not_faulted` | `ARCH-REPO-PER-AGGREGATE-1`: the option for a small app no longer holds the owner's sentences "Pages and handlers call the database directly. That is fine for a small app. As it grows, a change to a table touches more places." The report now only says that handlers call the database directly, and no longer that this is fine. |
-| `camerata-server` `privileged_no_authz_executor_e2e` `privileged_no_authz_finding_reaches_curated_findings_high_and_grounded` | `SUPABASE-FUNC-PRIVILEGED-NO-AUTHZ-1`: the source OWASP ASVS 5.0, chapter V8 Authorization, is gone from the sources. |
 | `camerata-server` `report_export::tests::citations_fixes::w4_golden_vendor_token_headline_has_no_doubled_article` | `SEC-NO-VENDOR-TOKEN-1`: the headline says `contains a <secret-kind>.`, which prints "contains a AWS access key." `<a:secret-kind>` in place of `a <secret-kind>` prints "an AWS access key". |
 
 ### The proof list of the architecture rules (owner decision)
@@ -34,27 +80,16 @@ needs three real runs with a model, which cost money, and the list may only shri
 added them nor raised the limit. I took the two merged ids off the list and lowered its limit from
 47 to 45.
 
-### Tests of the rule library that belong to other sessions
+### Settled by the merge of `integrate/v1-rules`
 
-40 tests in `crates/rules/tests`, in files this branch may not touch. They compare rule texts with
-sentences that were rewritten; whether a fact was lost is for the owner of each file to say.
-
-| File | Red |
-|---|---|
-| `corpus_fixes_supabase_firebase.rs` | 15 |
-| `cascade_and_webhook_rule_texts.rs` | 5 |
-| `correct_code_is_not_a_fault.rs` | 5 |
-| `waiting_rules.rs` | 4 |
-| `javascript_2027_q1_corrections.rs` | 3 |
-| `corpus_fix_python_ci.rs` | 2 |
-| `data_kept_together_rules.rs` | 2 |
-| `supabase_function_rule_texts.rs` | 2 |
-| `corpus_fix_architecture.rs` | 1 |
-| `python_ci_2027_q1_code_cases.rs` | 1 |
+Before the merge, 40 tests of the rule library in files of other sessions were red, and so was
+`a_small_app_without_a_layer_is_described_once_and_not_faulted` in `camerata-server`, because
+`ARCH-REPO-PER-AGGREGATE-1` had lost the owner's sentences about small apps. The commit "seven facts from
+earlier rounds are back" settled all of them.
 
 ## The seven proofs
 
-Each change was switched off by itself in the same build, the tests were run, and the change was put
+Each change was switched off by itself, the tests were run, and the change was put
 back. The switches were never committed. "Red" lists only the tests that were green with
 everything on.
 
@@ -118,11 +153,31 @@ never applied silently, which is how every moved row works. New test:
 - `one_finding_per_table` knows only the severities critical, medium and info when it picks the row to
   keep.
 
+## Tests that changed their name
+
+No test was deleted. These describe a behavior that changed and have a new name:
+
+- `non_exposed_schema_info_finding_also_carries_the_narrative` is now
+  `wrong_table_reenable_is_narrated_in_a_schema_the_api_does_not_expose_too`.
+- `worktree_with_direct_db_call_in_a_handler_is_bounced_under_both_rule_ids` and
+  `configured_repo_reports_each_handler_once_and_keeps_both_rule_ids` now end in `by_both_checkers` and
+  `keeps_both_checkers`, because the two checks share one rule.
+- `five_layer_rules_at_one_place_leave_one_row_under_the_first_of_the_order` counts four rules, and
+  `propose_corpus_rules_proposes_all_35_supabase_rules_for_a_supabase_repo` counts 32.
+- `a_merged_rules_remediation_is_left_out_when_its_option_is_unknown` became two tests: a rule reads an
+  unknown option as its default now, and the fix is still left out when the choices are unknown.
+
 ## Decisions I took
 
+- I merged `integrate/v1-rules` into this branch, so that the result holds for the library of today and
+  not only for the commit I started from.
 - The integration gate keeps its own check ids (`INTEGRATION-*`). A project made today can't switch on
   its checks for sign-in and event wiring, because those ids are no longer offered. Whether it should
   is open for the owner.
+- `SUPABASE-FUNC-PRIVILEGED-NO-AUTHZ-1` no longer cites OWASP ASVS. The test of the rule library says since
+  the merge that this source is optional and has to name the chapter on authorization, so
+  `privileged_no_authz_executor_e2e` asks for the same: "Missing Authorization" is cited, and no other
+  chapter of ASVS is.
 - Tests of tables with Row Level Security switched off now use the severity and floor of
   `SUPABASE-RLS-ENABLED-1`.
 - Two limits of tests on the length of rule texts rose, from 7,500 to 7,600 characters and from 300 to 320 tokens,
@@ -136,7 +191,8 @@ never applied silently, which is how every moved row works. New test:
 - Three golden files were written again: `count_surfaces/sample_inspection.json`,
   `count_surfaces/before.json` and `framework_citations/before.json`. Before that, I ran this branch's
   engine with the library of the day before: it matched both old snapshots exactly, so nothing in the
-  engine moved them. With the new library no `counts` object moved. What moved in the entries:
+  engine moved them. With the new library no `counts` object moved. After the merge one more entry moved,
+  the title of a Stripe source. What moved in the entries:
 
   | Input | Surface | Entries before | Now | What changed |
   |---|---|---|---|---|
