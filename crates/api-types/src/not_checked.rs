@@ -10,6 +10,15 @@
 /// How every not reviewed row starts.
 pub const NOT_REVIEWED_PREFIX: &str = "Not reviewed: ";
 
+/// Opens the reason of a "not reviewed" cell of Patterns across services where a model did work on
+/// the rule (#1772): the cell says that in place of [`NOT_REVIEWED_PREFIX`].
+pub const NOT_FULLY_CHECKED: &str = "not fully checked: ";
+/// The label of such a cell opens with this.
+pub const NOT_FULLY_CHECKED_LABEL: &str = "Not fully checked: ";
+/// The label of a cell of a service whose code answers a rule in several ways, with none chosen: no
+/// place has a problem, and the service is not clean.
+pub const NO_SINGLE_WAY: &str = "No single way";
+
 const SINGULAR_TAIL: &str =
     " did not run. The finding under this rule came from another check, so there may be more.";
 const PLURAL_TAIL: &str =

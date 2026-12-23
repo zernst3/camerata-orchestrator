@@ -82,6 +82,11 @@ fn place_capture(f: &Finding) -> Option<(&str, Option<usize>)> {
     }
 }
 
+/// How many places a departure row stands for: one, or what a remainder row says.
+pub(crate) fn stands_for(f: &Finding) -> usize {
+    place_capture(f).and_then(|(_, k)| k).unwrap_or(1)
+}
+
 /// Which option a finder row's place follows, worked out and never stored as a guess:
 /// 1. `Listed`: a recorded place of an option has the same path and its line inside the row's
 ///    line range.
@@ -676,8 +681,7 @@ pub fn tag(rows: &mut [Finding], conventions: &mut [RuleConvention]) {
                 deviating += absorbed;
                 continue;
             }
-            let weight = place_capture(row).and_then(|(_, k)| k).unwrap_or(1);
-            deviating += weight + absorbed;
+            deviating += stands_for(row) + absorbed;
             counted.push(i);
         }
         c.standard.departing_places = deviating;

@@ -159,7 +159,7 @@ pub const SHEETS: [SheetInfo; 17] = [
     SheetInfo {
         name: RULES_CHECKED,
         group: SheetGroup::WhatWeChecked,
-        purpose: "Every rule we ran and what it found.",
+        purpose: "Every rule we set out to check and what came of it.",
     },
     SheetInfo {
         name: FRAMEWORK_ITEMS,
@@ -404,7 +404,7 @@ pub const H_DECISION_ID: &str = "Decision id";
 pub const H_SCOPE: &str = "Scope";
 pub const H_STATE: &str = "State";
 pub const H_MERGED_INTO: &str = "Merged into";
-pub const H_PLACES_COVERED: &str = "Places covered";
+pub const H_ROWS_COVERED: &str = "Rows covered";
 pub const H_INHERITED_FROM: &str = "Inherited from";
 pub const H_REASON_RECORDED: &str = "Reason recorded";
 pub const H_REVOKED: &str = "Revoked";
@@ -554,6 +554,10 @@ pub const SOURCE_MODEL_REVIEWED: &str = "Model-reviewed";
 /// `Tool: <name>` for a row an outside tool produced.
 pub const SOURCE_TOOL_PREFIX: &str = "Tool: ";
 pub const SOURCE_TOOL: &str = "Tool";
+/// "How we checked" of a rule nothing ran for.
+pub const HOW_NOT_CHECKED: &str = "Not checked";
+/// The same column for a report saved before the run recorded its rules.
+pub const HOW_NOT_RECORDED: &str = "Not recorded";
 
 /// The Row role values of the All source rows sheet.
 pub const ROLE_PRIMARY: &str = "Primary";
@@ -570,11 +574,19 @@ pub const TERM_ALSO_MATCHES: &str = "Also matches";
 pub const GAP_RULE_COULD_NOT_COMPLETE: &str = "Rule could not be completed";
 pub const GAP_RULE_NOT_RUN: &str = "Rule not run";
 pub const GAP_RULE_PART_OF_FILES: &str = "Rule checked part of the files";
+/// A model worked on the rule and the rest of its check did not run or did not finish.
+pub const GAP_RULE_IN_PART: &str = "Rule checked in part";
+/// The kinds of gap of the rules every "not fully checked" number counts.
+pub const GAPS_COUNTED: [&str; 3] = [GAP_RULE_NOT_RUN, GAP_RULE_PART_OF_FILES, GAP_RULE_IN_PART];
+/// A rule with nothing to look at in this code. Listed, and never counted as not fully checked.
+pub const GAP_NOTHING_TO_CHECK: &str = "Nothing to check here";
+/// A rule that read every file it is written for, which is not every file.
+pub const GAP_RULE_SCOPE: &str = "Rule checked the files in its scope";
 pub const GAP_FILE_NOT_READ: &str = "File not read";
 pub const GAP_TOOL_NOTE: &str = "Tool did not run";
 pub const GAP_DEPENDENCY: &str = "Dependency check";
 pub const GAP_REVIEW_PASS: &str = "Review pass or scope";
-pub const GAP_LEFT_TO_CI: &str = "Rule left to your CI";
+pub const GAP_LEFT_TO_CI: &str = "Rule left out of this inspection";
 /// #855: the Area of the Rules checked row that names the areas whose rules ran on a repo. Not a
 /// gap: it never appears on Not checked.
 pub const RULES_APPLIED_AREA: &str = "Rules applied";
@@ -626,7 +638,7 @@ pub fn places_word(n: usize) -> &'static str {
 pub fn review_line(c: &crate::report_export::ReviewCounts) -> String {
     let n = c.reviewed_in_person;
     let mut out = if n == 0 {
-        "No place was reviewed in person.".to_string()
+        format!("No place was reviewed in person among those on the {ALL_PROBLEMS} sheet.")
     } else {
         format!(
             "{n} {} {} reviewed in person.",
@@ -647,9 +659,14 @@ pub fn review_line(c: &crate::report_export::ReviewCounts) -> String {
              its fix, whatever the budget.",
         );
     }
+    let unread = if n == 0 {
+        "Those places"
+    } else {
+        "The other places"
+    };
     out.push_str(&format!(
-        " The other places were checked by the engine against the code, so their \
-         {H_REVIEWED_IN_PERSON} cell is blank."
+        " {unread} were checked by the engine against the code where they quote a line \
+         of it, so their {H_REVIEWED_IN_PERSON} cell is blank."
     ));
     out
 }
@@ -663,6 +680,11 @@ pub fn place_label(line: usize) -> String {
         format!("line {line}")
     }
 }
+
+/// What stands where a problem has no fix text at all: a critical or high problem is never printed
+/// with nothing under "What to do" (#1772).
+pub const NO_FIX_WRITTEN: &str = "No fix was written for this place in this inspection. Start \
+     from the explanation of the problem on the All problems sheet.";
 
 /// A place as one string for the PDF: `repo / path, line 12` or `repo / path, whole file`.
 pub fn place_text(repo: &str, path: &str, line: usize) -> String {
@@ -750,9 +772,9 @@ pub fn ticket_covers_line(is_dependency: bool, advisories: usize, places: usize)
 /// The note under the PDF's area scorecard: what it counts, and what the cover counts.
 pub fn scorecard_footnote() -> String {
     format!(
-        "Each count is the number of places with a problem in that area. A place with rules from \
-         several areas is counted in each. The cover counts {TASKS}: one thing to do, however many \
-         places it covers."
+        "Each count is the number of problems in that area. A problem with rules from several \
+         areas is counted in each. The cover counts {TASKS}: one thing to do, however many places \
+         it covers."
     )
 }
 
@@ -900,7 +922,7 @@ pub fn task_fix_line(
 /// Where the rest of a Task's places are, when a ticket lists only the first.
 pub fn task_more_places(more: usize) -> String {
     format!(
-        "and {more} more rows, see the {ALL_PROBLEMS} sheet, filter {H_FIX_ID} by the {H_FIX_IDS} \
+        "and {more} more places, see the {ALL_PROBLEMS} sheet, filter {H_FIX_ID} by the {H_FIX_IDS} \
          of this ticket"
     )
 }
@@ -1326,7 +1348,7 @@ pub const GLOSSARY_ENTRIES: &[GlossaryEntry] = &[
     ),
     e(
         "Shares places with",
-        "The other fixes that list the same place without one containing the other, with how many places they share.",
+        "The other fixes that list the same place without one containing the other, with how many of the places to do they share.",
         "Fix plan",
     ),
     e(
@@ -1451,17 +1473,17 @@ pub const GLOSSARY_ENTRIES: &[GlossaryEntry] = &[
     ),
     e(
         "Source",
-        "Who found it: Deterministic, Model-reviewed or Tool followed by the tool's name.",
+        "Who found it: Deterministic, Model-reviewed, Reviewer or Tool followed by the tool's name. The files for tools write AI-advisory for Model-reviewed and Preview for Tool.",
         "All problems; Needs a decision",
     ),
     e(
         "Deterministic",
-        "Found by a check that cites an authoritative published standard and gives the same answer every time.",
+        "Found by a fixed check and not by a model. The same code gets the same answer every time.",
         "The Source column; Rules checked",
     ),
     e(
         "Model-reviewed",
-        "Found by a model reading your code. It may cite a related standard.",
+        "Found by a model reading your code, or found by a fixed check and confirmed by a model. A second inspection can decide it differently. It may cite a related standard.",
         "The Source column; Rules checked",
     ),
     e(
@@ -1481,7 +1503,7 @@ pub const GLOSSARY_ENTRIES: &[GlossaryEntry] = &[
     ),
     e(
         "Reviewed in person",
-        "Yes when a person read the problem in your code. Blank means the engine checked it against your files without a person reading it.",
+        "Yes when a person read the problem in your code. Blank means it was not reviewed in person: the engine checked it against your files where it quotes a line of them.",
         "All problems; Dependencies",
     ),
     e(
@@ -1609,8 +1631,8 @@ pub const GLOSSARY_ENTRIES: &[GlossaryEntry] = &[
     ),
     e(
         "Places",
-        "How many places a fix, a problem or a group covers.",
-        "Fix plan; All problems; How problems were grouped; the tickets file",
+        "How many places a row covers, each line of a file once. On All problems and Needs a decision: the places found, accepted risks included. In the Fix plan, Tasks, How problems were grouped and the tickets file: the places to do, without what the reviewer, a baseline or a waiver accepted.",
+        "Fix plan; Tasks; All problems; Needs a decision; How problems were grouped; the tickets file",
     ),
     e(
         "Place list",
@@ -1690,7 +1712,7 @@ pub const GLOSSARY_ENTRIES: &[GlossaryEntry] = &[
     e(
         "Decision so far",
         "What a reviewer has already decided about the problem.",
-        "All problems; Needs a decision",
+        "All problems; Needs a decision; Dependencies",
     ),
     e(
         "Why it is waiting",
@@ -1739,7 +1761,7 @@ pub const GLOSSARY_ENTRIES: &[GlossaryEntry] = &[
     ),
     e(
         "Places departing",
-        "How many places depart from the convention.",
+        "How many places depart from the convention: the places found that Where lists, and the ones a row counts without saying where. Accepted risks are included.",
         "Departures",
     ),
     e(
@@ -1779,12 +1801,12 @@ pub const GLOSSARY_ENTRIES: &[GlossaryEntry] = &[
     ),
     e(
         "Result",
-        "What a rule found: how many places, or clean.",
+        "What a rule found: how many places (accepted risks included) or clean.",
         "Rules checked",
     ),
     e(
         "How we checked",
-        "Whether a rule is Deterministic, Model-reviewed or a Tool.",
+        "What ran for the rule in this inspection: Deterministic, Tool, Model-reviewed or several of them. Deterministic, Model-reviewed means that a fixed check and a model both worked on it: each looked for problems, or the check found the candidates and a model decides which of them are real. Not checked when nothing ran. Not recorded when an older inspection did not keep it.",
         "Rules checked",
     ),
     e(
@@ -1867,8 +1889,8 @@ pub const GLOSSARY_ENTRIES: &[GlossaryEntry] = &[
         "Reviewer decisions",
     ),
     e(
-        "Places covered",
-        "How many places a group decision covers.",
+        "Rows covered",
+        "How many source rows a group decision covers. Blank for a decision on one place.",
         "Reviewer decisions",
     ),
     e(
@@ -1918,7 +1940,7 @@ pub const GLOSSARY_ENTRIES: &[GlossaryEntry] = &[
     ),
     e(
         "Reviewed with others like it",
-        "Places a reviewer ruled on as part of a group of places that share one cause.",
+        "Problems a reviewer ruled on as part of a group of problems that share one cause.",
         "How problems were grouped",
     ),
     e(
@@ -1994,17 +2016,17 @@ pub const GLOSSARY_ENTRIES: &[GlossaryEntry] = &[
     ),
     e(
         "Rules checked",
-        "Every rule we ran and what it found.",
+        "Every rule we set out to check and what came of it.",
         "The What we checked tabs",
     ),
     e(
         "Patterns across services",
-        "How each service follows each rule, patterns and differences alike: violated in some places, clean, not applicable or not reviewed. It is an observation, so it carries no severity.",
+        "How each service follows each rule, patterns and differences alike: violated in some places, clean, no single way, not applicable, not fully checked or not reviewed. It is an observation, so it carries no severity.",
         "The What we checked tabs, for projects of several repos",
     ),
     e(
         "Pattern",
-        "How one service follows one rule: violated in some places, clean, not applicable or not reviewed. A difference between services is a pattern too.",
+        "How one service follows one rule: violated in some places, clean, no single way, not applicable, not fully checked or not reviewed. A difference between services is a pattern too.",
         "Patterns across services",
     ),
     e(

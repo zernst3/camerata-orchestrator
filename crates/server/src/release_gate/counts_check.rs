@@ -74,10 +74,15 @@ pub(super) fn place_key_of(row: &Value) -> (String, String, String, String) {
     (text(row, "repo"), text(row, "path"), line, rule)
 }
 
-/// Whether a dependency row carries a suppressed `status` (carried by the baseline or waived
-/// inline). A row of an export that predates the field has none and is not suppressed.
+/// Whether a dependency row is no change to make: a suppressed `status` (carried by the baseline
+/// or waived inline) or a reviewer who accepted it (#1691). A row of an export that predates the
+/// two fields has neither and is still to do.
 pub(super) fn is_suppressed_row(row: &Value) -> bool {
     crate::finding_status::is_suppressed(&text(row, "status"))
+        || matches!(
+            text(row, "disposition_kind").as_str(),
+            "Ignored" | "BaselineAccepted" | "WaivedInline"
+        )
 }
 
 fn cannot_recount(file: &str, why: impl AsRef<str>) -> Problem {
@@ -389,7 +394,9 @@ pub(super) fn recount(
     c.other.repositories = report.cover.repos.len();
     // Rules checked is a fact of the scan, not of any row: it cannot be recounted from the
     // archive, so the recount takes the object's own figure and the check compares the rest.
+    // [`super::rule_claim`] compares both rule figures with the ledger and the coverage file.
     c.other.rules_checked = report.counts.other.rules_checked;
+    c.other.rules_with_gap = report.counts.other.rules_with_gap;
     // Found in the client's repository at scan time; no row in the package can recount it.
     c.other.client_suppressions_found = report.counts.other.client_suppressions_found;
     c.other.client_suppression_places = report.counts.other.client_suppression_places.clone();
@@ -1406,7 +1413,7 @@ pub(super) fn place_rank(buckets: &[String]) -> usize {
 /// The order rank each Fix should print, from the rows of the package alone: the earliest place
 /// for action among the places of its problem rows, else the earliest of the other classes.
 /// An advisory is a place for action, First when critical or high, otherwise Later (the order of a row
-/// with no effort estimate and no decision).
+/// with no effort estimate), unless the reviewer planned it for now or for later (#1691).
 pub(super) fn expected_fix_ranks(live: &[Value], deps: &[Value]) -> BTreeMap<String, usize> {
     let mut at: BTreeMap<(String, String, String, String), Vec<&Value>> = BTreeMap::new();
     for r in live.iter().filter(|r| {
@@ -1435,8 +1442,11 @@ pub(super) fn expected_fix_ranks(live: &[Value], deps: &[Value]) -> BTreeMap<Str
         }
     }
     for d in deps.iter().filter(|d| !is_suppressed_row(d)) {
-        let rank = match text(d, "severity").to_ascii_lowercase().as_str() {
-            "critical" | "high" => 0,
+        let severity = text(d, "severity").to_ascii_lowercase();
+        let rank = match text(d, "disposition_kind").as_str() {
+            "TechDebtNow" => 0,
+            "TechDebtLater" => 2,
+            _ if matches!(severity.as_str(), "critical" | "high") => 0,
             _ => 2,
         };
         note(text(d, "fix_id"), rank);
