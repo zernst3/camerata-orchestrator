@@ -9,10 +9,13 @@ the owner's Mac. It builds one issue and opens a pull request: ready when the in
 The workflow is `workflow_dispatch` only. Nothing else starts it: no push, pull request, issue or
 comment event, and never `pull_request_target`.
 
-1. Write the brief as the issue body and put both labels `agent-build` and `refined` on the issue.
+1. Write the brief as the issue body and put three labels on the issue: `agent-build`, `refined` and
+   its category (`cat:inspection` or another `cat:` label). `cat:pipeline` is refused: the pipeline
+   never changes itself (below).
    Only a collaborator can add a label, so the labels are the owner's go-ahead. `refined` means the
    PO has refined the body: the body is the whole brief and comments are never read, so anything
-   the builder needs must be in the body. The gate refuses an issue without `refined`.
+   the builder needs must be in the body. The gate refuses an issue without `refined` or without a
+   category.
 2. Run it from the Actions tab (Agent build, Run workflow) or the command below. Each run's row in
    the Actions list reads `#<issue> | <model> | base <branch>` (plus `| smoke` for a smoke run), so
    the list doubles as a live view of every agent build. Or:
@@ -106,7 +109,7 @@ before any real brief.
 
 1. **gate** (no key, no environment). `scripts/agent-build-gate.sh` fails the run unless the issue is
    open and is an issue (not a pull request), its author is `zernst3`, it has the labels
-   `agent-build` and `refined` and both `github.actor` and `github.triggering_actor` are `zernst3`. It validates
+   `agent-build` and `refined` and a `cat:` label that is not `cat:pipeline`, and both `github.actor` and `github.triggering_actor` are `zernst3`. It validates
    the inputs and checks that `base` is a real branch that carries `scripts/in-test-image.sh` (a smoke
    run is not asked). A base from before the test container is refused here, before a runner
    starts, with "this base predates the test container; dispatch from feat/audit-report-export and
@@ -135,8 +138,7 @@ before any real brief.
    `scripts/agent-build-check.sh` checks that the bundle holds only `agent/<issue>-<run_id>`, that
    the recorded start commit is in the history of `base` and under the bundle's tip (so the base may
    have moved on during the run), that there is at least one commit and that no commit touches a
-   protected path (`.github/`, `.claude/`, `CODEOWNERS`, `docs/CODEOWNERS`, `scripts/agent-build*`, `scripts/test-agent-build*`, `scripts/red-first*`, `scripts/in-test-image.sh`,
-   `scripts/ci-free-disk.sh`, `ci/agent-build/`, `ci/test-image/`, `.agent-out/`, matched in any letter case, and any path with a character outside plain ASCII refuses the bundle, so agent commits may only use plain ASCII file names; paths are read NUL
+   protected path (every file the pipeline is made of; see "The pipeline never changes itself" for the list, plus `.claude/`), matched in any letter case, and any path with a character outside plain ASCII refuses the bundle, so agent commits may only use plain ASCII file names; paths are read NUL
    separated with renames off, so a rename or any file name is covered). `scripts/agent-build-publish.sh` pushes only that branch, opens a
    PR against `base` (ready when the critic approved and the precheck is clean, a **draft** otherwise; see "Warm loop") with the summary as the body (by `--body-file`, cut to a safe size)
    and comments the usage on the issue. A refused bundle, a rejected push, a failed PR creation or
@@ -895,6 +897,37 @@ builder also reads every file in the checkout that the brief names before writin
 sandbox has no GitHub token and no web tools, so anything from a pull request or comment must
 already be pasted into the issue body by the PO) and prefers the approach the brief names. The effort level is `high` for every run.
 
+## The pipeline never changes itself
+
+Standing owner rule (2026-12-21): the pipeline does not change itself. A pipeline change is built
+outside it (a developer session on the owner's machine), reviewed by Fable and merged to `main`. The
+code enforces this in two places:
+
+- **The build gate refuses a pipeline story.** `scripts/agent-build-gate.sh` refuses an issue labelled
+  `cat:pipeline` (any letter case), and an issue with no `cat:` label at all, because a pipeline story
+  without a category would pass a check that only looks for `cat:pipeline`. A label list that cannot be
+  read refuses too. Tests: `scripts/test-agent-build-gate.sh`.
+- **The publish check refuses every file the pipeline is made of.** `agent_build_is_pipeline_path` in
+  `scripts/agent-build-planted-lib.sh` is the one list, applied by `scripts/agent-build-check.sh` to every
+  commit of a bundle: `.github/`, `CODEOWNERS`, `docs/CODEOWNERS`, `.agent-out/`, `scripts/agent-*`,
+  `scripts/test-agent-*`, `scripts/ci-*`, `scripts/test-ci-*`, `scripts/red-first*`, `scripts/test-red-first*`,
+  `scripts/in-test-image.sh`, `scripts/test-in-test-image*`, `scripts/test-test-image-pins*`,
+  `scripts/test-python-bytecode*`, `scripts/test-workflow-*`, `scripts/check-personal-paths.sh`,
+  `scripts/compare-test-lists.sh`, the planned `scripts/gate-*` (except the owner's local
+  `scripts/gate-nextest-local.sh`), `scripts/story-check.sh`, `scripts/spend-*` and their tests,
+  `ci/agent-*`, `ci/test-image/`, `ci/spend/`, `.config/test-ignore-allowlist.txt` and
+  `crates/test-env/tests/ignore_allowlist/` (they decide which tests a build may skip, so a story that has to add an
+  `#[ignore]` goes through a developer session). Product code, docs and the owner's Mac tools stay allowed.
+  `scripts/test-agent-pipeline-paths.sh` also fails when `ci/agent-build/prompt.md` misses a pattern of that list. It reads the workflow files (this checkout and, when present,
+  `origin/feat/audit-report-export`) and fails when a `scripts/` or `ci/` file a workflow runs is neither on
+  that list nor on its short, commented exception list: `clickthrough.sh`, `self-measurement.sh` and
+  `nextest-slowest.sh` (used by both the pipeline and ordinary work), `sign-dev.sh` and `visual-check.sh`
+  (Mac tools that workflows only name in comments) and `ci/junit.xml` (a report, not a tracked file).
+
+To change the pipeline: write the change in a developer session (not an `agent-build` run), open a PR to
+`main`, have Fable review it, merge it, then let the pipeline pick it up. Label the story `cat:pipeline` so
+the gate never hands it to an agent.
+
 ## Trust model
 
 - The only spender is the owner: a dispatch needs write access and the gate pins the actor, the
@@ -1245,6 +1278,7 @@ the warm run now saves the image it built the tree in and the agent job loads th
 ## Tests
 
 `scripts/test-agent-build-cache.sh` covers the compile cache (above).
+`scripts/test-agent-pipeline-paths.sh` keeps the protected-path list complete (see "The pipeline never changes itself").
 `scripts/test-agent-build-trailer.sh` covers the commit trailer and the publish check's attribution rules.
 `scripts/test-agent-build-isolation.sh` proves two things (#1531): neither agent loads planted
 instructions, hooks, skills or MCP servers; each Claude process gets an empty HOME of its own. Its part
