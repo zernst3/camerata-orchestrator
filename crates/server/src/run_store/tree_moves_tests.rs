@@ -607,3 +607,19 @@ fn a_staged_submodule_path_that_is_a_link_or_a_file_now_counts_by_what_is_there(
         "pointing the folder's link elsewhere is a change"
     );
 }
+
+/// #1787: a run saved before languages could be switched off has no list of them in its pin: it
+/// left none out, so its resume does not either.
+#[test]
+fn a_pin_from_before_the_language_switch_leaves_no_language_out() {
+    let mut pin = pin();
+    pin.parked_languages = Vec::new();
+    let saved = serde_json::to_value(&pin).unwrap();
+    assert!(saved.get("parked_languages").is_none(), "{saved}");
+    let opened: crate::run_store::engine_pin::EnginePin = serde_json::from_value(saved).unwrap();
+    assert!(opened.language_parking().languages().is_empty());
+    pin.parked_languages = vec!["go".to_string()];
+    let saved = serde_json::to_value(&pin).unwrap();
+    let opened: crate::run_store::engine_pin::EnginePin = serde_json::from_value(saved).unwrap();
+    assert_eq!(opened.language_parking().groups(), ["go"]);
+}

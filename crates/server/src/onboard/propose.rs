@@ -4,6 +4,8 @@
 use super::{Finding, ProposedRule, RepoStack, RuleOptionView, RuleSourceView, AUDIT_RULES};
 
 use super::audit::title_for;
+use crate::feature_flags::LanguageParking;
+use camerata_api_types::parked_languages::SwitchableLanguage;
 
 #[cfg(test)]
 mod ai_detect_tests;
@@ -882,9 +884,26 @@ fn general_rules_only_line(label: &str, shown: &str) -> String {
     }
 }
 
+/// The line for a language whose own rules this inspection does not apply (#1787), in the words
+/// of [`general_rules_only_line`]: the stack was read under the general rules only.
+fn language_off_line(language: &SwitchableLanguage) -> String {
+    let name = language.name;
+    format!(
+        "{name}: read under the general rules only; the rules for {name} were not applied in \
+         this inspection."
+    )
+}
+
 /// One line per detected language, then framework, of `stack` with no rule group of its own
-/// (#855), in the stack's order. Empty when every detected stack has one.
-pub fn general_rules_only_lines(stack: &RepoStack) -> Vec<String> {
+/// (#855), in the stack's order, and before them one per language of the stack that `parking`
+/// switches off (#1787). Empty when every detected stack has rules that apply.
+pub fn general_rules_only_lines(stack: &RepoStack, parking: &LanguageParking) -> Vec<String> {
+    let domains = domains_for_stack(stack);
+    let off = parking
+        .languages()
+        .iter()
+        .filter(|l| domains.iter().any(|d| parking.language_of(d) == Some(**l)))
+        .map(|l| language_off_line(l));
     let languages = stack
         .languages
         .iter()
@@ -901,7 +920,15 @@ pub fn general_rules_only_lines(stack: &RepoStack) -> Vec<String> {
                 &camerata_ui_core::scan::chain_stack::framework_display(f, &stack.chain_libraries),
             )
         });
-    languages.chain(frameworks).collect()
+    // A wording that names a language's general rules ("the general Rust rules only") does not
+    // while they are off.
+    let without_the_languages_own = |line: String| {
+        parking.languages().iter().fold(line, |line, l| {
+            line.replace(&format!("general {} rules", l.name), "general rules")
+        })
+    };
+    off.chain(languages.chain(frameworks).map(without_the_languages_own))
+        .collect()
 }
 
 /// The corpus domains ONE repo's stack maps to. Used to bind each rule to only the
@@ -1035,17 +1062,26 @@ pub fn propose_rules(findings: &[Finding], repos: &[String]) -> Vec<ProposedRule
 ///
 /// `repo_domains` is each repo paired with the corpus domains its stack maps to.
 pub async fn propose_corpus_rules(repo_domains: &[(String, Vec<String>)]) -> Vec<ProposedRule> {
+    propose_corpus_rules_parked(repo_domains, crate::parked_rules::operator_parking()).await
+}
+
+/// [`propose_corpus_rules`] without the rules of the languages `parking` switches off.
+pub async fn propose_corpus_rules_parked(
+    repo_domains: &[(String, Vec<String>)],
+    parking: LanguageParking,
+) -> Vec<ProposedRule> {
     let path = camerata_rules::corpus_path();
     if !path.exists() {
         return Vec::new();
     }
     let (set, errs) = camerata_rules::load_corpus_lenient(&path).await;
     crate::log_corpus_load_errors("rule proposal", &errs);
-    propose_rules_from_library(&set, repo_domains)
+    propose_rules_from_library(&set.parked_by(parking), repo_domains)
 }
 
 /// [`propose_corpus_rules`] over a rule library already loaded: every rule of `set`, each with
-/// its own title, options and default option, bound and recommended as described there.
+/// its own title, options and default option, bound and recommended as described there. A rule of
+/// a language the library was loaded without ([`camerata_rules::RuleSet::parking`]) is left out.
 pub fn propose_rules_from_library(
     set: &camerata_rules::RuleSet,
     repo_domains: &[(String, Vec<String>)],
@@ -1064,6 +1100,7 @@ pub fn propose_rules_from_library(
     // rest are AVAILABLE (recommended=false), bound to all repos so they can still be armed.
     let mut proposed = set
         .iter()
+        .filter(|r| set.parked_language(r).is_none())
         .map(|r| {
             let matched_repos: Vec<String> = if r.domain == "universal" {
                 all_repos.clone()

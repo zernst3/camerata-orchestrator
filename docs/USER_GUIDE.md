@@ -63,10 +63,28 @@ This version has one path: rules, checks, AI review, one result file, one table 
 | `walkthrough` | The guided walkthrough |
 | `rule_updates` | Rule updates and drift |
 | `ci_gate_setup` | Setting up checks in a repository's CI |
+| `parked_languages` | The rules written for .NET, Go, Java, Ruby and Rust, in inspections (see below) |
 
 **Complete onboarding saves the rules to the project.** It saves every rule you ticked with the option you picked. A rule you unticked is removed. A rule the project already has, such as an adopted convention, stays unless you unticked it. A project keeps one option per rule: if a rule has different options in different repositories, nothing is saved yet and the screen asks which one to use everywhere. Adopting a convention and **Accept alternatives** ask the same question when their option would change the rule for another repository, and **Accept alternatives** also when it would replace an option you picked. An export uses the options the inspection was made with, so you can export before you complete onboarding. A new scan of the same project opens with the saved rules ticked at their saved option.
 
 To switch one on, set `CAMERATA_FEATURE_<NAME>=true` (for example `CAMERATA_FEATURE_ROUTINES=true`) in the environment before you start Camerata. Only the exact word `true` counts. No config file can switch a part on.
+
+### Languages with rules of their own
+
+This version applies the rules written for **TypeScript, JavaScript and Python**. The rules written for .NET, Go, Java, Ruby and Rust are switched off until they have been checked one by one.
+
+Code in one of those five languages is still inspected:
+
+- The general rules and the security rules run on it. A key left in a Go file is found.
+- Its own rules are not suggested, not in the list of rules, and not run by a linter or the AI review.
+- The report says so. **Not checked** has a line such as "Go: read under the general rules only; the rules for Go were not applied in this inspection." The PDF, the workbook and `json/inspection.json` use the same words. The start screen and `camerata count` show the line too.
+- In an app with several languages, only the languages whose rules were off are named.
+
+**Your saved choices stay.** A project that has saved such a rule keeps it. The Rules screen marks it "saved, not run". The next inspection does not run it, and the report names it: "Go: 1 selected rule was not run in this inspection: ...". An inspection you made earlier opens and exports as it was, with its findings.
+
+**Known gap.** The general rules do not cover every good practice that a language's own rules cover. Issue #1791 lists what is missing.
+
+To switch one language on, set its own variable to `true` before you start Camerata: `CAMERATA_FEATURE_PARKED_LANGUAGES_CSHARP`, `..._GO`, `..._JAVA`, `..._RUBY` or `..._RUST`. `CAMERATA_FEATURE_PARKED_LANGUAGES=true` switches all five on. An inspection that was stopped and is continued keeps the setting it started with.
 
 ## 0. Credentials (the only setup)
 
@@ -3046,7 +3064,7 @@ Two tables:
   a rule from a repo. Edits persist to the project's ruleset.
 - **All rules**: the full corpus (**456 rules across 23 domains** as of 2026-12-06: Rust,
   Python, Go, JS/TS and its frameworks, Java/Spring, C#/ASP.NET, Ruby/Rails, SQL, fullstack, plus the
-  always-on security floor, the agentic governance rules and the AI built into a client app), viewable even when unassigned. Each row
+  always-on security floor, the agentic governance rules and the AI built into a client app), viewable even when unassigned. The rules of a language that is switched off (see "Languages with rules of their own") are left out, and a line above the table names those languages. Each row
   shows **which repos it's applied to**, with **"Add to repo"** (add a rule to any repo it's not yet
   on, directly here) and a jump to the project-rules table for editing.
 

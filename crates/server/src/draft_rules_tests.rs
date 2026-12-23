@@ -410,6 +410,70 @@ async fn complete_keeps_the_integration_contract_this_version_does_not_show() {
     );
 }
 
+/// #1787: a rule whose language is off is not on the list, so completing neither removes a saved
+/// one nor drops one an older draft has ticked.
+#[tokio::test]
+async fn complete_keeps_the_rules_of_a_language_that_is_switched_off() {
+    let rig = rig(&["me/api"]);
+    rig.save_rules(|r| r.selections = vec![saved("GO-SAVED-1", "strict", &["me/api"])]);
+    let of = |id: &str, domain: &str| {
+        let mut rule = proposed(id);
+        rule["domain"] = json!(domain);
+        rule
+    };
+    let rules = [
+        of("GO-SAVED-1", "go"),
+        of("GO-TICKED-1", "go:gin"),
+        of("GO-UNTICKED-1", "go"),
+        of("RULE-A", "universal"),
+    ];
+    let ticks = json!({ ONE: ["GO-TICKED-1", "RULE-A"] });
+    rig.save_draft(draft(&["me/api"], &rules, ticks, json!({})))
+        .await;
+    rig.completed().await;
+    assert_eq!(
+        lines(&rig.rules().selections),
+        [
+            "GO-SAVED-1|strict|me/api",
+            "GO-TICKED-1|loose|me/api",
+            "RULE-A|loose|me/api"
+        ]
+    );
+}
+
+/// #1787, the app's own routes: a Go app is offered no Go rule while Go is off, and the check
+/// before the start says that the Go rules are not applied.
+#[tokio::test]
+async fn the_scan_offers_no_rule_of_a_language_that_is_switched_off() {
+    let mut rig = rig(&["me/api"]);
+    let folder = tempfile::tempdir().expect("a folder");
+    crate::test_git::git(folder.path(), &["init", "-q", "-b", "main"]);
+    crate::test_git::write_file(folder.path(), "go.mod", "module example.test/a\n");
+    crate::test_git::write_file(folder.path(), "main.go", "package main\n");
+    crate::test_git::commit_all(folder.path(), "one");
+    let path = folder.path().to_string_lossy().into_owned();
+    rig.state.settings.set_repo_path("me/api", Some(path));
+    let mut go_rules = Vec::new();
+    let mut notes = Vec::new();
+    for on in [Vec::new(), vec!["go"]] {
+        rig.state.feature_flags.rule_languages_on = on;
+        let body = json!({ "repos": ["me/api"] });
+        let (_, scan) = rig.post("/api/onboard/scan", body).await;
+        let rules = scan["proposed_rules"].as_array().expect("rules");
+        assert!(rules.iter().any(|r| r["domain"] == "universal"), "{scan}");
+        let of_go = |r: &&Value| r["domain"].as_str().is_some_and(|d| d.starts_with("go"));
+        go_rules.push(rules.iter().filter(of_go).count());
+        let body = json!({ "repos": ["me/api"] });
+        let (_, sizes) = rig.post("/api/onboard/preflight", body).await;
+        notes.push(sizes[0]["general_rules_only"].clone());
+    }
+    let off = "Go: read under the general rules only; the rules for Go were not applied in this \
+               inspection.";
+    assert_eq!(notes, [json!([off]), json!([])]);
+    assert_eq!(go_rules[0], 0);
+    assert!(go_rules[1] > 0, "back with its own setting");
+}
+
 #[tokio::test]
 async fn complete_saves_the_integration_contract_an_older_draft_has_ticked() {
     let rig = rig(&["me/api", "me/web"]);

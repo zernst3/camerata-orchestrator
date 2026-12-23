@@ -59,8 +59,8 @@ pub use audit::{audit_content, audit_files};
 pub use files::{read_local_repo_files, ExtractedRepo};
 pub use greenfield::{scaffold_greenfield_blocking, GreenfieldResult};
 pub use propose::{
-    detect_stack, detect_stack_with_ai_manifests, propose_corpus_rules, propose_rules,
-    propose_rules_from_library,
+    detect_stack, detect_stack_with_ai_manifests, propose_corpus_rules,
+    propose_corpus_rules_parked, propose_rules, propose_rules_from_library,
 };
 #[allow(unused_imports)]
 pub(crate) use report::csv_escape;
@@ -953,7 +953,10 @@ fn record_repo_not_inspected(
         );
     }
     for rule in selected.iter().filter(|r| r.applies_to(spec)) {
-        if AUDIT_RULES.contains(&rule.id.as_str()) {
+        // A rule left out for its language would not have run on a readable repo either (#1787).
+        if AUDIT_RULES.contains(&rule.id.as_str())
+            || crate::parked_rules::is_parked(corpus, &rule.id)
+        {
             continue;
         }
         let tier = if is_ci_tier_rule(&rule.id, corpus) {
@@ -2018,6 +2021,12 @@ impl SelectedRule {
 /// corpus-load gate `camerata_rules::rules_missing_inspectable` is what refuses those, at
 /// build time). The fail-safe direction throughout is KEEP SCANNING: a missing declaration
 /// must never silently delete coverage.
+///
+/// # Languages that are switched off (#1787)
+///
+/// A rule whose language the library was loaded without ([`camerata_rules::RuleSet::parking`])
+/// leaves the scan set here too, for the same reason: nothing downstream may arm it, price it or
+/// record it as having run. What was left out is on the ledger ([`crate::parked_rules`]).
 pub fn inspectable_rules_for_scan(
     selected: &[SelectedRule],
     corpus: Option<&camerata_rules::RuleSet>,
@@ -2030,7 +2039,7 @@ pub fn inspectable_rules_for_scan(
         .filter(|r| {
             corpus
                 .get_by_id(&r.id)
-                .map(|rule| rule.is_inspectable())
+                .map(|rule| rule.is_inspectable() && corpus.parked_language(rule).is_none())
                 .unwrap_or(true)
         })
         .cloned()
@@ -2232,8 +2241,19 @@ pub async fn suppression_registry(
 }
 pub async fn scan_repos(
     sources: &[(String, std::path::PathBuf)],
+    notes: Vec<String>,
+    scope: &scope::ScanScope,
+) -> ScanReport {
+    let parking = crate::parked_rules::operator_parking();
+    scan_repos_parked(sources, notes, scope, parking).await
+}
+
+/// [`scan_repos`] with the languages whose rules are off, which it does not propose.
+pub async fn scan_repos_parked(
+    sources: &[(String, std::path::PathBuf)],
     extra_notes: Vec<String>,
     scope: &scope::ScanScope,
+    parking: crate::feature_flags::LanguageParking,
 ) -> ScanReport {
     let mut stacks = Vec::new();
     let mut files_total = 0usize;
@@ -2302,7 +2322,13 @@ pub async fn scan_repos(
     report.code_lines = code_lines;
     report.code_lines_by_language = finalize_language_breakdown(lang_lines);
     report.files_excluded = files_excluded;
-    report.proposed_rules = propose_corpus_rules(&repo_domains).await;
+    report
+        .ledger
+        .record_parked_rules(crate::parked_rules::ParkedRules {
+            languages: parking.groups(),
+            not_run: Vec::new(),
+        });
+    report.proposed_rules = propose_corpus_rules_parked(&repo_domains, parking).await;
     if !notes.is_empty() {
         report.message = Some(notes.join(" · "));
     }
@@ -2613,6 +2639,7 @@ pub async fn audit_repos_with_llm_controlled(
     // filtering findings afterwards. The EMIT path (`crate::arm`) is a separate flow over the
     // project's selected rules and is deliberately untouched: an emit-only rule is still
     // installed into the client's AGENTS.md/CONVENTIONS.md as a directive.
+    let parked_rules = crate::parked_rules::ParkedRules::of_run(selected, corpus);
     let scan_rules = inspectable_rules_for_scan(selected, corpus);
     let selected: &[SelectedRule] = &scan_rules;
     // SPEND LIMIT, enforceability: with a limit set, every model this run will call must have a
@@ -4562,6 +4589,7 @@ pub async fn audit_repos_with_llm_controlled(
     }
     pipeline_ledger.record_key_values(key_values.into_record());
     report.ledger = pipeline_ledger;
+    report.ledger.record_parked_rules(parked_rules);
     report.ledger.record_conventions(conventions_block);
     if let Some(carry) = incremental_carry.finish() {
         report.ledger.record_incremental(carry);

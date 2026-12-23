@@ -594,6 +594,18 @@ impl AttemptView {
     }
 }
 
+/// Which proposal this version shows: not the integration contract while governed development is
+/// off, and no rule of a language whose rules are off (#1787).
+fn shown_proposals() -> impl Fn(&ProposedRuleView) -> bool {
+    let contract = crate::features::on(crate::features::Feature::GovernedDevelopment);
+    let parking = crate::features::language_parking();
+    move |r| {
+        (contract
+            || !camerata_api_types::features::is_proposed_integration_contract(&r.id, &r.scope))
+            && parking.language_of(&r.domain).is_none()
+    }
+}
+
 impl ScanReportView {
     /// The report as this version offers it: a draft or an imported inspection saved by an engine
     /// with every part on may still propose the integration contract of governed development.
@@ -601,12 +613,15 @@ impl ScanReportView {
     /// For what is DRAWN only. What is saved is always the report as it was received, or opening a
     /// draft would drop the proposal from it for good.
     pub(in crate::cockpit) fn without_switched_off_proposals(mut self) -> Self {
-        if !crate::features::on(crate::features::Feature::GovernedDevelopment) {
-            self.proposed_rules.retain(|r| {
-                !camerata_api_types::features::is_proposed_integration_contract(&r.id, &r.scope)
-            });
-        }
+        let shown = shown_proposals();
+        self.proposed_rules.retain(|r| shown(r));
         self
+    }
+
+    /// How many proposals this version shows.
+    pub(in crate::cockpit) fn shown_proposal_count(&self) -> usize {
+        let shown = shown_proposals();
+        self.proposed_rules.iter().filter(|r| shown(r)).count()
     }
 }
 

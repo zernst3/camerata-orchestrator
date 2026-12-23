@@ -2622,6 +2622,16 @@ pub fn read_record(run_id: &str) -> Result<RunRecord, RunStoreError> {
     load_record(&runs_dir().join(run_id))
 }
 
+/// The languages whose rules the saved run `run_id` leaves out (#1787), as pinned at its start, so
+/// a resume and a rerun leave out the same ones whatever the setting is now. `None` when the run
+/// or its pin cannot be read; the caller's own check of the run then says why.
+pub fn languages_parked_in(run_id: &str) -> Option<crate::feature_flags::LanguageParking> {
+    read_record(run_id)
+        .ok()?
+        .pin
+        .map(|pin| pin.language_parking())
+}
+
 /// The app released a client package from the saved run `run_id` (#646): record the saved
 /// report as the released one, as `camerata inspect --recheck-saved` does when it writes an
 /// export ([`RunStore::commit_recheck`]), so a later recheck makes the next version instead of

@@ -19,6 +19,8 @@ const COMPLETE: &str = "/api/onboard/complete";
 const RULESET: &str = "/api/projects/p-1/ruleset";
 const ACCEPT: &str = "/api/projects/p-1/accept-alternatives";
 const CONTRACT: &str = camerata_api_types::features::INTEGRATION_CONTRACT_RULE_ID;
+/// A rule of a language whose rules are off (#1787).
+const OF_GO: &str = "GO-1";
 const PATIENCE: Duration = Duration::from_secs(30);
 
 /// A proposed rule with the options `loose` (the default) and `strict`.
@@ -36,6 +38,8 @@ fn rule(id: &str, scope: &str, recommended: bool) -> Value {
 }
 
 fn scan(repos: &[&str]) -> Value {
+    let mut of_go = rule(OF_GO, "repo-local", true);
+    of_go["domain"] = json!("go:gin");
     json!({
         "repos": repos, "files_scanned": 1, "code_chars": 400, "findings": [], "gated": false,
         "proposed_rules": [
@@ -43,6 +47,7 @@ fn scan(repos: &[&str]) -> Value {
             rule("R-2", "repo-local", false),
             rule("R-3", "repo-local", false),
             rule(CONTRACT, "cross-repo", true),
+            of_go,
         ],
     })
 }
@@ -192,7 +197,7 @@ async fn a_hidden_proposal_and_its_tick_stay_in_the_saved_draft() {
     let repos = ["me/api", "me/web"];
     let server = server(json!({
         "scan": scan(&repos),
-        "repo_selection": { "me/api": ["R-2", CONTRACT], "me/web": [CONTRACT] },
+        "repo_selection": { "me/api": ["R-2", CONTRACT, OF_GO], "me/web": [CONTRACT] },
     }))
     .await;
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
@@ -201,13 +206,19 @@ async fn a_hidden_proposal_and_its_tick_stay_in_the_saved_draft() {
         ids(&d["repo_selection"]["me/api"]).contains(&"R-2")
     })
     .await;
+    list_the_rules(&mut screen).await;
+    let drawn = screen.html();
     assert!(
-        !screen.html().contains(CONTRACT),
-        "the proposal is not drawn"
+        !drawn.contains(CONTRACT) && !drawn.contains(OF_GO),
+        "the proposals are not drawn"
     );
     let proposed = draft["scan"]["proposed_rules"].as_array().expect("rules");
     assert!(proposed.iter().any(|r| r["id"] == CONTRACT), "{draft}");
-    assert_eq!(ids(&draft["repo_selection"]["me/api"]), [CONTRACT, "R-2"]);
+    assert!(proposed.iter().any(|r| r["id"] == OF_GO), "{draft}");
+    assert_eq!(
+        ids(&draft["repo_selection"]["me/api"]),
+        [OF_GO, CONTRACT, "R-2"]
+    );
     assert_eq!(ids(&draft["repo_selection"]["me/web"]), [CONTRACT]);
 }
 
