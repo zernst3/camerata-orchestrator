@@ -392,6 +392,27 @@ fn held_table(
     }
 }
 
+/// A table that Supabase makes and this repo only adds policies to: a row of information. It is no
+/// question for a reviewer, because the files can't answer it and the default is the safe one.
+fn platform_table(state: &TableState, at: &Location) -> ArchViolation {
+    let shown = display_name(&state.schema, &state.table);
+    ArchViolation {
+        grade: ViolationGrade::Defect,
+        rule_id: RULE_RLS_ENABLED.to_string(),
+        file: at.file.clone(),
+        line: at.line,
+        object: Some(object_of(state)),
+        severity: SEVERITY_INFO,
+        message: format!(
+            "{shown} is a table that Supabase itself creates, with Row Level Security on from the \
+             start. The migrations add policies to it and never switch Row Level Security off. This \
+             inspection cannot confirm the live RLS state for a table that no file creates, so this \
+             is for information only: check in the Supabase dashboard that it is still on. \
+             {HONESTY_CAVEAT}"
+        ),
+    }
+}
+
 /// Why nobody outside reaches the table, whatever its Row Level Security says.
 fn out_of_reach(state: &TableState, timeline: &Timeline) -> Option<&'static str> {
     if timeline.replay.rights.is_closed(&state.schema) {
@@ -428,8 +449,7 @@ fn check_table(
     }
     let switched_off = at.is_some_and(|at| switched_off_at(&timeline.events_by_file, state, at));
     if is_platform_owned(state) && !switched_off {
-        let why = "Supabase itself makes this table and has it on from the start";
-        return hold(SEVERITY_INFO, why);
+        return Some(platform_table(state, place));
     }
     let served = if is_platform_owned(state) {
         // Supabase's own services reach these tables, whatever the Data API serves.
@@ -1294,17 +1314,18 @@ mod tests {
     }
 
     #[test]
-    fn safe_twin_platform_managed_table_that_only_gets_policies_is_held_as_information() {
+    fn safe_twin_platform_managed_table_that_only_gets_policies_is_only_information() {
         // SAFE TWIN: the repo never creates `storage.objects` (a Supabase-managed table) — it
         // only adds a policy to it, exactly the real-world shape for Supabase Storage access
-        // rules. The rule calls that correct: Row Level Security is on there from the start.
+        // rules. Row Level Security is on there from the start, so this is a row of information
+        // and not a question that a reviewer has to settle before the export.
         let f = files(vec![(
             "supabase/migrations/20240101000000_storage_policy.sql",
             "create policy \"avatar access\" on storage.objects for select using (bucket_id = 'avatars');",
         )]);
         let vs = SupabaseRlsChecker.check(&view(&f));
         assert_eq!(vs.len(), 1, "{vs:#?}");
-        assert_eq!(vs[0].grade, ViolationGrade::Review);
+        assert_eq!(vs[0].grade, ViolationGrade::Defect);
         assert_eq!(vs[0].severity, SEVERITY_INFO);
         assert_eq!(vs[0].line, 1, "the policy's own place");
     }

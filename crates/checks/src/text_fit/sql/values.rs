@@ -205,8 +205,27 @@ impl<'a> Scope<'a, '_> {
             !matches!(
                 v.kind(),
                 "string" | "template_string" | "number" | "integer" | "float"
-            )
+            ) && !self.is_number_call(v)
         })
+    }
+
+    /// `int(x)`, `Number(x)` and the like, where the file uses that name for nothing else than to
+    /// call it or hand it on (`map(int, xs)`).
+    fn is_number_call(&self, value: Node<'a>) -> bool {
+        const NUMBERS: &[&str] = &["int", "float", "len", "Number", "parseInt", "parseFloat"];
+        let function = self.field(value, "function");
+        matches!(value.kind(), "call" | "call_expression")
+            && NUMBERS.contains(&function)
+            && collect(self.root, &|n| {
+                n.kind() == "identifier" && self.file.text(n) == function
+            })
+            .into_iter()
+            .all(|n| {
+                n.parent().is_some_and(|p| {
+                    matches!(p.kind(), "arguments" | "argument_list")
+                        || p.child_by_field_name("function").map(|f| f.id()) == Some(n.id())
+                })
+            })
     }
 
     /// Calls that leave their arguments as they are.

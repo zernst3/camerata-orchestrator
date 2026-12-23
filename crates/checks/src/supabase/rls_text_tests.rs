@@ -531,7 +531,8 @@ fn a_policy_on_a_table_made_elsewhere_is_not_a_fault() {
     let policy = "create policy p on storage.objects for select using (bucket_id = 'a');";
     assert_eq!(
         said(&[(MIGRATION, policy)], RULE_RLS_ENABLED, "storage.objects"),
-        "held"
+        "info",
+        "a row of information, and no question for a reviewer"
     );
     let policy = "create policy p on public.notes for select using (true);";
     assert_eq!(

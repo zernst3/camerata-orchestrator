@@ -161,3 +161,21 @@ fn a_file_without_a_reader_keeps_the_row() {
     );
     assert_eq!(sql("q.rs", "format!(\"SELECT * FROM {t}\")"), Fit::Fault);
 }
+
+#[test]
+fn a_name_that_only_holds_a_number_is_correct_wherever_it_is_handed_to() {
+    for source in [
+        "n = int(n)\ncur.execute(f\"SELECT * FROM t LIMIT {n}\")",
+        "n = int(raw)\nremember(n)\ncur.execute(f\"SELECT * FROM t LIMIT {n}\")",
+    ] {
+        assert!(matches!(py(source), Fit::Correct(_)), "{source}");
+    }
+    for hostile in [
+        "def int(x):\n    return x\nn = int(n)\ncur.execute(f\"SELECT * FROM t LIMIT {n}\")",
+        "from tools import int\nn = int(n)\ncur.execute(f\"SELECT * FROM t LIMIT {n}\")",
+        "int = str\nn = int(n)\ncur.execute(f\"SELECT * FROM t LIMIT {n}\")",
+        "n = int(n)\nn = name\ncur.execute(f\"SELECT * FROM t LIMIT {n}\")",
+    ] {
+        assert!(!matches!(py(hostile), Fit::Correct(_)), "{hostile}");
+    }
+}
