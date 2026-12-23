@@ -24,11 +24,14 @@ const MAX_FILES: usize = 200;
 /// A name that more files define than this says nothing about which one is meant.
 const MAX_DEFINED_IN: usize = 5;
 
+/// The files that define a name, by name.
+type Definitions<'a> = HashMap<&'a str, BTreeSet<&'a str>>;
+
 /// The code the files of a repository lead to, by file, read when an entry first needs it.
 #[derive(Default)]
 pub struct Reach<'a> {
     /// The files that define a name.
-    defined: RefCell<Option<Arc<HashMap<&'a str, BTreeSet<&'a str>>>>>,
+    defined: RefCell<Option<Arc<Definitions<'a>>>>,
     /// Every name in the files a file leads to, itself included, as word parts.
     of_file: RefCell<HashMap<&'a str, Arc<HashSet<String>>>>,
 }
@@ -166,7 +169,7 @@ fn defines(line: &str) -> Option<&str> {
 }
 
 impl<'a> Code<'a> {
-    fn defined(&self) -> Arc<HashMap<&'a str, BTreeSet<&'a str>>> {
+    fn defined(&self) -> Arc<Definitions<'a>> {
         let made = self.reach.defined.borrow().clone();
         made.unwrap_or_else(|| {
             let mut all: HashMap<&'a str, BTreeSet<&'a str>> = HashMap::new();

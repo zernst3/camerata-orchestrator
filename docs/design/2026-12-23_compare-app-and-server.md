@@ -1,6 +1,6 @@
 # The app and its server are compared, also across repositories (#1776)
 
-Status: accepted by Engineering on 2026-12-23; the answers are below and worked into the text. Slices 1 to 4 are built and were changed after an independent review; 5 to 8 follow. The issue's six steps stay as they are. The address rules of `2026-12-22_client-server-contract.md` (3.1 to 3.3) and the Product Owner's answers there (7.3) apply. Token figures are calculated, not measured.
+Status: accepted by Engineering on 2026-12-23; the answers are below and worked into the text. Slices 1 to 4 are built, and the fixes after an independent review are in; 5 to 8 follow. The issue's six steps stay as they are. The address rules of `2026-12-22_client-server-contract.md` (3.1 to 3.3) and the Product Owner's answers there (7.3) apply. Token figures are calculated, not measured.
 
 ## Engineering's answers
 
