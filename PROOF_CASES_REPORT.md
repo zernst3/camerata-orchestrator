@@ -190,3 +190,30 @@ costs more than the shop.
 | UI-ERROR-BOUNDARY-1 | 5 | behind a helper, split over files, across parts, other names, long file |
 | UI-OPTIMISTIC-UNDO-1 | 5 | behind a helper, split over files, across parts, other names, long file |
 | UI-STALE-RESPONSE-1 | 5 | behind a helper, split over files, across parts, other names, long file |
+
+## 6. Which checks ran
+
+At da38cd1f3, the last commit with code. The commit after it changes this report only.
+
+| Check | Result |
+|---|---|
+| All tests of `camerata`, the one crate this branch touches (`cargo test -p camerata`) | 769 passed, 2 ignored (ignored in the code, not by this branch) |
+| of these `arch_proof_apps`, with the limit at 160 | 21 passed |
+| of these `arch_proof_playback_e2e`, all three apps beside all three keys | 3 passed |
+| `cargo fmt --all -- --check` | clean |
+| `cargo clippy -p camerata --all-targets --no-deps -- -D warnings` | clean |
+
+Three of the 769 failed in the first run and passed when run again
+(`a_closed_terminal_does_not_end_the_stop_before_the_cancels_and_the_note` and two of
+`inspect_stop_signal_e2e`). The first run was started under `nohup`, which switches off the signal
+they test.
+
+Clippy without `--no-deps` stops in `crates/checks/src/text_fit/files.rs`, line 196 ("this `if` has
+identical blocks"). That code came with `integrate/v1-rules` and is unchanged here, so the clippy
+gate of the whole workspace will be red until it is fixed there.
+
+By hand, earlier on this branch: with one planted case taken out of a key, three tests of
+`arch_proof_apps` fail. The two tests asked for the compare failed before the fix.
+
+Did not run: the tests and clippy of the other crates (the server among them), the build on GitHub,
+and any inspection with a real model.
