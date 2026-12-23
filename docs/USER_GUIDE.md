@@ -188,11 +188,27 @@ own address and folders with the command above.
 going on:
 
 - **Another program uses the address.** The line names it. The app never stops another program: quit
-  it, then open Camerata again, or start the app on another address with `CAMERATA_SERVER_ADDR`.
+  it, then press **Start again**, or start the app on another address with `CAMERATA_SERVER_ADDR`.
 - **A Camerata server is there and does not answer.** It may be busy with an inspection, so the app
   waits. It stops that server by itself only when it was silent and did nothing for a whole minute.
 - **Another Camerata server uses the same data folder** on another address. A data folder has one
-  server at a time. Quit the other one, then open Camerata again.
+  server at a time. Quit the other one, then press **Start again**.
+
+**When the server stops while the app is open.** Keep the window open: what you decided and the
+server has not stored is only kept there, and it is sent when a server answers again. The line at
+the bottom of the window says what happens:
+
+- **The server crashed.** The app starts it again by itself, on the same data folder and address. It
+  tries five times with growing pauses. If the server still does not stay up, the line says so and has
+  the button **Start again**.
+- **Two copies of the app are open and you close the one that started the server.** The other copy
+  starts the next server within a few seconds.
+- **Someone stopped the server, or it was started by hand and is gone.** The app does not start it by
+  itself. Press **Start again**.
+
+An inspection that was running when the server stopped is interrupted, as after a restart of the app.
+It is saved, and the app never goes on with it by itself: open it from the saved inspections and use
+**Run what remains**.
 
 ### Backend: CLI vs API (per project)
 
@@ -6227,7 +6243,7 @@ Each entry is a message or symptom the app can show, with its meaning and the ne
 | "Select at least one rule (tick its checkbox) to audit against." | No rule is ticked. | Tick a rule. |
 | "Source for <repo> was deleted. Re-fetch source from the Workspace tab to rescan." | The client's source was deleted from this machine (§5a). | Re-fetch it, then rescan. |
 | "Paused" (a dash on screen) "link this project's repo before you can run it." or "...N repos still need a local clone before this project can run." | A repo has no local folder. | Use **Link repo** or clone it (§5). |
-| "Can't reach the engine" | The local server is not answering on its port. | Restart the app. |
+| "Can't reach the engine" | The local server is not answering on its port. | Keep the app open and follow the line at the bottom of the window. The app starts a server that crashed by itself; otherwise press **Start again** there. |
 | An amber pulsing "rate-limiting" badge on the usage meter | The provider is throttling; the request retries. | Wait; it clears when a request succeeds. |
 
 ### During and after a run

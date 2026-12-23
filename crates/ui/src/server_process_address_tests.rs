@@ -97,7 +97,7 @@ impl Scene {
         let exe = std::env::current_exe().unwrap();
         Self {
             addr: free.local_addr().unwrap().to_string(),
-            line: tokio::sync::watch::channel(None).0,
+            line: Line::new(),
             dir: tempfile::tempdir_in(exe.parent().unwrap()).unwrap(),
         }
     }
@@ -160,7 +160,7 @@ impl Scene {
     }
 
     fn says(&self) -> String {
-        self.line.borrow().clone().unwrap_or_default()
+        self.line.text()
     }
 }
 

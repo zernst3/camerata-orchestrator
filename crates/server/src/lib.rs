@@ -2568,7 +2568,14 @@ pub(crate) fn start_routine_scheduler(state: &AppState) -> Option<tokio::task::J
 fn only_server_or_exit() -> Option<std::fs::File> {
     use camerata_api_types::server_lock;
     let path = server_lock::path()?;
-    match server_lock::take(&path) {
+    // The app names itself. The name also reaches what the server runs, such as the terminal, and a
+    // server a person starts there is not the app's.
+    let app = std::env::var(server_lock::APP_PID_ENV)
+        .ok()
+        .and_then(|pid| pid.parse().ok());
+    #[cfg(unix)]
+    let app = app.filter(|pid| *pid == std::os::unix::process::parent_id());
+    match server_lock::take(&path, app) {
         Ok(Some(lock)) => Some(lock),
         Ok(None) => {
             eprintln!(

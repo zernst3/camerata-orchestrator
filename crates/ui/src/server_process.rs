@@ -32,6 +32,7 @@
 //! cockpit. The workspace forbids `unsafe`, so signals go through `/bin/kill`, not libc.
 //! On non-Unix there is no watchdog (Drop-only); a leaked healthy server is then found
 //! and REUSED by the next launch, so the failure mode is a stray process, not a broken app.
+//! While the app is open `server_watch` starts a server that is gone again.
 //! The guard owns the child from the moment it spawns (a start given up on mid health wait
 //! still terminates it) and reaps the watchdog once the server is gone (#82).
 
@@ -39,7 +40,6 @@ use std::io::ErrorKind;
 use std::net::{TcpStream, ToSocketAddrs};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use crate::port_holder::{self, Listener};
@@ -296,20 +296,19 @@ impl ServerGuard {
     }
 
     /// True when the owned child has exited (or there is none to wait on).
-    fn child_exited(&mut self) -> bool {
-        match self.child.as_mut() {
-            Some(child) => matches!(child.try_wait(), Ok(Some(_))),
-            None => true,
-        }
+    pub fn child_exited(&mut self) -> bool {
+        self.child.is_none() || self.exit_status().is_some()
+    }
+
+    /// How the owned child ended; `None` while it runs, and without one.
+    pub fn exit_status(&mut self) -> Option<std::process::ExitStatus> {
+        self.child.as_mut()?.try_wait().ok().flatten()
     }
 
     /// Whether the owned child ended because another server already runs on the data folder.
     fn found_another(&mut self) -> bool {
-        let status = self
-            .child
-            .as_mut()
-            .and_then(|c| c.try_wait().ok().flatten());
-        status.and_then(|s| s.code()) == Some(camerata_api_types::server_lock::ALREADY_RUNNING_EXIT)
+        self.exit_status().and_then(|s| s.code())
+            == Some(camerata_api_types::server_lock::ALREADY_RUNNING_EXIT)
     }
 
     /// True when this guard owns a spawned child (false = reused an existing server).
@@ -519,62 +518,74 @@ pub async fn ensure_server_running(
     cfg: &ServerLaunchConfig,
     line: &Line,
 ) -> anyhow::Result<ServerGuard> {
-    let give_up = |why: String| {
-        line.send_replace(Some(why.clone()));
-        anyhow::anyhow!("[camerata-ui] {why}")
-    };
-    const MAX_ATTEMPTS: u32 = 3;
-    for attempt in 1..=MAX_ATTEMPTS {
-        let mut found = make_room(cfg, line).await.map_err(give_up)?;
-        if found == LaunchDecision::SpawnNew {
-            let (mut guard, outcome) = start_once(cfg)
-                .await
-                .map_err(|e| give_up(format!("{SERVER_DOES_NOT_START} ({e})")))?;
-            if outcome == WaitOutcome::Ready {
-                line.send_replace(None);
-                return Ok(guard);
-            }
-            eprintln!(
-                "[camerata-ui] no healthy server on {} ({outcome:?}, attempt \
-                 {attempt}/{MAX_ATTEMPTS})",
-                cfg.addr
-            );
-            if !guard.found_another() {
-                continue;
-            }
-            // Two copies of the app were started together, and the other one's server is on its way.
-            line.send_replace(Some(server_is_silent(None)));
-            found = answer_within(cfg, cfg.patience).await;
-        }
-        match found {
-            LaunchDecision::ReuseExisting => {
-                eprintln!(
-                    "[camerata-ui] healthy camerata BFF already on {}: reusing it (no spawn)",
-                    cfg.addr
-                );
-                line.send_replace(None);
-                return Ok(ServerGuard::reused());
-            }
-            // A healthy server of another build or folder: never attach to it, never kill it.
-            LaunchDecision::Refuse(why) => {
-                line.send_replace(None);
-                anyhow::bail!(why);
-            }
-            LaunchDecision::SpawnNew => {
-                return Err(give_up(format!(
-                    "Another Camerata server uses this data folder and does not answer on {}. \
-                     Quit it, then open Camerata again.",
-                    cfg.addr
-                )))
-            }
+    for _ in 0..3 {
+        if let Some(guard) = try_to_start(cfg, line).await? {
+            return Ok(guard);
         }
     }
-    Err(give_up(
-        port_holder::listeners(&cfg.addr).first().map_or_else(
-            || SERVER_DOES_NOT_START.to_string(),
-            |by| address_is_taken(&cfg.addr, Some(by)),
-        ),
-    ))
+    let listeners = port_holder::listeners(&cfg.addr);
+    let why = listeners.first().map_or_else(
+        || SERVER_DOES_NOT_START.to_string(),
+        |by| address_is_taken(&cfg.addr, Some(by)),
+    );
+    Err(give_up(line, why))
+}
+
+/// Say `why` there is no server, on the screen and as the error.
+fn give_up(line: &Line, why: String) -> anyhow::Error {
+    line.ask(why.clone());
+    anyhow::anyhow!("[camerata-ui] {why}")
+}
+
+/// Use the server on the address, or start one. `Ok(None)` when the started one ended or never
+/// answered, so another try may do better; an error is for the person.
+pub(crate) async fn try_to_start(
+    cfg: &ServerLaunchConfig,
+    line: &Line,
+) -> anyhow::Result<Option<ServerGuard>> {
+    let mut found = make_room(cfg, line).await.map_err(|e| give_up(line, e))?;
+    if found == LaunchDecision::SpawnNew {
+        let (mut guard, outcome) = start_once(cfg)
+            .await
+            .map_err(|e| give_up(line, format!("{SERVER_DOES_NOT_START} ({e})")))?;
+        if outcome == WaitOutcome::Ready {
+            line.clear();
+            return Ok(Some(guard));
+        }
+        eprintln!(
+            "[camerata-ui] no healthy server on {} ({outcome:?})",
+            cfg.addr
+        );
+        if !guard.found_another() {
+            return Ok(None);
+        }
+        // Two copies of the app start one together, and the other one's server is on its way.
+        line.say(server_is_silent(None));
+        found = answer_within(cfg, cfg.patience).await;
+    }
+    match found {
+        LaunchDecision::ReuseExisting => {
+            eprintln!(
+                "[camerata-ui] healthy camerata BFF already on {}: reusing it (no spawn)",
+                cfg.addr
+            );
+            line.clear();
+            Ok(Some(ServerGuard::reused()))
+        }
+        // A healthy server of another build or folder: never attach to it, never kill it.
+        LaunchDecision::Refuse(why) => {
+            line.clear();
+            anyhow::bail!(why)
+        }
+        LaunchDecision::SpawnNew => Err(give_up(
+            line,
+            format!(
+                "Another Camerata server uses this data folder and does not answer on {}. Quit \
+                 it, then press Start again.",
+                cfg.addr
+            ),
+        )),
+    }
 }
 
 /// What the screen says while the app waits for a server that does not answer.
@@ -590,14 +601,14 @@ fn server_is_silent(server: Option<&Listener>) -> String {
 
 const SERVER_DOES_NOT_START: &str =
     "The Camerata server does not start. Free some memory and disk \
-                                     space, then open Camerata again.";
+                                     space, then press Start again.";
 
 /// What the screen says when another program has the server's address.
 fn address_is_taken(addr: &str, by: Option<&Listener>) -> String {
     let who = by.map_or("Another program".to_string(), Listener::name);
     format!(
         "{who} uses the address {addr}, which the Camerata server needs. The app has not stopped \
-         it. Quit that program, then open Camerata again."
+         it. Quit that program, then press Start again."
     )
 }
 
@@ -619,7 +630,7 @@ async fn make_room(cfg: &ServerLaunchConfig, line: &Line) -> Result<LaunchDecisi
         if holder.is_some_and(|l| !l.is_server()) {
             return Err(address_is_taken(&cfg.addr, holder));
         }
-        line.send_replace(Some(server_is_silent(holder)));
+        line.say(server_is_silent(holder));
         let before = holder.and_then(Listener::work);
         found = answer_within(cfg, cfg.patience).await;
         if found != LaunchDecision::SpawnNew || !is_held(&cfg.addr) {
@@ -652,7 +663,7 @@ async fn answer_within(cfg: &ServerLaunchConfig, patience: Duration) -> LaunchDe
 }
 
 /// Whether something holds `addr`: anything but a refused connection.
-fn is_held(addr: &str) -> bool {
+pub(crate) fn is_held(addr: &str) -> bool {
     let addrs = addr.to_socket_addrs().ok().into_iter().flatten();
     addrs
         .map(|a| TcpStream::connect_timeout(&a, Duration::from_millis(500)))
@@ -691,23 +702,14 @@ async fn start_once(cfg: &ServerLaunchConfig) -> anyhow::Result<(ServerGuard, Wa
 /// folders the app expects (pinned by `the_spawned_server_inherits_the_data_and_state_folders`).
 fn server_command(cfg: &ServerLaunchConfig) -> Command {
     let mut command = Command::new(&cfg.bin);
-    command.args(&cfg.args).env(SERVER_ADDR_ENV, &cfg.addr);
+    command.args(&cfg.args).env(SERVER_ADDR_ENV, &cfg.addr).env(
+        camerata_api_types::server_lock::APP_PID_ENV,
+        std::process::id().to_string(),
+    );
     for (k, v) in &cfg.extra_env {
         command.env(k, v);
     }
     command
-}
-
-/// Park a guard for the remainder of the process lifetime. `main.rs` calls this from the
-/// launcher thread so the spawned server stays owned somewhere; actual termination on a
-/// normal quit rides the exit watchdog (statics are never dropped).
-pub fn hold_for_app_lifetime(guard: ServerGuard) {
-    static HELD: Mutex<Option<ServerGuard>> = Mutex::new(None);
-    if let Ok(mut slot) = HELD.lock() {
-        // Replacing an earlier guard drops (and terminates) the old child — in practice
-        // this fires at most once per process.
-        *slot = Some(guard);
-    }
 }
 
 #[cfg(all(test, unix))]
@@ -1027,7 +1029,7 @@ mod tests {
     // ── no child is left behind (#82) ───────────────────────────────────────
 
     fn no_line() -> Line {
-        tokio::sync::watch::channel(None).0
+        Line::new()
     }
 
     /// An ephemeral free address (bind :0, read it back, release it).

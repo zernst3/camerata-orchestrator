@@ -167,6 +167,17 @@ When you run `cargo run -p camerata-ui`:
    as long as it has a child process or uses the processor. When it was silent and idle for all of
    `patience` (60 s), it gets SIGTERM and, after `SERVER_STOP_WAIT`, SIGKILL. The app itself and the
    processes above it are never signalled, and without `lsof` nothing is.
+   **A server that is gone is started again.** `server_watch::keep_server_running` looks at the
+   server every two seconds for as long as the app is open. Gone means that the app's own child ended
+   or that the address refuses a connection. `server.lock` holds the process id of the app that
+   started the server (`CAMERATA_APP_PID`, taken only from the server's own parent process), and
+   that app starts the next one. Another copy does so only when that app has closed. When two start
+   one at the same moment, the lock lets one through and both use it. A child that ended without an
+   error was told to stop, and a server with no app in the lock was started by hand: neither is
+   started again by itself. Starts come after 0, 2, 4, 8 and 16 seconds; after five in a row, with
+   no minute of steady running in between, only **Start again** on the line starts one
+   (`server_line`). A server of another build or on other folders is not competed with. The new
+   server is an ordinary start, so a running inspection becomes an interrupted one.
    **Identity before reuse (#566).** `/api/health` reports `commit`, `dirty`,
    `data_dir` (`app_dirs::camerata_dir()`) and `state_dir`
    (`scan_cache::state_dir::dir()`). Before reusing a healthy server, the launcher
