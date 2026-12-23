@@ -154,19 +154,6 @@ fn the_integration_contract_is_proposed_only_with_governed_development() {
     );
 }
 
-/// The screen itself reads the filtered report.
-#[test]
-fn the_inspection_screen_filters_the_report_it_is_given() {
-    let source = include_str!("scan_results.rs");
-    let start = source.find("fn ScanResults(").expect("the screen");
-    let body = &source[start..];
-    let first = body.lines().nth(1).expect("a first line");
-    assert!(
-        first.contains("without_switched_off_proposals"),
-        "the screen reads the report unfiltered: {first}"
-    );
-}
-
 #[test]
 fn an_onboarded_repository_is_not_sent_to_a_part_that_is_off() {
     let off = super::repo_picker::already_onboarded_sentence("me/api", "Acme", false);

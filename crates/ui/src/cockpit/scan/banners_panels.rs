@@ -871,6 +871,7 @@ pub(in crate::cockpit) fn AdoptCommitBar(
             }
             button {
                 class: "btn-primary adopt-commit-btn",
+                "data-control": "adopt-open-dialog",
                 disabled: n == 0 || busy,
                 onclick: move |_| on_commit.call(()),
                 if n == 0 && write_files {
@@ -1005,6 +1006,7 @@ pub(in crate::cockpit) fn ConventionCommitDialog(
                     }
                     button {
                         class: if armed { "btn-primary adopt-dialog-commit armed" } else { "btn-primary adopt-dialog-commit shut" },
+                        "data-control": "adopt-commit",
                         // The ONLY predicate. `commit_gate` is the same function the hint
                         // above reads, so a dialog that says "type the name" while offering a
                         // live button is unreachable.

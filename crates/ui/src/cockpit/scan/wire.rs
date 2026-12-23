@@ -557,6 +557,9 @@ impl AttemptView {
 impl ScanReportView {
     /// The report as this version offers it: a draft or an imported inspection saved by an engine
     /// with every part on may still propose the integration contract of governed development.
+    ///
+    /// For what is DRAWN only. What is saved is always the report as it was received, or opening a
+    /// draft would drop the proposal from it for good.
     pub(in crate::cockpit) fn without_switched_off_proposals(mut self) -> Self {
         if !crate::features::on(crate::features::Feature::GovernedDevelopment) {
             self.proposed_rules.retain(|r| {
@@ -592,6 +595,9 @@ pub(in crate::cockpit) struct ScanReportView {
     pub actual_usage: Option<ActualUsageView>,
     pub findings: Vec<FindingView>,
     pub proposed_rules: Vec<ProposedRuleView>,
+    /// The rules the project had saved when the scan ran: a new scan opens with them ticked.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub saved_rules: Vec<SavedRuleView>,
     pub gated: bool,
     /// Feature B compliance block: the scan was REFUSED (API-only project, no Anthropic key).
     /// Set explicitly by the server (a `BackendResolution::Blocked`) so we render the block
@@ -1208,18 +1214,21 @@ pub(in crate::cockpit) async fn clear_onboarding_draft() {
 
 /// Finish onboarding for the active project: marks its repos onboarded and clears the
 /// draft. The post-scan steps (audit / triage / apply / wire-CI) are all optional, so this
-/// is the explicit "I'm done" action. Returns true on success.
-pub(in crate::cockpit) async fn complete_onboarding() -> bool {
-    let Ok(resp) = reqwest::Client::new()
-        .post(format!("{}/api/onboard/complete", crate::bff_base()))
-        .send()
-        .await
-    else {
-        return false;
-    };
-    resp.json::<serde_json::Value>()
-        .await
-        .ok()
-        .and_then(|v| v.get("ok").and_then(|b| b.as_bool()))
-        .unwrap_or(false)
+/// is the explicit "I'm done" action. `Err` says why it was not done.
+pub(in crate::cockpit) async fn complete_onboarding() -> Result<(), CompleteRefusal> {
+    let answer: Option<serde_json::Value> = async {
+        let url = format!("{}/api/onboard/complete", crate::bff_base());
+        let sent = reqwest::Client::new().post(url).send().await.ok()?;
+        sent.json().await.ok()
+    }
+    .await;
+    let answer = answer.unwrap_or_default();
+    if answer["ok"] == true {
+        return Ok(());
+    }
+    let mut refusal: CompleteRefusal = serde_json::from_value(answer).unwrap_or_default();
+    if refusal.message.is_empty() {
+        refusal.message = "Could not complete onboarding.".to_string();
+    }
+    Err(refusal)
 }

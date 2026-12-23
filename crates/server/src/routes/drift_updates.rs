@@ -591,7 +591,7 @@ pub(crate) async fn set_rule_override(
     Json(req): Json<SetRuleOverrideReq>,
 ) -> Json<serde_json::Value> {
     let corpus = load_corpus_for_baseline().await;
-    let updated = state.projects.update(&id, |p| {
+    let updated = super::projects::update_rules(&state, &id, |p| {
         // Find or create the selection for this rule.
         if let Some(sel) = p
             .ruleset
@@ -670,7 +670,7 @@ pub(crate) async fn set_repo_rule_override(
     Json(req): Json<SetRepoRuleOverrideReq>,
 ) -> Json<serde_json::Value> {
     let corpus = load_corpus_for_baseline().await;
-    let updated = state.projects.update(&id, |p| {
+    let updated = super::projects::update_rules(&state, &id, |p| {
         // Find or create a REPO-SCOPED selection for this rule.
         if let Some(sel) = p
             .ruleset

@@ -71,8 +71,8 @@ pub fn assistant_note(flags: &FeatureFlags) -> Option<String> {
     })
 }
 
-/// Take the proposed cross-repository integration contract off `report` while governed
-/// development, whose gate it feeds, is off.
+/// Take the proposed cross-repository integration contract off `report`, a copy that is about to
+/// be answered, while governed development, whose gate it feeds, is off.
 pub(crate) fn withhold_integration_contract(
     flags: &FeatureFlags,
     report: &mut crate::onboard::ScanReport,

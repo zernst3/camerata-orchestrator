@@ -17,6 +17,27 @@ use crate::AppState;
 
 const REPOS: [&str; 2] = ["acme/one", "acme/two"];
 
+/// The rule the walk ticks, with an accepted option that is not the rule's default. The fake model
+/// reports every finding under it.
+const PICKED: (&str, &str) = (
+    "ARCH-API-DTOS-1",
+    "the-project-uses-a-single-shared-model-type-acro",
+);
+/// The rule the walk adopts as the project's convention, again not at its default option.
+const ADOPTED: (&str, &str) = (
+    "ARCH-CURSOR-PAGINATION-1",
+    "list-endpoints-paginate-by-offset-page-n-page-size-k",
+);
+
+/// Option `option` of library rule `rule`, which must not be the rule's default.
+async fn library_option(rule: &str, option: &str) -> camerata_rules::RuleOption {
+    let (library, _) = camerata_rules::load_corpus_lenient(&camerata_rules::corpus_path()).await;
+    let rule = library.get_by_id(rule).expect("a library rule");
+    assert_ne!(rule.default_option.as_deref(), Some(option), "the default");
+    let found = rule.options.iter().find(|o| o.id == option);
+    found.expect("an option of the rule").clone()
+}
+
 /// The rig's fake model and fixture repository, and the server state with every part off.
 fn rig_with_every_part_off() -> (AppRig, AppState) {
     // No stage is called "none": nothing is down.
@@ -83,6 +104,12 @@ async fn version_one_runs_from_a_new_project_to_the_client_package_with_every_pa
         return;
     }
     let (rig, state) = rig_with_every_part_off();
+    let fake = rig.root.path().join("bin/claude");
+    let script = std::fs::read_to_string(&fake).expect("the fake model");
+    let named = script.replace("unchecked-input", PICKED.0);
+    assert_ne!(named, script);
+    std::fs::write(&fake, named).expect("the fake model");
+    let picked = library_option(PICKED.0, PICKED.1).await;
     let one = rig.root.path().join("repo");
     git(&one, &["branch", "release"]);
     let two = rig.root.path().join("repo-two");
@@ -105,11 +132,11 @@ async fn version_one_runs_from_a_new_project_to_the_client_package_with_every_pa
         ],
     );
 
-    // A project of two repositories, each pointed at its folder.
+    // A project without repositories, as the app creates it; each is then pointed at its folder.
     let made = post(
         &state,
         "/api/projects",
-        json!({ "name": "Version one", "repos": REPOS }),
+        json!({ "name": "Version one", "repos": [] }),
     )
     .await;
     let id = made["project"]["id"].as_str().expect("an id").to_string();
@@ -134,10 +161,108 @@ async fn version_one_runs_from_a_new_project_to_the_client_package_with_every_pa
         json!({ "client_name": "Example Client" }),
     )
     .await;
-    // The fake model plays the engine's passes; a new project runs the agent finder.
+    // The fake model plays the command line program and the engine's passes. A new project uses
+    // the API and the agent finder.
+    post(
+        &state,
+        &format!("/api/projects/{id}/backend"),
+        json!({ "backend": "cli" }),
+    )
+    .await;
     use_engine_finder(&state, &id);
 
-    // Choose the branch to inspect.
+    // The scan proposes rules. Tick one in both repositories, with an option that is not its
+    // default, and keep the draft.
+    let scan = post(&state, "/api/onboard/scan", json!({ "repos": REPOS })).await;
+    let proposed = scan["proposed_rules"].as_array().expect("proposed rules");
+    for (rule, _) in [PICKED, ADOPTED] {
+        assert!(proposed.iter().any(|r| r["id"] == rule), "{rule}");
+    }
+    let mut picks = serde_json::Map::new();
+    let mut ticks = serde_json::Map::new();
+    for repo in REPOS {
+        ticks.insert(repo.to_string(), json!([PICKED.0]));
+        for rule in proposed {
+            let id = rule["id"].as_str().expect("an id");
+            let option = if id == PICKED.0 {
+                json!(PICKED.1)
+            } else {
+                rule["default_option"].clone()
+            };
+            if !option.is_null() {
+                picks.insert(format!("{repo}\u{0}{id}"), option);
+            }
+        }
+    }
+    post(
+        &state,
+        "/api/onboard/draft",
+        json!({ "scan": scan, "audit": null, "repo_selection": ticks, "chosen": picks }),
+    )
+    .await;
+    post(&state, "/api/onboard/preflight", json!({ "repos": REPOS })).await;
+
+    // Inspect. A saved request may still ask for the pass that is off: it does not run.
+    let request = json!({
+        "repos": REPOS,
+        "rules": [
+            { "id": PICKED.0, "directive": picked.directive, "repos": REPOS },
+        ],
+        "mode": "parallel",
+        "incremental": false,
+        "run_ai_review": true,
+        "run_deterministic": true,
+        "deep": true,
+    });
+    let job = inspect(&state, &request).await;
+    let report = &job["report"];
+    assert!(report["deep"].is_null(), "the extra review did not run");
+    // The AI review ran: nothing failed, and its findings carry the picked option.
+    let failed: Vec<&Value> = report["failed_passes"]
+        .as_array()
+        .map(|a| a.iter().filter(|p| p["scope_note"] != true).collect())
+        .unwrap_or_default();
+    assert!(failed.is_empty(), "{failed:?}");
+    let reviewed = report["findings"].as_array().expect("findings").iter();
+    let reviewed = reviewed.filter(|f| f["rule_id"] == PICKED.0).count();
+    assert!(reviewed > 0, "the AI review found nothing: {report}");
+    assert!(
+        !report["proposed_rules"]
+            .as_array()
+            .expect("the engine's proposals")
+            .iter()
+            .any(|r| r["id"] == camerata_api_types::features::INTEGRATION_CONTRACT_RULE_ID),
+        "the integration contract belongs to governed development"
+    );
+    let kept = state.get_last_scan(&id).expect("the saved report");
+    assert!(
+        kept.proposed_rules
+            .iter()
+            .any(|r| r.id == camerata_api_types::features::INTEGRATION_CONTRACT_RULE_ID),
+        "it is left out of the answer, not out of what is saved"
+    );
+
+    // Adopt a convention: the app reads the project's rules, adds it and writes them back.
+    let uri = format!("/api/projects/{id}/ruleset");
+    let mut rules = get(&state, &uri).await["ruleset"].take();
+    rules["selections"]
+        .as_array_mut()
+        .expect("selections")
+        .push(json!({ "rule_id": ADOPTED.0, "chosen_option": ADOPTED.1, "repos": ["acme/one"] }));
+    post(&state, &uri, rules).await;
+
+    // Finish onboarding. Both choices are in the project's rules now.
+    post(&state, "/api/onboard/complete", json!({})).await;
+    let rules = get(&state, &uri).await["ruleset"].take();
+    for ((rule, option), repos) in [(PICKED, json!(REPOS)), (ADOPTED, json!(["acme/one"]))] {
+        let saved = rules["selections"].as_array().expect("selections");
+        let saved = saved.iter().find(|s| s["rule_id"] == rule);
+        let saved = saved.unwrap_or_else(|| panic!("{rule} is not saved: {rules}"));
+        assert_eq!(saved["chosen_option"], option, "{rule}");
+        assert_eq!(saved["repos"], repos, "{rule}");
+    }
+
+    // Choose the branch the next inspection reads: the list is there once onboarding is done.
     let branches = get(
         &state,
         &format!("/api/projects/{id}/git/branches?repo=acme%2Fone"),
@@ -153,46 +278,6 @@ async fn version_one_runs_from_a_new_project_to_the_client_package_with_every_pa
     )
     .await;
     assert_eq!(git(&one, &["rev-parse", "--abbrev-ref", "HEAD"]), "release");
-
-    // The scan proposes rules; pick one the scan proposed and keep the draft.
-    let scan = post(&state, "/api/onboard/scan", json!({ "repos": REPOS })).await;
-    let proposed = scan["proposed_rules"].as_array().expect("proposed rules");
-    let picked = &proposed.first().expect("a proposed rule")["id"];
-    post(
-        &state,
-        "/api/onboard/draft",
-        json!({ "scan": scan, "audit": null, "repo_selection": { "acme/one": [picked] } }),
-    )
-    .await;
-    post(&state, "/api/onboard/preflight", json!({ "repos": REPOS })).await;
-
-    // Inspect. A saved request may still ask for the pass that is off: it does not run.
-    let request = json!({
-        "repos": REPOS,
-        "rules": [
-            { "id": picked, "directive": "Keep to it.", "repos": [] },
-            { "id": "unchecked-input", "directive": "Every input must be checked before it is used." },
-        ],
-        "mode": "parallel",
-        "incremental": false,
-        "run_ai_review": true,
-        "run_deterministic": true,
-        "deep": true,
-    });
-    let job = inspect(&state, &request).await;
-    let report = &job["report"];
-    assert!(report["deep"].is_null(), "the extra review did not run");
-    assert!(
-        !report["proposed_rules"]
-            .as_array()
-            .expect("the engine's proposals")
-            .iter()
-            .any(|r| r["id"] == camerata_api_types::features::INTEGRATION_CONTRACT_RULE_ID),
-        "the integration contract belongs to governed development"
-    );
-
-    // Finish onboarding.
-    post(&state, "/api/onboard/complete", json!({})).await;
 
     // The pass that is off is not in the saved request either, so a resume does not price it.
     let run = report["run_id"].as_str().expect("the run is saved");
@@ -232,7 +317,7 @@ async fn version_one_runs_from_a_new_project_to_the_client_package_with_every_pa
     get(&state, &format!("/api/projects/{id}/review/export-gate")).await;
 
     // Export what the client gets.
-    export(&state, &id).await;
+    export(&state, &id, &picked).await;
 
     // Inspect again after a commit, and export again.
     crate::test_git::write_file(&one, "src/added.rs", "pub fn added() {}\n");
@@ -244,12 +329,24 @@ async fn version_one_runs_from_a_new_project_to_the_client_package_with_every_pa
     )
     .await;
     let job = again["job_id"].as_str().expect("a rescan starts");
-    assert_eq!(finished(&state, job).await.status, "done");
-    export(&state, &id).await;
+    let done = finished(&state, job).await;
+    assert_eq!(done.status, "done");
+    // The rescan used both choices, not the rules' defaults.
+    let run = done.report.and_then(|r| r.run_id).expect("a saved run");
+    let saved = crate::run_store::read_record_in(&crate::run_store::runs_dir().join(run));
+    let asked = saved.expect("the saved run").args["rules"].take();
+    for (rule, option) in [PICKED, ADOPTED] {
+        let directive = library_option(rule, option).await.directive;
+        let used = asked.as_array().expect("rules").iter();
+        let used = used.clone().find(|r| r["id"] == rule);
+        assert_eq!(used.expect(rule)["directive"], directive, "{rule}");
+    }
+    export(&state, &id, &picked).await;
 }
 
-/// The client package, when the machine has the program that makes its PDF.
-async fn export(state: &AppState, id: &str) {
+/// The client package, when the machine has the program that makes its PDF. Its fix for the
+/// findings of [`PICKED`] is the picked option's.
+async fn export(state: &AppState, id: &str, picked: &camerata_rules::RuleOption) {
     if !camerata_test_env::typst_on_path_for("the client package of the version one walk") {
         return;
     }
@@ -260,5 +357,12 @@ async fn export(state: &AppState, id: &str) {
         json!({}),
     )
     .await;
-    assert!(package.starts_with(b"PK"), "a zip");
+    let mut zip = zip::ZipArchive::new(std::io::Cursor::new(package)).expect("a zip");
+    let mut text = String::new();
+    let mut report = zip.by_name("json/inspection.json").expect("the report");
+    std::io::Read::read_to_string(&mut report, &mut text).expect("text");
+    let words = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ");
+    let fix = words(picked.remediation.as_deref().expect("an authored fix"));
+    let fix = fix.split('.').next().expect("a sentence");
+    assert!(words(&text).contains(fix), "{fix} is not in: {text}");
 }

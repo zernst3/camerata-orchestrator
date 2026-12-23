@@ -2616,6 +2616,11 @@ html, body {
 .onboard-save-error {
   font-size: 12px; font-weight: 600; color: #b42318;
 }
+.onboard-option-conflicts {
+  margin: 4px 0 12px; padding: 10px 12px; border: 1px solid #b42318; border-radius: 9px;
+  font-size: 12.5px;
+}
+.onboard-option-conflict { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 6px; }
 .onboard-step-eyebrow {
   display: inline-block; font-size: 10.5px; font-weight: 800; letter-spacing: .06em;
   text-transform: uppercase; color: var(--accent); margin-bottom: 8px;

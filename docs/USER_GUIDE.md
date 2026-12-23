@@ -57,12 +57,14 @@ This version has one path: rules, checks, AI review, one result file, one table 
 | `routines` | Routines, their escalations and their scheduler |
 | `scheduled_inspections` | Schedules, Schedule health and `camerata schedule` |
 | `create_app` | A new app from a template |
-| `repo_git_writes` | Commit, create a branch, cherry-pick, push and pull requests from the app. Switching to a branch the clone already has stays on: it is how you choose the branch to inspect |
+| `repo_git_writes` | Commit, create a branch, cherry-pick, push and pull requests from the app. Switching to a branch the clone already has stays on, in the project's workspace. The branch list is there once onboarding is complete, so the first inspection of a new project reads the branch the clone is on. A switch or a pull is refused while an inspection reads the clone |
 | `emit_rules_to_repos` | Writing rules into a repository. Adopting a convention stays on: it saves the rule to the project |
 | `deep_security_review` | The advisory extra security report |
 | `walkthrough` | The guided walkthrough |
 | `rule_updates` | Rule updates and drift |
 | `ci_gate_setup` | Setting up checks in a repository's CI |
+
+**Complete onboarding saves the rules to the project.** It saves every rule you ticked with the option you picked. A rule you unticked is removed. A rule the project already has, such as an adopted convention, stays unless you unticked it. A project keeps one option per rule: if a rule has different options in different repositories, nothing is saved yet and the screen asks which one to use everywhere. A new scan of the same project opens with the saved rules ticked at their saved option.
 
 To switch one on, set `CAMERATA_FEATURE_<NAME>=true` (for example `CAMERATA_FEATURE_ROUTINES=true`) in the environment before you start Camerata. Only the exact word `true` counts. No config file can switch a part on.
 
@@ -1575,7 +1577,9 @@ fresh scan starts a new session; a crash mid-scan just re-runs the scan).
      rule in the view (the AI's recommendation where the operator never overrode it, the operator's
      choice where the operator did) into the project's `chosen_option`, the same field step 3's
      alternative picker writes to. It's disabled while an override is staged but not yet re-run, so
-     the operator cannot accept a selection whose findings haven't caught up with it yet.
+     the operator cannot accept a selection whose findings haven't caught up with it yet. A rule
+     that is not saved to the project yet is not marked accepted: its option is picked, and
+     **Complete onboarding** saves both.
 
 5. **Add rules to repo(s)**: writes the governance files onto a `camerata/onboard-governance` branch
    in each repo's **local clone AND pushes that branch to origin; no pull request is opened.** Each
@@ -2976,8 +2980,11 @@ yet. The dialog shows the file's full path under `~/Library/LaunchAgents`, its l
 (`com.cantusworks.camerata.scheduler`), its complete text in a read-only box with **Copy**, what it
 runs (`camerata schedule run-due`, every 60 minutes while you are logged in, once at login and once
 right after you click **Install**, as you and not as an administrator), and the log file its output
-goes to (`~/Library/Logs/Camerata/schedule-run-due.log`). It holds no key, no client data and no
-environment value; models and rules come from the project settings each time it runs. Click
+goes to (`~/Library/Logs/Camerata/schedule-run-due.log`). It holds no key and no client data. The one
+environment value it sets is `CAMERATA_FEATURE_SCHEDULED_INSPECTIONS=true`, because macOS starts the
+check without the environment the app was started with. An entry installed before that value was
+added reads out of date: click **Reinstall**. Models and rules come from the project settings each
+time it runs. Click
 **Install** to write the file, register it with launchd and read it back; the row then reads
 Installed. **Cancel** writes nothing.
 

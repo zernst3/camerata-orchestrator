@@ -447,6 +447,19 @@ pub(crate) async fn export_project_ruleset(
     }
 }
 
+/// Change a project's rules, and put the change into its open onboarding draft: completing
+/// onboarding must not undo what was saved beside it.
+pub(crate) fn update_rules(
+    state: &AppState,
+    id: &str,
+    change: impl FnOnce(&mut crate::project::Project),
+) -> Option<crate::project::Project> {
+    let before = state.projects.get(id)?.ruleset;
+    let project = state.projects.update(id, change)?;
+    crate::draft_rules::follow(&state.draft, id, &before, &project.ruleset);
+    Some(project)
+}
+
 /// Import a ruleset: upsert the BASE rules (selections / cross-repo / process)
 /// while PRESERVING the project's existing custom rules.
 pub(crate) async fn import_project_ruleset(
@@ -455,7 +468,7 @@ pub(crate) async fn import_project_ruleset(
     Json(incoming): Json<crate::project::ProjectRuleset>,
 ) -> Json<serde_json::Value> {
     let corpus = load_corpus_for_baseline().await;
-    let updated = state.projects.update(&id, |p| {
+    let updated = update_rules(&state, &id, |p| {
         let known_before = selected_rule_ids(&p.ruleset);
         p.upsert_base_rules(
             incoming.selections.clone(),
@@ -1723,6 +1736,7 @@ pub(crate) async fn accept_alternatives_handler(
                 .collect()
         });
 
+    let before = state.projects.get(&id).map(|p| p.ruleset);
     let mut accepted = 0usize;
     let mut skipped: Vec<String> = Vec::new();
     for (rid, rec) in &report.recommendations {
@@ -1743,7 +1757,11 @@ pub(crate) async fn accept_alternatives_handler(
         }
     }
 
-    match state.projects.get(&id) {
+    let after = state.projects.get(&id);
+    if let (Some(before), Some(p)) = (&before, &after) {
+        crate::draft_rules::follow(&state.draft, &id, before, &p.ruleset);
+    }
+    match after {
         Some(p) => Json(serde_json::json!({
             "ok": true,
             "accepted": accepted,
@@ -2152,13 +2170,20 @@ pub(crate) async fn reconcile_project(
         project
     } else {
         let (selections, custom) = crate::reconcile::adopt_from_applied(&applied);
-        state
-            .projects
-            .update(&id, |p| {
+        // The repos are the ground truth only while this app writes the rules into them. In
+        // version 1 the project's own rules are, so what was read is added and nothing removed.
+        let mirrored = state
+            .feature_flags
+            .is_on(crate::feature_gate::Feature::EmitRulesToRepos);
+        update_rules(&state, &id, |p| {
+            if mirrored {
                 p.ruleset.selections = selections.clone();
-                p.merge_custom(&custom);
-            })
-            .unwrap_or(project)
+            } else {
+                crate::draft_rules::add_read(&mut p.ruleset, &selections);
+            }
+            p.merge_custom(&custom);
+        })
+        .unwrap_or(project)
     };
     Json(serde_json::json!({ "ok": true, "applied": applied, "project": project }))
 }

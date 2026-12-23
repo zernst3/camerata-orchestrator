@@ -154,6 +154,7 @@ pub(in crate::cockpit) fn RuleOptionsHost(
     // "Accepted" badge updates without a re-fetch.
     let mut accepted_ids = use_signal(std::collections::HashSet::<String>::new);
     let repos_now = use_memo(use_reactive(&repos, move |r| r));
+    let recommended_now = use_memo(use_reactive(&recommendations, move |r| r));
 
     let entries = use_memo(use_reactive(
         (
@@ -225,20 +226,35 @@ pub(in crate::cockpit) fn RuleOptionsHost(
     let pid_for_accept = project_id.clone();
     let on_accept = use_callback(move |()| {
         let pid = pid_for_accept.clone();
-        let all_ids: Vec<String> = entries
+        // The recommended options, which are what the server saves.
+        let options: Vec<(String, String)> = entries
             .peek()
             .iter()
-            .map(|e| e.row.rule_id.clone())
+            .filter_map(|e| {
+                let recommended = recommended_now.peek().get(&e.row.rule_id)?.clone();
+                Some((e.row.rule_id.clone(), recommended.recommended_option_id))
+            })
+            .filter(|(_, option)| !option.is_empty())
             .collect();
+        let repos = repos_now.peek().clone();
         accepting.set(true);
         spawn(async move {
             match accept_alternatives(&pid, None).await {
                 Some(resp) if resp.ok => {
-                    accepted_ids.write().extend(all_ids);
+                    // The draft takes every accepted option, so completing onboarding saves it
+                    // too. Only a rule the server has saved is marked accepted.
+                    for (rule, option) in &options {
+                        pick_everywhere(&mut chosen.write(), &repos, rule, option);
+                    }
+                    accepted_ids.write().extend(
+                        options.into_iter().map(|(rule, _)| rule).filter(|rule| {
+                            !resp.skipped.iter().any(|s| s.eq_ignore_ascii_case(rule))
+                        }),
+                    );
                     crate::toast::push_toast(
                         toasts,
                         crate::toast::ToastKind::Info,
-                        format!("Accepted {} alternative(s).", resp.accepted),
+                        accepted_line(resp.accepted, resp.skipped.len()),
                     );
                 }
                 Some(resp) => {

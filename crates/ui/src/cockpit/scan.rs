@@ -117,6 +117,7 @@ mod reinstall_button;
 mod repo_health;
 pub(crate) mod repo_picker;
 mod rescan;
+mod rule_draft;
 mod rule_options;
 mod run_figures_panel;
 mod scan_results;
@@ -135,6 +136,7 @@ pub use queue_table::*;
 pub(crate) use reinstall_button::*;
 pub use repo_health::*;
 pub use rescan::*;
+use rule_draft::*;
 pub(crate) use rule_options::*;
 pub(crate) use run_figures_panel::*;
 pub use scan_results::*;
@@ -227,6 +229,9 @@ mod rule_index_refusal_banner_tests;
 mod convention_commit_tests;
 #[cfg(test)]
 mod switched_off_parts_tests;
+
+#[cfg(test)]
+mod rule_draft_tests;
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Work order B.4 — THE ORDER PRESETS, mounted

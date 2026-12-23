@@ -71,6 +71,7 @@ pub mod decompose;
 pub mod dep_audit;
 pub mod diagnostic_bundle;
 pub mod draft;
+mod draft_rules;
 pub mod edits;
 pub mod enforcement_ledger;
 pub mod engine_check;
@@ -3928,10 +3929,6 @@ pub(crate) async fn start_audit_job(
             // context can surface this scan even if the active project changed since the
             // scan was submitted (or no project was active at submission time).
             report.assign_site_keys();
-            crate::feature_gate::withhold_integration_contract(
-                &scan_state.feature_flags,
-                &mut report,
-            );
             match (&project_id, &delta) {
                 // A delta retest is recorded as its own kind of inspection, naming the
                 // inspection it was computed from and the two commits between.
@@ -5944,6 +5941,8 @@ mod preview_evidence_tests;
 
 #[cfg(test)]
 mod cockpit_resume_tests;
+#[cfg(test)]
+mod draft_rules_tests;
 #[cfg(test)]
 mod version_one_path_tests;
 
