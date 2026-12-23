@@ -915,6 +915,7 @@ async fn the_package_route_records_a_new_hold_refuses_it_and_releases_it_once_de
                 ruling_scope: None,
                 replaces: None,
                 seen_members: None,
+                seen_decision: None,
             },
             crate::decisions::DecisionCtx {
                 run_id: "run-1",

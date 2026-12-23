@@ -843,6 +843,7 @@ async fn apply_to_kept_answers_503_corpus_unavailable_on_a_short_corpus() {
     };
     let site_req = camerata_server::decisions::NewDecisionReq {
         seen_members: None,
+        seen_decision: None,
         replaces: None,
         ruling_scope: None,
         scope: Scope::Site,
@@ -862,6 +863,7 @@ async fn apply_to_kept_answers_503_corpus_unavailable_on_a_short_corpus() {
         .unwrap();
     let node_req = camerata_server::decisions::NewDecisionReq {
         seen_members: None,
+        seen_decision: None,
         replaces: None,
         ruling_scope: None,
         scope: Scope::Node(group.clone()),
