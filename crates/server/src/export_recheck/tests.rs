@@ -891,6 +891,11 @@ async fn the_package_route_records_a_new_hold_refuses_it_and_releases_it_once_de
 
     // Decided: the gate passes. With Typst the export is the zip; without it the route reaches
     // the PDF compile and fails there, never at the gate.
+    // The decision's time is a whole second and one in the hold's own second releases nothing, so
+    // this one is dated a second after the hold: a reviewer needs longer, a test does not.
+    let since = &recorded.values().next().expect("the hold").since;
+    let since = chrono::DateTime::parse_from_rfc3339(since).expect("a time");
+    let after = (since + chrono::Duration::seconds(1)).to_rfc3339();
     let sealed = sealed_with(rows(), Some(&sha), false);
     state
         .decisions
@@ -914,7 +919,7 @@ async fn the_package_route_records_a_new_hold_refuses_it_and_releases_it_once_de
             crate::decisions::DecisionCtx {
                 run_id: "run-1",
                 engine_version: "test",
-                now: &chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
+                now: &after,
             },
         )
         .expect("the decision is stored");
