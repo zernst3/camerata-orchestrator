@@ -81,7 +81,7 @@ The sheets are in reading order and in four colour groups. Every table has its h
 5. **All problems.** Every problem once, at the place it was seen, with every rule it breaks, what to do there and the code seen. Sorted by fix order so the places of one fix sit together. When the rule of a problem relates to a published framework item (an article of the EU AI Act, a subcategory of the NIST AI RMF and so on), a Framework references column after Standard cited names each item, one per line, as "EU AI Act, Article 50 (relates to)", so the client can filter for one item; an unmapped problem's cell is empty. The disclaimer sits in a row above the header: "These references name the published framework items each finding relates to. They are material for your own review and say nothing about whether your product or organization follows any framework." A package with no reference has neither the column nor the row.
 6. **Needs a decision.** The problems a reviewer must rule on before the client acts, each with why it is waiting.
 7. **Your conventions.** What the code already does consistently, and where it has no single habit.
-8. **Departures.** Where the code departs from a convention it mostly follows.
+8. **Departures.** Where the code departs from a convention it mostly follows. A place the reviewer ruled out is on the Ruled out sheet and is taken off the number of places here, in the sentence beside it, in the PDF and in the machine files.
 9. **Dependencies.** Known vulnerabilities in the packages the code depends on, with the version that fixes each, the package's dependency scope (Production, Development or Unknown) and why its severity changed.
 
 **What we checked (gray tabs)**
@@ -96,7 +96,7 @@ The sheets are in reading order and in four colour groups. Every table has its h
 
 15. **All source rows.** The raw record: every row the engine produced, including the source rows behind a merged problem. It is the one sheet where a problem can be listed more than once.
 16. **Reviewer decisions.** Every decision a reviewer recorded.
-17. **How problems were grouped.** How problems were gathered into areas, rules, rule groups and fixes, with the counts at each step.
+17. **How problems were grouped.** How problems were gathered into areas, rules, rule groups and fixes, with the counts at each step. Places is the count of the other sheets: every place with an open problem once, so two problems on one line are one place. A convention that is followed, a file that was not read and a place the reviewer ruled out are not in it; Ruled out counts those the reviewer ruled out.
 
 Every other sheet shows a problem once.
 
@@ -344,7 +344,7 @@ To regenerate it: `UPDATE_CLIENT_PACKAGE_DOC=1 cargo test -p camerata-server cli
 | Under | The group this one sits under. | How problems were grouped |
 | Cause | Why the places of a fix belong together. | How problems were grouped |
 | Summary | A short account of the group. | How problems were grouped |
-| Reviewed with others like it | Places a reviewer ruled on as part of a group of places that share one cause. | How problems were grouped |
+| Reviewed with others like it | Problems a reviewer ruled on as part of a group of problems that share one cause. | How problems were grouped |
 | Term | The word being defined. | Glossary |
 | Plain meaning | What the word means in this package. | Glossary |
 | Where you meet it | The sheets and columns where the word shows up. | Glossary |

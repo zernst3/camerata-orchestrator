@@ -3196,6 +3196,7 @@ async fn run_typst_within(
 }
 
 pub mod coverage_gaps;
+pub(crate) mod departures;
 pub(crate) mod fix_text;
 mod foreign_key_tables;
 pub(crate) mod heading_fix;

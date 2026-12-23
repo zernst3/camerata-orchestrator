@@ -1938,7 +1938,7 @@ pub const GLOSSARY_ENTRIES: &[GlossaryEntry] = &[
     ),
     e(
         "Reviewed with others like it",
-        "Places a reviewer ruled on as part of a group of places that share one cause.",
+        "Problems a reviewer ruled on as part of a group of problems that share one cause.",
         "How problems were grouped",
     ),
     e(

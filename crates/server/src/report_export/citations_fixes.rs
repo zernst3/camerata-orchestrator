@@ -624,7 +624,7 @@ pub(crate) fn resolve_deviation_fix(
 /// consistency deviation row resolves through [`resolve_deviation_fix`], every other row stays
 /// strict, so one row never has a fix in one artifact and none in another.
 /// The kind-aware fix for the export surfaces, which know the project's chosen option of
-/// every rule (`chosen_options`, keyed by upper case rule id): a rule merged into the row gets the
+/// every rule in every repository (`chosen_options`, read with [`crate::run_options::of`]): a rule merged into the row gets the
 /// remediation of the option the project selected for it, else its default, as the row's own fix
 /// resolves.
 pub(crate) fn resolve_fix_for_row_chosen(
@@ -646,9 +646,7 @@ pub(crate) fn resolve_fix_for_row_chosen(
     // #1772: a heading that may be about another rule gets that rule's fix beside the row's own,
     // which stays first.
     if let Some(rule) = finding.captures.get(heading_fix::HEADING_RULE_CAPTURE) {
-        let chosen = chosen_options
-            .get(&rule.to_ascii_uppercase())
-            .map(String::as_str);
+        let chosen = crate::run_options::of(chosen_options, &finding.repo, rule);
         let text = resolve_fix_inner(rule, corpus, &heading_fix::as_row_of(finding), chosen, true);
         if let Some(text) = text {
             let named = heading_fix::for_another_rule(&heading_fix::rule_name(rule, corpus), &text);

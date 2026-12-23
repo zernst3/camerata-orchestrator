@@ -11068,6 +11068,15 @@ places (`FindingKind::is_informational`). Only a rule with no problem gets the n
 `findings_count`, and the sheet says "Convention noted, no problem". A repo with a missing convention and
 no problem is `violated` with 0 `sites`, printed "No single way": it is not clean. `ToolLines` takes the
 ledger, so a tool's own line never says "Not reviewed" or "Not run" of a rule whose code a model read.
+"Places" on How problems were grouped (`TreeNodeView::places`) is the same count for each area, rule, rule
+group and fix: the distinct places of the problems under it that the reviewer did not rule out. `sites` in
+the tree of `inspection.json` stays the number of rows. The number of a departure
+(`DeviationKind::deviating_sites`) is written by the run before anybody rules; `report_export/departures.rs`
+puts the number that is left on every departure row before the rows are built, so the Departures sheet, its
+note, the PDF's lines, `deviations.*`, `all-findings.csv` and `false-positives.csv` read one number. A place the
+run counted without a row stays in it.
+The fix of another rule at a place is read with `run_options::of` for the row's own repository
+(`heading_fix.rs`, `citations_fixes.rs`); `release_gate/repo_option_tests.rs` holds that.
 `release_gate/one_report_tests.rs` holds every surface to one report with all of these cases.
 
 The status of a scorecard area reads the same outcomes. An area with an open problem is `Action-needed`

@@ -2,23 +2,31 @@
 //! and what of its check ran.
 //!
 //! One report over two repos holds the cases that read differently before: a problem beside a
-//! followed convention in the other repo and beside a repo with no single way, two problems on one line, a problem beside a file that
-//! was not read, and the rules of an outside tool that is off, with and without a problem from the
-//! model and one nobody read. The PDF's data, the workbook, the JSON, the CSV and the tickets come
-//! from it as a client gets them, and the run's own code writes what the tool left behind.
+//! followed convention in the other repo and beside a repo with no single way, two problems of one
+//! rule on one line, two rules on one line, three departures of which the reviewer ruled one out,
+//! a problem beside a file that was not read, and the rules of an outside tool that is off, with
+//! and without a problem from the model and one nobody read. The PDF's data, the workbook, the
+//! JSON, the CSV and the tickets come from it as a client gets them, and the run's own code writes
+//! what the tool left behind.
 //!
 //! Synthetic code only.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
-use camerata_api_types::audit::{ConventionObservedKind, FindingKind, NoConventionKind};
+use camerata_api_types::audit::{
+    ConventionObservedKind, DeviationKind, FindingKind, NoConventionKind,
+};
 use serde_json::Value;
 
 use super::client_reading_tests::{csv_rows, json_of, of_rule, rules_files_rows, sheet, Row};
-use super::fix_heading_tests::{built, library, problem, report_of};
+use super::fix_heading_tests::{library, problem, report_of};
 use super::tasks_tests::{inspection, tickets};
+use super::tests::client_options;
 use super::*;
 use crate::onboard::{CoverageNote, Finding, ScanReport, PRODUCED_TIER_CAPTURE};
+use crate::report_export::{
+    build_report_json, finding_key, render_data_json, DispositionWire, ReviewedReport,
+};
 use crate::scan_ledger::RuleTier;
 use crate::xlsx_export::vocabulary as v;
 
@@ -27,22 +35,25 @@ const WEB: &str = "acme/web";
 
 /// One repo follows a way everywhere, the other has one problem.
 const WAYS: &str = "SQL-PRIVILEGED-WRITE-AUDIT-1";
-/// One repo has no single way, the other has one problem.
+/// One repo has no single way, the other has one problem, on the line of the problem of [`WAYS`].
 const NO_WAY: &str = "ARCH-API-VERSIONING-1";
 /// Two problems on one line of one repo.
 const ONE_LINE: &str = "ARCH-SERVER-AUTHZ-1";
 /// A problem, and a file that was not read, in one repo.
 const UNREAD: &str = "FIREBASE-RULES-OPEN-1";
+/// Three departures in one repo, of which the reviewer ruled one out.
+const DEPARTS: &str = "ARCH-TYPED-PATH-PARAMS-1";
 /// Rules of ESLint, which is off: a model read the code for the first two.
 const TOOL_FOUND: &str = "JAVASCRIPT-STRICT-EQUALITY-1";
 const TOOL_NOTHING: &str = "JAVASCRIPT-NO-VAR-1";
 const TOOL_UNREAD: &str = "JAVASCRIPT-CONST-DEFAULT-1";
 
-const RULES: [&str; 7] = [
+const RULES: [&str; 8] = [
     WAYS,
     NO_WAY,
     ONE_LINE,
     UNREAD,
+    DEPARTS,
     TOOL_FOUND,
     TOOL_NOTHING,
     TOOL_UNREAD,
@@ -56,6 +67,27 @@ fn by_the_model(repo: &str, rule: &str, path: &str, line: usize, heading: &str) 
         .insert(PRODUCED_TIER_CAPTURE.to_string(), "semantic".to_string());
     f
 }
+
+const HABIT: &str = "Typed values at the boundary";
+
+/// One of the three departures of [`DEPARTS`], as the run counted them.
+fn departure(line: usize) -> Finding {
+    let mut f = by_the_model(API, DEPARTS, "src/d.ts", line, "The handler parses the id");
+    f.snippet = format!("parse(id_{line})");
+    f.kind = Some(FindingKind::Deviation(DeviationKind {
+        deviating_sites: 3,
+        assessed_sites: Some(9),
+        convention_option_id: Some("typed-extraction".to_string()),
+        convention_label: HABIT.to_string(),
+        standard_source: None,
+        differs_from_default: None,
+        following_sites: Some(6),
+    }));
+    f
+}
+
+/// The line of the departure the reviewer ruled out.
+const RULED_OUT_LINE: usize = 30;
 
 fn the_report(corpus: &camerata_rules::RuleSet) -> ScanReport {
     let mut followed = by_the_model(API, WAYS, "db/a.sql", 4, "Role changes are recorded");
@@ -75,7 +107,7 @@ fn the_report(corpus: &camerata_rules::RuleSet) -> ScanReport {
     let mut findings = vec![
         followed,
         no_way,
-        by_the_model(WEB, NO_WAY, "src/v.ts", 5, "A route has no version"),
+        by_the_model(WEB, NO_WAY, "db/roles.sql", 12, "A route has no version"),
         by_the_model(
             WEB,
             WAYS,
@@ -86,6 +118,9 @@ fn the_report(corpus: &camerata_rules::RuleSet) -> ScanReport {
         by_the_model(API, ONE_LINE, "src/a.ts", 3, "Orders are open"),
         by_the_model(API, ONE_LINE, "src/a.ts", 3, "The export is open too"),
         by_the_model(API, TOOL_FOUND, "src/b.ts", 7, "Two types are compared"),
+        departure(10),
+        departure(20),
+        departure(RULED_OUT_LINE),
     ];
     let unread = rules_files_rows();
     assert_eq!(unread.len(), 2, "one problem, one unread file");
@@ -104,6 +139,8 @@ fn the_report(corpus: &camerata_rules::RuleSet) -> ScanReport {
     l.record_rule(WEB, NO_WAY, semantic, true, None, 7, 1);
     l.record_rule(API, ONE_LINE, semantic, true, None, 7, 2);
     l.record_rule(WEB, ONE_LINE, semantic, true, None, 7, 0);
+    l.record_rule(API, DEPARTS, semantic, true, None, 7, 3);
+    l.record_rule(WEB, DEPARTS, semantic, true, None, 7, 0);
     l.record_rule(API, UNREAD, RuleTier::Architectural, true, None, 7, 2);
     let no_file = "no file in this inspection's file set is one this rule applies to";
     l.record_rule(
@@ -134,6 +171,41 @@ fn the_report(corpus: &camerata_rules::RuleSet) -> ScanReport {
     report
 }
 
+/// The package of the report with the one ruling, and its files as the zip holds them.
+fn the_package(corpus: &camerata_rules::RuleSet) -> (ProductPackage, BTreeMap<String, Vec<u8>>) {
+    let report = the_report(corpus);
+    let ruled = DispositionWire {
+        state: "FalsePositive".to_string(),
+        reason: "The framework parses this one".to_string(),
+        ..DispositionWire::default()
+    };
+    let ruled = HashMap::from([(finding_key(&departure(RULED_OUT_LINE)), ruled)]);
+    let reviewed = ReviewedReport::unreviewed(&report.seal(), &ruled);
+    let options = client_options();
+    let pdf = b"%PDF-1.7 stand-in for the gate tests".to_vec();
+    let json = build_report_json(&reviewed, Some(corpus), &options);
+    let data = render_data_json(&json).expect("data.json renders");
+    let package = assemble_package(
+        &reviewed,
+        Some(corpus),
+        &options,
+        "acme",
+        (json, data, pdf.clone()),
+    )
+    .expect("the package assembles");
+    let bytes = zip_package(&package, &pdf).expect("the zip");
+    let entries = read_zip_entries(&bytes).expect("the zip reads");
+    (package, entries)
+}
+
+/// Whether a row of the machine files names a problem at a place.
+fn problem_kind(kind: &str) -> bool {
+    !matches!(
+        kind,
+        "convention_observed" | "no_convention" | "not_assessed"
+    )
+}
+
 const OFF: &str = "The ESLint check did not run: it was turned off for this inspection.";
 const MORE: &str = "The ESLint check did not run. The finding under this rule came from another \
                     check, so there may be more.";
@@ -141,11 +213,12 @@ const READ: &str = "A model read the code for this rule.";
 const SEE: &str = "Not fully checked, see the Not checked sheet";
 
 /// How many places each rule was found in.
-const PLACES: [(&str, usize); 7] = [
+const PLACES: [(&str, usize); 8] = [
     (WAYS, 1),
     (NO_WAY, 1),
     (ONE_LINE, 1),
     (UNREAD, 1),
+    (DEPARTS, 2),
     (TOOL_FOUND, 1),
     (TOOL_NOTHING, 0),
     (TOOL_UNREAD, 0),
@@ -154,7 +227,7 @@ const PLACES: [(&str, usize); 7] = [
 #[tokio::test]
 async fn every_surface_gives_the_same_number_of_places_for_a_rule() {
     let corpus = library().await;
-    let (package, entries) = built(the_report(&corpus), Some(&corpus));
+    let (package, entries) = the_package(&corpus);
     let mut wrong = Vec::new();
     let mut hold = |surface: &str, rule: &str, got: usize, want: usize| {
         if got != want {
@@ -192,14 +265,10 @@ async fn every_surface_gives_the_same_number_of_places_for_a_rule() {
         let count = of_rule(&coverage_csv, "rule_id", rule)["findings_count"].parse();
         hold("coverage.csv", rule, count.unwrap(), want);
         // The rows the client can count.
-        let rows = problems.iter().filter(|r| r[v::H_RULE_IDS] == rule);
+        let rows = problems
+            .iter()
+            .filter(|r| r[v::H_RULE_IDS].split(", ").any(|id| id == rule));
         hold("All problems", rule, rows.count(), want);
-        let problem_kind = |kind: &str| {
-            !matches!(
-                kind,
-                "convention_observed" | "no_convention" | "not_assessed"
-            )
-        };
         let places: HashSet<String> = doc["findings"]
             .as_array()
             .unwrap()
@@ -215,7 +284,7 @@ async fn every_surface_gives_the_same_number_of_places_for_a_rule() {
             .collect();
         hold("all-findings.csv", rule, places.len(), want);
     }
-    // The two rules the services differ on, in the PDF and on the sheet.
+    // The rules the services differ on, in the PDF and on the sheet.
     let title = |rule: &str| corpus.get_by_id(rule).unwrap().title.clone();
     let patterns = package
         .report_json
@@ -227,13 +296,18 @@ async fn every_surface_gives_the_same_number_of_places_for_a_rule() {
     let mut want = [
         format!("{}: acme/api 1 place; acme/web clean", title(ONE_LINE)),
         format!("{}: acme/api clean; acme/web 1 place", title(WAYS)),
+        format!("{}: acme/api 2 places; acme/web clean", title(DEPARTS)),
     ];
     want.sort();
     if lines != want {
         wrong.push(format!("the PDF's services: {lines:?}, not {want:?}"));
     }
     let services = sheet(&package, v::PATTERNS_ACROSS_SERVICES);
-    for (rule, api, web) in [(WAYS, "Clean", "1 place"), (ONE_LINE, "1 place", "Clean")] {
+    for (rule, api, web) in [
+        (WAYS, "Clean", "1 place"),
+        (ONE_LINE, "1 place", "Clean"),
+        (DEPARTS, "2 places", "Clean"),
+    ] {
         let row = of_rule(&services, v::H_RULE_ID, rule);
         if (row[API].as_str(), row[WEB].as_str()) != (api, web) {
             wrong.push(format!("Patterns across services, {rule}: {row:?}"));
@@ -244,18 +318,154 @@ async fn every_surface_gives_the_same_number_of_places_for_a_rule() {
         .iter()
         .map(|t| t["Places"].parse::<usize>().unwrap())
         .sum();
-    let all: usize = PLACES.iter().map(|(_, n)| n).sum();
+    // Two rules share one line.
+    let all = PLACES.iter().map(|(_, n)| n).sum::<usize>() - 1;
     if of_tickets != all {
         wrong.push(format!("the tickets: {of_tickets} places, not {all}"));
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
+/// How problems were grouped: every area, rule, rule group and fix has as many places as the open
+/// problems under it stand at, and a fix as many as the Fix plan says.
+#[tokio::test]
+async fn the_grouping_sheet_counts_the_places_of_the_open_problems() {
+    let corpus = library().await;
+    let (package, entries) = the_package(&corpus);
+    let grouped = sheet(&package, v::HOW_PROBLEMS_WERE_GROUPED);
+    let of = |id: &str| -> &Row { of_rule(&grouped, v::H_GROUP_ID, id) };
+    let mut wrong = Vec::new();
+    for (rule, want) in PLACES.into_iter().filter(|(_, n)| *n > 0) {
+        let row = of(&format!("rule:{rule}"));
+        let ruled = usize::from(rule == DEPARTS).to_string();
+        let said = (&row[v::H_PLACES], &row[v::H_RULED_OUT_COUNT]);
+        if said != (&want.to_string(), &ruled) {
+            wrong.push(format!(
+                "{rule}: {said:?}, not {want} and {ruled} ruled out"
+            ));
+        }
+    }
+    // Every node against the rows a client can count in the JSON.
+    let doc = inspection(&entries);
+    let nodes = doc["tree"]["nodes"].as_array().unwrap();
+    let parent: HashMap<&str, &str> = nodes
+        .iter()
+        .map(|n| (n["id"].as_str().unwrap(), n["parent"].as_str().unwrap()))
+        .collect();
+    let mut under: HashMap<&str, HashSet<String>> = HashMap::new();
+    let mut rules_of_fix: HashMap<&str, HashSet<&str>> = HashMap::new();
+    for r in doc["findings"].as_array().unwrap() {
+        if !problem_kind(r["kind"].as_str().unwrap_or("")) {
+            continue;
+        }
+        let place = format!("{} {} {}", r["repo"], r["path"], r["line"]);
+        let mut at = r["group"].as_str().unwrap();
+        while !at.is_empty() {
+            under.entry(at).or_default().insert(place.clone());
+            at = parent[at];
+        }
+        let fix = r["fix_id"].as_str().unwrap();
+        let rule = r["rule_id"].as_str().unwrap();
+        rules_of_fix.entry(fix).or_default().insert(rule);
+        under.entry(fix).or_default().insert(place);
+    }
+    for n in nodes {
+        let id = n["id"].as_str().unwrap();
+        let want = under.get(id).map_or(0, HashSet::len);
+        let said = &of(id)[v::H_PLACES];
+        if *said != want.to_string() {
+            wrong.push(format!("{id}: {said}, not {want}"));
+        }
+    }
+    // The Fix plan, with the fix that answers two rules on one line.
+    let plan = sheet(&package, v::FIX_PLAN);
+    for fix in plan.iter().filter(|r| !r[v::H_FIX_ID].is_empty()) {
+        let row = of(&fix[v::H_FIX_ID]);
+        if row[v::H_PLACES] != fix[v::H_PLACES] {
+            wrong.push(format!(
+                "{}: {} places, {} in the Fix plan",
+                fix[v::H_FIX_ID],
+                row[v::H_PLACES],
+                fix[v::H_PLACES]
+            ));
+        }
+    }
+    let two_rules = rules_of_fix.values().filter(|rules| rules.len() == 2);
+    assert_eq!(
+        two_rules.count(),
+        1,
+        "one fix answers two rules on one line"
+    );
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// Three departures, one of them ruled out: two are left, wherever the number is printed.
+#[tokio::test]
+async fn a_departure_the_reviewer_ruled_out_is_counted_nowhere() {
+    let corpus = library().await;
+    let (package, entries) = the_package(&corpus);
+    let departures = sheet(&package, v::DEPARTURES);
+    let row = of_rule(&departures, v::H_RULE_ID, DEPARTS);
+    let coverage: Value = serde_json::from_slice(&entries["json/deviations.json"]).unwrap();
+    let pdf = &package.report_json.conventions;
+    let mut said = vec![
+        ("the sheet", row[v::H_PLACES_DEPARTING].clone()),
+        ("places checked", row[v::H_PLACES_CHECKED].clone()),
+        ("its note", row[v::H_CONVENTION_SOURCE].clone()),
+        ("where", row[v::H_WHERE].clone()),
+        (
+            "deviations.json",
+            json_of(&coverage, DEPARTS)["deviating_sites"].to_string(),
+        ),
+        (
+            "deviations.csv",
+            of_rule(
+                &csv_rows(&entries, "csv/deviations.csv"),
+                "rule_id",
+                DEPARTS,
+            )["deviating_sites"]
+                .clone(),
+        ),
+        ("the PDF's line", pdf.departures.join("|")),
+        ("the PDF's sum", pdf.departures_line.clone()),
+    ];
+    let area = &row[v::H_AREA];
+    let line = format!("{area}: {HABIT} (2 of 9 places)");
+    let mut want = vec![
+        ("the sheet", "2"),
+        ("places checked", "9"),
+        (
+            "its note",
+            "Observed in your code: 6 of 9 places follow it. 2 places depart.",
+        ),
+        ("where", "acme/api/src/d.ts:10\nacme/api/src/d.ts:20"),
+        ("deviations.json", "2"),
+        ("deviations.csv", "2"),
+        ("the PDF's line", line.as_str()),
+        (
+            "the PDF's sum",
+            "1 departure from a convention your code mostly follows, in 1 area (2 places).",
+        ),
+    ];
+    // The rows of the machine files repeat the number.
+    for name in ["csv/all-findings.csv", "csv/false-positives.csv"] {
+        for r in csv_rows(&entries, name) {
+            if r["rule_id"] == DEPARTS {
+                said.push((name, r["deviating_sites"].clone()));
+                want.push((name, "2"));
+            }
+        }
+    }
+    assert_eq!(said.len(), 11, "two open rows and the one ruled out");
+    let said: Vec<(&str, &str)> = said.iter().map(|(at, t)| (*at, t.as_str())).collect();
+    assert_eq!(said, want);
+}
+
 /// The whole Result of every rule.
 #[tokio::test]
 async fn the_result_of_every_rule_reads_in_full() {
     let corpus = library().await;
-    let (package, _) = built(the_report(&corpus), Some(&corpus));
+    let (package, _) = the_package(&corpus);
     let off_here = "Not fully checked: a model read the code for this rule. The ESLint check did \
                     not run: it was turned off for this inspection.";
     let nobody = "Not reviewed: the ESLint check did not run: it was turned off for this \
@@ -272,6 +482,10 @@ async fn the_result_of_every_rule_reads_in_full() {
         (
             ONE_LINE,
             "Found 1 place\nacme/api: 1 place\nacme/web: Clean".to_string(),
+        ),
+        (
+            DEPARTS,
+            "Found 2 places\nacme/api: 2 places\nacme/web: Clean".to_string(),
         ),
         (
             UNREAD,
@@ -312,7 +526,7 @@ async fn the_result_of_every_rule_reads_in_full() {
 #[tokio::test]
 async fn every_surface_says_the_same_of_a_tool_that_is_off() {
     let corpus = library().await;
-    let (package, entries) = built(the_report(&corpus), Some(&corpus));
+    let (package, entries) = the_package(&corpus);
     let want_of_rules = [
         (TOOL_FOUND, "Rule checked in part", format!("{READ} {MORE}")),
         (
@@ -397,7 +611,7 @@ async fn every_surface_says_the_same_of_a_tool_that_is_off() {
 #[tokio::test]
 async fn no_text_of_the_package_calls_a_rule_a_model_read_not_reviewed() {
     let corpus = library().await;
-    let (package, entries) = built(the_report(&corpus), Some(&corpus));
+    let (package, entries) = the_package(&corpus);
     let titles: Vec<String> = [TOOL_FOUND, TOOL_NOTHING]
         .iter()
         .map(|r| corpus.get_by_id(r).unwrap().title.clone())
@@ -473,7 +687,7 @@ async fn no_text_of_the_package_calls_a_rule_a_model_read_not_reviewed() {
 #[tokio::test]
 async fn the_gate_releases_the_one_report() {
     let corpus = library().await;
-    let (package, _) = built(the_report(&corpus), Some(&corpus));
+    let (package, _) = the_package(&corpus);
     if let Err(ReleaseError::Blocked(failure)) = release(package) {
         let found: Vec<String> = failure
             .report

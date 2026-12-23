@@ -568,6 +568,9 @@ fn partition_rows_for(
         corpus,
         chosen_options,
     );
+    crate::report_export::departures::count_the_open_ones(&mut report, |f| {
+        crate::report_export::ruled_out(dispositions, f)
+    });
     let report = &report;
     let ways_checked = crate::report_export::how_checked::ways_checked(report);
     // The engine's reasons to doubt each row: the operator's review aid, on an internal package
@@ -1842,8 +1845,9 @@ struct DeviationGroupRow {
     /// The convention the codebase itself predominantly follows, verbatim from the payload
     /// (authored corpus text, never model prose).
     convention_label: String,
-    /// NUMERATOR. The structured `deviating_sites` from the payload, floored at the number of
-    /// sites this workbook actually lists for the group — a group that is ON this sheet
+    /// NUMERATOR. The structured `deviating_sites` from the payload, without the places the
+    /// reviewer ruled out (`report_export::departures`), floored at the number of places this
+    /// workbook actually lists for the group — a group that is ON this sheet
     /// because sites deviate can never render "0 deviating" (the C6 discipline: a check that
     /// fired must never render clean).
     deviating_sites: usize,
@@ -1916,9 +1920,13 @@ fn build_deviation_groups(
                     }
                 }
             }
-            let locations: Vec<String> = group.iter().flat_map(|r| site_locations(r)).collect();
-            // Sites this workbook can actually point at (own site + absorbed merge sites).
-            let sites_represented: usize = group.iter().map(|r| r.site_count).sum();
+            // Two departures on one line are one place, listed once.
+            let mut seen = std::collections::HashSet::new();
+            let locations: Vec<String> = group
+                .iter()
+                .flat_map(|r| site_locations(r))
+                .filter(|at| seen.insert(at.clone()))
+                .collect();
             let worst_severity = worst_severity_label(&group);
             let recommended_fix = group.iter().find_map(|r| r.fix.clone()).unwrap_or_default();
             let fix_type = if recommended_fix.is_empty() {
@@ -1926,7 +1934,7 @@ fn build_deviation_groups(
             } else {
                 crate::report_export::STANDARD_FIX_LABEL.to_string()
             };
-            let deviating_sites = declared_numerator.max(sites_represented);
+            let deviating_sites = declared_numerator.max(locations.len());
             let note = standard_note(
                 source,
                 &convention_label,
@@ -7316,7 +7324,7 @@ mod tests {
     ///
     /// FAILS BEFORE THE CHANGE: taking the payload's number verbatim renders 0, and the
     /// sheet tells a client there are no deviating sites on a row that exists because there
-    /// are. Verified red by removing the `.max(sites_represented)` floor in
+    /// are. Verified red by removing the `.max(locations.len())` floor in
     /// `build_deviation_groups`.
     #[test]
     fn req_pass3_deviation_group_can_never_render_zero_deviating_sites() {

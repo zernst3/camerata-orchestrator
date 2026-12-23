@@ -2,18 +2,23 @@
 //! nodes with their label, cause and summary, and the counts beside each, then one node for each
 //! Fix, the sub-groups whose places are one change (item #1).
 //!
-//! The counts are read from the rows (A9 item 1), never from the group reviewer's prose, and every
-//! text the group reviewer wrote passes M4's prose checks first ([`super::prose_checks`]). A node
+//! How many places a node has is the count of the other sheets: the distinct places of its open
+//! problems (#1772). The counts are read from the rows (A9 item 1), never from the group
+//! reviewer's prose, and every text the group reviewer wrote passes M4's prose checks first
+//! ([`super::prose_checks`]). A node
 //! the engine threw out has no place here: the client export never reads `discarded`. An internal
 //! package adds what the architect triages by: where each summary came from, the escalated,
 //! below-the-line and outlier counts, and every review flag.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use serde::Serialize;
 
+use camerata_api_types::audit::FindingKind;
+
 use super::prose_checks::client_text;
 use super::ReviewedReport;
+use crate::onboard::Finding;
 use crate::review_tree::{is_thrown_out_id, NodeLevel, TextSource, TreeNode};
 
 /// One node as a client package prints it.
@@ -35,7 +40,13 @@ pub struct TreeNodeView {
     pub cause: String,
     /// What the reviewer reads at the node; empty when none was written or the text was withheld.
     pub summary: String,
-    /// Every site under the node: kept rows, false positives and dependency advisories.
+    /// The distinct places where a problem under the node is open. A followed convention, a file
+    /// that was not read and a row the reviewer ruled out are none, and two problems on one line
+    /// are one, as in the Fix plan and on All problems. The workbook's number: a machine file
+    /// has the rows themselves, and `sites` counts those.
+    #[serde(skip)]
+    pub places: usize,
+    /// Every row under the node: kept rows, false positives and dependency advisories.
     pub sites: usize,
     /// How many of those the reviewer marked a false positive.
     pub false_positives: usize,
@@ -64,6 +75,31 @@ pub struct NodeTriage {
     pub flags: Vec<String>,
 }
 
+/// A place as the Fix plan tells places apart ([`crate::review_tree::place_key`]).
+type Place = (String, String, usize, String);
+
+/// The places of `f`: its own, and those of what was merged into it. None when it names no
+/// problem.
+fn places_of(f: &Finding) -> Vec<Place> {
+    if f.kind.as_ref().is_some_and(FindingKind::is_informational) {
+        return Vec::new();
+    }
+    let key = |repo: &str, path: &str, line: usize, rule: &str, subject: &str| -> Place {
+        let (repo, path, line, rule) =
+            crate::review_tree::place_key(repo, path, line, rule, subject);
+        (repo.to_string(), path.to_string(), line, rule.to_string())
+    };
+    let subject = crate::review_tree::place_subject(f);
+    let mut out = vec![key(&f.repo, &f.path, f.line, &f.rule_id, subject)];
+    for l in &f.also_locations {
+        out.push(key(&l.repo, &l.path, l.line, &l.rule_id, ""));
+    }
+    for b in f.flagged_by.iter().filter(|b| b.line > 0) {
+        out.push(key(&f.repo, &b.path, b.line, &b.rule_id, ""));
+    }
+    out
+}
+
 fn level_name(level: NodeLevel) -> &'static str {
     match level {
         NodeLevel::Category => "category",
@@ -78,7 +114,9 @@ pub fn tree_view(reviewed: &ReviewedReport, internal: bool) -> Vec<TreeNodeView>
     let Some(tree) = report.tree.as_ref() else {
         return Vec::new();
     };
-    // Sites, false positives and review levels per node id, counted from the rows.
+    // The open places per node id, those of a Fix under the id of the Fix.
+    let mut places: HashMap<String, HashSet<Place>> = HashMap::new();
+    // Rows, false positives and review levels per node id, counted from the rows.
     let mut sites: BTreeMap<&str, usize> = BTreeMap::new();
     let mut fps: BTreeMap<&str, usize> = BTreeMap::new();
     let mut levels: BTreeMap<&str, BTreeMap<String, usize>> = BTreeMap::new();
@@ -103,6 +141,13 @@ pub fn tree_view(reviewed: &ReviewedReport, internal: bool) -> Vec<TreeNodeView>
             .review_level(f)
             .map(camerata_api_types::review::ReviewLevel::as_wire);
         let fix_id = fixes.fix_id_of(f);
+        if !fp {
+            for at in places_of(f) {
+                for id in f.group_path.iter().take(3).chain([&fix_id]) {
+                    places.entry(id.clone()).or_default().insert(at.clone());
+                }
+            }
+        }
         if split_ids.contains(fix_id.as_str()) {
             *fix_sites.entry(fix_id.clone()).or_default() += 1;
             if fp {
@@ -130,6 +175,7 @@ pub fn tree_view(reviewed: &ReviewedReport, internal: bool) -> Vec<TreeNodeView>
             }
         }
     }
+    let places_at = |id: &str| places.get(id).map_or(0, HashSet::len);
     let mut out: Vec<TreeNodeView> = tree
         .nodes
         .iter()
@@ -162,6 +208,7 @@ pub fn tree_view(reviewed: &ReviewedReport, internal: bool) -> Vec<TreeNodeView>
                 label,
                 cause,
                 summary,
+                places: places_at(&n.id),
                 sites: sites.get(n.id.as_str()).copied().unwrap_or(0),
                 false_positives: fps.get(n.id.as_str()).copied().unwrap_or(0),
                 review_levels: levels.get(n.id.as_str()).cloned().unwrap_or_default(),
@@ -210,6 +257,7 @@ pub fn tree_view(reviewed: &ReviewedReport, internal: bool) -> Vec<TreeNodeView>
             label: anchor.label.clone(),
             cause: anchor.cause.clone(),
             summary: anchor.summary.clone(),
+            places: places_at(&fx.id),
             sites: if fx.is_split() {
                 fix_sites.get(&fx.id).copied().unwrap_or(0)
             } else {

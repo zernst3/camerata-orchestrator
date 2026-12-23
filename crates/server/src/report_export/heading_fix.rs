@@ -276,9 +276,7 @@ fn rule_of_heading(
     if f.preview_tool.is_some() {
         return None;
     }
-    let chosen = chosen_options
-        .get(&f.rule_id.to_ascii_uppercase())
-        .map(String::as_str);
+    let chosen = crate::run_options::of(chosen_options, &f.repo, &f.rule_id);
     if resolve_floor_finding_text(&f.rule_id, corpus, f, chosen).is_some() {
         return None;
     }
@@ -347,9 +345,7 @@ pub(crate) fn answer_the_headings(
             }
             if let Some(place) = f.captures.get(WRITTEN_FOR_CAPTURE) {
                 if let Some(text) = f.fix_specific.as_deref().filter(|t| !t.trim().is_empty()) {
-                    let chosen = chosen_options
-                        .get(&f.rule_id.to_ascii_uppercase())
-                        .map(String::as_str);
+                    let chosen = crate::run_options::of(chosen_options, &f.repo, &f.rule_id);
                     let own = resolve_fix(&f.rule_id, corpus, f, chosen);
                     let text = own.is_none().then(|| written_for(place, text));
                     changes.push((i, text, None));
@@ -371,15 +367,11 @@ pub(crate) fn answer_the_headings(
                 .find(|o| !o.captures.contains_key(WRITTEN_FOR_CAPTURE))
                 .and_then(|o| o.fix_specific.clone())
                 .or_else(|| {
-                    let chosen = chosen_options
-                        .get(&rule.to_ascii_uppercase())
-                        .map(String::as_str);
+                    let chosen = crate::run_options::of(chosen_options, &f.repo, &rule);
                     resolve_fix_inner(&rule, corpus, &as_row_of(f), chosen, true)
                 });
             let written = f.fix_specific.clone().filter(|t| !t.trim().is_empty());
-            let chosen = chosen_options
-                .get(&f.rule_id.to_ascii_uppercase())
-                .map(String::as_str);
+            let chosen = crate::run_options::of(chosen_options, &f.repo, &f.rule_id);
             let own = written
                 .clone()
                 .or_else(|| resolve_fix(&f.rule_id, corpus, f, chosen));

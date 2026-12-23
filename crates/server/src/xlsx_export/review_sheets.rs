@@ -109,7 +109,7 @@ pub(super) fn grouped_table(nodes: &[TreeNodeView], internal: bool) -> Table {
             )
             .put(v::H_CAUSE, Cell::wrap(&n.cause))
             .put(v::H_SUMMARY, Cell::wrap(&n.summary))
-            .put(v::H_PLACES, Cell::Num(n.sites as f64))
+            .put(v::H_PLACES, Cell::Num(n.places as f64))
             .put(v::H_RULED_OUT_COUNT, Cell::Num(n.false_positives as f64))
             .put(
                 v::H_REVIEWED_IN_PERSON,
