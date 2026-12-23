@@ -1,6 +1,6 @@
 id = "ARCH-OBSERVABILITY-SILENT-FAILURE-1"
-version = 7
-title = "A caught error is never dropped without a trace or a stated reason"
+version = 8
+title = "A caught error is never dropped without a trace or a stated reason, and a new error keeps its cause"
 domain = "universal"
 layer = "universal"
 enforcement = "architectural"
@@ -15,7 +15,7 @@ inspectable = true
 max_severity = "low"
 default = true
 verification = "grounded"
-qualifies = "Applies to an error that code catches. The fault is dropping it with nothing done and nothing said. Not a fault: a block that logs, reports, rethrows, returns or shows the error, tries again, falls back in a narrow step whose failure is expected or says in a comment why the error can be ignored. An error value that comes back and is never read belongs to ARCH-FAILED-CALL-HANDLED-1. There is no detector: an AI review of the code checks this rule. Its findings are capped at Low severity and kept out of the report's action tiers (do now, do next, plan) regardless of the severity the model proposes."
+qualifies = "Applies to an error that code catches. The fault is dropping it with nothing done and nothing said, or putting another error in its place that hides the cause. Not a fault: a block that logs, reports, rethrows, returns or shows the error, tries again, falls back in a narrow step whose failure is expected or says in a comment why the error can be ignored, and a new error that carries the first one or its text. An error value that comes back and is never read belongs to ARCH-FAILED-CALL-HANDLED-1. There is no detector: an AI review of the code checks this rule. Its findings are capped at Low severity and kept out of the report's action tiers (do now, do next, plan) regardless of the severity the model proposes."
 
 [[sources]]
 url = "https://cwe.mitre.org/data/definitions/390.html"
@@ -33,15 +33,31 @@ title = "Python documentation: contextlib.suppress: only for very specific error
 url = "https://nodejs.org/api/process.html"
 title = "Node.js documentation: Process: a rejected promise that nobody handles is raised as an uncaught exception by default"
 
+[[sources]]
+url = "https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Error/cause"
+title = "MDN: Error: cause: pass the original error along when you throw a new one"
+
+[[sources]]
+url = "https://eslint.org/docs/latest/rules/preserve-caught-error"
+title = "ESLint: preserve-caught-error: an error thrown in a catch block keeps the caught one as its cause"
+
+[[sources]]
+url = "https://docs.python.org/3/tutorial/errors.html"
+title = "Python tutorial: Errors and Exceptions: name the expected exceptions, let the others go on; exception chaining"
+
+[[sources]]
+url = "https://www.typescriptlang.org/docs/handbook/release-notes/typescript-4-6.html"
+title = "TypeScript 4.6 release notes: the cause option on new Error needs the es2022 target or lib"
+
 [decision]
-question = "When code catches an error, does something happen with it, or can it be dropped with nothing done and nothing said?"
+question = "When code catches an error, does something happen with it and does its cause stay visible, or can it be dropped with nothing done and nothing said?"
 default = "log-or-justify-every-caught-error"
 why = "An error that is caught and dropped leaves no trace. The save that failed, the stale cache or the job that did nothing is noticed later and somewhere else, and nothing leads back to the cause. The cost is seldom the first failure and mostly the lost signal. That is why the rule asks for little: do something with the error, or say why nothing needs to be done. An expected failure with a clear fallback needs neither a log line nor a comment."
 
 [[option]]
 id = "log-or-justify-every-caught-error"
-label = "Each caught error is logged, passed on, shown, answered with a clear fallback or ignored for a stated reason"
-directive = "When code catches an error, something happens with it, or the code says why nothing needs to. The fault is an error that is caught and dropped: an empty `catch {}`, `except: pass` or `.catch(() => {})`, a block that holds only a TODO, or a broad catch around a save, a payment or a read from a database or a service that goes on as if it had worked, such as `catch { return [] }` around a query: nobody learns that the step failed, and the cause can't be found later. These are correct and not a fault: a block that logs the error, reports it to an error tracker, rethrows, wraps or returns it; a message to the user, such as `setError('Could not save. Try again.')`, or in browser code any other sign on the screen; on a server an error answer for an expected failure, such as a wrong input (an unexpected failure is logged as well); another try; a fallback in a narrow step whose failure is an ordinary result, such as `try { return JSON.parse(s) } catch { return null }`, a test whether a text is a URL, a file that may not exist or browser storage that may be blocked; a specific expected error that is passed over, such as a canceled request or `except FileNotFoundError: pass` when a file is deleted; a clean-up step after the work is done, such as closing a connection or removing a temporary file; a block whose comment says why the error can be ignored, when no person waits for the result and the step is no save, delete, payment or upload, such as the `setAll` function in Supabase's server client for Next.js; a caught error whose variable isn't used although the block handles the failure. An error that comes back as a value and is never read, such as the `error` of a Supabase query, is covered by the convention on checking calls that can fail and not by this one, and a failure that is caught and dropped is reported here and not a second time there. When the block calls a function whose code isn't seen, the answer is \"not determined\" and no fault is asserted."
+label = "Each caught error is logged, passed on with its cause, shown, answered with a clear fallback or ignored for a stated reason"
+directive = "When code catches an error, something happens with it, or the code says why nothing needs to. The fault is an error that is caught and dropped: an empty `catch {}`, `except: pass` or `.catch(() => {})`, a block that holds only a TODO, or a broad catch around a save, a payment or a read from a database or a service that goes on as if it had worked, such as `catch { return [] }` around a query: nobody learns that the step failed, and the cause can't be found later. It is the same fault when the failure is passed on and its cause is lost: a new error that says nothing of the first, with no log, such as `throw new Error('Could not save')` without `{ cause: error }`, or a block that expects one failure, such as a missing record, and answers every other one in the same way with no log, so that a database that is down looks like \"not found\". These are correct and not a fault: a block that logs the error, reports it to an error tracker, rethrows, wraps or returns it; a new error that holds the first one as its `cause`, in a field of its own or in its text (`Could not save: ${error.message}`), and in Python any error raised inside `except`, which keeps the first one by itself; a known failure that is turned into the app's own error, also with `raise ... from None`, when the block has looked which failure it is, such as a unique violation into \"this email is already used\", or when the step can fail in one ordinary way only, such as reading JSON, a URL or a token; a message to the user, such as `setError('Could not save. Try again.')`, or in browser code any other sign on the screen; on a server an error answer for an expected failure, such as a wrong input (an unexpected failure is logged as well); another try; a fallback in a narrow step whose failure is an ordinary result, such as `try { return JSON.parse(s) } catch { return null }`, a test whether a text is a URL, a file that may not exist or browser storage that may be blocked; a specific expected error that is passed over, such as a canceled request or `except FileNotFoundError: pass` when a file is deleted; a clean-up step after the work is done, such as closing a connection or removing a temporary file; a block whose comment says why the error can be ignored, when no person waits for the result and the step is no save, delete, payment or upload, such as the `setAll` function in Supabase's server client for Next.js; a caught error whose variable isn't used although the block handles the failure. In Python a bare `except` or a broad `except Exception` that hides an error belongs to PYTHON-NO-BARE-EXCEPT-1 alone where that rule is in your list, and, where ARCH-STRUCTURED-ERRORS-1 is in your list, a failure whose misleading status that rule reports belongs there alone. A failure that it accepts, such as `{ success: false }` with status 200, is still reported here when it was unexpected and isn't logged. An error that comes back as a value and is never read, such as the `error` of a Supabase query, is covered by the convention on checking calls that can fail and not by this one, and a failure that is caught and dropped is reported here and not a second time there. When the block calls a function whose code isn't seen, the answer is \"not determined\" and no fault is asserted."
 remediation = """
 Decide what has to happen when the step at <path> fails, and start with who needs to know. When a
 save, a payment or a check of rights failed, the caller has to know: let the error travel on, or
@@ -52,6 +68,10 @@ or a shared handler catches it.
 
 When the action can go on without the step, keep the fallback and log the error with the project's
 logger, together with what was being done, but without passwords, tokens or whole request bodies.
+When you throw an error of your own, hand the first one along: `new Error('Could not save', { cause: error })`
+in JavaScript (TypeScript needs `es2022` in `lib` or as `target` for it), `raise SaveError(...) from error` in Python. The cause is for the log and never for the answer
+to the browser. When a block is meant for one failure, ask for that one and let the others travel on.
+
 When a person is waiting, show a message of your own and not the text of the error. When ignoring it
 is right, catch only the error that you expect and write the reason in a comment.
 
@@ -65,6 +85,6 @@ why = "One line, or one comment with the reason, keeps the failure visible to wh
 [[option]]
 id = "allow-silent-discards"
 violates = true
-label = "Caught errors are dropped with nothing done and no reason given"
-directive = "A block that catches an error is empty, or goes on as if the step had worked, with no log line, no message, no error passed on and no comment that says why."
-why = "Nobody learns that the step failed: a save is lost, a page stays empty or a job does nothing, and nothing in the logs leads to the cause. An empty block also can't be told from one that was never finished."
+label = "Caught errors are dropped with nothing done and no reason given, or replaced by one that hides the cause"
+directive = "A block that catches an error is empty, or goes on as if the step had worked, with no log line, no message, no error passed on and no comment that says why. Or it throws a new error that says nothing of the first, or treats every failure as the one it expects, and logs nothing."
+why = "Nobody learns that the step failed: a save is lost, a page stays empty or a job does nothing, and nothing in the logs leads to the cause. An empty block also can't be told from one that was never finished. A new error without its cause says that something failed and not what, so the search starts from nothing."

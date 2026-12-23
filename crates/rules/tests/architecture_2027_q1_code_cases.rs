@@ -209,7 +209,7 @@ const SILENT: &[Silent] = &[
         ext: "ts",
         allowed: "import { db } from \"../lib/db\";",
         other: "new PostgresOrderRepository(",
-        accepted: "When the code doesn't show whether two connections lead to the same database, the answer is \"not determined\"",
+        accepted: "When the code doesn't show whether two connections lead to the same database or two clients to the same account, the answer is \"not determined\"",
         still_a_fault: "to the same database for which the app already has one",
     },
 ];

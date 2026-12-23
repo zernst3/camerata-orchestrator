@@ -2540,7 +2540,10 @@ mod tests {
                 .iter()
                 .find(|r| r.id == "RUBY-RAILS-BACKGROUND-JOBS-1")
                 .expect("in the library");
-            assert_eq!(rails.recommended, repo == "acme/rails-app", "{repo}");
+            assert!(
+                !rails.recommended,
+                "{repo}: the general rule reports it in Rails too"
+            );
         }
     }
 

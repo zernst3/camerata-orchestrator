@@ -1,5 +1,5 @@
 id = "ORCH-NEW-PATH-TESTS-1"
-version = 5
+version = 6
 title = "Logic that handles money, access or stored data comes with a test that runs it"
 domain = "agentic"
 layer = "universal"
@@ -31,7 +31,9 @@ label = "New logic comes with a test that runs it, above all where it handles mo
 directive = "Code that decides, computes or changes data comes with a test that runs it. A green run of the older tests shows only that old behavior still works. The fault is logic about money, access or stored data (a price, a limit, a permission check, a rule for what may be changed or deleted) that no test in the repository reaches: a mistake in it reaches the users with every check green. A project without any tests has this fault once and not once for each function. These are correct and not a fault: a test at any level that runs the path, such as a request to the route or a browser test of the flow; code with no decision of its own, such as configuration, types, copy, markup, wiring, generated code and a call passed on to a library; logic outside money, access and stored data that has no test; a prototype, an example or a script for one use; a project without a coverage tool or one with a coverage number for the whole project only. A check of the coverage of changed lines helps and isn't required. The files don't show which lines are new or whether an agent wrote them, so neither is claimed. When tests may live in another repository or only a part of the code can be seen, the answer is \"not determined\"."
 remediation = """
 Write a test for the code at <path> that fails when its decision is wrong: the right result, a
-refused case and the values at the edge, such as zero, the limit or another user's record. When
+refused case and the values at the edge, such as zero, the limit or another user's record. When the
+logic stands inside a handler or a component and can only be tested with a running server, first move
+it into a function of its own that takes values and returns a result, and test that function. When
 the project has no tests yet, begin with the paths that take money, grant access or delete data.
 Run the tests against a test database and use fakes for payment, mail and other outside services,
 never live data, a real card or a real key. When a new test shows that the code is wrong today,
@@ -49,7 +51,9 @@ label = "Logic about money, access or stored data is reached by no test"
 directive = "A price, a limit, a permission or a rule for what may be changed or deleted is decided in code that no test at any level runs."
 remediation = """
 Write a test for the code at <path> that fails when its decision is wrong: the right result, a
-refused case and the values at the edge, such as zero, the limit or another user's record. When
+refused case and the values at the edge, such as zero, the limit or another user's record. When the
+logic stands inside a handler or a component and can only be tested with a running server, first move
+it into a function of its own that takes values and returns a result, and test that function. When
 the project has no tests yet, begin with the paths that take money, grant access or delete data.
 Run the tests against a test database and use fakes for payment, mail and other outside services,
 never live data, a real card or a real key. When a new test shows that the code is wrong today,

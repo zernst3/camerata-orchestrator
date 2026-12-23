@@ -1,0 +1,85 @@
+id = "TESTING-FAILED-CHECK-SHOWS-VALUES-1"
+version = 1
+title = "A failed check in a test shows the expected value and the real one"
+domain = "testing"
+layer = "universal"
+enforcement = "prose"
+kind = "default_with_exceptions"
+inspectable = true
+# Low at most: the test finds the fault, but its message doesn't say what was wrong.
+max_severity = "low"
+default = true
+verification = "grounded"
+qualifies = "Applies to checks in tests that compare two values. The fault is a habit: in several places the comparison is worked out before the check sees it, such as `expect(a === b).toBe(true)` or `self.assertTrue(a == b)`, so a failure doesn't say which value came. It is one remark for the whole project. A plain `assert a == b` in pytest, a check of a value that is really yes or no, a condition that no ready check covers, a check with a message of its own and a few single places are correct. eslint-plugin-jest finds a part of it with prefer-equality-matcher, prefer-comparison-matcher and prefer-to-contain."
+
+[[sources]]
+url = "https://raw.githubusercontent.com/jest-community/eslint-plugin-jest/main/docs/rules/prefer-equality-matcher.md"
+title = "eslint-plugin-jest: prefer-equality-matcher: toBe and toEqual give a better error message than a comparison inside expect"
+
+[[sources]]
+url = "https://raw.githubusercontent.com/jest-community/eslint-plugin-jest/main/docs/rules/prefer-comparison-matcher.md"
+title = "eslint-plugin-jest: prefer-comparison-matcher: toBeGreaterThan and its relatives in place of a comparison inside expect"
+
+[[sources]]
+url = "https://raw.githubusercontent.com/jest-community/eslint-plugin-jest/main/docs/rules/prefer-to-contain.md"
+title = "eslint-plugin-jest: prefer-to-contain: a better failure message than includes() inside expect"
+
+[[sources]]
+url = "https://docs.pytest.org/en/stable/how-to/assert.html"
+title = "pytest documentation: How to write and report assertions in tests: a plain assert shows the values of both sides"
+
+[[sources]]
+url = "https://docs.python.org/3/library/unittest.html"
+title = "Python documentation: unittest: assertEqual() for an expected result, assertTrue() for a condition, and msg for a message of one's own"
+
+[[sources]]
+url = "https://nodejs.org/api/assert.html"
+title = "Node.js documentation: Assert: assert.ok() shows the expression and not its values, while assert.strictEqual() shows both"
+
+[decision]
+question = "What does a failed check in a test say about the value it got?"
+default = "failed-checks-show-both-values"
+why = "A test often fails on a machine that nobody can look into, such as in CI. A message with both values shows the cause at once. With \"expected true, received false\" somebody has to run the test again with extra output."
+
+[[option]]
+id = "failed-checks-show-both-values"
+label = "Checks that compare two values show both of them when they fail"
+directive = "A check that compares two values gets both of them, so that a failure shows the expected value and the real one. The fault is the habit of working out the comparison first and checking only its result: `expect(total === 90).toBe(true)`, `expect(items.length > 0).toBe(true)`, `expect(names.includes('Ana')).toBe(true)`, `assert.ok(total === 90)` or `self.assertTrue(total == 90)`. When such a check fails, its message doesn't say which value came. It is a fault when it stands in about five places or more, it is one problem for the whole project with two or three places as examples and never one for each place, and it is low. These are correct and not a fault: `assert total == 90` in pytest, also with `in`, `<` or `and`, because pytest shows the values; `expect(total).toBe(90)`, `toEqual`, `toBeGreaterThan`, `toContain`, `assert.strictEqual`, `assertEqual`, `assertIn`; a check of a value or a function whose answer is really yes or no, such as `expect(user.active).toBe(true)`, `expect(isValidEmail(x)).toBe(false)`, `expect(res.ok).toBe(true)`, `expect(await button.isVisible()).toBe(true)` or `assertTrue(user.is_active)`; a condition for which the library has no ready check, such as one with `some()`, `every()` or several parts; a check with a message of its own that names the value; a comparison that is itself what the test is about, such as the `__eq__` of a class or whether two calls return the same object; fewer than about five places; a comparison of two dates or strings with `<` or `>`; a script that isn't a test. No linter and no particular library is required. When the check goes through a helper that you can't see, the answer is \"not determined\" and no fault is asserted. A check that passes although the code is broken belongs to TESTING-MEANINGFUL-ASSERTION-1, and a check that a condition can skip belongs to TESTING-ARRANGE-ACT-ASSERT-1. Neither is reported here."
+remediation = """
+Hand both values to the check: `expect(total).toBe(90)` in place of the line at <path>, `toBeGreaterThan` for a
+size, `toContain` for a list, `assert.strictEqual(total, 90)` in Node.js, `self.assertEqual(total, 90)` or
+`assertIn` in unittest, and a plain `assert total == 90` in pytest.
+
+Keep the meaning when you change a line. `===` fits `toBe` and `strictEqual`, apart from
+`-0` and `NaN`. `toBeGreaterThan` takes only numbers, so compare dates with `getTime()`. For objects `toEqual` compares the
+content, which is a looser check than `===`. In Python `==` fits `assertEqual` and `is` fits `assertIs`. A linter such
+as eslint-plugin-jest finds these lines and offers the change. Change files when you work on them anyway; nothing
+in the live app depends on it.
+
+Verify in one test for each kind of change: write a wrong expected value for a moment, confirm that the test
+fails and that the message shows both values, and put the right value back.
+"""
+effort = "low"
+why = "Whoever reads the failed run sees at once what was wrong."
+
+[[option]]
+id = "failed-checks-show-only-false"
+violates = true
+label = "Checks work out the comparison first, so a failure doesn't say which value came"
+directive = "In several places a test compares two values itself and checks only whether the result is true."
+remediation = """
+Hand both values to the check: `expect(total).toBe(90)` in place of the line at <path>, `toBeGreaterThan` for a
+size, `toContain` for a list, `assert.strictEqual(total, 90)` in Node.js, `self.assertEqual(total, 90)` or
+`assertIn` in unittest, and a plain `assert total == 90` in pytest.
+
+Keep the meaning when you change a line. `===` fits `toBe` and `strictEqual`, apart from
+`-0` and `NaN`. `toBeGreaterThan` takes only numbers, so compare dates with `getTime()`. For objects `toEqual` compares the
+content, which is a looser check than `===`. In Python `==` fits `assertEqual` and `is` fits `assertIs`. A linter such
+as eslint-plugin-jest finds these lines and offers the change. Change files when you work on them anyway; nothing
+in the live app depends on it.
+
+Verify in one test for each kind of change: write a wrong expected value for a moment, confirm that the test
+fails and that the message shows both values, and put the right value back.
+"""
+effort = "low"
+why = "The message of a failed test doesn't say which value came, so somebody has to run it again with extra output. When a test fails only now and then in CI, that chance may be gone."

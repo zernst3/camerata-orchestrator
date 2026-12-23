@@ -1,6 +1,6 @@
 id = "UI-QUERY-LIBRARY-1"
-version = 7
-title = "Browser code loads server data in one agreed way, such as a query library"
+version = 8
+title = "Browser code loads server data in one agreed way, such as a query library, and shows everywhere that it is loading or has failed"
 domain = "ui"
 layer = "universal"
 enforcement = "structured"
@@ -8,7 +8,7 @@ kind = "decision"
 inspectable = true
 default = false
 verification = "grounded"
-qualifies = "Applies to data that is loaded from the server by code in the browser and shown there. Which way a project takes is its choice, and each one here can be right. Only the same kind of data loaded in different ways without a reason is worth a remark. Data loaded on the server, single actions such as a sign-out or a download and live updates over a socket are outside. An old answer that overwrites a newer one in an effect belongs to the convention on effect cleanup. Coverage is by review of the code; there is no mechanical check."
+qualifies = "Applies to data that is loaded from the server by code in the browser and shown there. Which way a project takes is its choice, and each one here can be right. Two things are worth a remark: the same kind of data loaded in different ways without a reason, and loading or failure that some components show and others of the same kind leave out. Data loaded on the server, single actions such as a sign-out or a download and live updates over a socket are outside. An old answer that overwrites a newer one in an effect belongs to the convention on effect cleanup. Coverage is by review of the code; there is no mechanical check."
 
 [[sources]]
 url = "https://tanstack.com/query/latest/docs/framework/react/overview"
@@ -26,14 +26,22 @@ title = "React documentation: You Might Not Need an Effect: fetching in an effec
 url = "https://raw.githubusercontent.com/TanStack/query/main/docs/framework/react/guides/ssr.md"
 title = "TanStack Query: Server Rendering: a query client at the root of a file shares its cache between users"
 
+[[sources]]
+url = "https://raw.githubusercontent.com/TanStack/query/main/docs/framework/react/guides/queries.md"
+title = "TanStack Query documentation: Queries: check for loading, then for an error, then show the data"
+
+[[sources]]
+url = "https://tanstack.com/query/latest/docs/framework/react/guides/suspense"
+title = "TanStack Query documentation: Suspense: useSuspenseQuery hands loading and errors to Suspense and the error boundary"
+
 [decision]
-question = "How does code in the browser load data from the server and keep it up to date?"
-why = "Data from the server gets old, several components ask for the same thing and a change has to show up everywhere. A query library solves this in one place. A small app with a few requests can do without it, and an app that loads its data on the server may need nothing in the browser at all. What costs time is a mix without a reason, because a change made in one place then doesn't show in another."
+question = "How does code in the browser load data from the server, keep it up to date and show that it is loading or has failed?"
+why = "Data from the server gets old, several components ask for the same thing and a change has to show up everywhere. A query library solves this in one place. A small app with a few requests can do without it, and an app that loads its data on the server may need nothing in the browser at all. What costs time is a mix without a reason, because a change made in one place then doesn't show in another. The same goes for loading and failure: an empty list that really is a failed request misleads whoever looks at it."
 
 [[option]]
 id = "all-ui-data-fetches-go-through-a-query-library-never-ad-hoc-fetch-and-store"
 label = "Data that browser code loads and shows goes through a query library"
-directive = "Components that load server data from the browser and show it do so through one query library, and a change to the data updates or invalidates what it affects. Any library for this counts: TanStack Query, SWR, RTK Query, Apollo Client, urql, Relay, tRPC with its React hooks, Vue Query, Nuxt `useFetch`, React Router loaders and `useFetcher`. What stands out is the same kind of data loaded by hand (`useEffect`, `fetch` and `useState`) in some components and through the library in others: a change then shows in one place and not in the other. These are correct and outside of this: data loaded on the server, such as in a Server Component or a route loader, and passed to the browser, also as a promise that is read with `use`; a server action followed by `revalidatePath` or `router.refresh()`; a single action such as a sign-out, a download, an upload, a form that is sent or an analytics event; a live connection such as a Supabase channel, a Firestore listener or a stream of an AI answer; the session of the sign-in library; a request inside the query function itself; a second library for another kind of data, such as GraphQL next to REST. A project with no query library that loads its data by hand in one consistent way has chosen another way and has no fault. When it can't be seen where a component gets its data, the answer is \"not determined\"."
+directive = "Components that load server data from the browser and show it do so through one query library, and a change to the data updates or invalidates what it affects. Any library for this counts: TanStack Query, SWR, RTK Query, Apollo Client, urql, Relay, tRPC with its React hooks, Vue Query, Nuxt `useFetch`, React Router loaders and `useFetcher`. What stands out is the same kind of data loaded by hand (`useEffect`, `fetch` and `useState`) in some components and through the library in others: a change then shows in one place and not in the other. It also stands out when some components show that their data is loading or couldn't be loaded and others of the same kind show nothing, so that a failed request looks like an empty list. One shared component, a `Suspense` boundary or an error boundary for all of them is the simplest way (they see only what the library hands them, as with `useSuspenseQuery` in TanStack Query), and each component on its own is right too. Where ARCH-FAILED-CALL-HANDLED-1 or JAVASCRIPT-ASYNC-REJECTION-HANDLED-1 is in your list, a failure that the code never reads belongs there alone, and what counts here is the sign of loading and a failure that is read and not shown. These are correct and outside of this: data loaded on the server, such as in a Server Component or a route loader, and passed to the browser, also as a promise that is read with `use`; a server action followed by `revalidatePath` or `router.refresh()`; a single action such as a sign-out, a download, an upload, a form that is sent or an analytics event; a live connection such as a Supabase channel, a Firestore listener or a stream of an AI answer; the session of the sign-in library; a request inside the query function itself; a second library for another kind of data, such as GraphQL next to REST; a small extra that stays away when its request fails, such as a counter in the menu; older data that stays on the screen while it is loaded again. A project with no query library that loads its data by hand in one consistent way has chosen another way and has no fault in that. When it can't be seen where a component gets its data, the answer is \"not determined\"."
 remediation = """
 Move the request at <path> into a hook of the query library that the project uses, with every
 value the request depends on in its key. Let each change to the data invalidate the keys it
@@ -41,7 +49,8 @@ affects. Mind three things in a live app. The library loads data again by itself
 the user comes back to the window, so copy loaded data into a form only once or typed text is
 lost. On the server, create the query client for each request and not once for the whole file, or
 one user can see another one's data. At sign-out, clear the cache so that the next person on the
-same computer doesn't see it. Move one page at a time. Verify in a test environment that two
+same computer doesn't see it. Show loading and failure through one shared component, with a way to try again,
+and never as an empty list. Move one page at a time. Verify in a test environment that two
 components with the same key send one request, that a change shows without a reload and that
 nothing of the first user is left after signing in as a second one.
 """

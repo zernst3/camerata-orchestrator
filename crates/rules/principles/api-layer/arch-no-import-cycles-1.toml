@@ -1,0 +1,89 @@
+id = "ARCH-NO-IMPORT-CYCLES-1"
+version = 1
+title = "Files do not import each other in a circle"
+domain = "api-layer"
+layer = "universal"
+enforcement = "structured"
+kind = "defect"
+inspectable = true
+max_severity = "medium"
+default = true
+cwe = ["CWE-1047"]
+verification = "grounded"
+qualifies = "Applies to the source files of one program in JavaScript, TypeScript or Python. The fault is a circle of files, or of modules with an entry file or a package of their own, that need each other while they load or run. Every file of the circle is named. Imports of types only, an import inside a function that breaks the circle on purpose, relations of a database library that are written as a function or a name and circles inside a library are not a fault. When a part of the circle can't be seen, the answer is \"not determined\". Coverage is by review of the code; there is no mechanical check."
+
+[[sources]]
+url = "https://nodejs.org/api/modules.html"
+title = "Node.js documentation: Modules: in a circle one file gets an unfinished copy of the other"
+
+[[sources]]
+url = "https://docs.python.org/3/faq/programming.html"
+title = "Python documentation: Programming FAQ: a circular import fails when the second module takes a name from the first at the top level, and an import can move into a function"
+
+[[sources]]
+url = "https://www.typescriptlang.org/docs/handbook/modules/reference.html"
+title = "TypeScript documentation: Modules Reference: type-only imports are left out of the JavaScript"
+
+[[sources]]
+url = "https://www.typescriptlang.org/tsconfig/verbatimModuleSyntax.html"
+title = "TypeScript documentation: verbatimModuleSyntax: by default an import that is used only for types is dropped"
+
+[[sources]]
+url = "https://docs.python.org/3/library/typing.html"
+title = "Python documentation: typing: imports under TYPE_CHECKING don't run"
+
+[[sources]]
+url = "https://flask.palletsprojects.com/en/stable/patterns/packages/"
+title = "Flask documentation: Large Applications as Packages: the circular import of the views at the end of __init__.py is fine"
+
+[[sources]]
+url = "https://docs.nestjs.com/fundamentals/circular-dependency"
+title = "NestJS documentation: Circular dependency: avoid it where possible, and forwardRef lets two classes depend on each other"
+
+[[sources]]
+url = "https://cwe.mitre.org/data/definitions/1047.html"
+title = "CWE-1047: Modules with Circular Dependencies"
+
+[decision]
+question = "Can each file be loaded without needing itself again on the way?"
+default = "imports-form-no-circle"
+why = "File A needs something from file B, and B needs something from A. Whichever is loaded first finds the other one half finished. Often this works by luck, because the value is only used later. Then somebody changes the order of two imports or adds a new page, and the app fails at the start with an error that points to a place that is right. Such circles also make it hard to change or test one part alone."
+
+[[option]]
+id = "imports-form-no-circle"
+label = "No file needs itself again through the files that it imports"
+directive = "The files of one program don't import each other in a circle. The fault is a chain of imports that comes back to its first file, such as `order.ts` imports `customer.ts`, which imports `order.ts`, or a longer one through a collecting file such as `index.ts` or `__init__.py`. Name every file of the circle in its order and what each one takes from the next. It is medium when a file uses a value from the circle while it loads, because the value can be missing then: a class that extends an imported one, a decorator, a constant that is computed from an imported one, a call at the top level, `from orders import Order` at the top of both files in Python. It is low when the imported names are used only inside functions that run later. Circles that share a file are one circle, and all circles are one finding for the project with the worst one first. A circle of folders with no circle among their files counts only when each folder is a module of its own, with one entry file that the others import from or as a package of the project, and it is low. These are correct and not a fault: an import that brings only types, with `import type`, with `type` before each name or without the word when the file uses all imported names only as types, also when they are classes, because TypeScript leaves such an import out by default (it stays when a decorated class in NestJS or Angular names the class in its constructor); an import under `if TYPE_CHECKING:`; an import inside a function or a dynamic `import()` that breaks the circle on purpose; relations between database models that are given as a name or a function (`ForeignKey(\"orders.Order\")`, `relationship(\"Order\")`, `() => Order`), also when the model files import each other only for that; a Flask package whose `__init__.py` imports its views at the end, after `app` was created; `forwardRef()` in NestJS between two services or modules that need each other; ordinary folders whose files import from each other with no circle among the files; a circle in a test, in generated code or inside a library; two parts of the app that call each other over the network. When you haven't seen every import on the way round, can't tell whether an import brings only types or whether a folder is a module of its own, the answer is \"not determined\" and no fault is asserted. An import that crosses a boundary which the project has declared is covered by ARCH-NO-CROSS-BOUNDARY-IMPORTS-1 and not by this one."
+remediation = """
+Name all files of the circle and what each one takes from the next. Usually one small thing closes
+it: a constant, a type or a helper. Move that into a third file that imports neither of them, and
+change the imports. If only a type is needed, use `import type` in TypeScript or `if TYPE_CHECKING:`
+in Python. If one file only has to tell the other that something happened, hand it a function as an
+argument. An import inside the function that needs it is a good first help when the app already
+fails. In a file that only passes exports on (`index.ts`), import from the real file and not from
+the collection when you are in the same folder. Watch for code that runs while a file loads, such as
+registering a handler or opening a connection: it may now run at another moment. Correct one circle
+at a time. Verify that the app, the build and the tests start, also when each of the files is loaded
+first, and then add a check for circles to the linter.
+"""
+effort = "medium"
+why = "Each file can be loaded, tested and changed by itself, in any order."
+
+[[option]]
+id = "some-files-import-each-other-in-a-circle"
+violates = true
+label = "Some files import each other in a circle"
+directive = "A chain of imports leads from a file through others back to the same file, and at least one value on the way is needed while the app runs."
+remediation = """
+Name all files of the circle and what each one takes from the next. Usually one small thing closes
+it: a constant, a type or a helper. Move that into a third file that imports neither of them, and
+change the imports. If only a type is needed, use `import type` in TypeScript or `if TYPE_CHECKING:`
+in Python. If one file only has to tell the other that something happened, hand it a function as an
+argument. An import inside the function that needs it is a good first help when the app already
+fails. In a file that only passes exports on (`index.ts`), import from the real file and not from
+the collection when you are in the same folder. Watch for code that runs while a file loads, such as
+registering a handler or opening a connection: it may now run at another moment. Correct one circle
+at a time. Verify that the app, the build and the tests start, also when each of the files is loaded
+first, and then add a check for circles to the linter.
+"""
+effort = "medium"
+why = "The app works only as long as the files happen to load in the right order. A harmless change can make it fail at the start, with an error that points to the wrong place."

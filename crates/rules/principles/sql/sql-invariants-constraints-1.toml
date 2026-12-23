@@ -1,5 +1,5 @@
 id = "SQL-INVARIANTS-CONSTRAINTS-1"
-version = 5
+version = 6
 title = "What the code relies on in stored data is also enforced by the database"
 domain = "sql"
 layer = "universal"
@@ -8,7 +8,7 @@ kind = "defect"
 inspectable = true
 default = true
 verification = "grounded"
-qualifies = "Applies to a property of stored data that code depends on and the schema doesn't enforce, when a write that the project really makes can break it: a value treated as unique, a column read as always present, a number whose wrong range breaks a calculation. Not a fault: input rules on length, format or password strength, a column that is optional or empty until a later step, a condition on other rows, other tables or the current time, a partial or expression index, and a constraint that the data library's schema or another migration declares. When the repository doesn't hold the schema, the answer is \"not determined\". Coverage is by review of the code; there is no mechanical check."
+qualifies = "Applies to a property of stored data that code depends on and the schema doesn't enforce, when a write that the project really makes can break it: a value treated as unique, a column read as always present, a number whose wrong range breaks a calculation, a stored id whose record may be gone. Not a fault: input rules on length, format or password strength, a column that is optional or empty until a later step, a condition on other rows, other tables or the current time (whether the record behind an id exists is no such condition, because a foreign key expresses it), an id that no foreign key can or should cover, such as one at another system or in an audit log, a partial or expression index, and a constraint that the data library's schema or another migration declares. When the repository doesn't hold the schema, the answer is \"not determined\". Coverage is by review of the code; there is no mechanical check."
 
 [[sources]]
 url = "https://www.postgresql.org/docs/current/ddl-constraints.html"
@@ -22,15 +22,23 @@ title = "PostgreSQL: ALTER TABLE: NOT VALID and VALIDATE CONSTRAINT, SET NOT NUL
 url = "https://raw.githubusercontent.com/ankane/strong_migrations/master/README.md"
 title = "Strong Migrations: adding a unique constraint, a check or NOT NULL directly blocks reads and writes on a large table"
 
+[[sources]]
+url = "https://docs.djangoproject.com/en/6.0/ref/models/fields/"
+title = "Django documentation: Model field reference: ForeignKey creates the constraint unless db_constraint is False"
+
+[[sources]]
+url = "https://www.prisma.io/docs/orm/prisma-schema/data-model/relations/relation-mode"
+title = "Prisma documentation: Relation mode: the prisma mode does not use foreign keys in the database"
+
 [decision]
-question = "Where code relies on a value being present, unique or in range, does the database refuse a write that breaks this?"
+question = "Where code relies on a value being present, unique or in range, or on a stored id that leads to a record, does the database refuse a write that breaks this?"
 default = "constraints-enforce-invariants-the-app-cannot-bypass"
 why = "Checks in the app run only for requests that pass through them. A script, an import, a second service or a new endpoint writes past them, and two requests at the same moment both find that an email address is still free. The code that reads the row later relies on something that isn't true and fails there, far from the cause. A constraint in the database holds for every write. It isn't needed for every rule of a form: a title that is a little too long breaks nothing."
 
 [[option]]
 id = "constraints-enforce-invariants-the-app-cannot-bypass"
 label = "What the code relies on in stored data is enforced by a constraint in the database"
-directive = "What code relies on in stored data is enforced by the database. The fault is a property that code depends on and the schema doesn't enforce, when a write that the project really makes can break it: a value treated as one of a kind that nothing in the schema keeps unique; a column read as always present that allows NULL and that some code leaves empty; a number whose wrong range breaks a calculation. Name the code that depends on it, the write that can break it and what goes wrong. These are correct and not a fault: input rules on length, format or password strength; a column that is optional or stays empty until a later step, such as the address of a draft order; a column that allows NULL when every write fills it; a condition that depends on other rows, other tables, another service or the current time, which a check can't express; uniqueness through a partial or an expression index, such as on `lower(email)`; a constraint that the data library's schema or another migration declares. When the repository doesn't hold the schema, the answer is \"not determined\" and no fault is asserted. Where these rules are in your list, they report their part and it isn't reported again here: ARCH-ATOMIC-UPDATE-1 a look for a record followed by its creation with no unique constraint, and SQL-ENUM-TEXT-CONSTRAINT-1 a closed list of values."
+directive = "What code relies on in stored data is enforced by the database. The fault is a property that code depends on and the schema doesn't enforce, when a write that the project really makes can break it: a value treated as one of a kind that nothing in the schema keeps unique; a column read as always present that allows NULL and that some code leaves empty; a number whose wrong range breaks a calculation; a column that holds the id of another record in the same database with no foreign key, when code reads that record as always there and a real write can leave the id leading to nothing, such as deleting the other record or saving an id from the request that nobody looked up. Name the code that depends on it, the write that can break it and what goes wrong. These are correct and not a fault: input rules on length, format or password strength; a column that is optional or stays empty until a later step, such as the address of a draft order; a column that allows NULL when every write fills it; a condition that depends on other rows, other tables, another service or the current time, which a check can't express (whether the record behind an id exists is no such condition, because a foreign key expresses it); an id at another system, such as a Stripe customer or one in another database or service; a column that leads to one of several tables; a database or a setting without foreign keys, such as Prisma's `relationMode = \"prisma\"`; an audit log or a history that keeps the id of a deleted record on purpose; code that handles the missing record; uniqueness through a partial or an expression index, such as on `lower(email)`; a constraint that the data library's schema or another migration declares, such as Django's `ForeignKey` (unless it says `db_constraint=False`), SQLAlchemy's `ForeignKey`, Prisma's `@relation` or Drizzle's `.references()`. When the repository doesn't hold the schema, the answer is \"not determined\" and no fault is asserted. Where these rules are in your list, they report their part and it isn't reported again here: ARCH-ATOMIC-UPDATE-1 a look for a record followed by its creation with no unique constraint, SQL-ENUM-TEXT-CONSTRAINT-1 a closed list of values and ARCH-APP-DATABASE-AGREE-1 a unique field, a required field or a foreign key that a model claims and the migrations don't create."
 remediation = """
 First find the rows of `<table>.<column>` that break the rule (empty values, duplicates, numbers out
 of range), correct them after a backup, and make sure that no running code still writes such values.
@@ -40,7 +48,11 @@ add `CHECK (...) NOT VALID` and validate it in a separate step. For a required c
 CREATE UNIQUE INDEX CONCURRENTLY outside a transaction and attach it with `ADD CONSTRAINT ... UNIQUE
 USING INDEX`; if the build fails, drop the invalid index, correct the duplicates and start again. If
 deleted rows stay in the table and their value may be used again, use a unique index that covers
-only the live rows. Handle the database's error in the app, so that the user sees a clear message.
+only the live rows. For an id that leads to another record, find the rows whose record is gone and decide
+with the owner what happens to them. Then add the foreign key, on a large PostgreSQL table in use with
+NOT VALID first and VALIDATE CONSTRAINT in a separate step. Choose what happens when the other record is
+deleted: refuse it, empty the column or delete the rows too, but never delete payments or invoices along
+with a customer. Handle the database's error in the app, so that the user sees a clear message.
 Verify in a test database with a direct SQL write that breaks the rule.
 """
 effort = "medium"
@@ -49,8 +61,8 @@ why = "The database refuses the write, whichever code makes it, so the code that
 [[option]]
 id = "application-code-is-the-sole-enforcement-layer-for-invariants"
 violates = true
-label = "Only the app checks that values the code relies on are present, unique or in range"
-directive = "Code relies on stored values being present, unique or in range, the schema doesn't enforce it, and a write that the project makes can break it."
+label = "Only the app checks that stored values the code relies on are present, unique or in range, or that stored ids lead to a record"
+directive = "Code relies on stored values being present, unique or in range, or on a stored id that leads to a record, the schema doesn't enforce it, and a write that the project makes can break it."
 remediation = """
 First find the rows of `<table>.<column>` that break the rule (empty values, duplicates, numbers out
 of range), correct them after a backup, and make sure that no running code still writes such values.
@@ -60,8 +72,12 @@ add `CHECK (...) NOT VALID` and validate it in a separate step. For a required c
 CREATE UNIQUE INDEX CONCURRENTLY outside a transaction and attach it with `ADD CONSTRAINT ... UNIQUE
 USING INDEX`; if the build fails, drop the invalid index, correct the duplicates and start again. If
 deleted rows stay in the table and their value may be used again, use a unique index that covers
-only the live rows. Handle the database's error in the app, so that the user sees a clear message.
+only the live rows. For an id that leads to another record, find the rows whose record is gone and decide
+with the owner what happens to them. Then add the foreign key, on a large PostgreSQL table in use with
+NOT VALID first and VALIDATE CONSTRAINT in a separate step. Choose what happens when the other record is
+deleted: refuse it, empty the column or delete the rows too, but never delete payments or invoices along
+with a customer. Handle the database's error in the app, so that the user sees a clear message.
 Verify in a test database with a direct SQL write that breaks the rule.
 """
 effort = "medium"
-why = "A script, a second endpoint or two requests at the same moment write a row that the rest of the code can't handle: a missing value, a duplicate account or a negative amount. The error appears later and somewhere else, and the row has to be found and repaired by hand."
+why = "A script, a second endpoint or two requests at the same moment write a row that the rest of the code can't handle: a missing value, a duplicate account, a negative amount or an order whose customer is gone. The error appears later and somewhere else, and the row has to be found and repaired by hand."

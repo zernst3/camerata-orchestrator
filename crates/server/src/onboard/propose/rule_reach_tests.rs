@@ -50,27 +50,28 @@ const RULES: &[&str] = &[
     "ARCH-PATH-STAYS-IN-FOLDER-1",
     "ARCH-PAYMENT-MATCHES-ORDER-1",
     "ARCH-PRIVILEGED-FIELD-WRITE-1",
+    "ARCH-BOUNDED-WORK-1",
+    "ARCH-CANCEL-ABANDONED-WORK-1",
+    "ARCH-CONFIG-CHECKED-AT-START-1",
+    "ARCH-GENERATED-CODE-1",
+    "ARCH-GRACEFUL-SHUTDOWN-1",
+    "ARCH-MISSING-VALUE-1",
+    "ARCH-NO-IMPORT-CYCLES-1",
+    "ARCH-NO-SURPRISE-MUTATION-1",
+    "ARCH-NO-TEST-BRANCH-1",
+    "ARCH-OBSERVABILITY-LOG-LEVELS-1",
+    "ARCH-READ-NEEDED-COLUMNS-1",
+    "ARCH-REQUEST-DATA-ISOLATION-1",
+    "ARCH-REQUEST-LIMITS-1",
+    "ARCH-TYPES-SAY-WHAT-1",
 ];
 
 /// The rules a language is not handed, each with the reason.
-const NOT_OFFERED: &[(&str, &str, &str)] = &[
-    (
-        "ARCH-SLOW-WORK-OUT-OF-REQUEST-1",
-        "Ruby",
-        "its `applies_to` leaves Ruby files out, because on Rails RUBY-RAILS-BACKGROUND-JOBS-1 \
-         reports it. A Ruby app without Rails gets neither",
-    ),
-    (
-        "ARCH-NO-BLOCKING-IN-ASYNC-1",
-        "Python",
-        "PYTHON-NO-BLOCKING-IO-ASYNC-1 reports it",
-    ),
-    (
-        "ARCH-NO-BLOCKING-IN-ASYNC-1",
-        "Go",
-        "the Go runtime runs other goroutines while one blocks",
-    ),
-];
+const NOT_OFFERED: &[(&str, &str, &str)] = &[(
+    "ARCH-NO-BLOCKING-IN-ASYNC-1",
+    "Go",
+    "the Go runtime runs other goroutines while one blocks",
+)];
 
 #[tokio::test]
 async fn each_language_is_handed_the_cross_language_rules_or_the_table_says_why_not() {
@@ -129,6 +130,10 @@ const DJANGO: Stack = ("shop/views.py", &[("requirements.txt", "Django==5.1\n")]
 const FLASK: Stack = ("app/views.py", &[("requirements.txt", "Flask==3.0\n")]);
 const PYTHON: Stack = ("app/main.py", &[("requirements.txt", "")]);
 const JAVASCRIPT: Stack = ("src/app.js", &[("package.json", "{}")]);
+const REACT: Stack = (
+    "src/App.jsx",
+    &[("package.json", r#"{"dependencies":{"react":"19.0.0"}}"#)],
+);
 const SUPABASE: Stack = (
     "supabase/migrations/0001_init.sql",
     &[("supabase/config.toml", "project_id = \"acme\"\n")],
@@ -146,6 +151,7 @@ const MERGED_REACH: &[(&str, Stack)] = &[
     ("JAVASCRIPT-EXPRESS-THIN-CONTROLLERS-1", EXPRESS),
     ("JAVASCRIPT-EXPRESS-VALIDATE-INPUT-1", EXPRESS),
     ("JAVASCRIPT-NEST-THIN-CONTROLLERS-DELEGATE-1", NEST),
+    ("JAVASCRIPT-REACT-KEYED-LISTS-1", REACT),
     ("JAVASCRIPT-TESTING-DETERMINISTIC-1", JAVASCRIPT),
     ("JAVASCRIPT-TESTING-NAMING-1", JAVASCRIPT),
     ("PYTHON-DJANGO-FAT-MODEL-SERVICE-1", DJANGO),

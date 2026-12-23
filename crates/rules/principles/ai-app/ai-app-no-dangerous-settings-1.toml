@@ -1,5 +1,5 @@
 id = "AI-APP-NO-DANGEROUS-SETTINGS-1"
-version = 1
+version = 2
 title = "Settings for AI agents and models in the repository don't switch off protection or run code nobody checked"
 domain = "ai-app"
 layer = "universal"
@@ -24,11 +24,11 @@ title = "Claude Code: Configure permissions, where the rule Bash or Bash(*) matc
 
 [[sources]]
 url = "https://code.claude.com/docs/en/mcp"
-title = "Claude Code: MCP, with approval of the servers a project brings and variables in place of keys"
+title = "Claude Code: MCP, which asks before it uses the servers a project brings and takes variables in place of keys"
 
 [[sources]]
 url = "https://learn.chatgpt.com/docs/agent-approvals-security"
-title = "Codex: Agent approvals and security, with the settings that turn off the sandbox and approval"
+title = "Codex: Security settings for agents, with the ones that turn off the sandbox and the question before a step"
 
 [[sources]]
 url = "https://modelcontextprotocol.io/docs/2026-07-28/tutorials/security/security_best_practices"

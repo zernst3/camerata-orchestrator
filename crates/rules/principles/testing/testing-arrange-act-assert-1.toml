@@ -1,6 +1,6 @@
 id = "TESTING-ARRANGE-ACT-ASSERT-1"
-version = 7
-title = "A unit test covers one behavior and shows in its order what it sets up, what it does and what it checks"
+version = 8
+title = "A unit test covers one behavior, shows setup, action and checks in that order and always reaches its checks"
 domain = "testing"
 layer = "universal"
 enforcement = "prose"
@@ -10,7 +10,7 @@ inspectable = true
 max_severity = "low"
 default = true
 verification = "grounded"
-qualifies = "Applies to the content and the order of one test. This is a habit that makes tests easier to read and a failure easier to place, and a test in another form can be right. The number of checks doesn't matter. Two remarks are possible: a unit test that checks several unrelated behaviors, and a test of one behavior in which setup, calls and checks are mixed so that it isn't clear which call a failed check belongs to. Flows with several steps, browser journeys, tests with a slow setup, checks of the starting state and shared setup are accepted. Coverage is by review of the code; there is no mechanical check."
+qualifies = "Applies to the content and the order of one test. This is a habit that makes tests easier to read and a failure easier to place, and a test in another form can be right. The number of checks doesn't matter. Three remarks are possible: a unit test that checks several unrelated behaviors, a test of one behavior in which setup, calls and checks are mixed so that it isn't clear which call a failed check belongs to and a test in which a condition can skip the checks. Flows with several steps, browser journeys, tests with a slow setup, checks of the starting state and shared setup are accepted. Coverage is by review of the code; there is no mechanical check."
 
 [[sources]]
 url = "https://docs.pytest.org/en/stable/explanation/anatomy.html"
@@ -24,15 +24,23 @@ title = "Software Engineering at Google, chapter 12, Unit Testing: given, when a
 url = "https://martinfowler.com/bliki/GivenWhenThen.html"
 title = "Martin Fowler: GivenWhenThen: a reformulation of the Four-Phase Test pattern"
 
+[[sources]]
+url = "https://docs.pytest.org/en/stable/example/parametrize.html"
+title = "pytest documentation: Parametrizing tests: an id names each case and shows which one failed"
+
+[[sources]]
+url = "https://docs.python.org/3/library/unittest.html"
+title = "Python documentation: unittest: subTest tells the cases of a loop apart"
+
 [decision]
-question = "In which order does a test set up, act and check?"
+question = "In which order does a test set up, act and check, and does it always reach its checks?"
 default = "arrange-act-assert-no-interleaving"
 why = "Somebody reads a test when it fails, often without having seen it before. When the setup comes first, then the call and then the checks, the reader sees at once what was tried and what was expected. The names differ (Arrange, Act and Assert or Given, When and Then) and the idea is the same. A longer flow repeats the last two parts for each step, which reads just as well."
 
 [[option]]
 id = "arrange-act-assert-no-interleaving"
-label = "A test reads as setup, action and check, and a longer flow repeats action and check for each step"
-directive = "A unit test covers one behavior, with as many checks as that behavior needs, and reads in this order: setup, action, check (Arrange, Act, Assert or Given, When, Then). This is a habit that helps the reader and helps to place a failure, and breaking it is no fault in the app. The fault is narrow and has two forms. A unit test runs several behaviors that have nothing to do with each other, such as creating a user, computing a tax and formatting a date in one test: the first failure hides the others. Or a test of one behavior mixes setup, calls and checks so that a reader can't tell which call a failed check belongs to. These are correct and not a fault: several checks of one result, such as the status, the body and the headers of a response; a result and its side effect, such as a stored order and the mail that was sent; a short test that needs no phases, such as `expect(add(1, 2)).toBe(3)`; a check of the starting state before the action; a flow whose steps build on each other, each followed by its checks, such as a browser journey, create, read, change and delete of one record, a token used twice or the same webhook sent twice; setup that a later step of such a flow needs; an integration test with a slow setup; soft checks that report all failures; exactly one check for each test; action and check in one statement, such as `expect(() => f()).toThrow()`, `with pytest.raises(...)`, `assert a and b` or a chain of `supertest`; an expectation set on a mock before the call; waiting for the page before the next click; one function called with several inputs, each with its check; a table of cases or a loop over them; setup in `beforeEach` or a fixture; cleanup at the end. The number of checks and missing comments or blank lines are never the reason. A test that checks nothing belongs to TESTING-MEANINGFUL-ASSERTION-1. When a helper that can't be seen does the steps, or it isn't clear whether the behaviors belong together, the answer is \"not determined\" and no fault is asserted."
+label = "A test reads as setup, action and check, and a longer flow repeats action and check for each step, and the checks always run"
+directive = "A unit test covers one behavior, with as many checks as that behavior needs, and reads in this order: setup, action, check (Arrange, Act, Assert or Given, When, Then). This is a habit that helps the reader and helps to place a failure, and breaking it is no fault in the app. The fault is narrow and has three forms. A unit test runs several behaviors that have nothing to do with each other, such as creating a user, computing a tax and formatting a date in one test: the first failure hides the others. Or a test of one behavior mixes setup, calls and checks so that a reader can't tell which call a failed check belongs to. Or a condition on what the code returned decides whether a check runs, such as `if result.ok: assert result.total == 5`, or the only checks stand in an `except` or a loop over a result that may be empty: the test then passes without having checked anything. In JavaScript and TypeScript such a condition belongs to JAVASCRIPT-TESTING-AAA-STRUCTURE-1 alone where that rule is in your list. These are correct and not a fault: several checks of one result, such as the status, the body and the headers of a response; a result and its side effect, such as a stored order and the mail that was sent; a short test that needs no phases, such as `expect(add(1, 2)).toBe(3)`; a check of the starting state before the action; a flow whose steps build on each other, each followed by its checks, such as a browser journey, create, read, change and delete of one record, a token used twice or the same webhook sent twice; setup that a later step of such a flow needs; an integration test with a slow setup; soft checks that report all failures; exactly one check for each test; action and check in one statement, such as `expect(() => f()).toThrow()`, `with pytest.raises(...)`, `assert a and b` or a chain of `supertest`; an expectation set on a mock before the call; waiting for the page before the next click; one function called with several inputs, each with its check; a table of cases or a loop over them, best with a name for each case (`test.each`, `subTest`, `pytest.param(..., id=\"empty cart\")`), so that a failure says which one it was; a condition that comes after a check of the same thing and only narrows a type; a condition around a step and not around a check, such as closing a banner; a condition whose every branch checks something; a test that is skipped on another system; setup in `beforeEach` or a fixture; cleanup at the end. The number of checks and missing comments or blank lines are never the reason. A test that checks nothing belongs to TESTING-MEANINGFUL-ASSERTION-1. When a helper that can't be seen does the steps, or it isn't clear whether the behaviors belong together, the answer is \"not determined\" and no fault is asserted."
 remediation = """
 Reorder the test at <path> so that the setup comes first, then the call and then the checks on its
 result. Move lines only, and keep every check. A test that covers several unrelated behaviors
@@ -46,6 +54,11 @@ fresh data for each test, so that no test depends on another. Keep every check. 
 together when its steps build on each other or when its setup is slow. Verify that the same checks
 as before run and that each new test also passes alone. Then make one of the behaviors wrong on your
 own machine, confirm that only its test fails and undo the change.
+
+When a condition decides whether a check runs, check the condition itself first (`assert result.ok`) and
+then the rest without an `if`. For an error that has to come, use `pytest.raises` or
+`expect(...).toThrow()`. The test may fail at once, because it never checked this before. Then look at the
+code and don't put the condition back.
 """
 why = "A reader who has never seen the test finds the call and the expected result without searching."
 
@@ -86,3 +99,18 @@ title = "Playwright documentation: Best Practices: soft assertions let a test go
 [[sources]]
 url = "https://docs.djangoproject.com/en/6.1/topics/testing/overview/"
 title = "Django documentation: Writing and running tests: an example that acts and checks twice in one test"
+
+[[option]]
+id = "a-condition-can-skip-the-checks"
+violates = true
+label = "A condition in a test can skip its checks, and the test then passes"
+directive = "The checks that matter stand in an `if`, an `except` or a loop that depends on what the code returned, and nothing else in the test fails when they are never reached."
+remediation = """
+Check the condition itself first at <path>, such as `assert result.ok`, and then the rest without an `if`. For
+an error that has to come, use `pytest.raises` or `expect(...).toThrow()` in place of a check in the `except` or
+`catch`. Before a loop over a result, check that it isn't empty. The test may fail at once, because it never
+checked this before. Then look at the code and don't put the condition back. Verify by making the result wrong
+on your own machine, confirming that the test fails and undoing the change.
+"""
+effort = "low"
+why = "The test stays green exactly when the code fails, because the condition then skips the check. Everybody believes that this part is protected."

@@ -29,6 +29,7 @@ pub const MERGED: &[(&str, &str)] = &[
         "JAVASCRIPT-NEST-THIN-CONTROLLERS-DELEGATE-1",
         "ARCH-WORKFLOW-ONE-PATH-1",
     ),
+    ("JAVASCRIPT-REACT-KEYED-LISTS-1", "UI-STABLE-LIST-KEYS-1"),
     (
         "JAVASCRIPT-TESTING-DETERMINISTIC-1",
         "TESTING-DETERMINISTIC-1",
@@ -127,7 +128,7 @@ mod tests {
         let set = crate::load_corpus(std::path::Path::new(crate::DEFAULT_CORPUS_PATH))
             .await
             .expect("corpus loads");
-        assert_eq!(MERGED.len(), 30);
+        assert_eq!(MERGED.len(), 31);
         for (old, new) in MERGED {
             assert!(
                 !set.iter().any(|r| r.id_str() == *old),

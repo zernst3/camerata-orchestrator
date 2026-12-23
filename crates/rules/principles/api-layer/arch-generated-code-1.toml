@@ -1,0 +1,60 @@
+id = "ARCH-GENERATED-CODE-1"
+version = 1
+title = "Generated files come from their tool, and copies kept by hand agree"
+domain = "api-layer"
+layer = "universal"
+enforcement = "structured"
+kind = "defect"
+inspectable = true
+max_severity = "low"
+default = true
+verification = "grounded"
+qualifies = "Applies to files that a tool writes, such as types from the database or an API client, and to copies of a definition in programs that can't import from each other. The fault is a hand edit in a generated file, a generated file that is out of date against its source in the same repository and two copies kept by hand that differ already. Wrappers around generated code, files that a tool creates once for people to edit and copies that agree are not a fault. All places are one low finding for the project. Coverage is by review of the code; there is no mechanical check."
+
+[[sources]]
+url = "https://supabase.com/docs/guides/api/rest/generating-types"
+title = "Supabase documentation: Generating TypeScript Types: the types file is written from the database schema and can be updated on a schedule"
+
+[[sources]]
+url = "https://www.prisma.io/docs/orm/v7/prisma-client/setup-and-configuration/generating-prisma-client"
+title = "Prisma documentation: Generating Prisma Client: run the generation again after each change of the schema"
+
+[decision]
+question = "If the tool writes its files again tomorrow, does everything stay as it is?"
+default = "generated-files-come-from-their-tool"
+why = "Some files are written by a tool, for example the list of all tables and fields. The next run of the tool writes them anew. Whatever somebody corrected by hand is then gone, and nobody is told. The other way round is as common: the database changed and nobody ran the tool, so the code believes in fields that are no longer there. This costs developers hours now and then. It rarely hurts customers at once, so it is a low finding."
+
+[[option]]
+id = "generated-files-come-from-their-tool"
+label = "Files that a tool writes are changed only by running the tool, and copies kept by hand agree"
+directive = "A file that a tool writes is changed only by running the tool again, and it fits its source. The fault is one of three. A generated file holds a hand edit that the next run wipes out: a comment, a correction, a type or a function that the tool doesn't write, in a file whose first lines say that it is generated or whose name and command in the project show it. Or a generated file is out of date: its source stands in the same repository, such as `schema.prisma`, the SQL migrations or `openapi.json`, and has a field, a table or an endpoint that the file lacks. Or a definition is copied by hand into two programs that can't import from each other, such as a type in the web app and in an edge function, and the copies already differ in a field that both use or in a value that the data between them can hold. Name the file, its source and the difference. All of this is one finding for the project and low, because it costs time and rarely breaks something at once. These are correct and not a fault: a generated file in the repository, and one that is left out of it and written while building; a file of the app's own that wraps or extends generated types; a file that a tool creates once and people then edit, such as components that are copied in, the first version of a config file or a migration that was adapted before it ran; formatting; a source that is newer only by a change the file doesn't show, such as an index, a comment or a table in a schema that the command leaves out; a header or a lint comment that a script of the project adds; copies that agree, with or without a comment; copies that differ on purpose, because each side needs other fields. When the code doesn't show whether a tool wrote the file, or its source isn't in the repository, the answer is \"not determined\" and no fault is asserted. A query for a table or a column that no migration creates is covered by ARCH-APP-DATABASE-AGREE-1, a call that doesn't fit the project's own API by ARCH-APP-SERVER-AGREE-1, a comparison with a word that nothing writes by ARCH-TYPES-SAY-WHAT-1 and a decision that is written twice in one program by ARCH-SINGLE-SOURCE-LOGIC-1. When one of these reports the difference, it isn't reported here."
+remediation = """
+Find out for the file at <path> which command writes it and from what, and write that command into
+the scripts of the project. Before you run it, compare its result with the file in the repository.
+Move each hand edit that is still needed to where it lasts: into the source, into a file of its own
+that extends the generated type, or into the settings of the tool. Then write the file anew and
+correct what the compiler reports. Never change the live database to make it fit an old types file.
+For copies in programs that can't share code, decide which one is right, make them equal and add a
+comment to each that names the other. Verify by running the command a second time and confirming
+that nothing changes, and let CI do the same comparison.
+"""
+effort = "low"
+why = "The tool can run at any time without undoing anybody's work, and the code works with what is really there."
+
+[[option]]
+id = "generated-files-are-edited-or-out-of-date"
+violates = true
+label = "A generated file was edited by hand or is out of date, or two copies kept by hand differ"
+directive = "A file that a tool writes holds a change made by hand or lacks what its source in the repository has, or a definition that is copied into two programs differs between them."
+remediation = """
+Find out for the file at <path> which command writes it and from what, and write that command into
+the scripts of the project. Before you run it, compare its result with the file in the repository.
+Move each hand edit that is still needed to where it lasts: into the source, into a file of its own
+that extends the generated type, or into the settings of the tool. Then write the file anew and
+correct what the compiler reports. Never change the live database to make it fit an old types file.
+For copies in programs that can't share code, decide which one is right, make them equal and add a
+comment to each that names the other. Verify by running the command a second time and confirming
+that nothing changes, and let CI do the same comparison.
+"""
+effort = "low"
+why = "The next run of the tool silently removes the correction, or the code relies on fields that are gone. Developers then look for a mistake that was repaired once already."

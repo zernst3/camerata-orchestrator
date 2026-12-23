@@ -1,0 +1,76 @@
+id = "UI-PUBLIC-PAGES-IN-HTML-1"
+version = 1
+title = "A page that is meant to be found arrives with its content in the HTML"
+domain = "ui"
+layer = "universal"
+enforcement = "structured"
+kind = "default_with_exceptions"
+inspectable = true
+max_severity = "medium"
+default = true
+verification = "grounded"
+qualifies = "Applies to pages that the code shows to be meant for visitors who aren't signed in, such as a landing page, an article, a product or a help page. The fault is that the first HTML has no main content and a script in the browser has to load it. Pages behind a sign-in, tools, client components that are drawn on the server too and side content that loads later are not a fault. When the code doesn't show that a page is meant to be found, the answer is \"not determined\". Coverage is by review of the code; there is no mechanical check."
+
+[[sources]]
+url = "https://developers.google.com/search/docs/crawling-indexing/javascript/javascript-seo-basics"
+title = "Google Search documentation: JavaScript SEO basics: pages that need JavaScript wait to be rendered, and not all bots can run JavaScript"
+
+[[sources]]
+url = "https://nextjs.org/docs/app/getting-started/server-and-client-components"
+title = "Next.js documentation: Server and Client Components: client components are part of the HTML of the first load too"
+
+[[sources]]
+url = "https://nextjs.org/docs/app/guides/lazy-loading"
+title = "Next.js documentation: Lazy Loading: with ssr set to false a component is left out of the HTML from the server"
+
+[[sources]]
+url = "https://nextjs.org/docs/app/getting-started/fetching-data"
+title = "Next.js documentation: Fetching Data: a server component loads its data before the HTML is sent"
+
+[[sources]]
+url = "https://vite.dev/guide/ssr.html"
+title = "Vite documentation: Server-Side Rendering: drawing the app to HTML in Node.js and hydrating it in the browser"
+
+[decision]
+question = "If someone opens a public page with JavaScript switched off, is the text there?"
+default = "public-pages-arrive-with-their-content"
+why = "A page can arrive finished or as an empty frame that a script fills. People hardly notice the difference, but the programs that read pages for others do. Google runs the script, only later. Many others don't run it at all, among them programs that make the preview when somebody shares a link. The text that should bring customers is then invisible to them. For an app behind a sign-in this doesn't matter."
+
+[[option]]
+id = "public-pages-arrive-with-their-content"
+label = "The HTML of a public page holds its headline, its text and its title before any script runs"
+directive = "A page that is meant to be found by search or shared as a link arrives from the server with its main content in the HTML. The fault is a public page whose headline, text or product data appears only after a script in the browser has run: a page in an app that sends one empty `index.html` (`<div id=\"root\"></div>`) for all addresses, a page that loads its article or product in `useEffect`, `onMounted` or `useQuery` with nothing loaded beforehand, main content in a component that is loaded with `ssr: false`, or a wrapper around the pages, such as a provider in the root layout, that draws nothing until it runs in the browser (`if (!mounted) return null`). The code has to show that the page is meant to be found: it is a landing page, a blog, a product, a price list or documentation that nobody has to sign in for, or it stands in the sitemap or sets its own title and description for search. It is medium when most of the public pages are built like this and low for a single one. It is one problem for the project, with the pages named. These are correct and not a fault: anything behind a sign-in, an admin area, a dashboard, a checkout, a sign-in page or a tool that people operate, such as a calculator or an editor; a page with `'use client'` whose text stands in the component or comes in as props, because Next.js and similar frameworks send it as HTML too; pages that are written to HTML while building (`generateStaticParams`, `output: 'export'`, Astro, a prerender step); a query library whose data is loaded on the server first; a framework's own way to load data that runs on the server for the first visit, such as `useFetch` in Nuxt or `load` in SvelteKit; parts that change often or belong to one person and load later, such as comments, the number in stock, a map or the cart; an app whose public site is made elsewhere; a page with `noindex`; an internal tool or a prototype. When the code doesn't show whether a page is meant to be found, or whether a step while building writes the HTML, the answer is \"not determined\" and no fault is asserted. Whether titles, descriptions or a sitemap are good isn't judged here."
+remediation = """
+Start with the public pages that should bring visitors and leave the signed-in part as it is. Keep
+every address the same, because search engines and shared links know it. In Next.js load the main
+content of the page at <path> in a server component and pass it to the client components that need
+it. Take `ssr: false` away from the component that holds the text. In an app without a server, write
+the public pages to HTML files while building, or move only these pages to a framework that sends
+HTML. Don't put data that belongs to one user into a page that is stored for everybody. Set the
+title and the description in the same place. Changing one page first shows whether anything breaks.
+Verify: load the address with `curl` or look at the page source, not at the browser's inspector, and
+find the headline, the text and the title there. Then check the page once more with the URL
+inspection of Google Search Console after it is live.
+"""
+effort = "medium"
+why = "Everyone who opens the address, a person or a program, gets the text at once."
+
+[[option]]
+id = "public-pages-arrive-empty"
+violates = true
+label = "The main content of a public page appears only after a script in the browser has loaded it"
+directive = "A page that is meant for visitors from search or shared links is sent as an empty frame, and its headline, text or product data is loaded by a script in the browser."
+remediation = """
+Start with the public pages that should bring visitors and leave the signed-in part as it is. Keep
+every address the same, because search engines and shared links know it. In Next.js load the main
+content of the page at <path> in a server component and pass it to the client components that need
+it. Take `ssr: false` away from the component that holds the text. In an app without a server, write
+the public pages to HTML files while building, or move only these pages to a framework that sends
+HTML. Don't put data that belongs to one user into a page that is stored for everybody. Set the
+title and the description in the same place. Changing one page first shows whether anything breaks.
+Verify: load the address with `curl` or look at the page source, not at the browser's inspector, and
+find the headline, the text and the title there. Then check the page once more with the URL
+inspection of Google Search Console after it is live.
+"""
+effort = "medium"
+why = "Programs that don't run scripts see an empty page, so link previews are blank and some search and answer services never show the text that should bring customers."

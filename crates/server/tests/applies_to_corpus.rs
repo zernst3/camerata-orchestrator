@@ -30,8 +30,7 @@ enum Family {
     AsyncCode,
     /// Terraform and OpenTofu configuration files.
     Terraform,
-    /// Code that can answer a user over the web, in any server language. Ruby on Rails is left
-    /// out: its own rule reports there.
+    /// Code that can answer a user over the web, in any server language.
     ServerCode,
     /// Code in a language for which the parallel rule's fix names a way to run calls together.
     ConcurrentCode,
@@ -41,7 +40,8 @@ enum Family {
     Migrations,
     /// Code in any language that can call a service, a database or a file.
     CallingCode,
-    /// Code with an event loop or async handlers, in a language without a rule of its own for it.
+    /// Code with an event loop or async handlers. Python has a rule of its own for blocking calls
+    /// and is sent for the lock that all requests share.
     EventLoopCode,
     /// Pages, server code and database rules, where a check may stand only in the page.
     PageAndServer,
@@ -270,6 +270,7 @@ impl Family {
                 ("supabase/functions/report/index.ts", ""),
                 ("Controllers/ReportController.cs", ""),
                 ("src/routes/report.rs", ""),
+                ("app/report.py", ""),
             ],
             Family::PageAndServer => vec![
                 ("app/checkout/page.tsx", ""),
@@ -320,9 +321,11 @@ impl Family {
                 ("app/Http/Controllers/SignupController.php", ""),
                 ("lib/web/signup_controller.ex", ""),
                 ("Sources/App/routes.swift", ""),
-                // Ruby that is not Rails has no rule of its own.
+                (
+                    "app/controllers/signups_controller.rb",
+                    "class SignupsController < ApplicationController\n  def create\n    WelcomeMailer.welcome.deliver_now\n  end\nend\n",
+                ),
                 ("app.rb", "require 'sinatra/base'"),
-                ("Gemfile", "gem \"sinatra\""),
                 ("api/signup.rb", "class Signup < Grape::API; end"),
                 ("actions/signup.rb", "class Signup < Hanami::Action; end"),
                 ("handler.rb", "def lambda_handler(event:, context:)\nend"),
@@ -381,15 +384,15 @@ impl Family {
                 "supabase/migrations/0001_orders.sql",
                 "create table orders (id uuid primary key);",
             ),
-            // Python has a rule of its own for this.
+            // The Go runtime runs other goroutines while one blocks.
             Family::EventLoopCode => (
-                "app/main.py",
-                "import time\n\nasync def report():\n    time.sleep(5)\n",
+                "internal/http/report.go",
+                "func report(w http.ResponseWriter, r *http.Request) {\n\ttime.Sleep(5 * time.Second)\n}\n",
             ),
-            // A Rails controller belongs to RUBY-RAILS-BACKGROUND-JOBS-1.
+            // A table definition answers nobody.
             Family::ServerCode => (
-                "app/controllers/signups_controller.rb",
-                "class SignupsController < ApplicationController\n  def create\n    WelcomeMailer.welcome.deliver_now\n  end\nend\n",
+                "db/migrations/0001_signups.sql",
+                "create table signups (id uuid primary key);",
             ),
             _ => (
                 "src/lib/format.ts",

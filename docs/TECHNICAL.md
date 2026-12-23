@@ -6977,10 +6977,8 @@ the foreground until a thread pool is configured, Laravel starts one PHP process
 Spring transaction does not reach a new thread. Calls that share one database session and synchronous
 calls are correct in line. A JavaScript file is enough to suggest the rule, so its `applies_to` keeps
 Ruby, PHP and Java files away from it in an app that holds both. Both rules are judged by the finder;
-there is no checker. The first is routed away from Ruby
-files unless they name a web framework other than Rails or a Lambda handler, so on a Rails code base
-only `RUBY-RAILS-BACKGROUND-JOBS-1` is asked. In a Rails repository that holds other server code too
-both are asked, and the general rule's directive hands the Rails work over. A loop with one database
+there is no checker. The first covers Ruby on Rails too: `RUBY-RAILS-BACKGROUND-JOBS-1` is parked for
+version 1 (`opt_in_only = true`), so it runs only when someone picks it. A loop with one database
 query for each row belongs to `SQL-DB-NPLUSONE-1` and is silent under the parallel rule (#1707, B1),
 so that rule is offered to every server stack. Whatever has to be true before the next step runs (a
 check of the caller, the input, a limit) stays in front of it, and the fix says so. The address a

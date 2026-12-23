@@ -1,7 +1,8 @@
 id = "PROC-CI-MIGRATION-HYGIENE-1"
-version = 5
+version = 6
 title = "Schema changes go through a migration tool that records what has run"
 domain = "sql"
+extra_domains = ["api-layer"]
 layer = "universal"
 enforcement = "prose"
 kind = "default_with_exceptions"
@@ -31,6 +32,10 @@ url = "https://docs.sqlfluff.com/en/stable/reference/rules/postgres"
 title = "SQLFluff: PG01 (CONCURRENTLY for index changes) and PG02 (foreign keys as NOT VALID); both are off until force_enable is set"
 linter = "sqlfluff: PG01, PG02"
 
+[[sources]]
+url = "https://www.prisma.io/docs/orm/v7/prisma-migrate/workflows/prototyping-your-schema"
+title = "Prisma documentation: Prototyping your schema: db push is made for prototypes and writes no migration files"
+
 [decision]
 question = "How does the project know which schema changes have run on which database, and are they tried out before production?"
 default = "ci-hygiene-enforce-migration-idempotency-safety"
@@ -39,7 +44,7 @@ why = "A database can't tell by itself which scripts have run on it. Without a r
 [[option]]
 id = "ci-hygiene-enforce-migration-idempotency-safety"
 label = "A migration tool records what has run, and CI tries each new migration before production"
-directive = "Changes to the database schema go through a migration tool that records which migrations have run on a database and applies the missing ones in order. The fault is a schema that reaches a lasting database with no such record: SQL files that someone runs by hand, or changes that the app runs again at each start with nothing that remembers them, so one database misses a change and another one gets it twice. Name the scripts and how they run. These are correct and not a fault: a migration tool that keeps the record (the Supabase CLI, Prisma Migrate, Drizzle's migrate, Alembic, Django, Rails), also when its files hold plain CREATE and ALTER statements with no `IF NOT EXISTS`, because its record prevents a second run; migrations that are checked by a person and not by a lint step; one file for security policies or functions that replaces them as a whole at each run; a small app that creates its tables with `CREATE TABLE IF NOT EXISTS` and has never changed them; a schema push to a local, preview or test database; seed and test scripts; a database whose schema another project manages. An index that is built without CONCURRENTLY is no fault here, because the code doesn't show the size of the table. When the repository doesn't show how the schema reaches production, the answer is \"not determined\" and no fault is asserted. A migration that throws data away or fails on existing rows is reported by ARCH-DESTRUCTIVE-MIGRATION-1 where that rule is in your list, and not again here."
+directive = "Changes to the database schema go through a migration tool that records which migrations have run on a database and applies the missing ones in order. The fault is a schema that reaches a lasting database with no such record: SQL files that someone runs by hand, or changes that the app runs again at each start with nothing that remembers them, so one database misses a change and another one gets it twice. It is the same fault when the live app or its deploy step makes the schema fit the code with no migration files, such as `prisma db push`. The change can then drop a column with its data, and nobody sees it beforehand. Name the scripts and how they run. These are correct and not a fault: a migration tool that keeps the record (the Supabase CLI, Prisma Migrate, Drizzle's migrate, Alembic, Django, Rails), also when its files hold plain CREATE and ALTER statements with no `IF NOT EXISTS`, because its record prevents a second run; migrations that are checked by a person and not by a lint step; one file for security policies or functions that replaces them as a whole at each run; a small app that creates its tables with `CREATE TABLE IF NOT EXISTS` and has never changed them; a schema push to a local, preview or test database; seed and test scripts; a database whose schema another project manages. An index that is built without CONCURRENTLY is no fault here, because the code doesn't show the size of the table. When the repository doesn't show how the schema reaches production, the answer is \"not determined\" and no fault is asserted. A migration that throws data away or fails on existing rows is reported by ARCH-DESTRUCTIVE-MIGRATION-1 where that rule is in your list, and not again here."
 remediation = """
 Put every change of the schema at <path> into a migration of one tool that records what it has
 applied, such as the Supabase CLI, Prisma Migrate or Drizzle. For a database that is already in use,

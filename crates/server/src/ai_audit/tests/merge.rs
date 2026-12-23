@@ -1493,6 +1493,7 @@ fn p1_finding_class_real_security_rules_still_classify_security() {
         "FIREBASE-STORAGE-RULES-OPEN-1",
         "ARCH-NO-PAN-STORAGE-1",
         "ARCH-WEBHOOK-SIGNATURE-VERIFICATION-1",
+        "ARCH-NO-TEST-BRANCH-1",
         "CSHARP-ASPNETCORE-CORS-EXPLICIT-1",
         "GO-GRPC-INTERCEPTORS-AUTH-LOGGING-1",
         "JAVASCRIPT-EXPRESS-SECURITY-HEADERS-1",
