@@ -2429,9 +2429,13 @@ fn build_coverage_rows(
     rows: &[FindingRow],
     corpus: Option<&camerata_rules::RuleSet>,
 ) -> Vec<CoverageRow> {
+    use crate::onboard::patterns_matrix::RuleRows;
     use crate::report_export::rule_results::RuleResult;
     let report = reviewed.report();
     let dispositions = reviewed.dispositions();
+    let fits = crate::rule_fit::fits_of(report.ledger.rule_fit());
+    let ruled_out =
+        |f: &crate::onboard::Finding| crate::report_export::is_ruled_out(dispositions, f);
     let outcomes = reviewed.rule_outcomes();
     let ways_checked = crate::report_export::how_checked::ways_checked(report);
     report
@@ -2442,54 +2446,25 @@ fn build_coverage_rows(
             let title = rule_title(rid, corpus);
             let category = category_for(rid, corpus);
             let citation = resolve_citation(rid, None, corpus);
-            // W7 (C6): count every way this rule's hits are represented, not PRIMARIES only.
-            // Before W7 this counted surviving primary rows alone, so a rule whose every row
-            // was absorbed by a merge (its id demoted to another row's `also_matches`, its
-            // site preserved in `also_locations`) rendered 0 — green, "clean" — and a rule
-            // that found something and lost it was indistinguishable from a rule that found
-            // nothing. Sites first (one per primary row + one per absorbed `also_locations`
-            // entry under this rule); when the rule left no site record at all, same-location
-            // `also_matches` demotions still count, so a fired rule can never read clean.
-            // #1772: a row that says the check could not be completed is no place where the rule
-            // found something, and neither is what was folded into it.
-            let is_place =
-                |f: &crate::onboard::Finding| !matches!(f.kind, Some(FindingKind::NotAssessed(_)));
-            let primary_rows = rows
-                .iter()
-                .filter(|r| !r.is_fp && &r.rule_id == rid)
-                .filter(|r| !matches!(r.kind.0, Some(FindingKind::NotAssessed(_))))
-                .count();
-            // A ruling on the row answers for its own rule's sites merged into it, never for
-            // another rule's.
-            let absorbed_sites = report
-                .findings
-                .iter()
-                .filter(|f| is_place(f))
-                .flat_map(|f| f.also_locations.iter().map(move |l| (f, l)))
-                .filter(|(_, l)| &l.rule_id == rid)
-                .filter(|(f, l)| {
-                    crate::onboard::patterns_matrix::is_other_rules_place(f, &l.repo, &l.rule_id)
-                        || !crate::report_export::is_ruled_out(dispositions, f)
-                })
-                .count();
-            // #616: a finding the finder named itself that was fitted to this rule is grouped
-            // under it, so the rule found it: it can never read "Clean" beside that finding.
-            let fitted_rows = report
-                .findings
-                .iter()
-                .filter(|f| is_place(f))
-                .filter(|f| crate::rule_fit::fitted_rule(f) == Some(rid.as_str()))
-                .filter(|f| !crate::report_export::is_ruled_out(dispositions, f))
-                .count();
-            let mut findings_count = primary_rows + absorbed_sites + fitted_rows;
-            if findings_count == 0 {
-                findings_count = report
-                    .findings
-                    .iter()
-                    .filter(|f| is_place(f) && f.also_matches.iter().any(|m| m == rid))
-                    .count();
-            }
+            // W7 (C6), #1772: the places with an open problem, counted once for every file
+            // (`RuleRows::places`): the rule's own rows, the sites a merge folded into another row
+            // and the rows that carry the rule, so a rule that fired never reads clean.
+            // A report with no ledger has only its rows to go by.
             let outcome = outcomes.get(rid);
+            let places = outcome.map_or_else(
+                || RuleRows::of(report, rid, &fits, &ruled_out).places(),
+                |o| o.places,
+            );
+            // Where the rule has no problem, the conventions it was seen as: a rule with one is
+            // never shown as clean. Beside a problem a convention is no place (#1772), and a row
+            // that says the check could not be completed never is.
+            let conventions = || {
+                rows.iter()
+                    .filter(|r| !r.is_fp && (&r.rule_id == rid || r.counted_rule_id() == rid))
+                    .filter(|r| kind_sheet(r) == KindSheet::Conventions)
+                    .count()
+            };
+            let findings_count = if places > 0 { places } else { conventions() };
             let could_not_finish = || {
                 rows.iter().any(|r| {
                     !r.is_fp
@@ -2812,7 +2787,8 @@ pub fn build_workbook_with_counts(
     let coverage_rows = build_coverage_rows(reviewed, &rows, corpus);
     let rules_applied_rows = build_rules_applied_rows(report, corpus);
     let mut tool_coverage_notes =
-        crate::report_export::tool_not_run::ToolLines::of(&report.failed_passes).print();
+        crate::report_export::tool_not_run::ToolLines::of(&report.failed_passes, &report.ledger)
+            .print();
     tool_coverage_notes.extend(crate::report_export::tool_coverage_disclosures_for(
         report,
         &report.ledger,

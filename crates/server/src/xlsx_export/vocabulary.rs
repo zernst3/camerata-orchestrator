@@ -2019,12 +2019,12 @@ pub const GLOSSARY_ENTRIES: &[GlossaryEntry] = &[
     ),
     e(
         "Patterns across services",
-        "How each service follows each rule, patterns and differences alike: violated in some places, clean, not applicable or not reviewed. It is an observation, so it carries no severity.",
+        "How each service follows each rule, patterns and differences alike: violated in some places, clean, no single way, not applicable, not fully checked or not reviewed. It is an observation, so it carries no severity.",
         "The What we checked tabs, for projects of several repos",
     ),
     e(
         "Pattern",
-        "How one service follows one rule: violated in some places, clean, not applicable or not reviewed. A difference between services is a pattern too.",
+        "How one service follows one rule: violated in some places, clean, no single way, not applicable, not fully checked or not reviewed. A difference between services is a pattern too.",
         "Patterns across services",
     ),
     e(

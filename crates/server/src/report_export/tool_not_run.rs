@@ -10,6 +10,7 @@ use std::collections::BTreeSet;
 
 use crate::ai_audit::FailedPass;
 use crate::onboard::CoverageNote;
+use crate::scan_ledger::ScanLedger;
 use camerata_api_types::not_checked::{is_not_reviewed_row, NOT_REVIEWED_PREFIX};
 
 /// A tool's name, the label its pass is stored under (`pass_label_for_tool`) and the name a
@@ -144,7 +145,7 @@ pub(crate) fn read_by_a_model_only(repos: &[&str], stored: &str) -> String {
 }
 
 /// Opens the label of a repo where a model did work on the rule.
-pub(crate) const IN_PART_LABEL: &str = "Not fully checked: ";
+pub(crate) use camerata_api_types::not_checked::NOT_FULLY_CHECKED_LABEL as IN_PART_LABEL;
 
 /// The label of a cell that is not reviewed in full, from the reason the ledger gives.
 pub(crate) fn not_reviewed_cell(reason: &str) -> String {
@@ -166,6 +167,9 @@ struct Line<'a> {
     repo: &'a str,
     text: Text,
     rules: BTreeSet<&'a str>,
+    /// Those of `rules` whose code a model read in the repo (#1772): the line never calls them
+    /// "not reviewed" or "not run".
+    read_by_model: BTreeSet<&'a str>,
 }
 
 #[derive(PartialEq, Eq, Clone)]
@@ -178,7 +182,7 @@ enum Text {
 }
 
 /// The disclosure `pass` as a line, when it is one a tool left for one rule.
-fn line_of(pass: &FailedPass) -> Option<Line<'_>> {
+fn line_of<'a>(pass: &'a FailedPass, ledger: &ScanLedger) -> Option<Line<'a>> {
     let (tool, label, name) = TOOLS
         .into_iter()
         .find(|(_, label, _)| *label == pass.pass)?;
@@ -186,8 +190,16 @@ fn line_of(pass: &FailedPass) -> Option<Line<'_>> {
         return None;
     }
     let (rule, stored) = pass.reason.split_once(": ")?;
+    let read = ledger
+        .rule_for_repo(rule, &pass.repo)
+        .or_else(|| ledger.rule_for_repo(rule, ""))
+        .is_some_and(|e| e.only_a_model_read_it());
     let text = if is_not_reviewed_row(stored) {
-        Text::Row(client_reason(stored))
+        Text::Row(if read {
+            read_by_a_model_only(&[], stored)
+        } else {
+            client_reason(stored)
+        })
     } else {
         let raw = stored.strip_prefix(label)?.strip_prefix(DID_NOT_RUN)?;
         Text::DidNotRun(why(raw), is_about_some_rules_only(raw))
@@ -198,6 +210,7 @@ fn line_of(pass: &FailedPass) -> Option<Line<'_>> {
         repo: &pass.repo,
         text,
         rules: BTreeSet::from([rule]),
+        read_by_model: read.then_some(rule).into_iter().collect(),
     })
 }
 
@@ -227,14 +240,28 @@ impl Line<'_> {
         let n = self.rules.len();
         let rules = named(&self.rules);
         let count = format!("{n} {}", if n == 1 { "rule" } else { "rules" });
+        let read = if self.read_by_model.is_empty() {
+            String::new()
+        } else {
+            format!(" A model read the code for {}.", named(&self.read_by_model))
+        };
         match &self.text {
             Text::DidNotRun(why, false) => {
                 format!(
-                    "The {name} check did not run on {repo}: {why}. It covers {count}: {rules}."
+                    "The {name} check did not run on {repo}: {why}. It covers {count}: \
+                     {rules}.{read}"
                 )
             }
             Text::DidNotRun(why, true) => {
-                format!("The {name} check did not run {count} on {repo}: {why}. Not run: {rules}.")
+                let left_out = if read.is_empty() {
+                    "Not run"
+                } else {
+                    "It left out"
+                };
+                format!(
+                    "The {name} check did not run {count} on {repo}: {why}. {left_out}: \
+                     {rules}.{read}"
+                )
             }
             Text::Row(text) => format!("The {name} check on {repo}, {rules}: {text}"),
         }
@@ -249,13 +276,14 @@ pub(crate) struct ToolLines<'a> {
 }
 
 impl<'a> ToolLines<'a> {
-    pub(crate) fn of(passes: &'a [FailedPass]) -> Self {
+    /// `ledger` says for which of the rules a model read the code all the same.
+    pub(crate) fn of(passes: &'a [FailedPass], ledger: &ScanLedger) -> Self {
         let mut out = Self {
             lines: Vec::new(),
             others: Vec::new(),
         };
         for pass in passes {
-            let Some(line) = line_of(pass) else {
+            let Some(line) = line_of(pass, ledger) else {
                 out.others.push(pass);
                 continue;
             };
@@ -264,7 +292,10 @@ impl<'a> ToolLines<'a> {
                 .iter_mut()
                 .find(|l| l.tool == line.tool && l.repo == line.repo && l.text == line.text);
             match same {
-                Some(l) => l.rules.extend(line.rules),
+                Some(l) => {
+                    l.rules.extend(line.rules);
+                    l.read_by_model.extend(line.read_by_model);
+                }
                 None => out.lines.push(line),
             }
         }
@@ -336,10 +367,23 @@ mod tests {
         };
         let passes = [pass("B-1"), pass("A-1")];
         assert_eq!(
-            ToolLines::of(&passes).print(),
+            ToolLines::of(&passes, &ScanLedger::default()).print(),
             vec![
                 "The ESLint check did not run 2 rules on acme/web: it needs a plugin that was \
                  not available for this inspection. Not run: A-1 and B-1."
+            ]
+        );
+        // A model read the code for one of them: neither is listed as "not run" then.
+        let mut ledger = ScanLedger::default();
+        let tier = crate::scan_ledger::RuleTier::Semantic;
+        ledger.record_rule("acme/web", "A-1", tier, true, None, 3, 0);
+        ledger.correct_rule_after_external_pass("acme/web", "A-1", false, None, 0);
+        assert_eq!(
+            ToolLines::of(&passes, &ledger).print(),
+            vec![
+                "The ESLint check did not run 2 rules on acme/web: it needs a plugin that was \
+                 not available for this inspection. It left out: A-1 and B-1. A model read the \
+                 code for A-1."
             ]
         );
         assert_eq!(

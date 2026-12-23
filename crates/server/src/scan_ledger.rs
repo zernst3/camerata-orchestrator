@@ -311,7 +311,7 @@ pub enum CellState {
 
 /// Opens the reason of a [`CellState::NotReviewed`] cell of a rule a model did work on: its label
 /// says that instead of "Not reviewed" (`report_export::pattern_cell_label`).
-pub(crate) const NOT_FULLY_CHECKED: &str = "not fully checked: ";
+pub(crate) use camerata_api_types::not_checked::NOT_FULLY_CHECKED;
 /// Stands before the reason a tool did not run, for a rule whose code the model read.
 pub(crate) const A_MODEL_READ_IT: &str = "a model read the code for this rule. ";
 

@@ -86,7 +86,7 @@ The sheets are in reading order and in four colour groups. Every table has its h
 
 **What we checked (gray tabs)**
 
-10. **Rules checked.** Every rule the inspection set out to check and what came of it. Clean means the rule ran on everything it applies to and found nothing. A rule that did not run, or ran on part of the code, says so and is on Not checked with the reason. A rule with no file to look at says there was nothing to check.
+10. **Rules checked.** Every rule the inspection set out to check and what came of it. Clean means the rule ran on everything it applies to and found nothing. A rule that did not run, or ran on part of the code, says so and is on Not checked with the reason. A rule with no file to look at says there was nothing to check. "Found N places" counts the places with a problem, each once; a convention the code follows and a file that was not read are none.
 11. **Framework items.** Only in a package where a problem relates to a published framework item: one row for each such item (Framework, Reference, Title, Relation), with how many problems relate to it and their Row ids on All problems. A problem counts once; a ruled-out problem does not count. An item no problem relates to is not listed, so the sheet says nothing about the rest of a framework. The disclaimer and the limits note sit in two rows above the header. The Glossary defines Framework references and Framework items in such a package only.
 12. **Patterns across services.** Only in a project of several repos: how each service follows each rule. An observation with no severity, in no count.
 13. **Ruled out.** What was looked at and is not a problem, with the reason.
@@ -137,7 +137,7 @@ The report names the tool, the repo, the reason in plain words and the rules it 
 
 ### One place, several problems
 
-When several rules flag one place, the fix written for a row stays the first fix of that row. Where the fix of another rule at that place is printed beside it, each of the two names the problem it answers, the first one too: "Flagged as <rule>: ..." and then "Also flagged as <rule>: ...". A fix that stands alone needs no name.
+When several rules flag one place, the fix written for a row stays the first fix of that row. Where the fix of another rule at that place is printed beside it, each of the two names the problem it answers, the first one too: "Flagged as <rule>: ..." and then "Also flagged as <rule>: ...". A fix that stands alone needs no name. When the place has two problems of one rule and the one in the heading has no fix, the other one's fix says so: "Written for another problem of this rule: ...".
 
 The short list of the most serious problems prints the row's own fix. It prints a second one only when the heading, by its words, may be about the other rule. Words cannot settle that, so both fixes stand there, each under the name of its problem and each with its own first sentence.
 
@@ -360,8 +360,8 @@ To regenerate it: `UPDATE_CLIENT_PACKAGE_DOC=1 cargo test -p camerata-server cli
 | Departures | Where your code departs from a convention it mostly follows. | The What to fix tabs |
 | Dependencies | Known vulnerabilities in the packages you depend on. | The What to fix tabs |
 | Rules checked | Every rule we set out to check and what came of it. | The What we checked tabs |
-| Patterns across services | How each service follows each rule, patterns and differences alike: violated in some places, clean, not applicable or not reviewed. It is an observation, so it carries no severity. | The What we checked tabs, for projects of several repos |
-| Pattern | How one service follows one rule: violated in some places, clean, not applicable or not reviewed. A difference between services is a pattern too. | Patterns across services |
+| Patterns across services | How each service follows each rule, patterns and differences alike: violated in some places, clean, no single way, not applicable, not fully checked or not reviewed. It is an observation, so it carries no severity. | The What we checked tabs, for projects of several repos |
+| Pattern | How one service follows one rule: violated in some places, clean, no single way, not applicable, not fully checked or not reviewed. A difference between services is a pattern too. | Patterns across services |
 | Not checked | What we could not or did not check: rules that could not finish, rules that did not run, files we did not read. | The What we checked tabs |
 | All source rows | The raw record: every row the engine produced, including the collapsed source rows behind a merged problem. This is the one sheet where a problem can be listed more than once. | The For reviewers tabs |
 | Reviewer decisions | Every decision a reviewer recorded, with the reason where it is shared with you. | The For reviewers tabs |

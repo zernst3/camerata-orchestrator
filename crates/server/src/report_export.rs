@@ -1998,7 +1998,8 @@ pub fn build_report_json_with_counts(
             }
         }
     }
-    let mut failed_pass_notes = failed_pass_disclosures(&failed_passes_for_report, opts.internal);
+    let mut failed_pass_notes =
+        failed_pass_disclosures(&failed_passes_for_report, &report_ledger, opts.internal);
     // Client-report fix (2026-10-07 grading pass): a rule that declares mechanical/
     // architectural enforcement but has no wired detector IS a real pipeline gap worth
     // disclosing, but it is an ENGINEERING fact, not a client-facing one — the registry names

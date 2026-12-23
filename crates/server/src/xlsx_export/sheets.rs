@@ -814,10 +814,7 @@ fn what_to_do_here(rep: &FindingRow, members: &[&FindingRow]) -> String {
     let of_other = |r: &FindingRow| {
         let text = text_of(r);
         if own.trim().is_empty() && !text.trim().is_empty() && r.rule_title == rep.rule_title {
-            heading_fix::for_another_rule(
-                &r.rule_title,
-                heading_fix::own_part(&r.rule_title, &text),
-            )
+            heading_fix::for_another_problem(heading_fix::own_part(&r.rule_title, &text))
         } else {
             text
         }
@@ -1472,8 +1469,6 @@ pub(super) fn dependencies_table(
 
 // ── What we checked ─────────────────────────────────────────────────────────────────────
 
-/// The Result of a rule with no place to show, from what the ledger says of it. A rule that is
-/// not clean never reads as clean: the reason of a gap is on Not checked.
 /// Whether the gaps of a rule are all in repos where a model did work on it: then no repo is one
 /// where the rule was "not reviewed".
 fn worked_on_everywhere(by_repo: &[super::CoverageRepoCell]) -> bool {
@@ -1483,6 +1478,8 @@ fn worked_on_everywhere(by_repo: &[super::CoverageRepoCell]) -> bool {
     any(IN_PART_LABEL) && !any(NOT_REVIEWED_PREFIX)
 }
 
+/// The Result of a rule with no place to show, from what the ledger says of it. A rule that is
+/// not clean never reads as clean: the reason of a gap is on Not checked.
 fn result_without_places(result: RuleResult) -> &'static str {
     match result {
         RuleResult::Clean => "Clean",

@@ -30,7 +30,7 @@ const RECORD: &str = "Insert a row into audit_log in the same transaction.";
 
 /// `firebase.json` names a rules file that is not among the files read, and another rules file
 /// grants open access. The rows are the real check's own; no model is involved.
-fn rules_files_rows() -> Vec<crate::onboard::Finding> {
+pub(super) fn rules_files_rows() -> Vec<crate::onboard::Finding> {
     let files = vec![
         (
             "firebase.json".to_string(),
@@ -92,10 +92,10 @@ fn all_three() -> ScanReport {
 }
 
 /// One row of a sheet or of a CSV file, by its headers.
-type Row = BTreeMap<String, String>;
+pub(super) type Row = BTreeMap<String, String>;
 
 /// The rows of a sheet as the client reads them.
-fn sheet(package: &ProductPackage, name: &str) -> Vec<Row> {
+pub(super) fn sheet(package: &ProductPackage, name: &str) -> Vec<Row> {
     let grid = xlsx_sheet_grid(&package.xlsx, name).expect("the sheet reads");
     grid.iter()
         .skip(1)
@@ -103,7 +103,7 @@ fn sheet(package: &ProductPackage, name: &str) -> Vec<Row> {
         .collect()
 }
 
-fn csv_rows(entries: &BTreeMap<String, Vec<u8>>, name: &str) -> Vec<Row> {
+pub(super) fn csv_rows(entries: &BTreeMap<String, Vec<u8>>, name: &str) -> Vec<Row> {
     let mut reader = csv::Reader::from_reader(entries[name].as_slice());
     let head = reader.headers().unwrap().clone();
     reader
@@ -118,13 +118,13 @@ fn csv_rows(entries: &BTreeMap<String, Vec<u8>>, name: &str) -> Vec<Row> {
         .collect()
 }
 
-fn of_rule<'a>(rows: &'a [Row], header: &str, rule: &str) -> &'a Row {
+pub(super) fn of_rule<'a>(rows: &'a [Row], header: &str, rule: &str) -> &'a Row {
     rows.iter()
         .find(|r| r[header] == rule)
         .unwrap_or_else(|| panic!("no row of {rule}"))
 }
 
-fn json_of<'a>(rows: &'a Value, rule: &str) -> &'a Value {
+pub(super) fn json_of<'a>(rows: &'a Value, rule: &str) -> &'a Value {
     rows.as_array()
         .unwrap()
         .iter()

@@ -11041,11 +11041,21 @@ repo the rule applies to and the rulings apply to it like to any other (`pattern
 "Rule checked part of the files" or "Rule checked in part" (`vocabulary::GAPS_COUNTED`). The last one is a
 rule a model worked on (`model_took_part`) while the rest of its check did not run or did not finish, such
 as a rule of an outside tool that did not run: its reason says that a model read the code, then why the tool
-did not run, and its `result` is `partly_checked`. `findings_count` counts places with a finding: a row that
-says that the check could not be completed is none. Rules the engine always runs are in it when they did not run, also when
-they were not selected. A rule with no file to look at is listed as "Nothing to check here" and is not in
+did not run, and its `result` is `partly_checked`. Rules the engine always runs are in it when they did not
+run, also when they were not selected. A rule with no file to look at is listed as "Nothing to check here" and is not in
 the number. A rule that read every file it is written for is listed as "Rule checked the files in its
 scope" and is not in it either.
+
+Every number of places that is printed for a rule comes from `patterns_matrix::RuleRows`: `places` over all
+repos (`findings_count` in the coverage files, "Found N places" on Rules checked) and `cell` for one repo
+(the lines below it, Patterns across services in the workbook, the PDF and `inspection.json`). Both count
+the distinct places (`SitePlace`) of rows that state a problem, so the lines add up to the number above
+them. A followed convention, a missing one and a row that says that the check could not be completed are no
+places (`FindingKind::is_informational`). Only a rule with no problem gets the number of its conventions in
+`findings_count`, and the sheet says "Convention noted, no problem". A repo with a missing convention and
+no problem is `violated` with 0 `sites`, printed "No single way": it is not clean. `ToolLines` takes the
+ledger, so a tool's own line never says "Not reviewed" or "Not run" of a rule whose code a model read.
+`release_gate/one_report_tests.rs` holds every surface to one report with all of these cases.
 
 The status of a scorecard area reads the same outcomes. An area with an open problem is `Action-needed`
 (critical or high) or `Attention` (medium or low). It is `Clean` only when its rules were checked and no

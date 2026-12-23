@@ -740,9 +740,10 @@ async fn the_fix_of_a_second_problem_is_not_printed_as_the_headings_own() {
     let what = sheet_column(&package, v::ALL_PROBLEMS, v::H_WHAT_TO_DO_HERE);
     let list = escalated_at(&package, 3).what_to_do;
     assert_eq!(what[0], list, "the sheet and the PDF");
-    let (name, text) = what[0].split_once(": ").expect("a name");
-    assert!(name.starts_with("Also flagged as "), "{name}");
-    assert_eq!(text, "Wrap the order query in safe_read.");
+    assert_eq!(
+        what[0],
+        "Written for another problem of this rule: Wrap the order query in safe_read."
+    );
 }
 
 /// And the row that has one is still held, beside the one that has none.

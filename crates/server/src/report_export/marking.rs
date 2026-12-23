@@ -287,7 +287,10 @@ pub const PATTERNS_NOTE: &str = "This section compares the services of this proj
 /// The finished label of one cell.
 pub fn pattern_cell_label(state: &crate::scan_ledger::CellState) -> String {
     use crate::scan_ledger::CellState;
+    use camerata_api_types::not_checked::NO_SINGLE_WAY;
     match state {
+        // No place has a problem, and the code has no one way to follow.
+        CellState::Violated { sites: 0 } => NO_SINGLE_WAY.to_string(),
         CellState::Violated { sites } => crate::xlsx_export::vocabulary::places_count(*sites),
         CellState::Clean => "Clean".to_string(),
         CellState::NotApplicable { reason } => format!("Not applicable: {reason}"),
@@ -784,7 +787,7 @@ pub(crate) fn tool_coverage_disclosures_for(
     ledger: &crate::scan_ledger::ScanLedger,
 ) -> Vec<String> {
     let backed = notes_the_ledger_backs(&report.coverage_notes, ledger);
-    let tools = super::tool_not_run::ToolLines::of(&report.failed_passes);
+    let tools = super::tool_not_run::ToolLines::of(&report.failed_passes, ledger);
     tool_coverage_disclosures(&tools.notes_not_stated(&backed), report.repos.len())
 }
 
@@ -903,10 +906,11 @@ pub(crate) fn client_tooling_text(notes: &[crate::onboard::CoverageNote], tool: 
 
 pub(crate) fn failed_pass_disclosures(
     failed_passes: &[crate::ai_audit::FailedPass],
+    ledger: &crate::scan_ledger::ScanLedger,
     internal: bool,
 ) -> Vec<String> {
     // #1726: what a tool left for its rules is one plain line for each tool, repo and reason.
-    let tools = super::tool_not_run::ToolLines::of(failed_passes);
+    let tools = super::tool_not_run::ToolLines::of(failed_passes, ledger);
     let others = tools.others.iter().map(|f| {
         let mut pass = f.pass.clone();
         if let Some(first) = pass.get_mut(0..1) {

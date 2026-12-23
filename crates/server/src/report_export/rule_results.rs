@@ -81,6 +81,8 @@ pub(crate) struct RuleOutcome {
     /// In at least one repo it applies to, the rule was not checked in full. True beside `Found`
     /// too; never beside `Clean`.
     pub(crate) gap: bool,
+    /// The places with an open problem, over every repo ([`RuleRows::places`]).
+    pub(crate) places: usize,
     pub(crate) by_repo: Vec<RepoOutcome>,
 }
 
@@ -255,6 +257,7 @@ fn outcome_of(
         selected,
         result,
         gap,
+        places: rows.places(),
         by_repo,
     }
 }

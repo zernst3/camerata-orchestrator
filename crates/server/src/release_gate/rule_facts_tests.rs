@@ -102,15 +102,27 @@ fn expected(facts: &Facts) -> (&'static str, bool) {
     (result, gap)
 }
 
-/// How many places with a problem the rule has. `None` where a followed convention stands in the
-/// row's count, which is not what these tests are about.
-fn places(facts: &Facts) -> Option<usize> {
-    let of = |found: &Found| match found {
-        Found::Problem | Found::ProblemAccepted | Found::ProblemAndUnread => Some(1),
-        Found::Nothing | Found::ProblemRuledOut => Some(0),
-        Found::Convention => None,
+/// How many places with a problem the rule has.
+fn problems(facts: &Facts) -> usize {
+    let is_one = |found: &Found| {
+        matches!(
+            found,
+            Found::Problem | Found::ProblemAccepted | Found::ProblemAndUnread
+        )
     };
-    facts.iter().map(|(_, found)| of(found)).sum()
+    facts.iter().filter(|(_, found)| is_one(found)).count()
+}
+
+/// The number the rule's row gives: its problems, and only where it has none the conventions it
+/// was seen as.
+fn places(facts: &Facts) -> usize {
+    match problems(facts) {
+        0 => facts
+            .iter()
+            .filter(|(_, found)| *found == Found::Convention)
+            .count(),
+        n => n,
+    }
 }
 
 /// How the ledger names the repos.
@@ -323,7 +335,7 @@ fn assert_true_everywhere(repos: &[&str], rules: &BTreeMap<String, Facts>, entri
             wrong.push(format!("json {:?}: {got:?}, not {:?}", rules[id], want[id]));
         }
         let count = row["findings_count"].as_u64().map(|n| n as usize);
-        if places(&rules[id]).is_some_and(|n| Some(n) != count) {
+        if Some(places(&rules[id])) != count {
             wrong.push(format!("json {:?}: {count:?} places", rules[id]));
         }
     }
@@ -345,7 +357,7 @@ fn assert_true_everywhere(repos: &[&str], rules: &BTreeMap<String, Facts>, entri
         if (&row[result_at], &row[gap_at] == "true") != want[id] {
             wrong.push(format!("csv {:?}: {row:?}", rules[id]));
         }
-        if places(&rules[id]).is_some_and(|n| n.to_string() != row[count_at]) {
+        if places(&rules[id]).to_string() != row[count_at] {
             wrong.push(format!("csv {:?}: {} places", rules[id], &row[count_at]));
         }
     }
@@ -365,7 +377,8 @@ fn assert_true_everywhere(repos: &[&str], rules: &BTreeMap<String, Facts>, entri
             wrong.push(format!("sheet {:?}: {result:?} is not {word}", rules[id]));
         }
         // The whole text of a rule with problems, but for the lines of the single repos.
-        if let Some(n) = places(&rules[id]).filter(|n| *n > 0) {
+        let n = problems(&rules[id]);
+        if n > 0 {
             let mut text = format!("Found {n} {}", if n == 1 { "place" } else { "places" });
             if gap {
                 text.push_str("\nNot fully checked, see the Not checked sheet");

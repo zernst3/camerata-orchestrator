@@ -62,6 +62,12 @@ pub(crate) fn is_written_for_another_place(text: &str) -> bool {
     text.starts_with(WRITTEN_FOR)
 }
 
+/// `text`, saying that it answers another problem of the heading's own rule: naming the rule would
+/// name the one in the heading.
+pub(crate) fn for_another_problem(text: &str) -> String {
+    format!("{WRITTEN_FOR}another problem of this rule: {text}")
+}
+
 /// `text`, saying which other rule it is for. The words the export has always used for a rule
 /// merged into a row.
 pub(crate) fn for_another_rule(rule_name: &str, text: &str) -> String {

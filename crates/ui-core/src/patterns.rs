@@ -6,6 +6,9 @@
 //! where a rule does not apply, or was not reviewed, is shown as such and is never read as
 //! clean. The tab exists only for a project of more than one repo.
 
+use camerata_api_types::not_checked::{
+    NOT_FULLY_CHECKED, NOT_FULLY_CHECKED_LABEL, NOT_REVIEWED_PREFIX, NO_SINGLE_WAY,
+};
 use serde::{Deserialize, Serialize};
 
 /// One service's cell in a pattern row: the ledger's cell state as the server serialized it
@@ -27,13 +30,18 @@ impl PatternCellView {
     pub fn label(&self) -> String {
         let reason = self.reason.as_deref().unwrap_or("no reason recorded");
         match self.state.as_str() {
+            "violated" if self.sites == Some(0) => NO_SINGLE_WAY.to_string(),
             "violated" => {
                 let n = self.sites.unwrap_or(0);
                 format!("{n} {}", if n == 1 { "place" } else { "places" })
             }
             "clean" => "Clean".to_string(),
             "not_applicable" => format!("Not applicable: {reason}"),
-            _ => format!("Not reviewed: {reason}"),
+            // A model worked on the rule there: the words of the report's own cell.
+            _ => match reason.strip_prefix(NOT_FULLY_CHECKED) {
+                Some(rest) => format!("{NOT_FULLY_CHECKED_LABEL}{rest}"),
+                None => format!("{NOT_REVIEWED_PREFIX}{reason}"),
+            },
         }
     }
 }
@@ -210,6 +218,31 @@ mod tests {
             ..PatternCellView::default()
         };
         assert!(cell.label().starts_with("Not reviewed"));
+    }
+
+    #[test]
+    fn a_rule_a_model_read_is_not_called_not_reviewed() {
+        let cell = PatternCellView {
+            repo: "r".into(),
+            state: "not_reviewed".into(),
+            sites: None,
+            reason: Some("not fully checked: a model read the code for this rule.".into()),
+        };
+        assert_eq!(
+            cell.label(),
+            "Not fully checked: a model read the code for this rule."
+        );
+    }
+
+    #[test]
+    fn a_service_with_no_single_way_has_no_place() {
+        let cell = PatternCellView {
+            repo: "r".into(),
+            state: "violated".into(),
+            sites: Some(0),
+            reason: None,
+        };
+        assert_eq!(cell.label(), "No single way");
     }
 
     #[test]

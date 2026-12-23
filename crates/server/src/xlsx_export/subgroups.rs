@@ -1473,10 +1473,12 @@ fn borrowed_fix(
         .or_else(|| {
             live().filter(|r| here(r)).find_map(|r| {
                 let text = Some(r.own_fix_raw()).filter(|t| !t.trim().is_empty())?;
-                Some(h::for_another_rule(
-                    &own_name(r.counted_rule_id(), corpus).0,
-                    text,
-                ))
+                let name = own_name(r.counted_rule_id(), corpus).0;
+                Some(if name == own_name(&entry.rule_id, corpus).0 {
+                    h::for_another_problem(h::own_part(&name, text))
+                } else {
+                    h::for_another_rule(&name, text)
+                })
             })
         })
 }
