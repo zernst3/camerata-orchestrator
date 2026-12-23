@@ -21,6 +21,10 @@ type Entries = BTreeMap<String, Vec<u8>>;
 /// until the package's roots hold it.
 const OPERATOR_FOLDER: &str = "/srv/operator-box/inspections";
 
+/// A branch of the client's that holds a word of the framework wording contract. Every package's
+/// README names it; it is excused for as long as `json/inspection.json` lists it as a branch.
+const CLIENT_BRANCH: &str = "compliance-corner";
+
 /// A wallet key with no name beside it, which only the run's own record can recognise. Every
 /// package's README holds it; it is harmless until the record does.
 fn wallet_key() -> String {
@@ -152,7 +156,36 @@ fn archive_operator_paths(entries: &Entries, roots: &[String]) -> Vec<Problem> {
     problems
 }
 
-/// The four checks the sweeps answer, worked out the old way over `bytes`.
+fn archive_claims(entries: &Entries) -> Vec<Problem> {
+    let ctx = framework_claims::ClaimContext::for_archive(entries);
+    let mut problems = Vec::new();
+    for (name, bytes) in entries {
+        problems.extend(framework_claims::text_problems(
+            "(archive member name)",
+            name,
+            &ctx,
+        ));
+        if name.ends_with(".xlsx") {
+            problems.extend(framework_claims::xlsx_problems(name, bytes, &ctx));
+        } else if name.ends_with(".json") {
+            problems.extend(framework_claims::json_bytes_problems(name, bytes, &ctx));
+        } else if name.ends_with(".csv") {
+            problems.extend(framework_claims::csv_problems(name, bytes, &ctx));
+        } else if name.ends_with(".pdf") {
+            let read = text_style::pdf_text(bytes);
+            problems.extend(framework_claims::pdf_problems_of(name, &read, &ctx));
+        } else {
+            problems.extend(framework_claims::text_problems(
+                name,
+                &String::from_utf8_lossy(bytes),
+                &ctx,
+            ));
+        }
+    }
+    problems
+}
+
+/// The five checks the sweeps answer, worked out the old way over `bytes`.
 fn judge(
     package: &ProductPackage,
     bytes: &[u8],
@@ -167,8 +200,13 @@ fn judge(
         &entries,
         data,
     ));
-    let mut style = Vec::new();
+    let (mut style, mut claims) = (Vec::new(), Vec::new());
     if !allow_incomplete {
+        claims.extend(archive_claims(&entries));
+        claims.extend(framework_claims::pdf_data_problems(
+            data,
+            &framework_claims::owned_names_of(&[&package.findings_json, data.as_bytes()]),
+        ));
         style.extend(archive_style(&entries));
         style.extend(text_style::json_bytes_problems(PDF_DATA, data.as_bytes()));
     }
@@ -186,6 +224,7 @@ fn judge(
     vec![
         (CheckId::Secrets, found_secrets),
         (CheckId::ClientTextStyle, style),
+        (CheckId::FrameworkClaimWords, claims),
         (CheckId::InternalNotes, notes),
         (CheckId::OperatorPaths, paths),
     ]
@@ -228,6 +267,7 @@ fn bad_packages() -> Vec<(String, Spoil)> {
             format!("{head}\u{200b}{tail}"),
         ),
         ("a long dash", "one \u{2014} two".to_string()),
+        ("a claim", "the product is certified".to_string()),
         (
             "an operator-only name",
             "see the rewrite_advisory file".to_string(),
@@ -288,6 +328,16 @@ fn bad_packages() -> Vec<(String, Spoil)> {
             }
         }),
     ));
+    // The README keeps its bytes: what excused a word in it was in another file.
+    cases.push((
+        "a claim that was the client's own name".to_string(),
+        Box::new(|p| {
+            let mut doc: serde_json::Value =
+                serde_json::from_slice(&p.findings_json).expect("parses");
+            doc.as_object_mut().expect("an object").remove("a_branch");
+            p.findings_json = serde_json::to_vec_pretty(&doc).expect("serializes");
+        }),
+    ));
     // Files that cannot be read as what they are.
     cases.push((
         "a workbook that is no workbook".to_string(),
@@ -318,7 +368,8 @@ fn bad_packages() -> Vec<(String, Spoil)> {
     cases
 }
 
-/// A clean package that names the folder and holds the value the cases make harmful.
+/// A clean package that names the folder and the branch and holds the value the cases make
+/// harmful.
 fn clean(internal: bool) -> ProductPackage {
     let mut p = if internal {
         internal_package()
@@ -326,9 +377,12 @@ fn clean(internal: bool) -> ProductPackage {
         package()
     };
     p.readme.push_str(&format!(
-        "\nFolder {OPERATOR_FOLDER}/a and {}\n",
+        "\nFolder {OPERATOR_FOLDER}/a, branch {CLIENT_BRANCH} and {}\n",
         wallet_key()
     ));
+    let mut doc: serde_json::Value = serde_json::from_slice(&p.findings_json).expect("parses");
+    doc["a_branch"] = serde_json::json!({ "branch": CLIENT_BRANCH });
+    p.findings_json = serde_json::to_vec_pretty(&doc).expect("serializes");
     p
 }
 
@@ -347,9 +401,10 @@ fn refused_like_before(name: &str, spoil: &Spoil, internal: bool, between: bool)
     }
     let pdf = p.pdf.clone();
     let found = pass(&case, &mut p, &pdf, internal);
-    // The operator's own package may carry a dash, and so may a client's own code (the datasets
-    // are planted in their Snippet column).
-    let may_ship = name.starts_with("a long dash") && (internal || name.contains("Dataset"));
+    // The operator's own package may carry a dash or a claim, and so may a client's own code (the
+    // datasets are planted in their Snippet column).
+    let words = name.starts_with("a long dash") || name.starts_with("a claim");
+    let may_ship = words && (internal || name.contains("Dataset"));
     assert_eq!(found == 0, may_ship, "{case}");
     if !may_ship {
         let refused = release_checked(p, internal);
@@ -420,6 +475,7 @@ fn an_export_sweeps_each_file_once_and_reads_the_workbook_once_a_pass() {
         Sweep::OperatorOnly,
         Sweep::OperatorPaths,
         Sweep::KeyValues,
+        Sweep::FrameworkClaims,
     ];
     assert_eq!(times.len(), files.len() * sweeps.len());
     for file in &files {

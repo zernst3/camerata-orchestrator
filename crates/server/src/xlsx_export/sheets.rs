@@ -187,6 +187,9 @@ pub(super) struct Layout<'a> {
     pub fix_at: HashMap<String, (u32, usize)>,
     /// Fix id to the first row of its places on All problems.
     pub first_problem_of_fix: HashMap<String, u32>,
+    /// Fix id to every row on All problems (each place's members) that belongs to it, in the
+    /// order All problems lists them.
+    pub rows_of_fix: HashMap<String, Vec<&'a FindingRow>>,
     /// Rule id to the first row of its problems on All problems.
     pub first_problem_of_rule: HashMap<String, u32>,
     /// Fix id to the first row on Dependencies of an advisory still to fix (never a carried or
@@ -290,6 +293,7 @@ impl<'a> Layout<'a> {
         let problems_top = all_problems_notes(framework_references).len() as u32;
         let mut placement = HashMap::new();
         let mut first_problem_of_fix = HashMap::new();
+        let mut rows_of_fix: HashMap<String, Vec<&'a FindingRow>> = HashMap::new();
         let mut first_problem_of_rule = HashMap::new();
         for (i, row) in problems.iter().enumerate() {
             let at = problems_top + i as u32 + 1;
@@ -301,6 +305,14 @@ impl<'a> Layout<'a> {
                     first_problem_of_fix
                         .entry(member.facts.fix_id.clone())
                         .or_insert(at);
+                    #[cfg(test)]
+                    crate::review_tree::work_count::tick(
+                        crate::review_tree::work_count::Site::TreeAssembly,
+                    );
+                    rows_of_fix
+                        .entry(member.facts.fix_id.clone())
+                        .or_default()
+                        .push(*member);
                 }
                 // A row fitted to a library rule is a problem of that rule (#696).
                 first_problem_of_rule
@@ -318,6 +330,7 @@ impl<'a> Layout<'a> {
             placement,
             fix_at,
             first_problem_of_fix,
+            rows_of_fix,
             first_problem_of_rule,
             first_dep_of_fix,
             convention_place_of_rule,
@@ -961,20 +974,6 @@ pub(super) fn references_cell(rows: &[&FindingRow]) -> String {
     super::listed_cell(&labels, crate::framework_refs::CELL_SEPARATOR, "references")
 }
 
-/// Every row on All problems (each place's members) that belongs to the Fix `fix_id`, in the
-/// order All problems lists them.
-fn fix_rows<'a>(lay: &Layout<'a>, fix_id: &str) -> Vec<&'a FindingRow> {
-    lay.problems
-        .iter()
-        .flat_map(|rep| {
-            lay.place_members
-                .get(&rep.facts.site_id)
-                .map_or_else(|| vec![*rep], Clone::clone)
-        })
-        .filter(|r| r.facts.fix_id == fix_id)
-        .collect()
-}
-
 /// The fixed sentences above All problems' header: the framework references disclaimer of #487
 /// when the package shows references, else none.
 pub(super) fn all_problems_notes(framework_references: bool) -> Vec<String> {
@@ -1135,7 +1134,9 @@ pub(super) fn fix_plan_table(lay: &Layout, no_tree_note: &str) -> Table {
             )
             .put(
                 v::H_FRAMEWORK_REFERENCES,
-                Cell::wrap(references_cell(&fix_rows(lay, &g.id))),
+                Cell::wrap(references_cell(
+                    lay.rows_of_fix.get(&g.id).map_or(&[], Vec::as_slice),
+                )),
             )
             .put(v::H_FOLDERS, Cell::wrap(g.folders.join("\n")))
             .put(v::H_REVIEWED_BY, Cell::wrap(reviewed.join(", ")))

@@ -330,11 +330,13 @@ fn a_member_with_many_hits_reports_the_first_few_and_the_count() {
 #[test]
 fn an_unreadable_registry_refuses_rather_than_passes() {
     let ctx = ClaimContext::with_registry(Err("broken".to_string()), &[]);
-    let problems = super::framework_claims::archive_problems_with(
-        &clean_entries(),
+    let entries = clean_entries();
+    let problems = super::framework_claims::archive_problems(
+        &super::sweeps::Member::all(&entries),
         None,
         &BTreeMap::new(),
         &ctx,
+        &super::sweeps::Sweeps::default(),
     );
     assert_eq!(problems.len(), 1, "{problems:?}");
     assert!(
