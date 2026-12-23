@@ -5,10 +5,14 @@
 //! schema `public`, and no migration shows whether this project did. So a table there starts with
 //! all of them, and only a revoke takes them away. In another schema nobody outside has a right
 //! until a statement gives one.
+//!
+//! A right reaches people outside through a role that they are members of, too
+//! ([`super::role_members`]).
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::function_access::Stmt;
+use super::role_members::Roles;
 use super::sql_parse::{parse_ident, parse_qualified_name, skip_ws};
 use super::sql_quotes::closing_paren;
 use super::timeline::Location;
@@ -25,8 +29,12 @@ const EVERY: u8 = READ | CHANGE;
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct TableRights {
     held: BTreeMap<String, u8>,
+    /// More roles that people outside have.
+    through: BTreeSet<String>,
     /// Whether anything shows who has rights on the table.
     shown: bool,
+    /// The last statement that gave or took a right of people outside names this table.
+    about_this: bool,
     /// What a statement gave to a role outside, by any form of `GRANT`.
     given: u8,
     /// Given to `anon` or `authenticated` by a statement that names this table, and where.
@@ -41,7 +49,9 @@ pub struct TableRights {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Outside {
     Nothing,
+    /// They can only read it, and a statement about exactly this table says so.
     ReadOnly,
+    /// They can change it, or a statement about all tables lets them read it.
     Change,
     /// No file says.
     NotShown,
@@ -49,11 +59,11 @@ pub(super) enum Outside {
 
 impl TableRights {
     pub(super) fn outside(&self) -> Outside {
-        let all = OUTSIDE
-            .iter()
-            .filter_map(|role| self.held.get(*role))
-            .fold(0, |sum, one| sum | one);
-        if all & CHANGE != 0 {
+        let named = OUTSIDE.iter().filter_map(|role| self.held.get(*role));
+        let own = named.fold(0, |sum, one| sum | one);
+        let more = self.through.iter().filter_map(|role| self.held.get(role));
+        let all = more.fold(own, |sum, one| sum | one);
+        if all & CHANGE != 0 || (all & READ != 0 && !(self.about_this && own & READ != 0)) {
             Outside::Change
         } else if all & READ != 0 {
             Outside::ReadOnly
@@ -64,9 +74,16 @@ impl TableRights {
         }
     }
 
+    /// `roles`: every role whose rights people outside have.
+    pub(super) fn reach_through(&mut self, roles: &BTreeSet<String>) {
+        self.through.clone_from(roles);
+    }
+
     /// Whether a statement gives people outside a right, beside what the project may have given.
     pub(super) fn given_by_a_statement(&self) -> bool {
-        self.given != 0
+        let more = self.through.iter().filter(|role| !is_known(role));
+        let more = more.filter_map(|role| self.held.get(role));
+        self.given != 0 || more.fold(0, |sum, one| sum | one) != 0
     }
 
     /// Where a migration gives `anon` or `authenticated` a right on exactly this table.
@@ -85,6 +102,10 @@ impl TableRights {
                 *held &= !verbs;
             }
             let api = API_ROLES.contains(&role.as_str());
+            // A role in between hides whether somebody decided it for this table.
+            if OUTSIDE.contains(&role.as_str()) {
+                self.about_this = by_name;
+            }
             if OUTSIDE.contains(&role.as_str()) {
                 self.shown = true;
                 self.given = if change.grant {
@@ -122,14 +143,16 @@ pub struct RightsReplay {
     /// Schemas by the roles that lost `USAGE` on them.
     closed: BTreeMap<String, BTreeSet<String>>,
     held: BTreeMap<Name, Vec<(Change, Location)>>,
+    roles: Roles,
 }
 
 impl RightsReplay {
-    /// The rights of the table `name` at the moment it is created.
-    pub(super) fn of_new_table(&mut self, name: &Name) -> TableRights {
+    /// The rights of the table `name` at the moment it is created, or first named. `is_new`: a
+    /// plain `CREATE TABLE` makes it, so what was taken away before was about another one.
+    pub(super) fn of_new_table(&mut self, name: &Name, is_new: bool) -> TableRights {
         let mut rights = TableRights {
             held: self.everywhere.clone(),
-            shown: name.0 == "public" || !self.everywhere.is_empty(),
+            shown: name.0 == "public" || self.everywhere.keys().any(|role| is_known(role)),
             ..TableRights::default()
         };
         let in_schema = self.by_schema.get(&name.0);
@@ -137,7 +160,7 @@ impl RightsReplay {
             rights.shown = true;
             for (role, verbs) in verbs {
                 *rights.held.entry(role.clone()).or_default() |= verbs;
-                if name.0 != "public" {
+                if name.0 != "public" && is_known(role) {
                     rights.given |= verbs;
                 }
             }
@@ -147,7 +170,9 @@ impl RightsReplay {
             }
         }
         for (change, at) in self.held.remove(name).unwrap_or_default() {
-            rights.apply(&change, true, &at);
+            if change.grant || !is_new {
+                rights.apply(&change, true, &at);
+            }
         }
         rights
     }
@@ -158,19 +183,27 @@ impl RightsReplay {
         lost.is_some_and(|roles| OUTSIDE.iter().all(|role| roles.contains(*role)))
     }
 
+    /// The roles beside the three known ones whose rights people outside have.
+    pub(super) fn through(&self) -> BTreeSet<String> {
+        self.roles.outside()
+    }
+
     /// Apply one statement, when it is about rights. `table` gives the rights of a known table.
+    /// `closes`: it surely runs, so that a `REVOKE` counts too.
     pub(super) fn apply<'t>(
         &mut self,
         stmt: &Stmt<'_>,
+        closes: bool,
         at: &Location,
         tables: impl Iterator<Item = (&'t Name, &'t mut TableRights)>,
     ) {
         let start = skip_ws(stmt.upper, 0);
+        self.roles.apply(stmt, closes);
         if let Some(i) = stmt.words(start, &["ALTER", "DEFAULT", "PRIVILEGES"]) {
-            self.defaults(stmt, i);
+            self.defaults(stmt, i, closes);
             return;
         }
-        let Some((grant, verbs, i)) = verbs(stmt, start) else {
+        let Some((grant, verbs, i)) = verbs(stmt, start).filter(|v| v.0 || closes) else {
             return;
         };
         if let Some(i) = stmt.words(i, &["SCHEMA"]) {
@@ -213,7 +246,7 @@ impl RightsReplay {
     }
 
     /// `ALTER DEFAULT PRIVILEGES [FOR ROLE ...] [IN SCHEMA ...] GRANT|REVOKE ... ON TABLES`.
-    fn defaults(&mut self, stmt: &Stmt<'_>, mut i: usize) {
+    fn defaults(&mut self, stmt: &Stmt<'_>, mut i: usize, closes: bool) {
         let for_role = stmt
             .words(i, &["FOR", "ROLE"])
             .or_else(|| stmt.words(i, &["FOR", "USER"]));
@@ -230,7 +263,7 @@ impl RightsReplay {
         if let Some(after) = stmt.words(i, &["IN", "SCHEMA"]) {
             (schemas, i) = stmt.names(after);
         }
-        let Some((grant, verbs, i)) = verbs(stmt, i) else {
+        let Some((grant, verbs, i)) = verbs(stmt, i).filter(|v| v.0 || closes) else {
             return;
         };
         let Some(i) = stmt.words(i, &["TABLES"]) else {
@@ -252,6 +285,11 @@ impl RightsReplay {
             );
         }
     }
+}
+
+/// One of the roles that every Supabase project has for its API.
+fn is_known(role: &str) -> bool {
+    role == SERVER || OUTSIDE.contains(&role)
 }
 
 fn merge(rights: &mut BTreeMap<String, u8>, change: &Change) {
@@ -308,14 +346,13 @@ fn verbs(stmt: &Stmt<'_>, i: usize) -> Option<(bool, u8, usize)> {
 
 fn roles(stmt: &Stmt<'_>, i: usize, grant: bool) -> Vec<String> {
     match stmt.words(i, &[if grant { "TO" } else { "FROM" }]) {
-        Some(i) => stmt.names(i).0,
+        Some(i) => stmt.roles(i),
         None => Vec::new(),
     }
 }
 
 fn change(stmt: &Stmt<'_>, i: usize, grant: bool, verbs: u8) -> Change {
-    let known = |role: &String| role == SERVER || OUTSIDE.contains(&role.as_str());
-    let named = roles(stmt, i, grant).into_iter().filter(known);
+    let named = roles(stmt, i, grant).into_iter();
     Change {
         grant,
         roles: named.map(|role| (role, verbs)).collect(),

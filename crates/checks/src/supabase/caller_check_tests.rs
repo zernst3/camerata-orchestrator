@@ -153,13 +153,12 @@ fn a_call_to_a_function_that_checks_the_caller_counts() {
     );
     let body = "begin perform guard(p_id); delete from invoices where id = p_id; end;";
     assert_eq!(write_with(&guard, body), "held");
-    for body in [
-        "begin if auth.email() <> 'a@example.com' then raise exception 'no'; end if; \
-         delete from invoices where id = p_id; end;",
-        "begin delete from invoices i using links e where p_name = e.token; end;",
-    ] {
-        assert_eq!(write(body), "held", "{body}");
-    }
+    let by_email = "begin if auth.email() <> 'a@example.com' then raise exception 'no'; end if; \
+         delete from invoices where id = p_id; end;";
+    assert_eq!(write(by_email), "held");
+    // Only a name says that this is a secret.
+    let by_name = "begin delete from invoices i using links e where p_name = e.token; end;";
+    assert_eq!(write(by_name), "review");
     // Nobody can see what a function from elsewhere does.
     assert_eq!(write(write_body), "review");
     assert_eq!(read(read_body), "review");

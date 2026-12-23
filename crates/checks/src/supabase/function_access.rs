@@ -18,8 +18,15 @@
 //!   touch the global right of `PUBLIC`, so it never makes a function unreachable by itself.
 //! - `DROP FUNCTION` and `ALTER FUNCTION ... SET SCHEMA` or `RENAME TO`.
 //!
-//! A `GRANT` or `REVOKE` that names a function no earlier file created is held until the function
-//! appears: file names do not always sort in the order the files were applied.
+//! A `GRANT` that names a function no earlier file created is held until the function appears: file
+//! names do not always sort in the order the files were applied. A `REVOKE` is held only for a
+//! `CREATE OR REPLACE`, which finds the function there already.
+//!
+//! A statement that takes something away (a `DROP`, a `REVOKE`, a fixed path, `SECURITY INVOKER`)
+//! counts only when it surely ran against the same database and names exactly this overload
+//! ([`super::parameter_types`]). It does not under a condition ([`super::do_block`]) or in a file
+//! that no tool runs ([`super::replay_files`]). A `GRANT` counts wherever it stands, also through a
+//! role that people outside are members of ([`super::role_members`]).
 //!
 //! # One database at a time
 //!
@@ -34,7 +41,7 @@
 //!   the Supabase settings file shows that. Without one nobody can tell, so a default alone counts in
 //!   the schema `public` and nowhere else, while a named grant keeps counting everywhere
 //!   ([`Reach::GrantedSchemaUnknown`]).
-//! - A broad role ([`BROAD_ROLES`]) that holds the right makes it reachable
+//! - A broad role (`anon`, `authenticated`, `public`) that holds the right makes it reachable
 //!   ([`Reach::Granted`] when a statement gave it, [`Reach::ByDefault`] when nothing took the
 //!   default of PostgreSQL away, [`Reach::PlatformDefault`] when only the grants a Supabase
 //!   project may have made itself are left).
@@ -48,22 +55,25 @@
 //! - `FOR ROLE` of `ALTER DEFAULT PRIVILEGES` is not matched against the role that runs the
 //!   migrations, which no file names: the revoke is taken to apply.
 //! - A loop in a `DO` block that takes the right away from functions it finds at run time is not
-//!   run: [`FunctionFacts::reach_unsure`] says so. Plain statements in a block count. Overloads are told apart by the number of
-//!   their input parameters, not by the types.
+//!   run: [`FunctionFacts::reach_unsure`] says so.
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::config::read_settings_in;
-use super::do_block::{is_conditional, quoted_texts, runs_text, DoBlock};
+use super::do_block::{literals, may_pick_from, DoBlock, DoStatement, Rows};
 use super::harmless_types::is_harmless;
-use super::replay_files::{describes_the_database, run_order, undo_starts_at};
+use super::parameter_types::input_types;
+use super::replay_files::{
+    by_series, describes_the_database, run_order, series, stays, undo_starts_at,
+};
+use super::role_members::Roles;
 use super::splitter::{split_statements, SqlStatement};
 use super::sql_parse::{
     contains_kw_seq, first_dollar_quote_start, match_kw_seq, parse_ident, parse_qualified_name,
     skip_ws,
 };
 use super::sql_quotes::{closing_paren, code_chars, quoted_end};
-use crate::arch_checker::{matches_any_glob, ArchViolation, RepoView};
+use crate::arch_checker::{matches_any_glob, ArchViolation, RepoView, ViolationGrade};
 
 /// The files the three function rules read: every `.sql` file, and the Supabase configuration
 /// that names the exposed schemas.
@@ -81,10 +91,6 @@ const CONFIG_GLOBS: &[&str] = &[
     "**/supabase/config.json",
 ];
 const SUPABASE_FOLDER: &str = "supabase";
-
-/// Roles that stand for an anonymous or any signed-in API caller. `anon` and `authenticated` are
-/// Supabase's own, `public` is PostgreSQL's name for every role.
-const BROAD_ROLES: &[&str] = &["anon", "public", "authenticated"];
 
 /// The broad roles a Supabase project may grant `EXECUTE` to by name on new functions, and the
 /// one schema in which it does.
@@ -146,6 +152,15 @@ impl Reach {
     }
 }
 
+/// Why nobody can tell whether outsiders lost the right to call a function.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Unsure {
+    /// A block takes it away from functions it picks at run time.
+    Loop,
+    /// A file does that no tool is known to run.
+    LooseFile,
+}
+
 /// Whether a function has a `search_path` of its own.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Path {
@@ -159,8 +174,8 @@ pub(super) enum Path {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct FunctionFacts {
     pub(super) reach: Reach,
-    /// A block takes rights away from functions it picks at run time, so `reach` may be too wide.
-    pub(super) reach_unsure: bool,
+    /// What may take the right to call it away, so that `reach` may be too wide.
+    pub(super) reach_unsure: Option<Unsure>,
     /// The files show an API on top of the database.
     pub(super) data_api: bool,
     /// Declared or altered to `SECURITY DEFINER`, and not back.
@@ -201,14 +216,15 @@ pub(super) type Place = String;
 /// A path and its content.
 type File = (String, String);
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 struct Function {
     /// The statement that holds its present definition, and the file it stands in.
     file: String,
     definition: SqlStatement,
     /// Its present name, after any `SET SCHEMA` or `RENAME TO`.
     name: Name,
-    arity: usize,
+    /// The types of its input parameters.
+    types: Vec<String>,
     kind: Kind,
     returns_boolean: bool,
     returns_nothing: bool,
@@ -218,9 +234,9 @@ struct Function {
     path_by: Option<Place>,
     /// A plain statement in a `DO` block took the last right away.
     closed_by: Option<Place>,
-    rights_unsure: bool,
+    rights_unsure: Option<Unsure>,
     dropped: bool,
-    /// Broad roles a statement gave the right to.
+    /// Roles a statement gave the right to.
     granted: BTreeSet<String>,
     /// `PUBLIC` still holds the right PostgreSQL gave it at creation.
     default_right: bool,
@@ -228,14 +244,14 @@ struct Function {
     platform: BTreeSet<String>,
 }
 
-/// `GRANT` (`true`) or `REVOKE` (`false`) of the right to call, for some broad roles.
+/// `GRANT` (`true`) or `REVOKE` (`false`) of the right to call, for some roles.
 #[derive(Debug, Clone)]
 struct RightsChange {
     grant: bool,
     roles: BTreeSet<String>,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 struct Defaults {
     public: bool,
     /// The roles a Supabase project may grant the right to on a new function in `public`.
@@ -246,13 +262,48 @@ struct Defaults {
     in_block: Option<Place>,
 }
 
+/// The types that a statement lists for a function, `None` without a list.
+type Types = Option<Vec<String>>;
+
+/// A change of the rights on a function that no file has created yet.
+#[derive(Debug)]
+struct Held {
+    types: Types,
+    change: RightsChange,
+    /// It stands in a file that no tool is known to run.
+    loose: bool,
+}
+
+/// Where the statement that is applied right now stands.
+#[derive(Debug, Default)]
+struct Now {
+    file: String,
+    /// The file belongs to a series of migrations.
+    in_series: bool,
+    /// The statement stays: no condition decides whether it runs and nothing undoes it.
+    stays: bool,
+}
+
+impl Now {
+    /// Whether the statement surely ran against the database that has `f`, after its definition.
+    fn closes(&self, f: &Function) -> bool {
+        self.stays && (self.in_series || f.file == self.file)
+    }
+
+    fn surely_runs(&self) -> bool {
+        self.stays && self.in_series
+    }
+}
+
 /// The replayed rights of every function in the SQL of one database.
 #[derive(Debug)]
 struct FunctionAccess {
     functions: Vec<Function>,
     defaults: Defaults,
     /// Changes that name a function not created yet.
-    held: BTreeMap<Name, Vec<(Option<usize>, RightsChange)>>,
+    held: BTreeMap<Name, Vec<Held>>,
+    roles: Roles,
+    now: Now,
     exposed: Exposed,
     data_api: bool,
 }
@@ -288,8 +339,10 @@ pub(super) fn functions_of<T>(
         let mut found = Vec::new();
         for (project, files) in databases(files) {
             let exposed = exposed_schemas(repo, project.as_deref());
-            let access = FunctionAccess::replay(&files, exposed, data_api, cut);
-            found.extend(access.functions(&parse));
+            for files in by_series(&files) {
+                let access = FunctionAccess::replay(&files, exposed.clone(), data_api, cut);
+                found.extend(access.functions(&parse));
+            }
         }
         found
     };
@@ -346,13 +399,26 @@ pub(super) fn side_reason(files: &[File], file: &str, line: usize) -> String {
     }
 }
 
-/// `found` without the findings about a side version of a function that has one of its own.
+/// `found` without the findings about a side version of a function that has one of its own, and with
+/// one row for a definition that was replayed for more than one series: the asserted one.
 pub(super) fn without_repeats(found: Vec<(bool, ArchViolation)>) -> Vec<ArchViolation> {
     let key = |v: &ArchViolation| (v.object.clone(), project_folder(&v.file));
     let own = found.iter().filter(|(side, _)| !side);
     let own: BTreeSet<_> = own.map(|(_, v)| key(v)).collect();
-    let keeps = |(side, v): &(bool, ArchViolation)| !side || !own.contains(&key(v));
-    found.into_iter().filter(keeps).map(|(_, v)| v).collect()
+    let mut kept: Vec<ArchViolation> = Vec::new();
+    for (side, v) in found {
+        if side && own.contains(&key(&v)) {
+            continue;
+        }
+        let same =
+            |k: &&mut ArchViolation| (&k.object, &k.file, k.line) == (&v.object, &v.file, v.line);
+        match kept.iter_mut().find(same) {
+            Some(known) if known.grade != ViolationGrade::Defect => *known = v,
+            Some(_) => {}
+            None => kept.push(v),
+        }
+    }
+    kept
 }
 
 /// The SQL files of each database, with the folder of the project it belongs to.
@@ -400,15 +466,21 @@ impl FunctionAccess {
                 in_block: None,
             },
             held: BTreeMap::new(),
+            roles: Roles::default(),
+            now: Now::default(),
             exposed,
             data_api,
         };
         for file in files {
             let undo_from = undo_from(file);
             let (path, content) = file;
-            for stmt in split_statements(content) {
+            access.now.file.clone_from(path);
+            access.now.in_series = series(path).is_some();
+            let statements = split_statements(content);
+            for (stmt, stays) in statements.iter().zip(stays(&statements)) {
                 if undo_from.is_none_or(|line| stmt.line < line) {
-                    access.apply(&stmt, path);
+                    access.now.stays = stays;
+                    access.apply(stmt);
                 }
             }
         }
@@ -419,13 +491,15 @@ impl FunctionAccess {
         &self,
         parse: impl Fn(&SqlStatement, &str) -> Option<T>,
     ) -> Vec<(T, FunctionFacts)> {
+        let outside = self.roles.outside();
         let mut living: Vec<&Function> = self.functions.iter().filter(|f| !f.dropped).collect();
         living.sort_by(|a, b| a.name.cmp(&b.name));
         living
             .into_iter()
             .filter_map(|f| {
-                let reach = self.reach_of(f, self.exposed.schemas.as_ref());
-                let by_settings = self.reach_of(f, self.exposed.listed.as_ref()) != Reach::No;
+                let reach = self.reach_of(f, self.exposed.schemas.as_ref(), &outside);
+                let by_settings =
+                    self.reach_of(f, self.exposed.listed.as_ref(), &outside) != Reach::No;
                 let closed_by = if reach != Reach::No {
                     None
                 } else if by_settings {
@@ -455,13 +529,19 @@ impl FunctionAccess {
             .collect()
     }
 
-    fn reach_of(&self, f: &Function, exposed: Option<&BTreeSet<String>>) -> Reach {
+    /// `outside`: the roles whose rights people outside have.
+    fn reach_of(
+        &self,
+        f: &Function,
+        exposed: Option<&BTreeSet<String>>,
+        outside: &BTreeSet<String>,
+    ) -> Reach {
         let schema = &f.name.0;
         let exposed = exposed.map(|names| names.contains(schema));
         let unknown = exposed.is_none() && schema != PLATFORM_SCHEMA;
         if f.kind == Kind::Trigger || exposed == Some(false) {
             Reach::No
-        } else if !f.granted.is_empty() {
+        } else if !f.granted.is_disjoint(outside) {
             if unknown {
                 Reach::GrantedSchemaUnknown
             } else {
@@ -478,7 +558,7 @@ impl FunctionAccess {
         }
     }
 
-    fn apply(&mut self, definition: &SqlStatement, file: &str) {
+    fn apply(&mut self, definition: &SqlStatement) {
         let raw: Vec<char> = definition.text.chars().collect();
         let upper: Vec<char> = raw.iter().map(|c| c.to_ascii_uppercase()).collect();
         let stmt = Stmt {
@@ -487,93 +567,107 @@ impl FunctionAccess {
         };
         let start = skip_ws(&upper, 0);
         if let Some(i) = stmt.words(start, &["CREATE"]) {
-            self.create(&stmt, i, definition, file);
+            self.create(&stmt, i, definition);
+            self.roles.apply(&stmt, false);
         } else if let Some(i) = stmt.words(start, &["DROP"]) {
             self.drop_functions(&stmt, i);
         } else if let Some(i) = stmt.words(start, &["ALTER", "DEFAULT", "PRIVILEGES"]) {
             self.alter_defaults(&stmt, i);
         } else if let Some(i) = stmt.words(start, &["ALTER"]) {
-            self.alter_function(&stmt, i, &format!("{file}:{}", definition.line));
+            let place = format!("{}:{}", self.now.file, definition.line);
+            self.alter_function(&stmt, i, &place);
+            self.roles.apply(&stmt, false);
         } else if stmt.words(start, &["DO"]).is_some() {
-            self.run_block(definition, file);
+            self.run_block(definition);
         } else {
             self.change_rights(&stmt, start);
+            self.roles.apply(&stmt, self.now.surely_runs());
         }
     }
 
     /// The statements of a `DO` block that change a function, and the loops that may change it.
-    fn run_block(&mut self, definition: &SqlStatement, file: &str) {
+    fn run_block(&mut self, definition: &SqlStatement) {
         const STARTS: &[&[&str]] = &[
             &["ALTER", "FUNCTION"],
             &["DROP", "FUNCTION"],
-            &["GRANT"],
             &["REVOKE"],
             &["ALTER", "DEFAULT", "PRIVILEGES"],
         ];
-        // A condition on what exists decides nothing here: without the function or the role there
-        // is nothing to change.
-        const ASKS: &[&str] = &["pg_proc", "pg_roles", "information_schema", "to_regproc"];
         let Some(block) = DoBlock::read(&definition.text) else {
             return;
         };
-        let sure = !is_conditional(&block.code, &block.text, ASKS);
-        for piece in &block.pieces {
-            if let Some(text) = DoBlock::statement_in(&piece.text, STARTS) {
-                // Under any other condition only a grant is taken to have run.
-                if sure || text.to_ascii_lowercase().starts_with("grant") {
-                    let line = definition.line + piece.line - 1;
-                    let end_line = line;
-                    let statement = SqlStatement {
-                        text,
-                        line,
-                        end_line,
-                    };
-                    let open = |access: &Self, f: &Function| {
-                        access.reach_of(f, access.exposed.listed.as_ref()) != Reach::No
-                    };
-                    let before: Vec<bool> = self.functions.iter().map(|f| open(self, f)).collect();
-                    self.apply(&statement, file);
-                    let closed: Vec<usize> = (0..self.functions.len())
-                        .filter(|&i| {
-                            before.get(i) == Some(&true) && !open(self, &self.functions[i])
-                        })
-                        .collect();
-                    if statement
-                        .text
-                        .to_ascii_lowercase()
-                        .starts_with("alter default")
-                    {
-                        self.defaults.in_block = Some(format!("{file}:{line}"));
-                    }
-                    for i in closed {
-                        self.functions[i].closed_by = Some(format!("{file}:{line}"));
-                    }
-                }
-                continue;
+        let in_supabase = project_folder(&self.now.file).is_some();
+        let block_stays = self.now.stays;
+        for statement in &block.statements {
+            let line = definition.line + statement.line;
+            let schemas: BTreeSet<String> =
+                self.functions.iter().map(|f| f.name.0.clone()).collect();
+            let schemas: Vec<String> = schemas.into_iter().collect();
+            for text in statement.grants(&block, &schemas) {
+                self.apply(&at_line(text, line));
             }
-            if !runs_text(&piece.text) {
-                continue;
+            let runs = statement.runs(STARTS);
+            for text in &runs {
+                self.now.stays = block_stays && statement.surely_runs(text, in_supabase);
+                self.apply_in_block(&at_line(text.clone(), line));
+                self.now.stays = block_stays;
             }
-            let texts = quoted_texts(&piece.text).join(" ").to_lowercase();
-            let sets_path = texts.contains("alter ") && texts.contains("search_path");
-            let revokes = texts.contains("revoke ")
-                && ["function", "routine"]
-                    .iter()
-                    .any(|kind| texts.contains(kind));
-            for f in self.functions.iter_mut().filter(|f| !f.dropped) {
-                if !block.may_pick_from(&f.name.0) {
-                    continue;
-                }
-                if sets_path && f.path == Path::Open {
-                    f.path = Path::Unsure;
-                }
-                f.rights_unsure |= revokes;
+            if runs.is_empty() && block_stays && self.now.in_series {
+                self.run_built(statement, in_supabase);
             }
         }
     }
 
-    fn create(&mut self, stmt: &Stmt<'_>, i: usize, definition: &SqlStatement, file: &str) {
-        let i = stmt.words(i, &["OR", "REPLACE"]).unwrap_or(i);
+    /// Apply a statement of a block, and remember it for the functions that it closes.
+    fn apply_in_block(&mut self, statement: &SqlStatement) {
+        let outside = self.roles.outside();
+        let open = |access: &Self| -> Vec<bool> {
+            let listed = access.exposed.listed.as_ref();
+            let all = access.functions.iter();
+            all.map(|f| access.reach_of(f, listed, &outside) != Reach::No)
+                .collect()
+        };
+        let before = open(self);
+        self.apply(statement);
+        let after = open(self);
+        let place = format!("{}:{}", self.now.file, statement.line);
+        for (i, f) in self.functions.iter_mut().enumerate() {
+            if before.get(i) == Some(&true) && !after[i] {
+                f.closed_by = Some(place.clone());
+            }
+        }
+        let text = statement.text.to_ascii_lowercase();
+        if text.starts_with("alter default") && self.now.surely_runs() {
+            self.defaults.in_block = Some(place);
+        }
+    }
+
+    /// A statement that a loop builds for functions it picks at run time.
+    fn run_built(&mut self, statement: &DoStatement, in_supabase: bool) {
+        let texts = literals(&statement.text).join(" ").to_lowercase();
+        let sets_path = texts.contains("alter ") && texts.contains("search_path");
+        let kinds = ["function", "routine"];
+        let revokes = texts.contains("revoke ") && kinds.iter().any(|kind| texts.contains(kind));
+        if !(sets_path || revokes) || statement.rows(in_supabase) == Rows::Unknown {
+            return;
+        }
+        let header = statement.looped_over().unwrap_or_default();
+        for f in self.functions.iter_mut().filter(|f| !f.dropped) {
+            if !may_pick_from(header, &f.name.0) {
+                continue;
+            }
+            if sets_path && f.path == Path::Open {
+                f.path = Path::Unsure;
+            }
+            if revokes {
+                f.rights_unsure = Some(Unsure::Loop);
+            }
+        }
+    }
+
+    fn create(&mut self, stmt: &Stmt<'_>, i: usize, definition: &SqlStatement) {
+        let replaces = stmt.words(i, &["OR", "REPLACE"]);
+        let i = replaces.unwrap_or(i);
         let (mut kind, i) = if let Some(i) = stmt.words(i, &["FUNCTION"]) {
             (Kind::Function, i)
         } else if let Some(i) = stmt.words(i, &["PROCEDURE"]) {
@@ -581,7 +675,7 @@ impl FunctionAccess {
         } else {
             return;
         };
-        let Some((name, arity, after)) = stmt.routine(i) else {
+        let Some((name, types, after)) = stmt.routine(i) else {
             return;
         };
         let body = first_dollar_quote_start(stmt.raw, after).unwrap_or(stmt.raw.len());
@@ -589,65 +683,70 @@ impl FunctionAccess {
         if matches!(returned.as_deref(), Some("trigger" | "event_trigger")) {
             kind = Kind::Trigger;
         }
-        let returns_boolean = matches!(returned.as_deref(), Some("boolean" | "bool"));
-        let returns_nothing = returned.as_deref() == Some("void");
         let options = Options::read(&stmt.raw[after..]);
-        let definer = options.definer == Some(true);
-        let path = options.path.unwrap_or(Path::Open);
-        let arity = arity.unwrap_or(0);
-
-        if let Some(known) = self
-            .functions
-            .iter_mut()
-            .find(|f| !f.dropped && f.name == name && f.arity == arity)
-        {
-            // The same function again: it keeps the rights it has.
-            known.file = file.to_string();
-            known.definition = definition.clone();
-            known.kind = kind;
-            known.returns_boolean = returns_boolean;
-            known.returns_nothing = returns_nothing;
-            known.definer = definer;
-            known.invoker_by = None;
-            known.path = path;
-            known.path_by = None;
-        } else {
-            let mut granted = self.defaults.everywhere.clone();
-            granted.extend(
-                self.defaults
-                    .by_schema
-                    .get(&name.0)
-                    .into_iter()
-                    .flatten()
-                    .cloned(),
-            );
-            let platform = if name.0 == PLATFORM_SCHEMA {
-                self.defaults.platform.clone()
-            } else {
-                BTreeSet::new()
-            };
-            self.functions.push(Function {
-                file: file.to_string(),
-                definition: definition.clone(),
-                name: name.clone(),
-                arity,
-                kind,
-                returns_boolean,
-                returns_nothing,
-                definer,
-                invoker_by: None,
-                path,
-                path_by: None,
-                closed_by: self.defaults.in_block.clone(),
-                rights_unsure: false,
-                dropped: false,
-                granted,
-                default_right: self.defaults.public,
-                platform,
-            });
+        let types = types.unwrap_or_default();
+        let is_same = |f: &Function| !f.dropped && f.name == name && f.types == types;
+        let known = self.functions.iter().rfind(|f| is_same(f)).cloned();
+        let mut new = known.clone().unwrap_or_else(|| self.new_function(&name));
+        // The same function again keeps the rights it has.
+        new.file.clone_from(&self.now.file);
+        new.definition = definition.clone();
+        new.types.clone_from(&types);
+        new.kind = kind;
+        new.returns_boolean = matches!(returned.as_deref(), Some("boolean" | "bool"));
+        new.returns_nothing = returned.as_deref() == Some("void");
+        new.definer = options.definer == Some(true);
+        new.invoker_by = None;
+        new.path = options.path.unwrap_or(Path::Open);
+        new.path_by = None;
+        // A definition that may not have run stands beside the one before it.
+        for f in self.functions.iter_mut().filter(|f| is_same(f)) {
+            f.dropped = self.now.closes(f);
         }
-        for (arity, change) in self.held.remove(&name).unwrap_or_default() {
-            self.change_named(&name, arity, &change);
+        self.functions.push(new);
+        let held = self.held.remove(&name).unwrap_or_default();
+        for one in held {
+            let types = one.types.as_deref();
+            if one.loose {
+                // Nobody knows whether it ran before or after this.
+                for i in self.meant(&name, types) {
+                    self.functions[i].rights_unsure = Some(Unsure::LooseFile);
+                }
+            } else if one.change.grant || (known.is_none() && replaces.is_some()) {
+                // A revoke before a plain `CREATE FUNCTION` was about a function that is gone.
+                self.change_named(&name, types, &one.change);
+            }
+        }
+    }
+
+    /// A function with the rights that a new one gets.
+    fn new_function(&self, name: &Name) -> Function {
+        let mut granted = self.defaults.everywhere.clone();
+        let in_schema = self.defaults.by_schema.get(&name.0);
+        granted.extend(in_schema.into_iter().flatten().cloned());
+        let platform = if name.0 == PLATFORM_SCHEMA {
+            self.defaults.platform.clone()
+        } else {
+            BTreeSet::new()
+        };
+        Function {
+            file: String::new(),
+            definition: at_line(String::new(), 0),
+            name: name.clone(),
+            types: Vec::new(),
+            kind: Kind::Function,
+            returns_boolean: false,
+            returns_nothing: false,
+            definer: false,
+            invoker_by: None,
+            path: Path::Open,
+            path_by: None,
+            closed_by: self.defaults.in_block.clone(),
+            rights_unsure: None,
+            dropped: false,
+            granted,
+            default_right: self.defaults.public,
+            platform,
         }
     }
 
@@ -656,28 +755,39 @@ impl FunctionAccess {
             return;
         };
         let i = stmt.words(i, &["IF", "EXISTS"]).unwrap_or(i);
-        for (name, arity) in stmt.routines(i).0 {
-            for f in self.exactly(&name, arity) {
-                f.dropped = true;
+        for (name, types) in stmt.routines(i).0 {
+            for i in self.meant(&name, types.as_deref()) {
+                self.functions[i].dropped = self.now.closes(&self.functions[i]);
+            }
+            // What was said about it before is over.
+            if let Some(held) = self.held.get_mut(&name).filter(|_| self.now.surely_runs()) {
+                held.retain(|one| one.change.grant || one.loose);
             }
         }
     }
 
-    /// The living functions of that name, and with that number of input parameters when the
-    /// statement lists them. An `IF EXISTS` for an overload that is gone means no other one.
-    fn exactly(
-        &mut self,
-        name: &Name,
-        arity: Option<usize>,
-    ) -> impl Iterator<Item = &mut Function> {
-        let name = name.clone();
-        self.functions.iter_mut().filter(move |f| {
-            !f.dropped && f.name == name && arity.is_none_or(|count| count == f.arity)
-        })
+    /// The living functions that a statement means: those with exactly these types, or the only one
+    /// of that name when it lists none.
+    fn meant(&self, name: &Name, types: Option<&[String]>) -> Vec<usize> {
+        let living = |i: &usize| {
+            let f = &self.functions[*i];
+            !f.dropped && f.name == *name && types.is_none_or(|types| f.types == types)
+        };
+        let found: Vec<usize> = (0..self.functions.len()).filter(living).collect();
+        let first = found.first().map(|i| &self.functions[*i].types);
+        // PostgreSQL refuses a name alone when it has overloads.
+        if found
+            .iter()
+            .all(|i| Some(&self.functions[*i].types) == first)
+        {
+            found
+        } else {
+            Vec::new()
+        }
     }
 
     fn alter_function(&mut self, stmt: &Stmt<'_>, i: usize, place: &str) {
-        let Some((name, arity, after)) = stmt.routine_word(i).and_then(|i| stmt.routine(i)) else {
+        let Some((name, types, after)) = stmt.routine_word(i).and_then(|i| stmt.routine(i)) else {
             return;
         };
         let renamed = if let Some(i) = stmt.words(after, &["SET", "SCHEMA"]) {
@@ -687,14 +797,33 @@ impl FunctionAccess {
         } else {
             None
         };
+        let meant = self.meant(&name, types.as_deref());
         if let Some(renamed) = renamed {
-            for f in self.named(&name, arity) {
-                f.name = renamed.clone();
+            for i in meant {
+                let mut moved = self.functions[i].clone();
+                moved.name = renamed.clone();
+                if self.now.closes(&self.functions[i]) {
+                    self.functions[i] = moved;
+                } else {
+                    // It may stand under both names.
+                    self.functions.push(moved);
+                }
             }
             return;
         }
-        let options = Options::read(&stmt.raw[after..]);
-        for f in self.exactly(&name, arity) {
+        let mut options = Options::read(&stmt.raw[after..]);
+        // `"$user"` stands for whoever runs it, which is no schema that somebody chose.
+        let text: String = stmt.raw[after..].iter().collect();
+        if options.path == Some(Path::Fixed) && text.contains("$user") {
+            options.path = Some(Path::Open);
+        }
+        for i in meant {
+            let f = &mut self.functions[i];
+            let closes = self.now.closes(f);
+            let options = Options {
+                definer: options.definer.filter(|definer| *definer || closes),
+                path: options.path.filter(|path| *path == Path::Open || closes),
+            };
             match options.definer {
                 Some(false) if f.definer => f.invoker_by = Some(place.to_string()),
                 Some(true) => f.invoker_by = None,
@@ -716,8 +845,14 @@ impl FunctionAccess {
         let for_role = stmt
             .words(i, &["FOR", "ROLE"])
             .or_else(|| stmt.words(i, &["FOR", "USER"]));
+        // The migrations run as `postgres`: the defaults of another role are not theirs.
+        let mut ours = true;
         if let Some(after) = for_role {
-            i = stmt.names(after).1;
+            let owners;
+            (owners, i) = stmt.names(after);
+            ours = owners
+                .iter()
+                .any(|o| matches!(o.as_str(), "postgres" | "current_user" | "session_user"));
         }
         let mut schemas = Vec::new();
         if let Some(after) = stmt.words(i, &["IN", "SCHEMA"]) {
@@ -732,9 +867,13 @@ impl FunctionAccess {
         else {
             return;
         };
-        let Some(change) = stmt.broad_roles(i, grant) else {
+        let Some(change) = stmt.change(i, grant) else {
             return;
         };
+        let surely_ours = ours && self.now.surely_runs();
+        if !(grant || surely_ours) {
+            return;
+        }
         if schemas.is_empty() {
             if change.roles.contains("public") {
                 self.defaults.public = grant;
@@ -772,10 +911,10 @@ impl FunctionAccess {
             .find_map(|word| stmt.words(i, &["ALL", word, "IN", "SCHEMA"]));
         if let Some(i) = whole_schema {
             let (schemas, i) = stmt.names(i);
-            if let Some(change) = stmt.broad_roles(i, grant) {
-                for f in &mut self.functions {
-                    if schemas.contains(&f.name.0) {
-                        f.change(&change);
+            if let Some(change) = stmt.change(i, grant) {
+                for i in 0..self.functions.len() {
+                    if schemas.contains(&self.functions[i].name.0) {
+                        self.change_one(i, &change);
                     }
                 }
             }
@@ -785,40 +924,49 @@ impl FunctionAccess {
             return;
         };
         let (targets, i) = stmt.routines(i);
-        let Some(change) = stmt.broad_roles(i, grant) else {
+        let Some(change) = stmt.change(i, grant) else {
             return;
         };
-        for (name, arity) in targets {
-            if !self.change_named(&name, arity, &change) {
-                self.held
-                    .entry(name)
-                    .or_default()
-                    .push((arity, change.clone()));
+        for (name, types) in targets {
+            if !self.change_named(&name, types.as_deref(), &change) && (grant || self.now.stays) {
+                let held = self.held.entry(name).or_default();
+                held.push(Held {
+                    types,
+                    change: change.clone(),
+                    loose: !grant && !self.now.in_series,
+                });
             }
         }
     }
 
-    /// Apply `change` to the function(s) `name` means. `false` when there is none yet.
-    fn change_named(&mut self, name: &Name, arity: Option<usize>, change: &RightsChange) -> bool {
-        let targets = self.named(name, arity);
-        let any = !targets.is_empty();
-        for f in targets {
-            f.change(change);
+    /// Apply `change` to the function(s) a statement means. `false` when none fits yet. A `GRANT`
+    /// whose types fit none may be written in a way nobody knows here, so it reaches them all.
+    fn change_named(
+        &mut self,
+        name: &Name,
+        types: Option<&[String]>,
+        change: &RightsChange,
+    ) -> bool {
+        let mut meant = self.meant(name, types);
+        let fits = !meant.is_empty();
+        if !fits && change.grant {
+            meant = (0..self.functions.len())
+                .filter(|&i| !self.functions[i].dropped && self.functions[i].name == *name)
+                .collect();
         }
-        any
+        for i in meant {
+            self.change_one(i, change);
+        }
+        fits
     }
 
-    /// The living functions `name` means: the overload with `arity` input parameters, or every
-    /// overload when no list was written or none matches it.
-    fn named(&mut self, name: &Name, arity: Option<usize>) -> Vec<&mut Function> {
-        let exact = self
-            .functions
-            .iter()
-            .any(|f| !f.dropped && f.name == *name && Some(f.arity) == arity);
-        self.functions
-            .iter_mut()
-            .filter(|f| !f.dropped && f.name == *name && (!exact || Some(f.arity) == arity))
-            .collect()
+    fn change_one(&mut self, i: usize, change: &RightsChange) {
+        let f = &mut self.functions[i];
+        if change.grant || self.now.closes(f) {
+            f.change(change);
+        } else if self.now.stays {
+            f.rights_unsure = Some(Unsure::LooseFile);
+        }
     }
 }
 
@@ -897,6 +1045,15 @@ impl Options {
     }
 }
 
+/// A statement that a block runs, with the line it stands on.
+fn at_line(text: String, line: usize) -> SqlStatement {
+    SqlStatement {
+        text,
+        line,
+        end_line: line,
+    }
+}
+
 /// One statement, as written and upper-cased for keywords.
 pub(super) struct Stmt<'a> {
     pub(super) raw: &'a [char],
@@ -929,16 +1086,30 @@ impl Stmt<'_> {
         Some((grant, self.words(i, &["ON"])?))
     }
 
-    /// `TO|FROM role, ...`: the broad roles among them, or `None` when there is none.
-    fn broad_roles(&self, i: usize, grant: bool) -> Option<RightsChange> {
+    /// `TO|FROM role, ...`, or `None` when there is none.
+    fn change(&self, i: usize, grant: bool) -> Option<RightsChange> {
         let i = self.words(i, &[if grant { "TO" } else { "FROM" }])?;
-        let roles: BTreeSet<String> = self
-            .names(i)
-            .0
-            .into_iter()
-            .filter(|role| BROAD_ROLES.contains(&role.as_str()))
-            .collect();
+        let roles: BTreeSet<String> = self.roles(i).into_iter().collect();
         (!roles.is_empty()).then_some(RightsChange { grant, roles })
+    }
+
+    /// A comma-separated list of roles, each with or without the old word `GROUP`.
+    pub(super) fn roles(&self, i: usize) -> Vec<String> {
+        let mut found = Vec::new();
+        let mut i = i;
+        loop {
+            i = self.words(i, &["GROUP"]).unwrap_or(i);
+            let Some((role, after)) = parse_ident(self.raw, i) else {
+                break;
+            };
+            found.push(role);
+            i = skip_ws(self.raw, after);
+            if self.raw.get(i) != Some(&',') {
+                break;
+            }
+            i += 1;
+        }
+        found
     }
 
     /// A comma-separated list of plain names.
@@ -955,25 +1126,28 @@ impl Stmt<'_> {
         (names, i)
     }
 
-    /// `[schema.]name[(parameters)]`: the name, how many input parameters are listed (`None`
-    /// without a list) and the index after it.
-    fn routine(&self, i: usize) -> Option<(Name, Option<usize>, usize)> {
+    /// `[schema.]name[(parameters)]`: the name, the types of the input parameters (`None` without a
+    /// list) and the index after it.
+    fn routine(&self, i: usize) -> Option<(Name, Types, usize)> {
         let (name, after) = parse_qualified_name(self.raw, i)?;
         let open = skip_ws(self.raw, after);
         match closing_paren(self.raw, open) {
             Some(close) => {
                 let inner: String = self.raw[open + 1..close].iter().collect();
-                let arity = input_parameters(&inner).len();
-                Some((name, Some(arity), skip_ws(self.raw, close + 1)))
+                Some((
+                    name,
+                    Some(input_types(&inner)),
+                    skip_ws(self.raw, close + 1),
+                ))
             }
             None => Some((name, None, open)),
         }
     }
 
-    fn routines(&self, mut i: usize) -> (Vec<(Name, Option<usize>)>, usize) {
+    fn routines(&self, mut i: usize) -> (Vec<(Name, Types)>, usize) {
         let mut found = Vec::new();
-        while let Some((name, arity, after)) = self.routine(i) {
-            found.push((name, arity));
+        while let Some((name, types, after)) = self.routine(i) {
+            found.push((name, types));
             i = after;
             if self.raw.get(i) != Some(&',') {
                 break;
@@ -1128,11 +1302,23 @@ pub(super) fn has_data_api(files: &[File]) -> bool {
     })
 }
 
-/// Whether a statement uses what only a Supabase or PostgREST database has.
+/// Whether a statement uses what only a Supabase or PostgREST database has: its function for the
+/// caller's id, or one of its roles. `authenticated` counts only where a role stands.
 fn names_the_data_api(text: &str) -> bool {
     let lower = text.to_ascii_lowercase();
+    let words: Vec<&str> = lower
+        .split(|c: char| !(c.is_alphanumeric() || c == '_'))
+        .filter(|word| !word.is_empty())
+        .collect();
+    let rights = ["grant", "revoke", "policy", "privileges"];
+    let about_rights = words.iter().any(|word| rights.contains(word));
     lower.contains("auth.uid(")
-        || lower
-            .split(|c: char| !(c.is_alphanumeric() || c == '_'))
-            .any(|word| matches!(word, "anon" | "service_role"))
+        || words.iter().enumerate().any(|(i, word)| match *word {
+            "anon" | "service_role" => true,
+            "authenticated" => {
+                let before = i.checked_sub(1).map(|i| words[i]);
+                about_rights && matches!(before, Some("to" | "from" | "public" | "group"))
+            }
+            _ => false,
+        })
 }

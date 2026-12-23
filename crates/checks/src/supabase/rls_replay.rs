@@ -2,8 +2,9 @@
 //! rights, a move to another schema, `DO` blocks and event triggers. The timeline replays them
 //! between the plain statements, in the same order.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
+use super::do_block::Rows;
 use super::function_access::Stmt;
 use super::rls_blocks::{AutoEnable, Block, Does, Reach, Step};
 use super::splitter::SqlStatement;
@@ -26,8 +27,10 @@ pub(super) struct Replay {
 impl Replay {
     /// A table that a `CREATE TABLE` makes: the rights it starts with, and what an event trigger
     /// does to it.
-    pub(super) fn on_new_table(&mut self, state: &mut TableState) {
-        self.on_known_table(state);
+    /// `is_new`: no `IF NOT EXISTS` leaves an older table in place.
+    pub(super) fn on_new_table(&mut self, state: &mut TableState, is_new: bool) {
+        let name = (state.schema.clone(), state.table.clone());
+        state.rights = self.rights.of_new_table(&name, is_new);
         let reach = self
             .triggers
             .values()
@@ -49,13 +52,58 @@ impl Replay {
     /// A table that another statement names first.
     pub(super) fn on_known_table(&mut self, state: &mut TableState) {
         let name = (state.schema.clone(), state.table.clone());
-        state.rights = self.rights.of_new_table(&name);
+        state.rights = self.rights.of_new_table(&name, false);
     }
 }
 
 impl Timeline {
+    /// Whether a statement that may never have run against this database changes anything. What it
+    /// takes away stays, unless the same file made it: then both ran or neither did.
+    pub(super) fn may_apply(
+        &mut self,
+        file: &str,
+        line: usize,
+        stays: bool,
+        stmt: &ParsedStmt,
+    ) -> bool {
+        let (schema, table) = match stmt {
+            ParsedStmt::CreateTable { schema, table, .. }
+            | ParsedStmt::DropTable { schema, table }
+            | ParsedStmt::AlterRls {
+                schema,
+                table,
+                enabled: true,
+            } => (schema, table),
+            ParsedStmt::RenameTable { schema, from, .. } => (schema, from),
+            _ => return true,
+        };
+        let Some(state) = self.tables.get_mut(&(schema.clone(), table.clone())) else {
+            return true;
+        };
+        let set_at = state.rls_established_at.as_ref();
+        if stays && set_at.unwrap_or(&state.created_at).file == file {
+            return true;
+        }
+        if stays && matches!(stmt, ParsedStmt::AlterRls { .. }) && !state.rls_enabled {
+            state.rls_unsure = Some(Location {
+                file: file.to_string(),
+                line,
+            });
+        }
+        false
+    }
+
+    /// Gives every table the roles that people outside are members of.
+    pub(super) fn settle_rights(&mut self) {
+        let through = self.replay.rights.through();
+        for state in self.tables.values_mut() {
+            state.rights.reach_through(&through);
+        }
+    }
+
     /// Replay a statement that [`super::sql_parse`] has no form for. Anything else is left alone.
-    pub(super) fn replay_other(&mut self, file: &str, definition: &SqlStatement) {
+    /// `closes`: it surely runs, so what it takes away is gone.
+    pub(super) fn replay_other(&mut self, file: &str, definition: &SqlStatement, closes: bool) {
         let raw: Vec<char> = definition.text.chars().collect();
         let upper: Vec<char> = raw.iter().map(|c| c.to_ascii_uppercase()).collect();
         let stmt = Stmt {
@@ -69,15 +117,26 @@ impl Timeline {
         let start = skip_ws(&upper, 0);
         let first = |words: &[&str]| stmt.words(start, words);
         if first(&["DO"]).is_some() {
-            if let Some(block) = Block::read(&definition.text) {
-                self.run_block(&block, at);
+            let schemas: BTreeSet<String> = self.tables.keys().map(|(s, _)| s.clone()).collect();
+            let schemas: Vec<String> = schemas.into_iter().collect();
+            let in_supabase = file.split('/').any(|folder| folder == "supabase");
+            if let Some(block) = Block::read(&definition.text, in_supabase, &schemas) {
+                self.run_block(&block, closes, at);
             }
         } else if first(&["GRANT"]).is_some()
             || first(&["REVOKE"]).is_some()
             || first(&["ALTER", "DEFAULT", "PRIVILEGES"]).is_some()
+            || ["ROLE", "USER", "GROUP"]
+                .iter()
+                .any(|kind| first(&["CREATE", kind]).is_some())
+            || first(&["ALTER", "GROUP"]).is_some()
         {
-            let tables = self.tables.iter_mut().map(|(k, t)| (k, &mut t.rights));
-            self.replay.rights.apply(&stmt, &at(0), tables);
+            self.change_rights(&stmt, closes, &at(0));
+        } else if !closes {
+            // The rest moves or drops tables, or switches Row Level Security on for new ones.
+            if first(&["CREATE"]).is_none() {
+                self.event_trigger(&stmt, start, &definition.text);
+            }
         } else if let Some(i) = first(&["ALTER", "TABLE"]) {
             self.move_table(&stmt, i);
         } else if let Some(i) = first(&["DROP", "SCHEMA"]) {
@@ -88,6 +147,11 @@ impl Timeline {
         } else {
             self.event_trigger(&stmt, start, &definition.text);
         }
+    }
+
+    fn change_rights(&mut self, stmt: &Stmt<'_>, closes: bool, at: &Location) {
+        let tables = self.tables.iter_mut().map(|(k, t)| (k, &mut t.rights));
+        self.replay.rights.apply(stmt, closes, at, tables);
     }
 
     /// `ALTER TABLE name SET SCHEMA other`.
@@ -155,13 +219,37 @@ impl Timeline {
         }
     }
 
-    fn run_block(&mut self, block: &Block, at: impl Fn(usize) -> Location) {
+    fn run_block(&mut self, block: &Block, closes: bool, at: impl Fn(usize) -> Location) {
         for step in &block.steps {
             match step {
-                Step::Plain { stmt, sure, line } => self.run_plain(stmt, *sure, &at(*line)),
-                Step::Built { does, schema, line } => {
+                Step::Plain { stmt, sure, line } => {
+                    self.run_plain(stmt, *sure && closes, &at(*line));
+                }
+                Step::Rights { text, line } => {
+                    let raw: Vec<char> = text.chars().collect();
+                    let upper: Vec<char> = raw.iter().map(|c| c.to_ascii_uppercase()).collect();
+                    let stmt = Stmt {
+                        raw: &raw,
+                        upper: &upper,
+                    };
+                    self.change_rights(&stmt, closes, &at(*line));
+                }
+                Step::Built {
+                    does,
+                    schema,
+                    header,
+                    rows,
+                    line,
+                } => {
+                    if *does == Does::Enable && (*rows == Rows::Unknown || !closes) {
+                        continue;
+                    }
                     for (name, state) in &mut self.tables {
-                        let reach = block.reaches(schema.as_deref(), &name.0, &name.1);
+                        let reach = block.reaches(header, schema.as_deref(), &name.0, &name.1);
+                        let reach = match reach {
+                            Reach::Sure if *rows != Rows::All => Reach::Unsure,
+                            reach => reach,
+                        };
                         change(state, *does, reach, &at(*line));
                     }
                 }
@@ -183,7 +271,7 @@ impl Timeline {
         };
         match stmt {
             ParsedStmt::AlterRls { enabled, .. } if !sure => {
-                if state.rls_enabled != *enabled {
+                if state.rls_enabled && !enabled {
                     state.rls_enabled = false;
                     state.rls_unsure = Some(at.clone());
                 }

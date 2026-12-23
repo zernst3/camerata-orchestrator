@@ -16,7 +16,7 @@
 
 use std::collections::BTreeMap;
 
-use super::replay_files::undo_starts_at;
+use super::replay_files::{series, stays, undo_starts_at};
 use super::rls_replay::Replay;
 use super::splitter::split_statements;
 use super::sql_parse::{classify_statements, ParsedStmt};
@@ -344,18 +344,29 @@ fn fold(
 }
 
 fn fold_file(timeline: &mut Timeline, path: &str, content: &str) {
-    fold_until(timeline, path, content, undo_starts_at(path, content));
+    let undo_from = undo_starts_at(path, content);
+    fold_until(timeline, path, content, undo_from, true);
 }
 
-fn fold_until(timeline: &mut Timeline, path: &str, content: &str, undo_from: Option<usize>) {
-    for stmt in split_statements(content) {
+/// `in_series`: the file belongs to a series of migrations, so what it takes away is gone.
+fn fold_until(
+    timeline: &mut Timeline,
+    path: &str,
+    content: &str,
+    undo_from: Option<usize>,
+    in_series: bool,
+) {
+    let statements = split_statements(content);
+    for (stmt, stays) in statements.iter().zip(stays(&statements)) {
         if undo_from.is_some_and(|line| stmt.line >= line) {
             break;
         }
         for parsed in classify_statements(&stmt.text) {
-            apply_statement(timeline, path, stmt.line, parsed);
+            if (in_series && stays) || timeline.may_apply(path, stmt.line, stays, &parsed) {
+                apply_statement(timeline, path, stmt.line, parsed);
+            }
         }
-        timeline.replay_other(path, &stmt);
+        timeline.replay_other(path, stmt, in_series && stays);
     }
 }
 
@@ -365,8 +376,10 @@ pub(super) fn replay(files: &[&(String, String)], undo: bool) -> Timeline {
     let mut timeline = Timeline::default();
     for (path, content) in files {
         let undo_from = undo_starts_at(path, content).filter(|_| !undo);
-        fold_until(&mut timeline, path, content, undo_from);
+        let in_series = series(path).is_some();
+        fold_until(&mut timeline, path, content, undo_from, in_series);
     }
+    timeline.settle_rights();
     timeline
 }
 
@@ -393,7 +406,7 @@ pub(super) fn apply_statement(timeline: &mut Timeline, file: &str, line: usize, 
                 repo_created: true, // This replay IS the CREATE TABLE for this identity.
                 ..TableState::new(schema, table, loc())
             };
-            timeline.replay.on_new_table(&mut state);
+            timeline.replay.on_new_table(&mut state, !if_not_exists);
             // Created twice without a drop: the declarative schema repeats what the migrations
             // made, and says nothing about the rights they changed.
             if let Some(known) = timeline.tables.get(&key) {

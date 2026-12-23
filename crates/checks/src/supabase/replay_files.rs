@@ -1,53 +1,109 @@
 //! Which `.sql` files describe the database, and in which order they ran.
 //!
-//! A rollback, a test, a seed and a script for the local database are SQL too, but production never
-//! runs them, so nothing in them counts for or against a table or a function.
+//! Three kinds of file are told apart, by the conventions of the tools and never by a word in a name:
+//!
+//! - A file of a series of migrations ([`series`]) runs against production.
+//! - A side file ([`describes_the_database`] says no) undoes a migration or belongs to a test or to
+//!   the local database. Production never runs it.
+//! - Any other file may run or not. What it opens counts. What it takes away does not.
 
 use std::cmp::Ordering;
 
-/// Folders whose files never run as a migration.
-const SIDE_FOLDERS: &[&str] = &[
-    "rollback",
-    "rollbacks",
-    "down",
-    "undo",
-    "revert",
-    "test",
-    "tests",
-    "__tests__",
-    "spec",
-    "fixtures",
-    "seed",
-    "seeds",
-    "local",
-    "dev",
-];
+use super::splitter::SqlStatement;
+use super::sql_parse::match_kw_seq;
 
-/// Words in a file name that say the same, outside a folder of migrations.
-const SIDE_WORDS: &[&str] = &[
-    "rollback", "down", "undo", "revert", "test", "tests", "seed", "seeds", "local", "dev",
-];
+const SERIES: &[&str] = &["migrations", "migration", "drizzle"];
 
-/// Whether what `path` holds describes the database. A file directly in a folder of migrations runs
-/// whatever its name says, so only the ending that marks an undo file takes it out.
+/// Whether what `path` holds may describe the database. Only the marks that a tool gives its undo,
+/// test and seed files take one out.
 pub(super) fn describes_the_database(path: &str) -> bool {
     let lower = path.to_ascii_lowercase();
     let mut folders: Vec<&str> = lower.split('/').collect();
     let file = folders.pop().unwrap_or_default();
-    if is_undo_file(file) {
-        return false;
+    let pair = |a: &str, b: &str| folders.windows(2).any(|two| two == [a, b]);
+    let undoes = is_undo_file(file)
+        || folders
+            .iter()
+            .any(|f| matches!(*f, "rollback" | "rollbacks"))
+        || SERIES.iter().any(|series| pair(series, "down"));
+    let tests =
+        pair("supabase", "tests") || folders.contains(&"__tests__") || file.ends_with(".test.sql");
+    let seeds =
+        pair("supabase", "seeds") || (folders.last() == Some(&"supabase") && file == "seed.sql");
+    !(undoes || tests || seeds)
+}
+
+/// The series of migrations that a file belongs to, as the folder that holds it. `None` for a file
+/// that no tool is known to run.
+pub(super) fn series(path: &str) -> Option<String> {
+    if !describes_the_database(path) {
+        return None;
     }
-    if folders
-        .last()
-        .is_some_and(|f| matches!(*f, "migrations" | "migration"))
+    let folders: Vec<&str> = path.split('/').collect();
+    let (file, folders) = folders.split_last()?;
+    let lower = |i: usize| folders.get(i).map(|f| f.to_ascii_lowercase());
+    let last = folders.len().checked_sub(1)?;
+    let upto = |i: usize| Some(folders[..=i].iter().map(|f| format!("{f}/")).collect());
+    let is_series = |i: usize| lower(i).is_some_and(|f| SERIES.contains(&f.as_str()));
+    if last > 0
+        && lower(last - 1).as_deref() == Some("supabase")
+        && matches!(lower(last).as_deref(), Some("migrations" | "schemas"))
     {
-        return true;
+        return upto(last - 1);
     }
-    let stem = file.strip_suffix(".sql").unwrap_or(file);
-    !folders.iter().any(|f| SIDE_FOLDERS.contains(f))
-        && !stem
-            .split(|c: char| !c.is_alphanumeric())
-            .any(|word| SIDE_WORDS.contains(&word))
+    if is_series(last) {
+        return upto(last);
+    }
+    // Prisma, Diesel and Hasura give each migration a folder of its own.
+    let own_folder = matches!(*file, "migration.sql" | "up.sql");
+    (last.saturating_sub(2)..last)
+        .rev()
+        .find(|&i| own_folder && is_series(i))
+        .and_then(upto)
+}
+
+/// `files` parted into those that may have run against one database: each series with every file
+/// that belongs to none.
+pub(super) fn by_series<'a>(files: &[&'a (String, String)]) -> Vec<Vec<&'a (String, String)>> {
+    let mut all: Vec<String> = files.iter().filter_map(|f| series(&f.0)).collect();
+    all.sort();
+    all.dedup();
+    if all.len() < 2 {
+        return vec![files.to_vec()];
+    }
+    all.iter()
+        .map(|one| {
+            let own = |f: &&&(String, String)| series(&f.0).is_none_or(|s| s == *one);
+            files.iter().filter(own).copied().collect()
+        })
+        .collect()
+}
+
+/// For each statement of a file whether it stays: not one before a `ROLLBACK`, and not one that
+/// finds its unqualified names in another schema than `public`.
+pub(super) fn stays(statements: &[SqlStatement]) -> Vec<bool> {
+    let upper = |s: &SqlStatement| -> Vec<char> { s.text.to_ascii_uppercase().chars().collect() };
+    let is_rollback = |s: &SqlStatement| {
+        let text = upper(s);
+        let plain = |word| match_kw_seq(&text, 0, &[word]).is_some();
+        (plain("ROLLBACK") && !s.text.to_ascii_lowercase().contains(" to ")) || plain("ABORT")
+    };
+    let undone = statements.iter().rposition(is_rollback).unwrap_or(0);
+    let mut elsewhere = false;
+    let mut found = Vec::with_capacity(statements.len());
+    for (i, statement) in statements.iter().enumerate() {
+        let lower = statement.text.to_ascii_lowercase();
+        let sets = lower.starts_with("set ") || lower.starts_with("select ");
+        if sets && lower.contains("search_path") {
+            let value = lower.split("search_path").nth(1).unwrap_or_default();
+            let mut names = value.split(|c: char| !(c.is_alphanumeric() || c == '_'));
+            let first = names.find(|w| !matches!(*w, "" | "to" | "false" | "true"));
+            elsewhere = !matches!(first, None | Some("public" | "default" | "pg_catalog"));
+        }
+        let named = lower.contains("public.") || lower.contains("\"public\"");
+        found.push(i >= undone && (!elsewhere || named));
+    }
+    found
 }
 
 fn is_undo_file(file: &str) -> bool {
@@ -142,6 +198,8 @@ mod tests {
             "db/migration/V2__rollback_local.sql",
             "db/schema.sql",
             "db/latest.sql",
+            "db/seed.sql",
+            "db/tests/undo_payment.sql",
             "supabase/schemas/devices.sql",
         ] {
             assert!(describes_the_database(path), "{path}");
@@ -149,10 +207,55 @@ mod tests {
         for path in [
             "supabase/migrations/1_x.down.sql",
             "supabase/migrations/down/1_x.sql",
+            "supabase/rollbacks/1_x.sql",
             "supabase/tests/a.sql",
-            "db/seed.sql",
+            "supabase/seed.sql",
         ] {
             assert!(!describes_the_database(path), "{path}");
         }
+    }
+
+    #[test]
+    fn a_series_is_the_folder_that_a_tool_runs() {
+        for (path, folder) in [
+            ("supabase/migrations/1.sql", Some("supabase/")),
+            (
+                "apps/web/supabase/schemas/a.sql",
+                Some("apps/web/supabase/"),
+            ),
+            ("db/migrations/1.sql", Some("db/migrations/")),
+            (
+                "prisma/migrations/1_a/migration.sql",
+                Some("prisma/migrations/"),
+            ),
+            (
+                "hasura/migrations/default/1_a/up.sql",
+                Some("hasura/migrations/"),
+            ),
+            ("drizzle/0001_a.sql", Some("drizzle/")),
+            ("supabase/migrations/archive/1.sql", None),
+            ("supabase/migrations/1.down.sql", None),
+            ("hasura/migrations/default/1_a/down.sql", None),
+            ("supabase/teardown.sql", None),
+            ("sql/001.sql", None),
+            ("a.sql", None),
+        ] {
+            assert_eq!(series(path).as_deref(), folder, "{path}");
+        }
+    }
+
+    #[test]
+    fn what_is_rolled_back_or_written_for_another_schema_does_not_stay() {
+        let of = |sql: &str| stays(&super::super::splitter::split_statements(sql));
+        assert_eq!(of("begin; a; rollback; b;"), [false, false, true, true]);
+        assert_eq!(of("a; rollback to x; b;"), [true, true, true]);
+        assert_eq!(
+            of("set search_path to app, public; drop table t; drop table public.t; reset x; set search_path = public; a;"),
+            [false, false, true, false, true, true]
+        );
+        assert_eq!(
+            of("select set_config('search_path', '', false); a;"),
+            [true, true]
+        );
     }
 }
