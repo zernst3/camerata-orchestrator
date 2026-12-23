@@ -29,9 +29,10 @@ pub struct Work {
     has_children: bool,
 }
 
-/// The output of a system tool; `None` when it could not run or found nothing.
-fn ask(program: &str, args: &[&str]) -> Option<String> {
-    let out = Command::new(program).args(args).output().ok()?;
+/// The output of a system tool; `None` when it could not run or found nothing. The caller names the
+/// program as a literal, so that the guard over model calls sees which programs this file starts.
+fn ask(tool: &mut Command) -> Option<String> {
+    let out = tool.output().ok()?;
     (out.status.success() && !out.stdout.is_empty())
         .then(|| String::from_utf8_lossy(&out.stdout).into_owned())
 }
@@ -41,7 +42,8 @@ fn ask(program: &str, args: &[&str]) -> Option<String> {
 pub fn listeners(addr: &str) -> Vec<Listener> {
     let port = addr.rsplit(':').next().unwrap_or_default();
     let tcp = format!("-iTCP:{port}");
-    let text = ask("lsof", &["-nP", &tcp, "-sTCP:LISTEN", "-Fpn"]).unwrap_or_default();
+    let text =
+        ask(Command::new("lsof").args(["-nP", &tcp, "-sTCP:LISTEN", "-Fpn"])).unwrap_or_default();
     let ours = addr
         .replace("0.0.0.0:", "*:")
         .replace("localhost:", "127.0.0.1:");
@@ -62,7 +64,7 @@ pub fn listeners(addr: &str) -> Vec<Listener> {
 
 /// The file a process runs: the first text file `lsof` lists for it.
 fn program_of(pid: u32) -> Option<PathBuf> {
-    let text = ask("lsof", &["-a", "-p", &pid.to_string(), "-d", "txt", "-Fn"])?;
+    let text = ask(Command::new("lsof").args(["-a", "-p", &pid.to_string(), "-d", "txt", "-Fn"]))?;
     text.lines()
         .find_map(|l| l.strip_prefix('n'))
         .map(PathBuf::from)
@@ -91,8 +93,8 @@ impl Listener {
     pub fn work(&self) -> Option<Work> {
         let pid = self.pid.to_string();
         Some(Work {
-            cpu: cpu_time(ask("ps", &["-o", "time=", "-p", &pid])?.trim())?,
-            has_children: ask("pgrep", &["-P", &pid]).is_some(),
+            cpu: cpu_time(ask(Command::new("ps").args(["-o", "time=", "-p", &pid]))?.trim())?,
+            has_children: ask(Command::new("pgrep").args(["-P", &pid])).is_some(),
         })
     }
 
@@ -151,7 +153,7 @@ fn is_this_app_or_above(pid: u32) -> bool {
         if at == pid {
             return true;
         }
-        let above = ask("ps", &["-o", "ppid=", "-p", &at.to_string()]);
+        let above = ask(Command::new("ps").args(["-o", "ppid=", "-p", &at.to_string()]));
         match above.and_then(|text| text.trim().parse().ok()) {
             Some(parent) => at = parent,
             None => return true,
