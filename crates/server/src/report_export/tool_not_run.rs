@@ -10,7 +10,7 @@ use std::collections::BTreeSet;
 
 use crate::ai_audit::FailedPass;
 use crate::onboard::CoverageNote;
-use crate::scan_ledger::ScanLedger;
+use crate::scan_ledger::{RuleTier, ScanLedger};
 use camerata_api_types::not_checked::{is_not_reviewed_row, NOT_REVIEWED_PREFIX};
 
 /// A tool's name, the label its pass is stored under (`pass_label_for_tool`) and the name a
@@ -170,6 +170,9 @@ struct Line<'a> {
     /// Those of `rules` whose code a model read in the repo (#1772): the line never calls them
     /// "not reviewed" or "not run".
     read_by_model: BTreeSet<&'a str>,
+    /// The rules of the tool that a check of our own covered in the repo ([`covered_by_us_too`]),
+    /// on one line of the tool and the repo only.
+    also_ours: BTreeSet<&'a str>,
 }
 
 #[derive(PartialEq, Eq, Clone)]
@@ -211,7 +214,44 @@ fn line_of<'a>(pass: &'a FailedPass, ledger: &ScanLedger) -> Option<Line<'a>> {
         text,
         rules: BTreeSet::from([rule]),
         read_by_model: read.then_some(rule).into_iter().collect(),
+        also_ours: BTreeSet::new(),
     })
+}
+
+/// Whether `tool` is handed `rule` although a check of our own covers it too. Only Semgrep's own
+/// rule files overlap with our checks: `every_rule_with_two_automatic_checks_is_known` reads the
+/// whole library and fails when another tool does.
+fn also_checked_by_us(tool: &str, rule: &str) -> bool {
+    tool == "semgrep" && crate::mechanical_gate::semgrep_covered_rule_ids().contains(rule)
+}
+
+/// The rules of `tool` that a check of our own ran for on `repo`. They read as checked there, and
+/// nothing but the tool's line says that its half of the check is missing.
+fn covered_by_us_too<'a>(tool: &str, repo: &str, ledger: &'a ScanLedger) -> BTreeSet<&'a str> {
+    ledger
+        .rules()
+        .filter(|e| {
+            e.ran
+                && matches!(e.tier, RuleTier::Deterministic | RuleTier::Architectural)
+                // A disclosure about the whole scan names every repo (`repo_for_disclosure`).
+                && (e.repo.is_empty() || repo.split(", ").any(|r| r == e.repo))
+                && also_checked_by_us(tool, &e.rule_id)
+        })
+        .map(|e| e.rule_id.as_str())
+        .collect()
+}
+
+/// "A", "A and B" or "A, B and C".
+fn joined(names: &[String]) -> String {
+    match names.split_last() {
+        Some((last, rest)) if !rest.is_empty() => format!("{} and {last}", rest.join(", ")),
+        _ => names.concat(),
+    }
+}
+
+/// Every one of `rules`, joined.
+fn all_named(rules: &BTreeSet<&str>) -> String {
+    joined(&rules.iter().map(|r| (*r).to_string()).collect::<Vec<_>>())
 }
 
 /// "A", "A and B", "A, B and C", or the first [`MAX_RULES_NAMED`] and how many more there are.
@@ -228,18 +268,40 @@ fn named(rules: &BTreeSet<&str>) -> String {
             crate::xlsx_export::vocabulary::NOT_CHECKED
         ));
     }
-    match names.split_last() {
-        Some((last, rest)) if !rest.is_empty() => format!("{} and {last}", rest.join(", ")),
-        _ => names.concat(),
-    }
+    joined(&names)
+}
+
+fn count_of(rules: &BTreeSet<&str>) -> String {
+    let n = rules.len();
+    format!("{n} {}", if n == 1 { "rule" } else { "rules" })
 }
 
 impl Line<'_> {
+    /// What the client has to know about the rules that read as checked: this tool's half of the
+    /// check is missing.
+    fn half_missing(&self) -> String {
+        if self.also_ours.is_empty() {
+            return String::new();
+        }
+        format!(
+            " Another automatic check ran for {}: what only {} would have found there is not in \
+             this report.",
+            all_named(&self.also_ours),
+            self.name
+        )
+    }
+
     fn print(&self) -> String {
         let Self { name, repo, .. } = self;
-        let n = self.rules.len();
-        let rules = named(&self.rules);
-        let count = format!("{n} {}", if n == 1 { "rule" } else { "rules" });
+        let half = self.half_missing();
+        // With rules another check covered the list is whole: the Not checked sheet, where a
+        // long list goes on, does not hold those.
+        let (count, rules) = if half.is_empty() {
+            (count_of(&self.rules), named(&self.rules))
+        } else {
+            let all = self.rules.union(&self.also_ours).copied().collect();
+            (count_of(&all), all_named(&all))
+        };
         let read = if self.read_by_model.is_empty() {
             String::new()
         } else {
@@ -249,7 +311,7 @@ impl Line<'_> {
             Text::DidNotRun(why, false) => {
                 format!(
                     "The {name} check did not run on {repo}: {why}. It covers {count}: \
-                     {rules}.{read}"
+                     {rules}.{read}{half}"
                 )
             }
             Text::DidNotRun(why, true) => {
@@ -263,7 +325,10 @@ impl Line<'_> {
                      {rules}.{read}"
                 )
             }
-            Text::Row(text) => format!("The {name} check on {repo}, {rules}: {text}"),
+            Text::Row(text) => {
+                let rules = named(&self.rules);
+                format!("The {name} check on {repo}, {rules}: {text}{half}")
+            }
         }
     }
 }
@@ -276,8 +341,9 @@ pub(crate) struct ToolLines<'a> {
 }
 
 impl<'a> ToolLines<'a> {
-    /// `ledger` says for which of the rules a model read the code all the same.
-    pub(crate) fn of(passes: &'a [FailedPass], ledger: &ScanLedger) -> Self {
+    /// `ledger` says for which of the rules a model read the code all the same, and which rules of
+    /// the tool a check of our own covered.
+    pub(crate) fn of(passes: &'a [FailedPass], ledger: &'a ScanLedger) -> Self {
         let mut out = Self {
             lines: Vec::new(),
             others: Vec::new(),
@@ -299,7 +365,26 @@ impl<'a> ToolLines<'a> {
                 None => out.lines.push(line),
             }
         }
+        out.add_rules_covered_by_us_too(ledger);
         out
+    }
+
+    /// Name them once for each tool and repo: on the line that says the tool did not run, or on
+    /// the first about the two when there is none.
+    fn add_rules_covered_by_us_too(&mut self, ledger: &'a ScanLedger) {
+        let pairs: BTreeSet<(&str, &str)> = self.lines.iter().map(|l| (l.tool, l.repo)).collect();
+        for (tool, repo) in pairs {
+            let mut of_pair: Vec<&mut Line> = self
+                .lines
+                .iter_mut()
+                .filter(|l| l.tool == tool && l.repo == repo)
+                .collect();
+            let at = of_pair
+                .iter()
+                .position(|l| matches!(l.text, Text::DidNotRun(_, false)))
+                .unwrap_or(0);
+            of_pair[at].also_ours = covered_by_us_too(tool, repo, ledger);
+        }
     }
 
     pub(crate) fn print(&self) -> Vec<String> {
@@ -389,6 +474,72 @@ mod tests {
         assert_eq!(
             client_reason("the eslint preview pass did not run: ").as_str(),
             "The ESLint check did not run: it could not run on this repo."
+        );
+    }
+
+    /// [`also_checked_by_us`] knows every rule of the library that has a check of ours and is
+    /// handed to an outside tool as well: a new one it does not know would go missing from the
+    /// tool's line without a word.
+    #[tokio::test]
+    async fn every_rule_with_two_automatic_checks_is_known() {
+        let (corpus, errors) =
+            camerata_rules::load_corpus_lenient(&camerata_rules::corpus_path()).await;
+        assert!(errors.is_empty(), "{errors:?}");
+        let ours = camerata_checks::arch_checker::all_checker_rule_ids();
+        let mut both = 0;
+        for rule in corpus.iter() {
+            let id = rule.id.0.as_str();
+            let Some(tool) = crate::scan_tools::tool_for_rule(rule) else {
+                continue;
+            };
+            if ours.contains(id) || crate::onboard::AUDIT_RULES.contains(&id) {
+                both += 1;
+                assert!(
+                    also_checked_by_us(tool.name(), id),
+                    "{id} has a check of ours and one of {}",
+                    tool.name()
+                );
+            }
+        }
+        assert!(both >= 4, "the library has such rules: {both}");
+    }
+
+    #[test]
+    fn a_tool_with_findings_from_another_check_only_still_names_the_other_rules() {
+        let mut ledger = ScanLedger::default();
+        let ours = RuleTier::Deterministic;
+        for (repo, rule, ran) in [
+            ("acme/web", "SEC-NO-RAW-SQL-CONCAT-1", true),
+            // Our own check did not run here, this one is on another repo and Semgrep has no
+            // check for the last one.
+            ("acme/web", "SEC-NO-DISABLED-TLS-1", false),
+            ("acme/api", "SEC-NO-HARDCODED-SECRETS-1", true),
+            ("acme/web", "SEC-NO-PRIVATE-KEY-1", true),
+        ] {
+            ledger.record_rule(repo, rule, ours, ran, None, 3, 0);
+        }
+        let row = camerata_api_types::not_checked::not_reviewed_with_findings_from_other_checks(
+            "commodity taint pass",
+            1,
+        );
+        let passes = [FailedPass {
+            repo: "acme/web".into(),
+            pass: "commodity taint pass".into(),
+            reason: format!("SEC-NO-COMMAND-INJECTION-1: {row}"),
+            files_not_reviewed: 0,
+            class: crate::ai_audit::FailureClass::Content,
+            files: Vec::new(),
+            attempts: Vec::new(),
+            scope_note: true,
+        }];
+        assert_eq!(
+            ToolLines::of(&passes, &ledger).print(),
+            vec![format!(
+                "The Semgrep check on acme/web, SEC-NO-COMMAND-INJECTION-1: {} Another automatic \
+                 check ran for SEC-NO-RAW-SQL-CONCAT-1: what only Semgrep would have found there \
+                 is not in this report.",
+                client_reason(&row)
+            )]
         );
     }
 

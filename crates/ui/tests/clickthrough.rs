@@ -171,6 +171,11 @@ mod framework_refs_detail;
 #[path = "clickthrough/queue_replaced.rs"]
 mod queue_replaced;
 
+/// The Queue and Review over one decision store: a visit to Review, a server that goes away, a
+/// restart with a decision waiting.
+#[path = "clickthrough/queue_store.rs"]
+mod queue_store;
+
 /// #1137, round 2: bounded reading, keys after a decision, the jump into a closed group, Enter on
 /// a toolbar button, and the Tree at 10,000 more sites.
 #[path = "clickthrough/review_round2.rs"]

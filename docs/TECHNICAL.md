@@ -8413,7 +8413,7 @@ on a row with a stale decision waiting:
   The stacked view's checked cards are posted one by one (`post_rulings` in `site_detail.rs`,
   through the bridge's `decide_rows`) and say the count once at the end.
 - The Queue table (#1007) writes its decisions through the write-through bridge one site at a
-  time: `DecisionTransport::post` returns `Stored { id, replaced }` from the reply's `replaced`,
+  time, from the queue of the project (`DecisionQueue`): `DecisionTransport::post` returns `Stored { id, replaced }` from the reply's `replaced`,
   `sync_decisions` lists each stored key with it in `SyncOutcome.posted`, and the results screen
   keeps the keys whose record replaced one (`ReplacedKeys` in `crates/ui/src/cockpit/scan/wire.rs`).
   The table's undo bar (`with_replaced_note` in `findings_table.rs`) counts the rows its entry
@@ -11201,6 +11201,13 @@ client text where a client file is written: `client_reason` for one cell, `ToolL
 line for each tool, repo and reason with its rules. An unknown reason reads "it could not run on this
 repo"; the tool's own words never pass through (#1726).
 
+Four rules have two automatic checks: Semgrep's and one of our own. The ledger holds them under our own
+check, so no disclosure of the run names them when only Semgrep is missing. `ToolLines::of` reads them
+from the ledger (`covered_by_us_too`), so the line counts every rule the run handed to Semgrep, names the
+ones another automatic check ran for and says that what only Semgrep would have found is missing.
+`every_rule_with_two_automatic_checks_is_known` reads the whole library and fails when a rule of another
+tool gets a check of our own.
+
 ## 7. Persistence
 
 Camerata is local-first. All state lives on the user's machine.
@@ -11971,15 +11978,42 @@ the checked cards of the page on screen.
 
 *Reads that land late never undo a decision.* The results screen makes its reads side by side (the
 saved review, the open project, the decision store, the release gate) and their answers land in any
-order. Four rules keep a decision safe:
+order. Seven rules keep a decision safe:
 
 - **The Queue waits for the decision store.** Until the first read answers
   (`decision_availability` is `None`) the Queue says "Reading your decisions" and draws no table, so
   a row decided earlier is never offered again and no decision is made before the answer that would
   replace it.
-- **A decision made while Retry reads the store goes over the answer.** `apply_decision_load` lays
-  what changed on the screen meanwhile (`camerata_ui_core::decisions::changes_since`) over what it
-  read; the write-through then stores it like any other.
+- **A decision made while the store is read goes over the answer.** `DecisionQueue::read` lays what
+  changed on the screen meanwhile (`camerata_ui_core::decisions::changes_since`) over what it read;
+  it is then stored like any other.
+- **Unsent decisions belong to the project, not to the screen.** `DecisionDesk`
+  (`crates/ui/src/cockpit/scan/decision_desk.rs`) holds one `DecisionQueue`
+  (`crates/ui-core/src/decision_queue.rs`) for each project opened since the app started, and one
+  task on the root scope empties it. Leaving the results or opening Review stops nothing. One
+  request is out at a time, a read of the store takes its turn like the others, and each change is
+  looked at again in its turn, so nothing is sent twice. When the store does not answer, the task
+  waits three seconds, reads the store and goes on. It never sends before that read.
+- **A request without an answer is looked for in the store.** The store may have taken it all the
+  same. `camerata_ui_core::decisions::Unanswered` (`crates/ui-core/src/decisions/unanswered.rs`)
+  notes each request before it goes out: what was sent and which records the row had by then. An
+  answer clears the note. Without one the row waits, the queue is not empty and an export is refused
+  until a read of the store has settled it (`settle`). A record that a noted request made is this
+  queue's own, so the reviewer's last word, another decision or an undo, goes over it. When that
+  record was taken back in another window meanwhile, the waiting decision gives way and the screen
+  names the row. An undo that a read did not find done, followed by the same decision again, leaves
+  nothing to send: when the row is empty later, that is another window's undo, and it stands. A
+  request the read does not show stays noted, since it may still arrive. The notes are saved in the
+  draft (`OnboardingDraft::unanswered`), so a restart or a second window knows of them too.
+- **An old decision never replaces a newer one.** Each change keeps the live decision the screen
+  showed on the row when it was made (`Stamp::seen`, saved in the draft: the last of the row's live
+  records in the order of the store, a merge or a restore included) and sends it as
+  `NewDecisionReq.seen_decision`. When another decision is live the server refuses with 409
+  `decision_changed` and records nothing (`DecisionStore::record_site`, checked and written under
+  one lock). The same decision sent again, because the first answer was lost, is answered with the
+  record that is there. The queue drops a refused change, reads the store and names the row on the
+  screen. Without the field nothing is checked. An undo in the Queue revokes the reviewer's own
+  decisions only: a merge or a restore under them, which the Queue does not show, is in force again.
 - **The export panel reads the gate of the open project.** `ExportGateHost` mounts one keyed child
   per project and inspection. The child keeps the reads it mounted with, so without the key a panel
   drawn before the project was known asked for a blank project's gate for as long as the screen was
