@@ -66,7 +66,7 @@ everything on.
 | 3 | b) `ROUTE-PLACEMENT` in the same group as the server authorization rule | `ai_audit::tests::merge::next_route_placement_shares_the_category_of_server_authorization`, `one_unguarded_page_under_two_rules_is_one_cluster` (new) |
 | 4 | a) `tools_for_rule` gives the first tool only | `scan_tools::tests_routing::the_merged_sql_rule_goes_to_semgrep_everywhere_and_to_ruff_in_python` (Semgrep is lost, so SQL injection in JavaScript and TypeScript is no longer checked by a tool) |
 | 4 | b) linters beside the review (`LINTERS_RUN_BESIDE_THE_REVIEW`, read by `group_by_tool`) | `scan_tools::tests_routing::no_linter_check_of_a_merged_rule_was_lost` |
-| 4 | c) each tool gets only its own checks (`rule_selectors_for_tool`) | nothing went red, so I wrote `scan_tools::tests_routing::a_tool_is_never_handed_the_check_of_another_tool`; that it goes red with the change switched off is still to be confirmed |
+| 4 | c) each tool gets only its own checks (`rule_selectors_for_tool`) | nothing went red, so I wrote `scan_tools::tests_routing::a_tool_is_never_handed_the_check_of_another_tool`; with the change switched off it is the only red test |
 | 5 | the exception for `defect` rules in `is_informational` | `report_export::tests::healthy_pdf_marking::an_absence_type_finding_of_a_defect_rule_stays_an_action_item` |
 | 6 | a) `resolved_option` for an option id the rule no longer has | `report_export::tests::citations_fixes::an_option_id_the_rule_no_longer_has_reads_as_its_default` |
 | 6 | b) the marked fault in `resolve_fix_inner` | `report_export::tests::citations_fixes::a_defect_of_a_rule_without_a_default_gets_the_fix_of_its_marked_fault` |

@@ -751,7 +751,13 @@ async fn an_app_that_mixes_two_correct_ways_has_no_problem() {
                     "the platform's own background task",
                 ],
             ),
-            (PARALLEL, ["a page", "started first and awaited afterwards"]),
+            (
+                PARALLEL,
+                [
+                    "A page or a request handler that somebody waits for",
+                    "started first and awaited afterwards",
+                ],
+            ),
         ] {
             for way in ways {
                 assert!(
