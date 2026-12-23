@@ -194,10 +194,24 @@ fn tree_paths(tree: &str) -> BTreeSet<String> {
     paths
 }
 
+/// How many files of the room read the same in `app`.
+fn same_texts(room: &Room, app: &str) -> usize {
+    let root = camerata::arch_proof::apps_root().join(app);
+    room.piece_files()
+        .iter()
+        .filter(|path| {
+            let on_disk = std::fs::read_to_string(root.join(path)).unwrap_or_default();
+            room.piece_file_text(path)
+                .is_some_and(|text| plain(&text).trim_end() == on_disk.trim_end())
+        })
+        .count()
+}
+
 /// The app a room was built from. A room does not name its repository, and an app and its twin
 /// share most paths, so it is told by the files: the repository's whole file list when the room
 /// has one (`_camerata/context/tree.txt`, in a piece of a split repository), else its own files.
-/// The app whose files match the most of them and miss the fewest.
+/// The app whose files match the most of them and miss the fewest; between two with the same
+/// files, the one that holds more of the room's files with the same text.
 fn room_app(room: &Room, apps: &BTreeMap<String, BTreeSet<String>>) -> Option<String> {
     let listed: BTreeSet<String> = match room.read("_camerata/context/tree.txt", 1, 100_000) {
         Ok(page) if page.lines_returned > 0 => tree_paths(&plain(&page.text)),
@@ -209,9 +223,10 @@ fn room_app(room: &Room, apps: &BTreeMap<String, BTreeSet<String>>) -> Option<St
             let miss = listed.difference(files).count() as i64;
             (hit - 2 * miss, app)
         })
-        .max()
         .filter(|(score, _)| *score > 0)
-        .map(|(_, app)| app.clone())
+        .map(|(score, app)| (score, same_texts(room, app), app))
+        .max()
+        .map(|(_, _, app)| app.clone())
 }
 
 /// The saved answers this room holds: those of its app whose file is in the room, at the one

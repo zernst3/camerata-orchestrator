@@ -1,8 +1,11 @@
 //! `camerata arch-proof`: build the proof apps into git repositories, and compare finished
 //! inspections of them against their keys.
 //!
-//! Exit codes of `compare`: `0` every rule of the keys passes the bar, `1` a rule is below the
-//! bar or has not enough runs, `2` the compare could not run (a key or a run could not be read).
+//! Exit codes of `compare`: `0` every rule of the inspected apps passes the bar, `1` a rule is
+//! below the bar or has not enough runs, or no app of a key was inspected, `2` the compare could
+//! not run (a key or a run could not be read). An app of the keys that no run inspected is named
+//! in the result and never counted as passed; with `--every-app` it fails the compare (`1`), and so
+//! does an app that a run inspected without its twin.
 //! `build` exits `0` when every app was built and `2` otherwise.
 
 use std::collections::BTreeMap;
@@ -18,7 +21,7 @@ use super::proof::check_runs;
 use super::rows::run_from_path;
 use super::{apps_root, keys_root, report, ProofError, DEFAULT_BAR, DEFAULT_SLACK};
 
-/// Exit code: every rule passes the bar.
+/// Exit code: every rule of the inspected apps passes the bar.
 pub const EXIT_PASS: i32 = 0;
 /// Exit code: a rule is below the bar or has not enough runs.
 pub const EXIT_BELOW: i32 = 1;
@@ -68,6 +71,10 @@ pub enum ArchProofCommand {
         /// Of 100 tries, how many must find the medium and low cases.
         #[arg(long, default_value_t = MINOR_SHARE, value_parser = clap::value_parser!(u8).range(0..=100))]
         minor_share: u8,
+        /// Hold the runs to every key: an app that no run inspected, or that a run inspected
+        /// without its twin, fails the compare. Without this, such an app is only named.
+        #[arg(long)]
+        every_app: bool,
         /// How many lines before or after a planted place still count as on it.
         #[arg(long, default_value_t = DEFAULT_SLACK)]
         slack: usize,
@@ -188,16 +195,25 @@ fn compare_with(
     let ranges = corpus_ranges(corpus, rules_of(&loaded).keys());
     let judged = verdicts(&results, &loaded, &ranges, bar);
     let mut text = report::text(&results, &judged, bar.runs);
+    let not_complete = if bar.every_app {
+        report::not_complete(&results, &loaded)
+    } else {
+        Vec::new()
+    };
+    for line in &not_complete {
+        text.push_str(&format!("every app is asked for: {line}\n"));
+    }
     for line in &not_proven {
         text.push_str(line);
         text.push('\n');
     }
     let mut json = report::json(&results, &judged, &bar);
     json["not_proven"] = Value::from(not_proven);
+    json["not_complete"] = Value::from(not_complete.clone());
     Ok(Compared {
         text,
         json,
-        all_pass: report::all_pass(&judged),
+        all_pass: report::all_pass(&judged) && not_complete.is_empty(),
     })
 }
 
@@ -297,6 +313,7 @@ pub async fn run(command: ArchProofCommand) -> i32 {
             bar,
             sealed_share,
             minor_share,
+            every_app,
             slack,
             json,
         } => {
@@ -304,6 +321,7 @@ pub async fn run(command: ArchProofCommand) -> i32 {
                 runs: bar,
                 sealed_share,
                 minor_share,
+                every_app,
             };
             let corpus = match camerata_rules::load_corpus(&camerata_rules::corpus_path()).await {
                 Ok(c) => c,

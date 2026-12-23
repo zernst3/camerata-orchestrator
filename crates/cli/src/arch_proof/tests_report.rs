@@ -10,7 +10,7 @@ use super::judge::*;
 use super::key::{load_keys, ResolvedKey};
 use super::report::*;
 use super::rows::{run_from_path, Row};
-use super::tests_judge::{both, key, perfect_rows, row, OTHER, RULE};
+use super::tests_judge::{both, key, key_y, perfect_rows, row, OTHER, RULE};
 
 fn judged(rows: Vec<Vec<Row>>, bar: usize) -> (Vec<RunResult>, Vec<RuleVerdict>) {
     let keys: Vec<ResolvedKey> = vec![key()];
@@ -103,6 +103,58 @@ fn a_key_a_run_did_not_judge_is_named() {
         out.contains("run-1 did not inspect both acme-x and its twin"),
         "{out}"
     );
+}
+
+/// A key with no run beside a key that passes: said once in plain words, in the text and the JSON,
+/// and never among the rules that pass.
+#[test]
+fn a_key_without_a_run_is_said_plainly_and_never_counted_as_passed() {
+    let mut other = key_y();
+    other.rules[0].id = "ARCH-EXAMPLE-3".into();
+    other.cases[0].rule = "ARCH-EXAMPLE-3".into();
+    let keys = [key(), other];
+    let runs: Vec<RunResult> = (1..=3)
+        .map(|n| judge_run(&format!("run-{n}"), &both(perfect_rows()), &keys, 3))
+        .collect();
+    let verdicts = verdicts(&runs, &keys, &BTreeMap::new(), 3);
+    let out = text(&runs, &verdicts, 3);
+    assert!(
+        out.contains("ARCH-EXAMPLE-3 (story 1664): not inspected in these runs\n"),
+        "{out}"
+    );
+    assert_eq!(
+        out.matches("acme-y: not inspected in these runs").count(),
+        1,
+        "{out}"
+    );
+    assert!(!out.contains("stock-split"), "{out}");
+    assert!(
+        out.contains("2 of 2 rules pass the bar in the apps inspected, 1 rule was not inspected"),
+        "{out}"
+    );
+    assert!(all_pass(&verdicts), "every rule that was inspected passes");
+    let value = json(&runs, &verdicts, &Bar::from(3));
+    assert_eq!(value["not_inspected"], json!(["acme-y"]));
+    assert_eq!(value["passing"], json!(2));
+    assert_eq!(
+        value["rules"]["ARCH-EXAMPLE-3"]["verdict"],
+        json!("not inspected")
+    );
+    assert_eq!(
+        value["rules"][RULE]["cases"]["order-split"]["runs"],
+        json!(3)
+    );
+}
+
+#[test]
+fn runs_that_inspected_no_app_of_a_key_are_no_pass() {
+    let input = super::rows::RunInput {
+        repos: vec!["acme/acme-z".into()],
+        ..Default::default()
+    };
+    let runs = vec![judge_run("run-1", &input, &[key()], 3)];
+    let verdicts = verdicts(&runs, &[key()], &BTreeMap::new(), 1);
+    assert!(!all_pass(&verdicts));
 }
 
 #[test]

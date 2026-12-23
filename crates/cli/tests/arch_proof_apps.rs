@@ -11,10 +11,14 @@ mod rehearsal;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
+use camerata::arch_proof::judge::{judge_run, verdicts, RunResult, Verdict};
 use camerata::arch_proof::key::{
     clashes, load_keys, rules_of, Area, Expect, Lines, ResolvedKey, Shape,
 };
+use camerata::arch_proof::report;
+use camerata::arch_proof::rows::{Row, RunInput};
 use camerata::arch_proof::{apps_root, fixtures_root, keys_root, DEFAULT_SLACK};
+use camerata_server::ai_audit::agent_finder::pieces::{plan_pieces, units_for, TARGET_BYTES};
 
 /// The architecture rules of the stories that do not start with `ARCH-` (#1669). When one of
 /// them is in the library it must be proven like the others.
@@ -29,9 +33,9 @@ const ARCH_UI_RULES: [&str; 4] = [
 /// means a rule entered the library with no proof.
 const UNPROVEN_AT_MOST: usize = 45;
 
-/// The gaps `shapes-to-plant.txt` held when it was written: shapes a rule lacks plus cases an
-/// area lacks. It may only go down.
-const SHAPE_GAPS_AT_MOST: usize = 160;
+/// The gaps `shapes-to-plant.txt` holds: shapes a rule lacks plus cases an area lacks. It may
+/// only go down.
+const SHAPE_GAPS_AT_MOST: usize = 143;
 
 /// Planted cases each of payments, sign in and the app against its server needs (#1663).
 const AREA_CASES: usize = 12;
@@ -528,4 +532,221 @@ fn the_shape_list_fails_when_a_rule_lacks_a_shape_it_does_not_name() {
     let (gaps, total) = shape_gaps(&keys);
     assert!(gaps.contains(&"ARCH-NEW-ONE-SHAPE-1: behind a helper, split over files, across parts, other names, long file".to_string()));
     assert_eq!(total, shape_gaps(&self::keys()).1 + 5);
+}
+
+/// Apps that an inspection reads in one part, so their `across parts` cases cross no border
+/// between two parts. Every other app must be cut, and its cases must lie on both sides.
+const READ_IN_ONE_PART: [&str; 1] = ["acme-arch-shop"];
+
+/// The lines a file has at least when a case is planted in it as `long file`.
+const LONG_FILE_LINES: usize = 110;
+
+/// Cases of the shop with the shape `split over files` whose places name one file only, or two
+/// of which one names the other. It may only shrink.
+const LOOSELY_SPLIT: [&str; 4] = [
+    "cancelled-orders-are-never-recognised",
+    "carrier-added-to-the-written-file",
+    "rating-read-by-each-badge",
+    "supplier-list-skips-the-lowest-price",
+];
+
+/// The planted cases of `shape` with their app.
+fn planted_as(shape: Shape) -> Vec<(String, camerata::arch_proof::key::ResolvedCase)> {
+    let mut out = Vec::new();
+    for key in keys() {
+        for case in key.cases {
+            if case.expect == Expect::Finding && case.shape == Some(shape) {
+                out.push((key.app.clone(), case));
+            }
+        }
+    }
+    out
+}
+
+#[test]
+fn a_case_across_parts_lies_on_both_sides_of_a_border_an_inspection_cuts() {
+    for (app, case) in planted_as(Shape::AcrossParts) {
+        let files = app_files(&app);
+        let pieces = plan_pieces(&units_for(&app, &files), &files, TARGET_BYTES, None);
+        if READ_IN_ONE_PART.contains(&app.as_str()) {
+            assert_eq!(pieces.len(), 1, "{app} is cut now: take it off the list");
+            continue;
+        }
+        let touched: BTreeSet<usize> = case
+            .places
+            .iter()
+            .filter_map(|p| {
+                pieces
+                    .iter()
+                    .position(|piece| piece.files.contains(&p.file))
+            })
+            .collect();
+        assert!(
+            touched.len() >= 2,
+            "{} of {app} lies in one of its {} parts",
+            case.id,
+            pieces.len()
+        );
+    }
+}
+
+#[test]
+fn a_case_in_a_long_file_is_in_a_long_file() {
+    for (app, case) in planted_as(Shape::LongFile) {
+        let longest = case
+            .places
+            .iter()
+            .map(|p| read(&app, &p.file).unwrap().lines().count())
+            .max()
+            .unwrap();
+        assert!(
+            longest >= LONG_FILE_LINES,
+            "{} of {app}: its longest file has {longest} lines",
+            case.id
+        );
+    }
+}
+
+/// Whether a line of `file` in `app` names `other`: its file name, or an import whose path (or
+/// Python module) ends in it.
+fn names(app: &str, file: &str, other: &str) -> bool {
+    let other = Path::new(other);
+    let name = other.file_name().unwrap().to_string_lossy();
+    let stem = other.file_stem().unwrap().to_string_lossy();
+    let ends_in_it = |module: &str| {
+        let last = module
+            .rsplit(['/', '.'])
+            .find(|part| !["js", "jsx", "ts", "tsx", "mjs", ""].contains(part));
+        last == Some(stem.as_ref())
+    };
+    read(app, file).unwrap().lines().any(|line| {
+        let line = line.trim();
+        let imported = if file.ends_with(".py") {
+            ["import ", "from "].iter().any(|w| line.starts_with(w))
+                && line.split([' ', ',']).any(ends_in_it)
+        } else {
+            ["import", "from \"", "require("]
+                .iter()
+                .any(|w| line.contains(w))
+                && line.split('"').nth(1).is_some_and(ends_in_it)
+        };
+        imported || line.contains(name.as_ref())
+    })
+}
+
+#[test]
+fn a_case_split_over_files_has_two_files_that_do_not_name_each_other() {
+    let mut loose = BTreeSet::new();
+    for (app, case) in planted_as(Shape::SplitOverFiles) {
+        let files: Vec<&str> = case.places.iter().map(|p| p.file.as_str()).collect();
+        let apart = files.iter().any(|a| {
+            files
+                .iter()
+                .any(|b| a != b && !names(&app, a, b) && !names(&app, b, a))
+        });
+        if !apart {
+            loose.insert(case.id.clone());
+        }
+    }
+    let listed: BTreeSet<String> = LOOSELY_SPLIT.iter().map(|id| id.to_string()).collect();
+    assert_eq!(loose, listed);
+}
+
+/// A made-up run of `app` and its twin that reports every planted case of its key once, except
+/// `missing`, judged against the keys of every app.
+fn run_that_finds_all_but(name: &str, app: &str, missing: &[&str]) -> RunResult {
+    let keys = keys();
+    let key = keys.iter().find(|k| k.app == app).unwrap();
+    let rows = key
+        .cases
+        .iter()
+        .filter(|c| c.expect == Expect::Finding && !missing.contains(&c.id.as_str()))
+        .map(|c| Row {
+            repo: format!("acme/{app}"),
+            path: c.places[0].file.clone(),
+            line: c.places[0].first,
+            rules: vec![c.rule.clone()],
+            severity: "medium".into(),
+            kind: "defect".into(),
+            also: vec![],
+            cited: vec![],
+        })
+        .collect();
+    let input = RunInput {
+        rows,
+        repos: vec![format!("acme/{app}"), format!("acme/{}", key.twin)],
+        ..Default::default()
+    };
+    judge_run(name, &input, &keys, DEFAULT_SLACK)
+}
+
+#[test]
+fn three_perfect_runs_of_the_shop_pass_beside_the_keys_of_the_other_apps() {
+    let keys = keys();
+    let runs: Vec<RunResult> = (1..=3)
+        .map(|n| run_that_finds_all_but(&format!("run-{n}"), "acme-arch-shop", &[]))
+        .collect();
+    let judged = verdicts(&runs, &keys, &BTreeMap::new(), 3);
+    let out = report::text(&runs, &judged, 3);
+    for key in &keys {
+        for case in key.cases.iter().filter(|c| c.expect == Expect::Finding) {
+            if key.app == "acme-arch-shop" {
+                let line = format!("  {} found in 3 of 3 runs", case.id);
+                assert!(out.contains(&line), "{line}\n{out}");
+            } else {
+                assert!(!out.contains(&case.id), "{} is told of\n{out}", case.id);
+            }
+        }
+    }
+    for rule in rules_of(&keys).into_keys() {
+        let verdict = &judged.iter().find(|v| v.rule == rule).unwrap().verdict;
+        let of_the_shop = keys
+            .iter()
+            .any(|k| k.app == "acme-arch-shop" && k.rules.iter().any(|r| r.id == rule));
+        assert_eq!(
+            *verdict == Verdict::Passes,
+            of_the_shop,
+            "{rule}: {verdict:?}"
+        );
+    }
+    for app in ["acme-arch-club", "acme-arch-jobs"] {
+        assert!(
+            out.contains(&format!("{app}: not inspected in these runs")),
+            "{out}"
+        );
+    }
+    assert!(!out.contains("below the bar"), "{out}");
+}
+
+#[test]
+fn a_run_of_the_club_that_misses_a_case_still_counts_it_as_missed() {
+    // Two apps in one compare: the runs of the shop neither hide the miss nor add to it.
+    let missed = "club-void-invoice";
+    let mut runs: Vec<RunResult> = (1..=3)
+        .map(|n| run_that_finds_all_but(&format!("shop-{n}"), "acme-arch-shop", &[]))
+        .collect();
+    runs.push(run_that_finds_all_but("club-1", "acme-arch-club", &[]));
+    runs.push(run_that_finds_all_but(
+        "club-2",
+        "acme-arch-club",
+        &[missed],
+    ));
+    runs.push(run_that_finds_all_but("club-3", "acme-arch-club", &[]));
+    let judged = verdicts(&runs, &keys(), &BTreeMap::new(), 3);
+    let out = report::text(&runs, &judged, 3);
+    assert!(
+        out.contains(&format!("missed: {missed} in club-2 at acme-arch-club")),
+        "{out}"
+    );
+    assert!(
+        out.contains(&format!("  {missed} found in 2 of 3 runs")),
+        "{out}"
+    );
+    let below: Vec<&str> = judged
+        .iter()
+        .filter(|v| matches!(v.verdict, Verdict::Below(_)))
+        .map(|v| v.rule.as_str())
+        .collect();
+    assert_eq!(below, ["ARCH-SERVER-AUTHZ-1"], "{out}");
+    assert!(!report::all_pass(&judged));
 }

@@ -1,0 +1,4 @@
+[
+  { "id": "northpost", "page": "https://northpost.example/track" },
+  { "id": "swiftbox", "page": "https://swiftbox.example/parcels" }
+]

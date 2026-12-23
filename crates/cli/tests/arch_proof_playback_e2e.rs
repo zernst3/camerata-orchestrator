@@ -94,7 +94,7 @@ async fn one_run(
         Some(written) => {
             std::fs::copy(written, &package).unwrap();
         }
-        None => export_decided(&played.run, corpus, &package, false).await,
+        None => export_decided(&played.run, twin, corpus, &package, false).await,
     }
     (state, package)
 }
@@ -104,7 +104,13 @@ async fn one_run(
 /// (`release_gate::build_product_package`) and the one gate every export takes, with the options
 /// the command line's export sets. `unfinished` adds a failed part and exports it as the
 /// operator's own package of a run that did not finish (`release_internal`).
-async fn export_decided(run: &Path, corpus: &camerata_rules::RuleSet, to: &Path, unfinished: bool) {
+async fn export_decided(
+    run: &Path,
+    twin: &str,
+    corpus: &camerata_rules::RuleSet,
+    to: &Path,
+    unfinished: bool,
+) {
     use camerata_server::report_export::{
         finding_key, DispositionWire, ReportOptions, ReviewedReport,
     };
@@ -115,7 +121,7 @@ async fn export_decided(run: &Path, corpus: &camerata_rules::RuleSet, to: &Path,
             .as_array_mut()
             .unwrap()
             .push(serde_json::json!({
-                "repo": format!("{}/acme-arch-shop-right", camerata::arch_proof::cli::OWNER),
+                "repo": format!("{}/{twin}", camerata::arch_proof::cli::OWNER),
                 "pass": "finder",
                 "reason": "the model provider could not be reached",
                 "files_not_reviewed": 4,
@@ -289,7 +295,7 @@ fn play_and_compare(app: &'static str, twin: &'static str) {
         // it.
         let stopped = tempfile::tempdir().unwrap();
         let unfinished = stopped.path().join("inspection.zip");
-        export_decided(&run_folder_in(&state_1), &corpus, &unfinished, true).await;
+        export_decided(&run_folder_in(&state_1), twin, &corpus, &unfinished, true).await;
         let out = refusal(compare_at(std::slice::from_ref(&unfinished), 1));
         assert!(out.contains("did not finish"), "{out}");
     });
@@ -299,4 +305,16 @@ fn play_and_compare(app: &'static str, twin: &'static str) {
 #[serial_test::serial(process_env)]
 fn the_shop_played_back_finds_every_planted_case_and_no_wrong_report() {
     play_and_compare("acme-arch-shop", "acme-arch-shop-right");
+}
+
+#[test]
+#[serial_test::serial(process_env)]
+fn the_club_played_back_finds_every_planted_case_and_no_wrong_report() {
+    play_and_compare("acme-arch-club", "acme-arch-club-right");
+}
+
+#[test]
+#[serial_test::serial(process_env)]
+fn the_repair_workshop_played_back_finds_every_planted_case_and_no_wrong_report() {
+    play_and_compare("acme-arch-jobs", "acme-arch-jobs-right");
 }

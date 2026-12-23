@@ -92,6 +92,8 @@ pub struct RuleRun {
     pub rule: String,
     /// Whether the run inspected an app of the rule at all.
     pub judged: bool,
+    /// The apps of the keys the rule was judged against: the run inspected each and its twin.
+    pub apps: Vec<String>,
     pub found: Vec<Found>,
     pub missed: Vec<Missed>,
     pub wrong: Vec<Wrong>,
@@ -118,6 +120,8 @@ pub struct RunResult {
     pub outside_the_key: BTreeMap<String, usize>,
     /// The keys the run did not judge, by app, because it did not inspect the app or its twin.
     pub apps_not_in_run: Vec<String>,
+    /// The pairs the run read one half of: what it inspected, then what it left out.
+    pub half_pairs: Vec<(String, String)>,
     /// How many times a row was looked at: the measure of the compare's work, which the real
     /// size test of #1661 holds to a limit.
     pub work: usize,
@@ -163,6 +167,7 @@ pub fn judge_run(run: &str, input: &RunInput, keys: &[ResolvedKey], slack: usize
         let mut out = RuleRun {
             rule: rule.clone(),
             judged: false,
+            apps: Vec::new(),
             found: Vec::new(),
             missed: Vec::new(),
             wrong: Vec::new(),
@@ -175,13 +180,21 @@ pub fn judge_run(run: &str, input: &RunInput, keys: &[ResolvedKey], slack: usize
             .filter(|k| k.rules.iter().any(|r| &r.id == rule))
         {
             out.judged = true;
+            out.apps.push(key.app.clone());
             work += judge_key(key, rule, rows, neighbours, slack, &mut out);
         }
         rules.push(out);
     }
 
+    let half_pairs = skipped
+        .iter()
+        .flat_map(|k| [(&k.app, &k.twin), (&k.twin, &k.app)])
+        .filter(|(read, _)| inspected.contains(read.as_str()))
+        .map(|(read, left_out)| (read.clone(), left_out.clone()))
+        .collect();
     RunResult {
         run: run.to_string(),
+        half_pairs,
         rules,
         outside_the_key,
         apps_not_in_run: skipped.iter().map(|k| k.app.clone()).collect(),
@@ -320,12 +333,15 @@ fn judge_key(
 /// must find a case where the table asks for less than every one. Every open high and critical
 /// case is found in every run; sealed high and critical cases in at least `sealed_share` of 100
 /// tries (case and run); medium and low cases in at least `minor_share` of 100; and a twin, a trap
-/// or a place where nothing is planted is never reported.
+/// or a place where nothing is planted is never reported. Each inspected app must reach a share on
+/// its own, so the cases of one app never cover for the misses in another.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Bar {
     pub runs: usize,
     pub sealed_share: u8,
     pub minor_share: u8,
+    /// Whether every app of the keys must have been inspected together with its twin.
+    pub every_app: bool,
 }
 
 /// The share of tries the table asks of sealed high and critical cases.
@@ -340,6 +356,7 @@ impl From<usize> for Bar {
             runs,
             sealed_share: SEALED_SHARE,
             minor_share: MINOR_SHARE,
+            every_app: false,
         }
     }
 }
@@ -375,12 +392,16 @@ impl CaseClass {
     }
 }
 
-/// One planted case over the judged runs.
+/// One planted case over the judged runs that inspected its app.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CaseTally {
     pub case: String,
+    /// The app it is planted in.
+    pub app: String,
     /// The judged runs that found it.
     pub found: usize,
+    /// The judged runs that inspected its app: a run of another app says nothing of the case.
+    pub runs: usize,
     pub class: CaseClass,
 }
 
@@ -391,8 +412,10 @@ pub enum Verdict {
     Passes,
     /// Below the bar, with each reason.
     Below(Vec<String>),
-    /// Judged in fewer runs than the bar asks.
+    /// An app of the rule was judged in fewer runs than the bar asks.
     NotEnoughRuns { judged: usize, bar: usize },
+    /// No run inspected an app of the rule, so nothing is said of it: neither a pass nor a miss.
+    NotInspected,
 }
 
 /// One rule over every run.
@@ -404,7 +427,9 @@ pub struct RuleVerdict {
     pub range_from: RangeFrom,
     /// The runs that inspected an app of the rule.
     pub runs_judged: usize,
-    /// Each planted case, its class and the number of judged runs that found it.
+    /// The apps of the rule that no run inspected. Their cases are not in `cases`.
+    pub not_inspected: Vec<String>,
+    /// Each planted case of an inspected app, its class and the judged runs that found it.
     pub cases: Vec<CaseTally>,
     pub missed: Vec<(String, Missed)>,
     pub wrong: Vec<(String, Wrong)>,
@@ -419,7 +444,8 @@ pub struct RuleVerdict {
 }
 
 /// Judge every rule of the keys over the runs with the bar (a number of runs is a bar with the
-/// table's shares).
+/// table's shares). A run counts for a case only when it inspected the app of the case, and each
+/// inspected app needs the bar's number of runs. An app no run inspected is named and not judged.
 pub fn verdicts(
     runs: &[RunResult],
     keys: &[ResolvedKey],
@@ -434,15 +460,15 @@ pub fn verdicts(
             Some(range) => (*range, RangeFrom::Corpus),
             None => (rule.severity, RangeFrom::Story),
         };
-        let planted: Vec<(String, CaseClass)> = keys
+        let seen: BTreeSet<&str> = runs
             .iter()
-            .flat_map(|k| k.cases.iter().map(move |c| (k, c)))
-            .filter(|(_, c)| c.rule == id && c.expect == Expect::Finding)
-            .map(|(k, c)| {
-                let severity = c.severity.unwrap_or(range.max);
-                (c.id.clone(), CaseClass::of(severity, k.sealed))
-            })
+            .flat_map(|run| run.rules.iter().filter(|r| r.rule == id))
+            .flat_map(|r| r.apps.iter().map(String::as_str))
             .collect();
+        let (inspected, unseen): (Vec<&ResolvedKey>, Vec<&ResolvedKey>) = keys
+            .iter()
+            .filter(|k| k.rules.iter().any(|r| r.id == id))
+            .partition(|k| seen.contains(k.app.as_str()));
         // Not assessed is never a pass: a run that says the rule was not assessed in its app or
         // twin does not count for the rule, and is named.
         let not_assessed: Vec<(String, NotAssessedAt)> = runs
@@ -468,15 +494,26 @@ pub fn verdicts(
                 Some((run, r))
             })
             .collect();
-        let cases: Vec<CaseTally> = planted
+        // The judged runs that inspected `app`.
+        let runs_of = |app: &str| {
+            judged
+                .iter()
+                .filter(|(_, r)| r.apps.iter().any(|a| a == app))
+                .count()
+        };
+        let cases: Vec<CaseTally> = inspected
             .iter()
-            .map(|(case, class)| CaseTally {
-                case: case.clone(),
+            .flat_map(|k| k.cases.iter().map(move |c| (k, c)))
+            .filter(|(_, c)| c.rule == id && c.expect == Expect::Finding)
+            .map(|(k, c)| CaseTally {
+                case: c.id.clone(),
+                app: k.app.clone(),
                 found: judged
                     .iter()
-                    .filter(|(_, r)| r.found.iter().any(|f| &f.case == case))
+                    .filter(|(_, r)| r.found.iter().any(|f| f.case == c.id))
                     .count(),
-                class: *class,
+                runs: runs_of(&k.app),
+                class: CaseClass::of(c.severity.unwrap_or(range.max), k.sealed),
             })
             .collect();
         let missed = judged
@@ -491,23 +528,19 @@ pub fn verdicts(
         let severity_checked = found.len();
         let severity_outside = found.iter().filter(|f| !range.holds(&f.severity)).count();
 
-        let verdict = if judged.len() < runs_needed {
+        let fewest = inspected.iter().map(|k| runs_of(&k.app)).min();
+        let verdict = if fewest.is_none() {
+            Verdict::NotInspected
+        } else if let Some(judged) = fewest.filter(|n| *n < runs_needed) {
             Verdict::NotEnoughRuns {
-                judged: judged.len(),
+                judged,
                 bar: runs_needed,
             }
         } else {
             let mut reasons: Vec<String> = cases
                 .iter()
-                .filter(|c| c.class == CaseClass::Major && c.found < judged.len())
-                .map(|c| {
-                    format!(
-                        "{} found in {} of {}",
-                        c.case,
-                        c.found,
-                        super::runs(judged.len())
-                    )
-                })
+                .filter(|c| c.class == CaseClass::Major && c.found < c.runs)
+                .map(|c| format!("{} found in {} of {}", c.case, c.found, super::runs(c.runs)))
                 .collect();
             for (class, share, words) in [
                 (
@@ -517,15 +550,21 @@ pub fn verdicts(
                 ),
                 (CaseClass::Minor, bar.minor_share, "medium and low cases"),
             ] {
-                let of_class: Vec<&CaseTally> = cases.iter().filter(|c| c.class == class).collect();
-                let tries = of_class.len() * judged.len();
-                let found: usize = of_class.iter().map(|c| c.found).sum();
-                // found / tries < share / 100, in whole numbers.
-                if tries > 0 && found * 100 < usize::from(share) * tries {
-                    reasons.push(format!(
-                        "{words} found in {found} of {}, the bar is {share} of 100",
-                        super::counted(tries, "try", "tries")
-                    ));
+                for key in &inspected {
+                    let (found, tries) = cases
+                        .iter()
+                        .filter(|c| c.class == class && c.app == key.app)
+                        .fold((0, 0), |(found, tries), c| {
+                            (found + c.found, tries + c.runs)
+                        });
+                    // found / tries < share / 100, in whole numbers.
+                    if tries > 0 && found * 100 < usize::from(share) * tries {
+                        reasons.push(format!(
+                            "{words} of {} found in {found} of {}, the bar is {share} of 100",
+                            key.app,
+                            super::counted(tries, "try", "tries")
+                        ));
+                    }
                 }
             }
             if !wrong.is_empty() {
@@ -546,6 +585,7 @@ pub fn verdicts(
             range,
             range_from,
             runs_judged: judged.len(),
+            not_inspected: unseen.iter().map(|k| k.app.clone()).collect(),
             cases,
             missed,
             wrong,
