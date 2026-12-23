@@ -34,18 +34,11 @@
 //! [`query_grammar_injection_checker`], and others).
 //!
 //! [`architecture_config`] is the layer/boundary map these checkers need. It is read
-//! from a repo's authored `.camerata/architecture.toml` when one exists, and
-//! otherwise **INFERRED from the repo** by `infer_architecture_config` (added
-//! 2026-10-09, finding A4). Inference matters because the config gate used to
-//! silence the import-boundary and strict-layering checkers on every brownfield
-//! repo: an operator will never write Camerata's config format before an audit they
-//! have not yet bought, so gating the product's architecture analysis on that file
-//! gated it on nothing happening. Inference is conservative by construction -- it
-//! returns `None` unless at least two distinct canonical layers each own a file the
-//! extractor understands, its segment vocabulary excludes every overloaded directory
-//! name, its inferred import map denies only UPWARD edges, and findings from an
-//! inferred map are `medium` rather than `high` and say in their own message that
-//! the map was inferred and from which globs.
+//! from a repo's authored `.camerata/architecture.toml`. Without that file the
+//! import-boundary and strict-layering checkers find nothing: folder names alone set
+//! no boundary, so no map is inferred from them (decided 2026-12-23, requirement A4
+//! withdrawn). The AI review still looks for database calls that bypass the app's
+//! data layer.
 //!
 //! This crate is deliberately free of any `camerata-server` dependency, which is
 //! what lets `camerata-check` ship the architectural registry as a standalone
