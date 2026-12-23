@@ -1,9 +1,9 @@
-//! Rows about one call (a shell command, a redirect, a hash, a deserializer, a TLS
-//! switch) against the texts of the security rules.
+//! Rows about one call (a shell command, a hash, a deserializer, a TLS switch) against the texts
+//! of the security rules.
 //!
-//! Like the SQL reader, code is called correct only on a reason that the file shows whole: every
-//! part of the command is a constant, the switch stands in
-//! the branch for development. A word in a name or a folder is no reason.
+//! Code is called correct only on a reason that the file shows whole: every part of the command is
+//! a constant, the switch stands in the branch for development. A word in a name or a folder is no
+//! reason.
 
 use tree_sitter::Node;
 
