@@ -15,6 +15,7 @@ use super::drizzle;
 use super::function_access::{has_data_api, side_reason};
 use super::replay_files::{by_series, describes_the_database, run_order};
 use super::rls_replay::switched_off_at;
+use super::role_members::other_ways;
 use super::table_rights::Outside;
 use super::timeline::{
     find_wrong_table_reenable, is_platform_managed_schema, replay, Location, PolicyRecord,
@@ -156,7 +157,8 @@ fn judge(repo: &RepoView<'_>, sql: &[&File], undo: bool) -> Vec<ArchViolation> {
         };
         let mut files = in_folder("migrations");
         files.extend(in_folder("schemas"));
-        let timeline = replay(&files, undo);
+        let mut timeline = replay(&files, undo);
+        timeline.replay.rights.other_ways = other_ways(&files, &outside);
         let orm = drizzle::tables_with_rls(repo.files, dir.trim_end_matches("supabase/"));
         violations.extend(settings_not_read(&settings));
         for state in timeline.tables.values() {
@@ -172,7 +174,8 @@ fn judge(repo: &RepoView<'_>, sql: &[&File], undo: bool) -> Vec<ArchViolation> {
     let data_api = has_data_api(repo.files);
     let mut disabled = Vec::new();
     for files in by_series(sql) {
-        let whole = replay(&files, undo);
+        let mut whole = replay(&files, undo);
+        whole.replay.rights.other_ways = other_ways(&files, &[]);
         for state in whole.tables.values() {
             let name = (state.schema.clone(), state.table.clone());
             let again = protected_in_a_project.contains(&name);
@@ -433,9 +436,17 @@ fn maybe_off(state: &TableState, by: &Location) -> ArchViolation {
     }
 }
 
+/// Whether people outside may have rights on the table through a role that the files don't account
+/// for. What `anon` and `authenticated` lost says nothing then.
+fn has_another_way(state: &TableState, timeline: &Timeline) -> bool {
+    timeline.replay.rights.other_ways || state.rights.held_by_another_role()
+}
+
 /// Why nobody outside reaches the table, whatever its Row Level Security says.
 fn out_of_reach(state: &TableState, timeline: &Timeline) -> Option<&'static str> {
-    if timeline.replay.rights.is_closed(&state.schema) {
+    if has_another_way(state, timeline) {
+        None
+    } else if timeline.replay.rights.is_closed(&state.schema) {
         Some("the migrations take the right to use its schema away from the API roles")
     } else if state.rights.outside() == Outside::Nothing {
         Some("the migrations leave the API roles no rights on it")
@@ -510,6 +521,7 @@ fn check_table(
         return hold(severity, why);
     }
     let outside = state.rights.outside();
+    let another_way = has_another_way(state, timeline);
     let name = (state.schema.clone(), state.table.clone());
     // A migration that switches it off runs after the ORM's schema.
     let in_orm = state.schema == "public" && orm.contains(&state.table);
@@ -538,13 +550,15 @@ fn check_table(
              against the production database."
                 .to_string(),
         )
-    } else if outside == Outside::ReadOnly && !is_platform_owned(state) {
+    } else if another_way || is_platform_owned(state) {
+        None
+    } else if outside == Outside::ReadOnly {
         Some(
             "The API roles can only read it here, which is correct when every row is public. Check \
              that it holds nothing private."
                 .to_string(),
         )
-    } else if outside == Outside::NotShown && !is_platform_owned(state) {
+    } else if outside == Outside::NotShown {
         Some(
             "The API roles get rights on a new table by default only in the schema `public`. This one \
              was made in another schema, and no migration here gives them any. Check the rights."
@@ -590,6 +604,11 @@ fn check_table(
     message.push(' ');
     match &doubt {
         Some(why) => message.push_str(why),
+        None if another_way && outside != Outside::Change => message.push_str(
+            "The files limit what `anon` and `authenticated` may do with it, but they also make, use or \
+             give rights to another role, or give rights in a file beside the migrations. So they do \
+             not show that people outside can't read or change every row.",
+        ),
         None => message.push_str(
             "The API roles can reach the table, so anyone with your public API key, which ships in \
              your frontend, or anyone who signs in can read or change every row.",
@@ -772,7 +791,7 @@ fn check_disabled_not_restored(
              database, such as PostgREST or Hasura. Nothing in the files shows one, and a server that \
              filters the rows itself needs no Row Level Security.",
         )
-    } else if outside != Outside::Change {
+    } else if outside != Outside::Change && !has_another_way(state, timeline) {
         Some(
             "The files do not show that people outside may change this table, so check its rights.",
         )

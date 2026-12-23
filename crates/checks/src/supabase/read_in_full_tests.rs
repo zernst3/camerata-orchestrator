@@ -233,3 +233,88 @@ fn an_event_trigger_protects_no_table_for_sure() {
     ];
     all(&SupabaseRlsChecker, "defect/critical", &cases);
 }
+
+// ── Rights that arrive through another role ────────────────────────────────────────────────
+
+#[test]
+fn rights_are_gone_for_sure_only_when_the_files_name_no_other_role() {
+    let taken = format!("{BIKES}revoke all on public.bikes from anon, authenticated, public;\n");
+    let closed =
+        format!("{BIKES}revoke usage on schema public from anon, authenticated, public;\n");
+    let roles = [
+        ("a role of the sign-in service", "create role member nologin; grant member to authenticator; grant select, insert, update, delete on public.bikes to member;"),
+        ("the same without its birth", "grant select, insert, update, delete on public.bikes to member;"),
+        ("a role of PostgreSQL", "grant pg_read_all_data to authenticated;"),
+        ("a member", "grant web_user to anon;"),
+        ("a role that is made", "create role web_user in role anon;"),
+        ("a role that is made in a block", "do $$ begin create role web_user role authenticator; end $$;"),
+        ("a role that is made by a text", "do $$ begin execute 'create role web_user role authenticator'; end $$;"),
+        ("a group", "alter group writers add user authenticator;"),
+        ("more than a role may", "alter role authenticated superuser;"),
+        ("the owner", "alter table public.bikes owner to web_user;"),
+        ("the owner of everything", "reassign owned by postgres to web_user;"),
+        ("on all tables", "grant select on all tables in schema public to web_user;"),
+    ];
+    all(
+        &SupabaseRlsChecker,
+        "defect/critical",
+        &after(&taken, &roles),
+    );
+    all(
+        &SupabaseRlsChecker,
+        "defect/critical",
+        &after(&closed, &roles[2..11]),
+    );
+    let schema = [
+        ("a grant to another role", "grant usage on schema public to web_user;"),
+        ("in a loop", "do $$ declare s text; begin foreach s in array array['public'] loop execute format('grant usage on schema %I to anon', s); end loop; end $$;"),
+        ("the schema's owner", "alter schema public owner to web_user;"),
+    ];
+    all(
+        &SupabaseRlsChecker,
+        "defect/critical",
+        &after(&closed, &schema),
+    );
+    let defaults = "alter default privileges in schema public revoke all on tables from anon, authenticated;\nalter default privileges for role web_user in schema public grant all on tables to anon;\n";
+    let defaults = [("defaults of another role", format!("{defaults}{BIKES}"))];
+    all(&SupabaseRlsChecker, "defect/critical", &defaults);
+    // Not the right to use the schema.
+    let create =
+        format!("{BIKES}revoke create on schema public from public, anon, authenticated;\n");
+    all(
+        &SupabaseRlsChecker,
+        "defect/critical",
+        &[("only the right to create", create)],
+    );
+    // In a file beside the migrations.
+    let roles = "create role web_user;\ngrant web_user to authenticator;\n";
+    let given = "grant all on public.bikes to anon;\n";
+    let files = |path, text| vec![(MIGRATION, taken.as_str()), (path, text)];
+    let beside = [
+        ("the roles file", files("supabase/roles.sql", roles)),
+        ("a grant in a script", files("scripts/rights.sql", given)),
+        ("a grant in the block of a script", files("scripts/rights.sql", "do $$ begin grant execute on function public.f() to anon; grant all on public.bikes to anon; end $$;")),
+        ("roles of the declarative files", files("supabase/schemas/a.sql", roles)),
+    ];
+    all_files(&SupabaseRlsChecker, "defect/critical", &beside);
+    let known = [
+        ("nobody", ""),
+        (
+            "the server's role",
+            "grant all on public.bikes to service_role, postgres;",
+        ),
+        (
+            "a setting of a role",
+            "alter role authenticator set statement_timeout = '8s';",
+        ),
+        (
+            "the usual owner",
+            "alter table public.bikes owner to postgres;",
+        ),
+        (
+            "a function",
+            "grant execute on function public.f() to web_user;",
+        ),
+    ];
+    all(&SupabaseRlsChecker, "held/critical", &after(&taken, &known));
+}

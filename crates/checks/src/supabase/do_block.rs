@@ -258,7 +258,8 @@ fn filled(text: &str, block: &DoBlock, over: Option<&str>, schemas: &[String]) -
     let kind = object.split_whitespace().next().unwrap_or_default();
     let all = match kind {
         "function" | "routine" | "procedure" => "all functions",
-        "schema" | "sequence" | "type" | "database" | "language" | "domain" => return Vec::new(),
+        "schema" => "schema",
+        "sequence" | "type" | "database" | "language" | "domain" => return Vec::new(),
         _ => "all tables",
     };
     let name = object.rsplit(' ').next().unwrap_or_default();
@@ -268,9 +269,11 @@ fn filled(text: &str, block: &DoBlock, over: Option<&str>, schemas: &[String]) -
         Some(fixed) => fixed.trim_matches('"') == schema.as_str(),
         None => over.is_none_or(|header| may_pick_from(header, schema)),
     });
-    picked
-        .map(|schema| format!("{rights} on {all} in schema \"{schema}\" to {to}"))
-        .collect()
+    let given = |schema: &String| match all {
+        "schema" => format!("{rights} on schema \"{schema}\" to {to}"),
+        _ => format!("{rights} on {all} in schema \"{schema}\" to {to}"),
+    };
+    picked.map(given).collect()
 }
 
 // ── What decides whether a statement runs ───────────────────────────────────────────────────

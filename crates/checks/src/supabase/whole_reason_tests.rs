@@ -610,6 +610,7 @@ fn rights_on_a_table_that_come_back_are_there() {
         .collect();
     all(&SupabaseRlsChecker, "defect/critical", &cases);
     let more = [
+        ("a role that may have members", "grant all on public.bikes to web_user;"),
         ("reads on all tables", "grant select on all tables in schema public to anon;"),
         ("reads on all tables, in a block", "do $$ begin grant select on all tables in schema public to anon; end $$;"),
         ("a loop", "do $$ declare r record; begin for r in select tablename from pg_tables loop execute format('grant all on public.%I to anon', r.tablename); end loop; end $$;"),
@@ -619,10 +620,6 @@ fn rights_on_a_table_that_come_back_are_there() {
     all(&SupabaseRlsChecker, "defect/critical", &more);
     let held = [
         ("nobody", ""),
-        (
-            "a role nobody has",
-            "grant all on public.bikes to web_user;",
-        ),
         (
             "the server's role",
             "grant all on public.bikes to service_role;",
