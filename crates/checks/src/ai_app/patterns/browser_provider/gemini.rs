@@ -39,9 +39,9 @@
 //!
 //! # The grades, with exactly the rule's runtime decisions ([`runtime`](super::super::runtime))
 //!
-//! - Browser code, the app's own key ([`super::key_origin`]): a Defect at the constructor's first
-//!   line. A key the file does not trace (a prop, a state value, a token from a call) is held for
-//!   a person, since a visitor's own key and an ephemeral token are correct. When the key reads a
+//! - Browser code, a key: a Defect at the constructor's first line. A key that comes from outside
+//!   the file ([`super::key_origin`]: a prop, a typed-in value, a server's response) is held for a
+//!   person, since a visitor's own key and an ephemeral token are correct. When the key reads a
 //!   public-prefixed variable the finding points to `JAVASCRIPT-PUBLIC-ENV-PREFIX-SECRET-1`
 //!   instead of repeating it, as the switch's finding does.
 //! - Browser code, options the file does not show: `NotAssessed` at the constructor, saying so.
@@ -60,7 +60,7 @@
 use std::collections::BTreeSet;
 use std::ops::Range;
 
-use super::key_origin::{is_app_key, keyless_client_of_own_server, names_an_own_base};
+use super::key_origin::{comes_from_outside, has_only_known_options, keyless_client_of_own_server};
 use super::shapes::trimmed;
 use super::{
     held, key_reads_public_env, not_assessed, option_values, own_server_message,
@@ -109,8 +109,8 @@ struct Client {
     line: usize,
     class: &'static str,
     key: Key,
-    /// The options name a base URL that is no provider's.
-    names_a_base: bool,
+    /// Nothing beside the key that is read may hold another one.
+    is_written_whole: bool,
 }
 
 /// The rows for the Gemini clients in a file, given where it runs (`None`: not determined, for
@@ -134,10 +134,10 @@ pub(super) fn rows(
         let row = match (&client.key, browser) {
             (Key::Shown(values), true) => {
                 let public = values.iter().any(|v| key_reads_public_env(view, v.clone()));
-                if is_app_key(view, values, client.names_a_base) {
-                    violation(view.path, client.line, defect_message(client.class, public))
-                } else {
+                if client.is_written_whole && comes_from_outside(view, values) {
                     held(view.path, client.line, key_not_traced_message(client.class))
+                } else {
+                    violation(view.path, client.line, defect_message(client.class, public))
                 }
             }
             (Key::StandIn, _) => {
@@ -198,7 +198,8 @@ fn clients(view: &CodeView<'_>) -> Vec<Client> {
         let close = view.closing_paren(open).unwrap_or(code.len() - 1);
         let args = open..close + 1;
         let options = trimmed(view, first_argument(view, &args));
-        let names_a_base = names_an_own_base(view, args.clone());
+        let is_written_whole =
+            class != GENAI_CLIENT || has_only_known_options(view, options.clone());
         let key = if unbound {
             Key::NotShown
         } else if class == GENAI_CLIENT && keyless_client_of_own_server(view, options) {
@@ -215,7 +216,7 @@ fn clients(view: &CodeView<'_>) -> Vec<Client> {
             line: view.line_of(at),
             class,
             key,
-            names_a_base,
+            is_written_whole,
         });
     }
     out

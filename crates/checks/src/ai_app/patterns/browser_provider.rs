@@ -37,13 +37,12 @@
 //!
 //! # Whose key it is ([`key_origin`])
 //!
-//! The rule accuses only the app's own key. Each case is a Defect when the file shows that key
-//! (an environment variable or a key written in the code, followed through same-file bindings)
-//! and is held for a person when it does not: a key visitors type in and a short-lived token the
-//! provider issued are correct, and a prop or a state value doesn't say which it is. A client
-//! written out whole that points at the app's own server or at the visitor's own computer with a
-//! stand-in key is held too, with a message that says the rule text calls it correct. The switch in a file whose runtime is not determined is held
-//! too, unless its key is read from a public-prefixed variable.
+//! Each case is a Defect unless the key is read whole and comes from outside the file: a parameter
+//! or a prop, what a visitor typed or the browser keeps for them, or a server's response. The file
+//! then does not show whose key it is, so it is held for a person: a key visitors type in and a
+//! short-lived token the provider issued are correct. A client written out whole that points at the
+//! app's own server or at the visitor's own computer with a stand-in key is held too, with a message
+//! that says the rule text calls it correct.
 //!
 //! A file worth reading (it names the switch, a provider host or a Gemini SDK) that the
 //! highlighter cannot read within its limits (the run's highlight budget, line length and nesting
@@ -78,7 +77,7 @@ use std::ops::Range;
 
 use camerata_ai_detect::provider_host_in;
 
-use self::key_origin::is_app_key;
+use self::key_origin::comes_from_outside;
 use super::code::{is_ident_char, word_boundary, CodeView, Unread};
 use super::runtime::{decision_paths_above, RepoRuntimes, NOT_SHOWN};
 use super::{skipped_path, JS_TS_GLOBS};
@@ -184,8 +183,7 @@ impl ArchChecker for BrowserProviderChecker {
             };
             let reason = fact.reason().map_or(NOT_SHOWN, |r| r.as_str());
             if !server_code {
-                let reason = runtime.is_none().then_some(reason);
-                out.extend(switch::findings(&view, reason));
+                out.extend(switch::findings(&view));
             }
             match runtime {
                 Some(Runtime::Browser) => out.extend(call_findings(&view)),
@@ -333,7 +331,7 @@ fn call_findings(view: &CodeView<'_>) -> Vec<ArchViolation> {
 /// What the fetch and axios calls of a file show.
 struct CallHits {
     /// Each model host line a call with an auth header names, once per line, with the host and
-    /// whether the header holds the app's own key ([`key_origin`]).
+    /// whether the header may hold the app's own key ([`key_origin`]).
     hosts: Vec<(usize, String, bool)>,
     /// Each call line (once per line, none with a host hit) whose call carries an auth header
     /// and names no model host, but takes options through a fallback, a ternary or a merge with
@@ -371,7 +369,7 @@ fn call_hits(view: &CodeView<'_>) -> CallHits {
                     .iter()
                     .flat_map(|scope| auth_header_values(view, scope.clone()))
                     .collect();
-                *hits.entry(hit).or_default() |= is_app_key(view, &keys, false);
+                *hits.entry(hit).or_default() |= !comes_from_outside(view, &keys);
             }
             (None, Some(shape)) => {
                 unshown.insert((view.line_of(args.start), shape));
@@ -859,7 +857,7 @@ fn violation(path: &str, line: usize, message: String) -> ArchViolation {
     }
 }
 
-/// A row held for a person: the file does not show whose key it is, or where the client runs.
+/// A row held for a person.
 fn held(path: &str, line: usize, message: String) -> ArchViolation {
     ArchViolation {
         grade: ViolationGrade::Review,
