@@ -764,9 +764,9 @@ pub fn scan_reply(problems: &[Problem], citations: &BTreeMap<u32, Vec<String>>) 
 /// Which of a problem's cited rules comes first: a rule with a source before one that is only this
 /// library's own policy (#1642: an opinion never takes a place from another rule, whatever its
 /// bounds), then by how strict the severity range is (a rule with no maximum before one with a
-/// maximum, then the higher minimum), then the id. A rule that is not on the checklist sorts after
-/// every listed one.
-fn strictness_key(rule: &str, checklist: &Checklist) -> (u8, u8, u8, u8, String) {
+/// maximum, then the higher minimum). A rule that is not on the checklist sorts after every listed
+/// one.
+fn strictness_key(rule: &str, checklist: &Checklist) -> (u8, u8, u8, u8) {
     let min_rank = |s: &Option<String>| match s.as_deref().map(str::to_ascii_lowercase) {
         Some(m) if m == "critical" => 4,
         Some(m) if m == "high" => 3,
@@ -784,19 +784,51 @@ fn strictness_key(rule: &str, checklist: &Checklist) -> (u8, u8, u8, u8, String)
             u8::from(r.policy),
             u8::from(r.max_severity.is_some()),
             5 - min_rank(&r.min_severity),
-            rule.to_string(),
         ),
-        None => (1, 0, 0, 0, rule.to_string()),
+        None => (1, 0, 0, 0),
     }
+}
+
+/// Whether `rule` is not the one the agent wrote as the problem's label.
+fn is_not_the_label(rule: &str, problem: Option<&Problem>) -> bool {
+    problem.is_none_or(|p| !p.label.trim().eq_ignore_ascii_case(rule))
+}
+
+/// Where in `tied` (rules nothing else tells apart, in id order) the one stands that the problem's
+/// title was clearly written for: it shares [`crate::heading_rule::CLEARLY`] more words with the
+/// title than each of the others. `None` when no rule does; a word or two in common is chance.
+fn rule_of_title(tied: &[String], checklist: &Checklist, problem: &Problem) -> Option<usize> {
+    let shared = |rule: &String| {
+        let title = checklist
+            .rules
+            .iter()
+            .find(|r| r.id.eq_ignore_ascii_case(rule))
+            .map_or("", |r| r.title.as_str());
+        crate::heading_rule::shared_words(&problem.title, rule, title)
+    };
+    let scores: Vec<usize> = tied.iter().map(shared).collect();
+    let (at, best) = scores.iter().enumerate().max_by_key(|(_, s)| **s)?;
+    scores
+        .iter()
+        .enumerate()
+        .all(|(i, s)| i == at || *best >= s + crate::heading_rule::CLEARLY)
+        .then_some(at)
 }
 
 /// The citations of a checked piece as `scan_reply` wants them: for each problem the rule ids it
 /// was cited to (uppercase, none twice), strictest first, so the first rule (the finding's rule,
 /// the one `severity_bounds` reads) never depends on the order the model wrote its citations in.
 /// Strictest is: a rule with a source before our own policy, then a rule with no maximum before one
-/// with a maximum, then the higher minimum, then the id ([`strictness_key`]). Between rules that
-/// report the same place the order of [`crate::one_speaker`] decides.
-pub fn citation_map(checklist: &Checklist, citations: &[Citation]) -> BTreeMap<u32, Vec<String>> {
+/// with a maximum, then the higher minimum. Among rules that are equally strict the one the agent
+/// wrote as the label is first, then the one the problem's title was clearly written for
+/// ([`rule_of_title`]), then the id: the finding keeps that title, and its fix is written for its
+/// rule, so the two must be about one fault (#1772). Between rules that report the same place the
+/// order of [`crate::one_speaker`] decides last.
+pub fn citation_map(
+    checklist: &Checklist,
+    citations: &[Citation],
+    problems: &[Problem],
+) -> BTreeMap<u32, Vec<String>> {
     let mut map: BTreeMap<u32, Vec<String>> = BTreeMap::new();
     for c in citations {
         let rule = c.rule.trim().to_ascii_uppercase();
@@ -805,8 +837,18 @@ pub fn citation_map(checklist: &Checklist, citations: &[Citation]) -> BTreeMap<u
             list.push(rule);
         }
     }
-    for list in map.values_mut() {
-        list.sort_by_cached_key(|r| strictness_key(r, checklist));
+    for (n, list) in &mut map {
+        let problem = problems.iter().find(|p| p.n == *n);
+        let key = |r: &String| (strictness_key(r, checklist), is_not_the_label(r, problem));
+        list.sort_by_cached_key(|r| (key(r), r.clone()));
+        // Only the first rule is the finding's own, so only its place is worth settling.
+        let tied = list
+            .iter()
+            .take_while(|r| list.first().is_some_and(|first| key(r) == key(first)))
+            .count();
+        if let Some(at) = problem.and_then(|p| rule_of_title(&list[..tied], checklist, p)) {
+            list[..=at].rotate_right(1);
+        }
         crate::one_speaker::order_cited(list);
     }
     map

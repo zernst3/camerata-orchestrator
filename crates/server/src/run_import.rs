@@ -1110,7 +1110,7 @@ fn check_report_is_the_runs(
     match crate::onboard::selection::started_selection_matches(
         &report.provenance.audited_rule_ids,
         &report.stacks,
-        rules,
+        &rules.clone().parked_by(pin.language_parking()),
         &record.rules_fingerprint,
     ) {
         Err(why) => mismatch(format!(

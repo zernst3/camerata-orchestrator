@@ -16,8 +16,8 @@
 //!   `json/inspection.json` read.
 //!
 //! The ledger rows (the Not checked list, the workbook's Not checked sheet and `rules_not_run`)
-//! and the pass disclosures (the app's Incomplete banner and the PDF's "Not run this inspection"
-//! list) are both written again, so every surface says the same thing.
+//! and the pass disclosures (the app's Incomplete banner and the PDF's "Not checked in full in this
+//! inspection" list) are both written again, so every surface says the same thing.
 
 use std::path::PathBuf;
 

@@ -2736,7 +2736,7 @@ async fn semgrep_covered_rule_never_reads_verified_clean_when_the_pass_does_not_
         .iter()
         .find(|r| r.rule_id == "SEC-NO-COMMAND-INJECTION-1");
     assert!(
-        excluded.is_some_and(|r| r.reason.starts_with("commodity taint pass did not run:")),
+        excluded.is_some_and(|r| r.reason.starts_with("The Semgrep check did not run:")),
         "must appear in 'excluded from this audit' with the real reason: {:?}",
         json.rules_not_run
     );
@@ -2744,7 +2744,7 @@ async fn semgrep_covered_rule_never_reads_verified_clean_when_the_pass_does_not_
         json.executive_summary
             .failed_passes
             .iter()
-            .any(|s| s.contains("SEC-NO-COMMAND-INJECTION-1") && s.contains("commodity taint")),
+            .any(|s| s.contains("SEC-NO-COMMAND-INJECTION-1") && s.contains("Semgrep")),
         "{:?}",
         json.executive_summary.failed_passes
     );
@@ -2752,7 +2752,7 @@ async fn semgrep_covered_rule_never_reads_verified_clean_when_the_pass_does_not_
         json.methodology
             .failed_passes
             .iter()
-            .any(|s| s.contains("SEC-NO-COMMAND-INJECTION-1") && s.contains("commodity taint")),
+            .any(|s| s.contains("SEC-NO-COMMAND-INJECTION-1") && s.contains("Semgrep")),
         "{:?}",
         json.methodology.failed_passes
     );

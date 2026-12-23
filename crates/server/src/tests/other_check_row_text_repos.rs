@@ -89,6 +89,11 @@ fn workbook_strings(report: &crate::onboard::ScanReport) -> String {
     shared
 }
 
+/// The row text as the client reads it (#1726): the tool's name in place of its pass's.
+fn client(text: &str) -> String {
+    text.replace(PASS, "the Semgrep check")
+}
+
 /// Red first: the merged row of a rule that ran on neither repository reads the builder's text
 /// with the findings added up, in the ledger, the workbook and the JSON, and the integrity gate
 /// still reads it as a tool that did not run. (0, 1) once missed the text, (1, 1) once said "The
@@ -117,10 +122,10 @@ fn the_merged_row_counts_the_findings_of_every_repository() {
             .iter()
             .find(|r| r.rule_id == RULE)
             .unwrap_or_else(|| panic!("{RULE} in rules_not_run: {:?}", json.rules_not_run));
-        assert_eq!(row.reason, expected, "{findings:?}");
+        assert_eq!(row.reason, client(&expected), "{findings:?}");
 
         assert!(
-            workbook_strings(&report).contains(&expected),
+            workbook_strings(&report).contains(&client(&expected)),
             "{findings:?}: the Not checked sheet carries {expected:?}"
         );
     }
@@ -137,7 +142,7 @@ fn a_tool_that_ran_on_one_repository_names_the_other_with_its_own_text() {
         not_reviewed_with_findings_from_other_checks(PASS, 1)
     );
     assert_eq!(reason, expected);
-    assert!(workbook_strings(&report).contains(&expected));
+    assert!(workbook_strings(&report).contains(&client(&expected)));
 }
 
 /// The tool ran on one repository only, so only that one's comment for it was overruled.

@@ -81,7 +81,7 @@ struct Surfaces {
     app_disclosures: Vec<String>,
     /// The sealed report's Not checked list entry, as the app's list gets it.
     app_not_checked: String,
-    /// The PDF's "Not run this inspection" lines naming the rule.
+    /// The PDF's "Not checked in full in this inspection" lines naming the rule.
     pdf_lines: Vec<String>,
     /// `rules_not_run` of the PDF data, which `json/inspection.json` carries.
     json_not_run: String,
@@ -146,6 +146,11 @@ fn excluded(report: &crate::onboard::ScanReport) -> String {
         })
 }
 
+/// The row text as the client reads it (#1726): the tool's name in place of its pass's.
+fn client(text: &str) -> String {
+    text.replace(PASS, "the Semgrep check")
+}
+
 /// Every surface of a one-repository report reads `text`, and none reads another form.
 fn assert_every_surface_reads(s: &Surfaces, text: &str, case: &str) {
     assert_eq!(
@@ -159,14 +164,17 @@ fn assert_every_surface_reads(s: &Surfaces, text: &str, case: &str) {
     );
     assert_eq!(
         s.pdf_lines,
-        vec![format!("Commodity taint pass for {REPO}, {RULE}: {text}")],
+        vec![format!(
+            "The Semgrep check on {REPO}, {RULE}: {}",
+            client(text)
+        )],
         "{case}: the PDF"
     );
-    assert_eq!(s.json_not_run, text, "{case}: json/inspection.json");
+    assert_eq!(s.json_not_run, client(text), "{case}: json/inspection.json");
     // Whole cells: the text with no finding left is the start of the other two.
     let cell = |t: &str| format!(">{t}<");
     assert!(
-        s.workbook.contains(&cell(text)),
+        s.workbook.contains(&cell(&client(text))),
         "{case}: the workbook carries {text:?}"
     );
     for other in [0, 1, 2]
@@ -175,7 +183,7 @@ fn assert_every_surface_reads(s: &Surfaces, text: &str, case: &str) {
         .filter(|o| o.as_str() != text)
     {
         assert!(
-            !s.workbook.contains(&cell(other)),
+            !s.workbook.contains(&cell(&client(other))),
             "{case}: the workbook still carries {other:?}"
         );
     }
@@ -382,14 +390,14 @@ fn a_reviewer_ruling_a_finding_out_is_counted_at_export() {
                 .iter()
                 .find(|r| r.rule_id == RULE)
                 .map(|r| r.reason.clone()),
-            Some(text.clone()),
+            Some(client(&text)),
             "{case}: json/inspection.json"
         );
         assert!(
             json.methodology
                 .failed_passes
                 .iter()
-                .any(|l| l == &format!("Commodity taint pass for {REPO}, {RULE}: {text}")),
+                .any(|l| l == &format!("The Semgrep check on {REPO}, {RULE}: {}", client(&text))),
             "{case}: the PDF: {:?}",
             json.methodology.failed_passes
         );
@@ -464,7 +472,7 @@ fn two_unchecked_repositories_with_one_finding_each_read_the_plural_in_the_parti
             .iter()
             .find(|r| r.rule_id == RULE)
             .map(|r| r.reason.clone()),
-        Some(want.clone()),
+        Some(client(&want)),
         "json/inspection.json"
     );
     // Each repository's own row still reads its own finding, in the singular.

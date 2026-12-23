@@ -213,6 +213,27 @@ replaced; disregard it for current code.
 
 Three version 1 steps share code with a part that is off. `POST /api/projects/:id/git/checkout` switches to a branch the checkout lists (any other name is refused, because git reads it as an option or a file) and refuses `create` while `repo_git_writes` is off. Adopting a convention saves the project's ruleset and calls the emit route only while `emit_rules_to_repos` is on. The `INTEGRATION-API-CONTRACT-1` proposal of scope `cross-repo` is not shown in reports, the inspection screen and the Rules screen while `governed_development` is off; the library rule with the same id stays. It is left out of what is drawn and answered only: the saved run, the draft and the ruleset keep it, so a flag never changes saved data. On the command line, `own_part` (`crates/cli/src/main.rs`) names the commands that do a part's work without the server.
 
+### Languages whose own rules are off in inspections (#1787)
+
+An inspection applies the rules written for TypeScript, JavaScript and Python. The ones for .NET (31), Go (33), Java (25), Ruby (20) and Rust (60) are off, 169 in all; the general and security rules still run on such code. The rule files are untouched.
+
+**One decision.** `camerata_api_types::parked_languages` holds the table `SWITCHABLE_LANGUAGES` (library folder, name) and `LanguageParking`, which answers one question: is a rule of this `domain` in a language that is off. A new rule of a listed language needs no change, and a new language is one row. `FeatureFlags::language_parking` reads the setting for the server's routes, `parked_rules::operator_parking` for the command line and `camerata count`. `CAMERATA_FEATURE_PARKED_LANGUAGES=true` switches every language on, `CAMERATA_FEATURE_PARKED_LANGUAGES_<FOLDER>=true` one.
+
+**Carried by the library.** The rule library loaded for an inspection carries the setting (`RuleSet::parked_by`, `RuleSet::parked_language`), so every step that has the library has the answer. Any other loader gets a library with every rule on: the exports, the rule snapshot of a run and `camerata-check`, which checks Camerata's own code.
+
+| Step | What it leaves out |
+|---|---|
+| `propose_rules_from_library` | Proposals |
+| `inspectable_rules_for_scan` | The scan set of the AI review, the checks, the estimate and the ledger |
+| `split_scannable_rules_from` | The preview linters |
+| `parked_rules::drop_tool_findings` | What a tool that runs for another rule reports for a parked one (Semgrep runs its whole rule file) |
+| `rule_fit::allowed_rules` | Filing a made-up rule id under a parked rule |
+| `ScanReportView::without_switched_off_proposals`, the Rules screen | What the app draws from a draft or the library |
+
+**Said in the report.** The run's ledger records `parked_rules`: the languages that were off and the selected rules that were not run. `start_audit_job` adds the project's saved rules of those languages, which the screen no longer sends. `coverage_gaps` turns the record into two kinds of lines: `general_rules_only` for a language the repository has code in, and `selected_rules_not_applied` for the selected rules that were not run, whether or not the repository has code in that language. The PDF, the Not checked sheet (**Read under the general rules only** and **Selected rules not applied**) and `json/inspection.json` carry the same text. An inspection without the record left nothing out and says what it said.
+
+**Kept.** `draft_rules::complete` treats a proposal of a language that is off as hidden: a saved rule stays and an older draft's tick is saved. `EnginePin::parked_languages` keeps the setting a run started with; a resume and `--recheck-saved` use it instead of the current setting. **Start again on this build** is a new run, so it uses the current setting, and so does trying a rule with another option. The results screen reads an inspection with `ScanReportView::rules_of_results`: the rules this version shows and every other rule the inspection has findings for, so an earlier one keeps their texts and options.
+
 With rule writing off, the project's ruleset is the only place an adopted rule or a picked option is kept, so `crates/server/src/draft_rules.rs` keeps the onboarding draft and the ruleset together. `follow` puts every change of the saved rules into an open draft (ticks and `chosen`). `complete` folds the draft into the saved rules: a proposed rule is removed only from repositories the draft has ticks for, a rule the draft does not know or does not show stays, and the option is the pick, else the saved one, else the default. A picked option is keyed by the real repository name, the ticks of a one-repository scan by a marker. `RuleSelection` readers take one option per rule, so a rule with different ones per repository is answered with `ok: false` and `conflicts`; nothing is saved and the screen asks. `POST /api/onboard/scan` answers the project's `saved_rules`, and the screen opens with them ticked. `POST /api/projects/:id/reconcile` replaces the saved selections with what the repositories hold only while `emit_rules_to_repos` is on, and only adds otherwise. `git/checkout`, `git/pull` and `checkout` are refused with `409` while an inspection reads the clone, and an inspection does not start while one of them holds the clone (`tree_busy_refusal`): each side registers itself first and then looks for the other.
 
 A pick is saved only when onboarding is completed, so the run records it: `ScanLedger.rule_options` lists, per repository, each rule that ran with an option other than its default. Exports, the finding window and the fix stage read that record through `crates/server/src/run_options.rs`; a run from before the record falls back to the saved options. Over the record go only recommendations the reviewer accepted or re-ran since. **Accept alternatives** (`crates/server/src/accept_options.rs`) and an adoption (`saved_elsewhere` in `crates/ui-core/src/adopt.rs`) ask with the same `conflicts` shape as `complete` before they change a rule for another repository; the answers go back in `choices`. Accept never replaces what a person chose without a question. For each repository it takes the option set with **Change** (the active ruling, or an override the rule was inspected with again). Without one it takes the recommendation; when the repository has an option other than the rule's default (picked in the open draft, else saved) and the recommendation differs, both are offered, the repository's own first. Without a recommendation it takes the option the repository has: the pick, else the saved one, else the default the rule is ticked with. More than one option over all repositories is a question. The screen sends its last draft first (`draft_is_saved`). A recommendation without an option (`no_convention` or an empty id) is never saved and is listed in `skipped`.
@@ -3039,7 +3060,7 @@ admitted files and from the dependency files opened for detection only (`go.mod`
 `camerata_ui_core::scan::chain_stack`, whose `framework_display` gives the stack row its
 "Blockchain client (ethers)" form. No chain domain, rules or secret search exist yet.
 
-`general_rules_only_lines(stack)` derives the general rules line from the stack to domain map
+`general_rules_only_lines(stack, parking)` derives the general rules line from the stack to domain map
 (`LANGUAGE_DOMAINS`, `FRAMEWORK_DOMAINS`), never from a list of stack names. A detected language or
 framework has rules of its own when its row names a domain outside the defaults
 (`DEFAULT_LANGUAGE_DOMAINS`), the API surface, the always on domains and the cross framework
@@ -5586,9 +5607,10 @@ Three coverage-honesty properties are easy to lose and are each pinned by a test
   per affected tool, routed through the existing `failed_passes` channel, which
   the PDF template already renders in both the executive summary and the
   methodology. `json/inspection.json` inherits it via the embedded executive summary.
-- **The Coverage sheet does not leak internal vocabulary.** "How we checked it"
+- **The Coverage sheet does not leak internal vocabulary.** "How we checked"
   replaced a raw `citation_kind` cell that was putting `grounded` / `preview` /
-  `advisory` in front of a client, and the Result column reads "Clean - nothing
+  `advisory` in front of a client (since #1772 it is not read from the citation
+  at all, see 6z5), and the Result column reads "Clean - nothing
   found" / "N sites found" rather than a bare integer. The summary line branches
   on the four cases a client can actually hit, with singular-plural agreement,
   because the single-template version produced "0 found something to look at; the
@@ -5650,7 +5672,7 @@ with that repository's notes deduplicated after it. Notes of different
 repositories are never merged, even with the same words. A note stored without
 its repository reads "In one of the repos in this inspection: ". A one-repo
 package keeps today's words (`every_note_text`). The lines reach the PDF's
-"Not run this inspection" list and the workbook. Pinned by
+"Not checked in full in this inspection" list and the workbook. Pinned by
 `release_gate/private_copy_note_repo_tests.rs`.
 
 The operator's scan results panel (`ScanResults`, "Scan coverage") names the
@@ -6279,7 +6301,8 @@ reads. When the option is not known (the caller passed no choices, or the choice
 the rule does not have) no remediation line is given for that rule, so the prompt never steers
 against the project's convention; the row is still listed and must still be covered. The grounding evidence (`fix_evidence_blob`) holds the same lines, so a name
 the model reads at a merged row's place is grounded. The system prompt carries the same instruction.
-The export keeps the merged rule's library text beside the row's fix ("Also flagged as <title>: ...",
+The export keeps the merged rule's library text beside the row's fix, which then names its own rule
+("Flagged as <title>: ...") like the merged one ("Also flagged as <title>: ...",
 #586, `merged_rule_fix_parts`), so a run made before this change, whose written fix covers only the
 survivor's rule, still gives every merged rule a fix, with no model call.
 
@@ -11205,6 +11228,153 @@ The report's `ScanProvenance::batch_highlight_budget_seconds` records the budget
 **Bounded work.** The limits are in `client_server/limits.rs` and count steps, never time, so a repository gives the same map on every machine. The syntax is kept as a flat list (`syntax/tree.rs`), so no walk recurses with the depth of the code. A lookup has one allowance of steps shared by all its branches.
 
 **Names across files.** `extract::resolver::NameResolver` resolves one specifier by the graph's own rules plus four forms the graph drops: `./orders.js` for `orders.ts`, an alias in a config with comments or under another name (`tsconfig.app.json`, `jsconfig.json`), a name below `baseUrl` with no `paths` entry (`src/lib/api`) and the names a `package.json` gives its own files (`"imports"` and `"_moduleAliases"`). A workspace package whose entry is a built file that is not in the repository (`dist/index.js`) leads to its source (`src/index.ts`), when exactly one file fits. The import graph itself is unchanged.
+
+## 6z5. What the client package may call checked
+
+`provenance.audited_rule_ids` is every rule that was SELECTED. It never proves that a rule ran. Three
+producers answer that for every surface of the package, so the PDF, the workbook and the machine files
+cannot differ:
+
+- `report_export::rule_results::RuleOutcomes` decides what the package may say of each rule from facts
+  that nothing later overwrites: did the rule run in each repo, on how much of it, what was found there
+  and what was ruled out. It keeps two answers apart. The `RuleResult` is `Found`, `Clean`,
+  `NotShownClean`, `PartlyChecked`, `NotChecked` or `NothingToCheck`. The gap says that the rule did not
+  run on everything it applies to. A gap can stand beside `Found` and never beside `Clean`: ruling a
+  finding out takes away the finding, not the gap.
+- `report_export::dependency_claim` says whether the dependency audit ran and checked everything. It
+  reads the `osv` feed of the vulnerability data stamp beside the pinned scanner version, because the
+  version is stamped also when the audit failed in every repo.
+- `ScanLedger::deterministic_deselected` says that the run turned the deterministic checks off, so the
+  method text does not describe them. It is a flag of its own because the model review records the same
+  rules afterwards and clears the reason on their entries. A run saved before the flag is read from that
+  reason, so one saved after such a model review is still described as before.
+
+`ReviewedReport::rule_outcomes` works the outcomes out on first use and keeps them, so one export passes
+over the rules once. The scorecard, the Rules checked and Not checked sheets, the first line of Start
+here, `counts.other.rules_checked`, `counts.other.rules_with_gap`, the healthy list, `rules_not_run` and
+the `result` and `not_fully_checked` columns of `coverage.csv` and `coverage.json` read only that. A
+report whose ledger has no rule entry (one saved before the ledger) falls back to its findings. In a run
+saved before the entries were kept by repo one entry names no repo: it is the base of the cell of every
+repo the rule applies to and the rulings apply to it like to any other (`patterns_matrix::RuleRows`).
+
+"Not fully checked" is one number everywhere: the rules the Not checked sheet names as "Rule not run" or
+"Rule checked part of the files" or "Rule checked in part" (`vocabulary::GAPS_COUNTED`). The last one is a
+rule a model worked on (`model_took_part`) while the rest of its check did not run or did not finish, such
+as a rule of an outside tool that did not run: its reason says that a model read the code, then why the tool
+did not run, and its `result` is `partly_checked`. Rules the engine always runs are in it when they did not
+run, also when they were not selected. A rule with no file to look at is listed as "Nothing to check here" and is not in
+the number. A rule that read every file it is written for is listed as "Rule checked the files in its
+scope" and is not in it either.
+
+Every number of places in the package is the length of one list, and one function gives the list:
+`review_tree::place_list`. It takes the rows of a rule, a fix, a group or a task as they stand (`RowPlaces`:
+where a row is, from `Finding::places`, and its `Standing`, what a ruling made of it) and one of two
+filters. `Listed::Found` takes every open problem, accepted risks included; `Listed::ToDo` leaves out what
+the reviewer, a baseline record or a waiver accepted. A place is told apart by the one key (`place_key`), and
+the glossary says which list a column uses.
+
+| Number | List | Rows |
+| --- | --- | --- |
+| "Found N places" and the lines of its repos on Rules checked, `findings_count` in the coverage files, Patterns across services in the workbook, the PDF and `inspection.json` | found | of the rule (`patterns_matrix::RuleRows`) |
+| Places on All problems and Needs a decision, `site_count` in the machine files | found | at the place; of the one row in the machine files |
+| Places departing, its note, the PDF's lines, `deviating_sites` in `deviations.*` and on each departure row | found, plus the "N more places" a row says without a file (`Departing`) | the departures of the rule in the repo |
+| Places and Covers in the Fix plan, Tasks, the tickets, `tasks` in `inspection.json` | to do | of the fix, or of the fixes of the task |
+| "src (2)" under Folders in the Fix plan | to do, or found when nothing is to do | of the fix, by folder |
+| "2 places with Fix ..." under Shares places with in the Fix plan | to do | of both fixes, the places they have in common |
+| Places on How problems were grouped | to do | under the area, rule, rule group or fix |
+
+`RuleRows` picks the places of its rule out of rows that carry several rules: the row's own problem is at
+every line its sources cite (`flagged_by`), a site or a match of another rule is that rule's. A followed
+convention, a missing one and a row that says that the check could not be completed are no places
+(`FindingKind::is_informational`). Only a rule with no problem gets the number of its conventions in
+`findings_count`, and the sheet says "Convention noted, no problem". A repo with a missing convention and
+no problem is `violated` with 0 `sites`, printed "No single way": it is not clean. `ToolLines` takes the
+ledger, so a tool's own line never says "Not reviewed" or "Not run" of a rule whose code a model read.
+The run writes a number of its own on every departure (`DeviationKind::deviating_sites`) before anybody
+rules; the export doesn't read it and writes the length of the list over it (`restate_the_places_departing`).
+`sites` in the tree of `inspection.json` stays the number of rows.
+The fix of another rule at a place is read with `run_options::of` for the row's own repository
+(`heading_fix.rs`, `citations_fixes.rs`); `release_gate/repo_option_tests.rs` holds that.
+`release_gate/one_report_tests.rs` holds every surface to one report with all of these cases.
+
+The status of a scorecard area reads the same outcomes. An area with an open problem is `Action-needed`
+(critical or high) or `Attention` (medium or low). It is `Clean` only when its rules were checked and no
+problem in it is open (an accepted one is not); else it is `Partly checked` (some of it was read), `Not checked` or `Nothing to
+check`. The last three have a chip style of their own in the PDF, so none looks like `Clean`. When no
+problem was found, the first sentence of the summary is followed by the number of rules that were not
+fully checked.
+
+`release_gate::rule_claim` checks this again from the ledger's own entries, without the producer. A
+package is refused under the content check when it calls a rule checked, clean or healthy that no entry
+shows as run, when it calls a rule clean or healthy that ran on part of the code or when the counts, the
+scorecard, the coverage file and the rows of the Not checked sheet do not agree on the rules that were not
+fully checked.
+
+A dependency advisory ruled out by the reviewer leaves the dependency rows and becomes a Ruled out row
+(`xlsx_export::partition_rows_for`). It used to stay on the Dependencies sheet, where the counts
+disagreed with the PDF and the release gate refused every such package. An advisory accepted as a risk
+stays there with its decision (`report_export::advisory_decision`): `DepRow.disposition_kind`, the
+"Decision so far" column and `DependencyFindingJson.decision` carry it, `sheets::dep_is_to_do` leaves it
+out of the work, and so it is in no list of first tasks and on no ticket (#1691).
+
+### Who found it and how a rule was checked
+
+`report_export::how_checked` answers both, and neither is read from the rule. A rule's tier says how it
+could be checked and its citation says which standard it follows; some rules carry a mechanical tier and
+have no detector, and most rules the model judges cite a standard. "Source" (`provenance` in the machine
+files) is the row's own producer: its tool, the reviewer, the tier it was born under
+(`PRODUCED_TIER_CAPTURE`) or, on an older row, what the ledger shows as run by code for its rule. A row
+nothing identifies is the model's, never deterministic on a guess. A row of the clone check
+(`redo::is_clone_row`) is the model's too: code finds the candidate, the model decides that it is real.
+Whether a model took part in a rule whose ledger tier is not the model's is kept in
+`RuleLedgerEntry::model_took_part`, set by what ran: `record_in_ledger` and the recheck set it from the
+judge's counts, `record_rule` when the semantic pass read a rule that code recorded first. `None` is a
+ledger saved before the field; for a judged rule that reads "Not recorded" instead of a guess, and so does
+a rule code or a tool checks that has no row, when the model review ran in that inspection. "How we checked" (`how_checked` in
+the coverage dataset) joins the ledger entries that ran for the rule with the sources of its rows, so a
+rule that code checks and the model also found a problem of reads "Deterministic, Model-reviewed", and a
+rule nothing ran for reads "Not checked". A report saved without a ledger reads "Not recorded". With the checks by code turned off
+(`ScanLedger::deterministic_deselected`) an entry of theirs that ran was read by the model.
+
+`rule_results::outcome_of` marks a rule as not fully checked in a repo when the ledger says so, and
+also when the repo has an open problem and a not assessed row of the rule: the entry of such a rule only
+says that it ran. `release_gate::rule_claim` counts the same from the rows of the package.
+
+### Heading, rule and fix are about one fault
+
+The finder can cite several rules for one problem. `reply::citation_map` picks the row's rule by
+strictness; among equally strict ones the agent's own label wins, then the rule the title was clearly
+written for (`rule_of_title`: at least `heading_rule::CLEARLY` more shared words than each other one),
+then the id.
+
+At export `report_export::heading_fix::answer_the_headings` runs after the sanitizing pass for the PDF,
+the workbook and the machine files alike. The text written for a row is always the row's first text. A
+heading that by its words may be about another rule at the place gets that rule's fix after the row's
+own, and both are named: "Flagged as <rule>: ..." and "Also flagged as <rule>: ...". Shared words are a
+hint and no proof (a right heading can use other words than its rule's title), so they add a text and
+never order or drop one. There is no second text when the row's own fix shares more words with the
+heading than the other one does. `join_fixes` and `own_then_others` write every such pair, so no text
+stands beside another without a name. A text written for another place ("Written for <place>: ...",
+recorded by `review_tree::unfold` as `fix-written-for`) gives way to the rule's standard fix where there
+is one. "The most serious problems" prints the row's own part only, or, in the doubtful case, the first
+sentence of each of the two (`short_in_doubt`). `subgroups::borrowed_fix` serves a place with no text;
+with nothing to print it says `vocabulary::NO_FIX_WRITTEN`.
+
+`release_gate::fix_heading` (content check) reads the finished package again: a fix in the PDF's most
+serious problems and on All problems must be the fix the machine file holds for the same row, or say for
+which place or rule it was written. It also holds the rows of the machine files and the PDF's list
+against the fixes as they were before the export changed anything (`own_fixes`, taken at assembly),
+row by row (`site_id`), because files that were changed alike agree with each other. A row that had no fix
+of its own is not held there: a second problem of the same rule on the same line can have none. Tickets take their text from the same fixes
+and are held by tests.
+
+### When a tool did not run
+
+The ledger and the app keep the engine's text ("the clippy preview pass did not run: ..."), because the
+integrity gate, the store and the reconciliation read it back. `report_export::tool_not_run` turns it into
+client text where a client file is written: `client_reason` for one cell, `ToolLines` for the list, one
+line for each tool, repo and reason with its rules. An unknown reason reads "it could not run on this
+repo"; the tool's own words never pass through (#1726).
 
 ## 7. Persistence
 

@@ -317,3 +317,65 @@ fn the_place_id_of_a_whole_file_row_that_is_not_an_advisory_is_unchanged() {
     let places = places_of(&rows);
     assert_eq!(places[0].id, place_id_of("acme/app", "a.rs\nSEC-1", 0));
 }
+
+/// The two lists of the same rows (#1772): what was accepted is found and not to do; what was ruled
+/// out, or names no problem, is in neither; a place that two rows name is in a list once.
+#[test]
+fn a_list_of_places_holds_each_place_once_and_only_what_its_filter_takes() {
+    let of = |line: usize, standing| RowPlaces {
+        at: row("ACME-1", "high", "src/a.ts", line).places(),
+        standing,
+    };
+    let rows = [
+        of(3, Standing::ToDo),
+        of(3, Standing::Accepted),
+        of(4, Standing::Accepted),
+        of(5, Standing::RuledOut),
+        of(6, Standing::NoProblem),
+    ];
+    let lines = |which| -> Vec<usize> {
+        let list = place_list(&rows, which);
+        list.iter().map(|(_, _, line, _)| *line).collect()
+    };
+    assert_eq!(lines(Listed::Found), [3, 4]);
+    assert_eq!(lines(Listed::ToDo), [3]);
+}
+
+/// A row names its own place, the lines its sources cite and the sites merged into it. What is
+/// merged at its own line, or in its own file with no line, is no other place.
+#[test]
+fn the_places_of_a_row_are_told_apart_by_the_one_key() {
+    let mut f = row("ACME-1", "high", "src/a.ts", 10);
+    let source = |line| FlaggedBy {
+        rule_id: "ACME-TOOL".to_string(),
+        tool: Some("semgrep".to_string()),
+        site_key: String::new(),
+        path: "src/a.ts".to_string(),
+        line,
+    };
+    f.flagged_by = vec![source(10), source(12)];
+    let site = |path: &str, line, rule: &str| {
+        crate::onboard::MergedLocation::site("", path, line, rule, "x", false)
+    };
+    f.also_locations = vec![
+        site("src/a.ts", 10, "ACME-2"),
+        site("src/a.ts", 12, "ACME-2"),
+        site("src/b.ts", 1, "ACME-1"),
+    ];
+    let at = |f: &Finding| -> Vec<(String, usize)> {
+        let places = f.places().into_iter();
+        places.map(|(_, path, line, _)| (path, line)).collect()
+    };
+    let want = [("src/a.ts", 10), ("src/a.ts", 12), ("src/b.ts", 1)];
+    assert_eq!(at(&f), want.map(|(p, l)| (p.to_string(), l)));
+    // Two problems of one rule about one whole file are one place, as they are one row.
+    let whole = |shown: &str| Finding {
+        snippet: shown.to_string(),
+        ..row("ACME-1", "high", "src/a.ts", 0)
+    };
+    assert_eq!(whole("no owner").place(), whole("no licence").place());
+    assert_ne!(
+        whole("no owner").place(),
+        row("ACME-2", "high", "src/a.ts", 0).place()
+    );
+}

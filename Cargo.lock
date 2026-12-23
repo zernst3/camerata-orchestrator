@@ -1150,6 +1150,7 @@ name = "camerata-rules"
 version = "0.0.0"
 dependencies = [
  "anyhow",
+ "camerata-api-types",
  "camerata-core",
  "chrono",
  "serde",

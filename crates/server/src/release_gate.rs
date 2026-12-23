@@ -44,6 +44,7 @@ mod consistency;
 mod counts_check;
 pub mod engine_check;
 pub mod evidence;
+mod fix_heading;
 mod framework_claims;
 mod framework_items_check;
 mod framework_refs_check;
@@ -57,6 +58,7 @@ mod operator_only;
 // Public so a test can check the operator roots the gate builds (#592), not a copy of them.
 pub mod operator_paths;
 mod report;
+pub mod rule_claim;
 mod secrets;
 pub mod split_rules;
 mod sweeps;
@@ -140,6 +142,13 @@ pub struct ProductPackage {
     /// ([`tool_claim::problems`]). Checked for every package, an internal one too: the claim is
     /// false whoever reads it. Recorded under the content check.
     pub tool_claim_problems: Vec<Problem>,
+    /// Where a surface calls a rule checked, clean or healthy that the ledger never shows as run
+    /// ([`rule_claim::problems`]). Checked for every package, an internal one too. Recorded under
+    /// the content check.
+    pub rule_claim_problems: Vec<Problem>,
+    /// #1772: the fixes as they were written for their rows. The gate holds the printed ones
+    /// against them.
+    pub own_fixes: Vec<fix_heading::OwnFix>,
     /// The package is for the operator's own review. Only an internal package may record an
     /// incomplete run, and only [`release_internal`] releases it.
     pub internal: bool,
@@ -442,6 +451,13 @@ pub(crate) fn assemble_package(
     }
 
     let tool_claim_problems = tool_claim::problems(report, &report_json);
+    let rule_claim_problems = rule_claim::problems(
+        report,
+        &report_json,
+        &datasets,
+        &xlsx,
+        &camerata_api_types::package_paths::workbook_name(stem),
+    );
     // Outside review item 2: read before the findings export moves into the package.
     let critical_or_unsure_without_decision = needs_decision::critical_or_unsure_without_decision(
         &report.findings,
@@ -475,6 +491,8 @@ pub(crate) fn assemble_package(
         ),
         undecided_junk_content: junk::junk_without_decision(&report.findings, reviewed),
         tool_claim_problems,
+        rule_claim_problems,
+        own_fixes: fix_heading::own_fixes(report),
         critical_or_unsure_without_decision,
         operator_roots: operator_paths::roots(&options.operator_roots),
         internal: options.internal,
@@ -1011,6 +1029,13 @@ fn gate_report(package: &ProductPackage, bytes: &[u8], allow_incomplete: bool) -
         report.record(CheckId::Content, package.undecided_junk_content.clone());
     }
     report.record(CheckId::Content, package.tool_claim_problems.clone());
+    report.record(CheckId::Content, package.rule_claim_problems.clone());
+    if let Ok(archive) = &archive {
+        report.record(
+            CheckId::Content,
+            fix_heading::problems(archive.entries(), &package.report_json, &package.own_fixes),
+        );
+    }
     report.record(
         CheckId::Secrets,
         sweeps.of(sweeps::Sweep::Secrets, &data, "", || {
@@ -1339,6 +1364,24 @@ pub(crate) mod needs_decision_tests;
 #[cfg(test)]
 mod major_decision_tests;
 
+#[cfg(test)]
+mod client_reading_tests;
+#[cfg(test)]
+mod dependency_claim_tests;
+#[cfg(test)]
+mod dependency_decision_tests;
+#[cfg(test)]
+mod fix_heading_tests;
+#[cfg(test)]
+mod how_checked_tests;
+#[cfg(test)]
+mod one_report_tests;
+#[cfg(test)]
+mod repo_option_tests;
+#[cfg(test)]
+mod rule_claim_tests;
+#[cfg(test)]
+mod rule_facts_tests;
 #[cfg(test)]
 mod tool_claim_tests;
 

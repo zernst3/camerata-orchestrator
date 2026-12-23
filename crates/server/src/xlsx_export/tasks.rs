@@ -271,8 +271,8 @@ pub(crate) struct TaskFacts {
     pub severity: String,
     /// The earliest Fix order among its Fixes, or Needs a decision when any Fix of it does.
     pub class: FixClass,
-    /// The places still to fix, over all its Fixes.
-    pub places: usize,
+    /// The list "to do" of the Task ([`crate::review_tree::place_list`]).
+    pub places: Vec<crate::onboard::SitePlace>,
     /// The repositories of its Fixes, once each and sorted.
     pub repos: Vec<String>,
     /// The area of its first Fix (the first when that Fix spans several).
@@ -452,7 +452,6 @@ pub(crate) fn tasks_of(plan: &[&FixFacts]) -> Vec<TaskFacts> {
                 task.severity = g.severity.clone();
             }
             task.class = merge_class(task.class, g.class);
-            task.places += g.to_do_places;
             if !task.repos.contains(&repo) {
                 task.repos.push(repo);
                 task.repos.sort();
@@ -500,7 +499,7 @@ pub(crate) fn tasks_of(plan: &[&FixFacts]) -> Vec<TaskFacts> {
             fixes: vec![i],
             severity: g.severity.clone(),
             class: g.class,
-            places: g.to_do_places,
+            places: Vec::new(),
             repos: vec![repo],
             area: g
                 .category
@@ -514,6 +513,9 @@ pub(crate) fn tasks_of(plan: &[&FixFacts]) -> Vec<TaskFacts> {
     // points to each Fix's own text. The Fixes are separate because their causes differ, so no
     // one Fix's instruction stands for the Task.
     for task in &mut out {
+        // The list "to do" of the Task is that of its Fixes: a place that two of them share is one.
+        let of_fixes = task.fixes.iter().flat_map(|i| &plan[*i].to_do_places);
+        task.places = crate::review_tree::distinct_places(of_fixes.cloned());
         if matches!(task.kind, TaskKind::SameRule { .. }) {
             task.what_to_do =
                 v::same_rule_task_what_to_do(&task.title, task.fixes.len(), &task.repos);
@@ -566,7 +568,7 @@ pub(crate) fn tasks_json(plan: &[&FixFacts], tasks: &[TaskFacts]) -> Vec<TaskJso
             kind: t.kind.wire().to_string(),
             fix_ids: t.fixes.iter().map(|i| plan[*i].id.clone()).collect(),
             severity: t.severity.to_ascii_lowercase(),
-            places: t.places,
+            places: t.places.len(),
             repos: t.repos.clone(),
             rule_id: match &t.kind {
                 TaskKind::SameRule { rule_id } => rule_id.clone(),
@@ -639,6 +641,7 @@ mod tests {
     /// A Fix of `rule` in `repo`, found by `tool` (empty for a row no outside tool found), with
     /// its own instruction text.
     fn fix(id: &str, repo: &str, rule: &str, tool: &str, severity: &str) -> FixFacts {
+        let at = crate::onboard::site_place(repo, "src/a.js", 3, rule, "");
         let site = SiteFact {
             site_id: format!("site-{id}"),
             repo: repo.to_string(),
@@ -648,7 +651,7 @@ mod tests {
             advisory_id: String::new(),
             severity: severity.to_string(),
             headline: String::new(),
-            count: 1,
+            places: vec![at.clone()],
             review_level: String::new(),
             escalated: false,
             decided: String::new(),
@@ -690,8 +693,8 @@ mod tests {
             severity: severity.to_string(),
             to_do: vec![site],
             ignored: 0,
-            live_sites: 1,
-            to_do_places: 1,
+            found_places: vec![at.clone()],
+            to_do_places: vec![at],
             review_levels: BTreeMap::new(),
             escalated: 0,
             effort: "low".to_string(),
@@ -721,6 +724,18 @@ mod tests {
         seen.sort_unstable();
         assert_eq!(seen, (0..fixes.len()).collect::<Vec<_>>());
         tasks
+    }
+
+    /// Both fixes change one line, and one of them a second: two places, not three.
+    #[test]
+    fn a_place_that_two_fixes_of_a_task_share_is_one_place_of_the_task() {
+        let mut second = fix("bbb", "acme/web", "ACME-1", "", "Low");
+        let own = crate::onboard::site_place("acme/web", "src/b.js", 4, "ACME-1", "");
+        second.to_do_places.push(own.clone());
+        let tasks = drawn(&[fix("aaa", "acme/web", "ACME-1", "", "Low"), second]);
+        assert_eq!(tasks.len(), 1);
+        let shared = crate::onboard::site_place("acme/web", "src/a.js", 3, "ACME-1", "");
+        assert_eq!(tasks[0].places, [shared, own]);
     }
 
     #[test]
@@ -980,7 +995,8 @@ mod tests {
         other.line = 4;
         other.tool_fixable = Some(false);
         g.to_do.push(other);
-        g.to_do_places = 2;
+        let at = crate::onboard::site_place("acme/web", "src/b.js", 4, "semi", "");
+        g.to_do_places.push(at);
         let tasks = drawn(&[g]);
         assert!(matches!(tasks[0].kind, TaskKind::OneFix { .. }));
     }

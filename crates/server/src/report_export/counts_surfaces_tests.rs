@@ -44,7 +44,7 @@ fn narrative_and_methodology_state_the_same_problem_total() {
         "the narrative states the problems as places: {narrative:?}"
     );
     assert!(
-        reconciliation.contains("2 problem rows at 1 place"),
+        reconciliation.contains("2 problem rows for 1 problem"),
         "the methodology line reconciles the rows to the same places: {reconciliation:?}"
     );
     assert!(

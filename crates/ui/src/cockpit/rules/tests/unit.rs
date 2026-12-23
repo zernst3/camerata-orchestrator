@@ -411,6 +411,7 @@ fn applied_row_domain_prefers_corpus_over_prefix_fallback() {
         sources: vec![],
     };
     let row = AppliedRuleRow {
+        parked_language: None,
         selection: RuleSelectionView {
             rule_id: "RUST-DIOXUS-12".to_string(),
             chosen_option: Some("a".to_string()),
@@ -466,6 +467,7 @@ fn row(
     corpus: Option<ProposedRuleView>,
 ) -> AppliedRuleRow {
     AppliedRuleRow {
+        parked_language: None,
         selection: RuleSelectionView {
             rule_id: rule_id.to_string(),
             chosen_option: chosen.map(String::from),
@@ -869,6 +871,7 @@ fn applied_rule_columns_extractors_cover_each_cell() {
         c
     };
     let r = AppliedRuleRow {
+        parked_language: None,
         selection: RuleSelectionView {
             rule_id: "RUST-DIOXUS-12".to_string(),
             chosen_option: Some("a".to_string()),
@@ -896,6 +899,7 @@ fn applied_rule_columns_fallbacks_when_no_corpus_join() {
     // No corpus: provenance falls back to "draft", type to empty, "Applies to" to em-dash
     // for an empty repo-local selection, and a cross-repo bucket shows "all repos".
     let r_local = AppliedRuleRow {
+        parked_language: None,
         selection: RuleSelectionView {
             rule_id: "CUSTOM-7".to_string(),
             chosen_option: None,
@@ -912,6 +916,7 @@ fn applied_rule_columns_fallbacks_when_no_corpus_join() {
     assert_eq!(text(cell(&cols, "option", &r_local)), "\u{2014}");
 
     let r_cross = AppliedRuleRow {
+        parked_language: None,
         selection: RuleSelectionView {
             rule_id: "INTEGRATION-API-CONTRACT-1".to_string(),
             chosen_option: None,

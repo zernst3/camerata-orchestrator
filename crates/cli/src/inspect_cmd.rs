@@ -1223,7 +1223,20 @@ async fn run_inspect_pipeline_as(
     // The operator's stop records itself in the failure report beside this ledger.
     control.set_ledger_file(ledger_file.clone());
     // ── Phase 1: stack detection + rule proposal ────────────────────────────────────────
-    let scan = camerata_server::onboard::scan_repos(&sources, Vec::new(), &controls.scope).await;
+    // #1787: the languages whose rules this inspection leaves out: the setting, or what the run
+    // that is resumed or rerun started with.
+    let parking = seams
+        .resume
+        .as_deref()
+        .and_then(camerata_server::run_store::languages_parked_in)
+        .unwrap_or_else(camerata_server::parked_rules::operator_parking);
+    let scan = camerata_server::onboard::scan_repos_parked(
+        &sources,
+        Vec::new(),
+        &controls.scope,
+        parking.clone(),
+    )
+    .await;
     let selected = curated_rule_selection(&scan.proposed_rules);
 
     // ── Phase 2: load the corpus ONCE + derive the preview list ─────────────────────────
@@ -1234,7 +1247,7 @@ async fn run_inspect_pipeline_as(
     // architectural engine (`repo_selected_ids`) and to build its own semantic/AI prompt,
     // which now includes every selected, code-auditable rule (CI-tier or not).
     let (_ai_scannable_only, excluded_mechanical, preview_rules, corpus, corpus_load_failures) =
-        camerata_server::split_scannable_rules(selected.clone()).await;
+        camerata_server::split_scannable_rules_parked(selected.clone(), parking).await;
     // #816: a rule library that did not load in full starts nothing: no estimate, no model call
     // and no run folder. The same sentence as the app's, naming each file or folder; exit 1.
     camerata_server::refuse_short_rule_library(&corpus_load_failures)

@@ -326,7 +326,7 @@ impl DeterministicRules {
 
 /// Whether the row itself says a non-model producer made it: an outside tool's preview row, the
 /// dependency scanner, the runtime audit, or a row the reviewer wrote by hand.
-fn is_structurally_deterministic(f: &Finding) -> bool {
+pub(crate) fn is_structurally_deterministic(f: &Finding) -> bool {
     (f.preview && f.preview_tool.is_some())
         || f.rule_id == crate::dep_audit::DEP_AUDIT_RULE_ID
         || f.rule_id == crate::runtime_audit::EOL_RULE_ID
@@ -596,13 +596,18 @@ fn is_model_written(f: &Finding, det: &DeterministicRules) -> bool {
     if is_structurally_deterministic(f) {
         return false;
     }
+    is_marked_model_written(f) || !det.contains(&f.rule_id)
+}
+
+/// Whether the row itself says a model wrote it, whatever the ledger says of its rule. Of the ids
+/// only a made-up one says so: who checks a library rule, one named `AI-` too, is the ledger's word.
+pub(crate) fn is_marked_model_written(f: &Finding) -> bool {
     f.captures.contains_key(MODEL_WRITTEN_CAPTURE)
         || f.captures
             .get(crate::onboard::PRODUCED_TIER_CAPTURE)
             .is_some_and(|t| t == "semantic")
-        || is_model_id(&f.rule_id, det)
+        || crate::rule_fit::names_no_library_rule(&f.rule_id)
         || crate::possible_false_positive::is_agent_row(f)
-        || !det.contains(&f.rule_id)
 }
 
 /// Why the row's own snippet is unverified, or `None` when it is near its line.

@@ -162,6 +162,41 @@ fn the_integration_contract_is_proposed_only_with_governed_development() {
     );
 }
 
+/// The proposals drawn for a report of an older version, with the languages of `parking` off
+/// (#1787).
+fn proposed_domains(parking: crate::features::LanguageParking) -> Element {
+    crate::features::provide_parking(parking);
+    let rule = |domain: &str| {
+        serde_json::json!({
+            "id": format!("{domain}-1"), "title": "t", "kind": "review", "scope": "repo-local",
+            "domain": domain, "placement": "", "finding_count": 0, "recommended": true,
+        })
+    };
+    let rules = ["go:gin", "rust", "javascript:react", "universal"].map(rule);
+    let report: ScanReportView = serde_json::from_value(serde_json::json!({
+        "files_scanned": 0, "findings": [], "gated": false, "proposed_rules": rules,
+    }))
+    .expect("a report");
+    let count = report.shown_proposal_count();
+    let shown = report.without_switched_off_proposals().proposed_rules;
+    assert_eq!(shown.len(), count);
+    let domains: Vec<String> = shown.into_iter().map(|r| r.domain).collect();
+    rsx! { {domains.join(" and ")} }
+}
+
+#[test]
+fn a_rule_of_a_language_that_is_off_is_not_offered_from_an_older_draft() {
+    use crate::features::LanguageParking;
+    assert_eq!(
+        render(|| proposed_domains(LanguageParking::all_but::<&str>(&[]))),
+        "javascript:react and universal"
+    );
+    assert_eq!(
+        render(|| proposed_domains(LanguageParking::all_but(&["go"]))),
+        "go:gin and javascript:react and universal"
+    );
+}
+
 #[test]
 fn an_onboarded_repository_is_not_sent_to_a_part_that_is_off() {
     let off = super::repo_picker::already_onboarded_sentence("me/api", "Acme", false);
