@@ -1,10 +1,11 @@
 id = "AI-APP-ENDPOINT-CALLER-CHECK-1"
-version = 1
+version = 2
 title = "An address that starts a paid AI call knows who is calling and limits how much each caller may use"
 domain = "ai-app"
 layer = "universal"
 enforcement = "structured"
 kind = "defect"
+security = true
 inspectable = true
 cwe = ["CWE-306", "CWE-770"]
 # Medium at least: the bill has no upper limit. High as soon as a stranger can reach the address, with or without a free account.

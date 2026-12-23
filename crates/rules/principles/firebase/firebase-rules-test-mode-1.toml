@@ -1,10 +1,11 @@
 id = "FIREBASE-RULES-TEST-MODE-1"
-version = 3
+version = 4
 title = "No deployed rule opens the data to everyone until a fixed date"
 domain = "firebase"
 layer = "platform"
 enforcement = "architectural"
 kind = "defect"
+security = true
 inspectable = true
 max_severity = "critical"
 min_severity = "medium"

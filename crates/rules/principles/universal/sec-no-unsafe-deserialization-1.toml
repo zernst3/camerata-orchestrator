@@ -1,10 +1,11 @@
 id = "SEC-NO-UNSAFE-DESERIALIZATION-1"
-version = 8
+version = 9
 title = "Data that users or other systems can change is never loaded with a deserializer that can run code"
 domain = "universal"
 layer = "universal"
 enforcement = "mechanical"
 kind = "defect"
+security = true
 inspectable = true
 cwe = ["CWE-502"]
 default = true

@@ -1,10 +1,11 @@
 id = "SUPABASE-STORAGE-UPLOAD-CONSTRAINTS-1"
-version = 6
+version = 7
 title = "A bucket meant for one kind of file doesn't take files of every kind and size from its users"
 domain = "supabase:storage"
 layer = "platform"
 enforcement = "structured"
 kind = "defect"
+security = true
 inspectable = true
 # Severity ceiling. Only people who may upload can use the gap, the project wide size limit still
 # applies, the type list compares only the stated type and Supabase doesn't serve HTML or SVG as

@@ -1,10 +1,11 @@
 id = "SUPABASE-RLS-USER-METADATA-1"
-version = 8
+version = 9
 title = "No access policy decides by user_metadata, because users can change it themselves"
 domain = "supabase:rls"
 layer = "platform"
 enforcement = "mechanical"
 kind = "defect"
+security = true
 inspectable = true
 # Token-efficiency rank 7: where this rule can apply, so the scan sends it only with these files.
 # SQL statement rule: the subject is CREATE POLICY / FUNCTION / VIEW / TABLE statements. They live in

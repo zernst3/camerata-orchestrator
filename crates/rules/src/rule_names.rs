@@ -415,6 +415,23 @@ mod tests {
         }
     }
 
+    /// The move of the security mark from the names into the rule files changes the class of no
+    /// rule: each file says what the words of the name said.
+    #[tokio::test]
+    async fn every_rule_file_says_of_security_what_its_name_said() {
+        let corpus = load_corpus(&crate::corpus_path())
+            .await
+            .expect("the shipped library loads");
+        let different: Vec<&str> = corpus
+            .iter()
+            .filter(|r| r.security != name_says_security(r.id_str()))
+            .map(|r| r.id_str())
+            .collect();
+        assert_eq!(different, Vec::<&str>::new());
+        let marked = corpus.iter().filter(|r| r.security).count();
+        assert_eq!((marked, corpus.len()), (116, 496));
+    }
+
     /// An inspection that was saved before a merge names the old rule. An empty library shows that
     /// the list of merged rules answers and not the library.
     #[test]

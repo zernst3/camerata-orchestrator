@@ -1,10 +1,11 @@
 id = "SEC-NO-VENDOR-TOKEN-1"
-version = 8
+version = 9
 title = "Secret keys and tokens of AWS, GitHub, Slack, Stripe, Google, Anthropic and Supabase are never written into the source code"
 domain = "universal"
 layer = "universal"
 enforcement = "mechanical"
 kind = "defect"
+security = true
 inspectable = true
 cwe = ["CWE-798"]
 default = true

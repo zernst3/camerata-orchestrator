@@ -1,10 +1,11 @@
 id = "AI-APP-NO-DANGEROUS-SETTINGS-1"
-version = 2
+version = 3
 title = "Settings for AI agents and models in the repository don't switch off protection or run code nobody checked"
 domain = "ai-app"
 layer = "universal"
 enforcement = "structured"
 kind = "defect"
+security = true
 inspectable = true
 cwe = ["CWE-829"]
 # No minimum: a tool server without a fixed version is low. High where outsiders can reach an agent without checks or a server runs code from a model file.

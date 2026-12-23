@@ -1,10 +1,11 @@
 id = "JAVASCRIPT-EXPRESS-SECURITY-HEADERS-1"
-version = 5
+version = 6
 title = "Pages and files that an Express app sends to browsers carry protective headers, from the app or from the server in front of it"
 domain = "javascript:express"
 layer = "framework"
 enforcement = "structured"
 kind = "defect"
+security = true
 inspectable = true
 # A missing header is a missing second line of defense: it needs another weakness, or a user who is
 # tricked, before it does harm. See the record of group S-03.

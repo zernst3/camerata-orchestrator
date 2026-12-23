@@ -1,10 +1,11 @@
 id = "SUPABASE-REALTIME-CHANNEL-SCOPE-1"
-version = 5
+version = 6
 title = "A private Realtime topic lets in only the people it belongs to"
 domain = "supabase:realtime"
 layer = "platform"
 enforcement = "prose"
 kind = "defect"
+security = true
 inspectable = true
 # Severity. With an open policy anyone with an account can read and send on topics of other people:
 # high for messages, documents and personal notifications. The floor is medium because some topics

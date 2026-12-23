@@ -2,7 +2,7 @@
 # "how routes are grouped" to "how sign-in is enforced". The options are separate now, and the rule
 # guards a private page that only a layout or a folder name protects.
 id = "JAVASCRIPT-NEXT-ROUTE-PLACEMENT-1"
-version = 7
+version = 8
 title = "Private App Router pages, routes and actions check the session where the data is read or changed, whatever folder or route group they are in"
 domain = "javascript:next"
 layer = "framework"
@@ -10,6 +10,7 @@ enforcement = "structured"
 # Two equal ways to place pages and one named fault: a private page that only its folder or its
 # layout protects. As a plain `decision` that fault could never be reported.
 kind = "decision_with_floor"
+security = true
 inspectable = true
 default = true
 verification = "grounded"

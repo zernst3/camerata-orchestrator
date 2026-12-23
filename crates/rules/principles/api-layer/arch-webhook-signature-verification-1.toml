@@ -1,10 +1,11 @@
 id = "ARCH-WEBHOOK-SIGNATURE-VERIFICATION-1"
-version = 7
+version = 8
 title = "A payment-provider webhook handler proves that an event is genuine, in the way the provider documents, before it acts on it"
 domain = "api-layer"
 layer = "universal"
 enforcement = "structured"
 kind = "defect"
+security = true
 inspectable = true
 # Severity floor: high. A forged event that marks something as paid is critical, and the directive
 # says so. A forged event that only changes a contact detail or sends a notice is not.

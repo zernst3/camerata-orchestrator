@@ -1,6 +1,6 @@
 //! Every rule's settings in one table: `rule_settings.tsv` beside this file, one line per rule.
 //!
-//! A severity limit, a kind, a default or a marked fault decides what a client reads, and none of
+//! A severity limit, a kind, the security mark, a default or a marked fault decides what a client reads, and none of
 //! them may change unnoticed among text edits. The test fails on any difference and prints it; a
 //! change that is meant is written with
 //! `UPDATE_RULE_SETTINGS=1 cargo test -p camerata-rules --test rule_settings`
@@ -10,7 +10,7 @@ use camerata_rules::{corpus_path, load_corpus, Rule, RuleKind, RuleSet};
 use std::path::PathBuf;
 
 const HEADER: &str =
-    "rule\tkind\toffered\tmin\tmax\tdeviation ceiling\toptions (* default, ! marked fault)";
+    "rule\tkind\tsecurity\toffered\tmin\tmax\tdeviation ceiling\toptions (* default, ! marked fault)";
 
 fn table_path() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/rule_settings.tsv")
@@ -52,6 +52,7 @@ fn line(r: &Rule) -> String {
     [
         r.id.0.clone(),
         kind.to_owned(),
+        if r.security { "yes" } else { "-" }.to_owned(),
         offered.to_owned(),
         or_dash(&r.min_severity),
         or_dash(&r.max_severity),

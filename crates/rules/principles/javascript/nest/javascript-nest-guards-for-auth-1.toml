@@ -1,10 +1,11 @@
 id = "JAVASCRIPT-NEST-GUARDS-FOR-AUTH-1"
-version = 5
+version = 6
 title = "Every NestJS route that isn't meant to be public checks who is calling before it does its work"
 domain = "javascript:nest"
 layer = "framework"
 enforcement = "structured"
 kind = "decision_with_floor"
+security = true
 inspectable = true
 default = true
 verification = "grounded"

@@ -1,10 +1,11 @@
 id = "SUPABASE-REALTIME-AUTHORIZATION-1"
-version = 6
+version = 7
 title = "A Realtime channel that carries private Broadcast or Presence data is a private channel"
 domain = "supabase:realtime"
 layer = "platform"
 enforcement = "structured"
 kind = "defect"
+security = true
 inspectable = true
 # Severity. Anyone with the public API key can read and send on a public channel, so messages,
 # documents and personal notifications are high. The floor is medium because a channel that shares

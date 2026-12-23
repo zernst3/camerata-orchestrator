@@ -1,10 +1,11 @@
 id = "PROC-PERMISSION-CONFIG-1"
-version = 5
+version = 6
 title = "A missing grant is configuration; a missing permission is code"
 domain = "permissions"
 layer = "universal"
 enforcement = "prose"
 kind = "defect"
+security = true
 inspectable = false
 default = true
 verification = "policy"

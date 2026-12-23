@@ -663,6 +663,9 @@ struct RuleToml {
     /// scan-time preview (Part B). Absent → `false`.
     #[serde(default)]
     layer3_only: bool,
+    /// Whether the rule is about security, see [`Rule::security`]. Absent → `false`.
+    #[serde(default)]
+    security: bool,
     /// The alternatives the architect chooses among (`[[option]]` blocks).
     #[serde(default, rename = "option")]
     options: Vec<OptionToml>,
@@ -1073,6 +1076,12 @@ pub struct Rule {
     /// layer-2 or at scan time (too heavy / not locally runnable). Carried for the
     /// runners + scan-time preview. See [`Rule::is_layer3_only`]. Defaults to `false`.
     pub layer3_only: bool,
+    /// Whether the rule is about security: whether its fault lets somebody read, change or start
+    /// what they must not. A finding of such a rule leads when two rules report one place, and it
+    /// is never left out because a text calls its place correct. `security = true` in the TOML,
+    /// left out when it isn't. The name of the rule decides nothing.
+    #[serde(default)]
+    pub security: bool,
     /// Stack exceptions (`[[stack_exception]]` TOML blocks) — see [`StackException`]'s doc
     /// comment for the general mechanism. Empty for the overwhelming majority of rules, whose
     /// premise never conflicts with a platform-idiomatic pattern. See [`Rule::stack_exception_for`].
@@ -1617,6 +1626,7 @@ pub fn bare_rule(id: &str, domain: &str) -> Rule {
         verified: None,
         opt_in_only: false,
         layer3_only: false,
+        security: false,
         stack_exceptions: Vec::new(),
         extra_domains: Vec::new(),
         kind: None,
@@ -1682,6 +1692,7 @@ pub fn ruleset_with_unauthored_rule(rule_id: &str) -> RuleSet {
         verified: None,
         opt_in_only: false,
         layer3_only: false,
+        security: false,
         stack_exceptions: Vec::new(),
         extra_domains: Vec::new(),
         kind: None,
@@ -1960,6 +1971,7 @@ async fn load_one(path: &Path, corpus_dir: &Path) -> Result<Rule, RulesError> {
         verified: raw.verified,
         opt_in_only: raw.opt_in_only,
         layer3_only: raw.layer3_only,
+        security: raw.security,
         stack_exceptions,
         extra_domains: raw.extra_domains,
         kind: raw.kind,
@@ -2352,6 +2364,7 @@ const RULE_LEVEL_FIELDS: &[&str] = &[
     "default",
     "opt_in_only",
     "layer3_only",
+    "security",
     "option",
     "verification",
     "sources",
@@ -3540,6 +3553,7 @@ mod tests {
             verified: None,
             opt_in_only: false,
             layer3_only: false,
+            security: false,
             stack_exceptions: Vec::new(),
             extra_domains: Vec::new(),
             kind: None,
@@ -3640,6 +3654,7 @@ mod tests {
             verified: raw.verified,
             opt_in_only: raw.opt_in_only,
             layer3_only: raw.layer3_only,
+            security: raw.security,
             stack_exceptions: raw
                 .stack_exceptions
                 .into_iter()

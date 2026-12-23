@@ -1,10 +1,11 @@
 id = "SUPABASE-STORAGE-DOWNLOAD-OWNERSHIP-1"
-version = 6
+version = 7
 title = "A server that hands out files with a secret key first checks that the caller may have that file"
 domain = "supabase:storage"
 layer = "platform"
 enforcement = "prose"
 kind = "defect"
+security = true
 inspectable = true
 # Severity floor. The rule reports only handlers whose key skips every Storage policy and that check
 # nothing themselves: changing the id or the path in the request returns someone else's file

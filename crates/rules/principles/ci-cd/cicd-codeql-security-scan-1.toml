@@ -1,10 +1,11 @@
 id = "CICD-CODEQL-SECURITY-SCAN-1"
-version = 5
+version = 6
 title = "CodeQL checks the code for security problems on GitHub"
 domain = "ci-cd"
 layer = "universal"
 enforcement = "mechanical"
 kind = "decision"
+security = true
 inspectable = true
 # No adopted default: selecting this rule forces a conscious tier choice between
 # the free public-repo path and paid GitHub Code Security for private repos.

@@ -1,10 +1,11 @@
 id = "AI-APP-OUTSIDE-TEXT-IS-DATA-1"
-version = 1
+version = 2
 title = "Text from outside reaches the model as content and never as the app's own instructions"
 domain = "ai-app"
 layer = "universal"
 enforcement = "structured"
 kind = "defect"
+security = true
 inspectable = true
 cwe = ["CWE-1427"]
 # Medium alone, because it makes a misled answer easier and does no harm by itself. High when the same call has tools or sees data of others.

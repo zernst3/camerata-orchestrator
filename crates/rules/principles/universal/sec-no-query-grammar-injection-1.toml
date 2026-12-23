@@ -1,10 +1,11 @@
 id = "SEC-NO-QUERY-GRAMMAR-INJECTION-1"
-version = 6
+version = 7
 title = "User input never changes the structure of a query or filter, such as a PostgREST or() string, a NoSQL condition or an LDAP filter"
 domain = "universal"
 layer = "universal"
 enforcement = "structured"
 kind = "defect"
+security = true
 inspectable = true
 cwe = ["CWE-943"]
 default = true

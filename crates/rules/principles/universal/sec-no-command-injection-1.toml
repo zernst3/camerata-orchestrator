@@ -1,10 +1,11 @@
 id = "SEC-NO-COMMAND-INJECTION-1"
-version = 9
+version = 10
 title = "A value from outside the code never becomes part of a shell command, is never run as code and never freely picks the program or method that runs"
 domain = "universal"
 layer = "universal"
 enforcement = "mechanical"
 kind = "defect"
+security = true
 inspectable = true
 cwe = ["CWE-78", "CWE-94"]
 default = true

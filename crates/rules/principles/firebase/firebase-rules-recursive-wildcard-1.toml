@@ -1,10 +1,11 @@
 id = "FIREBASE-RULES-RECURSIVE-WILDCARD-1"
-version = 3
+version = 4
 title = "A broad wildcard that lets everyone in does not cancel the stricter rules beneath it"
 domain = "firebase"
 layer = "platform"
 enforcement = "architectural"
 kind = "defect"
+security = true
 inspectable = true
 cwe = ["CWE-284"]
 max_severity = "critical"

@@ -1,5 +1,5 @@
 id = "ARCH-CACHE-SCOPE-1"
-version = 1
+version = 2
 title = "A personal answer in a shared cache is kept under a key that names the person or the team"
 domain = "api-layer"
 layer = "universal"
@@ -7,6 +7,7 @@ enforcement = "structured"
 # One person's data shown to another has no acceptable form, so there is nothing to choose:
 # `defect`.
 kind = "defect"
+security = true
 inspectable = true
 # It hands private data to the wrong person, so it is never below high and can be critical.
 min_severity = "high"

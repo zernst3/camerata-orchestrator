@@ -1,10 +1,11 @@
 id = "CICD-LEAST-PRIVILEGE-TOKEN-1"
-version = 7
+version = 8
 title = "The token of a CI job can write only what the job needs to write"
 domain = "ci-cd"
 layer = "universal"
 enforcement = "mechanical"
 kind = "defect"
+security = true
 inspectable = true
 # Where this rule can apply, so it is sent only with these files. Only workflow files have a
 # `permissions` key. An action's own action.yml has none, and other CI platforms set the rights of

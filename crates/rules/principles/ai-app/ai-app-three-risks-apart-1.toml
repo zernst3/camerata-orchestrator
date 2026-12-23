@@ -1,10 +1,11 @@
 id = "AI-APP-THREE-RISKS-APART-1"
-version = 1
+version = 2
 title = "Outside text, private data and a way to send or change something don't meet in one AI step without a person"
 domain = "ai-app"
 layer = "universal"
 enforcement = "structured"
 kind = "defect"
+security = true
 inspectable = true
 cwe = ["CWE-1427", "CWE-200"]
 # High at least: private data can leave the app. Critical when a stranger without an account can start it.

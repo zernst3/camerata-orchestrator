@@ -1,10 +1,11 @@
 id = "FIREBASE-FUNCTIONS-AUTH-1"
-version = 7
+version = 8
 title = "A Cloud Function checks who is calling before it reads private data or changes data with admin rights"
 domain = "firebase"
 layer = "platform"
 enforcement = "architectural"
 kind = "defect"
+security = true
 inspectable = true
 cwe = ["CWE-306"]
 max_severity = "high"

@@ -1,10 +1,11 @@
 id = "FIREBASE-STORAGE-RULES-OPEN-1"
-version = 6
+version = 7
 title = "Cloud Storage rules keep private files to the people they belong to, and nobody can overwrite the files of others"
 domain = "firebase"
 layer = "platform"
 enforcement = "architectural"
 kind = "defect"
+security = true
 inspectable = true
 cwe = ["CWE-284"]
 max_severity = "critical"

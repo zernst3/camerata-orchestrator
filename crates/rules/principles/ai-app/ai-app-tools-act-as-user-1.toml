@@ -1,10 +1,11 @@
 id = "AI-APP-TOOLS-ACT-AS-USER-1"
-version = 1
+version = 2
 title = "An AI tool can do only what the user it works for may do"
 domain = "ai-app"
 layer = "universal"
 enforcement = "structured"
 kind = "defect"
+security = true
 inspectable = true
 cwe = ["CWE-862", "CWE-639"]
 # High at least: data of other customers can be read or changed. Critical when anyone who can sign up can do it.

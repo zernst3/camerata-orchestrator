@@ -1,10 +1,11 @@
 id = "SEC-NO-END-OF-LIFE-RUNTIME-1"
-version = 4
+version = 5
 title = "Runtimes and frameworks the code declares are on a release line that still receives security fixes"
 domain = "universal"
 layer = "universal"
 enforcement = "structured"
 kind = "defect"
+security = true
 inspectable = false
 cwe = ["CWE-1104"]
 default = true

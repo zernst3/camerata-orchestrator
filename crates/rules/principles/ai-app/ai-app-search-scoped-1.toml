@@ -1,10 +1,11 @@
 id = "AI-APP-SEARCH-SCOPED-1"
-version = 1
+version = 2
 title = "An AI search finds only content that the person asking may see"
 domain = "ai-app"
 layer = "universal"
 enforcement = "structured"
 kind = "defect"
+security = true
 inspectable = true
 cwe = ["CWE-639", "CWE-862"]
 # High at least: a data leak between customers. Critical when anyone who can sign up can reach it.

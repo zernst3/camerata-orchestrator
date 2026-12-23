@@ -1,10 +1,11 @@
 id = "PYTHON-FASTAPI-AUTH-DEPENDENCY-1"
-version = 3
+version = 4
 title = "A FastAPI endpoint that isn't public verifies who is calling"
 domain = "python:fastapi"
 layer = "framework"
 enforcement = "structured"
 kind = "decision_with_floor"
+security = true
 inspectable = true
 default = true
 cwe = ["CWE-306"]

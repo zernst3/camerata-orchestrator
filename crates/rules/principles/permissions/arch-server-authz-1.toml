@@ -1,10 +1,11 @@
 id = "ARCH-SERVER-AUTHZ-1"
-version = 9
+version = 10
 title = "The server decides who may do an action, on every way to it, and the page only shows or hides it"
 domain = "permissions"
 layer = "universal"
 enforcement = "architectural"
 kind = "defect"
+security = true
 inspectable = true
 default = true
 qualifies = "The fault is an action that the app means to limit and that the server performs with no check of its own, on any way that leads to it. Not a fault: a UI that reads a role only to show or hide controls while the server enforces the same rule, a row policy under which the browser's own call runs, a check that the record belongs to the caller, a login check where every logged in user may act, an address that has to work without a login or a worker that no web address starts and that does only what a checked request or the app itself put in its queue. When the server side of the action isn't in the inspected code, the answer is \"not determined\" and no fault is asserted. A check that looks only at the login while the right depends on the record belongs to ARCH-FETCH-THEN-AUTHORIZE-1. Permission flags that the server sends with a resource are advice and not a condition."

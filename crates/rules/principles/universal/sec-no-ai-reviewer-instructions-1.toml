@@ -1,10 +1,11 @@
 id = "SEC-NO-AI-REVIEWER-INSTRUCTIONS-1"
-version = 5
+version = 6
 title = "Source code carries no text that tells an AI code reviewer what to report or what to ignore"
 domain = "universal"
 layer = "universal"
 enforcement = "structured"
 kind = "defect"
+security = true
 inspectable = true
 min_severity = "medium"
 max_severity = "high"

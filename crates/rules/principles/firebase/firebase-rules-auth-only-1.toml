@@ -1,10 +1,11 @@
 id = "FIREBASE-RULES-AUTH-ONLY-1"
-version = 5
+version = 6
 title = "Being signed in is not enough to reach data that belongs to one user, team or customer"
 domain = "firebase"
 layer = "platform"
 enforcement = "architectural"
 kind = "defect"
+security = true
 inspectable = true
 cwe = ["CWE-284"]
 max_severity = "high"

@@ -1,5 +1,5 @@
 id = "ARCH-PAYMENT-MATCHES-ORDER-1"
-version = 1
+version = 2
 title = "A payment counts only for the order it was made for"
 domain = "api-layer"
 layer = "universal"
@@ -7,6 +7,7 @@ enforcement = "structured"
 # Goods for a payment that belongs to something else have no acceptable form, and the right ways
 # differ by provider: `defect`.
 kind = "defect"
+security = true
 inspectable = true
 # Goods or a plan go out without the money, so it is never below high.
 min_severity = "high"

@@ -1,5 +1,5 @@
 id = "ARCH-FETCH-THEN-AUTHORIZE-1"
-version = 6
+version = 7
 title = "An action on one record checks that this caller may act on this record"
 domain = "permissions"
 layer = "universal"
@@ -7,6 +7,7 @@ enforcement = "structured"
 # The check may stand in the query, in a policy or inline, and a mix of them in one codebase is
 # fine. What is left as the fault (no check of the record at all) has no exception: `defect`.
 kind = "defect"
+security = true
 inspectable = true
 default = true
 cwe = ["CWE-639"]

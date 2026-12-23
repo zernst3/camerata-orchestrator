@@ -1,5 +1,5 @@
 id = "ARCH-PRIVILEGED-FIELD-WRITE-1"
-version = 2
+version = 3
 title = "Nobody can give themselves a role, a paid plan or someone else's record by sending a field"
 domain = "permissions"
 extra_domains = ["sql"]
@@ -8,6 +8,7 @@ enforcement = "structured"
 # A person who can raise their own rights has no acceptable form, and the right ways differ from
 # place to place: `defect`.
 kind = "defect"
+security = true
 inspectable = true
 # It hands over rights or paid services, so it is never below high and can be critical.
 min_severity = "high"

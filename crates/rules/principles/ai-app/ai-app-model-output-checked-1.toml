@@ -1,10 +1,11 @@
 id = "AI-APP-MODEL-OUTPUT-CHECKED-1"
-version = 1
+version = 2
 title = "A query, file path or web address that a model wrote is checked before the server uses it"
 domain = "ai-app"
 layer = "universal"
 enforcement = "structured"
 kind = "defect"
+security = true
 inspectable = true
 cwe = ["CWE-1426", "CWE-22", "CWE-918"]
 # High at least: the answer acts with the rights of the server. Critical when users or outside text can steer it to other customers' data.

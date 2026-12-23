@@ -1,5 +1,5 @@
 id = "ARCH-OUTBOUND-ADDRESS-CHECKED-1"
-version = 1
+version = 2
 title = "The server opens an address from a user only after checking where it leads"
 domain = "api-layer"
 layer = "universal"
@@ -7,6 +7,7 @@ enforcement = "structured"
 # A server that opens any address for anyone has no acceptable form, and the right ways differ by
 # library: `defect`.
 kind = "defect"
+security = true
 inspectable = true
 # It opens the internal network and can hand out cloud keys, so it is never below high and can be
 # critical. ARCH-BOUNDARY-VALIDATION-1 held this part before and rated it high.

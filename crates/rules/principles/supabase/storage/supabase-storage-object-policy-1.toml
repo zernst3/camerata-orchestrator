@@ -1,10 +1,11 @@
 id = "SUPABASE-STORAGE-OBJECT-POLICY-1"
-version = 8
+version = 9
 title = "Storage policies let people add, read, change and delete only the files meant for them"
 domain = "supabase:storage"
 layer = "platform"
 enforcement = "structured"
 kind = "defect"
+security = true
 inspectable = true
 # Token-efficiency rank 7: where this rule can apply, so the scan sends it only with these files.
 # SQL statement rule: the subject is CREATE POLICY / FUNCTION / VIEW / TABLE statements. They live in

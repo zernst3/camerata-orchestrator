@@ -1,10 +1,11 @@
 id = "SUPABASE-AUTH-ANON-SIGNIN-1"
-version = 6
+version = 7
 title = "When guests can sign in anonymously, they can't do what only people with an account may do"
 domain = "supabase:auth"
 layer = "platform"
 enforcement = "structured"
 kind = "defect"
+security = true
 inspectable = true
 min_severity = "high"
 default = true

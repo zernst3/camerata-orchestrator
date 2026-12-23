@@ -359,6 +359,7 @@ impl Rule {
             verified,
             opt_in_only,
             layer3_only,
+            security,
             stack_exceptions,
             extra_domains,
             kind,
@@ -401,6 +402,7 @@ impl Rule {
         }
         o.flag("opt_in_only", *opt_in_only);
         o.flag("layer3_only", *layer3_only);
+        o.flag("security", *security);
         o.objects(
             "stack_exceptions",
             stack_exceptions.iter().map(canon_stack_exception).collect(),
@@ -515,6 +517,9 @@ pub struct LockEntry {
     pub version: u32,
     /// `sha256:<64 lowercase hex>`, see [`Rule::content_hash`].
     pub hash: String,
+    /// [`Rule::security`], written only when it is true. It stands here so that the engine knows
+    /// it for every rule of the library without reading a rule file.
+    pub security: bool,
 }
 
 /// `crates/rules/CORPUS_LOCK.toml`, parsed. Keyed by rule id; a `BTreeMap` so iteration and
@@ -552,6 +557,8 @@ struct RawLock {
 struct RawEntry {
     version: i64,
     hash: String,
+    #[serde(default)]
+    security: bool,
 }
 
 /// Whether `hash` is exactly `sha256:` followed by 64 lowercase hex digits.
@@ -571,7 +578,8 @@ const LOCK_HEADER: &str = "\
 # Each rule's `version` and the content hash it had when the lock was written. The rules-crate
 # lock gate fails when a rule's content changed but its `version` did not, so a change to a
 # rule cannot ship without a revision bump. The hash covers the whole rule (every field,
-# options included) and excludes `version` and `last_reviewed`.
+# options included) and excludes `version` and `last_reviewed`. `security = true` repeats what the
+# rule file says.
 #
 # To change a rule: edit it, bump its `version`, run `camerata corpus lock`, commit both. The
 # command refuses a rule that changed without a bump. Never edit this file to make a failing
@@ -625,6 +633,7 @@ impl CorpusLock {
                 LockEntry {
                     version,
                     hash: entry.hash,
+                    security: entry.security,
                 },
             );
         }
@@ -648,8 +657,13 @@ impl CorpusLock {
         let mut out = String::from(LOCK_HEADER);
         out.push_str("\n[rules]\n");
         for (id, entry) in &self.rules {
+            let security = if entry.security {
+                ", security = true"
+            } else {
+                ""
+            };
             out.push_str(&format!(
-                "\"{id}\" = {{ version = {}, hash = \"{}\" }}\n",
+                "\"{id}\" = {{ version = {}, hash = \"{}\"{security} }}\n",
                 entry.version, entry.hash
             ));
         }
@@ -672,6 +686,7 @@ impl CorpusLock {
             let entry = LockEntry {
                 version,
                 hash: rule.content_hash(),
+                security: rule.security,
             };
             if rules.insert(rule.id.0.clone(), entry).is_some() {
                 problems.push(LockProblem::DuplicateId {

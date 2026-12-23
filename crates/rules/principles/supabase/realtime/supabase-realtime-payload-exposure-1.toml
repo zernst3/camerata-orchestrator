@@ -1,10 +1,11 @@
 id = "SUPABASE-REALTIME-PAYLOAD-EXPOSURE-1"
-version = 6
+version = 7
 title = "A Realtime message carries no sensitive field that some of its receivers must not see"
 domain = "supabase:realtime"
 layer = "platform"
 enforcement = "structured"
 kind = "defect"
+security = true
 inspectable = true
 # Severity floor. The rule reports only a sensitive field that reaches people who must not see it.
 # It has left the server by then and nothing in the receiving client can take it back (CWE-200).

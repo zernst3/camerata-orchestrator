@@ -1,10 +1,11 @@
 id = "SUPABASE-AUTH-EDGE-JWT-1"
-version = 6
+version = 7
 title = "An Edge Function without Supabase's own login check checks its callers itself"
 domain = "supabase:auth"
 layer = "platform"
 enforcement = "mechanical"
 kind = "defect"
+security = true
 inspectable = true
 max_severity = "high"
 default = true

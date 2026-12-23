@@ -1,10 +1,11 @@
 id = "SEC-NO-RAW-SQL-CONCAT-1"
-version = 11
+version = 12
 title = "Values from outside are never pasted into the text of a SQL statement; they are bound as parameters"
 domain = "universal"
 layer = "universal"
 enforcement = "mechanical"
 kind = "defect"
+security = true
 inspectable = true
 cwe = ["CWE-89"]
 default = true

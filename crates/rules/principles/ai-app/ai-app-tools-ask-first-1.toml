@@ -1,10 +1,11 @@
 id = "AI-APP-TOOLS-ASK-FIRST-1"
-version = 2
+version = 3
 title = "A person confirms before the AI deletes, pays, sends or publishes"
 domain = "ai-app"
 layer = "universal"
 enforcement = "structured"
 kind = "defect"
+security = true
 inspectable = true
 # High for money, many records, others' data or messages to people outside. Medium for the rest.
 min_severity = "medium"

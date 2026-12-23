@@ -1,10 +1,11 @@
 id = "SUPABASE-AUTH-SERVICE-ROLE-BYPASS-1"
-version = 6
+version = 7
 title = "A handler that uses Supabase's secret key checks itself what the caller may do"
 domain = "supabase:auth"
 layer = "platform"
 enforcement = "prose"
 kind = "defect"
+security = true
 inspectable = true
 min_severity = "high"
 default = true

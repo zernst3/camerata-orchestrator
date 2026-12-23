@@ -1,10 +1,11 @@
 id = "ARCH-REFUND-AUTHORIZATION-1"
-version = 7
+version = 8
 title = "A refund goes out only for a charge the caller may refund and never for more than is left on it"
 domain = "api-layer"
 layer = "universal"
 enforcement = "structured"
 kind = "defect"
+security = true
 inspectable = true
 default = true
 verification = "grounded"

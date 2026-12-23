@@ -1,10 +1,11 @@
 id = "PYTHON-FLASK-AUTH-ON-PROTECTED-ROUTES-1"
-version = 5
+version = 6
 title = "A Flask route that isn't meant for everyone refuses callers who are not signed in before it does anything"
 domain = "python:flask"
 layer = "framework"
 enforcement = "structured"
 kind = "defect"
+security = true
 inspectable = true
 default = true
 verification = "grounded"

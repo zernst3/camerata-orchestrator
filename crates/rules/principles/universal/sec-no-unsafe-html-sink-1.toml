@@ -1,10 +1,11 @@
 id = "SEC-NO-UNSAFE-HTML-SINK-1"
-version = 7
+version = 8
 title = "Data that users or other systems can influence is never put into a page as raw HTML without cleaning it"
 domain = "universal"
 layer = "universal"
 enforcement = "structured"
 kind = "defect"
+security = true
 inspectable = true
 cwe = ["CWE-79"]
 default = true

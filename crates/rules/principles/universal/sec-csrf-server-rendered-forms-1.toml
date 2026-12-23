@@ -1,10 +1,11 @@
 id = "SEC-CSRF-SERVER-RENDERED-FORMS-1"
-version = 2
+version = 3
 title = "A request that changes data is never accepted on the session cookie alone: the server also checks something that a page on another site can't supply"
 domain = "universal"
 layer = "universal"
 enforcement = "structured"
 kind = "defect"
+security = true
 inspectable = true
 cwe = ["CWE-352"]
 default = true

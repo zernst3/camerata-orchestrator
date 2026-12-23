@@ -1,10 +1,11 @@
 id = "SUPABASE-RLS-ENABLED-1"
-version = 9
+version = 10
 title = "Every table that the API can reach has Row Level Security switched on"
 domain = "supabase:rls"
 layer = "platform"
 enforcement = "architectural"
 kind = "defect"
+security = true
 inspectable = true
 # Token-efficiency rank 7: where this rule can apply, so the scan sends it only with these files.
 # SQL statement rule: the subject is CREATE POLICY / FUNCTION / VIEW / TABLE statements. They live in

@@ -1,10 +1,11 @@
 id = "SEC-NO-SENSITIVE-DATA-IN-LOGS-1"
-version = 7
+version = 8
 title = "A password, token, other secret or highly sensitive personal value never reaches a log in readable form"
 domain = "universal"
 layer = "universal"
 enforcement = "mechanical"
 kind = "defect"
+security = true
 inspectable = true
 cwe = ["CWE-532"]
 # Severity floor, transcribed from this rule's own prose -- a MULTI-BRANCH rule, so the

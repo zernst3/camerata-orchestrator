@@ -1,5 +1,5 @@
 id = "ARCH-PATH-STAYS-IN-FOLDER-1"
-version = 1
+version = 2
 title = "A file name or a path from outside never leaves the folder that the app chose"
 domain = "api-layer"
 layer = "universal"
@@ -7,6 +7,7 @@ enforcement = "structured"
 # A request that can reach any file on the server has no acceptable form, and the right ways differ
 # by language and framework: `defect`.
 kind = "defect"
+security = true
 inspectable = true
 # It opens the server's secrets or lets someone replace its files, so it is never below high and can
 # be critical. ARCH-BOUNDARY-VALIDATION-1 held this part before and rated it high.
