@@ -227,6 +227,17 @@ fn urlencoding_simple(s: &str) -> String {
     s.replace('/', "%2F").replace(' ', "%20")
 }
 
+/// What the workspace says about uncommitted changes. They are inspected with the rest of the
+/// working copy, so it is said in every version; committing them for a pull request is the git
+/// writes part's.
+fn dirty_notice(git_writes: bool) -> &'static str {
+    if git_writes {
+        "Uncommitted changes in the working copy. Commit them before shipping."
+    } else {
+        "Uncommitted changes in the working copy. An inspection reads them too."
+    }
+}
+
 /// Fetch the full git status (branch + dirty + ahead/behind) for `repo`.
 /// Returns `None` when the repo is not locally resolved or git fails.
 async fn api_git_status(project_id: &str, repo: &str) -> Option<GitStatusView> {
@@ -1076,8 +1087,8 @@ fn RepoCard(
                     }
                 }
                 }
-                if dirty && crate::features::on(crate::features::Feature::RepoGitWrites) {
-                    p { class: "ws-repo-dirty", "Uncommitted changes in the working copy. Commit them before shipping." }
+                if dirty {
+                    p { class: "ws-repo-dirty", {dirty_notice(crate::features::on(crate::features::Feature::RepoGitWrites))} }
                 }
                 if !pr_url().is_empty() {
                     p { class: "ws-repo-pr",
@@ -2427,6 +2438,36 @@ mod tests {
         let mut vdom = VirtualDom::new_with_props(harness, source);
         vdom.rebuild_in_place();
         dioxus_ssr::render(&vdom)
+    }
+
+    /// Uncommitted changes come along to another branch and are inspected with it, so the card says
+    /// they are there also in a version that cannot commit them.
+    #[test]
+    fn the_card_says_there_are_uncommitted_changes_with_git_writes_on_and_off() {
+        fn card(on: &[crate::features::Feature]) -> Element {
+            crate::features::provide_only(on);
+            use_context_provider(|| Signal::new(Vec::<crate::toast::Toast>::new()));
+            let mut status = checkout_with(present_source(SHA_A, SHA_A, None, true));
+            status.dirty = true;
+            rsx! {
+                RepoCard {
+                    repo: "acme/app".to_string(),
+                    project_id: "p1".to_string(),
+                    status: Some(status),
+                    on_linked: move |_| {},
+                }
+            }
+        }
+        let html = |app: fn() -> Element| {
+            let mut vdom = VirtualDom::new(app);
+            vdom.rebuild_in_place();
+            dioxus_ssr::render(&vdom)
+        };
+        let off = html(|| card(&[]));
+        assert!(off.contains("Uncommitted changes in the working copy."));
+        assert!(!off.contains("shipping"), "{off}");
+        let on = html(|| card(&crate::features::Feature::ALL));
+        assert!(on.contains("Commit them before shipping."), "{on}");
     }
 
     /// A deleted card offers "Finish deleting" exactly when the deletion left a Claude Code
