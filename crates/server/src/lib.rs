@@ -36,6 +36,7 @@
 // rule in the crate's own source (#281).
 #![forbid(unsafe_code)]
 
+mod accept_options;
 pub mod ai_audit;
 pub mod api_agent_driver;
 pub mod app_dirs;
@@ -165,6 +166,7 @@ pub mod run_clock;
 pub(crate) mod run_engine;
 pub mod run_health;
 pub mod run_import;
+pub mod run_options;
 pub mod run_plan;
 pub mod run_store;
 mod run_target;
@@ -2959,6 +2961,16 @@ pub(crate) async fn start_audit_job(
     // Moved into the spawned task, which records the engagement in the scan's ledger.
     let engagement_project = active_project.clone();
     let job_id = state.jobs.create("audit", project_id.clone());
+    // Looked for once the job is registered, so a branch switch that starts now sees the job. The
+    // delta rescan holds the claim itself.
+    let busy = project_id
+        .as_deref()
+        .filter(|_| delta.is_none())
+        .and_then(|id| crate::client_source::guard::tree_busy_refusal(&state, id, &repos));
+    if let Some(why) = busy {
+        state.jobs.fail(&job_id, why);
+        return job_id;
+    }
     state.transcripts.clear(SCAN_AUDIT_KEY);
     // The compliance-safety gate: resolved up front from this project's `backend` setting and
     // key presence (see `resolve_backend_for_project`), then moved into the spawned task below.
@@ -4229,7 +4241,7 @@ async fn export_triage_log(
     let csv = match xlsx_export::triage_log::operator_csv(
         &reviewed,
         Some(&rules),
-        &project_chosen_options(&project),
+        &crate::run_options::for_report(&report, &project_chosen_options(&project)),
     ) {
         Ok(csv) => csv,
         Err(e) => {
@@ -4484,9 +4496,10 @@ fn prepare_export_options(
     // any blank fields the export dialog didn't POST, BEFORE build_report_json — which stays
     // pure/no-I/O itself (see `ReportOptions::apply_env_defaults`'s doc comment).
     options.apply_env_defaults();
-    // `resolve_fix`'s chosen-option fallback (audit-integrated alternatives) — server-
+    // `resolve_fix`'s chosen-option fallback: the options the inspection was made with. Server-
     // populated, never client-supplied (see `ReportOptions::chosen_options`'s doc comment).
-    options.chosen_options = project_chosen_options(project);
+    options.chosen_options =
+        crate::run_options::for_report(report, &project_chosen_options(project));
     // The backend the scan ran on and whether it was a client engagement, recorded in the
     // manifest and README. The scan's own ledger record wins (the project's settings may have
     // changed since); the project is the fallback for a scan recorded before the ledger carried

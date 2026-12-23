@@ -202,6 +202,13 @@ async fn scan_for_onboarding(state: &AppState, req: ScanReq) -> crate::onboard::
         .projects
         .active()
         .map(|p| state.source_ops.begin_scan(&p.id));
+    if let Some(why) = state
+        .projects
+        .active()
+        .and_then(|p| crate::client_source::guard::tree_busy_refusal(state, &p.id, &repos))
+    {
+        return client_lock_blocked_report(&repos, why);
+    }
     let LocalSources {
         sources,
         notes,

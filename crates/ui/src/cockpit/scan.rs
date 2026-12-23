@@ -95,8 +95,9 @@ pub(super) use camerata_ui_core::triage::{
 // in `camerata_ui_core::adopt`, unit-tested with no VirtualDom. This layer owns the pixels,
 // the two HTTP calls and the focus handling; it owns none of the decisions.
 pub(super) use camerata_ui_core::adopt::{
-    adoptable_conventions, adoption_key, commit_gate, merge_adoptions, split_rules,
-    AdoptableConvention, AdoptedRule, AdoptionModel, CommitPlan, ProjectRulesetView, SplitRule,
+    adoptable_conventions, adoption_key, commit_gate, merge_adoptions, saved_elsewhere,
+    split_rules, AdoptableConvention, AdoptedRule, AdoptionModel, CommitPlan, ProjectRulesetView,
+    SavedElsewhere, SplitRule,
 };
 
 mod audit_calls;

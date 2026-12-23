@@ -80,8 +80,25 @@ struct ConflictOption {
     repos: Vec<String>,
 }
 
-/// The sentence that asks for one option per rule.
-pub(crate) fn conflict_message(conflicts: &[OptionConflict]) -> String {
+impl OptionConflict {
+    /// The question about `rule_id`: each option with its label and its repositories.
+    pub(crate) fn new(rule_id: &str, options: Vec<(String, Option<String>, Vec<String>)>) -> Self {
+        Self {
+            rule_id: rule_id.to_string(),
+            options: options
+                .into_iter()
+                .map(|(label, option, repos)| ConflictOption {
+                    option,
+                    label,
+                    repos,
+                })
+                .collect(),
+        }
+    }
+}
+
+/// The sentence that asks for one option per rule. `then` is what to do with the answer.
+pub(crate) fn conflict_message(conflicts: &[OptionConflict], then: &str) -> String {
     let rules: Vec<String> = conflicts
         .iter()
         .map(|c| {
@@ -95,7 +112,7 @@ pub(crate) fn conflict_message(conflicts: &[OptionConflict]) -> String {
         .collect();
     format!(
         "Nothing was saved yet. A project keeps one option per rule, and these rules have \
-         different ones. {}. Choose one option for each, then complete onboarding again.",
+         different ones. {}. Choose one option for each, then {then}.",
         rules.join("; ")
     )
 }
@@ -286,17 +303,13 @@ fn fold(
         }
     }
     if options.len() > 1 {
-        return Err(OptionConflict {
-            rule_id: rule.id.clone(),
-            options: options
+        return Err(OptionConflict::new(
+            &rule.id,
+            options
                 .into_iter()
-                .map(|(option, repos)| ConflictOption {
-                    label: label_of(rule, option.as_deref()),
-                    option,
-                    repos,
-                })
+                .map(|(option, repos)| (label_of(rule, option.as_deref()), option, repos))
                 .collect(),
-        });
+        ));
     }
     let (chosen_option, mut repos) = options.remove(0);
     repos.sort();

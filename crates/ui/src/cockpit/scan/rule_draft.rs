@@ -189,6 +189,19 @@ pub(in crate::cockpit) struct CompleteRefusal {
 }
 
 impl CompleteRefusal {
+    pub(super) fn of(message: &str) -> Self {
+        Self {
+            message: message.to_string(),
+            conflicts: Vec::new(),
+        }
+    }
+
+    /// What is left to ask once `rule` is answered.
+    pub(super) fn without(mut self, rule: &str) -> Option<Self> {
+        self.conflicts.retain(|c| c.rule_id != rule);
+        (!self.conflicts.is_empty()).then_some(self)
+    }
+
     /// The repositories the question about `rule` names.
     pub(super) fn repos_of(&self, rule: &str) -> Vec<String> {
         let asked = self.conflicts.iter().filter(|c| c.rule_id == rule);
@@ -213,6 +226,93 @@ pub(in crate::cockpit) struct ConflictOption {
     pub repos: Vec<String>,
 }
 
+/// The scan's proposal of `rule`.
+pub(super) fn proposed<'a>(
+    rules: &'a [ProposedRuleView],
+    rule: &str,
+) -> Option<&'a ProposedRuleView> {
+    rules
+        .iter()
+        .find(|r| r.id.eq_ignore_ascii_case(rule.trim()))
+}
+
+fn option_label(rules: &[ProposedRuleView], rule: &str, option: &str) -> String {
+    proposed(rules, rule)
+        .and_then(|r| r.options.iter().find(|o| o.id == option))
+        .map_or_else(|| option.to_string(), |o| o.label.clone())
+}
+
+/// The question an adoption for `destination` asks about the rules another repository has saved
+/// with another option.
+pub(super) fn adoption_question(
+    elsewhere: &[SavedElsewhere],
+    destination: &str,
+    adopted: &[AdoptedRule],
+    rules: &[ProposedRuleView],
+) -> CompleteRefusal {
+    let conflicts: Vec<OptionConflict> = elsewhere
+        .iter()
+        .filter_map(|saved| {
+            let rule = adopted.iter().find(|r| r.rule_id == saved.rule_id)?;
+            let label = |o: &String| option_label(rules, &saved.rule_id, o);
+            Some(OptionConflict {
+                rule_id: saved.rule_id.clone(),
+                options: vec![
+                    ConflictOption {
+                        label: rule.label.clone(),
+                        option: Some(rule.option_id.clone()),
+                        repos: vec![destination.to_string()],
+                    },
+                    ConflictOption {
+                        label: saved
+                            .option
+                            .as_ref()
+                            .map_or_else(|| "no option".to_string(), label),
+                        option: saved.option.clone(),
+                        repos: saved.repos.clone(),
+                    },
+                ],
+            })
+        })
+        .collect();
+    let named: Vec<String> = conflicts
+        .iter()
+        .map(|c| {
+            let options: Vec<String> = c
+                .options
+                .iter()
+                .map(|o| format!("\"{}\" in {}", o.label, o.repos.join(", ")))
+                .collect();
+            format!("{}: {}", c.rule_id, options.join(" and "))
+        })
+        .collect();
+    CompleteRefusal {
+        message: format!(
+            "Nothing was saved yet. A project keeps one option per rule, and these rules have \
+             another one in another repository. {}. Choose one option for each, then save again.",
+            named.join("; ")
+        ),
+        conflicts,
+    }
+}
+
+/// `adopted` with the reviewer's answers in place of the options the question was about.
+pub(super) fn with_answers(
+    adopted: &mut [AdoptedRule],
+    answers: &std::collections::HashMap<String, String>,
+    rules: &[ProposedRuleView],
+) {
+    for rule in adopted {
+        match answers.get(&rule.rule_id) {
+            Some(option) if *option != rule.option_id => {
+                rule.label = option_label(rules, &rule.rule_id, option);
+                rule.option_id = option.clone();
+            }
+            _ => {}
+        }
+    }
+}
+
 /// The refusal, with one button per option of each rule it names: the project keeps one option
 /// per rule, and the reviewer says which.
 #[component]
@@ -232,7 +332,7 @@ pub(super) fn OptionConflicts(
                                 key: "{option}",
                                 class: "btn-edit-sm",
                                 "data-control": "use-option-{option}",
-                                title: "Now in {choice.repos.join(\", \")}",
+                                title: "For {choice.repos.join(\", \")}",
                                 onclick: {
                                     let rule = conflict.rule_id.clone();
                                     move |_| on_choose.call((rule.clone(), option.clone()))

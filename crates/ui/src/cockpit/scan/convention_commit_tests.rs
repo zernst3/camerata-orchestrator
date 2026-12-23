@@ -877,7 +877,7 @@ async fn req_pass2_14_commit_adoptions_reads_merges_writes_and_emits() {
         .await;
 
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-    let (ok, msg) = super::commit_adoptions(
+    let done = super::commit_adoptions(
         "proj-1",
         "me/api",
         &[AdoptedRule {
@@ -886,11 +886,13 @@ async fn req_pass2_14_commit_adoptions_reads_merges_writes_and_emits() {
             label: "URI-versioned endpoints".to_string(),
             opened: true,
         }],
+        &Default::default(),
+        &[],
         true,
     )
     .await;
 
-    assert!(ok, "the commit must succeed: {msg}");
+    let msg = done.expect("the commit must succeed");
     assert!(msg.contains("me/api"), "and name the destination: {msg}");
 }
 
@@ -913,7 +915,7 @@ async fn req_pass2_14_a_failed_ruleset_read_writes_nothing() {
     // Deliberately NOT mounted: any POST would 404, but the assertion that matters is the
     // message — the function must report that nothing was written.
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-    let (ok, msg) = super::commit_adoptions(
+    let done = super::commit_adoptions(
         "proj-1",
         "me/api",
         &[AdoptedRule {
@@ -922,11 +924,13 @@ async fn req_pass2_14_a_failed_ruleset_read_writes_nothing() {
             label: "O".to_string(),
             opened: true,
         }],
+        &Default::default(),
+        &[],
         true,
     )
     .await;
 
-    assert!(!ok, "a failed read is a failed commit");
+    let msg = done.expect_err("a failed read is a failed commit").message;
     assert!(
         msg.contains("nothing was written"),
         "and it says so plainly: {msg}"
@@ -940,8 +944,9 @@ async fn req_pass2_14_an_empty_commit_makes_no_requests() {
     use wiremock::MockServer;
     let server = MockServer::start().await;
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-    let (ok, msg) = super::commit_adoptions("proj-1", "me/api", &[], true).await;
-    assert!(!ok);
+    let done =
+        super::commit_adoptions("proj-1", "me/api", &[], &Default::default(), &[], true).await;
+    let msg = done.expect_err("nothing to write").message;
     assert!(msg.contains("Nothing selected"), "{msg}");
     assert!(
         server

@@ -98,7 +98,7 @@ async fn server(draft: Value) -> MockServer {
         (
             "POST",
             ACCEPT,
-            json!({ "ok": true, "accepted": 0, "skipped": ["R-1"] }),
+            json!({ "ok": true, "accepted": 0, "skipped": ["R-1"], "options": { "R-1": "strict" } }),
         ),
     ] {
         Mock::given(method(verb))
@@ -218,27 +218,32 @@ fn inspected() -> Value {
     })
 }
 
+/// Open the dialog that adopts R-2 for me/api, type the name and press **Save**.
+async fn press_save(screen: &mut Screen) {
+    let tab = KindSurface::Conventions.label();
+    until(screen, "the conventions tab", |h| {
+        h.contains(&format!("data-kind=\"{tab}\""))
+    })
+    .await;
+    screen.click_control(tab);
+    until(screen, "the panel", |h| h.contains(CTRL_ADOPT_OPEN)).await;
+    screen.click_control(CTRL_ADOPT_OPEN);
+    until(screen, "the dialog", |h| h.contains(ADOPT_CONFIRM_ID)).await;
+    screen.type_into(ADOPT_CONFIRM_ID, "me/api");
+    until(screen, "the armed button", |h| {
+        h.contains("adopt-dialog-commit armed")
+    })
+    .await;
+    screen.click_control(CTRL_ADOPT_COMMIT);
+}
+
 #[tokio::test(flavor = "current_thread")]
 #[serial_test::serial(process_env)]
 async fn an_adopted_convention_is_ticked_with_its_option_in_the_draft() {
     let server = server(inspected()).await;
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
     let mut screen = Screen::mount(one_repo);
-    let tab = KindSurface::Conventions.label();
-    until(&mut screen, "the conventions tab", |h| {
-        h.contains(&format!("data-kind=\"{tab}\""))
-    })
-    .await;
-    screen.click_control(tab);
-    until(&mut screen, "the panel", |h| h.contains(CTRL_ADOPT_OPEN)).await;
-    screen.click_control(CTRL_ADOPT_OPEN);
-    until(&mut screen, "the dialog", |h| h.contains(ADOPT_CONFIRM_ID)).await;
-    screen.type_into(ADOPT_CONFIRM_ID, "me/api");
-    until(&mut screen, "the armed button", |h| {
-        h.contains("adopt-dialog-commit armed")
-    })
-    .await;
-    screen.click_control(CTRL_ADOPT_COMMIT);
+    press_save(&mut screen).await;
     let draft = saved_draft(&mut screen, &server, "the adoption", |d| {
         ids(&d["repo_selection"][ONE]).contains(&"R-2")
     })
@@ -250,6 +255,110 @@ async fn an_adopted_convention_is_ticked_with_its_option_in_the_draft() {
     screen.pump(300).await;
     let last = requests_to(&server, DRAFT).await.pop().expect("a draft");
     assert_eq!(ids(&last["repo_selection"][ONE]), ["R-1", "R-2"]);
+}
+
+/// The project has R-2 with another option for a repository this scan does not cover. The dialog
+/// says "for me/api", so the option of the other one is not changed without asking.
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn adopting_an_option_another_repository_does_not_have_asks_before_it_saves() {
+    let server = server(inspected()).await;
+    Mock::given(method("GET"))
+        .and(path(RULESET))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "ok": true, "repos": ["me/api", "me/web"],
+            "ruleset": { "cross_repo": [], "process": [], "selections": [
+                { "rule_id": "R-2", "chosen_option": "loose", "repos": ["me/web"] },
+            ] },
+        })))
+        .with_priority(1)
+        .mount(&server)
+        .await;
+    let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
+    let mut screen = Screen::mount(one_repo);
+    press_save(&mut screen).await;
+    until(&mut screen, "the question", |h| {
+        h.contains("in me/api and &#34;Loose&#34; in me/web")
+            || h.contains("in me/api and \"Loose\" in me/web")
+    })
+    .await;
+    assert_eq!(
+        requests_to(&server, RULESET).await.len(),
+        0,
+        "nothing saved"
+    );
+    let html = screen.html();
+    assert!(html.contains("adopt-dialog-commit shut"), "{html}");
+    screen.click_control("use-option-loose");
+    until(&mut screen, "the armed button", |h| {
+        h.contains("adopt-dialog-commit armed") && !h.contains("option-conflicts")
+    })
+    .await;
+    screen.click_control(CTRL_ADOPT_COMMIT);
+    let draft = saved_draft(&mut screen, &server, "the adoption", |d| {
+        ids(&d["repo_selection"][ONE]).contains(&"R-2")
+    })
+    .await;
+    assert_eq!(draft["chosen"]["me/api\u{0}R-2"], "loose");
+    assert_eq!(draft["chosen"]["me/web\u{0}R-2"], "loose");
+    let saved = requests_to(&server, RULESET).await;
+    assert_eq!(saved.len(), 1);
+    let rule = &saved[0]["selections"][0];
+    assert_eq!(rule["chosen_option"], "loose");
+    assert_eq!(rule["repos"], json!(["me/web", "me/api"]));
+}
+
+/// The server asks which option to keep: the answer goes back with the next Accept.
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn accept_asks_which_option_to_keep_and_sends_the_answer() {
+    let server = server(inspected()).await;
+    Mock::given(method("POST"))
+        .and(path(ACCEPT))
+        .and(wiremock::matchers::body_json(json!({})))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "ok": false, "message": "Nothing was saved yet.",
+            "conflicts": [{ "rule_id": "R-1", "options": [
+                { "option": "strict", "label": "Strict", "repos": ["me/api"] },
+                { "option": "loose", "label": "Loose", "repos": ["me/web"] },
+            ] }],
+        })))
+        .with_priority(1)
+        .mount(&server)
+        .await;
+    let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
+    let mut screen = Screen::mount(one_repo);
+    until(&mut screen, "the rule options tab", |h| {
+        h.contains(CTRL_RULE_OPTIONS_TAB)
+    })
+    .await;
+    screen.click_control(CTRL_RULE_OPTIONS_TAB);
+    until(&mut screen, "the view", |h| {
+        h.contains(CTRL_RULE_OPTIONS_ACCEPT)
+    })
+    .await;
+    screen.click_control(CTRL_RULE_OPTIONS_ACCEPT);
+    until(&mut screen, "the question", |h| {
+        h.contains("Nothing was saved yet.")
+    })
+    .await;
+    let draft = requests_to(&server, DRAFT).await.pop().unwrap_or_default();
+    assert_ne!(draft["chosen"]["me/api\u{0}R-1"], "strict", "{draft}");
+    screen.click_control("use-option-strict");
+    until(&mut screen, "the question is answered", |h| {
+        !h.contains("option-conflicts")
+    })
+    .await;
+    screen.click_control(CTRL_RULE_OPTIONS_ACCEPT);
+    saved_draft(&mut screen, &server, "the pick", |d| {
+        d["chosen"]["me/api\u{0}R-1"] == "strict"
+    })
+    .await;
+    let sent = requests_to(&server, ACCEPT).await;
+    assert_eq!(
+        sent.last().expect("sent")["choices"],
+        json!({ "R-1": "strict" })
+    );
 }
 
 /// The server saves an accepted option only for a rule the project has. The other one is picked

@@ -749,6 +749,58 @@ pub struct ProjectRulesetView {
     pub process: Vec<RuleSelectionView>,
 }
 
+/// The option a project has saved for an adopted rule in repositories the adoption is not for.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct SavedElsewhere {
+    pub rule_id: String,
+    /// The saved option, else the rule's default. `None` when neither is known.
+    pub option: Option<String>,
+    pub repos: Vec<String>,
+}
+
+/// The adoptions that would change a rule for other repositories too. A project keeps one option
+/// per rule, so adopting another one for `destination` changes it wherever the rule applies: that
+/// is the reviewer's to decide, never the adoption's. `project_repos` are the repositories a rule
+/// saved for the whole project applies to, and `default_of` names a rule's default option.
+pub fn saved_elsewhere(
+    current: &ProjectRulesetView,
+    project_repos: &[String],
+    destination: &str,
+    adopted: &[AdoptedRule],
+    default_of: impl Fn(&str) -> Option<String>,
+) -> Vec<SavedElsewhere> {
+    let mut out: Vec<SavedElsewhere> = Vec::new();
+    for rule in adopted {
+        let id = rule.rule_id.trim();
+        let saved = current
+            .selections
+            .iter()
+            .chain(&current.cross_repo)
+            .chain(&current.process)
+            .find(|s| s.rule_id.trim().eq_ignore_ascii_case(id));
+        let Some(saved) = saved else { continue };
+        let option = saved.chosen_option.clone().or_else(|| default_of(id));
+        let repos = if saved.repos.is_empty() {
+            project_repos
+        } else {
+            &saved.repos
+        };
+        let repos: Vec<String> = repos
+            .iter()
+            .filter(|r| r.as_str() != destination)
+            .cloned()
+            .collect();
+        if !repos.is_empty() && option.as_deref() != Some(rule.option_id.as_str()) {
+            out.push(SavedElsewhere {
+                rule_id: rule.rule_id.clone(),
+                option,
+                repos,
+            });
+        }
+    }
+    out
+}
+
 /// Fold a commit's adopted rules into the project's existing ruleset.
 ///
 /// Pure, so the thing that decides what a client's `AGENTS.md` will say is unit-tested rather
@@ -759,8 +811,9 @@ pub struct ProjectRulesetView {
 /// * An existing selection for the rule — in ANY of the three lists, matched
 ///   case-insensitively the way the server's own `set_rule_chosen_option` matches — is UPDATED
 ///   in place: its `chosen_option` becomes the adopted option, and the destination repo is
-///   unioned into its `repos`. It is not moved between lists; a cross-repo rule stays
-///   cross-repo.
+///   unioned into its `repos` (a rule with none is for the whole project and stays so). It is
+///   not moved between lists; a cross-repo rule stays cross-repo. Ask [`saved_elsewhere`] first
+///   whether that changes the rule for another repository.
 /// * A rule with no existing selection is APPENDED to `selections` with the destination as its
 ///   only repo, which is exactly the shape `save_armed_to_project` writes.
 /// * Nothing is ever removed, and no field of an existing selection other than `chosen_option`
@@ -780,7 +833,7 @@ pub fn merge_adoptions(
                 .find(|s| s.rule_id.trim().to_ascii_uppercase() == want)
             {
                 sel.chosen_option = Some(rule.option_id.clone());
-                if !sel.repos.iter().any(|r| r == destination_repo) {
+                if !sel.repos.is_empty() && !sel.repos.iter().any(|r| r == destination_repo) {
                     sel.repos.push(destination_repo.to_string());
                 }
                 found = true;
@@ -1527,6 +1580,47 @@ mod tests {
         assert_eq!(merged.selections[0].applied_hash.as_deref(), Some("h"));
     }
 
+    /// Adopting another option for one repository changes the rule for the others it is saved
+    /// for, by name or as a rule for the whole project: those are asked about.
+    #[test]
+    fn an_adoption_that_changes_a_rule_for_another_repository_is_named() {
+        let adopt = |option: &str| {
+            [AdoptedRule {
+                rule_id: "R-1".to_string(),
+                option_id: option.to_string(),
+                label: option.to_string(),
+                opened: true,
+            }]
+        };
+        let project = ["me/one".to_string(), "me/two".to_string()];
+        let named = |saved: Option<&str>, repos: &[&str], adopted: &str| {
+            let current = ProjectRulesetView {
+                process: vec![RuleSelectionView {
+                    rule_id: "r-1".to_string(),
+                    chosen_option: saved.map(str::to_string),
+                    repos: repos.iter().map(|r| r.to_string()).collect(),
+                    ..Default::default()
+                }],
+                ..Default::default()
+            };
+            let default_of = |_: &str| Some("a".to_string());
+            saved_elsewhere(&current, &project, "me/two", &adopt(adopted), default_of)
+                .into_iter()
+                .map(|s| (s.option, s.repos))
+                .collect::<Vec<_>>()
+        };
+        let one = || vec![(Some("a".to_string()), vec!["me/one".to_string()])];
+        assert_eq!(named(Some("a"), &["me/one"], "b"), one());
+        assert_eq!(named(Some("a"), &["me/one", "me/two"], "b"), one());
+        assert_eq!(named(Some("a"), &[], "b"), one());
+        // No saved option is the rule's default.
+        assert_eq!(named(None, &["me/one"], "b"), one());
+        // Nobody else's rule changes.
+        assert_eq!(named(Some("a"), &["me/two"], "b"), []);
+        assert_eq!(named(Some("b"), &["me/one"], "b"), []);
+        assert_eq!(named(None, &["me/one"], "a"), []);
+    }
+
     /// req_pass2_14: a rule the project selects at CROSS-REPO or PROCESS scope is updated
     /// where it lives. Appending a second, repo-local selection for the same rule would make
     /// the project hold two contradictory positions on one rule.
@@ -1567,6 +1661,8 @@ mod tests {
         );
         assert!(merged.selections.is_empty(), "nothing appended: {merged:?}");
         assert_eq!(merged.cross_repo[0].chosen_option.as_deref(), Some("new"));
+        // Saved for the whole project, they are not narrowed to the destination.
+        assert!(merged.cross_repo[0].repos.is_empty(), "{merged:?}");
         assert_eq!(
             merged.process[0].chosen_option.as_deref(),
             Some("conventional")

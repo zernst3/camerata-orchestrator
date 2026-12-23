@@ -103,14 +103,15 @@ pub(in crate::cockpit) fn findings_csv(findings: &[FindingView]) -> String {
 // the three lists). Posting only the adopted rules would delete every other selection the
 // project has. The read-modify-write is therefore not an optimization, it is the contract.
 
-/// Read the project's current base ruleset (`GET /api/projects/:id/ruleset`).
+/// Read the project's current base ruleset (`GET /api/projects/:id/ruleset`), and the project's
+/// repositories.
 ///
 /// `None` on a transport/parse failure or an `ok: false` body — the caller must not proceed
 /// to the write, because a merge against a default (empty) ruleset would erase the project's
 /// selections.
 pub(in crate::cockpit) async fn fetch_project_ruleset(
     project_id: &str,
-) -> Option<ProjectRulesetView> {
+) -> Option<(ProjectRulesetView, Vec<String>)> {
     let v: serde_json::Value = reqwest::get(format!(
         "{}/api/projects/{}/ruleset",
         crate::bff_base(),
@@ -124,7 +125,11 @@ pub(in crate::cockpit) async fn fetch_project_ruleset(
     if !v.get("ok").and_then(|b| b.as_bool()).unwrap_or(false) {
         return None;
     }
-    serde_json::from_value(v.get("ruleset")?.clone()).ok()
+    let repos = v.get("repos").cloned().unwrap_or_default();
+    Some((
+        serde_json::from_value(v.get("ruleset")?.clone()).ok()?,
+        serde_json::from_value(repos).unwrap_or_default(),
+    ))
 }
 
 /// Write the merged base ruleset back (`POST /api/projects/:id/ruleset`).
@@ -166,55 +171,71 @@ pub(in crate::cockpit) async fn save_project_ruleset(
 /// With `write_files` false (writing rules into repositories is switched off) it ends once the
 /// project's ruleset is saved.
 ///
-/// Returns `(ok, one sentence for the toast)`.
+/// An adoption that would change a rule for another repository is refused with the question which
+/// option to keep, before anything is saved ([`saved_elsewhere`]). `answered` holds the rules the
+/// reviewer has answered it for; `rules` are the scan's proposals, which name the options.
+///
+/// Returns one sentence for the toast.
 pub(in crate::cockpit) async fn commit_adoptions(
     project_id: &str,
     destination_repo: &str,
     adopted: &[AdoptedRule],
+    answered: &std::collections::HashMap<String, String>,
+    rules: &[ProposedRuleView],
     write_files: bool,
-) -> (bool, String) {
+) -> Result<String, CompleteRefusal> {
     if adopted.is_empty() {
-        return (false, "Nothing selected to write.".to_string());
+        return Err(CompleteRefusal::of("Nothing selected to write."));
     }
-    let Some(current) = fetch_project_ruleset(project_id).await else {
-        return (
-            false,
+    let Some((current, project_repos)) = fetch_project_ruleset(project_id).await else {
+        return Err(CompleteRefusal::of(
             "Could not read the project's current ruleset, so nothing was written. \
-             (Writing without it would have erased the project's other rule selections.)"
-                .to_string(),
-        );
+             (Writing without it would have erased the project's other rule selections.)",
+        ));
     };
+    let open: Vec<AdoptedRule> = adopted
+        .iter()
+        .filter(|r| !answered.contains_key(&r.rule_id))
+        .cloned()
+        .collect();
+    let default_of = |id: &str| proposed(rules, id)?.default_option.clone();
+    let elsewhere = saved_elsewhere(
+        &current,
+        &project_repos,
+        destination_repo,
+        &open,
+        default_of,
+    );
+    if !elsewhere.is_empty() {
+        return Err(adoption_question(
+            &elsewhere,
+            destination_repo,
+            &open,
+            rules,
+        ));
+    }
     let merged = merge_adoptions(&current, destination_repo, adopted);
     if !save_project_ruleset(project_id, &merged).await {
-        return (
-            false,
-            "Could not save the project's ruleset. Nothing was written to the repository."
-                .to_string(),
-        );
+        return Err(CompleteRefusal::of(
+            "Could not save the project's ruleset. Nothing was written to the repository.",
+        ));
     }
     let n = adopted.len();
     if !write_files {
-        return (
-            true,
-            format!("Saved {n} to this project's rules for {destination_repo}."),
-        );
+        return Ok(format!(
+            "Saved {n} to this project's rules for {destination_repo}."
+        ));
     }
     let (ok, emit_msg) = super::rules::emit_project_local(project_id, false, false, false)
         .await
         .into_line();
     if ok {
-        (
-            true,
-            format!("Wrote {n} into {destination_repo}. {emit_msg}"),
-        )
+        Ok(format!("Wrote {n} into {destination_repo}. {emit_msg}"))
     } else {
-        (
-            false,
-            format!(
-                "Saved {n} to the project's ruleset, but writing the governance files failed: \
-                 {emit_msg}"
-            ),
-        )
+        Err(CompleteRefusal::of(&format!(
+            "Saved {n} to the project's ruleset, but writing the governance files failed: \
+             {emit_msg}"
+        )))
     }
 }
 
@@ -230,6 +251,25 @@ pub(in crate::cockpit) struct CommitDialogState {
     pub destination: String,
     /// What has been typed so far.
     pub typed: String,
+    /// Which option to keep, for the rules that another repository has saved with another one.
+    pub question: Option<CompleteRefusal>,
+    /// The answers: rule id to option id.
+    pub answers: std::collections::HashMap<String, String>,
+    /// The repositories the questions named: an answer is for them too.
+    pub asked_repos: Vec<String>,
+}
+
+impl CommitDialogState {
+    pub(in crate::cockpit) fn open(surface: KindSurface, destination: String) -> Self {
+        Self {
+            surface,
+            destination,
+            typed: String::new(),
+            question: None,
+            answers: std::collections::HashMap::new(),
+            asked_repos: Vec::new(),
+        }
+    }
 }
 
 /// Durable ignore: record the findings as reasoned baseline suppressions (governed PR).

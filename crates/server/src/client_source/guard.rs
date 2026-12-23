@@ -354,15 +354,39 @@ pub(crate) fn begin_tree_change(
     project_id: &str,
     repo: &str,
 ) -> Result<OpGuard, Refusal> {
-    if let Some(refusal) = run_in_flight_refusal(state, project_id, repo) {
-        return Err(refusal);
+    // Claimed before the look at what runs: an inspection registers itself and then looks for a
+    // claim ([`tree_busy_refusal`]), so of two that start together one always sees the other.
+    let claim = state
+        .source_ops
+        .try_begin(project_id, repo)
+        .ok_or_else(|| {
+            Refusal::conflict(
+                "scan_in_progress",
+                format!("Another operation on {repo} is already running. Wait for it to finish."),
+            )
+        })?;
+    match run_in_flight_refusal(state, project_id, repo) {
+        Some(refusal) => Err(refusal),
+        None => Ok(claim),
     }
-    state.source_ops.try_begin(project_id, repo).ok_or_else(|| {
-        Refusal::conflict(
-            "scan_in_progress",
-            format!("Another operation on {repo} is already running. Wait for it to finish."),
-        )
-    })
+}
+
+/// The sentence an inspection of `repos` is refused with while the files of one of them are being
+/// changed (a branch switch, a pull, a deletion, a new fetch), or `None`.
+pub(crate) fn tree_busy_refusal(
+    state: &AppState,
+    project_id: &str,
+    repos: &[String],
+) -> Option<String> {
+    repos
+        .iter()
+        .find(|repo| state.source_ops.is_busy(project_id, repo))
+        .map(|repo| {
+            format!(
+                "The files of {repo} are being changed right now, by a branch switch or a pull for \
+                 example. Wait for it to finish, then start the inspection again."
+            )
+        })
 }
 
 /// Whether a run that has not finished is working on `repo`. Every governed development,

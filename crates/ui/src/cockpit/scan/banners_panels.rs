@@ -934,10 +934,17 @@ pub(in crate::cockpit) fn ConventionCommitDialog(
     on_review_unopened: Callback<()>,
     /// Exit 3 — write. Only ever called when [`commit_gate`] is armed; the handler re-checks.
     on_commit: Callback<()>,
+    /// Which option to keep for the rules another repository has saved with another one. Nothing
+    /// can be written before it is answered.
+    #[props(default)]
+    question: Option<CompleteRefusal>,
+    /// The answer: rule id and option id.
+    #[props(default)]
+    on_choose: Callback<(String, String)>,
 ) -> Element {
     let write_files = writes_rule_files();
     let gate = commit_gate(&plan, &typed);
-    let armed = gate.is_armed();
+    let armed = gate.is_armed() && question.is_none();
     let unopened = plan.unopened_count();
     let destination = plan.destination_repo.clone();
     rsx! {
@@ -994,6 +1001,9 @@ pub(in crate::cockpit) fn ConventionCommitDialog(
                 }
                 if let Some(hint) = gate.hint(&destination) {
                     p { class: "adopt-dialog-hint", "{hint}" }
+                }
+                if let Some(refusal) = question {
+                    OptionConflicts { refusal, on_choose }
                 }
                 div { class: "adopt-dialog-exits",
                     button {

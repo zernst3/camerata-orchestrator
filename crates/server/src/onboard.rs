@@ -3285,6 +3285,22 @@ pub async fn audit_repos_with_llm_controlled(
                     scan_incomplete,
                 );
                 let semantic: Vec<(String, String)> = semantic_rule_ids_for_repo(selected, spec);
+                // The options this repository runs with: the project's saved ones, and over them
+                // the ones picked for this inspection. Everything below reads these, and the
+                // ledger keeps them for the exports.
+                let chosen_here = match corpus {
+                    Some(c) => crate::choice_rules::chosen_with_picks(
+                        chosen_options,
+                        semantic.iter().map(|(id, d)| (id.as_str(), d.as_str())),
+                        c,
+                    ),
+                    None => chosen_options.clone(),
+                };
+                pipeline_ledger.record_rule_options(crate::run_options::recorded(
+                    spec,
+                    &chosen_here,
+                    corpus,
+                ));
                 // Multi-option semantic rules in THIS repo's `semantic` set (audit-integrated
                 // alternative recommendation — see `build_rule_alternatives`'s doc comment).
                 // Empty when the corpus isn't loaded or none of this repo's semantic rules
@@ -3294,11 +3310,7 @@ pub async fn audit_repos_with_llm_controlled(
                         build_rule_alternatives(
                             c,
                             semantic.iter().map(|(id, _)| id.as_str()),
-                            &crate::choice_rules::chosen_with_picks(
-                                chosen_options,
-                                semantic.iter().map(|(id, d)| (id.as_str(), d.as_str())),
-                                c,
-                            ),
+                            &chosen_here,
                         )
                     })
                     .unwrap_or_default();
@@ -3877,7 +3889,7 @@ pub async fn audit_repos_with_llm_controlled(
                                         &audit_rules,
                                         corpus,
                                         &controls,
-                                        chosen_options,
+                                        &chosen_here,
                                         &backend_resolution,
                                         Some(&meter),
                                     ),
@@ -4359,9 +4371,9 @@ pub async fn audit_repos_with_llm_controlled(
                             fix_model.as_deref(),
                             Some(&meter),
                             corpus,
-                            // The project's chosen options: a merged rule's remediation in the
+                            // The options this repository ran with: a rule's remediation in the
                             // fix prompt is the one the export shows for it (#595).
-                            Some(chosen_options),
+                            Some(&chosen_here),
                             // A batch run sends the fix rounds as batches too (chosen per
                             // round); a real-time run stays real time.
                             crate::ai_audit::stage_batch::StageRoute {

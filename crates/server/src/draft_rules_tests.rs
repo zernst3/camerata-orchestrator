@@ -501,3 +501,43 @@ async fn the_checkout_is_not_changed_under_a_running_inspection() {
     assert_eq!(answer["ok"], true, "{answer}");
     assert_eq!(git(repo, &["rev-parse", "--abbrev-ref", "HEAD"]), "release");
 }
+
+/// The other way round: an inspection does not start while a switch or a pull changes the files.
+#[tokio::test]
+async fn no_inspection_starts_while_the_checkout_is_being_changed() {
+    let rig = rig(&["me/api", "me/web"]);
+    let folder = tempfile::tempdir().expect("a folder");
+    let repo = folder.path();
+    crate::test_git::git(repo, &["init", "-q", "-b", "main"]);
+    crate::test_git::write_file(repo, "a.rs", "fn a() {}\n");
+    crate::test_git::commit_all(repo, "one");
+    let path = repo.to_string_lossy().into_owned();
+    rig.state.settings.set_repo_path("me/api", Some(path));
+    let changing =
+        crate::client_source::guard::begin_tree_change(&rig.state, &rig.project, "me/api")
+            .unwrap_or_else(|_| panic!("nothing runs"));
+    let body =
+        json!({ "repos": ["me/api"], "rules": [], "run_ai_review": false, "max_cost_usd": 5.0 });
+    let (_, answer) = rig.post("/api/onboard/audit/start", body).await;
+    let job = answer["job_id"].as_str().expect("a job");
+    let job = rig.state.jobs.get(job).expect("the job");
+    assert_eq!(job.status, "failed", "{:?}", job.message);
+    let why = job.message.unwrap_or_default();
+    assert!(
+        why.contains("The files of me/api are being changed"),
+        "{why}"
+    );
+    // The scan that opens onboarding reads them too.
+    let (_, answer) = rig
+        .post("/api/onboard/scan", json!({ "repos": ["me/api"] }))
+        .await;
+    assert!(answer.to_string().contains("are being changed"), "{answer}");
+    drop(changing);
+    let (_, answer) = rig
+        .post("/api/onboard/scan", json!({ "repos": ["me/api"] }))
+        .await;
+    assert!(
+        !answer.to_string().contains("are being changed"),
+        "{answer}"
+    );
+}

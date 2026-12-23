@@ -154,15 +154,26 @@ pub(crate) async fn onboard_finding_fix(
         .clone()
         .filter(|p| !p.trim().is_empty())
         .or_else(|| state.projects.active().map(|p| p.id));
-    let corpus = project_id.as_deref().and_then(|id| {
-        let latest = state.inspections.latest(id)?;
+    let latest = project_id
+        .as_deref()
+        .and_then(|id| Some((id, state.inspections.latest(id)?)));
+    let corpus = latest.as_ref().and_then(|(id, latest)| {
         crate::export_rules::rules_for_review(&state, id, latest.report.run_id.as_deref())
     });
+    // The option the inspection ran the rule with, as the package reads it. With no repository to
+    // go by, only an option that every repository used.
+    let options = latest
+        .as_ref()
+        .and_then(|(id, latest)| {
+            let saved = crate::project_chosen_options(&state.projects.get(id)?);
+            Some(crate::run_options::for_report(&latest.report, &saved))
+        })
+        .unwrap_or_default();
     let fix = crate::report_export::resolve_fix(
         &q.rule_id,
         corpus.as_ref(),
         &crate::onboard::Finding::default(),
-        None,
+        crate::run_options::of(&options, "", &q.rule_id),
     );
     Json(serde_json::json!({ "fix": fix }))
 }
@@ -1277,7 +1288,10 @@ pub(crate) async fn onboard_complete(State(state): State<AppState>) -> Json<serd
                     Err(conflicts) => {
                         return Json(serde_json::json!({
                             "ok": false,
-                            "message": crate::draft_rules::conflict_message(&conflicts),
+                            "message": crate::draft_rules::conflict_message(
+                                &conflicts,
+                                "complete onboarding again",
+                            ),
                             "conflicts": conflicts,
                         }))
                     }

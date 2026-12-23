@@ -1759,7 +1759,7 @@ async fn accept_alternatives_with_no_rule_ids_posts_empty_body() {
         .await;
 
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-    let resp = super::accept_alternatives("proj-1", None).await;
+    let resp = super::accept_alternatives("proj-1", None, &Default::default()).await;
 
     let resp = resp.expect("a 200 response must parse");
     assert!(resp.ok);
@@ -1785,7 +1785,9 @@ async fn accept_alternatives_scopes_to_the_given_rule_ids() {
         .await;
 
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-    let resp = super::accept_alternatives("proj-1", Some(&["ARCH-1".to_string()])).await;
+    let resp =
+        super::accept_alternatives("proj-1", Some(&["ARCH-1".to_string()]), &Default::default())
+            .await;
 
     assert_eq!(resp.expect("parses").accepted, 1);
 }

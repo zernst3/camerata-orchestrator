@@ -105,6 +105,10 @@ pub(in crate::cockpit) struct RuleOptionsCtx {
     /// Persist the current picks of every rule in scope.
     pub on_accept: Callback<()>,
     pub accepting: Signal<bool>,
+    /// Which option to keep, for the rules whose option differs between repositories.
+    pub question: Signal<Option<CompleteRefusal>>,
+    /// The answer: rule id and option id.
+    pub on_choose: Callback<(String, String)>,
     /// Overrides staged and not re-run yet.
     pub pending_count: Memo<usize>,
 }
@@ -150,11 +154,12 @@ pub(in crate::cockpit) fn RuleOptionsHost(
     let mut why_open = use_signal(|| Option::<String>::None);
     let mut rescanning = use_signal(|| false);
     let mut accepting = use_signal(|| false);
+    let mut question = use_signal(|| Option::<CompleteRefusal>::None);
+    let mut answers = use_signal(std::collections::HashMap::<String, String>::new);
     // Rule ids accepted THIS session: a local echo of the server-persisted chosen option so the
     // "Accepted" badge updates without a re-fetch.
     let mut accepted_ids = use_signal(std::collections::HashSet::<String>::new);
     let repos_now = use_memo(use_reactive(&repos, move |r| r));
-    let recommended_now = use_memo(use_reactive(&recommendations, move |r| r));
 
     let entries = use_memo(use_reactive(
         (
@@ -226,21 +231,35 @@ pub(in crate::cockpit) fn RuleOptionsHost(
     let pid_for_accept = project_id.clone();
     let on_accept = use_callback(move |()| {
         let pid = pid_for_accept.clone();
-        // The recommended options, which are what the server saves.
-        let options: Vec<(String, String)> = entries
+        let listed: Vec<String> = entries
             .peek()
             .iter()
-            .filter_map(|e| {
-                let recommended = recommended_now.peek().get(&e.row.rule_id)?.clone();
-                Some((e.row.rule_id.clone(), recommended.recommended_option_id))
-            })
-            .filter(|(_, option)| !option.is_empty())
+            .map(|e| e.row.rule_id.clone())
             .collect();
         let repos = repos_now.peek().clone();
+        let choices = answers.peek().clone();
         accepting.set(true);
+        question.set(None);
         spawn(async move {
-            match accept_alternatives(&pid, None).await {
+            match accept_alternatives(&pid, None, &choices).await {
                 Some(resp) if resp.ok => {
+                    answers.write().clear();
+                    // The option the server accepted for each rule on this screen.
+                    let options: Vec<(String, String)> = listed
+                        .into_iter()
+                        .filter_map(|rule| {
+                            let (_, option) = resp
+                                .options
+                                .iter()
+                                .find(|(id, _)| id.eq_ignore_ascii_case(&rule))?;
+                            Some((rule, option.clone()))
+                        })
+                        .collect();
+                    let waiting = resp
+                        .skipped
+                        .iter()
+                        .filter(|rule| resp.options.contains_key(*rule))
+                        .count();
                     // The draft takes every accepted option, so completing onboarding saves it
                     // too. Only a rule the server has saved is marked accepted.
                     for (rule, option) in &options {
@@ -254,8 +273,14 @@ pub(in crate::cockpit) fn RuleOptionsHost(
                     crate::toast::push_toast(
                         toasts,
                         crate::toast::ToastKind::Info,
-                        accepted_line(resp.accepted, resp.skipped.len()),
+                        accepted_line(resp.accepted, waiting),
                     );
+                }
+                Some(resp) if !resp.conflicts.is_empty() => {
+                    question.set(Some(CompleteRefusal {
+                        message: resp.message.unwrap_or_default(),
+                        conflicts: resp.conflicts,
+                    }));
                 }
                 Some(resp) => {
                     crate::toast::push_toast(
@@ -276,12 +301,20 @@ pub(in crate::cockpit) fn RuleOptionsHost(
         });
     });
 
+    let on_choose = use_callback(move |(rule, option): (String, String)| {
+        let left = question.peek().clone();
+        question.set(left.and_then(|q| q.without(&rule)));
+        answers.write().insert(rule, option);
+    });
+
     use_context_provider(|| RuleOptionsCtx {
         entries,
         on_pick,
         on_why,
         on_accept,
         accepting,
+        question,
+        on_choose,
         pending_count,
     });
 
@@ -885,6 +918,9 @@ pub(in crate::cockpit) fn RuleOptionsView() -> Element {
                     onclick: move |_| ctx.on_accept.call(()),
                     if accepting { "Accepting\u{2026}" } else { "Accept alternatives" }
                 }
+            }
+            if let Some(refusal) = (ctx.question)() {
+                OptionConflicts { refusal, on_choose: ctx.on_choose }
             }
             CamerataTable {
                 handle,

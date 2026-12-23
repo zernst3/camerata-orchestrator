@@ -242,6 +242,25 @@ async fn version_one_runs_from_a_new_project_to_the_client_package_with_every_pa
         "it is left out of the answer, not out of what is saved"
     );
 
+    // Export before onboarding is completed: the project's rules do not hold the pick yet. A
+    // finding can come without an option of its own, as a rule merged into another row does, and
+    // still gets the fix of the option it was inspected with. So does the finding's window.
+    let mut bare = kept;
+    for f in &mut bare.findings {
+        f.evaluated_option_id = None;
+    }
+    state.amend_last_scan(id.clone(), bare);
+    let rules = get(&state, &format!("/api/projects/{id}/ruleset")).await;
+    assert!(!rules.to_string().contains(PICKED.1), "{rules}");
+    export(&state, &id, &picked).await;
+    let uri = format!(
+        "/api/onboard/finding-fix?rule_id={}&project_id={id}",
+        PICKED.0
+    );
+    let shown = get(&state, &uri).await;
+    let shown = shown["fix"].as_str().expect("a fix");
+    assert!(shown.contains(&first_sentence(&picked)), "{shown}");
+
     // Adopt a convention: the app reads the project's rules, adds it and writes them back.
     let uri = format!("/api/projects/{id}/ruleset");
     let mut rules = get(&state, &uri).await["ruleset"].take();
@@ -361,8 +380,16 @@ async fn export(state: &AppState, id: &str, picked: &camerata_rules::RuleOption)
     let mut text = String::new();
     let mut report = zip.by_name("json/inspection.json").expect("the report");
     std::io::Read::read_to_string(&mut report, &mut text).expect("text");
-    let words = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ");
-    let fix = words(picked.remediation.as_deref().expect("an authored fix"));
-    let fix = fix.split('.').next().expect("a sentence");
-    assert!(words(&text).contains(fix), "{fix} is not in: {text}");
+    let fix = first_sentence(picked);
+    assert!(words(&text).contains(&fix), "{fix} is not in: {text}");
+}
+
+fn words(s: &str) -> String {
+    s.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// The start of the fix the library has for `option`.
+fn first_sentence(option: &camerata_rules::RuleOption) -> String {
+    let fix = words(option.remediation.as_deref().expect("an authored fix"));
+    fix.split('.').next().expect("a sentence").to_string()
 }

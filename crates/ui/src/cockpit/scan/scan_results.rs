@@ -1114,7 +1114,7 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
         //    indicator cannot disagree with the handler.
         if let Some(dialog) = commit_dialog() {
             {
-                let plan = match dialog.surface {
+                let mut plan = match dialog.surface {
                     KindSurface::NoConvention => CommitPlan::recommendations(
                         &split_rules(&findings),
                         &adoption.read(),
@@ -1126,6 +1126,8 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
                         &dialog.destination,
                     ),
                 };
+                with_answers(&mut plan.adopted, &dialog.answers, &report.proposed_rules);
+                let rules = report.proposed_rules.clone();
                 let typed = dialog.typed.clone();
                 let commit_plan = plan.clone();
                 let project_id_commit = project_id.clone();
@@ -1137,6 +1139,13 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
                         plan,
                         typed: typed.clone(),
                         busy: committing(),
+                        question: dialog.question.clone(),
+                        on_choose: Callback::new(move |(rule, option): (String, String)| {
+                            if let Some(d) = commit_dialog.write().as_mut() {
+                                d.question = d.question.take().and_then(|q| q.without(&rule));
+                                d.answers.insert(rule, option);
+                            }
+                        }),
                         on_typed: Callback::new(move |v: String| {
                             if let Some(d) = commit_dialog.write().as_mut() {
                                 d.typed = v;
@@ -1167,16 +1176,39 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
                             let destination = commit_plan.destination_repo.clone();
                             let adopted = commit_plan.adopted.clone();
                             let scanned = scanned.clone();
+                            let rules = rules.clone();
+                            let (answers, asked_repos) = commit_dialog
+                                .peek()
+                                .as_ref()
+                                .map(|d| (d.answers.clone(), d.asked_repos.clone()))
+                                .unwrap_or_default();
                             committing.set(true);
                             spawn(async move {
-                                let (ok, msg) = commit_adoptions(
+                                let done = commit_adoptions(
                                     &project_id,
                                     &destination,
                                     &adopted,
+                                    &answers,
+                                    &rules,
                                     write_files,
                                 )
                                 .await;
                                 committing.set(false);
+                                let (ok, msg) = match done {
+                                    Ok(msg) => (true, msg),
+                                    Err(refusal) if refusal.conflicts.is_empty() => {
+                                        (false, refusal.message)
+                                    }
+                                    Err(question) => {
+                                        if let Some(d) = commit_dialog.write().as_mut() {
+                                            for c in &question.conflicts {
+                                                d.asked_repos.extend(question.repos_of(&c.rule_id));
+                                            }
+                                            d.question = Some(question);
+                                        }
+                                        return;
+                                    }
+                                };
                                 if ok {
                                     commit_dialog.set(None);
                                     // The draft holds the adoption too, or completing onboarding
@@ -1188,6 +1220,16 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
                                         &destination,
                                         &adopted,
                                     );
+                                    // An answer is for every repository, as the question said.
+                                    let everywhere = [scanned, asked_repos].concat();
+                                    for (rule, option) in &answers {
+                                        pick_everywhere(
+                                            &mut chosen.write(),
+                                            &everywhere,
+                                            rule,
+                                            option,
+                                        );
+                                    }
                                     ticks_changed += 1;
                                 }
                                 crate::toast::push_toast(
@@ -1475,11 +1517,8 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
                                 everywhere.extend(refusal.repos_of(&rule));
                             }
                             pick_everywhere(&mut chosen.write(), &everywhere, &rule, &option);
-                            let left = complete_refusal.peek().clone().map(|mut r| {
-                                r.conflicts.retain(|c| c.rule_id != rule);
-                                r
-                            });
-                            complete_refusal.set(left.filter(|r| !r.conflicts.is_empty()));
+                            let left = complete_refusal.peek().clone();
+                            complete_refusal.set(left.and_then(|r| r.without(&rule)));
                         })
                     },
                 }
@@ -2272,11 +2311,10 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
                             adoption.write().mark_opened(&key);
                         }),
                         on_commit: Callback::new(move |repo: String| {
-                            commit_dialog.set(Some(CommitDialogState {
-                                surface: KindSurface::Conventions,
-                                destination: repo,
-                                typed: String::new(),
-                            }));
+                            commit_dialog.set(Some(CommitDialogState::open(
+                                KindSurface::Conventions,
+                                repo,
+                            )));
                         }),
                         // §13's "with a jump into the Queue". Byte-for-byte the rule hub's
                         // own jump (a column filter plus the kind switch), so there is one
@@ -2312,11 +2350,10 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
                             adoption.write().mark_opened(&key);
                         }),
                         on_commit: Callback::new(move |repo: String| {
-                            commit_dialog.set(Some(CommitDialogState {
-                                surface: KindSurface::NoConvention,
-                                destination: repo,
-                                typed: String::new(),
-                            }));
+                            commit_dialog.set(Some(CommitDialogState::open(
+                                KindSurface::NoConvention,
+                                repo,
+                            )));
                         }),
                     }
                 } else {

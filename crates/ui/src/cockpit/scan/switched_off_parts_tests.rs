@@ -97,8 +97,16 @@ async fn adopting_a_convention_saves_the_rule_and_calls_no_refused_route() {
         label: "URI-versioned endpoints".to_string(),
         opened: true,
     };
-    let (ok, message) = commit_adoptions("proj-1", "me/api", &[adopted], false).await;
-    assert!(ok, "{message}");
+    let done = commit_adoptions(
+        "proj-1",
+        "me/api",
+        &[adopted],
+        &Default::default(),
+        &[],
+        false,
+    )
+    .await;
+    let message = done.expect("saved");
     assert_eq!(message, "Saved 1 to this project's rules for me/api.");
     let calls: Vec<String> = server
         .received_requests()
