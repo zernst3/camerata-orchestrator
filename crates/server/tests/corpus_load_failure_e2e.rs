@@ -274,7 +274,12 @@ struct Scan {
 /// so this builds the report a run saved before that change carries.
 async fn scan_with_corpus(corpus_dir: &Path, repo_dir: &Path, selected: Vec<SelectedRule>) -> Scan {
     let (_scannable, excluded_mechanical, _preview, corpus, load_failures) =
-        camerata_server::split_scannable_rules_from(corpus_dir, selected.clone()).await;
+        camerata_server::split_scannable_rules_from(
+            corpus_dir,
+            selected.clone(),
+            Default::default(),
+        )
+        .await;
     let load_failure_paths = load_failures.iter().map(|f| f.path.clone()).collect();
 
     let sources = vec![("e2e/w13".to_string(), repo_dir.to_path_buf())];

@@ -16,6 +16,7 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
+use camerata_api_types::parked_languages::{LanguageParking, SwitchableLanguage};
 use camerata_core::RuleId;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -28,8 +29,8 @@ pub use candidates::{CandidateLocator, Candidates};
 
 mod lock;
 pub use lock::{
-    check_lock, corpus_lock_path, corpus_version, CorpusLock, LockEntry, LockError, LockProblem,
-    RULE_HASH_PREFIX,
+    bundled_rule_ids, check_lock, corpus_lock_path, corpus_version, CorpusLock, LockEntry,
+    LockError, LockProblem, RULE_HASH_PREFIX,
 };
 
 mod freshness;
@@ -42,10 +43,15 @@ pub mod severity_bounds;
 
 mod frameworks;
 pub use frameworks::{
-    format_framework_due, framework_due_report, frameworks_registry_path,
-    rules_with_invalid_framework_refs, rules_with_stale_framework_refs, FrameworkDue,
+    compare_references, format_framework_due, framework_claim_hits, framework_claim_hits_about,
+    framework_claim_hits_outside_rule_ids, framework_due_report, frameworks_registry_path,
+    inline_code_ranges, printed_rule_text, rule_id_ranges, rule_text_with_framework_claim_words,
+    rules_with_framework_claim_words, rules_with_invalid_framework_refs,
+    rules_with_stale_framework_refs, AllowedName, ClaimHit, ClaimKind, ClaimWord, FrameworkDue,
     FrameworkDueReport, FrameworkDueSubject, FrameworkEntry, FrameworkNotAged, FrameworkRef,
-    FrameworkRegistry, FrameworkRegistryError, ReferenceForm, FRAMEWORK_RELATIONS,
+    FrameworkRegistry, FrameworkRegistryError, ReferenceForm, FRAMEWORK_CLAIM_ALLOWLIST,
+    FRAMEWORK_CLAIM_PHRASES, FRAMEWORK_CLAIM_WORDS, FRAMEWORK_LIMITS_NOTE,
+    FRAMEWORK_REFERENCES_DISCLAIMER, FRAMEWORK_RELATIONS,
 };
 pub use freshness::{
     client_rules_last_reviewed, confirm_domain, confirm_in_text, corpus_freshness_path,
@@ -1488,9 +1494,29 @@ pub struct RuleSet {
     /// only changes through [`RuleSet::push`], which clears it. Every report build asks for it,
     /// so recomputing it per build dominated the export tests' runtime.
     corpus_digest: std::sync::OnceLock<String>,
+    /// The languages whose rules an inspection with this set leaves out (#1787). Not part of the
+    /// library's content: the digest, the lookups and every reader of an earlier inspection see
+    /// all rules.
+    parking: LanguageParking,
 }
 
 impl RuleSet {
+    /// This set for an inspection that leaves the rules of `parking`'s languages out.
+    pub fn parked_by(mut self, parking: LanguageParking) -> Self {
+        self.parking = parking;
+        self
+    }
+
+    /// The languages whose rules an inspection with this set leaves out.
+    pub fn parking(&self) -> &LanguageParking {
+        &self.parking
+    }
+
+    /// The language `rule` belongs to, when an inspection with this set leaves its rules out.
+    pub fn parked_language(&self, rule: &Rule) -> Option<&'static SwitchableLanguage> {
+        self.parking.language_of(&rule.domain)
+    }
+
     /// The memoised corpus digest, computing it with `compute` on first use.
     pub(crate) fn corpus_digest_or_init(&self, compute: impl FnOnce() -> String) -> &str {
         self.corpus_digest.get_or_init(compute)

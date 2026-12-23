@@ -85,6 +85,8 @@ fn a_raised_stage_effort_raises_that_stage_in_the_inspection_estimate() {
     stack.wait_for_screen(&INSPECTION);
     stack.settle(before, INSPECTION.boot_reads);
     stack.wait_text(STAGES, "group review about $");
+    // The fix model comes from a read of its own and changes the figure: wait for it first.
+    stack.wait_text("#inspection-estimate", "Fix stage on Claude Opus 5.5.");
     let base = stack.text(STAGES);
     assert!(
         base.contains("Finder stage about $") && base.contains("fix stage about $"),

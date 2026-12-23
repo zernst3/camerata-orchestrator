@@ -54,6 +54,7 @@
 //! When the worktree is NOT resolvable (no local clone), the greenfield scaffolder
 //! (`execute_live_run` / `execute_live_run_tiered`) is used as the fallback.
 
+use camerata_process_tree::TreeCommand;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 
@@ -501,7 +502,7 @@ async fn commit_at(dir: &std::path::Path, rev: &str) -> anyhow::Result<String> {
 
 /// Run a built `git` command and return what it printed; anything but success is an error.
 async fn git_text(mut cmd: tokio::process::Command) -> anyhow::Result<String> {
-    let out = cmd.output().await?;
+    let out = cmd.output_tree().await?;
     if !out.status.success() {
         anyhow::bail!("git: {}", crate::workspace::stderr_of(&out));
     }
@@ -572,7 +573,7 @@ async fn worktree_diff_from_base(
     ];
     let filters = git()
         .args(["config", "-z", "--name-only", "--get-regexp", r"^filter\."])
-        .output()
+        .output_tree()
         .await?;
     if !filters.status.success() && filters.status.code() != Some(1) {
         anyhow::bail!("git config: {}", crate::workspace::stderr_of(&filters));

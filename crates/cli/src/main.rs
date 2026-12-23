@@ -572,6 +572,26 @@ enum Command {
         #[command(subcommand)]
         action: ScheduleAction,
     },
+
+    /// The pinned scan tools in Camerata's tooling folder (#709, #1115).
+    Tools {
+        #[command(subcommand)]
+        action: ToolsAction,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+enum ToolsAction {
+    /// Install one pinned tool again: the way out when a tool was not run because its install
+    /// changed. The changed folder is moved aside to `changed/<tool>-<UTC time>` under the
+    /// tooling folder, never deleted, and the pinned version is installed fresh with the same
+    /// checks. Offline (CAMERATA_OFFLINE=1) it refuses and touches nothing. The same as the app's
+    /// "Reinstall <tool>" button.
+    Reinstall {
+        /// The tool, as the refusal names it: ruff, node, eslint, python, semgrep, osv-scanner or
+        /// typst.
+        tool: String,
+    },
 }
 
 #[derive(Debug, Subcommand)]
@@ -686,9 +706,10 @@ enum RunAction {
         #[arg(long, value_name = "ID")]
         run: String,
     },
-    /// List the saved command line runs that sit outside every project (#906): runs of
-    /// `camerata inspect` over folders no app project holds and passes of `camerata
-    /// repeatability`, none of them imported. Each line gives the run's id, when it started, its
+    /// List the saved runs that sit outside every project (#906, #997): runs of `camerata
+    /// inspect` over folders no app project holds, passes of `camerata repeatability`, app runs
+    /// saved before runs recorded their project that no single project holds, and runs whose
+    /// record cannot be read but that keep a session list, none of them imported. Each line gives the run's id, when it started, its
     /// repositories, its backend and whether its Claude Code session files remain on this
     /// machine; below the list, the commands that remove a run's sessions (`camerata run
     /// delete-source`) and import it (`camerata run import`). Reads only; changes nothing. The
@@ -843,6 +864,10 @@ fn fix_model_help() -> String {
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     camerata_server::crash_text::keep_off_the_console();
+    // Children lead process groups of their own (#867), so a terminal's signals no longer reach
+    // them: the first Ctrl+C, SIGTERM or SIGHUP kills every child tree before the exit, unless
+    // the command's own stop listener has taken the signals over.
+    camerata::tree_stop::install();
     // Record the operator's redaction switch BEFORE the .env loader runs: the .env is resolved
     // against the working directory, which may be a client repository, and must not be able to
     // send that repo's code to a model unredacted.
@@ -861,6 +886,13 @@ async fn main() -> anyhow::Result<()> {
     }
     let cli = Cli::parse();
     let bff_url = cli.bff_url;
+
+    if let Some(part) = own_part(&cli.command) {
+        if !part.on_in_environment() {
+            eprintln!("{}", camerata_server::feature_gate::SWITCHED_OFF_SENTENCE);
+            std::process::exit(1);
+        }
+    }
 
     match cli.command {
         Command::Acceptance => run_acceptance_cmd().await,
@@ -1288,6 +1320,22 @@ async fn main() -> anyhow::Result<()> {
             }
         },
         Command::Schedule { action } => run_schedule(action).await,
+        Command::Tools {
+            action: ToolsAction::Reinstall { tool },
+        } => {
+            let env =
+                camerata_server::pinned_tools::ToolEnv::product().map_err(anyhow::Error::msg)?;
+            match camerata::tools_cmd::run_reinstall(&env, &tool).await {
+                Ok(sentence) => {
+                    println!("{sentence}");
+                    Ok(())
+                }
+                Err(sentence) => {
+                    eprintln!("camerata tools reinstall: {sentence}");
+                    std::process::exit(1);
+                }
+            }
+        }
     }
 }
 
@@ -1524,6 +1572,26 @@ fn report_inspect_result(
 /// Build the `camerata-client::Client` the HTTP-adapter subcommands share: `--bff-url`
 /// wins when set, else [`Client::new`] resolves `CAMERATA_BFF_URL` / the embedded
 /// default (see `camerata_client::bff_base`).
+/// The part a command belongs to when it does that part's work itself, or `None` for version 1.
+/// A command that asks the running server is not listed: the server refuses for its own parts, and
+/// [`ClientError`] says its sentence.
+fn own_part(command: &Command) -> Option<camerata_server::feature_gate::Feature> {
+    use camerata_server::feature_gate::Feature;
+    match command {
+        // Each runs governed agents, or reads and writes a tracker for them.
+        Command::LiveDemo
+        | Command::BuildDemo
+        | Command::PoDemo
+        | Command::WorktrackerDemo
+        | Command::MaintenanceDemo
+        | Command::DeployDemo
+        | Command::WorktrackerLive
+        | Command::ProjectsLive => Some(Feature::GovernedDevelopment),
+        Command::Schedule { .. } => Some(Feature::ScheduledInspections),
+        _ => None,
+    }
+}
+
 fn make_client(bff_url: Option<String>) -> Client {
     match bff_url {
         Some(url) => Client::with_base(url),

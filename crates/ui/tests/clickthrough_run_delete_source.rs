@@ -129,9 +129,9 @@ fn delete_source_on_a_saved_runs_row_removes_its_session_files() {
         !session_path(FIRST).exists() && !session_path(SECOND).exists(),
         "both session files are gone"
     );
-    assert!(
-        !stack.js_bool("!!document.querySelector('.saved-run-delete-button')"),
-        "the action is gone once the sessions are"
+    stack.wait_for(
+        "the action to go once the sessions are gone",
+        "!document.querySelector('.saved-run-delete-button')",
     );
     let posts: Vec<String> = stack
         .requests_since(before)

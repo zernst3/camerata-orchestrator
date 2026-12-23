@@ -227,9 +227,9 @@ fn a_double_press_asks_once_and_a_late_answer_changes_nothing() {
     stack.wait_text(RESCAN, "Starting");
     stack.open_screen(&INSPECTION);
     std::thread::sleep(std::time::Duration::from_secs(4));
+    stack.wait_text(INSPECTION.shows.0, INSPECTION.shows.1);
     assert_eq!(posts_since(&stack, before).len(), 1);
     assert!(stack.js_bool("T.count('#rescan-rules-answer') === 0"));
-    assert!(stack.text(INSPECTION.shows.0).contains(INSPECTION.shows.1));
     assert_eq!(stack.store("inspections"), inspections);
 
     stack.open_screen(&WORKSPACE);

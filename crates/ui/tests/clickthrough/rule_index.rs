@@ -43,11 +43,16 @@ fn the_rule_index_row_starts_off_and_one_pick_of_on_saves_it_on_the_server() {
         "the Rule index row",
         &format!("!!document.querySelector('{ROW}')"),
     );
-    assert_eq!(
-        stack.js_string("T.find('.inspection-settings').getAttribute('data-finder')"),
-        "agent"
+    stack.wait_reads(
+        "the agent finder in the inspection settings",
+        "T.find('.inspection-settings').getAttribute('data-finder')",
+        "agent",
     );
-    assert_eq!(stack.js_string(&format!("T.find('{ROW}').value")), "off");
+    stack.wait_reads(
+        "the rule index to start off",
+        &format!("T.find('{ROW}').value"),
+        "off",
+    );
     assert!(!rule_index_on_server(&stack), "the rule index starts off");
 
     // One pick of On: one write on the step-models route, and the row says it saved.

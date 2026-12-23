@@ -107,6 +107,23 @@ pub const GLOBAL_CSS: &str = r#"
 
 * { box-sizing: border-box; }
 
+/* Metric fallback for machines without Inter (the Linux test image and many
+   Linux desktops carry only DejaVu Sans, which sets about 4 to 12 percent wider).
+   DejaVu is scaled to Inter's widths so the review tables keep their columns and
+   headers whole. A machine with Inter never reaches these faces. */
+@font-face {
+  font-family: "Camerata Sans Fallback";
+  src: local("DejaVu Sans");
+  font-weight: 100 549;
+  size-adjust: 92%;
+}
+@font-face {
+  font-family: "Camerata Sans Fallback";
+  src: local("DejaVu Sans Bold");
+  font-weight: 550 900;
+  size-adjust: 86%;
+}
+
 html, body {
   margin: 0;
   padding: 0;
@@ -120,8 +137,8 @@ html, body {
   background: radial-gradient(circle at center, #242220 0%, #121110 100%);
   color: var(--ink);
   /* Sans body: Inter; title + mono: Courier Prime (industrial monospace). */
-  font-family: "Inter", system-ui, -apple-system, BlinkMacSystemFont,
-               "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  font-family: "Inter", "Camerata Sans Fallback", system-ui, -apple-system,
+               BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
   line-height: 1.5;            /* let the body breathe */
@@ -1327,6 +1344,14 @@ html, body {
    the stored snippet. Reuses the finding modal's `.finding-ctx-*` line styling; only the frame
    differs, to sit tight under the snippet it extends. */
 .pane-ctx { margin: -4px 0 8px; font-size: 11px; line-height: 1.5; border-radius: 3px; }
+/* The review pane's code comes after the pane is open, so its place has one height from the start: seven
+   lines and a scroll bar. Code that made room for itself pushed the decision buttons down (#779). */
+.pane-ctx-slot { flex: none; height: 164px; margin: 2px 0 6px; box-sizing: border-box; }
+.pane-ctx-slot .pane-ctx { height: 100%; margin: 0; box-sizing: border-box; overflow: auto; }
+.pane-ctx-none {
+  height: 100%; margin: 0; padding: 8px 10px; box-sizing: border-box; font-size: 11.5px;
+  border: 1px dashed var(--line); border-radius: 8px; color: var(--ink-faint);
+}
 /* Absorbed sites (design §6) — the full-disclosure surface C5 lacked. A consequence site is
    visually subordinated rather than hidden: it IS a place the defect reaches, it just has no
    independently-fixable code of its own. */
@@ -2591,6 +2616,11 @@ html, body {
 .onboard-save-error {
   font-size: 12px; font-weight: 600; color: #b42318;
 }
+.onboard-option-conflicts {
+  margin: 4px 0 12px; padding: 10px 12px; border: 1px solid #b42318; border-radius: 9px;
+  font-size: 12.5px;
+}
+.onboard-option-conflict { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 6px; }
 .onboard-step-eyebrow {
   display: inline-block; font-size: 10.5px; font-weight: 800; letter-spacing: .06em;
   text-transform: uppercase; color: var(--accent); margin-bottom: 8px;
@@ -3869,7 +3899,7 @@ html, body {
   overflow-y: auto;
 }
 
-/* ── Deep compliance & security tier (#55) ────────────────────────────── */
+/* ── Deep security review tier (#55) ──────────────────────────────────── */
 .deep-tier-warning {
   color: #b45309;
   font-weight: 500;
@@ -6742,7 +6772,7 @@ textarea.uow-decision-input { resize: vertical; min-height: 60px; }
 
 .wi-set-parent { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line-soft); display: flex; flex-direction: column; gap: 6px; }
 .wi-set-parent-h { font-size: 12px; font-weight: 700; color: var(--ink); margin: 0; }
-.wi-set-parent-row { display: flex; gap: 8px; align-items: center; }
+.wi-set-parent-row { display: flex; gap: 8px; align-items: flex-start; }
 .wi-set-parent-row .govdev-parent-id-input { flex: 1; min-width: 0; }
 
 .govdev-parent-id-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
@@ -7186,6 +7216,10 @@ textarea.uow-decision-input { resize: vertical; min-height: 60px; }
 .site-detail-carried-rule .carried-stage1, .site-detail-carried-rule .carried-escalation { color: var(--ink-soft); }
 
 .review-shell { width: 100%; max-width: 1440px; padding: 0 16px; box-sizing: border-box; }
+/* The Inspection page keeps to 1180px for its forms. With the review open its table and pane need
+   the window (#1714): at 1180px the table was narrower than its own columns. */
+.onboard:has(.review-shell) { max-width: 1800px; }
+.onboard .review-shell { max-width: none; padding: 0; }
 .review-shell .triage-tab[disabled] { opacity: .55; cursor: default; }
 .lane-note { font-size: 11px; color: var(--ink-faint); margin-left: 4px; }
 .review-strip { margin: 0 0 10px; }
@@ -7210,9 +7244,11 @@ textarea.uow-decision-input { resize: vertical; min-height: 60px; }
 .tree-undo-dock { display: flex; gap: 8px; }
 .tree-undo-dock > .pane-undo { flex: 1 1 0; min-width: 0; }
 .tree-lane { display: flex; align-items: flex-start; gap: 12px; width: 100%; }
-.tree-left { flex: 0 0 55%; min-width: 0; box-sizing: border-box; }
+/* The pane has a width that reads well; the table takes all the rest (#1714), so a wider window gives
+   its Headline column more room. In a 1280px window the pane is at about 400px, at 1440px about 480px. */
+.tree-left { flex: 1 1 0; min-width: 0; box-sizing: border-box; }
 .tree-right {
-  flex: 1 1 0; min-width: 0; position: sticky; top: 8px; max-height: calc(100vh - 120px);
+  flex: 0 0 clamp(380px, 50% - 210px, 520px); min-width: 0; position: sticky; top: 8px; max-height: calc(100vh - 120px);
   overflow-y: auto; padding: 10px 12px; border: 1px solid var(--line); border-radius: 4px;
   background: var(--surface); font-size: 12.5px; line-height: 1.5; box-sizing: border-box;
 }
@@ -7254,7 +7290,9 @@ textarea.uow-decision-input { resize: vertical; min-height: 60px; }
 }
 .tree-sites { margin: 2px 0 6px; overflow-x: auto; }
 .site-table { width: 100%; border-collapse: collapse; font-size: 12px; table-layout: fixed; }
-.site-table td, .site-table th { overflow: hidden; text-overflow: ellipsis; }
+.site-table td { overflow: hidden; text-overflow: ellipsis; }
+/* A header is never cut (#1137): its column is as wide as the whole label, so there is no ellipsis. */
+.site-table th { overflow: visible; text-overflow: clip; }
 .mark-cell { max-width: 100%; }
 .mark-cell > span { min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
 .site-table th {
@@ -7268,7 +7306,7 @@ textarea.uow-decision-input { resize: vertical; min-height: 60px; }
 .site-row.focused { box-shadow: inset 0 0 0 2px #4a90e2; background: rgba(74, 144, 226, 0.08); }
 .site-row .col-tick { width: 22px; text-align: center; }
 .site-row .col-loc { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; white-space: nowrap; }
-.site-row .col-headline { max-width: 240px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.site-row .col-headline { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .site-row .col-s1, .site-row .col-s2 { white-space: nowrap; color: var(--ink-soft); }
 /* Stage 1 reads whole ("Y medium" wraps rather than clipping to "Y medi..."). */
 .site-row .col-s1 { white-space: normal; }
@@ -7276,11 +7314,97 @@ textarea.uow-decision-input { resize: vertical; min-height: 60px; }
 /* Markers wrap onto a second line rather than clip: a cut chip ("new si...") reads as a different marker. */
 .site-table td.col-markers { white-space: normal; overflow: visible; }
 .site-table td.col-markers .mark-cell { display: flex; width: 100%; }
-.site-table td.col-markers .mark-cell > span { overflow: visible; text-overflow: clip; white-space: normal; overflow-wrap: anywhere; }
+.site-table td.col-markers .mark-cell > span { overflow: visible; text-overflow: clip; white-space: normal; overflow-wrap: break-word; word-break: normal; }
 .dec-decided { color: var(--good); font-weight: 700; }
 .dec-unresolved { color: var(--ink-faint); }
-.site-table td.col-dec { overflow: visible; text-overflow: clip; white-space: normal; overflow-wrap: anywhere; }
+/* Wraps between words only (#1137); a word is broken only when it is wider than its whole column. */
+.site-table td.col-dec { overflow: visible; text-overflow: clip; white-space: normal; overflow-wrap: break-word; word-break: normal; }
 .dec-inherited { display: block; margin-left: 0; font-size: 10px; color: var(--ink-faint); }
+/* The review table's cells (#1137): chorale draws the cell, this is what sits in it. A cell wraps
+   between words and shows its second line; a word is broken only when wider than its column. */
+.site-row .col-dec, .site-row .col-markers, .site-row .col-headline {
+  display: block; white-space: normal; overflow: hidden; overflow-wrap: break-word; word-break: normal; line-height: 1.25;
+}
+.site-row .col-dec .merged-pointer { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.site-row .col-markers .mark-cell { display: flex; flex-wrap: wrap; gap: 2px 6px; }
+.site-row .col-loc, .site-row .col-kind { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* File:line is cut from the LEFT ("...rs/users13.ts:341"), so the file name and the line always show;
+   the full path is its hover. The outer box runs right to left so the ellipsis sits at the left end,
+   and the text inside is read left to right as written. */
+.site-row .col-loc { direction: rtl; text-align: left; }
+.site-row .col-loc .site-loc { direction: ltr; unicode-bidi: bidi-override; }
+/* The table is never narrower than its columns' minimums (the eight fixed ones, 67px of File:line and
+   67px of Headline, whose header needs 64): a narrower box scrolls it sideways inside itself. The
+   Rust side sets `--review-min-width` from the widths in use (a dragged column counts at its width). */
+/* The review table's side padding (chorale's is 16px a side) is 4px, so a chip or a button has the
+   room of its column: the widths are the room a cell needs, not a cell's padding. */
+.review-table .col-tick input { margin: 0; }
+/* A headline is two lines at most, then an ellipsis (#1714): a deterministic rule's own text is its
+   headline and can be a paragraph. The full text is the hover and is in the pane. */
+.review-table .col-headline {
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2;
+}
+/* A marker chip wraps between words inside its column rather than being cut ("Possible false positive"). */
+.review-table .col-markers .mark-cell > span { white-space: normal; overflow: visible; text-overflow: clip; overflow-wrap: break-word; max-width: 100%; }
+.review-table thead th,
+.review-table tr:not(.chorale-group-header) > td { padding-left: 4px !important; padding-right: 4px !important; }
+/* Ten rows and more fit the table's own 500px box (#1714): 4px above and below a row, not chorale's 8. */
+.review-table tr.site-row > td { padding-top: 4px !important; padding-bottom: 4px !important; }
+/* A group header keeps its content on the chevron's line, like the Queue's (#800): chorale sets the
+   content `inline-block` with an inline max-width, so the width is bound here with `!important`. What
+   does not fit the line wraps inside the node's own box; nothing is clipped. */
+.review-table .chorale-group-header-content {
+  display: inline-block !important; width: calc(100% - 2.75rem); max-width: none !important; min-width: 0;
+  vertical-align: middle; overflow: visible !important; white-space: normal !important;
+}
+.review-table .chorale-group-header-content .tree-node { flex-wrap: wrap; width: 100%; box-sizing: border-box; min-width: 0; }
+/* The name wraps onto a second line (the chevron stays on the first) rather than ending in an ellipsis;
+   its full text is its hover either way. */
+.review-table .chorale-group-header-content .tree-label {
+  flex: 1 1 8em; white-space: normal; overflow: visible; text-overflow: clip; overflow-wrap: break-word;
+}
+.review-table .chorale-group-header-content .sites-more { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-width: 0; }
+.review-table .chorale-group-header-content .sites-more button { flex: none; white-space: nowrap; }
+/* The review table is drawn at the size of the rest of the cockpit's tables (12px cells, 10px
+   upper-case headers), so its default widths fit the lane beside the pane (#1137). A header is never
+   cut: its column is as wide as the whole label. */
+.review-table table { font-size: 12px; min-width: var(--review-min-width, 666px); }
+/* Buttons take the system font, not the body's. Keep the Mac's system font first,
+   then the scaled DejaVu fallback ahead of the generic system face, so the Ask
+   cell fits on Linux. */
+.review-table button {
+  font-family: -apple-system, BlinkMacSystemFont, "Camerata Sans Fallback", system-ui, sans-serif;
+}
+/* A badge or a chip is never followed by an ellipsis drawn by its cell (it read as a stray dot). */
+.review-table td { text-overflow: clip !important; }
+/* Stage 2 is the one text cell that may end in an ellipsis (its full text is the hover): its own block
+   draws it, since the cell no longer does, and it is as wide as its column (not the 150px of the old rule). */
+.review-table .col-s2 { display: block; max-width: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* The Kind chip is as wide as its widest word in this table ("Unspecified"); a longer kind ("Convention
+   observed") wraps between words rather than being cut. */
+.review-table .col-kind { white-space: normal; text-overflow: clip; }
+.review-table .col-kind .kind-chip { white-space: normal; padding: 1px 3px; letter-spacing: .02em; text-align: center; }
+.review-table th {
+  font-size: 10px; font-weight: 700; letter-spacing: .02em; text-transform: uppercase;
+  white-space: nowrap; overflow: visible; text-overflow: clip;
+}
+.table-widths-bar { margin: 0 0 4px; }
+.review-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin: 0 0 6px; }
+.review-tabs, .review-chips { display: flex; flex-wrap: wrap; gap: 4px; }
+.review-tab, .review-chip {
+  border: 1px solid var(--line); background: transparent; color: var(--ink-soft); border-radius: 999px;
+  padding: 2px 10px; font-size: 12px; cursor: pointer; white-space: nowrap;
+}
+.review-tab:hover, .review-chip:hover { border-color: var(--accent); color: var(--ink); }
+.review-tab.active, .review-chip.active { background: var(--accent); border-color: var(--accent); color: #fff; }
+.review-search { flex: 1 1 200px; min-width: 160px; max-width: 320px; font-size: 12px; padding: 3px 8px; }
+.node-outliers { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; margin: 6px 0; font-size: 12px; }
+.node-outliers-label { color: var(--ink-soft); font-weight: 700; }
+.node-outliers-more { color: var(--ink-faint); }
+.merged-pointer { text-decoration: underline; cursor: pointer; }
+.review-shown { font-size: 12px; color: var(--ink-faint); white-space: nowrap; }
+.chorale-group-header-content .tree-node { display: flex; align-items: center; gap: 10px; min-width: 0; white-space: nowrap; }
+.chorale-group-header-content .tree-node .tree-counts { margin-left: auto; }
 .tree-badge {
   display: inline-block; font-size: 10.5px; font-weight: 700; border-radius: 4px; padding: 1px 7px;
   border: 1px solid transparent; white-space: nowrap;
@@ -7330,6 +7454,11 @@ textarea.uow-decision-input { resize: vertical; min-height: 60px; }
 .review-queue-fp .review-queue-dup-together[aria-pressed="true"] { border-color: #5eead4; color: #99f6e4; }
 .site-detail-fp-reasons { margin: 0; padding-left: 16px; }
 .site-detail-fp-reasons li { margin: 0 0 2px; }
+/* #762: the Framework references block (text only) and its disclaimer. */
+.framework-refs-list { margin: 0; padding: 0; list-style: none; }
+.framework-refs-item { margin: 0 0 2px; overflow-wrap: anywhere; }
+.framework-refs-note { margin: 4px 0 8px; font-size: 12.5px; color: var(--ink-soft); line-height: 1.5; }
+.framework-refs-unreadable { margin: 4px 0 8px; font-size: 12.5px; color: var(--ink-soft); }
 .site-detail-fp-label { font-weight: 700; color: #c4b5fd; }
 .review-queue-toast {
   display: flex; align-items: center; gap: 10px; margin: 6px 0 10px; padding: 8px 10px;
@@ -7341,6 +7470,14 @@ textarea.uow-decision-input { resize: vertical; min-height: 60px; }
 .queue-region:focus, .queue-region:focus-within { outline: 2px solid #4a90e2; outline-offset: 2px; border-radius: 3px; }
 .queue-table .col-rank { text-align: right; color: var(--ink-faint); font-variant-numeric: tabular-nums; }
 .queue-table td.col-reason { white-space: normal; overflow-wrap: anywhere; }
+/* A chip in the Reason cell wraps between its words ("Possible false positive") rather than being cut. */
+.queue-table td.col-reason > span[class^="mark-"] { white-space: normal; max-width: 100%; }
+/* Decision and File:line are cells again here (the shared `.site-row .col-dec` makes a block of them,
+   which put the Decision at the top of its row): the same middle as every other cell. */
+.queue-table td.col-dec, .queue-table td.col-loc { display: table-cell; vertical-align: middle; line-height: 1.25; }
+.queue-table th { padding-left: 4px; padding-right: 4px; }
+.queue-table td { padding-left: 4px; padding-right: 4px; }
+.queue-table .tree-badge { padding: 1px 5px; }
 .queue-table td.col-node { white-space: nowrap; }
 .queue-table th.col-need { letter-spacing: 0; }
 /* Stage 1 wraps rather than clips ("Y medi..." reads as a different value); the Stage 2 why gives
@@ -7570,6 +7707,11 @@ textarea.uow-decision-input { resize: vertical; min-height: 60px; }
 .site-detail-meta {
   display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 2px 14px; margin: 2px 0;
 }
+/* Beside the table in a small window the pane is about 400px (#1714): one fact a line, so no name is
+   broken inside a word. */
+@media (min-width: 1101px) and (max-width: 1320px) {
+  .tree-right .site-detail-meta { grid-template-columns: minmax(0, 1fr); }
+}
 .site-detail-item { display: flex; flex-wrap: nowrap; align-items: baseline; gap: 6px; min-width: 0; }
 .site-detail-item .site-detail-label { width: auto; flex: none; }
 .site-detail-item .site-detail-value { flex: 0 1 auto; }
@@ -7628,4 +7770,9 @@ textarea.uow-decision-input { resize: vertical; min-height: 60px; }
 .limits-actions { display: flex; gap: 10px; margin-top: 14px; }
 .limits-confirm { margin-top: 10px; display: flex; align-items: center; gap: 10px; }
 .limits-confirm p { margin: 0; }
+
+/* The bar over a resizable table with a kept width per view (#1137): the "Reset widths" control. */
+.table-widths-bar { display: flex; justify-content: flex-end; margin: 0 0 4px; }
+.table-widths-reset[disabled] { opacity: .45; cursor: default; }
+.tree-jump-back { margin: 0 0 8px; align-self: flex-start; }
 "#;

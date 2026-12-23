@@ -215,6 +215,17 @@ pub(super) fn RemediationPlanPanel(
     project_id: String,
     dispositions: Signal<HashMap<String, Disposition>>,
 ) -> Element {
+    if !crate::features::on(crate::features::Feature::GovernedDevelopment) {
+        return rsx! {};
+    }
+    rsx! { RemediationPlanPanelBody { project_id, dispositions } }
+}
+
+#[component]
+fn RemediationPlanPanelBody(
+    project_id: String,
+    dispositions: Signal<HashMap<String, Disposition>>,
+) -> Element {
     let toasts = use_context::<Signal<Vec<crate::toast::Toast>>>();
     let mut include_tech_debt = use_signal(|| false);
     let mut plan = use_signal(|| None::<PlanView>);

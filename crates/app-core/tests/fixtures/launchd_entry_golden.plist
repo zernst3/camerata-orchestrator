@@ -18,5 +18,10 @@
   <string>/Users/auditor/Library/Logs/Camerata/schedule-run-due.log</string>
   <key>StandardErrorPath</key>
   <string>/Users/auditor/Library/Logs/Camerata/schedule-run-due.log</string>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>CAMERATA_FEATURE_SCHEDULED_INSPECTIONS</key>
+    <string>true</string>
+  </dict>
 </dict>
 </plist>

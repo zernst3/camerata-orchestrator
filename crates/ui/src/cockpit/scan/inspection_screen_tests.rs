@@ -25,7 +25,7 @@ pub(super) struct Screen {
     listeners: Vec<(String, ElementId)>,
     /// Elements by their hover text, newest last.
     titles: Vec<(String, ElementId)>,
-    /// Elements by their `data-control` mark, newest last.
+    /// Elements by their `data-control` or `data-kind` mark, newest last.
     controls: Vec<(String, ElementId)>,
     /// Elements by the value they show (a select, an option, a field), newest last.
     values: Vec<(String, ElementId)>,
@@ -79,7 +79,7 @@ impl Screen {
                     ..
                 } => self.titles.push((text.clone(), *id)),
                 Mutation::SetAttribute {
-                    name: "data-control",
+                    name: "data-control" | "data-kind",
                     value: AttributeValue::Text(text),
                     id,
                     ..
@@ -207,7 +207,7 @@ impl Screen {
         self.click_id(newest(&self.titles, title));
     }
 
-    /// Click the newest element marked `data-control="control"`.
+    /// Click the newest element marked `data-control="control"` (or `data-kind`).
     pub(super) fn click_control(&self, control: &str) {
         self.click_id(newest(&self.controls, control));
     }

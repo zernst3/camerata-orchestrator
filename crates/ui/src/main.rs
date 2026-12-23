@@ -30,6 +30,7 @@ mod credentials;
 mod delete_project_ui;
 mod delivery_notice;
 mod design;
+mod features;
 mod gallery;
 pub mod loading;
 pub mod md;

@@ -95,8 +95,9 @@ pub(super) use camerata_ui_core::triage::{
 // in `camerata_ui_core::adopt`, unit-tested with no VirtualDom. This layer owns the pixels,
 // the two HTTP calls and the focus handling; it owns none of the decisions.
 pub(super) use camerata_ui_core::adopt::{
-    adoptable_conventions, adoption_key, commit_gate, merge_adoptions, split_rules,
-    AdoptableConvention, AdoptedRule, AdoptionModel, CommitPlan, ProjectRulesetView, SplitRule,
+    adoptable_conventions, adoption_key, commit_gate, merge_adoptions, saved_elsewhere,
+    split_rules, AdoptableConvention, AdoptedRule, AdoptionModel, CommitPlan, ProjectRulesetView,
+    SavedElsewhere, SplitRule,
 };
 
 mod audit_calls;
@@ -113,9 +114,11 @@ mod onboard;
 mod one_figure_tests;
 mod preflight_panel;
 mod queue_table;
+mod reinstall_button;
 mod repo_health;
 pub(crate) mod repo_picker;
 mod rescan;
+mod rule_draft;
 mod rule_options;
 mod run_figures_panel;
 mod scan_results;
@@ -131,8 +134,10 @@ pub(crate) use inspection_run::*;
 pub use onboard::*;
 pub(crate) use preflight_panel::*;
 pub use queue_table::*;
+pub(crate) use reinstall_button::*;
 pub use repo_health::*;
 pub use rescan::*;
+use rule_draft::*;
 pub(crate) use rule_options::*;
 pub(crate) use run_figures_panel::*;
 pub use scan_results::*;
@@ -149,6 +154,8 @@ mod export_panel_inspection_tests;
 /// Held rows live in the triage table; the export panel keeps one line (work order E).
 #[cfg(test)]
 mod held_rows_tests;
+#[cfg(test)]
+mod reinstall_button_tests;
 
 /// #1007: the Queue table's bulk decisions say how many rows replaced an earlier decision.
 #[cfg(test)]
@@ -221,6 +228,11 @@ mod rule_index_refusal_banner_tests;
 // actually consults those functions rather than describing them.
 #[cfg(test)]
 mod convention_commit_tests;
+#[cfg(test)]
+mod switched_off_parts_tests;
+
+#[cfg(test)]
+mod rule_draft_tests;
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Work order B.4 — THE ORDER PRESETS, mounted

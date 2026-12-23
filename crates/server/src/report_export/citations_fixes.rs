@@ -590,10 +590,9 @@ pub(crate) fn is_uncited_ai_finding(
 /// 1. `finding.evaluated_option_id` — the option the audit (or a targeted
 ///    `rescan-alternatives` call) actually judged this specific finding against, when the
 ///    rule is multi-option and semantic;
-/// 2. `chosen_option` — the project's persisted `RuleSelection.chosen_option` for this rule,
-///    passed in by the caller (`ReportOptions::chosen_options`), when the finding predates
-///    this field or belongs to a rule the AI audit never tagged (e.g. a legacy persisted
-///    finding);
+/// 2. `chosen_option`: the option the rule was inspected with, passed in by the caller
+///    (`ReportOptions::chosen_options`), when the finding predates this field or belongs to a
+///    rule the AI audit never tagged (e.g. a legacy persisted finding);
 /// 3. the corpus rule's own `default_option` — `resolved_option`'s own fallback, unchanged
 ///    from before this feature.
 pub(crate) fn resolve_fix(
@@ -625,7 +624,7 @@ pub(crate) fn resolve_deviation_fix(
 /// consistency deviation row resolves through [`resolve_deviation_fix`], every other row stays
 /// strict, so one row never has a fix in one artifact and none in another.
 /// The kind-aware fix for the export surfaces, which know the project's chosen option of
-/// every rule (`chosen_options`, keyed by upper case rule id): a rule merged into the row gets the
+/// every rule in every repository (`chosen_options`, read with [`crate::run_options::of`]): a rule merged into the row gets the
 /// remediation of the option the project selected for it, else its default, as the row's own fix
 /// resolves.
 pub(crate) fn resolve_fix_for_row_chosen(
@@ -643,16 +642,19 @@ pub(crate) fn resolve_fix_for_row_chosen(
     } else {
         resolve_fix(rule_id, corpus, finding, chosen_option)
     };
-    let merged = merged_rule_fixes(rule_id, corpus, finding, chosen_options);
-    if merged.is_empty() {
-        return own;
+    let mut others = merged_rule_fixes(rule_id, corpus, finding, chosen_options);
+    // #1772: a heading that may be about another rule gets that rule's fix beside the row's own,
+    // which stays first.
+    if let Some(rule) = finding.captures.get(heading_fix::HEADING_RULE_CAPTURE) {
+        let chosen = crate::run_options::of(chosen_options, &finding.repo, rule);
+        let text = resolve_fix_inner(rule, corpus, &heading_fix::as_row_of(finding), chosen, true);
+        if let Some(text) = text {
+            let named = heading_fix::for_another_rule(&heading_fix::rule_name(rule, corpus), &text);
+            others.retain(|m| *m != named);
+            others.insert(0, named);
+        }
     }
-    Some(
-        own.into_iter()
-            .chain(merged)
-            .collect::<Vec<_>>()
-            .join("\n\n"),
-    )
+    heading_fix::own_then_others(&heading_fix::own_name(finding, corpus), own, others)
 }
 
 /// One rule folded into a row under a rule id of its own, with the fix text it contributes.
@@ -688,13 +690,12 @@ pub(crate) fn merged_rule_fix_parts(
         let Some(rule) = corpus_rule_for(&b.rule_id, corpus) else {
             continue;
         };
-        // The folded row's own evaluated option was not kept; the project's selection stands.
+        // The folded row's own evaluated option was not kept; the option its rule was inspected
+        // with stands.
         let mut at = finding.clone();
         at.path.clone_from(&b.path);
         at.evaluated_option_id = None;
-        let chosen = chosen_options
-            .get(&b.rule_id.to_ascii_uppercase())
-            .map(String::as_str);
+        let chosen = crate::run_options::of(chosen_options, &finding.repo, &b.rule_id);
         let Some(text) = resolve_fix_inner(&b.rule_id, corpus, &at, chosen, true) else {
             continue;
         };
@@ -715,7 +716,7 @@ fn merged_rule_fixes(
 ) -> Vec<String> {
     merged_rule_fix_parts(rule_id, corpus, finding, chosen_options)
         .into_iter()
-        .map(|m| format!("Also flagged as {}: {}", m.title, m.text))
+        .map(|m| heading_fix::for_another_rule(&m.title, &m.text))
         .collect()
 }
 

@@ -19,7 +19,7 @@
 //! activity for the internal timer, like the viewer and the stacked view.
 
 use camerata_ui_core::palette::{
-    filter, palette_key, palette_open_key, PaletteEntry, PaletteKey, PaletteState,
+    filter, palette_key, palette_open_key, PaletteAction, PaletteEntry, PaletteKey, PaletteState,
 };
 use camerata_ui_core::triage::{FocusMove, KeyMods};
 use dioxus::prelude::*;
@@ -144,8 +144,11 @@ fn PaletteHost(link: PaletteLink, open: PaletteOpen) -> Element {
     let mut state = use_signal(PaletteState::new);
     let mut open_sig = link.open;
     let on_run = link.on_run;
+    let walkthrough = crate::features::on(crate::features::Feature::Walkthrough);
     let entries = use_signal({
-        let list = open.entries;
+        let mut list = open.entries;
+        // A switched-off part has no line.
+        list.retain(|e| walkthrough || e.action != PaletteAction::StartWalkthrough);
         move || list
     });
 

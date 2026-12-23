@@ -119,7 +119,7 @@ fn sorted(mut rows: Vec<Held>) -> Vec<Held> {
 fn expected_held(variant: Variant) -> Vec<Held> {
     let overlays = fixture_json("overlays.json");
     let key = match variant {
-        Variant::Base => "base",
+        Variant::Base | Variant::Scale => "base",
         Variant::Moved => "moved",
         Variant::MovedClean => "moved_clean",
         Variant::Clean | Variant::Pack | Variant::CleanBeforeKeyValues => "clean",
@@ -510,8 +510,11 @@ async fn a_node_batch_writes_no_site_record_for_a_merged_without_decision_row() 
         "state": "confirmed",
         "reason": "every query here concatenates a request value",
         "decided_by": "zach",
-        // What the screen read: every site of the sub-group.
-        "seen_members": page.rows.iter().map(|r| r.site_key.clone()).collect::<Vec<_>>(),
+        // What the screen read: every site of the sub-group with its held flag.
+        "seen_members": page.rows.iter().map(|r| serde_json::json!({
+            "key": r.site_key,
+            "held": r.held.is_some(),
+        })).collect::<Vec<_>>(),
     });
     let resp = app
         .clone()

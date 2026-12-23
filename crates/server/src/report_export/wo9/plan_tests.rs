@@ -247,7 +247,7 @@ fn a_ticket_lists_fifty_places_and_points_at_the_all_problems_sheet_for_the_rest
     assert_eq!(sites.matches("src/handlers/").count(), 50, "{sites}");
     assert!(
         sites.ends_with(&format!(
-            "and 10 more rows, see the All problems sheet, filter Fix id = {group}"
+            "and 10 more places, see the All problems sheet, filter Fix id = {group}"
         )),
         "{sites}"
     );

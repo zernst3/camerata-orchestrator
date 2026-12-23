@@ -61,6 +61,19 @@ fn an_export_before_and_after_the_list_differs_only_by_the_new_section() {
             after["pdf"]["executive_summary"].get("open").is_none(),
             "{name}: the tally is retired"
         );
+        // #487: the framework wording contract refuses "certification" in a client file, so the
+        // disclaimer says "assurance" where the export before said "certification". The one
+        // word, in the PDF data's disclaimer; nothing else of it changes.
+        let disclaimer = before[name]["pdf"]["disclaimer"]
+            .as_str()
+            .expect("the export before had a disclaimer")
+            .to_string();
+        assert!(
+            disclaimer.contains("It is not a certification, warranty"),
+            "{name}: {disclaimer}"
+        );
+        before[name]["pdf"]["disclaimer"] =
+            Value::String(disclaimer.replace("not a certification,", "not an assurance,"));
         let was = &before[name];
 
         // The PDF data's cover gains the list; nothing else in the PDF data changes.
@@ -111,6 +124,32 @@ fn an_export_before_and_after_the_list_differs_only_by_the_new_section() {
             Some(&not_stated),
             "{name}: the PDF's Rules applied"
         );
+        // The scorecard says what was not fully checked, and Dependencies why it cannot say that
+        // none are vulnerable. Neither saved run has a gap, so only the empty values are new.
+        for row in after["pdf"]["scorecard"]["rows"]
+            .as_array_mut()
+            .expect("the scorecard")
+        {
+            let row = row.as_object_mut().expect("a scorecard row");
+            for key in ["rules_with_gap", "rules_nothing_to_check"] {
+                assert_eq!(row.remove(key), Some(serde_json::json!(0)), "{name}: {key}");
+            }
+            let line = format!(
+                "{} checked \u{b7} {} clean",
+                row["audited_rules"], row["clean_rules"]
+            );
+            assert_eq!(row.remove("rules_line"), Some(line.into()), "{name}");
+        }
+        let empty_line = after["pdf"]["dependency_snapshot"]
+            .as_object_mut()
+            .and_then(|d| d.remove("empty_line"));
+        assert_eq!(empty_line, Some("".into()), "{name}: Dependencies");
+        for file in ["pdf", "inspection"] {
+            let gaps = after[file]["counts"]["other"]
+                .as_object_mut()
+                .and_then(|c| c.remove("rules_with_gap"));
+            assert_eq!(gaps, Some(serde_json::json!(0)), "{name}: {file} counts");
+        }
         // #1609: the PDF's Dependencies section lists the upgrades to make. Neither saved run has a
         // dependency advisory, so the list is there and empty and no line counts the rest.
         let snapshot = after["pdf"]["dependency_snapshot"]
@@ -126,6 +165,23 @@ fn an_export_before_and_after_the_list_differs_only_by_the_new_section() {
             Some(serde_json::json!("")),
             "{name}: the line that counts the rest"
         );
+        // #1772: a repeated critical or high problem with no fix text says so where it said nothing.
+        for (pattern, old) in after["pdf"]["sub_group_patterns"]
+            .as_array_mut()
+            .into_iter()
+            .flatten()
+            .zip(
+                was["pdf"]["sub_group_patterns"]
+                    .as_array()
+                    .into_iter()
+                    .flatten(),
+            )
+        {
+            if old["fix"] == "" && pattern["fix"] == crate::xlsx_export::vocabulary::NO_FIX_WRITTEN
+            {
+                pattern["fix"] = "".into();
+            }
+        }
         assert_eq!(after["pdf"], was["pdf"], "{name}: the rest of the PDF data");
 
         // json/inspection.json's provenance gains the same list; nothing else changes.
@@ -195,7 +251,12 @@ fn an_export_before_and_after_the_list_differs_only_by_the_new_section() {
                 want_header.push(serde_json::json!(["D", "Dependency scope"]));
                 want_header.push(serde_json::json!(["E", "Why the severity changed"]));
             }
-            let at = if i >= 3 { i + 2 } else { i };
+            // #1691: "Decision so far" stands before the way back.
+            if text == crate::xlsx_export::vocabulary::H_BACK_TO_START {
+                want_header.push(serde_json::json!([column_letter(i + 2), "Decision so far"]));
+            }
+            let back_or_later = want_header.len() > i + 2;
+            let at = if i >= 3 { i + 2 } else { i } + usize::from(back_or_later);
             want_header.push(serde_json::json!([column_letter(at), text]));
         }
         assert_eq!(
@@ -412,6 +473,24 @@ fn an_export_before_and_after_the_list_differs_only_by_the_new_section() {
             ],
             "{name}: the two new Reviewer decisions headers"
         );
+        // #1772: the same high problem says so in its "What to do" cells, which were left out.
+        let mut said: Vec<String> = Vec::new();
+        for sheet in after["workbook"].as_array_mut().expect("sheets") {
+            let sheet_name = sheet["name"].as_str().unwrap_or_default().to_string();
+            for row in sheet["rows"].as_array_mut().expect("rows") {
+                let cells = row.as_array_mut().expect("cells");
+                let before = cells.len();
+                cells.retain(|c| c[1] != crate::xlsx_export::vocabulary::NO_FIX_WRITTEN);
+                said.extend((cells.len()..before).map(|_| sheet_name.clone()));
+            }
+        }
+        if name == "recorded_run" {
+            assert_eq!(
+                said,
+                ["Tasks", "Fix plan", "All problems", "All source rows"],
+                "{name}: the cells that say that no fix was written"
+            );
+        }
         assert_eq!(
             after["workbook"], was["workbook"],
             "{name}: the rest of the workbook"

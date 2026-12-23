@@ -845,6 +845,7 @@ mod tests {
             also_matches: Vec::new(),
             preview: false,
             preview_tool: None,
+            tool_fixable: None,
             in_test: false,
             needs_review: false,
             confidence: None,

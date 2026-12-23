@@ -357,8 +357,9 @@ pub fn confirmed_findings(
                 severity: severity.to_string(),
                 snippet,
                 detail: detail.clone(),
-                // A deterministic-tier row: the facts are token comparisons, the judge only gates
-                // which candidates are shown. Never calibrated; held for review only when the judge was unsure ([`unsure_findings`]).
+                // The candidate is code's (token comparisons) and the decision that it is real is the
+                // model's, so the package calls the row model-reviewed
+                // (`report_export::how_checked`). Never calibrated; held for review only when the judge was unsure ([`unsure_findings`]).
                 preview: true,
                 preview_tool: Some(ARCH_PREVIEW_TOOL.to_string()),
                 confidence: Some("high".to_string()),

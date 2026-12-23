@@ -1,6 +1,8 @@
 //! JSON-tree helpers: redact every string, and find every secret in every string. Both walk the
 //! WHOLE tree (values and object keys), never a field list, so a field added tomorrow is covered.
 
+use std::collections::HashSet;
+
 use serde_json::{Map, Value};
 
 use crate::detect::{detect_client_secrets, detect_secrets, SecretMatch};
@@ -58,9 +60,14 @@ fn key_segment(key: &str) -> String {
 /// (`findings[0].also_locations[1].snippet`; the root is `$`). The release gate's JSON check.
 pub fn find_secrets_in_json(value: &Value) -> Vec<(String, SecretMatch)> {
     let mut found = Vec::new();
-    walk(value, "$", detect_secrets, &mut |path, _text, m| {
-        found.push((path.to_string(), m));
-    });
+    walk(
+        value,
+        "$",
+        &mut Keys::new(detect_secrets),
+        &mut |path, _text, m| {
+            found.push((path.to_string(), m));
+        },
+    );
     found
 }
 
@@ -81,47 +88,82 @@ pub struct JsonHit {
 /// text.
 pub fn find_secret_hits_in_json(value: &Value) -> Vec<JsonHit> {
     let mut hits = Vec::new();
-    walk(value, "$", detect_client_secrets, &mut |path, text, m| {
-        hits.push(JsonHit {
-            path: path.to_string(),
-            shape: m.shape,
-            twin: m.twin.clone(),
-            form: m.redacted_form(text),
-        });
-    });
+    walk(
+        value,
+        "$",
+        &mut Keys::new(detect_client_secrets),
+        &mut |path, text, m| {
+            hits.push(JsonHit {
+                path: path.to_string(),
+                shape: m.shape,
+                twin: m.twin.clone(),
+                form: m.redacted_form(text),
+            });
+        },
+    );
     hits
 }
 
 type Detector = fn(&str) -> Vec<SecretMatch>;
 
+/// The detector of a walk, and the object keys it found nothing in. The rows of a document repeat
+/// the same few keys, so each key is searched once and not once per row.
+struct Keys {
+    detect: Detector,
+    clean: HashSet<String>,
+}
+
+impl Keys {
+    fn new(detect: Detector) -> Self {
+        Self {
+            detect,
+            clean: HashSet::new(),
+        }
+    }
+
+    /// The segment and the matches of `key`; a clean key is its own segment.
+    fn read(&mut self, key: &str) -> (String, Vec<SecretMatch>) {
+        if self.clean.contains(key) {
+            return (key.to_string(), Vec::new());
+        }
+        let segment = key_segment(key);
+        let matches = (self.detect)(key);
+        if matches.is_empty() && segment == key {
+            self.clean.insert(key.to_string());
+        }
+        (segment, matches)
+    }
+}
+
 fn walk(
     value: &Value,
     path: &str,
-    detect: Detector,
+    keys: &mut Keys,
     found: &mut dyn FnMut(&str, &str, SecretMatch),
 ) {
     match value {
         Value::String(text) => {
-            for m in detect(text) {
+            for m in (keys.detect)(text) {
                 found(path, text, m);
             }
         }
         Value::Array(items) => {
             for (index, item) in items.iter().enumerate() {
-                walk(item, &format!("{path}[{index}]"), detect, found);
+                walk(item, &format!("{path}[{index}]"), keys, found);
             }
         }
         Value::Object(map) => {
             for (key, item) in map {
+                let (segment, matches) = keys.read(key);
                 let child = if path == "$" {
-                    key_segment(key)
+                    segment
                 } else {
-                    format!("{path}.{}", key_segment(key))
+                    format!("{path}.{segment}")
                 };
-                for m in detect(key) {
+                for m in matches {
                     found(&child, key, m);
                 }
-                walk(item, &child, detect, found);
+                walk(item, &child, keys, found);
             }
         }
         Value::Null | Value::Bool(_) | Value::Number(_) => {}

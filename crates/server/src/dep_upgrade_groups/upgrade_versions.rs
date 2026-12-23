@@ -62,8 +62,8 @@ pub(crate) fn distinct_advisories<'a>(ids: impl IntoIterator<Item = &'a str>) ->
 pub(crate) struct UpgradeRow {
     /// The advisory's id.
     advisory: String,
-    /// Whether the baseline or a waiver carries the row: it is no change still to make, so it is
-    /// in no count of what the upgrade closes.
+    /// Whether the baseline, a waiver or the reviewer accepted the row: it is no change still to
+    /// make, so it is in no count of what the upgrade closes.
     carried: bool,
     step: Step,
 }
@@ -86,6 +86,11 @@ enum Step {
 }
 
 impl UpgradeRow {
+    /// The reviewer accepted the advisory as a risk (#1691).
+    pub(crate) fn accept(&mut self) {
+        self.carried = true;
+    }
+
     /// The facts of a dependency row. `None` for any other row and for one that names no package,
     /// which is in no upgrade.
     pub(crate) fn of(f: &Finding) -> Option<UpgradeRow> {

@@ -370,7 +370,7 @@ pub(in crate::cockpit) fn OnboardView(connection: Option<ProviderView>) -> Eleme
     };
 
     // The flow steps differ slightly by path; both are gated on a connection.
-    let steps: &[(&str, &str)] = match path() {
+    let all_steps: &[(&str, &str)] = match path() {
         OnboardPath::Brownfield => &[
             ("Point at the repo(s)", "Name the existing owner/repo(s) your token can reach, or browse to a local folder."),
             ("Propose rules per repo", "Camerata detects each repo's stack and proposes a starter ruleset per repo. You review it and do not author from scratch."),
@@ -385,6 +385,20 @@ pub(in crate::cockpit) fn OnboardView(connection: Option<ProviderView>) -> Eleme
             ("Scaffold + arm", "Create the repo with CONVENTIONS.md/AGENTS.md, the CI gate, and the gate config already in place — governed from the first commit."),
         ],
     };
+    // A step that only a switched-off part offers is not listed.
+    let steps: Vec<(&str, &str)> = all_steps
+        .iter()
+        .filter(|(title, _)| match *title {
+            "Add rules to repo(s)" => {
+                crate::features::on(crate::features::Feature::EmitRulesToRepos)
+            }
+            "Wire mechanical rules into CI" => {
+                crate::features::on(crate::features::Feature::CiGateSetup)
+            }
+            _ => true,
+        })
+        .copied()
+        .collect();
 
     rsx! {
         div { class: "onboard",
@@ -393,17 +407,19 @@ pub(in crate::cockpit) fn OnboardView(connection: Option<ProviderView>) -> Eleme
                 p { class: "onboard-sub", "Choose rules, inspect, then review and export." }
                 // The inspection's start screen carries the "Guided inspection" switch.
                 crate::walkthrough::GuidedSwitch {}
+                if crate::features::on(crate::features::Feature::ScheduledInspections) {
                 button {
                     class: if show_schedule_health() { "limits-view-btn selected" } else { "limits-view-btn" },
                     "data-control": MARK_SCHEDULE_HEALTH,
                     onclick: move |_| show_schedule_health.toggle(),
                     "Schedule health"
                 }
+                }
             }
 
             // The Schedule health view: the scheduler entry, one per Mac, so every project shows
             // the same row.
-            if show_schedule_health() {
+            if show_schedule_health() && crate::features::on(crate::features::Feature::ScheduledInspections) {
                 super::super::schedule::ScheduleHealthView {}
             }
 
@@ -429,6 +445,7 @@ pub(in crate::cockpit) fn OnboardView(connection: Option<ProviderView>) -> Eleme
             }
 
             // Path chooser.
+            if crate::features::on(crate::features::Feature::CreateApp) {
             div { class: "onboard-paths",
                 button {
                     class: "{brownfield_cls}",
@@ -443,11 +460,12 @@ pub(in crate::cockpit) fn OnboardView(connection: Option<ProviderView>) -> Eleme
                     span { class: "onboard-path-d", "Scaffold a new repo, governed from commit zero." }
                 }
             }
+            }
 
             // No GitHub gate: onboarding reads LOCAL code only. A token is only needed LATER
             // (development time) to push the governance branch / open a PR — surface that when
             // it's missing, but never block onboarding on it.
-            if !connected {
+            if !connected && crate::features::on(crate::features::Feature::EmitRulesToRepos) {
                 div { class: "onboard-note",
                     "Onboarding works on your local repo folders — no GitHub connection needed here. (A token is only needed later, to push the governance branch and open a PR.)"
                 }
@@ -578,7 +596,7 @@ pub(in crate::cockpit) fn OnboardView(connection: Option<ProviderView>) -> Eleme
                                     let scan_key = format!(
                                         "{}|{}",
                                         report.repos.join(","),
-                                        report.proposed_rules.len()
+                                        report.shown_proposal_count()
                                     );
                                     rsx! { ScanResults { key: "{scan_key}", report } }
                                 }

@@ -59,8 +59,8 @@ pub use audit::{audit_content, audit_files};
 pub use files::{read_local_repo_files, ExtractedRepo};
 pub use greenfield::{scaffold_greenfield_blocking, GreenfieldResult};
 pub use propose::{
-    detect_stack, detect_stack_with_ai_manifests, propose_corpus_rules, propose_rules,
-    propose_rules_from_library,
+    detect_stack, detect_stack_with_ai_manifests, propose_corpus_rules,
+    propose_corpus_rules_parked, propose_rules, propose_rules_from_library,
 };
 #[allow(unused_imports)]
 pub(crate) use report::csv_escape;
@@ -295,6 +295,16 @@ pub struct Finding {
     /// about which tool/version generated it (the gate may pin a different version).
     #[serde(default)]
     pub preview_tool: Option<String>,
+    /// What the outside tool that found this row said about its own automatic fix: `Some(true)`
+    /// when the tool offered a fix its own auto-fix applies (an ESLint message's `fix` object or a
+    /// Ruff fix marked safe or a Clippy suggestion marked machine applicable) and the rule is not
+    /// one of the linter's security checks, `Some(false)` when the tool offered none it applies by
+    /// itself or the rule is a security check (never tool-fixable, even when the tool offered a
+    /// safe fix), and `None` when no outside tool found the row or the row was saved before the
+    /// scan recorded the tool's word. The Task rule reads it in place of its fixed table of rules
+    /// ([`crate::xlsx_export::tasks`]); a row with `None` keeps the table.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tool_fixable: Option<bool>,
     /// True when this finding is in a test/fixture scope (inline `#[cfg(test)]` block
     /// or a test-path file). A test-scoped finding is down-ranked to `low` and
     /// `needs_review = true` is set. False for production findings.
@@ -556,38 +566,31 @@ impl MergedLocation {
         self
     }
 
-    /// Where this site is, for counting distinct places.
-    pub fn place(&self) -> SitePlace {
-        site_place(
-            &self.repo,
-            &self.path,
-            self.line,
-            &self.snippet,
-            &site_identity(&self.rule_id, &self.headline),
-        )
+    /// Where this site is, beside the place of the row that carries it: at the row's own file and
+    /// line it is the row's place. One that names no repo is in the row's.
+    pub fn place(&self, row: &SitePlace) -> SitePlace {
+        let repo = if self.repo.is_empty() {
+            &row.0
+        } else {
+            &self.repo
+        };
+        if (repo, &self.path, self.line) == (&row.0, &row.1, row.2) {
+            return row.clone();
+        }
+        site_place(repo, &self.path, self.line, &self.rule_id, &self.snippet)
     }
 }
 
-/// The identity of a place in the code: repo, path and line. A finding with no line (0) has no
-/// place of its own beyond the file, so its snippet tells two apart, and with no snippet either
-/// its own identity (rule id and headline) does.
+/// A place in the code, told apart by the one key ([`crate::review_tree::place_key`]): repo, path
+/// and line, and for a problem about a whole file (line 0) its rule and package.
 pub type SitePlace = (String, String, usize, String);
 
-/// A finding's own identity for telling two apart when neither a line nor a snippet does.
-pub fn site_identity(rule_id: &str, headline: &str) -> String {
-    format!("{rule_id}|{}", headline.trim())
-}
-
-/// See [`SitePlace`]. `identity` is [`site_identity`] of the finding.
-pub fn site_place(repo: &str, path: &str, line: usize, snippet: &str, identity: &str) -> SitePlace {
-    let discriminator = if line != 0 {
-        String::new()
-    } else if snippet.trim().is_empty() {
-        identity.to_string()
-    } else {
-        snippet.trim().to_string()
-    };
-    (repo.to_string(), path.to_string(), line, discriminator)
+/// See [`SitePlace`].
+pub fn site_place(repo: &str, path: &str, line: usize, rule_id: &str, snippet: &str) -> SitePlace {
+    let subject = crate::review_tree::place_subject_of(rule_id, line, snippet);
+    let (repo, path, line, rule) =
+        crate::review_tree::place_key(repo, path, line, rule_id, subject);
+    (repo.to_string(), path.to_string(), line, rule.into_owned())
 }
 
 impl Finding {
@@ -597,31 +600,32 @@ impl Finding {
             &self.repo,
             &self.path,
             self.line,
+            &self.rule_id,
             &self.snippet,
-            &site_identity(&self.rule_id, &crate::ai_audit::finding_headline(self)),
         )
     }
 
-    /// How many DISTINCT places this row stands for: its own plus every absorbed site at a
-    /// different place. A member absorbed at the row's own line is the same place, not another
-    /// site, and reads as "also flagged here".
-    pub fn distinct_site_count(&self) -> usize {
-        let mut seen: std::collections::HashSet<SitePlace> = std::collections::HashSet::new();
-        seen.insert(self.place());
-        for l in &self.also_locations {
-            seen.insert(l.place());
-        }
-        // A source collapsed into this row that cited another line is another place.
-        for b in &self.flagged_by {
-            seen.insert(site_place(
-                &self.repo,
-                &b.path,
-                b.line,
-                &self.snippet,
-                &site_identity(&b.rule_id, ""),
-            ));
-        }
-        seen.len()
+    /// Every place this row names, each once: its own, then those of the sources collapsed into it
+    /// that cite another line, then the sites merged into it. What is merged at the row's own line
+    /// is the same place, and reads as "also flagged here".
+    pub fn places(&self) -> Vec<SitePlace> {
+        self.places_with(|_| true)
+    }
+
+    /// [`Self::places`] with only the merged sites that `keep` picks.
+    pub fn places_with(&self, keep: impl Fn(&MergedLocation) -> bool) -> Vec<SitePlace> {
+        let own = self.place();
+        let sources = self
+            .flagged_by
+            .iter()
+            .filter(|b| b.path != self.path || b.line != self.line)
+            .map(|b| site_place(&self.repo, &b.path, b.line, &b.rule_id, ""));
+        let sites = self.also_locations.iter().filter(|l| keep(l));
+        crate::review_tree::distinct_places(
+            std::iter::once(own.clone())
+                .chain(sources)
+                .chain(sites.map(|l| l.place(&own))),
+        )
     }
 }
 
@@ -661,6 +665,7 @@ impl Default for Finding {
             also_matches: Vec::new(),
             preview: false,
             preview_tool: None,
+            tool_fixable: None,
             in_test: false,
             needs_review: false,
             confidence: None,
@@ -942,7 +947,10 @@ fn record_repo_not_inspected(
         );
     }
     for rule in selected.iter().filter(|r| r.applies_to(spec)) {
-        if AUDIT_RULES.contains(&rule.id.as_str()) {
+        // A rule left out for its language would not have run on a readable repo either (#1787).
+        if AUDIT_RULES.contains(&rule.id.as_str())
+            || crate::parked_rules::is_parked(corpus, &rule.id)
+        {
             continue;
         }
         let tier = if is_ci_tier_rule(&rule.id, corpus) {
@@ -2007,6 +2015,12 @@ impl SelectedRule {
 /// corpus-load gate `camerata_rules::rules_missing_inspectable` is what refuses those, at
 /// build time). The fail-safe direction throughout is KEEP SCANNING: a missing declaration
 /// must never silently delete coverage.
+///
+/// # Languages that are switched off (#1787)
+///
+/// A rule whose language the library was loaded without ([`camerata_rules::RuleSet::parking`])
+/// leaves the scan set here too, for the same reason: nothing downstream may arm it, price it or
+/// record it as having run. What was left out is on the ledger ([`crate::parked_rules`]).
 pub fn inspectable_rules_for_scan(
     selected: &[SelectedRule],
     corpus: Option<&camerata_rules::RuleSet>,
@@ -2019,7 +2033,7 @@ pub fn inspectable_rules_for_scan(
         .filter(|r| {
             corpus
                 .get_by_id(&r.id)
-                .map(|rule| rule.is_inspectable())
+                .map(|rule| rule.is_inspectable() && corpus.parked_language(rule).is_none())
                 .unwrap_or(true)
         })
         .cloned()
@@ -2221,8 +2235,19 @@ pub async fn suppression_registry(
 }
 pub async fn scan_repos(
     sources: &[(String, std::path::PathBuf)],
+    notes: Vec<String>,
+    scope: &scope::ScanScope,
+) -> ScanReport {
+    let parking = crate::parked_rules::operator_parking();
+    scan_repos_parked(sources, notes, scope, parking).await
+}
+
+/// [`scan_repos`] with the languages whose rules are off, which it does not propose.
+pub async fn scan_repos_parked(
+    sources: &[(String, std::path::PathBuf)],
     extra_notes: Vec<String>,
     scope: &scope::ScanScope,
+    parking: crate::feature_flags::LanguageParking,
 ) -> ScanReport {
     let mut stacks = Vec::new();
     let mut files_total = 0usize;
@@ -2291,7 +2316,13 @@ pub async fn scan_repos(
     report.code_lines = code_lines;
     report.code_lines_by_language = finalize_language_breakdown(lang_lines);
     report.files_excluded = files_excluded;
-    report.proposed_rules = propose_corpus_rules(&repo_domains).await;
+    report
+        .ledger
+        .record_parked_rules(crate::parked_rules::ParkedRules {
+            languages: parking.groups(),
+            not_run: Vec::new(),
+        });
+    report.proposed_rules = propose_corpus_rules_parked(&repo_domains, parking).await;
     if !notes.is_empty() {
         report.message = Some(notes.join(" · "));
     }
@@ -2602,6 +2633,7 @@ pub async fn audit_repos_with_llm_controlled(
     // filtering findings afterwards. The EMIT path (`crate::arm`) is a separate flow over the
     // project's selected rules and is deliberately untouched: an emit-only rule is still
     // installed into the client's AGENTS.md/CONVENTIONS.md as a directive.
+    let parked_rules = crate::parked_rules::ParkedRules::of_run(selected, corpus);
     let scan_rules = inspectable_rules_for_scan(selected, corpus);
     let selected: &[SelectedRule] = &scan_rules;
     // SPEND LIMIT, enforceability: with a limit set, every model this run will call must have a
@@ -3284,6 +3316,22 @@ pub async fn audit_repos_with_llm_controlled(
                     scan_incomplete,
                 );
                 let semantic: Vec<(String, String)> = semantic_rule_ids_for_repo(selected, spec);
+                // The options this repository runs with: the project's saved ones, and over them
+                // the ones picked for this inspection. Everything below reads these, and the
+                // ledger keeps them for the exports.
+                let chosen_here = match corpus {
+                    Some(c) => crate::choice_rules::chosen_with_picks(
+                        chosen_options,
+                        semantic.iter().map(|(id, d)| (id.as_str(), d.as_str())),
+                        c,
+                    ),
+                    None => chosen_options.clone(),
+                };
+                pipeline_ledger.record_rule_options(crate::run_options::recorded(
+                    spec,
+                    &chosen_here,
+                    corpus,
+                ));
                 // Multi-option semantic rules in THIS repo's `semantic` set (audit-integrated
                 // alternative recommendation — see `build_rule_alternatives`'s doc comment).
                 // Empty when the corpus isn't loaded or none of this repo's semantic rules
@@ -3293,11 +3341,7 @@ pub async fn audit_repos_with_llm_controlled(
                         build_rule_alternatives(
                             c,
                             semantic.iter().map(|(id, _)| id.as_str()),
-                            &crate::choice_rules::chosen_with_picks(
-                                chosen_options,
-                                semantic.iter().map(|(id, d)| (id.as_str(), d.as_str())),
-                                c,
-                            ),
+                            &chosen_here,
                         )
                     })
                     .unwrap_or_default();
@@ -3876,7 +3920,7 @@ pub async fn audit_repos_with_llm_controlled(
                                         &audit_rules,
                                         corpus,
                                         &controls,
-                                        chosen_options,
+                                        &chosen_here,
                                         &backend_resolution,
                                         Some(&meter),
                                     ),
@@ -4358,9 +4402,9 @@ pub async fn audit_repos_with_llm_controlled(
                             fix_model.as_deref(),
                             Some(&meter),
                             corpus,
-                            // The project's chosen options: a merged rule's remediation in the
+                            // The options this repository ran with: a rule's remediation in the
                             // fix prompt is the one the export shows for it (#595).
-                            Some(chosen_options),
+                            Some(&chosen_here),
                             // A batch run sends the fix rounds as batches too (chosen per
                             // round); a real-time run stays real time.
                             crate::ai_audit::stage_batch::StageRoute {
@@ -4549,6 +4593,7 @@ pub async fn audit_repos_with_llm_controlled(
     }
     pipeline_ledger.record_key_values(key_values.into_record());
     report.ledger = pipeline_ledger;
+    report.ledger.record_parked_rules(parked_rules);
     report.ledger.record_conventions(conventions_block);
     if let Some(carry) = incremental_carry.finish() {
         report.ledger.record_incremental(carry);
@@ -5041,7 +5086,10 @@ async fn settle_dirty(
     async fn run(dir: &std::path::Path, args: &[&str]) -> Option<std::process::Output> {
         let mut cmd = crate::workspace::git_command(Some(dir), crate::workspace::GitEnv::Isolated);
         cmd.args(args);
-        cmd.output().await.ok().filter(|o| o.status.success())
+        camerata_process_tree::TreeCommand::output_tree(&mut cmd)
+            .await
+            .ok()
+            .filter(|o| o.status.success())
     }
     // Any failure to ask leaves the tree dirty: the safe answer.
     let Some(tracked) = run(dir, &["status", "--porcelain", "--untracked-files=no"]).await else {
@@ -7000,6 +7048,7 @@ mod tests {
             also_matches: Vec::new(),
             preview: false,
             preview_tool: None,
+            tool_fixable: None,
             in_test: false,
             needs_review: false,
             confidence: None,
@@ -7048,6 +7097,7 @@ mod tests {
                 also_matches: Vec::new(),
                 preview: false,
                 preview_tool: None,
+                tool_fixable: None,
                 in_test: false,
                 needs_review: false,
                 confidence: None,
@@ -7080,6 +7130,7 @@ mod tests {
                 also_matches: Vec::new(),
                 preview: false,
                 preview_tool: None,
+                tool_fixable: None,
                 in_test: false,
                 needs_review: false,
                 confidence: None,
@@ -7133,6 +7184,7 @@ mod tests {
             also_matches: Vec::new(),
             preview: false,
             preview_tool: None,
+            tool_fixable: None,
             in_test: false,
             needs_review: false,
             confidence: None,
@@ -7289,6 +7341,7 @@ mod tests {
             also_matches: Vec::new(),
             preview: false,
             preview_tool: None,
+            tool_fixable: None,
             in_test: false,
             needs_review: false,
             confidence: None,

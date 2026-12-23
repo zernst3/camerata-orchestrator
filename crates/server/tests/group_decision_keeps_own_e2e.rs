@@ -166,15 +166,20 @@ async fn a_fix_decision_keeps_a_row_decided_alone_until_the_reviewer_applies_it(
         &app,
         "POST",
         &decisions,
-        Some(seen_members::with_list(
-            decision(
-                Scope::Node(fix.clone()),
-                "",
-                DecisionState::Confirmed,
-                "the group is real",
-            ),
-            entry.report.tree.as_ref().unwrap().batch_members(&fix),
-        )),
+        Some(
+            seen_members::with_list(
+                &app,
+                &project.id,
+                decision(
+                    Scope::Node(fix.clone()),
+                    "",
+                    DecisionState::Confirmed,
+                    "the group is real",
+                ),
+                entry.report.tree.as_ref().unwrap().batch_members(&fix),
+            )
+            .await,
+        ),
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{body}");
@@ -388,20 +393,25 @@ impl World {
             &self.app,
             "POST",
             &self.uri(),
-            Some(seen_members::with_list(
-                decision(
-                    Scope::Node(node.clone()),
-                    "",
-                    DecisionState::Confirmed,
-                    "the group",
-                ),
-                self.entry
-                    .report
-                    .tree
-                    .as_ref()
-                    .unwrap()
-                    .batch_members(&node),
-            )),
+            Some(
+                seen_members::with_list(
+                    &self.app,
+                    &self.project,
+                    decision(
+                        Scope::Node(node.clone()),
+                        "",
+                        DecisionState::Confirmed,
+                        "the group",
+                    ),
+                    self.entry
+                        .report
+                        .tree
+                        .as_ref()
+                        .unwrap()
+                        .batch_members(&node),
+                )
+                .await,
+            ),
         )
         .await;
         assert_eq!(status, StatusCode::OK, "{body}");

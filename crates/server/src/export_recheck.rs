@@ -52,6 +52,7 @@
 //! (#546) read a row the same way. A row the scan already marked is not marked again: one rule,
 //! one hold, released by the same decision.
 
+use camerata_process_tree::TreeCommand;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 
@@ -361,7 +362,7 @@ async fn git_out(dir: &Path, args: &[&str]) -> Result<String, String> {
 async fn git_bytes(dir: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
     let mut cmd = crate::workspace::git_command(Some(dir), crate::workspace::GitEnv::Isolated);
     cmd.env("GIT_LITERAL_PATHSPECS", "1").args(args);
-    let out = cmd.output().await.map_err(|e| e.to_string())?;
+    let out = cmd.output_tree().await.map_err(|e| e.to_string())?;
     if !out.status.success() {
         return Err(String::from_utf8_lossy(&out.stderr).trim().to_string());
     }

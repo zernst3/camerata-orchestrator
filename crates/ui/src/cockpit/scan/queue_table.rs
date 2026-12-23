@@ -1055,6 +1055,12 @@ pub(in crate::cockpit) fn ProgressStrip(
     }
 }
 
+/// Whether **Process** is offered: it commits a baseline and files stories, so it needs both parts.
+pub(super) fn processes_buckets() -> bool {
+    crate::features::on(crate::features::Feature::RepoGitWrites)
+        && crate::features::on(crate::features::Feature::GovernedDevelopment)
+}
+
 /// THE PROCESS GATE: the hint that says what is still outstanding, and the button that commits
 /// the ignored and tech-debt buckets.
 ///
@@ -1068,7 +1074,7 @@ pub(in crate::cockpit) fn ProgressStrip(
 /// commit.
 ///
 /// Every judgment it renders comes from [`TriageCounts`], which is unit-tested in core. This
-/// component chooses words, not rules.
+/// component chooses words, not rules. It renders nothing unless [`processes_buckets`].
 #[component]
 pub(in crate::cockpit) fn ProcessGate(
     /// The live tally over the QUEUE rows (never the raw finding set — see
@@ -1083,6 +1089,9 @@ pub(in crate::cockpit) fn ProcessGate(
     #[props(default)]
     notice: Option<String>,
 ) -> Element {
+    if !processes_buckets() {
+        return rsx! {};
+    }
     let outstanding = counts.outstanding();
     rsx! {
         div { class: "triage-process",
@@ -1596,6 +1605,7 @@ pub(in crate::cockpit) fn RuleHubModal(
                         "\u{2715}"
                     }
                 }
+                crate::cockpit::framework_refs::RuleFrameworkRefs { rule_id: hub.rule_id.clone() }
                 RuleHubStrip { hub, on_jump, alternatives, on_ruling, on_open_place }
             }
         }

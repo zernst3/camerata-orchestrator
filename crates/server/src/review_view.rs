@@ -56,6 +56,10 @@ mod severity_bounds;
 mod tree;
 
 #[cfg(test)]
+mod framework_refs_place_tests;
+#[cfg(test)]
+mod framework_refs_tests;
+#[cfg(test)]
 mod needs_own_tests;
 #[cfg(test)]
 mod promoted_tests;
@@ -725,8 +729,9 @@ impl FixCountsCache {
 }
 
 /// What the Task and Fix counts depend on, as a SHA-256 digest: the engine version, the run, the
-/// corpus, every row's identity, place, severity, status, hold and the tool that found it (a Task
-/// of tool-fixable lint is drawn from it), the tree's stored Fix membership, and
+/// corpus, every row's identity, place, severity, status, hold, the tool that found it and the
+/// tool's own fix word (a Task of tool-fixable lint is drawn from them), the tree's stored Fix
+/// membership, and
 /// every decision's state. A decision, an edit, a restore, a regroup or a new run changes a row, a
 /// disposition or the Fixes, so it changes the key; nothing else reaches the counts. Each field is
 /// written with its length, so two different inputs cannot give the same bytes. It reads no client
@@ -763,6 +768,11 @@ fn fix_counts_key(
             f.kind.as_ref().map_or("none", |k| k.tag()),
             &f.also_matches.join("\u{1f}"),
             f.preview_tool.as_deref().unwrap_or(""),
+            match f.tool_fixable {
+                Some(true) => "fixable",
+                Some(false) => "not-fixable",
+                None => "no-word",
+            },
         ] {
             put(part);
         }

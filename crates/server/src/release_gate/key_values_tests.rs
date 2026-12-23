@@ -262,7 +262,13 @@ fn a_found_value_in_a_text_member_a_member_name_or_the_pdf_text_is_refused() {
         "findings": [{ "detail": format!("built from {}", planted.bare_key()) }]
     })
     .to_string();
-    let problems = key_values::package_problems(&record, &entries, &data);
+    let problems = key_values::package_problems(
+        &record,
+        &sweeps::Member::all(&entries),
+        &std::collections::BTreeMap::new(),
+        &sweeps::Member::new(PDF_DATA, data.as_bytes()),
+        &sweeps::Sweeps::default(),
+    );
     holds_no_value(&planted, &problems);
     assert!(problems
         .iter()

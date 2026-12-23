@@ -238,10 +238,22 @@ async fn derive(
 
     // The rules the run selected, derived the way the inspection derived them (the tree is
     // unchanged, which the recheck verifies before it relies on this).
-    let scan = camerata_server::onboard::scan_repos(&sources, Vec::new(), &controls.scope).await;
+    // #1787: the run's own languages, whatever is switched on or off since.
+    let parking = record
+        .pin
+        .as_ref()
+        .map(rs::engine_pin::EnginePin::language_parking)
+        .unwrap_or_default();
+    let scan = camerata_server::onboard::scan_repos_parked(
+        &sources,
+        Vec::new(),
+        &controls.scope,
+        parking.clone(),
+    )
+    .await;
     let live_selected = super::curated_rule_selection(&scan.proposed_rules);
     let (_ai_only, _excluded, _preview_rules, live_corpus, load_failures) =
-        camerata_server::split_scannable_rules(live_selected.clone()).await;
+        camerata_server::split_scannable_rules_parked(live_selected.clone(), parking.clone()).await;
     // #816: a recheck starts no run on a rule library that did not load in full either.
     camerata_server::refuse_short_rule_library(&load_failures)
         .map_err(|refusal| InspectError::Failed(refusal.message))?;
@@ -253,6 +265,7 @@ async fn derive(
     // snapshot that is there and does not verify refuses: the live library never stands in for it.
     let (selected, corpus) = match rs::rule_snapshot::read_run(&run_id) {
         Ok(snapshot) => {
+            let rules = snapshot.rules.parked_by(parking);
             let repo_domains: Vec<(String, Vec<String>)> = scan
                 .stacks
                 .iter()
@@ -264,12 +277,9 @@ async fn derive(
                 })
                 .collect();
             let selected = super::curated_rule_selection(
-                &camerata_server::onboard::propose_rules_from_library(
-                    &snapshot.rules,
-                    &repo_domains,
-                ),
+                &camerata_server::onboard::propose_rules_from_library(&rules, &repo_domains),
             );
-            (selected, Some(snapshot.rules))
+            (selected, Some(rules))
         }
         Err(refusal)
             if matches!(

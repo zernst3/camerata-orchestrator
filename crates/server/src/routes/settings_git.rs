@@ -1,5 +1,6 @@
 //! Settings, credential, checkout and git handlers.
 
+use crate::client_source::guard::begin_tree_change;
 use crate::*;
 
 /// The `GET /api/settings` response: the persisted [`crate::settings::Settings`] fields, plus
@@ -362,6 +363,15 @@ pub(crate) async fn checkout_project(
         .projects
         .get(&id)
         .ok_or_else(|| AppError::not_found(anyhow::anyhow!("project not found: {id}")))?;
+    // It pulls into every checkout: all of them or none.
+    let mut changing = Vec::with_capacity(project.repos.len());
+    for repo in &project.repos {
+        changing.push(
+            begin_tree_change(&state, &project.id, repo).map_err(|refusal| {
+                AppError::with_status(StatusCode::CONFLICT, anyhow::anyhow!(refusal.message))
+            })?,
+        );
+    }
     let Some(root) = effective_workspace_root(&state, &project) else {
         return Err(AppError(anyhow::anyhow!(
             "no workspace folder is set, and no repo has a linked local folder to derive one from. Pick a workspace folder first."
@@ -634,15 +644,30 @@ pub(crate) struct GitCheckoutReq {
     pub(crate) create: bool,
 }
 
-/// Switch to (or create) a local branch.
+/// Switch to a local branch, or create one.
+///
+/// Switching is version 1: it is how the branch to inspect is chosen. Creating a branch writes to
+/// git, so it is refused while `repo_git_writes` is off. A switch takes only a branch the checkout
+/// has: `git checkout` reads any other word as an option or as a file to overwrite.
 pub(crate) async fn git_checkout(
     State(state): State<AppState>,
     Path(id): Path<String>,
     Json(req): Json<GitCheckoutReq>,
-) -> Json<serde_json::Value> {
+) -> Response {
+    if req.create
+        && !state
+            .feature_flags
+            .is_on(crate::feature_gate::Feature::RepoGitWrites)
+    {
+        return crate::feature_gate::refusal();
+    }
+    let _changing = match begin_tree_change(&state, &id, &req.repo) {
+        Ok(guard) => guard,
+        Err(refusal) => return refusal.into_response(),
+    };
     let dir = match resolve_git_dir(&state, &req.repo) {
         Ok(d) => d,
-        Err(e) => return e,
+        Err(e) => return e.into_response(),
     };
     // GAP-2 / PROCESS-BRANCH-NAMING-1 chokepoint: only branch CREATION is gated (a plain switch
     // to an existing branch does not author a name). Opt-in rule, so a no-op by default.
@@ -652,18 +677,28 @@ pub(crate) async fn git_checkout(
             return Json(serde_json::json!({
                 "ok": false,
                 "message": format!("VCS-action gate blocked the branch name `{}`: {e}", req.branch),
-            }));
+            }))
+            .into_response();
         }
     }
     let result = if req.create {
         crate::workspace::create_branch_at(&dir, &req.branch).await
     } else {
-        crate::workspace::switch_branch(&dir, &req.branch).await
+        switch_to_listed_branch(&dir, &req.branch).await
     };
     match result {
         Ok(()) => Json(serde_json::json!({ "ok": true, "branch": req.branch })),
         Err(e) => Json(serde_json::json!({ "ok": false, "message": format!("{e}") })),
     }
+    .into_response()
+}
+
+async fn switch_to_listed_branch(dir: &std::path::Path, branch: &str) -> anyhow::Result<()> {
+    let listed = crate::workspace::list_branches(dir).await?.branches;
+    if !listed.iter().any(|b| b == branch) {
+        anyhow::bail!("this checkout has no branch named `{branch}`");
+    }
+    crate::workspace::switch_branch(dir, branch).await
 }
 
 #[derive(serde::Deserialize)]
@@ -747,23 +782,29 @@ pub(crate) struct GitPullReq {
 /// Fast-forward pull from origin.
 pub(crate) async fn git_pull(
     State(state): State<AppState>,
-    Path(_id): Path<String>,
+    Path(id): Path<String>,
     Json(req): Json<GitPullReq>,
-) -> Json<serde_json::Value> {
+) -> Response {
+    let _changing = match begin_tree_change(&state, &id, &req.repo) {
+        Ok(guard) => guard,
+        Err(refusal) => return refusal.into_response(),
+    };
     let token = state.github_token().unwrap_or_default();
     if token.trim().is_empty() {
         return Json(
             serde_json::json!({ "ok": false, "message": "no GitHub token — set CAMERATA_GITHUB_TOKEN to pull" }),
-        );
+        )
+        .into_response();
     }
     let dir = match resolve_git_dir(&state, &req.repo) {
         Ok(d) => d,
-        Err(e) => return e,
+        Err(e) => return e.into_response(),
     };
     match crate::workspace::pull_branch(&dir, &req.repo, &req.branch, &token).await {
         Ok(out) => Json(serde_json::json!({ "ok": true, "output": out })),
         Err(e) => Json(serde_json::json!({ "ok": false, "message": format!("{e}") })),
     }
+    .into_response()
 }
 
 #[derive(serde::Deserialize)]

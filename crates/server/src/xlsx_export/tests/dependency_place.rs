@@ -78,10 +78,11 @@ fn a_package_at_two_versions_in_one_lockfile_is_one_place_in_the_tree_and_the_wo
     assert_eq!(places.len(), 1, "the workbook Fix's place set");
     assert_eq!(fix.ignored, 0, "the ignored count");
     assert_eq!(
-        fix.to_do_places, 1,
+        fix.to_do_places.len(),
+        1,
         "the Places cell counts one package once"
     );
-    assert_eq!(fix.live_sites, 1);
+    assert_eq!(fix.found_places.len(), 1);
 }
 
 #[test]
@@ -97,8 +98,8 @@ fn a_dependency_fix_counts_places_by_package_in_a_lockfile_and_names_no_place_it
     );
     let (_, fix) = one_fix(report);
     assert_eq!(fix.to_do.len(), 3, "every advisory stays listed");
-    assert_eq!(fix.to_do_places, 2, "two lockfiles, two places");
-    assert_eq!(fix.live_sites, 2);
+    assert_eq!(fix.to_do_places.len(), 2, "two lockfiles, two places");
+    assert_eq!(fix.found_places.len(), 2);
     let rule = &fix.rules[0];
     assert_eq!(rule.places, 2);
     assert!(
@@ -139,8 +140,12 @@ fn a_suppressed_advisory_is_shown_in_its_fix_but_drives_neither_severity_nor_pla
         1,
         "only the active advisory is still to fix"
     );
-    assert_eq!(fix.to_do_places, 1);
-    assert_eq!(fix.live_sites, 1, "the carried one shares the place");
+    assert_eq!(fix.to_do_places.len(), 1);
+    assert_eq!(
+        fix.found_places.len(),
+        1,
+        "the carried one shares the place"
+    );
 }
 
 #[test]
@@ -171,9 +176,13 @@ fn a_via_fix_with_one_suppressed_package_counts_only_the_places_still_to_fix() {
     let sources = vec![("owner/repo".to_string(), dir.path().to_path_buf())];
     let (_, fixes) = dependency_fixes(report, &sources);
     assert_eq!(fixes.len(), 1, "both packages are one upgrade of web");
-    assert_eq!(fixes[0].to_do_places, 1, "only minimist is still to fix");
+    assert_eq!(
+        fixes[0].to_do_places.len(),
+        1,
+        "only minimist is still to fix"
+    );
     assert_eq!(fixes[0].severity, "Medium");
-    assert_eq!(fixes[0].live_sites, 2, "both are listed");
+    assert_eq!(fixes[0].found_places.len(), 2, "both are listed");
 }
 
 #[test]

@@ -186,8 +186,9 @@ struct Held {
     sealed: Option<(SealedKey, Arc<SealedReport>)>,
     /// The moved sites by the inspections' stamp and the earlier runs they were linked from.
     moved: Option<(Stamp, Vec<String>, Arc<MovedSites>)>,
-    /// The site keys the reviewed tree holds, for the decisions on moved rows.
-    members: Option<(MembersKey, HashSet<String>)>,
+    /// The site keys the reviewed tree holds, for the decisions on moved rows. Without a key they
+    /// answer the question they were read for and no other.
+    members: Option<(Option<MembersKey>, HashSet<String>)>,
 }
 
 /// One inspection's place. Its lock is held through a build, so reads that arrive together share
@@ -209,7 +210,13 @@ pub(crate) struct KeptReviews {
     /// How many reports were sealed under them, for the same tests.
     #[cfg(test)]
     seals: std::sync::atomic::AtomicUsize,
+    /// What another request does while the next review is built, for the tests of that.
+    #[cfg(test)]
+    meanwhile: Mutex<Option<Meanwhile>>,
 }
+
+#[cfg(test)]
+type Meanwhile = Box<dyn FnOnce(&AppState) + Send>;
 
 fn locked<T>(lock: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     lock.lock().unwrap_or_else(PoisonError::into_inner)
@@ -310,7 +317,7 @@ fn members<'a>(
     inspection: &str,
     held: &'a mut Held,
 ) -> Option<&'a HashSet<String>> {
-    // The key first, as for the review: a change after this line is asked about again.
+    // The key first, as for the review.
     let (now, _) = key_now(state, id, inspection)?;
     let active = state.decisions.active(id);
     let mut movers: Vec<_> = effective_by_key(&active)
@@ -332,7 +339,11 @@ fn members<'a>(
         standards: state.decisions.standards(id),
         movers,
     };
-    if held.members.as_ref().is_none_or(|(k, _)| *k != key) {
+    if held
+        .members
+        .as_ref()
+        .is_none_or(|(k, _)| k.as_ref() != Some(&key))
+    {
         let review = review_in(state, id, inspection, held)?;
         let tree = review.reviewed().report().tree.as_ref();
         let keys = tree
@@ -340,7 +351,11 @@ fn members<'a>(
             .flat_map(|t| t.nodes.iter())
             .flat_map(|n| n.members.iter().cloned())
             .collect();
-        held.members = Some((key, keys));
+        // Parts of this key are compared by value, and a ruling that is undone brings its value
+        // back. So the rows are kept under it only when no decision was written from before the
+        // key was read until after the review was built: the review then stands on this key.
+        let stands = review.key == now && state.decisions.stamp() == now.decisions;
+        held.members = Some((stands.then_some(key), keys));
     }
     held.members.as_ref().map(|(_, keys)| keys)
 }
@@ -437,6 +452,10 @@ fn build(
         .kept_reviews
         .builds
         .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    #[cfg(test)]
+    if let Some(other) = locked(&state.kept_reviews.meanwhile).take() {
+        other(state);
+    }
     let sealed_key = sealed_key(state, id, &key);
     let sealed = match held.sealed.take().filter(|(k, _)| *k == sealed_key) {
         Some((_, sealed)) => sealed,

@@ -83,7 +83,9 @@ pub enum ClientError {
     /// the structured reason should parse `body` themselves rather than rely on that
     /// shape being guaranteed for every route (e.g. `start_run`'s 409 body carries
     /// additional `reason`/`active_run_id` fields — see its doc comment).
-    #[error("BFF returned {status}: {body}")]
+    ///
+    /// The refusal of a part that is switched off prints as the server's sentence alone.
+    #[error("{}", refusal_line(*.status, .body))]
     Api {
         status: reqwest::StatusCode,
         body: String,
@@ -92,6 +94,14 @@ pub enum ClientError {
     /// that failed to decode as the expected JSON shape.
     #[error("request failed: {0}")]
     Request(#[from] reqwest::Error),
+}
+
+fn refusal_line(status: reqwest::StatusCode, body: &str) -> String {
+    let answer: serde_json::Value = serde_json::from_str(body).unwrap_or_default();
+    match answer["message"].as_str() {
+        Some(sentence) if answer["refused"] == "feature_off" => sentence.to_string(),
+        _ => format!("BFF returned {status}: {body}"),
+    }
 }
 
 /// A typed HTTP client over the BFF's `/api/*` routes.
@@ -317,6 +327,31 @@ mod tests {
     use camerata_api_types::stories::FeatureStatus;
     use wiremock::matchers::{body_json, method, path};
     use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    #[tokio::test]
+    async fn a_switched_off_part_prints_as_one_sentence_and_any_other_refusal_in_full() {
+        let sentence = camerata_api_types::features::SWITCHED_OFF_SENTENCE;
+        let server = MockServer::start().await;
+        let off = serde_json::json!({
+            "ok": false, "refused": "feature_off", "message": sentence, "error": sentence,
+        });
+        let other = serde_json::json!({ "message": "not yours" });
+        for (address, body) in [("/api/stories", off), ("/api/uows", other)] {
+            Mock::given(method("GET"))
+                .and(path(address))
+                .respond_with(ResponseTemplate::new(403).set_body_json(body))
+                .mount(&server)
+                .await;
+        }
+        let client = Client::with_base(server.uri());
+        let off = client.list_stories().await.expect_err("switched off");
+        assert_eq!(off.to_string(), sentence);
+        let other = client.list_uows().await.expect_err("refused");
+        assert_eq!(
+            other.to_string(),
+            "BFF returned 403 Forbidden: {\"message\":\"not yours\"}"
+        );
+    }
 
     #[tokio::test]
     async fn list_stories_hits_get_and_decodes() {
