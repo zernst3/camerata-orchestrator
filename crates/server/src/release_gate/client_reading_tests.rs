@@ -290,6 +290,45 @@ async fn a_rule_that_found_something_and_could_not_finish_says_both() {
     assert_eq!(of_areas, 1);
 }
 
+/// The gate reads the rows of the package itself: a coverage file that hides that the check did not
+/// finish is refused.
+#[tokio::test]
+async fn the_gate_refuses_a_found_rule_that_hides_that_it_could_not_finish() {
+    let corpus = library().await;
+    let report = all_three();
+    let (package, _) = built(report.clone(), Some(&corpus));
+    let mut datasets = package.datasets.clone();
+    let name = camerata_api_types::package_paths::json_path(
+        camerata_api_types::package_paths::DS_COVERAGE,
+    );
+    let (_, bytes) = datasets.iter_mut().find(|(n, _)| *n == name).unwrap();
+    let mut rows: Value = serde_json::from_slice(bytes).unwrap();
+    for row in rows.as_array_mut().unwrap() {
+        if row["rule_id"] == RULES_FILES {
+            row["not_fully_checked"] = Value::Bool(false);
+        }
+    }
+    *bytes = serde_json::to_vec(&rows).unwrap();
+    let said = |datasets: &[(String, Vec<u8>)]| {
+        rule_claim::problems(
+            &report,
+            &package.report_json,
+            datasets,
+            &package.xlsx,
+            "w.xlsx",
+        )
+        .into_iter()
+        .filter(|p| {
+            p.message
+                .contains("found a problem and could not be completed")
+        })
+        .map(|p| p.location)
+        .collect::<Vec<_>>()
+    };
+    assert_eq!(said(&package.datasets), Vec::<String>::new());
+    assert_eq!(said(&datasets), [RULES_FILES]);
+}
+
 /// The release gate lets the whole package out, so none of its own checks reads the three cases
 /// differently.
 #[tokio::test]
