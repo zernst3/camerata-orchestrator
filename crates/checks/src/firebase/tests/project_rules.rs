@@ -198,10 +198,9 @@ fn twin_admin_sdk_in_a_tool_config_file_is_silent() {
     assert!(admin(&f).is_empty(), "{:#?}", admin(&f));
 }
 
-/// `src/server/` may be inside the bundle, but its name speaks for server code, which the rule's
-/// text calls correct: held, not asserted.
+/// The exempt folder is the package's TOP-LEVEL folder: `src/server/` is inside the bundle.
 #[test]
-fn admin_sdk_in_a_server_named_folder_under_src_is_held() {
+fn admin_sdk_in_a_server_named_folder_under_src_is_still_high() {
     let f = files(&[
         ("package.json", VITE_APP),
         (
@@ -211,8 +210,7 @@ fn admin_sdk_in_a_server_named_folder_under_src_is_held() {
     ]);
     let all = admin(&f);
     assert_eq!(all.len(), 1, "{all:#?}");
-    assert_eq!(all[0].grade, ViolationGrade::Review);
-    assert_eq!(all[0].severity, SEVERITY_HIGH);
+    assert_eq!(all[0].grade, ViolationGrade::Defect);
 }
 
 /// A file outside `src/` in a manifest with no server runtime might still be a script the

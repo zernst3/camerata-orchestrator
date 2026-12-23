@@ -9,17 +9,13 @@
 
 use std::collections::{BTreeSet, HashSet};
 
-use super::caller_limits::{is_fixed_person, limit_of, may_limit_field, parts, Limit};
-use super::grants::{changes_data, creates, finding, relative_segments, Grant, Site};
-use super::rules_model::{RoleLookup, Target};
-use super::rules_parse::{MatchBlock, Method, Segment};
+use super::caller_limits::{by_fixed_people, chosen_few, touches, Asked};
+use super::grants::{changes_data, creates, finding, relative_segments, updates, Grant, Site};
+use super::rules_model::Target;
+use super::rules_parse::{MatchBlock, Segment};
 use super::{held, RULE_ADMIN_CLAIMS, RULE_FIELD_VALIDATION, RULE_OWNERSHIP};
 use crate::arch_checker::{ArchViolation, ViolationGrade, SEVERITY_HIGH, SEVERITY_MEDIUM};
 use crate::firebase::rules_parse::Service;
-
-fn updates(methods: &BTreeSet<Method>) -> bool {
-    super::grants::expand(methods).contains(&Method::Update)
-}
 
 fn firestore(site: &Site<'_>) -> bool {
     site.file.service == Service::Firestore
@@ -55,34 +51,15 @@ pub(crate) fn ownership(sites: &[Site<'_>]) -> Vec<ArchViolation> {
         else {
             continue;
         };
-        // Another check of the caller beside the comparison decides who gets that far.
-        let mut beside = Limit::Nobody;
-        for limit in parts(&site.cond)
-            .unwrap_or_default()
-            .iter()
-            .map(|a| limit_of(a))
-        {
-            if limit != Limit::Nobody && matches!(beside, Limit::Nobody | Limit::Unclear) {
-                beside = limit;
-            }
-        }
+        let few = chosen_few(site, sites);
         let path = site.display_path();
         let mut body = format!(
             "{} lets a signed-in user update any document under `{path}` by sending `{field}` set to their own id: the rule compares the caller to the INCOMING document (`request.resource.data.{field}`) and never to the stored one (`resource.data.{field}`) (`{}`). Firebase's own update example checks `resource.data`. One example in Firebase's guide to insecure rules prints this form. It has the same gap, because the caller chooses every value in the document they send.",
             site.whereabouts(site.allow.line),
             site.allow_text(),
         );
-        let by = match beside {
-            Limit::Nobody | Limit::Unclear => None,
-            Limit::Claim => Some("a claim of the account"),
-            Limit::Stored => Some("the stored document"),
-            Limit::Lookup => Some("another stored document"),
-        };
-        if let Some(by) = by {
-            let why = format!("{by} also decides who may update");
-            body = format!("{} Without that check: {body}", held(&why));
-        } else if beside == Limit::Unclear {
-            body.push_str(" The rule asks for something else about the caller too. If only a few people pass that, such as admins or members of this document, no change is needed.");
+        if let Some(why) = few {
+            body = format!("{} Without that check: {body}", held(why));
         }
         out.push(finding(
             RULE_OWNERSHIP,
@@ -90,7 +67,7 @@ pub(crate) fn ownership(sites: &[Site<'_>]) -> Vec<ArchViolation> {
             site.allow.line,
             Some(path),
             SEVERITY_HIGH,
-            if beside == Limit::Nobody {
+            if few.is_none() {
                 ViolationGrade::Defect
             } else {
                 ViolationGrade::Review
@@ -115,13 +92,17 @@ pub(crate) fn field_validation(sites: &[Site<'_>]) -> Vec<ArchViolation> {
         }
     }
     // The writes of fixed people come last, so they stand for a block only when it has no others.
-    let by_fixed_people = |site: &Site<'_>| {
-        parts(&site.cond).is_some_and(|all| all.iter().any(|a| is_fixed_person(a)))
-    };
     let (fixed, others): (Vec<_>, Vec<_>) = sites
         .iter()
         .filter(|s| firestore(s))
         .partition(|s| by_fixed_people(s));
+    let nobody_else = |site: &Site<'_>| {
+        sites
+            .iter()
+            .filter(|s| s.file.path == site.file.path && touches(s, &site.block.effective_path))
+            .filter(|s| creates(&s.allow.methods) || updates(&s.allow.methods))
+            .all(|s| s.grant == Grant::Lock || by_fixed_people(s))
+    };
     for site in others.into_iter().chain(fixed) {
         let key = (site.file.path.clone(), site.block.line);
         if seen.contains(&key) {
@@ -158,7 +139,7 @@ pub(crate) fn field_validation(sites: &[Site<'_>]) -> Vec<ArchViolation> {
                 .uid_targets(&site.wildcards)
                 .iter()
                 .any(|t| matches!(t, Target::Wildcard(_)));
-        if by_fixed_people(site) {
+        if by_fixed_people(site) && nobody_else(site) {
             let why = "only people whose ids the rules name may write here";
             body = format!("{} {body}", held(why));
         } else if own {
@@ -195,21 +176,31 @@ pub(crate) fn admin_claims(sites: &[Site<'_>]) -> Vec<ArchViolation> {
             if !seen.insert(key) {
                 continue;
             }
-            // The owner-writable rule for the same collection, one wildcard deep: the one that
-            // leaves the role most open, then the first.
+            let asked = Asked::by(&grant.cond, &lookup);
+            let raises = |w: &Site<'_>| {
+                (creates(&w.allow.methods) || updates(&w.allow.methods))
+                    && asked.why_safe(w).is_none()
+            };
+            // The owner-writable rule for the same collection, one wildcard deep: one that lets the
+            // role be raised, then the first.
             let writer = sites
                 .iter()
                 .filter(|w| firestore(w) && w.file.path == grant.file.path)
                 .filter(|w| owner_can_write_role(w, &lookup.collection, &lookup.field))
-                .map(|w| (raise(w, grant, &lookup), w))
-                .min_by_key(|(raise, w)| (*raise, w.allow.line));
-            let Some((mut raise, writer)) = writer else {
+                .min_by_key(|w| (!raises(w), w.allow.line));
+            let Some(writer) = writer else {
                 continue;
             };
-            let plain = lookup.field.to_ascii_lowercase().replace('_', "");
-            if NO_ROLES.contains(&plain.as_str()) {
-                raise = Raise::NoRole;
-            }
+            let correct = if asked.is_out_of_reach(sites, &grant.file.path) {
+                asked
+                    .why_safe(writer)
+                    .filter(|_| creates(&writer.allow.methods) || updates(&writer.allow.methods))
+                    .or(Some(
+                        "its holder may delete the document but not write the role",
+                    ))
+            } else {
+                None
+            };
             let path = format!("/{}/{{uid}}", lookup.collection);
             let mut body = format!(
                 "{} grants access based on the `{field}` field of the caller's own `{coll}` document, and line {wline} (`{wallow}`) lets each user write that document without pinning `{field}`. A user can set `{field}` on their own document to the value that this line asks for and gain that access.",
@@ -219,12 +210,8 @@ pub(crate) fn admin_claims(sites: &[Site<'_>]) -> Vec<ArchViolation> {
                 wline = writer.allow.line,
                 wallow = writer.allow_text(),
             );
-            match raise.correct_because() {
-                Some(why) => body = format!("{} Without that: {body}", held(why)),
-                None if raise == Raise::Unclear => body.push_str(
-                    " That line may limit who writes or what the field may hold in a way this check does not read. If it does, no change is needed.",
-                ),
-                None => {}
+            if let Some(why) = correct {
+                body = format!("{} Without that: {body}", held(why));
             }
             out.push(finding(
                 RULE_ADMIN_CLAIMS,
@@ -232,7 +219,7 @@ pub(crate) fn admin_claims(sites: &[Site<'_>]) -> Vec<ArchViolation> {
                 grant.allow.line,
                 Some(path),
                 SEVERITY_HIGH,
-                if raise == Raise::Yes {
+                if correct.is_none() {
                     ViolationGrade::Defect
                 } else {
                     ViolationGrade::Review
@@ -242,82 +229,6 @@ pub(crate) fn admin_claims(sites: &[Site<'_>]) -> Vec<ArchViolation> {
         }
     }
     out
-}
-
-/// Fields that hold no role. The rule on protected fields covers them.
-const NO_ROLES: &[&str] = &[
-    "balance",
-    "banned",
-    "blocked",
-    "credit",
-    "credits",
-    "ispremium",
-    "paid",
-    "plan",
-    "premium",
-    "price",
-    "subscription",
-    "tier",
-];
-
-/// Whether the holder of a role can raise it through a write rule, the worst first.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-enum Raise {
-    Yes,
-    Unclear,
-    OnlyHolders,
-    OnlyClaims,
-    OnlyDelete,
-    NoRole,
-}
-
-impl Raise {
-    fn correct_because(self) -> Option<&'static str> {
-        match self {
-            Raise::Yes | Raise::Unclear => None,
-            Raise::OnlyHolders => Some("only a user who already has the role may write it"),
-            Raise::OnlyClaims => {
-                Some("only an account with a claim that a server sets may write it")
-            }
-            Raise::OnlyDelete => Some("its holder may delete the document but not write the role"),
-            Raise::NoRole => {
-                Some("the field is no role, and the rule on protected fields covers it")
-            }
-        }
-    }
-}
-
-/// How far `writer`, which lets a user write their own document, lets them raise the role `lookup`
-/// that `grant` reads.
-fn raise(writer: &Site<'_>, grant: &Site<'_>, lookup: &RoleLookup) -> Raise {
-    if !creates(&writer.allow.methods) && !updates(&writer.allow.methods) {
-        return Raise::OnlyDelete;
-    }
-    let Some(parts) = parts(&writer.cond) else {
-        return Raise::Yes;
-    };
-    let asked = grant.cond.atoms().unwrap_or_default();
-    let own_document = format!("/documents/{}/$(request.auth.uid)", lookup.collection);
-    let mut found = Raise::Yes;
-    for part in &parts {
-        let next = if part.contains(&own_document) {
-            // The user writes this document too, so only the very role that the grant asks for
-            // shows that they have the access already.
-            if !asked.contains(part) || !part.contains(&lookup.field) {
-                continue;
-            }
-            Raise::OnlyHolders
-        } else {
-            match limit_of(part) {
-                Limit::Claim => Raise::OnlyClaims,
-                Limit::Unclear | Limit::Lookup => Raise::Unclear,
-                Limit::Nobody if may_limit_field(part, &lookup.field) => Raise::Unclear,
-                Limit::Nobody | Limit::Stored => continue,
-            }
-        };
-        found = found.max(next);
-    }
-    found
 }
 
 /// Whether `site` lets the owner of `/<collection>/{w}` create or change their own document

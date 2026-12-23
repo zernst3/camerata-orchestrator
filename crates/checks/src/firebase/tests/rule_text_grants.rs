@@ -32,9 +32,9 @@ fn a_condition_that_is_true_through_a_function_is_open() {
     assert_eq!(said(&fire(chained), RULE_OPEN), "critical");
 }
 
-/// A `firebase.json` of the tests deploys nothing.
+/// The name of a folder does not show that nobody deploys from it.
 #[test]
-fn rules_that_only_the_tests_load_are_held() {
+fn rules_that_a_configuration_in_a_test_folder_names_still_fire() {
     let named = r#"{ "firestore": { "rules": "open.rules" } }"#;
     let open = "service cloud.firestore {\n  match /databases/{d}/documents {\n    match /{all=**} { allow read, write: if true; }\n  }\n}\n";
     for folder in ["test", "e2e/app", "emulator"] {
@@ -43,7 +43,7 @@ fn rules_that_only_the_tests_load_are_held() {
             format!("{folder}/open.rules"),
         );
         let repo = files(&[(config.as_str(), named), (rules.as_str(), open)]);
-        assert_eq!(said(&run(&repo), RULE_OPEN), "held", "{folder}");
+        assert_eq!(said(&run(&repo), RULE_OPEN), "critical", "{folder}");
     }
     // The project's own configuration names the same file, whatever its folder.
     let root = r#"{ "firestore": { "rules": "e2e/open.rules" } }"#;
@@ -144,14 +144,12 @@ fn a_narrower_rule_that_gives_more_is_not_overridden() {
         // The wildcard itself is still reported, on the same line.
         assert_eq!(said(&all, RULE_AUTH_ONLY), "high", "{condition}");
     }
-    // Published posts for everyone may widen the wildcard or be meant as a limit.
+    // Published posts for everyone don't make the wildcard right, which lets in every account.
     let body = format!(
         "{wide}    match /posts/{{id}} {{ allow read: if resource.data.published == true; }}"
     );
     let all = fire(&body);
-    assert_eq!(said(&all, RULE_RECURSIVE_WILDCARD), "review");
-    let message = &of(&all, RULE_RECURSIVE_WILDCARD)[0].message;
-    assert!(message.contains("may be meant to give more"), "{message}");
+    assert_eq!(said(&all, RULE_RECURSIVE_WILDCARD), "high");
 }
 
 #[test]
