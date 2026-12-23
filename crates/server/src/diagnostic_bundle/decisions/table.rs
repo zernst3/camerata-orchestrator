@@ -185,6 +185,8 @@ pub(super) fn build_standard() -> DecisionTable {
             ("source", Drop),
         ],
     );
+    // #1772: whether the run's settings turned the deterministic checks off.
+    t.insert("ledger.deterministic_deselected", Node::Leaf(Bool));
     t.insert("ledger.not_a_problem_notes[]", Node::Leaf(Text));
     t.leaves(
         "ledger.input",

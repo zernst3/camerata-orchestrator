@@ -165,6 +165,23 @@ fn an_export_before_and_after_the_list_differs_only_by_the_new_section() {
             Some(serde_json::json!("")),
             "{name}: the line that counts the rest"
         );
+        // #1772: a repeated critical or high problem with no fix text says so where it said nothing.
+        for (pattern, old) in after["pdf"]["sub_group_patterns"]
+            .as_array_mut()
+            .into_iter()
+            .flatten()
+            .zip(
+                was["pdf"]["sub_group_patterns"]
+                    .as_array()
+                    .into_iter()
+                    .flatten(),
+            )
+        {
+            if old["fix"] == "" && pattern["fix"] == crate::xlsx_export::vocabulary::NO_FIX_WRITTEN
+            {
+                pattern["fix"] = "".into();
+            }
+        }
         assert_eq!(after["pdf"], was["pdf"], "{name}: the rest of the PDF data");
 
         // json/inspection.json's provenance gains the same list; nothing else changes.
@@ -456,6 +473,24 @@ fn an_export_before_and_after_the_list_differs_only_by_the_new_section() {
             ],
             "{name}: the two new Reviewer decisions headers"
         );
+        // #1772: the same high problem says so in its "What to do" cells, which were left out.
+        let mut said: Vec<String> = Vec::new();
+        for sheet in after["workbook"].as_array_mut().expect("sheets") {
+            let sheet_name = sheet["name"].as_str().unwrap_or_default().to_string();
+            for row in sheet["rows"].as_array_mut().expect("rows") {
+                let cells = row.as_array_mut().expect("cells");
+                let before = cells.len();
+                cells.retain(|c| c[1] != crate::xlsx_export::vocabulary::NO_FIX_WRITTEN);
+                said.extend((cells.len()..before).map(|_| sheet_name.clone()));
+            }
+        }
+        if name == "recorded_run" {
+            assert_eq!(
+                said,
+                ["Tasks", "Fix plan", "All problems", "All source rows"],
+                "{name}: the cells that say that no fix was written"
+            );
+        }
         assert_eq!(
             after["workbook"], was["workbook"],
             "{name}: the rest of the workbook"
