@@ -1,0 +1,80 @@
+# The app and its server are compared, also across repositories (#1776)
+
+Status: design note, waiting for Engineering's answer. Nothing is built. The issue's six steps stay as they are. The address rules of `2026-12-22_client-server-contract.md` (3.1 to 3.3) and the Product Owner's answers there (7.3) apply. Token figures are calculated, not measured.
+
+## Please decide
+
+1. **A base address from a setting.** The issue lists it as "not compared". The web app of PR 1759 calls its server through `VITE_API_URL`, and its twin shows no other value, so read strictly the twin compares nothing. I propose the PO's answer 1: at least 3 other calls on the same base fit one server, and they outnumber those that don't. A missing address found this way is at most medium.
+2. **The second place is shown and not counted** (point 4).
+3. **PR 1725 is not in `integrate/v1-rules`.** It is open against `feat/audit-report-export` and conflicts with our base in three files. Slice 5 needs it. I would wait for it and not copy it.
+4. **The changes to the key of PR 1759** (last section).
+
+## 1. The two lists
+
+One entry for each address or call, saved in `report.json` under `app_server`, by repository:
+
+`{"kind":"call","method":"PATCH","address":"/api/tickets/{}","base":{"setting":"VITE_API_URL"},"path":"src/api/tickets.ts","line":49,"end_line":52,"sends":{"names":["status"],"all":false},"reads":{"names":["ticket"],"all":true}}`
+
+- `kind` is `route`, `call` or `mount` (a router put under a prefix in another file; code joins them). A route has `needs` and `gives` in place of `sends` and `reads`.
+- **Not shown** is written out, with a reason, for a method, base, address or field list. `all: false` means there may be more names. A missing key makes the entry unusable and never means "none".
+- Each repository's block holds `format: 1`, the commit, the entries, the number thrown out by reason and the parts that gave no list. A report without `app_server` loads as today. A newer format than the build knows is not compared, and the report says so.
+
+## 2. Where the agents write them
+
+In `_camerata/out/app-server-<n>.json`, on the road of `leads.json` and `card.md`: read in `reply.rs`, one repair turn, stored with the part. They come after the agent's own problems and before the checklist: it still has the files in view, and its own review isn't disturbed. Code checks each entry against the file and line and redacts it. A list that stays unusable doesn't fail the part; the repository then has a gap.
+
+**Tokens:** about 90 output tokens an entry. The test pair has about 51 entries in 51 files, so about 90 a file on average: 0 for more than half, about 1,000 for a file with a dozen calls. That is about 3 percent more output for the pair, plus about 500 tokens of brief a part.
+
+## 3. Where the comparison runs
+
+After the finder has finished every repository and before rule fit and the group review, in the app and in `camerata inspect`. It is one more finder step that can read both sides.
+
+| Case | What happens |
+|---|---|
+| A repository failed | It doesn't start, like the group review (`cross_repo_stage_refusal`). The run is incomplete already |
+| Resumed | Finished parts are replayed, so their lists come back free. The step's answers are stored by a digest of its input. The run keeps the flag it started with |
+| An earlier inspection | Its entries are checked again against the code at hand. No lists: "not compared", with the reason |
+| A gap in a server's list | No missing address is reported on that server |
+
+## 4. One finding, two places
+
+The row stands at the call, in the app's repository. The server's place goes into a new field, `compared_with`.
+
+`also_locations` looks made for it and is wrong: `normalize_loaded` turns each entry into a second row when a report is loaded, and Patterns across services counts a place in another repository as that service's own problem. A second row is wrong too: a Fix is split by repository (#612), which gives two fixes.
+
+With `compared_with`, decisions, triage and the Fix work as they do now, and `place_list` holds one place, the call. Every output shows "Compared with". Three calls to one missing address are three places with one fix, as today.
+
+## 5. Not reported twice
+
+Before a difference becomes a row, code looks for a row under `ARCH-APP-SERVER-AGREE-1` (also in `also_matches`) on the lines of the call or the route. At the call, that row stays and gets `compared_with`. At the route, where several calls may meet, the reviewer answers "covered by problem n" or "new", as for leads. The agents keep looking for the rule, so nothing is lost when a list is poor.
+
+## 6. How it plugs in
+
+`compare(sides, reviewer)` takes lists, commits, gaps and a way to search the code. It knows no run and no report, and returns rows and counts. A post-fix inspection passes new lists. An inspection of changed code replaces the entries of the changed files (the agent finder can't inspect only those today, so that caller comes later). Messages and jobs add the kinds `send` and `handle` with a name for the address, under `ARCH-MESSAGE-BOTH-ENDS-1`.
+
+The flag is `CAMERATA_FEATURE_COMPARE_APP_AND_SERVER`. With it off, tests hold every prompt and a saved report byte for byte. With it on, the rule never reads as clean while calls are left over, and found = compared + not compared by reason.
+
+## 7. Slices
+
+| # | What | Its tests |
+|---|---|---|
+| 1 | PR 1759 brought in, key corrected | The fixture tests and the playback |
+| 2 | Flag, format, reading and checking of entries | Wrong lines thrown out and counted, old reports load |
+| 3 | The agents write the lists | Prompts unchanged with the flag off, repair, resume |
+| 4 | Pairing in code | The pair's lists, a server with a gap, two servers |
+| 5 | `compared_with` in every output (needs PR 1725) | One row, one place, one fix, through save and load |
+| 6 | The reviewer's step | Stored answers: a route the agent missed gives no finding, nothing twice |
+| 7 | End to end on the pair. The map in `client_server` checks the lists, for the operator only | The 6 cases found, the twin silent |
+| 8 | Messages and jobs | A planted case and a twin |
+
+**Most likely to go wrong:** an agent misses a route and we report a missing address. Guards: no such report on a server with a gap, the code is searched again, and nothing is reported when more than half of at least 4 calls find no address. Next: a prefix set in another part of the code (hence `mount`), and field lists that look complete and aren't.
+
+## Do the 14 faults of PR 1759 fit the new rule text?
+
+**Six test this comparison, and they fit.** The other eight belong to other rules. Two of those also span both repositories (the role check and the discount), but comparing addresses doesn't find them. So #1776 is proven by 6 of the 14.
+
+- The six name `ARCH-CLIENT-SERVER-CONTRACT-1`, which doesn't exist: now `ARCH-APP-SERVER-AGREE-1`.
+- `invoice-due-date-never-sent` is medium in the key; the rule says low for a detail on the screen.
+- `invoice-read-from-any-account` now belongs to `ARCH-FETCH-THEN-AUTHORIZE-1`.
+- `discount-capped-only-in-the-editor` probably belongs to `ARCH-SERVER-COMPUTED-AMOUNT-1` now: the discount comes from the request and goes into the stored total.
+- The report page ("not followed") needs a "not assessed" row today. I would let the proof tool read the "not compared" list, so the client's table gets no extra row.
