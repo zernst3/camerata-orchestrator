@@ -2,7 +2,7 @@
 
 /// The characters of `s` outside strings, templates and regular expressions, with their byte
 /// offset. A string that does not end on the line hides the rest.
-pub(super) fn code_chars(s: &str) -> Vec<(usize, char)> {
+pub(crate) fn code_chars(s: &str) -> Vec<(usize, char)> {
     let mut out: Vec<(usize, char)> = Vec::new();
     let mut at = 0;
     while let Some(c) = s[at..].chars().next() {
@@ -139,7 +139,7 @@ pub(super) fn is_literal(s: &str) -> bool {
 }
 
 /// The parts of a built string that are not literal text, each with the text in front of it.
-pub(super) fn operands(expr: &str) -> Vec<(String, String)> {
+pub(crate) fn operands(expr: &str) -> Vec<(String, String)> {
     let mut out: Vec<(String, String)> = Vec::new();
     let mut literal = String::new();
     for segment in split_top_level(expr.trim(), '+') {
@@ -255,7 +255,7 @@ pub(super) fn leaves_a_bracket_open(s: &str) -> bool {
 }
 
 /// Where the bracket that opens `s` closes, outside strings.
-pub(super) fn closing_bracket(s: &str) -> Option<usize> {
+pub(crate) fn closing_bracket(s: &str) -> Option<usize> {
     let mut depth = 0i32;
     for (at, c) in code_chars(s) {
         match c {

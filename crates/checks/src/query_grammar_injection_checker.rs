@@ -49,7 +49,7 @@ use crate::arch_checker::{ArchChecker, ArchViolation, RepoView, ViolationGrade, 
 mod guard;
 mod origin;
 mod scope;
-mod text;
+pub(crate) mod text;
 
 use origin::{Grammar, Origin, Place};
 use text::{operands, split_top_level};

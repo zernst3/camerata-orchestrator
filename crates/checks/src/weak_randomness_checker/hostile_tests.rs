@@ -27,19 +27,6 @@ fn assert_defects(severity: &str, samples: &[(&str, &str)]) {
     }
 }
 
-fn assert_open(samples: &[(&str, &str)]) {
-    for (path, content) in samples {
-        let v = rows(path, content);
-        assert_eq!(v.len(), 1, "{content}");
-        assert_eq!(v[0].grade, ViolationGrade::Review, "{content}");
-        assert!(
-            !v[0].message.contains("calls this correct"),
-            "{content}\n{}",
-            v[0].message
-        );
-    }
-}
-
 #[test]
 fn a_session_id_that_the_file_uses_for_access_is_a_defect() {
     assert_defects(
@@ -53,13 +40,12 @@ fn a_session_id_that_the_file_uses_for_access_is_a_defect() {
             ("a.py", "session_id = str(random.random())\nresponse.set_cookie('sid', session_id)\n"),
             ("a.ts", "const sid = Math.random().toString(36);\nconst sessionId = sid;\nreq.session.id = sessionId;\n"),
             ("a.ts", "const nonce = Math.random().toString(36);\nres.setHeader('Content-Security-Policy', `script-src 'nonce-${nonce}'`);\n"),
+            // The file may also not show what it opens.
+            ("a.ts", "const sessionId = Math.random().toString(36);\n"),
+            ("a.ts", "const sessionId = Math.random().toString(36);\nanalytics.track('open', { sessionId });\n"),
+            ("a.ts", "const nonce = Math.random().toString(36);\n"),
         ],
     );
-    assert_open(&[
-        ("a.ts", "const sessionId = Math.random().toString(36);\n"),
-        ("a.ts", "const sessionId = Math.random().toString(36);\nanalytics.track('open', { sessionId });\n"),
-        ("a.ts", "const nonce = Math.random().toString(36);\n"),
-    ]);
 }
 
 #[test]
@@ -121,17 +107,11 @@ fn a_time_that_may_become_the_token_is_never_called_correct() {
         &[
             ("a.ts", "function createResetToken(email) {\n  const t = Date.now();\n  return encrypt(email, t);\n}\n"),
             ("a.ts", "const resetToken = encrypt(Date.now());\n"),
+            ("a.ts", "const token = await exchangeToken(Date.now());\n"),
+            ("a.ts", "touchToken(Date.now());\n"),
+            ("a.ts", "const nonce = Date.now();\n"),
         ],
     );
-    assert_open(&[
-        ("a.ts", "const token = await exchangeToken(Date.now());\n"),
-        ("a.ts", "touchToken(Date.now());\n"),
-        (
-            "a.ts",
-            "const tokenCount = Math.floor(Math.random() * 100);\n",
-        ),
-        ("a.ts", "const nonce = Date.now();\n"),
-    ]);
 }
 
 #[test]
