@@ -316,35 +316,18 @@ fn an_event_trigger_that_does_not_reach_the_table_changes_nothing() {
 // ── The ORM's schema ────────────────────────────────────────────────────────────────────────
 
 #[test]
-fn row_level_security_in_the_drizzle_schema_counts() {
-    for schema in [
-        "export const notes = pgTable('notes', { id: uuid('id') }).enableRLS();",
-        "export const notes = pgTable(\"notes\", {\n  id: uuid(\"id\").default(sql`f()`),\n}, (t) => [index('i').on(t.id)])\n  .enableRLS();",
-        "export const notes = pgTable('notes', { id: uuid('id') }, () => [pgPolicy('own', { for: 'select' })]);",
-        "export const notes = pgTable.withRLS('notes', { id: uuid('id') });",
-    ] {
-        let files = [(MIGRATION, NOTES), ("src/db/schema.ts", schema)];
-        assert_eq!(said(&files, RULE_RLS_ENABLED, "public.notes"), "held", "{schema}");
+fn a_schema_in_code_switches_nothing_on() {
+    // A migration that was made from it holds the statement. Without one nothing shows that the
+    // database has it.
+    let on = "export const notes = pgTable('notes', { id: uuid('id') }).enableRLS();";
+    for path in ["src/db/schema.ts", "drizzle/schema.ts"] {
+        let files = [(MIGRATION, NOTES), (path, on)];
+        assert_eq!(
+            said(&files, RULE_RLS_ENABLED, "public.notes"),
+            "critical",
+            "{path}"
+        );
     }
-}
-
-#[test]
-fn a_drizzle_schema_that_does_not_protect_the_table_changes_nothing() {
-    for schema in [
-        "export const notes = pgTable('notes', { id: uuid('id') });",
-        "export const notes = pgTable('notes', { id: uuid('id') }); // .enableRLS()",
-        "export const notes = pgTable('notes', { id: uuid('id') });\nexport const tags = pgTable('tags', {}).enableRLS();",
-        "// export const notes = pgTable('notes', {}).enableRLS();",
-        "export const notes = app.table('notes', { id: uuid('id') }).enableRLS();",
-    ] {
-        let files = [(MIGRATION, NOTES), ("src/db/schema.ts", schema)];
-        assert_eq!(said(&files, RULE_RLS_ENABLED, "public.notes"), "critical", "{schema}");
-    }
-    // A migration that switches it off comes after the schema.
-    let off = format!("{NOTES}alter table public.notes disable row level security;");
-    let on = "export const notes = pgTable('notes', {}).enableRLS();";
-    let files = [(MIGRATION, off.as_str()), ("src/db/schema.ts", on)];
-    assert_eq!(said(&files, RULE_RLS_ENABLED, "public.notes"), "critical");
 }
 
 // ── Files that never run in production ──────────────────────────────────────────────────────
@@ -419,10 +402,9 @@ fn migrations_numbered_without_zeros_run_in_the_order_of_their_numbers() {
 }
 
 #[test]
-fn an_enable_statement_outside_the_migrations_is_for_a_reviewer() {
+fn an_enable_statement_outside_the_migrations_protects_no_table() {
     let files = [(MIGRATION, NOTES), ("db/policies.sql", ON)];
-    assert_eq!(said(&files, RULE_RLS_ENABLED, "public.notes"), "review");
-    // Not from a test, and not for another table.
+    assert_eq!(said(&files, RULE_RLS_ENABLED, "public.notes"), "critical");
     let files = [(MIGRATION, NOTES), ("supabase/tests/notes.sql", ON)];
     assert_eq!(said(&files, RULE_RLS_ENABLED, "public.notes"), "critical");
     let other = ON.replace("notes", "tags");

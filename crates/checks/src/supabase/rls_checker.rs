@@ -11,7 +11,6 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use super::caller_check::held;
 use super::config::{read_settings_in, Settings, Unreadable};
-use super::drizzle;
 use super::function_access::{has_data_api, side_reason};
 use super::replay_files::{by_series, describes_the_database, run_order};
 use super::rls_replay::switched_off_at;
@@ -122,7 +121,6 @@ fn judge(repo: &RepoView<'_>, sql: &[&File], undo: bool) -> Vec<ArchViolation> {
         .filter(|f| project_of(&f.0).is_none())
         .copied()
         .collect();
-    let enabled = protected(&replay(&outside, undo));
 
     // The exposure-scoped rules read the settings NEAREST each Supabase project's migrations,
     // so a project in a subfolder (`apps/web/supabase/`) is read with its own config, not the
@@ -159,10 +157,9 @@ fn judge(repo: &RepoView<'_>, sql: &[&File], undo: bool) -> Vec<ArchViolation> {
         files.extend(in_folder("schemas"));
         let mut timeline = replay(&files, undo);
         timeline.replay.rights.other_ways = other_ways(&files, &outside);
-        let orm = drizzle::tables_with_rls(repo.files, dir.trim_end_matches("supabase/"));
         violations.extend(settings_not_read(&settings));
         for state in timeline.tables.values() {
-            violations.extend(check_table(state, &settings, &timeline, &orm, &enabled));
+            violations.extend(check_table(state, &settings, &timeline));
             violations.extend(check_no_policy(state, &settings, &timeline));
         }
         protected_in_a_project.extend(protected(&timeline));
@@ -463,8 +460,6 @@ fn check_table(
     state: &TableState,
     settings: &Settings,
     timeline: &Timeline,
-    orm: &BTreeSet<String>,
-    enabled: &BTreeSet<Name>,
 ) -> Option<ArchViolation> {
     let at = state.rls_established_at.as_ref();
     let place = at.unwrap_or(&state.created_at);
@@ -522,12 +517,6 @@ fn check_table(
     }
     let outside = state.rights.outside();
     let another_way = has_another_way(state, timeline);
-    let name = (state.schema.clone(), state.table.clone());
-    // A migration that switches it off runs after the ORM's schema.
-    let in_orm = state.schema == "public" && orm.contains(&state.table);
-    if in_orm && !switched_off && state.rls_unsure.is_none() {
-        return hold(severity, "the Drizzle schema switches it on");
-    }
 
     // What the files leave open. The first one is enough to ask instead of asserting.
     let doubt = if let Served::Unknown(why) = served {
@@ -542,12 +531,6 @@ fn check_table(
         Some(
             "No migration here creates the table. One made in the Supabase dashboard has Row Level \
              Security on from the start, so check the table itself."
-                .to_string(),
-        )
-    } else if enabled.contains(&name) {
-        Some(
-            "A `.sql` file outside the migrations switches it on, so check that this file runs \
-             against the production database."
                 .to_string(),
         )
     } else if another_way || is_platform_owned(state) {

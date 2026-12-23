@@ -235,7 +235,7 @@ fn message_for(f: &CandidateFunction, hit: &Hit, reach: Reach) -> String {
         Hit::Unquoted(mechanism, Origin::Unknown) => format!(
             "One of your database functions ({name}) runs a dynamically-assembled query string \
              via `EXECUTE` built with {mechanism}, and one value in it is not quoted.{reach} The \
-             code does not show where that value comes from. If someone outside can set it, for \
+             function itself does not show where that value comes from. If someone outside can set it, for \
              example through a table that users fill, this is SQL injection (CWE-89). If the \
              function writes the text itself or PostgreSQL supplies the name, it is no fault. \
              {place} Quoting it settles the question: `%I` or `quote_ident` for a name, `%L` or \

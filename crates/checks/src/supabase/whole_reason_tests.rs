@@ -635,53 +635,6 @@ fn rights_on_a_table_that_come_back_are_there() {
     );
 }
 
-#[test]
-fn the_schema_of_another_app_switches_nothing_on() {
-    let on = "export const bikes = pgTable('bikes', { id: uuid('id') }).enableRLS();\n";
-    let off = "export const bikes = pgTable('bikes', { id: uuid('id') });\n";
-    let web = "apps/web/supabase/migrations/20240101000000_init.sql";
-    for (files, expected) in [
-        (
-            vec![(MIGRATION, BIKES), ("apps/other/schema.ts", on)],
-            "defect/critical",
-        ),
-        (
-            vec![(MIGRATION, BIKES), ("packages/shop/src/schema.ts", on)],
-            "defect/critical",
-        ),
-        (
-            vec![(MIGRATION, BIKES), ("examples/demo/schema.ts", on)],
-            "defect/critical",
-        ),
-        (
-            vec![(web, BIKES), ("apps/other/src/schema.ts", on)],
-            "defect/critical",
-        ),
-        (
-            vec![(web, BIKES), ("src/db/schema.ts", on)],
-            "defect/critical",
-        ),
-        (
-            vec![
-                (MIGRATION, BIKES),
-                ("src/db/schema.ts", on),
-                ("src/db/old.ts", off),
-            ],
-            "defect/critical",
-        ),
-        (
-            vec![(MIGRATION, BIKES), ("src/db/schema.ts", on)],
-            "held/critical",
-        ),
-        (
-            vec![(web, BIKES), ("apps/web/src/db/schema.ts", on)],
-            "held/critical",
-        ),
-    ] {
-        assert_eq!(said(&SupabaseRlsChecker, &files), expected, "{files:?}");
-    }
-}
-
 // ── What a called function does ────────────────────────────────────────────────────────────
 
 #[test]
@@ -869,7 +822,7 @@ fn a_grant_to_authenticated_shows_supabase() {
 }
 
 #[test]
-fn a_folder_of_scripts_in_the_app_is_for_the_browser() {
+fn the_folder_of_the_file_that_reads_a_key_changes_nothing() {
     let env = (".env", "NEXT_PUBLIC_SUPABASE_SERVICE_ROLE_KEY=abc\n");
     let vite = (".env", "VITE_SUPABASE_SERVICE_ROLE_KEY=abc\n");
     let read = "const k = process.env.NEXT_PUBLIC_SUPABASE_SERVICE_ROLE_KEY;\n";
@@ -882,6 +835,10 @@ fn a_folder_of_scripts_in_the_app_is_for_the_browser() {
         "app/scripts/main.ts",
         "apps/web/src/scripts/main.ts",
         "apps/web/public/scripts/main.js",
+        "scripts/seed.ts",
+        "apps/web/scripts/seed.ts",
+        "app/api/x/route.ts",
+        "src/pages/api/x.ts",
     ] {
         cases.push((path, vec![env, (path, read)]));
     }
@@ -903,18 +860,6 @@ fn a_folder_of_scripts_in_the_app_is_for_the_browser() {
         vec![env, ("scripts/key.ts", read), app],
     ));
     all_files(&SupabaseServiceRoleClientChecker, "defect/critical", &cases);
-    for path in [
-        "scripts/seed.ts",
-        "apps/web/scripts/seed.ts",
-        "app/api/x/route.ts",
-        "src/pages/api/x.ts",
-    ] {
-        assert_eq!(
-            said(&SupabaseServiceRoleClientChecker, &[env, (path, read)]),
-            "defect/high",
-            "{path}"
-        );
-    }
 }
 
 #[test]

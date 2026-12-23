@@ -105,7 +105,10 @@ fn listed_names(body: &str, all: &Assignments, params: &[String]) -> BTreeSet<St
         .find(|&i| words[i].1 == "when" && words[i - 1].1 == "exception")
         .unwrap_or(words.len());
     let mut found = BTreeSet::new();
-    if words[handler..].iter().any(|(_, word)| word == "execute") {
+    // `CALL` may set what it is given.
+    if words[handler..].iter().any(|(_, word)| word == "execute")
+        || words.iter().any(|(_, word)| word == "call")
+    {
         return found;
     }
     let mut depth = 0;
@@ -131,37 +134,6 @@ fn listed_names(body: &str, all: &Assignments, params: &[String]) -> BTreeSet<St
         }
     }
     found
-}
-
-/// Whether the body asks whether `name` is in a fixed list and uses it in that branch. A reader has
-/// to see whether that is the only use.
-pub(super) fn may_be_listed(body: &str, name: &str, all: &Assignments) -> bool {
-    let words = words(body);
-    (1..words.len()).any(|i| {
-        let (at, word) = &words[i];
-        let after = &body[at + word.len()..];
-        let open = after.len() - after.trim_start().len();
-        let Some(close) = closing(after, open) else {
-            return false;
-        };
-        let list = &after[open..=close];
-        let asks = words[i - 1].1 == name
-            && match word.as_str() {
-                "in" => is_fixed_list(list),
-                "any" => is_fixed_array(list, all),
-                _ => false,
-            };
-        let rest: Vec<&str> = words[i..]
-            .iter()
-            .filter(|(start, _)| *start > at + word.len() + close)
-            .map(|(_, w)| w.as_str())
-            .collect();
-        let used = rest
-            .iter()
-            .find(|w| ["execute", "end", "else", "elsif"].contains(w));
-        asks && rest.first() == Some(&"then")
-            && (rest.get(1) == Some(&name) || used == Some(&"execute"))
-    })
 }
 
 /// The names whose other values do not get past `if ... then ...`, a statement without its `;`.

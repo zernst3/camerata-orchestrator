@@ -41,9 +41,9 @@ fn said(body: &str) -> &'static str {
 }
 
 fn each(bodies: &[&str], expected: &str) {
-    for body in bodies {
-        assert_eq!(said(body), expected, "{body}");
-    }
+    let wrong = bodies.iter().filter(|body| said(body) != expected);
+    let wrong: Vec<String> = wrong.map(|b| format!("{}: {b}", said(b))).collect();
+    assert!(wrong.is_empty(), "not {expected}:\n{}", wrong.join("\n"));
 }
 
 #[test]
@@ -133,13 +133,13 @@ fn a_comparison_that_lets_other_values_through_still_fires() {
 }
 
 #[test]
-fn a_comparison_that_may_guard_the_value_is_for_a_reviewer() {
+fn a_comparison_in_a_branch_or_a_case_still_fires() {
     each(
         &[
             "begin if p in ('a', 'b') then execute 'select ' || p; end if; end;",
             "begin execute 'select ' || case when p in ('a', 'b') then p else 'a' end; end;",
         ],
-        "review",
+        "defect",
     );
 }
 
@@ -234,6 +234,28 @@ fn a_placeholder_is_matched_with_its_own_argument() {
             "begin execute format('select %*s from t', 5, p); end;",
             "begin execute format('select ' || '%I, %s', 'a', p); end;",
             "begin execute format('select %s, %I', variadic array[p, c]); end;",
+        ],
+        "defect",
+    );
+}
+
+#[test]
+fn a_value_that_the_body_shows_to_be_the_callers_is_not_called_unknown() {
+    each(
+        &[
+            // Compared in one branch and used again after it.
+            "begin if p in ('a', 'b') then execute 'select ' || p; end if; execute 'drop table ' || p; end;",
+            // Through a field of a record.
+            "begin r.name := p; execute 'select ' || r.name; end;",
+            "begin select p into r.name; execute 'select ' || r.name; end;",
+            "begin for r in select * from pg_event_trigger_ddl_commands() loop r.object_identity := p; execute 'analyze ' || r.object_identity; end loop; end;",
+            // Through a bound value, a cursor and the second half of a query.
+            "begin execute 'select lower($1)' into v using p; execute 'select ' || v; end;",
+            "cur refcursor; begin open cur for select p; fetch cur into v; execute 'select ' || v; end;",
+            "cur cursor for select p as x; begin for r in cur loop execute 'select ' || r.x; end loop; end;",
+            "begin select name into v from jobs where false union select p; execute 'select ' || v; end;",
+            // A procedure may set what it is given.
+            "begin if p not in ('a', 'b') then raise exception 'no'; end if; call shuffle(p); execute 'select ' || p; end;",
         ],
         "defect",
     );

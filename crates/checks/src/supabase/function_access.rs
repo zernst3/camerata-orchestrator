@@ -224,8 +224,8 @@ struct Function {
     path_by: Option<Place>,
     /// A plain statement in a `DO` block took the last right away.
     closed_by: Option<Place>,
-    /// A file that no tool is known to run took a right away.
-    rights_unsure: bool,
+    /// The same with everything that files take away which no tool is known to run.
+    if_all_ran: Option<Box<Function>>,
     dropped: bool,
     /// Roles a statement gave the right to.
     granted: BTreeSet<String>,
@@ -511,7 +511,11 @@ impl FunctionAccess {
                     closed_by,
                     side: None,
                     path_by: f.path_by.clone(),
-                    reach_unsure: f.rights_unsure,
+                    reach_unsure: f.if_all_ran.as_ref().is_some_and(|other| {
+                        let mut other = (**other).clone();
+                        other.name.clone_from(&f.name);
+                        self.reach_of(&other, self.exposed.schemas.as_ref(), &outside) == Reach::No
+                    }),
                     data_api: self.data_api,
                     definer: f.definer,
                     path: f.path,
@@ -690,7 +694,7 @@ impl FunctionAccess {
             if one.loose {
                 // Nobody knows whether it ran before or after this.
                 for i in self.meant(&name, types) {
-                    self.functions[i].rights_unsure = true;
+                    self.functions[i].change_if_all_ran(&one.change);
                 }
             } else if one.change.grant || (known.is_none() && replaces.is_some()) {
                 // A revoke before a plain `CREATE FUNCTION` was about a function that is gone.
@@ -722,7 +726,7 @@ impl FunctionAccess {
             path: Path::Open,
             path_by: None,
             closed_by: self.defaults.in_block.clone(),
-            rights_unsure: false,
+            if_all_ran: None,
             dropped: false,
             granted,
             default_right: self.defaults.public,
@@ -791,17 +795,19 @@ impl FunctionAccess {
             }
             return;
         }
-        let mut options = Options::read(&stmt.raw[after..]);
+        let options = Options::read(&stmt.raw[after..]);
         let text: String = stmt.raw[after..].iter().collect();
-        if options.path == Some(Path::Fixed) && !fixes_the_path(&text) {
-            options.path = Some(Path::Open);
-        }
+        let no_list = options.path == Some(Path::Fixed) && !fixes_the_path(&text);
         for i in meant {
             let f = &mut self.functions[i];
             let closes = self.now.closes(f);
             let options = Options {
                 definer: options.definer.filter(|definer| *definer || closes),
-                path: options.path.filter(|path| *path == Path::Open || closes),
+                path: match options.path {
+                    // What the definition itself fixes stays as it was judged before.
+                    Some(_) if no_list => f.path_by.is_some().then_some(Path::Open),
+                    path => path.filter(|path| *path == Path::Open || closes),
+                },
             };
             match options.definer {
                 Some(false) if f.definer => f.invoker_by = Some(place.to_string()),
@@ -941,15 +947,24 @@ impl FunctionAccess {
 
     fn change_one(&mut self, i: usize, change: &RightsChange) {
         let f = &mut self.functions[i];
-        if change.grant || self.now.closes(f) {
+        let counts = change.grant || self.now.closes(f);
+        if (counts && f.if_all_ran.is_some()) || (!counts && self.now.stays) {
+            f.change_if_all_ran(change);
+        }
+        if counts {
             f.change(change);
-        } else if self.now.stays {
-            f.rights_unsure = true;
         }
     }
 }
 
 impl Function {
+    fn change_if_all_ran(&mut self, change: &RightsChange) {
+        let other = self.if_all_ran.take();
+        let mut other = other.unwrap_or_else(|| Box::new(self.clone()));
+        other.change(change);
+        self.if_all_ran = Some(other);
+    }
+
     fn change(&mut self, change: &RightsChange) {
         if change.grant {
             self.granted.extend(change.roles.iter().cloned());

@@ -511,3 +511,48 @@ fn an_api_that_is_off_in_one_place_may_be_on_in_another() {
     )];
     all_files(&SupabaseRlsChecker, "held/critical", &plain);
 }
+
+// ── Files that no migration tool is known to run ────────────────────────────────────────────
+
+#[test]
+fn a_file_beside_the_migrations_closes_nothing_that_it_leaves_open_itself() {
+    let beside = |sql| vec![(MIGRATION, REMOVE), ("db/rights.sql", sql)];
+    let cases = [
+        ("only the named roles", beside("revoke all on function public.remove_order(uuid) from anon, authenticated;")),
+        ("only everybody", beside("revoke all on function public.remove_order(uuid) from public;")),
+        ("given back below", beside("revoke all on function public.remove_order(uuid) from public, anon, authenticated; grant execute on function public.remove_order(uuid) to authenticated;")),
+        ("undone below", beside("begin; revoke all on function public.remove_order(uuid) from public, anon, authenticated; rollback;")),
+    ];
+    all_files(&PrivilegedFunctionNoAuthzChecker, "defect/high", &cases);
+    let whole = beside(
+        "revoke all on function public.remove_order(uuid) from public, anon, authenticated;",
+    );
+    all_files(
+        &PrivilegedFunctionNoAuthzChecker,
+        "review/high",
+        &[("whole", whole)],
+    );
+}
+
+#[test]
+fn a_file_beside_the_migrations_protects_no_table() {
+    let cases = [
+        ("plain", ON.to_string()),
+        ("undone below", format!("begin; {ON} rollback;")),
+        (
+            "a table of the session",
+            "create temp table bikes (id uuid); alter table bikes enable row level security;"
+                .to_string(),
+        ),
+        (
+            "another schema",
+            "set search_path = app; alter table bikes enable row level security;".to_string(),
+        ),
+    ];
+    for path in ["db/rls.sql", "supabase/snippets/rls.sql"] {
+        let cases = cases
+            .each_ref()
+            .map(|(name, sql)| (*name, vec![(MIGRATION, BIKES), (path, sql.as_str())]));
+        all_files(&SupabaseRlsChecker, "defect/critical", &cases);
+    }
+}

@@ -19,7 +19,8 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::fixed_values::{fixed_names, may_be_listed, Reason};
+use super::do_block::has_word;
+use super::fixed_values::{fixed_names, Reason};
 use super::function_access::Parameter;
 use super::harmless_types::is_harmless;
 use super::sql_quotes::{closing_paren, code_chars, quoted_end};
@@ -182,19 +183,19 @@ impl Names {
             let Some((name, reason)) = next else { break };
             self.fixed.insert(name, reason);
         }
-        let counts = |name: &String| {
-            !self.harmless.contains(name)
-                && !self.fixed.contains_key(name)
-                && !may_be_listed(body, name, assignments)
-        };
+        let counts =
+            |name: &String| !self.harmless.contains(name) && !self.fixed.contains_key(name);
         self.outside = params.iter().filter(|p| counts(p)).cloned().collect();
         let open: Vec<&String> = open.into_iter().filter(|name| counts(name)).collect();
+        // The query of a cursor stands somewhere else, so what it hands over may be the caller's.
+        let by_cursor =
+            !self.outside.is_empty() && (has_word(body, "cursor") || has_word(body, "refcursor"));
         loop {
             let next = open.iter().find(|name| {
                 !self.outside.contains(**name)
                     && assignments[**name].iter().any(|value| match value {
                         Value::Is(value) => self.origin(value) == Origin::Outside,
-                        Value::FilledBy(source) => self.mentions_outside(source),
+                        Value::FilledBy(source) => by_cursor || self.mentions_outside(source),
                     })
             });
             let Some(name) = next else { break };
@@ -637,8 +638,9 @@ pub(super) fn assignments(body: &str) -> (Assignments, Declared) {
             .map(|(at, w)| (*at, at + w.len()));
         if let (Some((_, name)), Some((sign, value))) = (words.get(first), default.or(sign)) {
             // A comparison (`if a = b then`) is no assignment: only a declaration has words
-            // between the name and the sign.
-            let between = words[first + 1..].iter().any(|(at, _)| *at < sign);
+            // between the name and the sign. A field (`r.name := p`) changes the whole record.
+            let between = words[first + 1..].iter().any(|(at, _)| *at < sign)
+                && !statement[words[first].0 + name.len()..].starts_with('.');
             if declaring || !between {
                 found
                     .entry(name.clone())
@@ -666,7 +668,7 @@ pub(super) fn assignments(body: &str) -> (Assignments, Declared) {
                     Some(w) if w.eq_ignore_ascii_case("strict") => parts.next(),
                     other => other,
                 };
-                match name {
+                match name.and_then(|name| name.split('.').next()) {
                     Some(name) if is_name(name) => {
                         let filled = Value::FilledBy(source.to_string());
                         found.entry(name.to_lowercase()).or_default().push(filled);
@@ -683,12 +685,19 @@ pub(super) fn assignments(body: &str) -> (Assignments, Declared) {
     (found, declared)
 }
 
-/// The start of a query or list, up to what only picks rows or passes values.
+/// The start of a query or list, up to what only picks rows. A query that goes on with another one
+/// is taken as a whole.
 fn source(text: &str) -> &str {
+    if ["union", "intersect", "except", "returning"]
+        .iter()
+        .any(|word| has_word(text, word))
+    {
+        return text;
+    }
     let mut end = text.len();
     walk(text, |at, depth, word| {
         let word = word.to_lowercase();
-        let ends = depth == 0 && ["where", "using", "loop"].contains(&word.as_str());
+        let ends = depth == 0 && ["where", "loop"].contains(&word.as_str());
         if ends {
             end = at;
         }
