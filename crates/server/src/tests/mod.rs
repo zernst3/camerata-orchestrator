@@ -42,6 +42,7 @@ mod rule_snapshot_export;
 mod runs_feedback;
 mod scan_dedup_ci;
 mod settings_projects;
+mod tool_reason_words;
 mod uow_design_drift;
 mod withheld_rule_coverage;
 mod withheld_rule_coverage_eslint;

@@ -561,7 +561,7 @@ fn every_rule_a_problem_cites_is_recorded_not_only_the_first() {
             rule: "arch-strict-layering-1".into(),
         },
     ];
-    let map = citation_map(&super::checklist::Checklist::default(), &cites);
+    let map = citation_map(&super::checklist::Checklist::default(), &cites, &[]);
     assert_eq!(
         map[&1],
         vec![
@@ -675,8 +675,16 @@ fn the_strictest_cited_rule_is_first_whatever_order_the_model_cited_in() {
         ],
         rule_index: false,
     };
-    let forward = citation_map(&checklist, &[cite(1, "A-CAPPED-1"), cite(1, "B-FLOOR-1")]);
-    let backward = citation_map(&checklist, &[cite(1, "B-FLOOR-1"), cite(1, "A-CAPPED-1")]);
+    let forward = citation_map(
+        &checklist,
+        &[cite(1, "A-CAPPED-1"), cite(1, "B-FLOOR-1")],
+        &[],
+    );
+    let backward = citation_map(
+        &checklist,
+        &[cite(1, "B-FLOOR-1"), cite(1, "A-CAPPED-1")],
+        &[],
+    );
     assert_eq!(forward[&1][0], "B-FLOOR-1");
     assert_eq!(backward[&1][0], "B-FLOOR-1");
     assert_eq!(forward, backward);
@@ -689,6 +697,7 @@ fn the_strictest_cited_rule_is_first_whatever_order_the_model_cited_in() {
             cite(2, "B-FLOOR-1"),
             cite(2, "C-HIGHER-FLOOR-1"),
         ],
+        &[],
     );
     assert_eq!(
         all[&2],
@@ -719,7 +728,7 @@ fn a_policy_rule_comes_after_every_other_cited_rule_whatever_the_bounds() {
                 ["A-OPINION-1", "B-SOURCED-1"],
                 ["B-SOURCED-1", "A-OPINION-1"],
             ] {
-                let map = citation_map(&checklist, &order.map(|r| cite(1, r)));
+                let map = citation_map(&checklist, &order.map(|r| cite(1, r)), &[]);
                 assert_eq!(
                     map[&1],
                     vec!["B-SOURCED-1", "A-OPINION-1"],
@@ -740,10 +749,81 @@ fn the_finding_takes_its_rule_from_the_strictest_citation() {
         rule_index: false,
     };
     let adopted: HashSet<String> = ["A-CAPPED-1".to_string(), "B-FLOOR-1".to_string()].into();
-    let map = citation_map(&checklist, &[cite(1, "A-CAPPED-1"), cite(1, "B-FLOOR-1")]);
+    let map = citation_map(
+        &checklist,
+        &[cite(1, "A-CAPPED-1"), cite(1, "B-FLOOR-1")],
+        &[],
+    );
     let (findings, _) = to_findings("acme/app", "k", &[problem_for(1, "x y")], &map, &adopted);
     assert_eq!(findings[0].rule_id, "B-FLOOR-1");
     assert_eq!(findings[0].also_matches, vec!["A-CAPPED-1".to_string()]);
+}
+
+/// #1772: two rules of equal strictness are cited for one problem. The one its title was written
+/// for keys it, so the row's rule, its heading and its fix come from one fault. The ids are in an
+/// order that would pick the other one.
+#[test]
+fn among_equally_strict_rules_the_one_the_title_names_is_first() {
+    let titled = |id: &str, title: &str| super::checklist::ChecklistRule {
+        title: title.to_string(),
+        ..bounded_rule(id, Some("high"), None)
+    };
+    let audit = "SQL-PRIVILEGED-WRITE-AUDIT-1";
+    let authz = "SUPABASE-FUNC-PRIVILEGED-NO-AUTHZ-1";
+    let mut checklist = super::checklist::Checklist {
+        rules: vec![
+            titled(
+                audit,
+                "A privileged write (a role grant, a permission change) leaves an append-only \
+                 audit-log entry, not just the mutated row",
+            ),
+            titled(
+                authz,
+                "A SECURITY DEFINER function that writes data must check caller \
+                 identity/role/ownership before writing",
+            ),
+        ],
+        rule_index: false,
+    };
+    let adopted: HashSet<String> = [audit.to_string(), authz.to_string()].into();
+    let mut problem = problem_for(1, "x y");
+    problem.title = "The database function confirm_booking has no authorization check".to_string();
+    let problems = [problem];
+    let cited = [cite(1, audit), cite(1, authz)];
+    let map = citation_map(&checklist, &cited, &problems);
+    let (findings, _) = to_findings("acme/app", "k", &problems, &map, &adopted);
+    assert_eq!(findings[0].rule_id, authz);
+    assert_eq!(findings[0].also_matches, vec![audit.to_string()]);
+    // A stricter rule still leads: the title never moves a severity bound.
+    checklist.rules[0].min_severity = Some("critical".to_string());
+    let map = citation_map(&checklist, &cited, &problems);
+    assert_eq!(map[&1][0], audit);
+}
+
+/// A word or two in common decides nothing: without a clear margin the order is the ids', as it
+/// was before titles were read. The rule the agent wrote as the label still leads.
+#[test]
+fn among_equally_strict_rules_one_shared_word_does_not_decide() {
+    let titled = |id: &str, title: &str| super::checklist::ChecklistRule {
+        title: title.to_string(),
+        ..bounded_rule(id, Some("high"), None)
+    };
+    let (first, second) = ("ARCH-ALPHA-1", "ARCH-BETA-1");
+    let checklist = super::checklist::Checklist {
+        rules: vec![
+            titled(first, "Writes are checked on the server"),
+            titled(second, "A role change leaves a record"),
+        ],
+        rule_index: false,
+    };
+    let mut problem = problem_for(1, "x y");
+    problem.title = "Any signed-in user can take the admin role".to_string();
+    let cited = [cite(1, second), cite(1, first)];
+    let map = citation_map(&checklist, &cited, std::slice::from_ref(&problem));
+    assert_eq!(map[&1], [first, second]);
+    problem.label = second.to_string();
+    let map = citation_map(&checklist, &cited, std::slice::from_ref(&problem));
+    assert_eq!(map[&1], [second, first]);
 }
 
 #[test]
@@ -1169,7 +1249,7 @@ fn of_rules_that_report_the_same_place_the_groups_first_one_takes_the_finding() 
         let forward: Vec<_> = rules.iter().map(|r| cite(1, r)).collect();
         let backward: Vec<_> = rules.iter().rev().map(|r| cite(1, r)).collect();
         for cites in [forward, backward] {
-            let map = citation_map(&checklist, &cites);
+            let map = citation_map(&checklist, &cites, &[]);
             let (findings, _) =
                 to_findings("acme/app", "k", &[problem_for(1, "x y")], &map, &adopted);
             assert_eq!(findings[0].rule_id, speaks);

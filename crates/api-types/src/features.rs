@@ -34,11 +34,13 @@ pub enum Feature {
     CiGateSetup,
     /// The comparison of the calls an app makes with the addresses its server answers (#1776).
     CompareAppAndServer,
+    /// The rules of the languages of [`crate::parked_languages`] in inspections.
+    ParkedLanguages,
 }
 
 impl Feature {
     /// Every part.
-    pub const ALL: [Feature; 12] = [
+    pub const ALL: [Feature; 13] = [
         Feature::GovernedDevelopment,
         Feature::DesignCanvas,
         Feature::Routines,
@@ -51,6 +53,7 @@ impl Feature {
         Feature::RuleUpdates,
         Feature::CiGateSetup,
         Feature::CompareAppAndServer,
+        Feature::ParkedLanguages,
     ];
 
     /// The flag's name, as `GET /api/feature-flags` reports it.
@@ -68,6 +71,7 @@ impl Feature {
             Feature::RuleUpdates => "rule_updates",
             Feature::CiGateSetup => "ci_gate_setup",
             Feature::CompareAppAndServer => "compare_app_and_server",
+            Feature::ParkedLanguages => "parked_languages",
         }
     }
 

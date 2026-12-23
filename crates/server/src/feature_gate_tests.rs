@@ -197,11 +197,25 @@ async fn a_saved_routine_is_not_fired_while_routines_are_off_and_stays_saved() {
 fn the_assistant_is_told_which_parts_are_off() {
     let note = assistant_note(&FeatureFlags::default()).expect("parts are off");
     for feature in Feature::ALL {
+        // #1776, #1787: not parts of the app; the languages are named in a sentence of their own.
         let named = note.contains(&feature.name().replace('_', " "));
-        assert_eq!(named, feature != Feature::CompareAppAndServer, "{note}");
+        let of_the_app = !matches!(
+            feature,
+            Feature::CompareAppAndServer | Feature::ParkedLanguages
+        );
+        assert_eq!(named, of_the_app, "{note}");
+    }
+    for language in FeatureFlags::default().language_parking().languages() {
+        assert!(note.contains(language.name), "{}: {note}", language.name);
     }
     let mut flags = FeatureFlags::all_on();
     assert_eq!(assistant_note(&flags), None);
+    flags.set(Feature::ParkedLanguages, false);
+    flags.rule_languages_on = vec!["go"];
+    let one = assistant_note(&flags).expect("languages are off");
+    assert!(one.contains("C# (.NET), Java, Ruby, Rust."), "{one}");
+    assert!(!one.contains("These parts"), "{one}");
+    flags.set(Feature::ParkedLanguages, true);
     flags.set(Feature::Routines, false);
     let note = assistant_note(&flags).expect("one is off");
     assert!(

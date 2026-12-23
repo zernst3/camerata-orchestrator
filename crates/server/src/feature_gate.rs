@@ -61,16 +61,30 @@ pub fn part_of(path: &str) -> Option<Part> {
 pub fn assistant_note(flags: &FeatureFlags) -> Option<String> {
     let off: Vec<String> = Feature::ALL
         .into_iter()
-        .filter(|f| *f != Feature::CompareAppAndServer && !flags.is_on(*f))
+        // Not parts of the app. The languages have a sentence of their own, below.
+        .filter(|f| !matches!(f, Feature::CompareAppAndServer | Feature::ParkedLanguages))
+        .filter(|f| !flags.is_on(*f))
         .map(|f| f.name().replace('_', " "))
         .collect();
-    (!off.is_empty()).then(|| {
+    let parts = (!off.is_empty()).then(|| {
         format!(
             "These parts of Camerata are switched off in this version: {}. Do not offer them, \
              and do not tell the user to open or use them.",
             off.join(", ")
         )
-    })
+    });
+    let parking = flags.language_parking();
+    let names: Vec<&str> = parking.languages().iter().map(|l| l.name).collect();
+    let languages = (!names.is_empty()).then(|| {
+        format!(
+            "In this version an inspection does not apply the rules written for these languages: \
+             {}. Code in them is still read under the general and the security rules. Do not \
+             suggest adding a rule written for one of them.",
+            names.join(", ")
+        )
+    });
+    let note: Vec<String> = parts.into_iter().chain(languages).collect();
+    (!note.is_empty()).then(|| note.join(" "))
 }
 
 /// Take the proposed cross-repository integration contract off `report`, a copy that is about to

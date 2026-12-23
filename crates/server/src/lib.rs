@@ -122,6 +122,7 @@ pub mod dev_implement_run;
 pub mod efficiency {
     pub use camerata_api_types::efficiency::{EfficiencyConfig, EFFICIENCY_ENV};
 }
+pub(crate) mod heading_rule;
 pub mod live_fleet;
 pub mod llm;
 pub mod machine_files;
@@ -135,6 +136,7 @@ pub mod operator_stop;
 /// functional turn (real LLM + real governed execution seam). See the module doc.
 pub mod orchestrator_message;
 pub mod ownership;
+pub mod parked_rules;
 pub mod pinned_tools;
 pub mod pr;
 pub mod pr_resolve_run;
@@ -2847,6 +2849,12 @@ pub(crate) async fn start_audit_job(
             repos: r.repos,
         })
         .collect();
+    // #1787: the languages whose rules this inspection leaves out: the setting, or what the run
+    // that is resumed started with.
+    let parking = resume_run
+        .as_deref()
+        .and_then(crate::run_store::languages_parked_in)
+        .unwrap_or_else(|| state.feature_flags.language_parking());
     // W4: `split_scannable_rules` no longer excludes anything on CI-tier grounds (see its doc
     // comment), so `excluded_mechanical` is always empty now;
     // `preview_rules` keeps its original, narrower meaning (the scan-runnable mechanical
@@ -2854,7 +2862,13 @@ pub(crate) async fn start_audit_job(
     // needs every id both to arm the deterministic architectural engine and to build its own
     // semantic/AI prompt, which now includes every selected, code-auditable rule.
     let (_ai_scannable_only, excluded_mechanical, preview_rules, corpus, corpus_load_failures) =
-        split_scannable_rules(selected.clone()).await;
+        split_scannable_rules_parked(selected.clone(), parking).await;
+    // The project's own saved rules of those languages: the screen does not list them, so the
+    // request does not name them, and the report still says that they were not run.
+    let saved_and_parked = active_project
+        .as_ref()
+        .map(|p| crate::parked_rules::saved_and_parked(p, &repos, &selected, corpus.as_ref()))
+        .unwrap_or_default();
     // Audit + calibration are UI-PICKED non-fleet steps: an explicit request model wins;
     // otherwise the active project's per-step default applies (DEFAULT_MODEL floor only with
     // no active project). Each is resolved to a concrete id (never `None`) so there is no
@@ -3674,6 +3688,9 @@ pub(crate) async fn start_audit_job(
                 scan_cache.put(id, manifest);
             }
             report.excluded_mechanical_rules = excluded_mechanical;
+            report
+                .ledger
+                .add_parked_rules(&saved_and_parked, corpus.as_ref());
             report.ledger.record_engagement(engagement_record_for_scan(
                 engagement_project.as_ref(),
                 &report,
@@ -5079,7 +5096,7 @@ pub fn product_export_readme(
          \x20 holds the problems a reviewer must rule on before anyone acts on them. {conventions},\n\
          \x20 {departures} and {dependencies} say what the code already does consistently,\n\
          \x20 where it departs from that and which packages it depends on are vulnerable. The\n\
-         \x20 {rules_checked} sheet lists every rule we checked, whether it found anything or not,\n\
+         \x20 {rules_checked} sheet lists every rule we set out to check and what came of it,\n\
          \x20 the {ruled_out} sheet gives the reason each problem was ruled out and the\n\
          \x20 {not_checked} sheet lists what we could not or did not check, so nothing is dropped\n\
          \x20 silently. The last sheets are for reviewers: {source_rows}, {decisions} and\n\
@@ -5099,8 +5116,11 @@ pub fn product_export_readme(
          \x20 workbook is the same list.\n\
          \n\
          {csv_dir} and {json_dir}\n\
-         \x20 One file for each table of the workbook, as CSV and as JSON, for tools that do not\n\
-         \x20 read Excel. The all-findings files hold the same rows as {inspection}, as one\n\
+         \x20 One file for each table of the workbook named here, as CSV and as JSON, for tools that\n\
+         \x20 do not read Excel: the problems, departures, conventions, dependencies, ruled out\n\
+         \x20 rows, rules checked and rules applied. The not-assessed files hold only the rules the\n\
+         \x20 review could not complete; the full list of what was not checked is the {not_checked}\n\
+         \x20 sheet. The all-findings files hold the same rows as {inspection}, as one\n\
          \x20 flat table. The {json_dir} folder also holds {inspection} and {decisions_json}.\n\
          \n\
          {manifest}\n\

@@ -239,9 +239,19 @@ pub struct EnginePin {
     /// saved before rule fit existed, which then uses the model named when it is rechecked.
     #[serde(default)]
     pub rule_fit_model: String,
+    /// The languages whose rules were off when the run started (#1787), by their library folder:
+    /// whatever is switched on or off since, a resume or a recheck leaves out the same rules.
+    /// Empty for a run saved before there was a switch, which left none out.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub parked_languages: Vec<String>,
 }
 
 impl EnginePin {
+    /// The languages whose rules the run leaves out.
+    pub fn language_parking(&self) -> crate::feature_flags::LanguageParking {
+        crate::feature_flags::LanguageParking::of_groups(&self.parked_languages)
+    }
+
     /// Computed once per start, from the running binary, the rules it loaded and the run controls.
     pub fn for_run(
         corpus: Option<&camerata_rules::RuleSet>,
@@ -254,6 +264,7 @@ impl EnginePin {
                 .unwrap_or_default(),
             clone_judge_model: controls.clone_judge_model_for(),
             rule_fit_model: controls.rule_fit_model_for(),
+            parked_languages: corpus.map(|c| c.parking().groups()).unwrap_or_default(),
         }
     }
 

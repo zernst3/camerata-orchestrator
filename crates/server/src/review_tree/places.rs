@@ -27,6 +27,14 @@
 //! things" box all go through it. The release gate keeps its own copy on purpose
 //! (`release_gate/counts_check.rs`): a check that calls the code it checks proves nothing.
 //!
+//! # One list of places, and every number is its length (#1772)
+//!
+//! [`place_list`] is the one function that says at which places a rule, a fix, a group or a task
+//! stands. It reads the rows as they stand ([`RowPlaces`]: where a row is, from
+//! `Finding::places`, and what a ruling made of it) with one of two filters, [`Listed::Found`]
+//! and [`Listed::ToDo`]. Every number of places the package prints is the length of such a list,
+//! and the glossary says which of the two a column uses.
+//!
 //! [`FixClass`] is the one class of a place and of a Fix. A place takes it from its rows
 //! ([`class_of_place`], a held row first), a Fix from its places ([`class_of_fix`], a place for
 //! action first).
@@ -45,7 +53,7 @@ use serde::{Deserialize, Serialize};
 
 use super::{is_thrown_out_id, ReviewTree};
 use crate::ai_audit::primary_rank;
-use crate::onboard::Finding;
+use crate::onboard::{Finding, SitePlace};
 use camerata_api_types::decisions::Decision;
 
 /// The id prefix of a node-scope decision on a place (`place:<id>`).
@@ -377,6 +385,61 @@ pub fn places_for(tree: Option<&ReviewTree>, findings: &[Finding]) -> Vec<PlaceN
     } else {
         tree.places.clone()
     }
+}
+
+// ── The one list of places (#1772) ─────────────────────────────────────────────────────────
+
+/// What the reviewer, a baseline record or a waiver made of a row.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Standing {
+    /// The row names no problem: a followed convention, a check that could not be completed.
+    NoProblem,
+    RuledOut,
+    /// An accepted risk, by the reviewer, the baseline or a waiver.
+    Accepted,
+    ToDo,
+}
+
+/// Which rows a list of places takes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Listed {
+    /// Every open problem, accepted risks included.
+    Found,
+    /// The problems that are still to fix: without the accepted ones.
+    ToDo,
+}
+
+/// A row as [`place_list`] reads it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RowPlaces {
+    /// Where the row is (`Finding::places`), its own place first.
+    pub at: Vec<SitePlace>,
+    pub standing: Standing,
+}
+
+/// THE list of places of `rows`, whatever they have in common (a rule, a fix, a group): each place
+/// once, in the order the rows name them. Nothing else counts places.
+pub fn place_list<'a>(
+    rows: impl IntoIterator<Item = &'a RowPlaces>,
+    which: Listed,
+) -> Vec<SitePlace> {
+    distinct_places(
+        rows.into_iter()
+            .filter(|r| match which {
+                Listed::Found => matches!(r.standing, Standing::Accepted | Standing::ToDo),
+                Listed::ToDo => r.standing == Standing::ToDo,
+            })
+            .flat_map(|r| r.at.iter().cloned()),
+    )
+}
+
+/// `places`, each once, in the order they come: one list of several ([`place_list`]).
+pub fn distinct_places(places: impl IntoIterator<Item = SitePlace>) -> Vec<SitePlace> {
+    let mut seen = std::collections::HashSet::new();
+    places
+        .into_iter()
+        .filter(|at| seen.insert(at.clone()))
+        .collect()
 }
 
 // ── The one place rule for counting (single counts, work order A) ─────────────────────────

@@ -64,10 +64,28 @@ This version has one path: rules, checks, AI review, one result file, one table 
 | `rule_updates` | Rule updates and drift |
 | `ci_gate_setup` | Setting up checks in a repository's CI |
 | `compare_app_and_server` | Comparing the calls an app makes with the addresses its server answers, also when they are two repositories. In work: it lists and compares, and reports no problem yet |
+| `parked_languages` | The rules written for .NET, Go, Java, Ruby and Rust, in inspections (see below) |
 
 **Complete onboarding saves the rules to the project.** It saves every rule you ticked with the option you picked. A rule you unticked is removed. A rule the project already has, such as an adopted convention, stays unless you unticked it. A project keeps one option per rule: if a rule has different options in different repositories, nothing is saved yet and the screen asks which one to use everywhere. Adopting a convention and **Accept alternatives** ask the same question when their option would change the rule for another repository, and **Accept alternatives** also when it would replace an option you picked. An export uses the options the inspection was made with, so you can export before you complete onboarding. A new scan of the same project opens with the saved rules ticked at their saved option.
 
 To switch one on, set `CAMERATA_FEATURE_<NAME>=true` (for example `CAMERATA_FEATURE_ROUTINES=true`) in the environment before you start Camerata. Only the exact word `true` counts. No config file can switch a part on.
+
+### Languages with rules of their own
+
+This version applies the rules written for **TypeScript, JavaScript and Python**. The rules written for .NET, Go, Java, Ruby and Rust are switched off until they have been checked one by one.
+
+Code in one of those five languages is still inspected:
+
+- The general rules and the security rules run on it. A key left in a Go file is found.
+- Its own rules are not suggested, not in the list of rules, and not run by a linter or the AI review.
+- The report says so. **Not checked** has a line such as "Go: read under the general rules only; the rules for Go were not applied in this inspection." The PDF, the workbook and `json/inspection.json` use the same words. The start screen and `camerata count` show the line too.
+- In an app with several languages, only the languages whose rules were off are named.
+
+**Your saved choices stay.** A project that has saved such a rule keeps it. The Rules screen marks it "saved, not run". The next inspection does not run it, and the report names it under **Selected rules not applied**: "Go: 1 selected rule was not run, because the rules for Go were not applied in this inspection: ...". This line is also there for a repository that has no Go code. An inspection you made earlier opens and exports as it was, with its findings.
+
+**Known gap.** The general rules do not cover every good practice that a language's own rules cover. Issue #1791 lists what is missing.
+
+To switch one language on, set its own variable to `true` before you start Camerata: `CAMERATA_FEATURE_PARKED_LANGUAGES_CSHARP`, `..._GO`, `..._JAVA`, `..._RUBY` or `..._RUST`. `CAMERATA_FEATURE_PARKED_LANGUAGES=true` switches all five on. An inspection that was stopped and is continued keeps the setting it started with.
 
 ## 0. Credentials (the only setup)
 
@@ -3047,7 +3065,7 @@ Two tables:
   a rule from a repo. Edits persist to the project's ruleset.
 - **All rules**: the full corpus (**496 rules across 22 domains** as of 2026-12-22: Rust,
   Python, Go, JS/TS and its frameworks, Java/Spring, C#/ASP.NET, Ruby/Rails, SQL, fullstack, plus the
-  always-on security floor, the agentic governance rules and the AI built into a client app), viewable even when unassigned. Each row
+  always-on security floor, the agentic governance rules and the AI built into a client app), viewable even when unassigned. The rules of a language that is switched off (see "Languages with rules of their own") are left out, and a line above the table names those languages. Each row
   shows **which repos it's applied to**, with **"Add to repo"** (add a rule to any repo it's not yet
   on, directly here) and a jump to the project-rules table for editing.
 
@@ -4383,7 +4401,8 @@ and a monthly inspection of what changed. The evidence comment Camerata posts on
 
 **The report says "inspection", never "scan".** Every fixed sentence the client reads calls the work
 an inspection (#1129): a run with no problems reads "The inspection found no problems to review in
-this run.", the disclaimer speaks of the code "at the time of the inspection", the cover counts
+this run." (when rules were not fully checked the next sentence says how many and that there may be
+problems the report does not show), the disclaimer speaks of the code "at the time of the inspection", the cover counts
 **Files inspected**, and a check that did not run says it did not run "in this inspection". A run
 saved before this change keeps the words it was saved with in the lines written during the
 inspection (a preview tool's row, a convention row, a runtime feed that could not be reached, the
@@ -4613,16 +4632,16 @@ problem once except All source rows. The full list, with the glossary, is in
 | **All problems** | Every problem once, at the place it was seen, with every rule it breaks and what to do there. When the rule of a problem relates to a published framework item, a **Framework references** column names each item ("EU AI Act, Article 50 (relates to)", one per line, read from the rules the inspection ran with), so a client answering a questionnaire can filter for one item; the Fix plan has the same column for each fix, and the machine files carry `framework_references`. The disclaimer sits above the header. A package with no reference shows none of it. An **Unclassified** row lands here too, deliberately, so a gap in Camerata shows up among the accusing rows rather than being filed away in an informational tab. |
 | **Needs a decision** | The problems a reviewer must rule on before the client acts, with why each is waiting. |
 | **Your conventions** | Conventions the codebase already follows consistently, plus the rules where no convention has been adopted. Nothing is wrong at a place here. This is the derived decision set. |
-| **Departures** | One row per RULE, not per place, because the departure numbers are computed per rule. "2 of 47 places depart from URI-versioned endpoints" is adjacent columns (Places departing, Places checked). |
-| **Dependencies** | The dependency audit. |
-| **Rules checked** | Every rule that ran and what it found, clean rules included. |
+| **Departures** | One row per RULE, not per place, because the departure numbers are computed per rule. "2 of 47 places depart from URI-versioned endpoints" is adjacent columns (Places departing, Places checked). Places departing is the number of places under **Where**, and of the places a row counts without saying where, so a departure you rule out is in none of the numbers here, in the PDF or in the machine files. |
+| **Dependencies** | The dependency audit. **Decision so far** shows what you decided about an advisory; one you accepted as a risk stays here, on no list of first tasks and on no ticket. |
+| **Rules checked** | Every rule the inspection set out to check and what came of it: found, clean, not fully checked or nothing to check. **How we checked** says what ran for the rule in this inspection (Deterministic, Tool, Model-reviewed, several of them or Not checked), never what the rule library plans for it. A rule whose candidates a model judges reads "Deterministic, Model-reviewed". A rule that found a problem and could not finish says both: how many places it found, and that it was not fully checked. Only places with a problem count: a file that could not be read, a convention the code follows and a repo with no single way of doing it are none, and two problems of the rule on one line are one place, as on All problems and in the tickets. A place whose risk you accepted was found, so it counts here and on All problems, and not in the Fix plan, the Tasks, the tickets or How problems were grouped. In a project of several repos the lines of the repos add up to that number. |
 | **Framework items** | Only when a problem relates to a published framework item: one row for each such item, with how many problems relate to it and their Row ids. A very long list is cut: the cell shows the first ids, says how many more there are and names `json/inspection.json`, which lists every one. A problem counts once and a ruled-out problem does not count; an item no problem relates to is not listed. The disclaimer and the limits note sit above the header, and the PDF's executive summary adds one sentence for each framework ("Findings in this inspection relate to 3 items of the EU AI Act."). |
-| **Patterns across services** | Only for a project of several repos: how each service follows each rule. |
+| **Patterns across services** | Only for a project of several repos: how each service follows each rule. "No single way" means that the code of the service does it in several ways and none was chosen: no place has a problem, and it is not clean. |
 | **Ruled out** | Everything a reviewer or the engine ruled out, kept rather than deleted, with the reason. |
-| **Not checked** | What was not checked: rules that could not be completed or did not run, files not read, tools that did not run. A rule whose tool did not run can still have a finding under it from another check. The finding stays among the problems, and the rule stays here, reading "Not reviewed: <pass> did not run. The finding under this rule came from another check, so there may be more." ("The findings under this rule came from other checks" when there are several). The app's Incomplete banner and the PDF's "Not run this inspection" list use the same words. Across several repositories the sheet counts the findings of all of them. The count is the final one: a finding merged into another or ruled out by a reviewer is not counted, so the words always match the findings the report lists. When none is left the rule reads "Not reviewed: <pass> did not run because <reason>.", with the engine's own reason: a setting turned it off, its tool failed, its tool could not run, its tool was not started or the inspection stopped before it ran. When the rule covers several repositories it names a reason only when the reason is the same for all of them; otherwise it reads "Not reviewed: <pass> did not run." and each repository's own line in the PDF's list keeps its reason. An inspection saved before the reason was recorded reads "Not reviewed: <pass> did not run." A rule that had no finding when its tool did not run and later gets one (a finder row filed under the rule) reads the "came from another check" text too. A rule never reads as run because another check filed a finding under its id: if its tool was withheld (a client engagement without Run client tooling) or started and failed, the rule is on this sheet as not run whatever other findings carry its id, and the reason (a setting turned it off, its tool failed) is the one listed when no finding is left. Only a tool that ran with no problem is credited as run, with or without findings. This is decided per repository: a tool that failed on one repository is listed as not run there only, and every repository where it ran keeps its rules credited as run. An eslint rule whose plugin could not be loaded is listed as not run ("its tool could not run"); the other eslint rules, which eslint still checked, are credited as run with their findings. |
+| **Not checked** | What was not checked: rules that could not be completed or did not run, files not read, tools that did not run. The rows "Rule not run", "Rule checked part of the files" and "Rule checked in part" are the rules every "not fully checked" number counts. "Rule checked in part" means that a model worked on the rule and the rest of its check did not run or did not finish, such as "A model read the code for this rule. The Semgrep check did not run: it was turned off for this inspection." A rule with no file to look at reads "Nothing to check here" and one that read every file it is written for reads "Rule checked the files in its scope"; neither is in that number. A rule whose tool did not run can still have a finding under it from another check. The finding stays among the problems, and the rule stays here, reading "Not reviewed: the Semgrep check did not run. The finding under this rule came from another check, so there may be more." ("The findings under this rule came from other checks" when there are several). Where a model read the code for the rule, the row and the tool's line say "A model read the code for this rule." first and never "Not reviewed". The PDF's "Not checked in full in this inspection" list uses the same words; the app's Incomplete banner says the same with the name of the pass in place of the tool's. Across several repositories the sheet counts the findings of all of them. The count is the final one: a finding merged into another or ruled out by a reviewer is not counted, so the words always match the findings the report lists. When none is left the rule reads "Not reviewed: the <tool> check did not run because <reason>.", with the engine's own reason: a setting turned it off, its tool failed, its tool could not run, its tool was not started or the inspection stopped before it ran. When the rule covers several repositories it names a reason only when the reason is the same for all of them; otherwise it reads "Not reviewed: the <tool> check did not run." and each repository's own line in the PDF's list keeps its reason. An inspection saved before the reason was recorded reads "Not reviewed: the <tool> check did not run." A rule that had no finding when its tool did not run and later gets one (a finder row filed under the rule) reads the "came from another check" text too. A rule never reads as run because another check filed a finding under its id: if its tool was withheld (a client engagement without Run client tooling) or started and failed, the rule is on this sheet as not run whatever other findings carry its id, and the reason (a setting turned it off, its tool failed) is the one listed when no finding is left. Only a tool that ran with no problem is credited as run, with or without findings. This is decided per repository: a tool that failed on one repository is listed as not run there only, and every repository where it ran keeps its rules credited as run. An eslint rule whose plugin could not be loaded is listed as not run ("its tool could not run"); the other eslint rules, which eslint still checked, are credited as run with their findings. A rule whose tool never ran and that has no finding reads "The Clippy check did not run: the code could not be built in the inspection." The client never reads the tool's own output, and nothing here says what the client's own build would do. |
 | **All source rows** | The raw record, where a problem can be listed more than once. |
 | **Reviewer decisions** | Every decision a reviewer recorded. |
-| **How problems were grouped** | How problems were gathered into areas, rules, rule groups and fixes. |
+| **How problems were grouped** | How problems were gathered into areas, rules, rule groups and fixes. **Places** counts each place that is still to do once, as the Fix plan and the tickets do; ruled-out rows are in **Ruled out** only. |
 
 **Dependency advisories are grouped by upgrade.** Each fix for a dependency advisory is one upgrade
 action in one repo, not one lockfile. A direct dependency gets
@@ -4763,7 +4782,11 @@ reached, the Not checked sheet says "Runtime end-of-life data unavailable in thi
 data unavailable in this inspection", and the report makes no claim about what was not checked. What a
 repository declares is not proof of what runs in production.
 
-The Rules checked sheet's Result column reads "Clean" or "Found N places" rather than a bare integer. Two coverage honesty
+The Rules checked sheet's Result column reads "Clean" or "Found N places" rather than a bare integer. It reads
+"Not fully checked, see the Not checked sheet" for a rule that did not run or ran on part of the code (on
+a second line when the rule also found something, and still when its only finding was ruled out) and
+"Nothing to check here" for a rule with no file to look at. Neither counts as checked or clean in the scorecard
+or on Start here. Two coverage honesty
 properties are worth knowing because they were both once wrong: a rule that found something and then
 had its row merged into another rule's row **never** renders as clean, and a whole tool tier failing
 is disclosed in the artifacts rather than only in Camerata's internal log.
@@ -6041,7 +6064,7 @@ example and a diagram, is in the [key to the grouping words](GROUPING_KEY.md).
   rule and its rows together are a **rule** (the code says rule node), never a rule group.
 - **Patterns across services**: a table with one line for each rule and one column for each repo, for a
   project of several repos. Each cell, a **Pattern**, says how that repo follows that rule: violated in
-  some places, clean, not applicable or not reviewed. It groups nothing, has no severity and is in no
+  some places, clean, no single way, not applicable, not fully checked or not reviewed. It groups nothing, has no severity and is in no
   count. It is not the group reviewer, which is the model step that makes rule groups.
 - **Kind**: what a row says. **Defect** (an objective fault), **Deviation** (a place that departs from
   a convention the codebase mostly follows; it caps at medium by default), **Convention observed** (the

@@ -2433,7 +2433,7 @@ async fn req_w13_the_scan_rule_split_reports_corpus_load_failures_to_its_caller(
     }];
 
     let (_scannable, _excluded, _preview, corpus, load_failures) =
-        split_scannable_rules_from(dir.path(), selected).await;
+        split_scannable_rules_from(dir.path(), selected, Default::default()).await;
 
     assert!(corpus.is_some(), "the partition still gets its corpus");
     assert_eq!(

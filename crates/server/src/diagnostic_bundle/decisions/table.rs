@@ -52,6 +52,7 @@ pub(super) fn build_standard() -> DecisionTable {
             ("rule_fit_model", ModelId),
         ],
     );
+    t.insert("run.pin.parked_languages[]", Node::Leaf(Text));
     t.leaves(
         "run.segments[]",
         &[
@@ -127,6 +128,7 @@ pub(super) fn build_standard() -> DecisionTable {
             ("coverage_note", Text),
             ("not_applicable", Bool),
             ("judged_not_a_problem", Bool),
+            ("model_took_part", Bool),
             ("partial_reason", Text),
             // #1776: counts in fixed words, no path and no name.
             ("app_server_open", Text),
@@ -189,6 +191,8 @@ pub(super) fn build_standard() -> DecisionTable {
             ("source", Drop),
         ],
     );
+    // #1772: whether the run's settings turned the deterministic checks off.
+    t.insert("ledger.deterministic_deselected", Node::Leaf(Bool));
     t.insert("ledger.not_a_problem_notes[]", Node::Leaf(Text));
     t.leaves(
         "ledger.input",
@@ -368,6 +372,13 @@ pub(super) fn build_standard() -> DecisionTable {
         "ledger.rule_options[]",
         &[("repo", Repo), ("rule_id", RuleId), ("option_id", Text)],
     );
+    // #1787: the languages whose rules were off, and the selected rules left out for it.
+    t.insert("ledger.parked_rules.languages[]", Node::Leaf(Text));
+    t.leaves(
+        "ledger.parked_rules.not_run[]",
+        &[("rule_id", RuleId), ("language", Text)],
+    );
+    t.insert("ledger.parked_rules.not_run[].repos[]", Node::Leaf(Repo));
     t.leaves(
         "ledger.group_review",
         &[

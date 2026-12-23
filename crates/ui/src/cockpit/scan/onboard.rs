@@ -596,7 +596,7 @@ pub(in crate::cockpit) fn OnboardView(connection: Option<ProviderView>) -> Eleme
                                     let scan_key = format!(
                                         "{}|{}",
                                         report.repos.join(","),
-                                        report.proposed_rules.len()
+                                        report.shown_proposal_count()
                                     );
                                     rsx! { ScanResults { key: "{scan_key}", report } }
                                 }

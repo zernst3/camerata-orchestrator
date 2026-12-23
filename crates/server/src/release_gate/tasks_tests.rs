@@ -51,7 +51,7 @@ fn lint(repo: &str, tool: &str, rule: &str, path: &str, line: usize) -> Finding 
 }
 
 /// An advisory row of the dependency check.
-fn advisory(repo: &str, lockfile: &str, package: &str, severity: &str) -> Finding {
+pub(super) fn advisory(repo: &str, lockfile: &str, package: &str, severity: &str) -> Finding {
     Finding {
         snippet: format!("{package}@1.0.0"),
         detail: format!("GHSA-{package}: a published vulnerability"),
