@@ -21,9 +21,6 @@ const ADMIN_WORDS: &[&str] = &[
     "superuser",
 ];
 
-/// The roles in one document that may change it.
-const EDITOR_WORDS: &[&str] = &["admin", "editor", "owner", "writer"];
-
 /// Claims that Firebase sets for every account. The user chooses some of them, such as `name`.
 const COMMON_CLAIMS: &[&str] = &[
     "aud",
@@ -236,14 +233,7 @@ impl Asked {
                 return true;
             }
         }
-        if let Some((left, right)) = atom.split_once("!=") {
-            return incoming(left)
-                && !self.values.is_empty()
-                && self
-                    .values
-                    .iter()
-                    .all(|v| Some(v.as_str()) == quoted(right));
-        }
+        // `!=` is no limit: it refuses one value and leaves every other type and value.
         let changed = format!("{INCOMING}.diff({STORED}).affectedKeys()");
         let list = |call: &str| {
             atom.strip_prefix(call)
@@ -338,55 +328,9 @@ pub(crate) fn chosen_few(site: &Site<'_>, sites: &[Site<'_>]) -> Option<&'static
         };
         admins && Asked::by(&Cond::rtdb("true"), &document).is_out_of_reach(sites, file)
     };
-    if parts.iter().any(by_stored_admin) {
-        return Some("only a user whose own document names them an admin may update, and no user can write that");
-    }
-    let by_document_role = |atom: &String| {
-        if atom == "resource.data.members[request.auth.uid]!=null" {
-            return true;
-        }
-        let Demand { subject, values } = demand(atom);
-        subject == "resource.data.roles[request.auth.uid]"
-            && values.iter().all(|v| is_word(EDITOR_WORDS, v))
-    };
-    // The roles come from the stored document, so whoever may change it otherwise can take one.
-    let others_are_owners = || {
-        sites
-            .iter()
-            .filter(|s| !std::ptr::eq(*s, site) && s.file.path == site.file.path)
-            .filter(|s| updates(&s.allow.methods) && touches(s, &site.block.effective_path))
-            .all(|s| {
-                s.grant == Grant::Lock
-                    || self::parts(&s.cond).is_some_and(|all| {
-                        all.iter().any(|a| {
-                            (by_document_role(a) && parts.contains(a))
-                                || is_admin_claim(a)
-                                || is_stored_owner(a)
-                        })
-                    })
-            })
-    };
-    (parts.iter().any(by_document_role) && others_are_owners())
-        .then_some("the stored document also decides who may update, by a member or a role in it")
-}
-
-/// `request.auth.uid == resource.data.<field>`.
-fn is_stored_owner(atom: &str) -> bool {
-    atom.strip_prefix("request.auth.uid==")
-        .or_else(|| atom.strip_suffix("==request.auth.uid"))
-        .is_some_and(|other| key_of(other, STORED).is_some())
-}
-
-/// Only the owner of the path or of the stored file or an admin passes this rule, or nobody does.
-pub(crate) fn owner_or_nobody(site: &Site<'_>) -> bool {
-    let limited = |atom: &String| {
-        site.wildcards.iter().any(|w| {
-            *atom == format!("request.auth.uid=={w}") || *atom == format!("{w}==request.auth.uid")
-        }) || atom
-            .strip_prefix("request.auth.uid==")
-            .or_else(|| atom.strip_suffix("==request.auth.uid"))
-            .is_some_and(|other| key_of(other, "resource.metadata").is_some())
-            || is_admin_claim(atom)
-    };
-    site.grant == Grant::Lock || parts(&site.cond).is_some_and(|all| all.iter().any(limited))
+    // A role or a member in the updated document itself is no reason: the file does not show who
+    // fills that list.
+    parts.iter().any(by_stored_admin).then_some(
+        "only a user whose own document names them an admin may update, and no user can write that",
+    )
 }

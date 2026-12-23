@@ -19,8 +19,6 @@ fn an_incoming_owner_beside_another_check_of_the_caller_is_held() {
         "request.auth.token.admin == true".to_string(),
         "request.auth.token.role == 'moderator'".to_string(),
         "request.auth.token.role in ['staff', 'admin']".to_string(),
-        "resource.data.roles[request.auth.uid] == 'editor'".to_string(),
-        "resource.data.members[request.auth.uid] != null".to_string(),
         "request.auth.token.email == 'boss@example.com' && request.auth.token.email_verified"
             .to_string(),
         format!("get({USERS}).data.role == 'admin'"),
@@ -28,6 +26,9 @@ fn an_incoming_owner_beside_another_check_of_the_caller_is_held() {
         assert_eq!(ownership(&check), "held", "{check}");
     }
     for check in [
+        // The file does not show who fills the roles of the document.
+        "resource.data.roles[request.auth.uid] == 'editor'".to_string(),
+        "resource.data.members[request.auth.uid] != null".to_string(),
         // Any registered user, or a claim that does not show who has it.
         format!("exists({USERS})"),
         "request.auth.token.role == 'editor'".to_string(),
@@ -123,7 +124,6 @@ fn a_limit_on_the_role_that_is_written_another_way_is_held() {
         "request.resource.data.get('role', 'user') == 'user'",
         "request.resource.data['role'] == resource.data['role']",
         "request.resource.data.role in ['user', 'guest']",
-        "request.resource.data.role != 'admin'",
     ] {
         let writer = format!("allow write: if request.auth.uid == id && {limit};");
         assert_eq!(admin(&writer, "role"), "held", "{limit}");
