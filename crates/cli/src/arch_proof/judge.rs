@@ -120,6 +120,8 @@ pub struct RunResult {
     pub outside_the_key: BTreeMap<String, usize>,
     /// The keys the run did not judge, by app, because it did not inspect the app or its twin.
     pub apps_not_in_run: Vec<String>,
+    /// The pairs the run read one half of: what it inspected, then what it left out.
+    pub half_pairs: Vec<(String, String)>,
     /// How many times a row was looked at: the measure of the compare's work, which the real
     /// size test of #1661 holds to a limit.
     pub work: usize,
@@ -184,8 +186,15 @@ pub fn judge_run(run: &str, input: &RunInput, keys: &[ResolvedKey], slack: usize
         rules.push(out);
     }
 
+    let half_pairs = skipped
+        .iter()
+        .flat_map(|k| [(&k.app, &k.twin), (&k.twin, &k.app)])
+        .filter(|(read, _)| inspected.contains(read.as_str()))
+        .map(|(read, left_out)| (read.clone(), left_out.clone()))
+        .collect();
     RunResult {
         run: run.to_string(),
+        half_pairs,
         rules,
         outside_the_key,
         apps_not_in_run: skipped.iter().map(|k| k.app.clone()).collect(),
@@ -324,12 +333,15 @@ fn judge_key(
 /// must find a case where the table asks for less than every one. Every open high and critical
 /// case is found in every run; sealed high and critical cases in at least `sealed_share` of 100
 /// tries (case and run); medium and low cases in at least `minor_share` of 100; and a twin, a trap
-/// or a place where nothing is planted is never reported.
+/// or a place where nothing is planted is never reported. Each inspected app must reach a share on
+/// its own, so the cases of one app never cover for the misses in another.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Bar {
     pub runs: usize,
     pub sealed_share: u8,
     pub minor_share: u8,
+    /// Whether every app of the keys must have been inspected together with its twin.
+    pub every_app: bool,
 }
 
 /// The share of tries the table asks of sealed high and critical cases.
@@ -344,6 +356,7 @@ impl From<usize> for Bar {
             runs,
             sealed_share: SEALED_SHARE,
             minor_share: MINOR_SHARE,
+            every_app: false,
         }
     }
 }
@@ -383,6 +396,8 @@ impl CaseClass {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CaseTally {
     pub case: String,
+    /// The app it is planted in.
+    pub app: String,
     /// The judged runs that found it.
     pub found: usize,
     /// The judged runs that inspected its app: a run of another app says nothing of the case.
@@ -492,6 +507,7 @@ pub fn verdicts(
             .filter(|(_, c)| c.rule == id && c.expect == Expect::Finding)
             .map(|(k, c)| CaseTally {
                 case: c.id.clone(),
+                app: k.app.clone(),
                 found: judged
                     .iter()
                     .filter(|(_, r)| r.found.iter().any(|f| f.case == c.id))
@@ -534,15 +550,21 @@ pub fn verdicts(
                 ),
                 (CaseClass::Minor, bar.minor_share, "medium and low cases"),
             ] {
-                let of_class: Vec<&CaseTally> = cases.iter().filter(|c| c.class == class).collect();
-                let tries: usize = of_class.iter().map(|c| c.runs).sum();
-                let found: usize = of_class.iter().map(|c| c.found).sum();
-                // found / tries < share / 100, in whole numbers.
-                if tries > 0 && found * 100 < usize::from(share) * tries {
-                    reasons.push(format!(
-                        "{words} found in {found} of {}, the bar is {share} of 100",
-                        super::counted(tries, "try", "tries")
-                    ));
+                for key in &inspected {
+                    let (found, tries) = cases
+                        .iter()
+                        .filter(|c| c.class == class && c.app == key.app)
+                        .fold((0, 0), |(found, tries), c| {
+                            (found + c.found, tries + c.runs)
+                        });
+                    // found / tries < share / 100, in whole numbers.
+                    if tries > 0 && found * 100 < usize::from(share) * tries {
+                        reasons.push(format!(
+                            "{words} of {} found in {found} of {}, the bar is {share} of 100",
+                            key.app,
+                            super::counted(tries, "try", "tries")
+                        ));
+                    }
                 }
             }
             if !wrong.is_empty() {

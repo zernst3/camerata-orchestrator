@@ -9,6 +9,7 @@ use std::fmt::Write as _;
 use serde_json::{json, Value};
 
 use super::judge::{Bar, RangeFrom, RuleVerdict, RunResult, Verdict, Wrong, WrongAt};
+use super::key::ResolvedKey;
 
 fn wrong_place(w: &Wrong) -> String {
     let at = match &w.at {
@@ -50,6 +51,22 @@ fn not_inspected(verdicts: &[RuleVerdict]) -> BTreeSet<&str> {
         .iter()
         .flat_map(|v| v.not_inspected.iter().map(String::as_str))
         .collect()
+}
+
+/// What keeps the runs from covering every key: each app of `keys` that no run inspected together
+/// with its twin, and each run that read only one of the two.
+pub fn not_complete(runs: &[RunResult], keys: &[ResolvedKey]) -> Vec<String> {
+    let mut out: Vec<String> = keys
+        .iter()
+        .filter(|k| runs.iter().all(|r| r.apps_not_in_run.contains(&k.app)))
+        .map(|k| format!("no run inspected {} together with its twin", k.app))
+        .collect();
+    out.extend(runs.iter().flat_map(|r| {
+        r.half_pairs
+            .iter()
+            .map(|(read, left_out)| format!("{} inspected {read} without {left_out}", r.run))
+    }));
+    out
 }
 
 /// How many rules pass the bar, and how many were judged at all.
@@ -257,6 +274,7 @@ pub fn json(runs: &[RunResult], verdicts: &[RuleVerdict], bar: &Bar) -> Value {
         "bar": bar.runs.max(1),
         "sealed_share": bar.sealed_share,
         "minor_share": bar.minor_share,
+        "every_app": bar.every_app,
         "runs": runs.iter().map(|r| r.run.clone()).collect::<Vec<_>>(),
         "rules": rules,
         "passing": passing(verdicts).0,

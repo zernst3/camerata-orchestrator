@@ -662,7 +662,8 @@ fn a_bar_of_a_number_of_runs_has_the_shares_of_the_table() {
         Bar {
             runs: 3,
             sealed_share: 90,
-            minor_share: 80
+            minor_share: 80,
+            every_app: false,
         }
     );
 }
@@ -683,10 +684,119 @@ fn medium_and_low_cases_pass_when_found_in_eighty_of_a_hundred_tries() {
         panic!("{:?}", v.verdict)
     };
     assert!(
-        reasons
-            .iter()
-            .any(|r| r.contains("medium and low cases found in 3 of 5 tries") && r.contains("80")),
+        reasons.iter().any(
+            |r| r.contains("medium and low cases of acme-x found in 3 of 5 tries")
+                && r.contains("80")
+        ),
         "{reasons:?}"
+    );
+}
+
+/// `n` medium cases of [`RULE`] in `app`, one file each, named `{app}-1` and so on.
+fn key_of_medium_cases(app: &str, n: usize, sealed: bool) -> ResolvedKey {
+    let mut out = key();
+    let case = out.cases[0].clone();
+    out.app = app.into();
+    out.twin = format!("{app}-right");
+    out.rules.truncate(1);
+    out.sealed = sealed;
+    out.cases = (1..=n)
+        .map(|at| ResolvedCase {
+            id: format!("{app}-{at}"),
+            places: vec![lines(&format!("app/{at}.ts"), 5, 5)],
+            severity: (!sealed).then_some(Severity::Medium),
+            ..case.clone()
+        })
+        .collect();
+    out
+}
+
+/// Three runs over both apps that find every case of `keys` but the one named `missed`.
+fn three_runs_without(keys: &[ResolvedKey], missed: &str) -> Vec<RunResult> {
+    let mut input = RunInput::default();
+    for key in keys {
+        input.repos.push(format!("acme/{}", key.app));
+        input.repos.push(format!("acme/{}", key.twin));
+        for case in key.cases.iter().filter(|c| c.id != missed) {
+            let repo = format!("acme/{}", key.app);
+            input
+                .rows
+                .push(row(&repo, &case.places[0].file, 5, RULE, "medium"));
+        }
+    }
+    (1..=3)
+        .map(|n| judge_run(&format!("run-{n}"), &input, keys, 3))
+        .collect()
+}
+
+/// The cases of a second app must not cover for the first: 15 of 18 tries over both apps are 83
+/// of 100, while the small app has 3 of 6.
+#[test]
+fn the_share_of_medium_and_low_cases_holds_for_each_app() {
+    let keys = [
+        key_of_medium_cases("acme-big", 4, false),
+        key_of_medium_cases("acme-small", 2, false),
+    ];
+    let v = verdict_for(
+        &three_runs_without(&keys, "acme-small-2"),
+        &keys,
+        RULE,
+        Bar::from(3),
+    );
+    assert_eq!(
+        v.verdict,
+        Verdict::Below(vec![
+            "medium and low cases of acme-small found in 3 of 6 tries, the bar is 80 of 100".into()
+        ])
+    );
+    let never: Vec<&str> = v
+        .cases
+        .iter()
+        .filter(|c| c.found == 0)
+        .map(|c| c.case.as_str())
+        .collect();
+    assert_eq!(never, ["acme-small-2"], "the case no run found is listed");
+
+    let v = verdict_for(&three_runs_without(&keys, ""), &keys, RULE, Bar::from(3));
+    assert_eq!(v.verdict, Verdict::Passes);
+}
+
+/// The sealed share is held the same way: 30 of 33 tries are 90 of 100, the small app has none.
+#[test]
+fn the_share_of_sealed_cases_holds_for_each_app() {
+    let keys = [
+        key_of_medium_cases("acme-big", 10, true),
+        key_of_medium_cases("acme-small", 1, true),
+    ];
+    let v = verdict_for(
+        &three_runs_without(&keys, "acme-small-1"),
+        &keys,
+        RULE,
+        Bar::from(3),
+    );
+    assert_eq!(
+        v.verdict,
+        Verdict::Below(vec![
+            "sealed high and critical cases of acme-small found in 0 of 3 tries, the bar is 90 of 100"
+                .into()
+        ])
+    );
+}
+
+/// With one app the share is what it always was: one case of five may be missed in every run. It
+/// passes, and the case is still listed with its misses.
+#[test]
+fn a_case_of_five_in_one_app_that_no_run_found_passes_and_is_listed() {
+    let keys = [key_of_medium_cases("acme-big", 5, false)];
+    let runs = three_runs_without(&keys, "acme-big-3");
+    let v = verdict_for(&runs, &keys, RULE, Bar::from(3));
+    assert_eq!(v.verdict, Verdict::Passes);
+    let out = super::report::text(&runs, &[v], 3);
+    assert!(out.contains("  acme-big-3 found in 0 of 3 runs"), "{out}");
+    assert_eq!(
+        out.matches("missed: acme-big-3 in run-").count(),
+        3,
+        "{out}"
     );
 }
 
@@ -724,7 +834,7 @@ fn sealed_high_cases_pass_when_found_in_ninety_of_a_hundred_tries() {
     assert!(
         reasons
             .iter()
-            .any(|r| r.contains("sealed high and critical cases found in 8 of 10")),
+            .any(|r| r.contains("sealed high and critical cases of acme-x found in 8 of 10")),
         "{reasons:?}"
     );
 }
@@ -737,6 +847,7 @@ fn the_shares_are_settings() {
         runs: 5,
         sealed_share: 90,
         minor_share: 100,
+        every_app: false,
     };
     assert!(matches!(
         verdict_for(&runs, std::slice::from_ref(&key), OTHER, strict).verdict,
