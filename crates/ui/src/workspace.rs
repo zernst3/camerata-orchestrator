@@ -227,6 +227,17 @@ fn urlencoding_simple(s: &str) -> String {
     s.replace('/', "%2F").replace(' ', "%20")
 }
 
+/// What the workspace says about uncommitted changes. They are inspected with the rest of the
+/// working copy, so it is said in every version; committing them for a pull request is the git
+/// writes part's.
+fn dirty_notice(git_writes: bool) -> &'static str {
+    if git_writes {
+        "Uncommitted changes in the working copy. Commit them before shipping."
+    } else {
+        "Uncommitted changes in the working copy. An inspection reads them too."
+    }
+}
+
 /// Fetch the full git status (branch + dirty + ahead/behind) for `repo`.
 /// Returns `None` when the repo is not locally resolved or git fails.
 async fn api_git_status(project_id: &str, repo: &str) -> Option<GitStatusView> {
@@ -592,7 +603,11 @@ pub fn WorkspaceView() -> Element {
             p { class: "eyebrow", "Local" }
             h1 { class: "h1", "Repository Workspace" }
             p { class: "lede",
-                "Your repos are cloned into a folder you can open and run. The governed fleet edits these local working copies on a branch; you run and test them here; then you ship a branch (push + open a PR). Nothing pushes on its own."
+                if crate::features::on(crate::features::Feature::RepoGitWrites) {
+                    "Your repos are cloned into a folder you can open and run. The governed fleet edits these local working copies on a branch; you run and test them here; then you ship a branch (push + open a PR). Nothing pushes on its own."
+                } else {
+                    "Your repos are cloned into a folder you can open. Clone or update them here; an inspection only reads them."
+                }
             }
 
             // ── Workspace folder picker ──────────────────────────────────────
@@ -998,6 +1013,7 @@ fn RepoCard(
                         FullReinspectionButton { primary: unreachable }
                     }
                 }
+                if crate::features::on(crate::features::Feature::RepoGitWrites) {
                 div { class: "ws-repo-actions",
                     label { class: "sched-field",
                         span { "Branch" }
@@ -1070,8 +1086,9 @@ fn RepoCard(
                         }
                     }
                 }
+                }
                 if dirty {
-                    p { class: "ws-repo-dirty", "Uncommitted changes in the working copy. Commit them before shipping." }
+                    p { class: "ws-repo-dirty", {dirty_notice(crate::features::on(crate::features::Feature::RepoGitWrites))} }
                 }
                 if !pr_url().is_empty() {
                     p { class: "ws-repo-pr",
@@ -1184,6 +1201,8 @@ fn RepoCard(
 }
 
 #[cfg(test)]
+mod branch_choice_tests;
+#[cfg(test)]
 mod link_confirm_tests;
 
 // ── GitPanel ──────────────────────────────────────────────────────────────────
@@ -1269,6 +1288,8 @@ fn GitPanel(
         .unwrap_or_default();
     let current_branch = branch_list.current.clone();
 
+    // Branch, commit, cherry-pick and push are not drawn while git writes are switched off.
+    let git_writes = crate::features::on(crate::features::Feature::RepoGitWrites);
     rsx! {
         div { class: "git-panel",
             // Repo the git/sync area is scoped to — echoed at the top of the sync area (not just the
@@ -1334,6 +1355,7 @@ fn GitPanel(
                                 div {
                                     key: "{br_name}",
                                     class: if is_current { "git-branch current drop-target" } else { "git-branch" },
+                                    "data-control": "branch-{br_name}",
                                     // Drop target: the server cherry-picks onto HEAD, so ONLY the current
                                     // branch chip accepts a drop. Non-current chips do not `prevent_default`
                                     // in `ondragover`, so the browser rejects the drop there entirely (a drop
@@ -1344,7 +1366,7 @@ fn GitPanel(
                                         let rp = rp_sw.clone();
                                         move |evt| {
                                             evt.prevent_default();
-                                            if !is_current { return; }
+                                            if !is_current || !git_writes { return; }
                                             let sha = dragged_sha();
                                             // Clear the stashed SHA immediately so a stray second drop of
                                             // unrelated content cannot re-fire the same cherry-pick.
@@ -1406,6 +1428,7 @@ fn GitPanel(
                 }
 
                 // New branch input + create button
+                if git_writes {
                 div { class: "git-new-branch-row",
                     input {
                         class: "addressee-input git-new-branch-input",
@@ -1441,9 +1464,11 @@ fn GitPanel(
                         if branch_working() { "Working…" } else { "New branch" }
                     }
                 }
+                }
             }
 
             // ── Commit-all ────────────────────────────────────────────────
+            if git_writes {
             div { class: "git-section",
                 p { class: "git-section-label", "Commit" }
                 div { class: "git-commit-row",
@@ -1482,6 +1507,7 @@ fn GitPanel(
                     }
                 }
             }
+            }
 
             // ── Push / Pull ───────────────────────────────────────────────
             div { class: "git-section git-net-row",
@@ -1513,6 +1539,7 @@ fn GitPanel(
                         },
                         if net_working() { "Working…" } else { "Pull" }
                     }
+                    if git_writes {
                     div { class: "delivery-control",
                         button {
                             class: "btn-run-sm",
@@ -1549,6 +1576,7 @@ fn GitPanel(
                         if let Some(notice) = push_notice() {
                             crate::delivery_notice::DeliveryNotice { notice, control: crate::delivery_notice::CTRL_PUSH.to_string() }
                         }
+                    }
                     }
                     button {
                         class: "btn-edit-sm",
@@ -1609,7 +1637,7 @@ fn GitPanel(
                                     key: "{sha}",
                                     class: "git-commit-row-log",
                                     // Draggable: stash SHA on drag start so drop targets can read it
-                                    draggable: "true",
+                                    draggable: if git_writes { "true" } else { "false" },
                                     ondragstart: {
                                         let sha_d = sha_drag.clone();
                                         move |_| { dragged_sha.set(sha_d.clone()); }
@@ -1622,6 +1650,7 @@ fn GitPanel(
                                     div { class: "git-commit-subject", "{subject}" }
                                     // Per-commit cherry-pick button: fallback when drag is
                                     // unavailable, and a convenience shortcut regardless
+                                    if git_writes {
                                     button {
                                         class: "btn-edit-sm git-cherry-btn",
                                         disabled: cherry_working(),
@@ -1649,6 +1678,7 @@ fn GitPanel(
                                             }
                                         },
                                         "Cherry-pick"
+                                    }
                                     }
                                 }
                             }
@@ -2408,6 +2438,36 @@ mod tests {
         let mut vdom = VirtualDom::new_with_props(harness, source);
         vdom.rebuild_in_place();
         dioxus_ssr::render(&vdom)
+    }
+
+    /// Uncommitted changes come along to another branch and are inspected with it, so the card says
+    /// they are there also in a version that cannot commit them.
+    #[test]
+    fn the_card_says_there_are_uncommitted_changes_with_git_writes_on_and_off() {
+        fn card(on: &[crate::features::Feature]) -> Element {
+            crate::features::provide_only(on);
+            use_context_provider(|| Signal::new(Vec::<crate::toast::Toast>::new()));
+            let mut status = checkout_with(present_source(SHA_A, SHA_A, None, true));
+            status.dirty = true;
+            rsx! {
+                RepoCard {
+                    repo: "acme/app".to_string(),
+                    project_id: "p1".to_string(),
+                    status: Some(status),
+                    on_linked: move |_| {},
+                }
+            }
+        }
+        let html = |app: fn() -> Element| {
+            let mut vdom = VirtualDom::new(app);
+            vdom.rebuild_in_place();
+            dioxus_ssr::render(&vdom)
+        };
+        let off = html(|| card(&[]));
+        assert!(off.contains("Uncommitted changes in the working copy."));
+        assert!(!off.contains("shipping"), "{off}");
+        let on = html(|| card(&crate::features::Feature::ALL));
+        assert!(on.contains("Commit them before shipping."), "{on}");
     }
 
     /// A deleted card offers "Finish deleting" exactly when the deletion left a Claude Code

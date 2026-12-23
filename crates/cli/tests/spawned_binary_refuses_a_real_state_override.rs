@@ -62,6 +62,8 @@ impl Fixture {
         cmd.current_dir(self.root.path())
             .env("CAMERATA_STATE_DIR", state_base)
             .env("CAMERATA_DATA_DIR", data_base)
+            // `schedule` serves a part that is off by default, and it is one of the probes here.
+            .env("CAMERATA_FEATURE_SCHEDULED_INSPECTIONS", "true")
             .env("HOME", &self.home)
             .env("TMPDIR", &self.tmp)
             .env_remove("XDG_DATA_HOME")
@@ -238,6 +240,7 @@ fn no_marks(fx: &Fixture) -> Command {
     cmd.current_dir(fx.root.path())
         .env("CAMERATA_STATE_DIR", fx.real_base())
         .env("CAMERATA_DATA_DIR", fx.real_base())
+        .env("CAMERATA_FEATURE_SCHEDULED_INSPECTIONS", "true")
         .env("HOME", &fx.home)
         .env("TMPDIR", &fx.tmp)
         .env_remove("XDG_DATA_HOME")

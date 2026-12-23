@@ -117,6 +117,13 @@ name = "clickthrough_tool_reinstall"
 path = "tests/clickthrough_tool_reinstall.rs"
 required-features = ["liveview-review"]
 
+# Version 1 as it ships, every switched-off part off: no screen of it is refused by the server. Its
+# own binary, because the other whole-app lanes run with every part on.
+[[test]]
+name = "clickthrough_version_one"
+path = "tests/clickthrough_version_one.rs"
+required-features = ["liveview-review"]
+
 [[test]]
 name = "visual"
 path = "tests/visual.rs"

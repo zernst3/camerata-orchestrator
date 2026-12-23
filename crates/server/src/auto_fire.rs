@@ -37,14 +37,14 @@ pub fn spawn_routine_scheduler(
     routines: RoutineStore,
     escalations: EscalationStore,
     source_ops: crate::client_source::ops::SourceOps,
-) {
+) -> tokio::task::JoinHandle<()> {
     let secs = tick_secs();
     tokio::spawn(async move {
         loop {
             tick_with(&routines, &escalations, &source_ops);
             tokio::time::sleep(Duration::from_secs(secs)).await;
         }
-    });
+    })
 }
 
 /// One scheduler pass: fire every provisioned + enabled routine whose schedule is due

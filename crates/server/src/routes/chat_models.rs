@@ -495,7 +495,15 @@ pub(crate) async fn chat(
     )
     .map_err(AppError)?;
     let mut r = crate::llm::LlmRequest::new(full_prompt).with_model(model);
-    if let Some(system) = req.system {
+    // The assistant is told which parts are off, so it never offers one.
+    let system = match (
+        req.system,
+        crate::feature_gate::assistant_note(&state.feature_flags),
+    ) {
+        (Some(system), Some(note)) => Some(format!("{system}\n\n{note}")),
+        (system, note) => system.or(note),
+    };
+    if let Some(system) = system {
         r = r.with_system(system);
     }
     Ok(Json(completer.complete(r).await?))

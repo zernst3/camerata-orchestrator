@@ -37,7 +37,7 @@ it via the environment only.
 CAMERATA_GITHUB_TOKEN=ghp_xxx \
 CAMERATA_GITHUB_REPO=you/your-repo \
 CAMERATA_GITHUB_ISSUE=1 \
-cargo run -p camerata -- worktracker-live
+CAMERATA_FEATURE_GOVERNED_DEVELOPMENT=true cargo run -p camerata -- worktracker-live
 ```
 
 Expected: it ingests issue #1 as a story, posts a "Camerata live test" comment on it,
@@ -78,7 +78,7 @@ listing (the board-spans-repos capability).
 CAMERATA_GITHUB_TOKEN=ghp_xxx \
 CAMERATA_GITHUB_PROJECT_OWNER=you \
 CAMERATA_GITHUB_PROJECT_NUMBER=1 \
-cargo run -p camerata -- projects-live
+CAMERATA_FEATURE_GOVERNED_DEVELOPMENT=true cargo run -p camerata -- projects-live
 ```
 
 Expected: it lists every item on the board, each with its source (`Issue/PR <n>

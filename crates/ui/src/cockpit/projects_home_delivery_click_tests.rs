@@ -248,6 +248,8 @@ fn create_app_button(html: &str) -> &str {
 
 #[component]
 fn ShellPage() -> Element {
+    // "Create an app" is a part that is off by default.
+    crate::features::provide_only(&crate::features::Feature::ALL);
     use_context_provider(|| Signal::new(Vec::<crate::toast::Toast>::new()));
     use_context_provider(|| Signal::new(0_usize) as crate::loading::LoadingCount);
     rsx! {

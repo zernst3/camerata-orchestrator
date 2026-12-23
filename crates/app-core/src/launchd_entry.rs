@@ -10,9 +10,11 @@
 //! `scheduler_entry` module, on the owner's click in the app; drift detection is
 //! [`crate::launchd_drift`]. The command line never installs it (ruling D1, #499).
 //!
-//! The entry holds exactly the keys in [`ALLOWED_KEYS`]: no environment value, no user or root
-//! key (it runs as the logged-in owner), no API key and no client data. Models and rules come
-//! from the project settings when `camerata schedule run-due` runs, never from the entry.
+//! The entry holds exactly the keys in [`ALLOWED_KEYS`]: no user or root key (it runs as the
+//! logged-in owner), no API key and no client data. Its one environment value is the switch of the
+//! scheduled inspections, always `true`: launchd starts the check without the environment the app
+//! was started with, and `camerata schedule run-due` does nothing while that part is off. Models and
+//! rules come from the project settings when the check runs, never from the entry.
 
 use std::fmt;
 use std::path::{Component, Path, PathBuf};
@@ -43,13 +45,15 @@ pub const LOG_FILE_NAME: &str = "schedule-run-due.log";
 pub const LAUNCH_AGENTS_DIR: &str = "Library/LaunchAgents";
 
 /// Every key the entry holds, and the only keys it may hold.
-pub const ALLOWED_KEYS: [&str; 6] = [
+pub const ALLOWED_KEYS: [&str; 8] = [
     "Label",
     "ProgramArguments",
     "StartInterval",
     "RunAtLoad",
     "StandardOutPath",
     "StandardErrorPath",
+    "EnvironmentVariables",
+    "CAMERATA_FEATURE_SCHEDULED_INSPECTIONS",
 ];
 
 /// The entry's text with four placeholders. It holds no path of any machine: every path comes
@@ -63,6 +67,8 @@ pub const ALLOWED_KEYS: [&str; 6] = [
 /// - `RunAtLoad`: one check at login, so a slot missed while the Mac was off is caught up.
 /// - `StandardOutPath` and `StandardErrorPath`: the one log file in Camerata's log folder, so a
 ///   failed check leaves a reason the owner can read.
+/// - `EnvironmentVariables`: the switch of the scheduled inspections and nothing else, so the
+///   check runs with that part on.
 pub const TEMPLATE: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -83,6 +89,11 @@ pub const TEMPLATE: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
   <string>__LOG_PATH__</string>
   <key>StandardErrorPath</key>
   <string>__LOG_PATH__</string>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>CAMERATA_FEATURE_SCHEDULED_INSPECTIONS</key>
+    <string>true</string>
+  </dict>
 </dict>
 </plist>
 "#;

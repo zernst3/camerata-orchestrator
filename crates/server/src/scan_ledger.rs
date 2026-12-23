@@ -717,6 +717,11 @@ pub struct ScanLedger {
     /// existed, or by a caller that does not record one.
     #[serde(default)]
     engagement: Option<crate::client_lock::EngagementRecord>,
+    /// The option each rule ran with in each repository, where it is not the rule's default. The
+    /// exports read them ([`crate::run_options`]). `None` for a ledger written before the record
+    /// existed; an empty list means that every rule ran with its default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    rule_options: Option<Vec<crate::run_options::RunOption>>,
     /// Set when this ledger came from a rerun of a saved run's deterministic stages on another
     /// build (#588): the build that made the model work and the build that ran the checks. The
     /// report's "How this was done" names both. `None` for every other run.
@@ -2424,6 +2429,19 @@ impl ScanLedger {
     /// Record the engagement this scan ran under. Overwrites: one scan, one record.
     pub fn record_engagement(&mut self, record: crate::client_lock::EngagementRecord) {
         self.engagement = Some(record);
+    }
+
+    /// Add the options one repository's rules ran with ([`crate::run_options::recorded`]). An empty
+    /// list is a record too: that repository ran with every default.
+    pub fn record_rule_options(&mut self, options: Vec<crate::run_options::RunOption>) {
+        self.rule_options
+            .get_or_insert_with(Vec::new)
+            .extend(options);
+    }
+
+    /// The options the rules ran with, when the run recorded them.
+    pub fn rule_options(&self) -> Option<&[crate::run_options::RunOption]> {
+        self.rule_options.as_deref()
     }
 
     /// Record that this ledger came from a rerun of the deterministic stages (#588). Overwrites.
