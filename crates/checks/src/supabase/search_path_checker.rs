@@ -46,13 +46,6 @@ impl ArchChecker for SupabaseFnSearchPathChecker {
                 };
                 let (grade, more) = if let Some(why) = correct_because(&f) {
                     (ViolationGrade::Review, held(&why))
-                } else if f.path == Path::Unsure {
-                    (
-                        ViolationGrade::Review,
-                        "A `DO` block sets one for functions it picks at run time, so check that this \
-                         function is among them."
-                            .to_string(),
-                    )
                 } else {
                     (
                         ViolationGrade::Defect,

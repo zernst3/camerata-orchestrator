@@ -413,6 +413,26 @@ fn platform_table(state: &TableState, at: &Location) -> ArchViolation {
     }
 }
 
+/// A table that a plain statement protects and a block may open again.
+fn maybe_off(state: &TableState, by: &Location) -> ArchViolation {
+    let shown = display_name(&state.schema, &state.table);
+    ArchViolation {
+        grade: ViolationGrade::Review,
+        rule_id: RULE_RLS_ENABLED.to_string(),
+        file: by.file.clone(),
+        line: by.line,
+        object: Some(object_of(state)),
+        severity: SEVERITY_CRITICAL,
+        message: format!(
+            "The migrations switch Row Level Security on for {shown}, and the block at {}:{} may \
+             switch it off again: under a condition, or for tables it picks at run time. Check \
+             whether it reaches this table and whether a later statement repairs that. \
+             {HONESTY_CAVEAT}",
+            by.file, by.line
+        ),
+    }
+}
+
 /// Why nobody outside reaches the table, whatever its Row Level Security says.
 fn out_of_reach(state: &TableState, timeline: &Timeline) -> Option<&'static str> {
     if timeline.replay.rights.is_closed(&state.schema) {
@@ -440,12 +460,11 @@ fn check_table(
     let hold =
         |severity, why: &str| Some(held_table(state, RULE_RLS_ENABLED, severity, place, why));
     if state.rls_enabled {
-        let by = state.rls_by.as_ref()?;
-        let why = format!(
-            "the block or event trigger that reaches it switches it on ({}:{})",
-            by.file, by.line
-        );
-        return hold(SEVERITY_CRITICAL, &why);
+        if let Some(by) = &state.rls_by {
+            let why = format!("the block at {}:{} switches it on", by.file, by.line);
+            return hold(SEVERITY_CRITICAL, &why);
+        }
+        return state.rls_maybe_off.as_ref().map(|by| maybe_off(state, by));
     }
     let switched_off = at.is_some_and(|at| switched_off_at(&timeline.events_by_file, state, at));
     if is_platform_owned(state) && !switched_off {
@@ -503,8 +522,8 @@ fn check_table(
         Some(why)
     } else if let Some(at) = &state.rls_unsure {
         Some(format!(
-            "The block at {}:{} may switch it on, but only for some tables or under a condition, so \
-             check that it reaches this one.",
+            "The statement at {}:{} switches it on, in a file that no migration tool is known to run, \
+             so check that it ran.",
             at.file, at.line
         ))
     } else if !state.repo_created && !switched_off {
@@ -562,11 +581,12 @@ fn check_table(
         disabled_sentence(&shown, file, line)
     } else {
         format!(
-            "Your {shown} table has no Row Level Security. Nothing in the migration history switches \
-             it on (last relevant statement: {file}:{line})."
+            "Your {shown} table has no Row Level Security. No plain statement in the migration \
+             history switches it on (last relevant statement: {file}:{line})."
         )
     };
     message.push_str(&narrative);
+    message.push_str(&not_read(timeline));
     message.push(' ');
     match &doubt {
         Some(why) => message.push_str(why),
@@ -628,7 +648,7 @@ fn check_no_policy(
     let given = state
         .rights
         .given_by_name()
-        .filter(|_| !state.policies_unsure && matches!(served, Served::Yes));
+        .filter(|_| matches!(served, Served::Yes));
     let (grade, says) = match given {
         Some(given) => (
             ViolationGrade::Defect,
@@ -656,11 +676,26 @@ fn check_no_policy(
         object: Some(object_of(state)),
         severity: SEVERITY_MEDIUM,
         message: format!(
-            "{name} has Row Level Security on (since {}:{}) and no policy anywhere in the migration \
-             history. {says} {HONESTY_CAVEAT}",
-            at.file, at.line
+            "{name} has Row Level Security on (since {}:{}) and no policy in a plain statement of the \
+             migration history.{} {says} {HONESTY_CAVEAT}",
+            at.file,
+            at.line,
+            not_read(timeline)
         ),
     })
+}
+
+/// What a finding says about a block or an event trigger that may protect a table and counts for
+/// nothing.
+fn not_read(timeline: &Timeline) -> String {
+    let Some(at) = &timeline.replay.not_read else {
+        return String::new();
+    };
+    format!(
+        " The block or event trigger at {}:{} may protect tables as well. It does not count here, \
+         because the files do not show for which tables it runs.",
+        at.file, at.line
+    )
 }
 
 fn disabled_sentence(name: &str, file: &str, line: usize) -> String {

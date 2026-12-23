@@ -8,7 +8,9 @@ use super::sql_quotes::{closing_paren, code_chars, quoted_end, strip_sql_comment
 
 #[derive(Debug, Clone)]
 pub(super) struct DoBlock {
-    /// The code in lower case on one line, with every quoted text.
+    /// The code as written, without its comments.
+    pub(super) body: String,
+    /// The same in lower case on one line, with every quoted text.
     pub(super) text: String,
     pub(super) statements: Vec<DoStatement>,
 }
@@ -20,22 +22,22 @@ pub(super) struct DoStatement {
     pub(super) text: String,
     /// The line in the block it starts on, from 0.
     pub(super) line: usize,
-    /// The conditions of every `if` around it, in lower case.
+    /// The conditions of every `if` around it, in lower case. Empty for one that compares a text in
+    /// upper case.
     conditions: Vec<String>,
     /// `for r in select ...` of every loop around it, in lower case.
     loops: Vec<String>,
-    /// A `continue` in one of the loops leaves some of its rows out.
-    skips: bool,
     /// Something else decides whether it runs, or undoes it: an `else`, a `case`, a handler for
-    /// errors, an `exit`, or a `return` before it.
+    /// errors, an `exit` or a `return` before it, or another path for a name without a schema.
     doubt: bool,
 }
 
 /// What a statement is about, for the question whether a condition in front of it is always true.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 struct Subject {
     /// The schema and name of the table or function, which exists when the block runs.
     name: Option<(String, String)>,
+    is_table: bool,
     /// The roles that a `REVOKE` names.
     roles: Vec<String>,
     /// The block stands in a Supabase project, whose databases all have the API's roles.
@@ -59,6 +61,9 @@ impl Subject {
             stmt.words(0, &["ALTER"])
                 .or_else(|| stmt.words(0, &["DROP"]))
         };
+        // `REVOKE ... ON name` is about a table.
+        let kinds: &[&[&str]] = &[&["FUNCTION"], &["PROCEDURE"], &["ROUTINE"]];
+        let is_table = at.is_some_and(|i| kinds.iter().all(|k| stmt.words(i, k).is_none()));
         for words in [
             &["FUNCTION"][..],
             &["PROCEDURE"],
@@ -74,20 +79,11 @@ impl Subject {
             name: at
                 .and_then(|i| parse_qualified_name(&raw, i))
                 .map(|(name, _)| name),
+            is_table,
             roles: from.map(|i| stmt.roles(i)).unwrap_or_default(),
             in_supabase,
         }
     }
-}
-
-/// How surely a statement built in a loop runs for the rows of its query.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Rows {
-    /// It may not run at all, or stops after some rows.
-    Unknown,
-    /// A condition asks something about the row.
-    Some,
-    All,
 }
 
 impl DoBlock {
@@ -110,6 +106,7 @@ impl DoBlock {
         Some(Self {
             text: one_line(&body),
             statements: Walk::default().through(&body),
+            body,
         })
     }
 }
@@ -176,68 +173,22 @@ impl DoStatement {
     /// Whether `text`, one of the statements that this one [runs](Self::runs), surely does, once.
     pub(super) fn surely_runs(&self, text: &str, in_supabase: bool) -> bool {
         let about = Subject::of(text, in_supabase);
-        !self.doubt
+        // `execute case when ... then '...' end` may run something else.
+        let is_whole = self.text == text || one_line(&code_only(&self.text)) == "execute";
+        is_whole
+            && !self.doubt
             && self.loops.is_empty()
             && self.conditions.iter().all(|c| is_always_true(c, &about))
+    }
+
+    pub(super) fn is_conditional(&self) -> bool {
+        !self.conditions.is_empty()
     }
 
     /// The query or list of the loop the statement stands in.
     pub(super) fn looped_over(&self) -> Option<&str> {
         self.loops.last().map(String::as_str)
     }
-
-    /// For how many rows of [`Self::looped_over`] the statement runs.
-    pub(super) fn rows(&self, in_supabase: bool) -> Rows {
-        let Some(header) = self.looped_over() else {
-            return Rows::Unknown;
-        };
-        let about = Subject {
-            in_supabase,
-            ..Subject::default()
-        };
-        let code = code_only(header);
-        let stops = ["limit", "offset", "fetch", "tablesample"];
-        let each = matches!(code.split(' ').next(), Some("for" | "foreach"));
-        let row = row_name(header);
-        if self.doubt || !each || stops.iter().any(|w| has_word(&code, w)) {
-            return Rows::Unknown;
-        }
-        let open = self
-            .conditions
-            .iter()
-            .filter(|c| !is_always_true(c, &about) && !asks_for_what_is_open(c, row));
-        let mut some = self.skips || self.loops.len() > 1;
-        for condition in open {
-            if !asks_for_the_row(condition, row) {
-                return Rows::Unknown;
-            }
-            some = true;
-        }
-        if some {
-            Rows::Some
-        } else {
-            Rows::All
-        }
-    }
-}
-
-/// The name that a loop gives to each row.
-fn row_name(header: &str) -> &str {
-    header.split(' ').nth(1).unwrap_or_default()
-}
-
-/// Whether a condition asks for the row alone and not for the database it runs in.
-fn asks_for_the_row(condition: &str, row: &str) -> bool {
-    has_word(&code_only(condition), row) && !condition.contains("current_")
-}
-
-/// `not r.rowsecurity`: true for every table that still needs the statement.
-fn asks_for_what_is_open(condition: &str, row: &str) -> bool {
-    let column = condition
-        .strip_prefix("not ")
-        .and_then(|rest| rest.strip_prefix(row))
-        .and_then(|rest| rest.strip_prefix('.'));
-    matches!(column, Some("rowsecurity" | "relrowsecurity"))
 }
 
 /// Whether a text that starts with `grant` names somebody after its last `to`.
@@ -246,22 +197,31 @@ fn ends_after_a_role(text: &str) -> bool {
     named.is_some_and(|role| !role.is_empty() && !role.ends_with(','))
 }
 
-/// Whether a loop over `header` may pick something from `schema`: a filter on the schema's name that
-/// leaves it out rules that out.
+/// The columns of the catalog that hold a schema, and those that hold the name of a table.
+const SCHEMA_COLUMNS: &[&str] = &["nspname", "schemaname", "table_schema", "routine_schema"];
+pub(super) const TABLE_COLUMNS: &[&str] = &["tablename", "table_name", "relname"];
+
+/// Whether a loop over `header` may pick something from `schema`.
 pub(super) fn may_pick_from(header: &str, schema: &str) -> bool {
-    let quoted = format!("'{schema}'");
+    may_pick(header, SCHEMA_COLUMNS, schema)
+}
+
+/// Whether a loop over `header` may pick a row with `value` in one of `columns`: only `=` or `in`
+/// with other texts rules that out.
+pub(super) fn may_pick(header: &str, columns: &[&str], value: &str) -> bool {
+    let quoted = format!("'{value}'");
+    let mut filters = columns
+        .iter()
+        .flat_map(|column| header.split(column).skip(1))
+        .map(str::trim_start)
+        .filter(|rest| rest.starts_with('=') || rest.starts_with("in "));
     header.contains(" or ")
-        || !["nspname", "schemaname", "table_schema", "routine_schema"]
-            .iter()
-            .flat_map(|column| header.split(column).skip(1))
-            .map(str::trim_start)
-            .filter(|rest| rest.starts_with('=') || rest.starts_with("in "))
-            .any(|rest| {
-                let ends = [" and ", " order by"];
-                let end = ends.iter().filter_map(|end| rest.find(end)).min();
-                let term = &rest[..end.unwrap_or(rest.len())];
-                term.contains('\'') && !term.contains(&quoted)
-            })
+        || !filters.any(|rest| {
+            let ends = [" and ", " order by"];
+            let end = ends.iter().filter_map(|end| rest.find(end)).min();
+            let term = &rest[..end.unwrap_or(rest.len())];
+            term.contains('\'') && !term.contains(&quoted)
+        })
 }
 
 /// The roles that stand for people outside.
@@ -330,11 +290,9 @@ struct Walk {
     /// The open parts with a number of their own.
     open: Vec<(usize, Frame)>,
     count: usize,
-    /// Parts in which nothing surely stays: a block with a handler, a loop that is left early.
+    /// Blocks in which nothing surely stays: those with a handler.
     spoiled: Vec<usize>,
-    /// Loops that leave some of their rows out.
-    skipping: Vec<usize>,
-    /// A `return` or a `rollback` came before.
+    /// An `exit`, a `return` or a `rollback` came before.
     ended: bool,
 }
 
@@ -342,11 +300,6 @@ impl Walk {
     fn push(&mut self, frame: Frame) {
         self.count += 1;
         self.open.push((self.count, frame));
-    }
-
-    fn spoil(&mut self, which: fn(&Frame) -> bool) {
-        let found = self.open.iter().filter(|(_, frame)| which(frame));
-        self.spoiled.extend(found.map(|(number, _)| *number));
     }
 
     fn through(mut self, body: &str) -> Vec<DoStatement> {
@@ -360,7 +313,6 @@ impl Walk {
                 line: piece.line - 1,
                 conditions: Vec::new(),
                 loops: Vec::new(),
-                skips: false,
                 doubt: self.ended,
             };
             for (_, frame) in &self.open {
@@ -373,44 +325,16 @@ impl Walk {
             }
             found.push((self.open.iter().map(|(n, _)| *n).collect(), statement));
         }
-        let (spoiled, skipping) = (&self.spoiled, &self.skipping);
+        let other_path = found.iter().any(|(_, s)| {
+            let text = s.text.to_ascii_lowercase();
+            text.contains("search_path") && !text.starts_with("alter ")
+        });
         let settled = found.into_iter().map(|(inside, mut statement)| {
-            statement.doubt |= inside.iter().any(|n| spoiled.contains(n));
-            statement.skips = inside.iter().any(|n| skipping.contains(n));
+            statement.doubt |= inside.iter().any(|n| self.spoiled.contains(n));
+            statement.doubt |= other_path && !statement.text.contains('.');
             statement
         });
         settled.collect()
-    }
-
-    /// `continue [when ...]`.
-    fn leave_row_out(&mut self, when: &str) {
-        let last = self
-            .open
-            .iter()
-            .rposition(|(_, f)| matches!(f, Frame::Loop(_)));
-        let Some(last) = last else {
-            return;
-        };
-        let (number, Frame::Loop(header)) = &self.open[last] else {
-            return;
-        };
-        let row = row_name(header);
-        let mut asks = vec![when.strip_prefix("when ").unwrap_or_default()];
-        for (_, frame) in &self.open[last..] {
-            match frame {
-                Frame::If(condition) => asks.push(condition),
-                Frame::Other => asks.push(""),
-                Frame::Block | Frame::Loop(_) => {}
-            }
-        }
-        if asks.len() > 1 && when.is_empty() {
-            asks.remove(0);
-        }
-        if asks.iter().all(|c| asks_for_the_row(c, row)) {
-            self.skipping.push(*number);
-        } else {
-            self.spoiled.push(*number);
-        }
     }
 
     /// Opens and closes what stands in front of the statement in `piece`, and gives the index at
@@ -451,7 +375,9 @@ impl Walk {
                         self.ended = true;
                         return Some(at);
                     };
-                    self.push(Frame::If(condition));
+                    let whole = quoted_texts(&piece[after..end]);
+                    let is_lower = whole.iter().all(|text| text.to_lowercase() == *text);
+                    self.push(Frame::If(if is_lower { condition } else { String::new() }));
                     at = end;
                 }
                 word @ ("elsif" | "elseif" | "else") => {
@@ -492,24 +418,16 @@ impl Walk {
                     self.open.pop();
                     return None;
                 }
-                "exit" => {
-                    self.spoil(|frame| matches!(frame, Frame::Loop(_)));
-                    return None;
-                }
-                "continue" => {
-                    self.leave_row_out(&one_line(&piece[after..]));
-                    return None;
-                }
-                "return" => {
-                    self.spoil(|frame| matches!(frame, Frame::Loop(_)));
+                "exit" | "return" | "rollback" => {
+                    // A `rollback` undoes what came before it, too.
+                    if &rest[..length] == "rollback" {
+                        self.spoiled
+                            .extend(self.open.iter().map(|(number, _)| *number));
+                    }
                     self.ended = true;
                     return None;
                 }
-                "rollback" => {
-                    self.spoil(|_| true);
-                    self.ended = true;
-                    return None;
-                }
+                "continue" => return None,
                 _ => return (!rest.is_empty()).then_some(at),
             }
         }
@@ -523,22 +441,22 @@ fn is_always_true(condition: &str, about: &Subject) -> bool {
     while closing_paren(condition.as_bytes(), 0) == Some(condition.len().saturating_sub(1)) {
         condition = condition[1..condition.len() - 1].trim();
     }
-    let (schema, own) = about.name.as_ref().map_or(("", ""), |(s, n)| (s, n));
-    let is_it = |name: &str| {
-        let name = name.replace('"', "");
-        !own.is_empty() && (name == own || name == format!("{schema}.{own}"))
+    let Some((schema, own)) = &about.name else {
+        return false;
     };
-    let looked_up = ["to_regclass(", "to_regproc(", "to_regprocedure("];
+    let quoted = |text: &str| {
+        let inside = text.trim().strip_prefix('\'')?.strip_suffix('\'')?;
+        (!inside.contains('\'')).then(|| inside.to_string())
+    };
+    let looked_up: &[&str] = if about.is_table {
+        &["to_regclass("]
+    } else {
+        &["to_regproc(", "to_regprocedure("]
+    };
     if let Some(rest) = looked_up.iter().find_map(|f| condition.strip_prefix(f)) {
-        let Some((argument, after)) = rest.split_once(") is not null") else {
-            return false;
-        };
-        let texts = quoted_texts(argument);
-        let [only] = texts.as_slice() else {
-            return false;
-        };
-        let plain = argument.starts_with('\'') && argument.ends_with('\'');
-        return after.is_empty() && plain && is_it(only.split('(').next().unwrap_or_default());
+        let name = rest.strip_suffix(") is not null").and_then(quoted);
+        let name = name.as_deref().and_then(|name| name.split('(').next());
+        return name == Some(own) || name == Some(&format!("{schema}.{own}"));
     }
     let Some(query) = condition.strip_prefix("exists").map(str::trim_start) else {
         return false;
@@ -546,65 +464,59 @@ fn is_always_true(condition: &str, about: &Subject) -> bool {
     if closing_paren(query.as_bytes(), 0) != Some(query.len().saturating_sub(1)) {
         return false;
     }
-    let query = &query[1..query.len() - 1];
-    let Some((from, terms)) = query
+    let Some((from, terms)) = query[1..query.len() - 1]
         .split_once(" from ")
         .and_then(|(_, rest)| rest.split_once(" where "))
     else {
         return false;
     };
-    let mut named = false;
-    asks_the_catalog(from)
-        && terms.split(" and ").all(|term| {
-            let Some((column, value)) = term.split_once('=') else {
-                return false;
-            };
-            let column = column.trim().rsplit('.').next().unwrap_or_default();
-            let value = value.trim();
-            let value = value.strip_suffix("::regnamespace").unwrap_or(value);
-            let Some(value) = value.strip_prefix('\'').and_then(|v| v.strip_suffix('\'')) else {
-                return false;
-            };
-            match column {
-                "proname" | "routine_name" | "tablename" | "table_name" | "relname" => {
-                    named = true;
-                    !own.is_empty() && value == own
-                }
-                "rolname" => {
-                    named = true;
-                    let platform = ["anon", "authenticated", "service_role"];
-                    let only = matches!(about.roles.as_slice(), [role] if role == value);
-                    only || (about.in_supabase && platform.contains(&value))
-                }
-                "nspname" | "schemaname" | "table_schema" | "routine_schema" | "pronamespace"
-                | "relnamespace" => value == schema,
-                "relkind" => value == "r",
-                "table_type" => value == "base table",
-                _ => false,
-            }
-        })
-        && named
+    // The columns that hold the schema and the name.
+    let (schema_column, name_column) = match catalog(from) {
+        Some("pg_roles") => ("", "rolname"),
+        Some("pg_tables") if about.is_table => ("schemaname", "tablename"),
+        Some("information_schema.tables") if about.is_table => ("table_schema", "table_name"),
+        Some("pg_proc") if !about.is_table => ("nspname", "proname"),
+        Some("information_schema.routines") if !about.is_table => {
+            ("routine_schema", "routine_name")
+        }
+        _ => return false,
+    };
+    terms.split(" and ").all(|term| {
+        let Some((column, value)) = term.split_once('=') else {
+            return false;
+        };
+        let column = column.trim().rsplit('.').next().unwrap_or_default();
+        let Some(value) = quoted(value) else {
+            return false;
+        };
+        if column == "rolname" && name_column == "rolname" {
+            let platform = ["anon", "authenticated", "service_role"];
+            let only = matches!(about.roles.as_slice(), [role] if *role == value);
+            only || (about.in_supabase && platform.contains(&value.as_str()))
+        } else {
+            (column == schema_column && value == *schema)
+                || (column == name_column && value == *own)
+        }
+    })
 }
 
-/// Whether `from` names only tables of the catalog, joined without a condition of their own.
-pub(super) fn asks_the_catalog(from: &str) -> bool {
-    const TABLES: &[&str] = &[
-        "pg_proc",
-        "pg_tables",
-        "pg_class",
-        "pg_namespace",
-        "pg_roles",
-        "information_schema.tables",
-        "information_schema.routines",
-    ];
-    !from.contains(['\'', '('])
-        && from
-            .split(" join ")
-            .flat_map(|part| part.split(','))
-            .all(|part| {
-                let table = part.split_whitespace().next().unwrap_or_default();
-                TABLES.contains(&table.strip_prefix("pg_catalog.").unwrap_or(table))
-            })
+/// The one table of the catalog that `from` names, with or without an alias. Functions may be joined
+/// with their schemas.
+fn catalog(from: &str) -> Option<&str> {
+    fn plain(table: &str) -> &str {
+        table.strip_prefix("pg_catalog.").unwrap_or(table)
+    }
+    let words: Vec<&str> = from.split(' ').collect();
+    match words.as_slice() {
+        [table] | [table, _] => Some(plain(table)),
+        [functions, f, "join", schemas, n, "on", left, "=", right] => {
+            let ids = [format!("{n}.oid"), format!("{f}.pronamespace")];
+            let joined = [*left, *right] == ids || [*right, *left] == ids;
+            let tables = (plain(functions), plain(schemas));
+            (tables == ("pg_proc", "pg_namespace") && joined).then_some("pg_proc")
+        }
+        _ => None,
+    }
 }
 
 /// The byte index of `word`, standing alone, in `code`.

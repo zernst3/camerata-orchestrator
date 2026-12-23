@@ -20,7 +20,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use super::caller_flow::{Caller, Flow};
 use super::do_block::{code_only, has_word, one_line, quoted_texts};
-use super::function_access::{input_parameters, split_at_commas, FunctionFacts, Reach, Unsure};
+use super::function_access::{input_parameters, split_at_commas, FunctionFacts, Reach};
 use super::splitter::{split_statements, SqlStatement};
 use super::sql_parse::{
     classify_statement, first_dollar_quote_start, match_kw_seq, parse_qualified_name, skip_ws,
@@ -484,11 +484,7 @@ pub(super) fn is_in_reach(facts: &FunctionFacts) -> bool {
 /// show it.
 pub(super) fn doubt_about_reach(facts: &FunctionFacts) -> Option<&'static str> {
     match facts.reach {
-        _ if facts.reach_unsure == Some(Unsure::Loop) => Some(
-            "A `DO` block takes the right to call away from functions it picks at run time, so check \
-             whether this one is among them.",
-        ),
-        _ if facts.reach_unsure == Some(Unsure::LooseFile) => Some(
+        _ if facts.reach_unsure => Some(
             "A `.sql` file outside the migrations takes the right to call it away, so check that this \
              file runs against the production database.",
         ),

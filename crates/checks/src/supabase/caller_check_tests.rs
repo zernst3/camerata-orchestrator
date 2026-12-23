@@ -316,7 +316,7 @@ fn a_revoke_from_public_alone_is_not_determined() {
 }
 
 #[test]
-fn a_revoke_in_a_block_counts() {
+fn a_revoke_in_a_block_counts_and_one_in_a_loop_does_not() {
     let plain = "do $$ begin if exists (select 1 from pg_roles where rolname = 'anon') then \
         revoke execute on function public.f(uuid) from public, anon, authenticated; \
         end if; end $$;";
@@ -329,8 +329,8 @@ fn a_revoke_in_a_block_counts() {
              end loop; end $$;"
         )
     };
-    assert_eq!(both(&loop_of("public"), &[]), ("review", "review"));
     for other in [
+        loop_of("public"),
         loop_of("private"),
         "do $$ begin revoke execute on function public.g(uuid) from public, anon, authenticated; end $$;".into(),
         "do $$ begin raise notice 'revoke execute on function public.f(uuid) from public, anon, authenticated'; end $$;".into(),

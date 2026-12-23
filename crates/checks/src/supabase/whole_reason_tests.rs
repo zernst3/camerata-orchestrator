@@ -535,13 +535,9 @@ fn a_loop_that_stops_early_or_may_not_run_protects_no_table() {
                 &format!("if current_setting('app.env') = 'test' then {each} end if;"),
             ),
         ),
+        ("whole", looped(query, each)),
     ];
     all(&PrivilegedFunctionNoAuthzChecker, "defect/high", &cases);
-    all(
-        &PrivilegedFunctionNoAuthzChecker,
-        "review/high",
-        &[("whole", looped(query, each))],
-    );
 }
 
 // ── Rights given back ──────────────────────────────────────────────────────────────────────

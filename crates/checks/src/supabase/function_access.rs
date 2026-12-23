@@ -54,13 +54,13 @@
 //!
 //! - `FOR ROLE` of `ALTER DEFAULT PRIVILEGES` is not matched against the role that runs the
 //!   migrations, which no file names: the revoke is taken to apply.
-//! - A loop in a `DO` block that takes the right away from functions it finds at run time is not
-//!   run: [`FunctionFacts::reach_unsure`] says so.
+//! - A loop in a `DO` block that takes the right away from functions it finds at run time, or fixes
+//!   their path, is not run and counts for nothing.
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::config::read_settings_in;
-use super::do_block::{literals, may_pick_from, DoBlock, DoStatement, Rows};
+use super::do_block::DoBlock;
 use super::harmless_types::is_harmless;
 use super::parameter_types::input_types;
 use super::replay_files::{
@@ -152,21 +152,10 @@ impl Reach {
     }
 }
 
-/// Why nobody can tell whether outsiders lost the right to call a function.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Unsure {
-    /// A block takes it away from functions it picks at run time.
-    Loop,
-    /// A file does that no tool is known to run.
-    LooseFile,
-}
-
 /// Whether a function has a `search_path` of its own.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Path {
     Fixed,
-    /// A block sets one for functions it picks at run time.
-    Unsure,
     Open,
 }
 
@@ -174,8 +163,9 @@ pub(super) enum Path {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct FunctionFacts {
     pub(super) reach: Reach,
-    /// What may take the right to call it away, so that `reach` may be too wide.
-    pub(super) reach_unsure: Option<Unsure>,
+    /// A file that no tool is known to run takes the right to call it away, so that `reach` may be
+    /// too wide.
+    pub(super) reach_unsure: bool,
     /// The files show an API on top of the database.
     pub(super) data_api: bool,
     /// Declared or altered to `SECURITY DEFINER`, and not back.
@@ -234,7 +224,8 @@ struct Function {
     path_by: Option<Place>,
     /// A plain statement in a `DO` block took the last right away.
     closed_by: Option<Place>,
-    rights_unsure: Option<Unsure>,
+    /// A file that no tool is known to run took a right away.
+    rights_unsure: bool,
     dropped: bool,
     /// Roles a statement gave the right to.
     granted: BTreeSet<String>,
@@ -266,7 +257,7 @@ struct Defaults {
 type Types = Option<Vec<String>>;
 
 /// A change of the rights on a function that no file has created yet.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 struct Held {
     types: Types,
     change: RightsChange,
@@ -585,7 +576,7 @@ impl FunctionAccess {
         }
     }
 
-    /// The statements of a `DO` block that change a function, and the loops that may change it.
+    /// The statements of a `DO` block that change a function.
     fn run_block(&mut self, definition: &SqlStatement) {
         const STARTS: &[&[&str]] = &[
             &["ALTER", "FUNCTION"],
@@ -606,14 +597,13 @@ impl FunctionAccess {
             for text in statement.grants(&block, &schemas) {
                 self.apply(&at_line(text, line));
             }
-            let runs = statement.runs(STARTS);
-            for text in &runs {
+            for text in &statement.runs(STARTS) {
                 self.now.stays = block_stays && statement.surely_runs(text, in_supabase);
+                // A condition that asks for the function is false when no file made it yet.
+                let held = statement.is_conditional().then(|| self.held.clone());
                 self.apply_in_block(&at_line(text.clone(), line));
+                self.held = held.unwrap_or_else(|| std::mem::take(&mut self.held));
                 self.now.stays = block_stays;
-            }
-            if runs.is_empty() && block_stays && self.now.in_series {
-                self.run_built(statement, in_supabase);
             }
         }
     }
@@ -639,29 +629,6 @@ impl FunctionAccess {
         let text = statement.text.to_ascii_lowercase();
         if text.starts_with("alter default") && self.now.surely_runs() {
             self.defaults.in_block = Some(place);
-        }
-    }
-
-    /// A statement that a loop builds for functions it picks at run time.
-    fn run_built(&mut self, statement: &DoStatement, in_supabase: bool) {
-        let texts = literals(&statement.text).join(" ").to_lowercase();
-        let sets_path = texts.contains("alter ") && texts.contains("search_path");
-        let kinds = ["function", "routine"];
-        let revokes = texts.contains("revoke ") && kinds.iter().any(|kind| texts.contains(kind));
-        if !(sets_path || revokes) || statement.rows(in_supabase) == Rows::Unknown {
-            return;
-        }
-        let header = statement.looped_over().unwrap_or_default();
-        for f in self.functions.iter_mut().filter(|f| !f.dropped) {
-            if !may_pick_from(header, &f.name.0) {
-                continue;
-            }
-            if sets_path && f.path == Path::Open {
-                f.path = Path::Unsure;
-            }
-            if revokes {
-                f.rights_unsure = Some(Unsure::Loop);
-            }
         }
     }
 
@@ -710,7 +677,7 @@ impl FunctionAccess {
             if one.loose {
                 // Nobody knows whether it ran before or after this.
                 for i in self.meant(&name, types) {
-                    self.functions[i].rights_unsure = Some(Unsure::LooseFile);
+                    self.functions[i].rights_unsure = true;
                 }
             } else if one.change.grant || (known.is_none() && replaces.is_some()) {
                 // A revoke before a plain `CREATE FUNCTION` was about a function that is gone.
@@ -742,7 +709,7 @@ impl FunctionAccess {
             path: Path::Open,
             path_by: None,
             closed_by: self.defaults.in_block.clone(),
-            rights_unsure: None,
+            rights_unsure: false,
             dropped: false,
             granted,
             default_right: self.defaults.public,
@@ -812,9 +779,8 @@ impl FunctionAccess {
             return;
         }
         let mut options = Options::read(&stmt.raw[after..]);
-        // `"$user"` stands for whoever runs it, which is no schema that somebody chose.
         let text: String = stmt.raw[after..].iter().collect();
-        if options.path == Some(Path::Fixed) && text.contains("$user") {
+        if options.path == Some(Path::Fixed) && !fixes_the_path(&text) {
             options.path = Some(Path::Open);
         }
         for i in meant {
@@ -965,7 +931,7 @@ impl FunctionAccess {
         if change.grant || self.now.closes(f) {
             f.change(change);
         } else if self.now.stays {
-            f.rights_unsure = Some(Unsure::LooseFile);
+            f.rights_unsure = true;
         }
     }
 }
@@ -1043,6 +1009,24 @@ impl Options {
         }
         found
     }
+}
+
+/// Whether an `ALTER FUNCTION` ends with a path that is a plain list of schemas: not `"$user"`,
+/// which is whoever runs it, not `FROM CURRENT`, and `pg_temp`, where everybody can create, only at
+/// the end.
+fn fixes_the_path(options: &str) -> bool {
+    let lower = options.to_lowercase();
+    let value = lower.rsplit("search_path").next().unwrap_or_default();
+    let value = value.trim_start_matches('"').trim_start();
+    let Some(value) = value.strip_prefix('=').or_else(|| value.strip_prefix("to")) else {
+        return false;
+    };
+    let names = value.trim_end_matches(';').split(',').map(str::trim);
+    let names: Vec<&str> = names.map(|name| name.trim_matches(['\'', '"'])).collect();
+    let plain = |name: &&str| name.chars().all(|c| c.is_alphanumeric() || c == '_');
+    let temp = names.iter().position(|name| *name == "pg_temp");
+    let only_empty = names.len() == 1 || !names.contains(&"");
+    names.iter().all(plain) && only_empty && temp.is_none_or(|at| at > 0 && at + 1 == names.len())
 }
 
 /// A statement that a block runs, with the line it stands on.
