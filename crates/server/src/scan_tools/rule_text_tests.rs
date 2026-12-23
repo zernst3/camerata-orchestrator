@@ -103,13 +103,14 @@ fn ruff_rows_on_correct_code_are_left_out_or_held_and_the_fault_stays() {
         ],
     );
     let rows = parse_ruff_json("me/app", &json).unwrap();
-    // Hints and handlers may go; the two security rows on correct code are held.
+    // Hints and handlers may go. The address of a public page is held as correct; a statement of
+    // fixed parts is asserted, because nothing shows what is put into its text later.
     assert_eq!(
         fitted(dir.path(), rows),
         [
             ("S105".to_string(), 7, true),
             ("S105".to_string(), 8, false),
-            ("S608".to_string(), 9, true),
+            ("S608".to_string(), 9, false),
         ]
     );
 }
