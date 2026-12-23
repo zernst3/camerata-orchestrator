@@ -1,6 +1,5 @@
 //! `SUPABASE-KEY-SERVICE-ROLE-CLIENT-1` against its own text: what it calls correct is held for a
-//! reviewer with the reason, a name that only server files read weighs less, and look-alikes of
-//! each still fire with full weight.
+//! reviewer with the reason, and look-alikes of each still fire.
 
 use super::service_role_client_checker::SupabaseServiceRoleClientChecker;
 use crate::arch_checker::{ArchChecker, ArchViolation, RepoView, ViolationGrade};
@@ -68,29 +67,6 @@ fn another_key_or_another_file_is_no_demo() {
 }
 
 #[test]
-fn the_role_of_another_service_is_held() {
-    for name in [
-        "NEXT_PUBLIC_AWS_SERVICE_ROLE_ARN",
-        "VITE_IAM_SERVICE_ROLE",
-        "VITE_ECS_SERVICE_ROLE_ARN",
-    ] {
-        let line = format!("{name}=arn\n");
-        assert_eq!(said(&[(".env", &line)]), "held", "{name}");
-    }
-    for line in [
-        "NEXT_PUBLIC_SERVICE_ROLE_KEY=\n",
-        "NEXT_PUBLIC_SUPABASE_AWS_SERVICE_ROLE_KEY=\n",
-        "VITE_WARNING_SERVICE_ROLE=\n",
-    ] {
-        assert_eq!(said(&[(".env", line)]), "critical", "{line}");
-    }
-    // The value is the key, whatever the name says.
-    let key = camerata_secrets::fixtures::jwt(Some("service_role"));
-    let line = format!("VITE_AWS_SERVICE_ROLE_ARN={key}\n");
-    assert_eq!(said(&[(".env", &line)]), "critical");
-}
-
-#[test]
 fn a_comment_behind_the_code_is_no_setting() {
     for line in [
         "export default { env: {} }; // never put NEXT_PUBLIC_SUPABASE_SERVICE_ROLE_KEY here",
@@ -112,66 +88,45 @@ fn a_comment_behind_the_code_is_no_setting() {
 }
 
 #[test]
-fn a_name_that_only_server_files_read_weighs_less_and_says_so() {
+fn a_reader_on_the_server_says_nothing_about_the_browser() {
     let env = format!("{NAME}=\n");
-    let read = format!("const key = process.env.{NAME};\n");
-    let deno = format!("const key = Deno.env.get('{NAME}');\n");
-    for path in [
-        "app/api/users/route.ts",
-        "src/app/(shop)/api/route.js",
-        "pages/api/users.ts",
-        "supabase/functions/sync/index.ts",
-        "scripts/seed.ts",
+    let answer =
+        format!("export const GET = () => Response.json({{ key: process.env.{NAME} }});\n");
+    let script = format!("writeFileSync('public/env.js', `window.k='${{process.env.{NAME}}}'`);\n");
+    let read = format!("import 'server-only';\nconst key = process.env.{NAME};\n");
+    for (path, text) in [
+        ("app/api/key/route.ts", &answer),
+        ("scripts/env.ts", &script),
+        ("src/lib/admin.ts", &read),
+        ("supabase/functions/sync/index.ts", &read),
     ] {
-        let files = [(".env", env.as_str()), (path, read.as_str())];
-        assert_eq!(said(&files), "high", "{path}");
-        let message = &check(&files)[0].message;
-        assert!(message.contains("Only server files read"), "{message}");
-        assert!(!message.contains("already exposed"), "{message}");
+        let files = [(".env", env.as_str()), (path, text.as_str())];
+        assert_eq!(said(&files), "critical", "{path}");
     }
-    let marked = format!("import 'server-only';\n{read}");
+    // Nuxt and SvelteKit send every such variable to the browser under another name or as a whole.
+    let nuxt = "NUXT_PUBLIC_SUPABASE_SERVICE_ROLE_KEY=\n";
+    let page = "const key = useRuntimeConfig().public.supabaseServiceRoleKey;\n";
+    let seed = "const key = process.env.NUXT_PUBLIC_SUPABASE_SERVICE_ROLE_KEY;\n";
     let files = [
-        (".env", env.as_str()),
-        ("src/lib/admin.ts", marked.as_str()),
+        (".env", nuxt),
+        ("scripts/seed.ts", seed),
+        ("pages/index.vue", page),
     ];
-    assert_eq!(said(&files), "high");
-    let files = [
-        (".env", env.as_str()),
-        ("supabase/functions/a/index.ts", deno.as_str()),
-    ];
-    assert_eq!(said(&files), "high");
+    assert_eq!(said(&files), "critical");
 }
 
 #[test]
-fn a_name_that_a_browser_file_may_read_keeps_its_weight() {
-    let env = format!("{NAME}=\n");
-    let read = format!("const key = process.env.{NAME};\n");
-    let route = ("app/api/users/route.ts", read.as_str());
-    let commented = format!("// import 'server-only';\n{read}");
-    let whole = "console.log(import.meta.env);\n";
-    let by_key = "const v = process.env[name];\n";
-    let setting = format!("export default {{ env: {{ {NAME}: '' }} }};\n");
-    for (path, text) in [
-        ("components/admin.tsx", read.as_str()),
-        ("src/lib/supabase.ts", &read),
-        ("src/lib/admin.server.ts", &read),
-        ("app/page.tsx", &read),
-        ("src/lib/admin.ts", &commented),
-        ("src/debug.ts", whole),
-        ("src/env.js", by_key),
-        ("src/routes/+page.svelte", &read),
-        ("next.config.js", &setting),
+fn a_word_for_a_cloud_in_the_name_does_not_say_what_the_value_is() {
+    for line in [
+        "NEXT_PUBLIC_K8S_SERVICE_ROLE_KEY=\n",
+        "VITE_GCP_SERVICE_ROLE_KEY=${KEY}\n",
+        "VITE_AWS_SB_SERVICE_ROLE_KEY=changeme\n",
+        "NEXT_PUBLIC_AWS_SERVICE_ROLE_ARN=arn\n",
+        "VITE_ECS_SERVICE_ROLE_ARN=\n",
+        "VITE_SERVICE_ROLE_KEY=x # arn:aws:iam::1:role/build\n",
     ] {
-        let files = [(".env", env.as_str()), route, (path, text)];
-        let found = check(&files);
-        assert!(found.iter().all(|v| v.severity == "critical"), "{path}");
+        assert_eq!(said(&[(".env", line)]), "critical", "{line}");
     }
-    // Nothing reads it: the code does not show who will. A comment reads nothing.
-    assert_eq!(said(&[(".env", &env)]), "critical");
-    let comment = format!("// {NAME}\n");
-    let files = [
-        (".env", env.as_str()),
-        ("app/api/users/route.ts", comment.as_str()),
-    ];
-    assert_eq!(said(&files), "critical");
+    let role = "VITE_BUILD_SERVICE_ROLE=arn:aws:iam::123456789012:role/build\n";
+    assert_eq!(said(&[(".env", role)]), "held");
 }

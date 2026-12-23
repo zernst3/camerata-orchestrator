@@ -128,13 +128,10 @@ fn a_do_block_that_switches_it_on_counts() {
          where schemaname = 'public' loop \
          execute format('alter table public.%I enable row level security', r.tablename); \
          end loop; end $$;",
-        "do $$ declare r record; begin for r in select table_name from information_schema.tables \
-         where table_schema = 'public' and table_type = 'BASE TABLE' loop \
-         execute 'alter table public.' || quote_ident(r.table_name) || ' enable row level security'; \
-         end loop; end $$;",
         "do $$ declare r record; begin for r in select tablename from pg_tables \
          where schemaname = 'public' and tablename in ('notes', 'tags') loop \
-         execute format('alter table %I enable row level security', r.tablename); end loop; end $$;",
+         execute format('alter table public.%I enable row level security;', r.tablename); \
+         end loop; end; $$;",
     ] {
         assert_eq!(notes(&format!("{NOTES}{block}")), "held", "{block}");
     }
@@ -145,8 +142,15 @@ fn a_do_block_that_switches_it_on_counts() {
 }
 
 #[test]
-fn a_do_block_that_may_or_may_not_reach_the_table_is_for_a_reviewer() {
+fn a_loop_in_another_form_protects_no_table_and_is_named() {
     for block in [
+        "do $$ declare r record; begin for r in select table_name from information_schema.tables \
+         where table_schema = 'public' and table_type = 'BASE TABLE' loop \
+         execute 'alter table public.' || quote_ident(r.table_name) || ' enable row level security'; \
+         end loop; end $$;",
+        "do $$ declare r record; begin for r in select tablename from pg_tables \
+         where schemaname = 'public' and tablename in ('notes', 'tags') loop \
+         execute format('alter table %I enable row level security', r.tablename); end loop; end $$;",
         "do $$ declare r record; begin for r in select tablename from pg_tables \
          where schemaname = 'public' and tablename not like 'x%' loop \
          execute format('alter table public.%I enable row level security', r.tablename); \
@@ -160,8 +164,46 @@ fn a_do_block_that_may_or_may_not_reach_the_table_is_for_a_reviewer() {
          execute format('alter table public.%I enable row level security', r.tablename); \
          end loop; end $$;",
     ] {
-        assert_eq!(notes(&format!("{NOTES}{block}")), "review", "{block}");
+        let sql = format!("{NOTES}{block}");
+        assert_eq!(notes(&sql), "critical", "{block}");
+        let message = &check(&[(MIGRATION, &sql)])[0].message;
+        assert!(message.contains("The block or event trigger at"), "{message}");
     }
+}
+
+#[test]
+fn a_block_that_may_switch_it_off_is_for_a_reviewer() {
+    let on = "alter table public.notes enable row level security;\n";
+    let policy = "create policy p on public.notes for select using (true);\n";
+    let off = |header: &str| {
+        format!(
+            "{NOTES}{on}{policy}do $$ declare r record; t text; begin for {header} loop execute \
+             format('alter table public.%I disable row level security', r.tablename); end loop; \
+             end $$;"
+        )
+    };
+    for sql in [
+        off("r in select tablename from pg_tables where schemaname = 'public'"),
+        off("r in select tablename from pg_tables where tablename like 'n%'"),
+        format!(
+            "{NOTES}{on}{policy}do $$ begin if current_setting('app.env') = 'dev' then \
+             alter table public.notes disable row level security; end if; end $$;"
+        ),
+    ] {
+        assert_eq!(notes(&sql), "review", "{sql}");
+        assert_eq!(notes(&format!("{sql}{on}")), "quiet", "{sql}");
+    }
+    for sql in [
+        off("r in select tablename from pg_tables where schemaname = 'app'"),
+        off("r in select tablename from pg_tables where tablename in ('tags')"),
+    ] {
+        assert_eq!(notes(&sql), "quiet", "{sql}");
+    }
+    // Only a block switched it on.
+    let by_block = format!("{NOTES}do $$ begin {on} end $$;\n");
+    let maybe = "do $$ begin if current_user = 'ci' then alter table public.notes disable row \
+        level security; end if; end $$;";
+    assert_eq!(notes(&format!("{by_block}{maybe}")), "critical");
 }
 
 #[test]
@@ -224,8 +266,12 @@ const TRIGGER: &str = "create event trigger ensure_rls on ddl_command_end \
     when tag in ('CREATE TABLE', 'CREATE TABLE AS') execute function rls_auto_enable();\n";
 
 #[test]
-fn an_event_trigger_protects_the_tables_made_after_it() {
-    assert_eq!(notes(&format!("{AUTO}{TRIGGER}{NOTES}")), "held");
+fn an_event_trigger_is_named_and_protects_no_table_for_sure() {
+    let sql = format!("{AUTO}{TRIGGER}{NOTES}");
+    assert_eq!(notes(&sql), "critical");
+    let message = &check(&[(MIGRATION, &sql)])[0].message;
+    let place = format!("The block or event trigger at {MIGRATION}:1 may protect tables");
+    assert!(message.contains(&place), "{message}");
 }
 
 #[test]
@@ -270,35 +316,18 @@ fn an_event_trigger_that_does_not_reach_the_table_changes_nothing() {
 // ── The ORM's schema ────────────────────────────────────────────────────────────────────────
 
 #[test]
-fn row_level_security_in_the_drizzle_schema_counts() {
-    for schema in [
-        "export const notes = pgTable('notes', { id: uuid('id') }).enableRLS();",
-        "export const notes = pgTable(\"notes\", {\n  id: uuid(\"id\").default(sql`f()`),\n}, (t) => [index('i').on(t.id)])\n  .enableRLS();",
-        "export const notes = pgTable('notes', { id: uuid('id') }, () => [pgPolicy('own', { for: 'select' })]);",
-        "export const notes = pgTable.withRLS('notes', { id: uuid('id') });",
-    ] {
-        let files = [(MIGRATION, NOTES), ("src/db/schema.ts", schema)];
-        assert_eq!(said(&files, RULE_RLS_ENABLED, "public.notes"), "held", "{schema}");
+fn a_schema_in_code_switches_nothing_on() {
+    // A migration that was made from it holds the statement. Without one nothing shows that the
+    // database has it.
+    let on = "export const notes = pgTable('notes', { id: uuid('id') }).enableRLS();";
+    for path in ["src/db/schema.ts", "drizzle/schema.ts"] {
+        let files = [(MIGRATION, NOTES), (path, on)];
+        assert_eq!(
+            said(&files, RULE_RLS_ENABLED, "public.notes"),
+            "critical",
+            "{path}"
+        );
     }
-}
-
-#[test]
-fn a_drizzle_schema_that_does_not_protect_the_table_changes_nothing() {
-    for schema in [
-        "export const notes = pgTable('notes', { id: uuid('id') });",
-        "export const notes = pgTable('notes', { id: uuid('id') }); // .enableRLS()",
-        "export const notes = pgTable('notes', { id: uuid('id') });\nexport const tags = pgTable('tags', {}).enableRLS();",
-        "// export const notes = pgTable('notes', {}).enableRLS();",
-        "export const notes = app.table('notes', { id: uuid('id') }).enableRLS();",
-    ] {
-        let files = [(MIGRATION, NOTES), ("src/db/schema.ts", schema)];
-        assert_eq!(said(&files, RULE_RLS_ENABLED, "public.notes"), "critical", "{schema}");
-    }
-    // A migration that switches it off comes after the schema.
-    let off = format!("{NOTES}alter table public.notes disable row level security;");
-    let on = "export const notes = pgTable('notes', {}).enableRLS();";
-    let files = [(MIGRATION, off.as_str()), ("src/db/schema.ts", on)];
-    assert_eq!(said(&files, RULE_RLS_ENABLED, "public.notes"), "critical");
 }
 
 // ── Files that never run in production ──────────────────────────────────────────────────────
@@ -373,10 +402,9 @@ fn migrations_numbered_without_zeros_run_in_the_order_of_their_numbers() {
 }
 
 #[test]
-fn an_enable_statement_outside_the_migrations_is_for_a_reviewer() {
+fn an_enable_statement_outside_the_migrations_protects_no_table() {
     let files = [(MIGRATION, NOTES), ("db/policies.sql", ON)];
-    assert_eq!(said(&files, RULE_RLS_ENABLED, "public.notes"), "review");
-    // Not from a test, and not for another table.
+    assert_eq!(said(&files, RULE_RLS_ENABLED, "public.notes"), "critical");
     let files = [(MIGRATION, NOTES), ("supabase/tests/notes.sql", ON)];
     assert_eq!(said(&files, RULE_RLS_ENABLED, "public.notes"), "critical");
     let other = ON.replace("notes", "tags");
@@ -662,17 +690,26 @@ fn a_table_nobody_outside_reaches_needs_no_policy() {
 #[test]
 fn a_policy_written_in_a_do_block_is_a_policy() {
     for block in [
+        "do $$ begin create policy p on public.notes for select using (true); end $$;",
+        "do $$ begin execute 'create policy p on public.notes for select using (true)'; end $$;",
+    ] {
+        let granted = format!("{LOCKED}grant select on public.notes to anon;{block}");
+        assert_eq!(no_policy(&granted), "held", "{block}");
+        let dropped = "do $$ begin if current_user = 'x' then drop policy p on public.notes; \
+            end if; end $$;";
+        assert_eq!(
+            no_policy(&format!("{granted}{dropped}")),
+            "medium",
+            "{block}"
+        );
+    }
+    // Under a condition, for another table, in a loop, or only in a message, it is none.
+    for block in [
         "do $$ begin if not exists (select 1 from pg_policies where policyname = 'p') then \
          create policy p on public.notes for select using (true); end if; end $$;",
         "do $$ declare t text; begin foreach t in array array['notes'] loop \
          execute format('create policy p on public.%I for select using (true)', t); \
          end loop; end $$;",
-    ] {
-        let granted = format!("{LOCKED}grant select on public.notes to anon;{block}");
-        assert_eq!(no_policy(&granted), "held", "{block}");
-    }
-    // For another table, or only in a message, it is none.
-    for block in [
         "do $$ begin create policy p on public.tags for select using (true); end $$;",
         "do $$ begin raise notice 'create policy p on public.notes using (true)'; end $$;",
         "do $$ declare t text; begin foreach t in array array['tags'] loop \

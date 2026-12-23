@@ -1,52 +1,34 @@
 //! The statements that change the protection of a table without naming Row Level Security for it:
-//! rights, a move to another schema, `DO` blocks and event triggers. The timeline replays them
-//! between the plain statements, in the same order.
+//! rights, a move to another schema and `DO` blocks. The timeline replays them between the plain
+//! statements, in the same order. An event trigger protects no table here: which tables it reaches
+//! depends on more than its text.
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::do_block::Rows;
 use super::function_access::Stmt;
-use super::rls_blocks::{AutoEnable, Block, Does, Reach, Step};
+use super::rls_blocks::{Block, Step};
 use super::splitter::SqlStatement;
-use super::sql_parse::{contains_kw_seq, parse_ident, parse_qualified_name, skip_ws, ParsedStmt};
+use super::sql_parse::{parse_ident, parse_qualified_name, skip_ws, ParsedStmt};
 use super::table_rights::RightsReplay;
 use super::timeline::{
-    apply_statement, Location, PolicyRecord, ProtectionEvent, ProtectionKind, TableState, Timeline,
+    apply_statement, Location, ProtectionEvent, ProtectionKind, TableState, Timeline,
 };
 
 /// What a table made from now on starts with.
 #[derive(Debug, Clone, Default)]
 pub(super) struct Replay {
     pub(super) rights: RightsReplay,
-    /// Functions that switch Row Level Security on for the table an event is about.
-    functions: BTreeMap<(String, String), AutoEnable>,
-    /// Event triggers by name: the function each calls, and whether it is switched on.
-    triggers: BTreeMap<String, ((String, String), bool)>,
+    /// The first block or event trigger that switches Row Level Security on or writes a policy, and
+    /// that isn't read in full. A finding names it.
+    pub(super) not_read: Option<Location>,
 }
 
 impl Replay {
-    /// A table that a `CREATE TABLE` makes: the rights it starts with, and what an event trigger
-    /// does to it.
-    /// `is_new`: no `IF NOT EXISTS` leaves an older table in place.
+    /// A table that a `CREATE TABLE` makes. `is_new`: no `IF NOT EXISTS` leaves an older table in
+    /// place.
     pub(super) fn on_new_table(&mut self, state: &mut TableState, is_new: bool) {
         let name = (state.schema.clone(), state.table.clone());
         state.rights = self.rights.of_new_table(&name, is_new);
-        let reach = self
-            .triggers
-            .values()
-            .filter(|(_, on)| *on)
-            .filter_map(|(function, _)| self.functions.get(function))
-            .map(|f| f.reaches(&state.schema));
-        for reach in reach {
-            match reach {
-                Reach::Sure => {
-                    state.rls_enabled = true;
-                    state.rls_by = Some(state.created_at.clone());
-                }
-                Reach::Unsure => state.rls_unsure = Some(state.created_at.clone()),
-                Reach::No => {}
-            }
-        }
     }
 
     /// A table that another statement names first.
@@ -132,11 +114,13 @@ impl Timeline {
             || first(&["ALTER", "GROUP"]).is_some()
         {
             self.change_rights(&stmt, closes, &at(0));
-        } else if !closes {
-            // The rest moves or drops tables, or switches Row Level Security on for new ones.
-            if first(&["CREATE"]).is_none() {
-                self.event_trigger(&stmt, start, &definition.text);
+        } else if first(&["CREATE"]).is_some() {
+            let lower = definition.text.to_lowercase();
+            if lower.contains("event_trigger") && lower.contains("enable row level security") {
+                self.replay.not_read.get_or_insert_with(|| at(0));
             }
+        } else if !closes {
+            // The rest moves or drops tables.
         } else if let Some(i) = first(&["ALTER", "TABLE"]) {
             self.move_table(&stmt, i);
         } else if let Some(i) = first(&["DROP", "SCHEMA"]) {
@@ -144,8 +128,6 @@ impl Timeline {
             let schemas = stmt.names(i).0;
             self.tables
                 .retain(|(schema, _), _| !schemas.contains(schema));
-        } else {
-            self.event_trigger(&stmt, start, &definition.text);
         }
     }
 
@@ -173,52 +155,6 @@ impl Timeline {
         }
     }
 
-    /// `CREATE FUNCTION` that returns `event_trigger`, and `CREATE`, `ALTER` and `DROP EVENT
-    /// TRIGGER`.
-    fn event_trigger(&mut self, stmt: &Stmt<'_>, start: usize, text: &str) {
-        let replay = &mut self.replay;
-        if let Some(i) = stmt.words(start, &["CREATE", "EVENT", "TRIGGER"]) {
-            let Some((name, after)) = parse_ident(stmt.raw, i) else {
-                return;
-            };
-            let calls = (after..stmt.raw.len()).find_map(|i| {
-                stmt.words(i, &["EXECUTE", "FUNCTION"])
-                    .or_else(|| stmt.words(i, &["EXECUTE", "PROCEDURE"]))
-            });
-            let function = calls.and_then(|i| parse_qualified_name(stmt.raw, i));
-            let after_ddl = contains_kw_seq(stmt.upper, &["ON", "DDL_COMMAND_END"]);
-            let lower = text.to_lowercase();
-            let for_tables = !lower.contains(" tag in") || lower.contains("'create table'");
-            if let Some((function, _)) = function.filter(|_| after_ddl && for_tables) {
-                replay.triggers.insert(name, (function, true));
-            }
-        } else if let Some(i) = stmt.words(start, &["DROP", "EVENT", "TRIGGER"]) {
-            let i = stmt.words(i, &["IF", "EXISTS"]).unwrap_or(i);
-            if let Some((name, _)) = parse_ident(stmt.raw, i) {
-                replay.triggers.remove(&name);
-            }
-        } else if let Some(i) = stmt.words(start, &["ALTER", "EVENT", "TRIGGER"]) {
-            if let Some((name, after)) = parse_ident(stmt.raw, i) {
-                if let Some((_, on)) = replay.triggers.get_mut(&name) {
-                    let disable = stmt.words(after, &["DISABLE"]).is_some();
-                    let enable = stmt.words(after, &["ENABLE"]).is_some();
-                    *on = !disable && (*on || enable);
-                }
-            }
-        } else if let Some(i) = stmt.words(start, &["CREATE"]) {
-            let i = stmt.words(i, &["OR", "REPLACE"]).unwrap_or(i);
-            let name = stmt
-                .words(i, &["FUNCTION"])
-                .and_then(|i| parse_qualified_name(stmt.raw, i));
-            if let Some((name, _)) = name {
-                match AutoEnable::read(text) {
-                    Some(function) => replay.functions.insert(name, function),
-                    None => replay.functions.remove(&name),
-                };
-            }
-        }
-    }
-
     fn run_block(&mut self, block: &Block, closes: bool, at: impl Fn(usize) -> Location) {
         for step in &block.steps {
             match step {
@@ -234,26 +170,30 @@ impl Timeline {
                     };
                     self.change_rights(&stmt, closes, &at(*line));
                 }
-                Step::Built {
-                    does,
-                    schema,
-                    header,
-                    rows,
-                    line,
-                } => {
-                    if *does == Does::Enable && (*rows == Rows::Unknown || !closes) {
-                        continue;
+                Step::EnableEach(tables) if closes => {
+                    let all = self.tables.iter_mut();
+                    for (_, state) in all.filter(|(name, _)| tables.holds(&name.0, &name.1)) {
+                        state.rls_maybe_off = None;
+                        if !state.rls_enabled {
+                            state.rls_enabled = true;
+                            state.rls_unsure = None;
+                            state.rls_established_at = Some(at(0));
+                            state.rls_by = Some(at(0));
+                        }
                     }
+                }
+                Step::EnableEach(_) => {}
+                Step::MayDisable(statement) => {
                     for (name, state) in &mut self.tables {
-                        let reach = block.reaches(header, schema.as_deref(), &name.0, &name.1);
-                        let reach = match reach {
-                            Reach::Sure if *rows != Rows::All => Reach::Unsure,
-                            reach => reach,
-                        };
-                        change(state, *does, reach, &at(*line));
+                        if block.may_reach(statement, &name.0, &name.1) {
+                            state.may_be_off(&at(statement.line));
+                        }
                     }
                 }
             }
+        }
+        if block.not_read {
+            self.replay.not_read.get_or_insert_with(|| at(0));
         }
     }
 
@@ -265,75 +205,55 @@ impl Timeline {
             | ParsedStmt::DropPolicy { schema, table, .. } => (schema, table),
             _ => return,
         };
-        let name = (schema.clone(), table.clone());
-        let Some(state) = self.tables.get_mut(&name) else {
+        let Some(state) = self.tables.get_mut(&(schema.clone(), table.clone())) else {
+            return;
+        };
+        if !sure {
+            match stmt {
+                ParsedStmt::AlterRls { enabled: false, .. } => state.may_be_off(at),
+                ParsedStmt::DropPolicy { name, .. } if state.policies_by_block.contains(name) => {
+                    state.policies.retain(|p| p.name != *name);
+                }
+                _ => {}
+            }
+            return;
+        }
+        // What a plain statement set already stays with that statement.
+        let kept = match stmt {
+            ParsedStmt::AlterRls { enabled: true, .. } => {
+                state.rls_enabled && state.rls_by.is_none()
+            }
+            ParsedStmt::CreatePolicy { name, .. } => {
+                let plain = !state.policies_by_block.contains(name);
+                plain && state.policies.iter().any(|p| p.name == *name)
+            }
+            _ => false,
+        };
+        if kept {
+            state.rls_maybe_off = None;
+            return;
+        }
+        apply_statement(self, &at.file, at.line, stmt.clone());
+        let Some(state) = self.tables.get_mut(&(schema.clone(), table.clone())) else {
             return;
         };
         match stmt {
-            ParsedStmt::AlterRls { enabled, .. } if !sure => {
-                if state.rls_enabled && !enabled {
-                    state.rls_enabled = false;
-                    state.rls_unsure = Some(at.clone());
-                }
-            }
-            ParsedStmt::DropPolicy { .. } if !sure => state.policies_unsure = true,
-            _ => {
-                let on = state.rls_enabled && state.rls_by.is_none();
-                let written = |name: &str| {
-                    let plain = state.policies.iter().filter(|p| p.name == name);
-                    plain.count() > 0 && !state.policies_by_block.iter().any(|p| p == name)
-                };
-                let kept = match stmt {
-                    ParsedStmt::AlterRls { enabled: true, .. } => on,
-                    ParsedStmt::CreatePolicy { name, .. } => written(name),
-                    _ => false,
-                };
-                apply_statement(self, &at.file, at.line, stmt.clone());
-                if kept {
-                    return;
-                }
-                let Some(state) = self.tables.get_mut(&name) else {
-                    return;
-                };
-                match stmt {
-                    ParsedStmt::AlterRls { enabled: true, .. } => state.rls_by = Some(at.clone()),
-                    ParsedStmt::CreatePolicy { name, .. } => {
-                        state.policies_by_block.push(name.clone());
-                    }
-                    _ => {}
-                }
-            }
+            ParsedStmt::AlterRls { enabled: true, .. } => state.rls_by = Some(at.clone()),
+            ParsedStmt::CreatePolicy { name, .. } => state.policies_by_block.push(name.clone()),
+            _ => {}
         }
     }
 }
 
-fn change(state: &mut TableState, does: Does, reach: Reach, at: &Location) {
-    match (does, reach) {
-        (_, Reach::No) => {}
-        (Does::Enable, Reach::Sure) if state.rls_enabled => {}
-        (Does::Enable, Reach::Sure) => {
-            state.rls_enabled = true;
-            state.rls_unsure = None;
-            state.rls_established_at = Some(at.clone());
-            state.rls_by = Some(at.clone());
+impl TableState {
+    /// A statement at `at` may switch Row Level Security off. What only a block switched on is as
+    /// good as off then.
+    fn may_be_off(&mut self, at: &Location) {
+        if self.rls_by.take().is_some() {
+            self.rls_enabled = false;
+        } else if self.rls_enabled {
+            self.rls_maybe_off = Some(at.clone());
         }
-        (Does::Enable, Reach::Unsure) if state.rls_enabled => {}
-        // A loop that switches it off may be a step of a bigger change, so it is asked about.
-        (Does::Enable, Reach::Unsure) | (Does::Disable, _) => {
-            if does == Does::Enable || state.rls_enabled {
-                state.rls_enabled = false;
-                state.rls_unsure = Some(at.clone());
-            }
-        }
-        (Does::AddPolicy, Reach::Sure) => {
-            let name = "a policy written in a loop".to_string();
-            state.policies_by_block.push(name.clone());
-            state.policies.push(PolicyRecord {
-                name,
-                established_at: at.clone(),
-            });
-        }
-        (Does::AddPolicy, Reach::Unsure) => state.policies_unsure = true,
     }
 }
 

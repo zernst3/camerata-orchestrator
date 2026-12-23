@@ -157,7 +157,7 @@ fn a_setting_inside_the_body_or_a_text_is_no_setting_of_the_function() {
 }
 
 #[test]
-fn a_loop_over_the_functions_is_for_a_reviewer() {
+fn a_loop_over_the_functions_fixes_no_path() {
     let block = |filter: &str| {
         format!(
             "{OPEN}do $$ declare r record; begin for r in select p.oid::regprocedure as f from \
@@ -168,15 +168,9 @@ fn a_loop_over_the_functions_is_for_a_reviewer() {
     };
     assert_eq!(
         said(&block("n.nspname = 'public' and p.prosecdef")),
-        "review"
+        "defect"
     );
     assert_eq!(said(&block("n.nspname = 'private'")), "defect");
-    let before = block("n.nspname = 'public'").replace(OPEN, "") + OPEN;
-    assert_eq!(
-        said(&before),
-        "defect",
-        "the loop ran before the function was made"
-    );
 }
 
 #[test]

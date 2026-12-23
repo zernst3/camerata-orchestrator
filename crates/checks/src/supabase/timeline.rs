@@ -107,13 +107,11 @@ pub struct TableState {
     pub created_at: Location,
     /// What `anon`, `authenticated` and `public` may do with the table.
     pub rights: TableRights,
-    /// A statement that may switch protection on or off for this table, when only a run can tell.
-    /// `rls_enabled` is `false` then.
+    /// A statement in a file that may not run switches protection on. `rls_enabled` is `false` then.
     pub rls_unsure: Option<Location>,
-    /// Something may have written a policy that is not in `policies`.
-    pub policies_unsure: bool,
-    /// What switched Row Level Security on when that was no plain statement: a `DO` block or an
-    /// event trigger, and where it stands.
+    /// A statement in a block may switch it off. `rls_enabled` is `true` then.
+    pub rls_maybe_off: Option<Location>,
+    /// The `DO` block that switched Row Level Security on, when that was no plain statement.
     pub rls_by: Option<Location>,
     /// The policies that a `DO` block wrote, by name.
     pub policies_by_block: Vec<String>,
@@ -132,7 +130,7 @@ impl TableState {
             created_at: at,
             rights: TableRights::default(),
             rls_unsure: None,
-            policies_unsure: false,
+            rls_maybe_off: None,
             rls_by: None,
             policies_by_block: Vec::new(),
         }
@@ -164,7 +162,7 @@ pub struct Timeline {
     /// D4 wrong-table re-enable narrative needs: "what happened right after THIS statement, in
     /// this SAME file?" See [`find_wrong_table_reenable`].
     pub events_by_file: BTreeMap<String, Vec<ProtectionEvent>>,
-    /// The event triggers in force and the rights a new table starts with.
+    /// The rights a new table starts with, and what the replay did not read.
     pub(super) replay: Replay,
 }
 
@@ -465,6 +463,7 @@ pub(super) fn apply_statement(timeline: &mut Timeline, file: &str, line: usize, 
             });
             entry.rls_enabled = enabled;
             entry.rls_unsure = None;
+            entry.rls_maybe_off = None;
             entry.rls_by = None;
             entry.rls_established_at = Some(loc());
         }

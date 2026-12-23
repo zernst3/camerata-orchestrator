@@ -12,17 +12,19 @@
 //! 2. `anon`, `authenticated` or `public` can call it ([`super::function_access`]).
 //! 3. Its body writes nothing (the write rule covers that) and compares something with one of the
 //!    function's own parameters.
-//! 4. Nothing in it, or in a function of the repository it calls, checks the caller
-//!    ([`super::caller_check`]).
+//! 4. Nothing in it checks the caller ([`super::caller_check`]).
 //!
 //! It is a defect only when something shows that the rows are private: the filter or the selected
 //! columns name a person or a customer, the table's name does, or its own policy asks who the caller
-//! is. Otherwise a reviewer decides, and so for rows that look published and for what the rule's text
-//! calls correct for a reason outside the function ([`correct_because`]).
+//! is. Otherwise a reviewer decides, and so for what the rule's text calls correct for a reason outside
+//! the function ([`correct_because`]). A column named `published` is no such reason: it may be about
+//! another table or only about some columns.
+
+use std::collections::BTreeSet;
 
 use super::caller_check::{
-    correct_because, doubt_about_reach, held, is_in_reach, parse_routine, Callees, Check, Routine,
-    Surroundings,
+    correct_because, doubt_about_reach, held, is_in_reach, parse_routine, private_tables, Callees,
+    Check, Routine,
 };
 use super::function_access::{
     functions_of, without_repeats, FunctionFacts, UndoFiles, FUNCTION_RULE_GLOBS,
@@ -109,7 +111,7 @@ impl ArchChecker for CrossTenantDefinerReadChecker {
     fn check(&self, repo: &RepoView<'_>) -> Vec<ArchViolation> {
         let functions = functions_of(repo, parse_routine, UndoFiles::Skip);
         let callees = Callees::of(&functions);
-        let around = Surroundings::read(repo.files);
+        let private = private_tables(repo.files);
         let found = functions
             .iter()
             .filter(|(f, facts)| {
@@ -121,38 +123,30 @@ impl ArchChecker for CrossTenantDefinerReadChecker {
             .filter_map(|(f, facts)| {
                 let check = f.check(&callees);
                 (check != Check::Found)
-                    .then(|| (facts.side.is_some(), finding(f, facts, &check, &around)))
+                    .then(|| (facts.side.is_some(), finding(f, facts, &check, &private)))
             });
         without_repeats(found.collect())
     }
 }
 
 /// Whether something in the function or around its tables shows that the rows are private.
-fn shows_private_rows(f: &Routine, around: &Surroundings) -> bool {
+fn shows_private_rows(f: &Routine, private: &BTreeSet<String>) -> bool {
     let any = |name: &String, parts: &[&str]| parts.iter().any(|part| name.contains(part));
     let tables = f.tables_read();
     f.filters().iter().any(|column| any(column, WHOSE))
         || f.holds_word(PRIVATE_COLUMNS)
         || tables
             .iter()
-            .any(|t| any(t, PRIVATE_TABLES) || around.private_tables.contains(t))
+            .any(|t| any(t, PRIVATE_TABLES) || private.contains(t))
 }
 
 fn finding(
     f: &Routine,
     facts: &FunctionFacts,
     check: &Check,
-    around: &Surroundings,
+    private: &BTreeSet<String>,
 ) -> ArchViolation {
-    let correct = correct_because(facts, around).or_else(|| match check {
-        Check::Elsewhere(why) => Some(why.clone()),
-        _ if facts.returns_nothing => Some("it returns nothing".to_string()),
-        _ if facts.returns_boolean && around.in_policies.contains(&facts.name.1) => {
-            Some("it only answers yes or no, and an access policy calls it".to_string())
-        }
-        _ => None,
-    });
-    let doubt = if let Some(why) = correct {
+    let doubt = if let Some(why) = correct_because(facts) {
         Some(held(&why))
     } else if let Check::Perhaps(why) = check {
         Some(format!("{why}, so check whether that guards the rows."))
@@ -162,20 +156,19 @@ fn finding(
              whether the answer itself gives something away."
                 .to_string(),
         )
-    } else if f.shows_published_rows() {
+    } else if !shows_private_rows(f, private) {
         Some(
-            "Its query asks for published rows alone, so they may be public. Check \
-             that every row it returns is one that the app shows to everyone."
-                .to_string(),
-        )
-    } else if !shows_private_rows(f, around) {
-        Some(
-            "The code does not show whether these rows are private. Rows that the app shows to \
-             everyone need no check of the caller."
+            "No name of a table or column that this check knows says that these rows are private. Rows \
+             that the app shows to everyone need no check of the caller, so check what they hold."
                 .to_string(),
         )
     } else {
         doubt_about_reach(facts).map(str::to_string)
+    };
+    let reads = if facts.returns_nothing {
+        "looks something up"
+    } else {
+        "returns what it finds"
     };
     let (schema, function) = &facts.name;
     let name = if schema == "public" {
@@ -185,7 +178,6 @@ fn finding(
     };
     let checks = match check {
         Check::Perhaps(_) => "and its body shows no certain check of the caller",
-        Check::Elsewhere(_) => "and its own body shows no `auth.uid()` or role check",
         _ => "but its body never checks who the caller is",
     };
     ArchViolation {
@@ -201,8 +193,7 @@ fn finding(
         severity: SEVERITY_HIGH,
         message: format!(
             "One of your database functions ({name}) is `SECURITY DEFINER` (bypasses Row Level \
-             Security regardless of caller) and returns what it finds for a value its caller sends, \
-             {checks}. {reach} {doubt} For private rows this is CWE-639 (Authorization Bypass Through \
+             Security regardless of caller) and {reads} for a value its caller sends, {checks}. {reach} {doubt} For private rows this is CWE-639 (Authorization Bypass Through \
              User-Controlled Key): whoever sends another id reads another customer's data. Defined at \
              {}:{}. Fix: put the check in the query (`... and owner_id = (select auth.uid())`, or a \
              join with the caller's memberships), or before it in a form that also refuses a visitor \

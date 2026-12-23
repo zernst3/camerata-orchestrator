@@ -9,8 +9,8 @@ use super::search_path_checker::SupabaseFnSearchPathChecker;
 use super::service_role_client_checker::SupabaseServiceRoleClientChecker;
 use crate::arch_checker::{ArchChecker, RepoView, ViolationGrade};
 
-const MIGRATION: &str = "supabase/migrations/20240101000000_init.sql";
-const LATER: &str = "supabase/migrations/20240201000000_later.sql";
+pub(super) const MIGRATION: &str = "supabase/migrations/20240101000000_init.sql";
+pub(super) const LATER: &str = "supabase/migrations/20240201000000_later.sql";
 
 type Files<'a> = &'a [(&'a str, &'a str)];
 
@@ -47,7 +47,7 @@ fn said(checker: &dyn ArchChecker, files: Files<'_>) -> String {
 }
 
 /// Every sample in `cases` gets `expected`. All that do not are named at once.
-fn all(checker: &dyn ArchChecker, expected: &str, cases: &[(&str, String)]) {
+pub(super) fn all(checker: &dyn ArchChecker, expected: &str, cases: &[(&str, String)]) {
     let cases: Vec<(&str, Vec<(&str, &str)>)> = cases
         .iter()
         .map(|(name, sql)| (*name, vec![(MIGRATION, sql.as_str())]))
@@ -55,7 +55,11 @@ fn all(checker: &dyn ArchChecker, expected: &str, cases: &[(&str, String)]) {
     all_files(checker, expected, &cases);
 }
 
-fn all_files(checker: &dyn ArchChecker, expected: &str, cases: &[(&str, Vec<(&str, &str)>)]) {
+pub(super) fn all_files(
+    checker: &dyn ArchChecker,
+    expected: &str,
+    cases: &[(&str, Vec<(&str, &str)>)],
+) {
     let wrong: Vec<String> = cases
         .iter()
         .map(|(name, files)| (name, said(checker, files)))
@@ -66,17 +70,18 @@ fn all_files(checker: &dyn ArchChecker, expected: &str, cases: &[(&str, Vec<(&st
 }
 
 /// Deletes any order its caller names.
-const REMOVE: &str =
+pub(super) const REMOVE: &str =
     "create function public.remove_order(p_id uuid) returns void language plpgsql \
                       security definer set search_path = '' as $$ begin delete from public.orders \
                       where id = p_id; end; $$;\n";
 /// Finds its tables through the path of its caller.
-const LOOSE: &str = "create function public.tidy(p text) returns void language plpgsql security \
+pub(super) const LOOSE: &str =
+    "create function public.tidy(p text) returns void language plpgsql security \
                      definer as $$ begin perform 1; end; $$;\n";
-const BIKES: &str = "create table public.bikes (id uuid primary key, rider uuid);\n";
+pub(super) const BIKES: &str = "create table public.bikes (id uuid primary key, rider uuid);\n";
 
 /// `security definer` with `body` for `public.act(<parameters>)`.
-fn act(parameters: &str, returns: &str, body: &str) -> String {
+pub(super) fn act(parameters: &str, returns: &str, body: &str) -> String {
     format!(
         "create function public.act({parameters}) returns {returns} language plpgsql security \
          definer set search_path = '' as $$ {body} $$;\n"
@@ -85,7 +90,7 @@ fn act(parameters: &str, returns: &str, body: &str) -> String {
 
 // ── The schema `public` is no word about who sees a row ────────────────────────────────────
 
-fn read(query: &str) -> String {
+pub(super) fn read(query: &str) -> String {
     format!(
         "create function public.act(p_id uuid) returns setof record language sql security definer \
          set search_path = '' as $$ {query} $$;\ngrant execute on function public.act(uuid) to \
@@ -94,7 +99,7 @@ fn read(query: &str) -> String {
 }
 
 #[test]
-fn the_name_of_a_schema_says_nothing_about_its_rows() {
+fn the_name_of_a_schema_or_a_column_says_nothing_about_its_rows() {
     let cases = [
         ("plain", "select iban, salary from public.staff where staff_id = p_id"),
         ("quoted", "select * from \"public\".\"invoices\" where org_id = p_id"),
@@ -530,13 +535,9 @@ fn a_loop_that_stops_early_or_may_not_run_protects_no_table() {
                 &format!("if current_setting('app.env') = 'test' then {each} end if;"),
             ),
         ),
+        ("whole", looped(query, each)),
     ];
     all(&PrivilegedFunctionNoAuthzChecker, "defect/high", &cases);
-    all(
-        &PrivilegedFunctionNoAuthzChecker,
-        "review/high",
-        &[("whole", looped(query, each))],
-    );
 }
 
 // ── Rights given back ──────────────────────────────────────────────────────────────────────
@@ -609,6 +610,7 @@ fn rights_on_a_table_that_come_back_are_there() {
         .collect();
     all(&SupabaseRlsChecker, "defect/critical", &cases);
     let more = [
+        ("a role that may have members", "grant all on public.bikes to web_user;"),
         ("reads on all tables", "grant select on all tables in schema public to anon;"),
         ("reads on all tables, in a block", "do $$ begin grant select on all tables in schema public to anon; end $$;"),
         ("a loop", "do $$ declare r record; begin for r in select tablename from pg_tables loop execute format('grant all on public.%I to anon', r.tablename); end loop; end $$;"),
@@ -618,10 +620,6 @@ fn rights_on_a_table_that_come_back_are_there() {
     all(&SupabaseRlsChecker, "defect/critical", &more);
     let held = [
         ("nobody", ""),
-        (
-            "a role nobody has",
-            "grant all on public.bikes to web_user;",
-        ),
         (
             "the server's role",
             "grant all on public.bikes to service_role;",
@@ -635,53 +633,6 @@ fn rights_on_a_table_that_come_back_are_there() {
         "review/critical",
         &[("this table, to read", shown)],
     );
-}
-
-#[test]
-fn the_schema_of_another_app_switches_nothing_on() {
-    let on = "export const bikes = pgTable('bikes', { id: uuid('id') }).enableRLS();\n";
-    let off = "export const bikes = pgTable('bikes', { id: uuid('id') });\n";
-    let web = "apps/web/supabase/migrations/20240101000000_init.sql";
-    for (files, expected) in [
-        (
-            vec![(MIGRATION, BIKES), ("apps/other/schema.ts", on)],
-            "defect/critical",
-        ),
-        (
-            vec![(MIGRATION, BIKES), ("packages/shop/src/schema.ts", on)],
-            "defect/critical",
-        ),
-        (
-            vec![(MIGRATION, BIKES), ("examples/demo/schema.ts", on)],
-            "defect/critical",
-        ),
-        (
-            vec![(web, BIKES), ("apps/other/src/schema.ts", on)],
-            "defect/critical",
-        ),
-        (
-            vec![(web, BIKES), ("src/db/schema.ts", on)],
-            "defect/critical",
-        ),
-        (
-            vec![
-                (MIGRATION, BIKES),
-                ("src/db/schema.ts", on),
-                ("src/db/old.ts", off),
-            ],
-            "defect/critical",
-        ),
-        (
-            vec![(MIGRATION, BIKES), ("src/db/schema.ts", on)],
-            "held/critical",
-        ),
-        (
-            vec![(web, BIKES), ("apps/web/src/db/schema.ts", on)],
-            "held/critical",
-        ),
-    ] {
-        assert_eq!(said(&SupabaseRlsChecker, &files), expected, "{files:?}");
-    }
 }
 
 // ── What a called function does ────────────────────────────────────────────────────────────
@@ -723,7 +674,17 @@ fn a_called_function_that_only_names_the_caller_checks_nothing() {
         let body = body.replace('S', "delete from public.orders where id = p_id;");
         (name, format!("{helper}\n{}", act("p_id uuid", "void", &format!("begin {body} end"))))
     });
-    all(&PrivilegedFunctionNoAuthzChecker, "held/high", &checks);
+    // Whom the other function refuses is not read. Only a name like a check makes it a question.
+    all(
+        &PrivilegedFunctionNoAuthzChecker,
+        "review/high",
+        &checks[..1],
+    );
+    all(
+        &PrivilegedFunctionNoAuthzChecker,
+        "defect/high",
+        &checks[1..],
+    );
 }
 
 #[test]
@@ -815,7 +776,7 @@ fn a_function_that_only_names_the_caller_itself_is_not_quiet() {
 // ── The smaller guesses ────────────────────────────────────────────────────────────────────
 
 #[test]
-fn a_gift_is_no_counter_and_no_form() {
+fn a_gift_a_counter_and_a_form_are_writes_like_any_other() {
     let bodies = [
         "update public.wallets set coins = coins + 1000 where id = p_id;",
         "update public.players set lives = lives + 1 where id = p_id;",
@@ -835,7 +796,7 @@ fn a_gift_is_no_counter_and_no_form() {
         "insert into public.votes(choice) values (p_id);",
     ]
     .map(|body| (body, act("p_id uuid", "void", &format!("begin {body} end"))));
-    all(&PrivilegedFunctionNoAuthzChecker, "review/high", &bodies);
+    all(&PrivilegedFunctionNoAuthzChecker, "defect/high", &bodies);
 }
 
 #[test]
@@ -861,7 +822,7 @@ fn a_grant_to_authenticated_shows_supabase() {
 }
 
 #[test]
-fn a_folder_of_scripts_in_the_app_is_for_the_browser() {
+fn the_folder_of_the_file_that_reads_a_key_changes_nothing() {
     let env = (".env", "NEXT_PUBLIC_SUPABASE_SERVICE_ROLE_KEY=abc\n");
     let vite = (".env", "VITE_SUPABASE_SERVICE_ROLE_KEY=abc\n");
     let read = "const k = process.env.NEXT_PUBLIC_SUPABASE_SERVICE_ROLE_KEY;\n";
@@ -874,6 +835,10 @@ fn a_folder_of_scripts_in_the_app_is_for_the_browser() {
         "app/scripts/main.ts",
         "apps/web/src/scripts/main.ts",
         "apps/web/public/scripts/main.js",
+        "scripts/seed.ts",
+        "apps/web/scripts/seed.ts",
+        "app/api/x/route.ts",
+        "src/pages/api/x.ts",
     ] {
         cases.push((path, vec![env, (path, read)]));
     }
@@ -895,18 +860,6 @@ fn a_folder_of_scripts_in_the_app_is_for_the_browser() {
         vec![env, ("scripts/key.ts", read), app],
     ));
     all_files(&SupabaseServiceRoleClientChecker, "defect/critical", &cases);
-    for path in [
-        "scripts/seed.ts",
-        "apps/web/scripts/seed.ts",
-        "app/api/x/route.ts",
-        "src/pages/api/x.ts",
-    ] {
-        assert_eq!(
-            said(&SupabaseServiceRoleClientChecker, &[env, (path, read)]),
-            "defect/high",
-            "{path}"
-        );
-    }
 }
 
 #[test]

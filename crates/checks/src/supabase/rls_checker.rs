@@ -11,10 +11,10 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use super::caller_check::held;
 use super::config::{read_settings_in, Settings, Unreadable};
-use super::drizzle;
 use super::function_access::{has_data_api, side_reason};
 use super::replay_files::{by_series, describes_the_database, run_order};
 use super::rls_replay::switched_off_at;
+use super::role_members::other_ways;
 use super::table_rights::Outside;
 use super::timeline::{
     find_wrong_table_reenable, is_platform_managed_schema, replay, Location, PolicyRecord,
@@ -121,7 +121,6 @@ fn judge(repo: &RepoView<'_>, sql: &[&File], undo: bool) -> Vec<ArchViolation> {
         .filter(|f| project_of(&f.0).is_none())
         .copied()
         .collect();
-    let enabled = protected(&replay(&outside, undo));
 
     // The exposure-scoped rules read the settings NEAREST each Supabase project's migrations,
     // so a project in a subfolder (`apps/web/supabase/`) is read with its own config, not the
@@ -156,11 +155,11 @@ fn judge(repo: &RepoView<'_>, sql: &[&File], undo: bool) -> Vec<ArchViolation> {
         };
         let mut files = in_folder("migrations");
         files.extend(in_folder("schemas"));
-        let timeline = replay(&files, undo);
-        let orm = drizzle::tables_with_rls(repo.files, dir.trim_end_matches("supabase/"));
+        let mut timeline = replay(&files, undo);
+        timeline.replay.rights.other_ways = other_ways(&files, &outside);
         violations.extend(settings_not_read(&settings));
         for state in timeline.tables.values() {
-            violations.extend(check_table(state, &settings, &timeline, &orm, &enabled));
+            violations.extend(check_table(state, &settings, &timeline));
             violations.extend(check_no_policy(state, &settings, &timeline));
         }
         protected_in_a_project.extend(protected(&timeline));
@@ -172,7 +171,8 @@ fn judge(repo: &RepoView<'_>, sql: &[&File], undo: bool) -> Vec<ArchViolation> {
     let data_api = has_data_api(repo.files);
     let mut disabled = Vec::new();
     for files in by_series(sql) {
-        let whole = replay(&files, undo);
+        let mut whole = replay(&files, undo);
+        whole.replay.rights.other_ways = other_ways(&files, &[]);
         for state in whole.tables.values() {
             let name = (state.schema.clone(), state.table.clone());
             let again = protected_in_a_project.contains(&name);
@@ -413,9 +413,37 @@ fn platform_table(state: &TableState, at: &Location) -> ArchViolation {
     }
 }
 
+/// A table that a plain statement protects and a block may open again.
+fn maybe_off(state: &TableState, by: &Location) -> ArchViolation {
+    let shown = display_name(&state.schema, &state.table);
+    ArchViolation {
+        grade: ViolationGrade::Review,
+        rule_id: RULE_RLS_ENABLED.to_string(),
+        file: by.file.clone(),
+        line: by.line,
+        object: Some(object_of(state)),
+        severity: SEVERITY_CRITICAL,
+        message: format!(
+            "The migrations switch Row Level Security on for {shown}, and the block at {}:{} may \
+             switch it off again: under a condition, or for tables it picks at run time. Check \
+             whether it reaches this table and whether a later statement repairs that. \
+             {HONESTY_CAVEAT}",
+            by.file, by.line
+        ),
+    }
+}
+
+/// Whether people outside may have rights on the table through a role that the files don't account
+/// for. What `anon` and `authenticated` lost says nothing then.
+fn has_another_way(state: &TableState, timeline: &Timeline) -> bool {
+    timeline.replay.rights.other_ways || state.rights.held_by_another_role()
+}
+
 /// Why nobody outside reaches the table, whatever its Row Level Security says.
 fn out_of_reach(state: &TableState, timeline: &Timeline) -> Option<&'static str> {
-    if timeline.replay.rights.is_closed(&state.schema) {
+    if has_another_way(state, timeline) {
+        None
+    } else if timeline.replay.rights.is_closed(&state.schema) {
         Some("the migrations take the right to use its schema away from the API roles")
     } else if state.rights.outside() == Outside::Nothing {
         Some("the migrations leave the API roles no rights on it")
@@ -432,20 +460,17 @@ fn check_table(
     state: &TableState,
     settings: &Settings,
     timeline: &Timeline,
-    orm: &BTreeSet<String>,
-    enabled: &BTreeSet<Name>,
 ) -> Option<ArchViolation> {
     let at = state.rls_established_at.as_ref();
     let place = at.unwrap_or(&state.created_at);
     let hold =
         |severity, why: &str| Some(held_table(state, RULE_RLS_ENABLED, severity, place, why));
     if state.rls_enabled {
-        let by = state.rls_by.as_ref()?;
-        let why = format!(
-            "the block or event trigger that reaches it switches it on ({}:{})",
-            by.file, by.line
-        );
-        return hold(SEVERITY_CRITICAL, &why);
+        if let Some(by) = &state.rls_by {
+            let why = format!("the block at {}:{} switches it on", by.file, by.line);
+            return hold(SEVERITY_CRITICAL, &why);
+        }
+        return state.rls_maybe_off.as_ref().map(|by| maybe_off(state, by));
     }
     let switched_off = at.is_some_and(|at| switched_off_at(&timeline.events_by_file, state, at));
     if is_platform_owned(state) && !switched_off {
@@ -491,20 +516,15 @@ fn check_table(
         return hold(severity, why);
     }
     let outside = state.rights.outside();
-    let name = (state.schema.clone(), state.table.clone());
-    // A migration that switches it off runs after the ORM's schema.
-    let in_orm = state.schema == "public" && orm.contains(&state.table);
-    if in_orm && !switched_off && state.rls_unsure.is_none() {
-        return hold(severity, "the Drizzle schema switches it on");
-    }
+    let another_way = has_another_way(state, timeline);
 
     // What the files leave open. The first one is enough to ask instead of asserting.
     let doubt = if let Served::Unknown(why) = served {
         Some(why)
     } else if let Some(at) = &state.rls_unsure {
         Some(format!(
-            "The block at {}:{} may switch it on, but only for some tables or under a condition, so \
-             check that it reaches this one.",
+            "The statement at {}:{} switches it on, in a file that no migration tool is known to run, \
+             so check that it ran.",
             at.file, at.line
         ))
     } else if !state.repo_created && !switched_off {
@@ -513,19 +533,15 @@ fn check_table(
              Security on from the start, so check the table itself."
                 .to_string(),
         )
-    } else if enabled.contains(&name) {
-        Some(
-            "A `.sql` file outside the migrations switches it on, so check that this file runs \
-             against the production database."
-                .to_string(),
-        )
-    } else if outside == Outside::ReadOnly && !is_platform_owned(state) {
+    } else if another_way || is_platform_owned(state) {
+        None
+    } else if outside == Outside::ReadOnly {
         Some(
             "The API roles can only read it here, which is correct when every row is public. Check \
              that it holds nothing private."
                 .to_string(),
         )
-    } else if outside == Outside::NotShown && !is_platform_owned(state) {
+    } else if outside == Outside::NotShown {
         Some(
             "The API roles get rights on a new table by default only in the schema `public`. This one \
              was made in another schema, and no migration here gives them any. Check the rights."
@@ -562,14 +578,20 @@ fn check_table(
         disabled_sentence(&shown, file, line)
     } else {
         format!(
-            "Your {shown} table has no Row Level Security. Nothing in the migration history switches \
-             it on (last relevant statement: {file}:{line})."
+            "Your {shown} table has no Row Level Security. No plain statement in the migration \
+             history switches it on (last relevant statement: {file}:{line})."
         )
     };
     message.push_str(&narrative);
+    message.push_str(&not_read(timeline));
     message.push(' ');
     match &doubt {
         Some(why) => message.push_str(why),
+        None if another_way && outside != Outside::Change => message.push_str(
+            "The files limit what `anon` and `authenticated` may do with it, but they also make, use or \
+             give rights to another role, or give rights in a file beside the migrations. So they do \
+             not show that people outside can't read or change every row.",
+        ),
         None => message.push_str(
             "The API roles can reach the table, so anyone with your public API key, which ships in \
              your frontend, or anyone who signs in can read or change every row.",
@@ -628,7 +650,7 @@ fn check_no_policy(
     let given = state
         .rights
         .given_by_name()
-        .filter(|_| !state.policies_unsure && matches!(served, Served::Yes));
+        .filter(|_| matches!(served, Served::Yes));
     let (grade, says) = match given {
         Some(given) => (
             ViolationGrade::Defect,
@@ -656,11 +678,26 @@ fn check_no_policy(
         object: Some(object_of(state)),
         severity: SEVERITY_MEDIUM,
         message: format!(
-            "{name} has Row Level Security on (since {}:{}) and no policy anywhere in the migration \
-             history. {says} {HONESTY_CAVEAT}",
-            at.file, at.line
+            "{name} has Row Level Security on (since {}:{}) and no policy in a plain statement of the \
+             migration history.{} {says} {HONESTY_CAVEAT}",
+            at.file,
+            at.line,
+            not_read(timeline)
         ),
     })
+}
+
+/// What a finding says about a block or an event trigger that may protect a table and counts for
+/// nothing.
+fn not_read(timeline: &Timeline) -> String {
+    let Some(at) = &timeline.replay.not_read else {
+        return String::new();
+    };
+    format!(
+        " The block or event trigger at {}:{} may protect tables as well. It does not count here, \
+         because the files do not show for which tables it runs.",
+        at.file, at.line
+    )
 }
 
 fn disabled_sentence(name: &str, file: &str, line: usize) -> String {
@@ -737,7 +774,7 @@ fn check_disabled_not_restored(
              database, such as PostgREST or Hasura. Nothing in the files shows one, and a server that \
              filters the rows itself needs no Row Level Security.",
         )
-    } else if outside != Outside::Change {
+    } else if outside != Outside::Change && !has_another_way(state, timeline) {
         Some(
             "The files do not show that people outside may change this table, so check its rights.",
         )

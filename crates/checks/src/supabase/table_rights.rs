@@ -20,6 +20,8 @@ use super::timeline::Location;
 const API_ROLES: &[&str] = &["anon", "authenticated"];
 const OUTSIDE: &[&str] = &["anon", "authenticated", "public"];
 const SERVER: &str = "service_role";
+/// The migrations run as this role, so it owns what they make.
+const OWNER: &str = "postgres";
 
 const READ: u8 = 1;
 const CHANGE: u8 = 2 | 4 | 8;
@@ -72,6 +74,13 @@ impl TableRights {
         } else {
             Outside::NotShown
         }
+    }
+
+    /// Whether a role that no Supabase project has by itself holds a right on it. The files do not
+    /// show who may act as that role.
+    pub(super) fn held_by_another_role(&self) -> bool {
+        let mut held = self.held.iter().filter(|(_, verbs)| **verbs != 0);
+        held.any(|(role, _)| !is_known(role) && role != OWNER)
     }
 
     /// `roles`: every role whose rights people outside have.
@@ -142,6 +151,10 @@ pub struct RightsReplay {
     by_schema: BTreeMap<String, BTreeMap<String, u8>>,
     /// Schemas by the roles that lost `USAGE` on them.
     closed: BTreeMap<String, BTreeSet<String>>,
+    /// Schemas that another role than the known ones may use.
+    shared: BTreeSet<String>,
+    /// The files leave open who has the rights of a role ([`super::role_members::other_ways`]).
+    pub(super) other_ways: bool,
     held: BTreeMap<Name, Vec<(Change, Location)>>,
     roles: Roles,
 }
@@ -179,7 +192,10 @@ impl RightsReplay {
 
     /// Whether nobody outside may use anything in `schema`.
     pub(super) fn is_closed(&self, schema: &str) -> bool {
-        let lost = self.closed.get(schema);
+        let lost = self
+            .closed
+            .get(schema)
+            .filter(|_| !self.shared.contains(schema));
         lost.is_some_and(|roles| OUTSIDE.iter().all(|role| roles.contains(*role)))
     }
 
@@ -207,8 +223,15 @@ impl RightsReplay {
             return;
         };
         if let Some(i) = stmt.words(i, &["SCHEMA"]) {
+            let uses = (start..i).any(|i| {
+                let word = |word| stmt.words(i, &[word]).is_some();
+                word("USAGE") || word("ALL")
+            });
             let (schemas, i) = stmt.names(i);
-            for role in roles(stmt, i, grant) {
+            for role in roles(stmt, i, grant).into_iter().filter(|_| uses) {
+                if grant && !is_known(&role) && role != OWNER {
+                    self.shared.extend(schemas.iter().cloned());
+                }
                 for schema in &schemas {
                     let lost = self.closed.entry(schema.clone()).or_default();
                     if grant {
@@ -250,20 +273,20 @@ impl RightsReplay {
         let for_role = stmt
             .words(i, &["FOR", "ROLE"])
             .or_else(|| stmt.words(i, &["FOR", "USER"]));
+        // The migrations run as `postgres`, so what the defaults of another role take away is not
+        // taken from their tables.
+        let mut ours = true;
         if let Some(after) = for_role {
             let (owners, after) = stmt.names(after);
-            // The migrations run as `postgres`, so the defaults of another role are not theirs.
-            let ours = |o: &String| matches!(o.as_str(), "postgres" | "current_user");
-            if !owners.iter().any(ours) {
-                return;
-            }
+            let is_ours = |o: &String| matches!(o.as_str(), OWNER | "current_user");
+            ours = owners.iter().any(is_ours);
             i = skip_ws(stmt.upper, after);
         }
         let mut schemas = Vec::new();
         if let Some(after) = stmt.words(i, &["IN", "SCHEMA"]) {
             (schemas, i) = stmt.names(after);
         }
-        let Some((grant, verbs, i)) = verbs(stmt, i).filter(|v| v.0 || closes) else {
+        let Some((grant, verbs, i)) = verbs(stmt, i).filter(|v| v.0 || (closes && ours)) else {
             return;
         };
         let Some(i) = stmt.words(i, &["TABLES"]) else {

@@ -9,18 +9,18 @@
 //!    none.
 //! 2. An `if` that compares something named like a secret, a token or a signature and then raises an
 //!    error or ends the function. These two alone make a function quiet.
-//! 3. A call to a function of this repository that raises an error for the wrong caller, or whose
-//!    answer decides here in the same way. Such a function is held for a reviewer.
 //!
-//! [`Check::Perhaps`] is for what only a reader can judge: a helper that no file defines, a column
-//! named like a secret in a comparison, the caller's id somewhere else in the body. Comments and the
-//! texts of `RAISE` never count.
+//! Another function never counts as the check: whom it refuses, and whether that fits what happens
+//! here, is not read. A call of one that is named like a check ([`ROLE_CALLS`], [`SECRETS`]) is a
+//! question for a reader ([`Check::Perhaps`]), and so is a comparison with something named like a
+//! secret and the caller's id somewhere else in the body. Comments and the text of a `RAISE` never
+//! count.
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::caller_flow::{Caller, Flow};
-use super::do_block::{code_only, has_word, one_line, quoted_texts};
-use super::function_access::{input_parameters, split_at_commas, FunctionFacts, Reach, Unsure};
+use super::do_block::{code_only, has_word, one_line};
+use super::function_access::{input_parameters, FunctionFacts, Reach};
 use super::splitter::{split_statements, SqlStatement};
 use super::sql_parse::{
     classify_statement, first_dollar_quote_start, match_kw_seq, parse_qualified_name, skip_ws,
@@ -41,36 +41,6 @@ const ROLE_CALLS: &[&str] = &["role", "owner", "permission", "authoriz", "admin"
 
 /// Parts of a name that stand for a shared secret.
 const SECRETS: &[&str] = &["secret", "token", "signature"];
-
-/// Parts of a function's name that may say so. Without its body nobody can tell.
-const PERHAPS_CALLS: &[&str] = &[
-    "member", "access", "allowed", "can_", "is_staff", "require", "assert", "ensure", "check_",
-    "guard",
-];
-
-/// Parts of a name that may stand for a secret that only entitled people have.
-const PERHAPS_SECRETS: &[&str] = &[
-    "invite_code",
-    "invitation_code",
-    "access_code",
-    "join_code",
-    "share_code",
-    "reset_code",
-    "verification_code",
-    "redeem_code",
-    "coupon",
-    "otp",
-    "pin_hash",
-    "passcode",
-    "password",
-    "api_key",
-    "access_key",
-    "share_key",
-    "license_key",
-    "key_hash",
-    "code_hash",
-    "nonce",
-];
 
 /// A function as the two rules read it.
 pub(super) struct Routine {
@@ -114,15 +84,27 @@ pub(super) fn parse_routine(stmt: &SqlStatement, _file: &str) -> Option<Routine>
     })
 }
 
-/// `body` with every quoted text blanked that stands between `raise` and the end of the statement.
+const RAISE_LEVELS: [&str; 6] = ["debug", "log", "info", "notice", "warning", "exception"];
+
+/// `body` with the message of every `raise` blanked: the one text that comes first. A value behind it
+/// can be a call that does something.
 fn without_messages(body: &str) -> String {
     let code = code_only(body);
     let mut out = body.to_string();
     let mut from = 0;
     while let Some(at) = find_word(&code, from, "raise") {
         let end = code[at..].find(';').map_or(code.len(), |i| at + i);
-        // `code` is as long as `body`, and blank exactly where a text stands.
-        out.replace_range(at..end, &code[at..end]);
+        let text = body[at..end].find(['\'', '$']).map(|i| at + i);
+        // Behind anything else than the level it is no message: `raise exception using message = f('…')`.
+        let text = text.filter(|&i| {
+            let mut before = body[at..i].split_whitespace().skip(1);
+            before.all(|word| RAISE_LEVELS.contains(&word) || word == "e")
+        });
+        if let Some((start, end)) = text.and_then(|i| Some((i, quoted_end(body.as_bytes(), i)?))) {
+            // `code` is as long as `body`, and blank exactly where a text stands.
+            let end = end.min(body.len());
+            out.replace_range(start..end, &code[start..end]);
+        }
         from = end;
     }
     out
@@ -181,7 +163,7 @@ impl Routine {
     }
 
     /// Whether a word for a write stands in a text that is no message: one that is compared or
-    /// handed to a function.
+    /// handed to a function, which may run it.
     pub(super) fn names_a_write(&self) -> bool {
         WRITES.iter().any(|word| {
             let mut from = 0;
@@ -194,22 +176,6 @@ impl Routine {
             }
             false
         })
-    }
-
-    /// Whether the only writes are one narrow thing that a function made for visitors does: a new
-    /// row in a table and in columns that say nothing about people, rights or money, or a counter
-    /// of visits that goes up by one.
-    pub(super) fn is_narrow_write(&self) -> bool {
-        if self.runs_text() {
-            return false;
-        }
-        let writes = self.writes();
-        !writes.is_empty()
-            && writes.iter().all(|(word, text)| match *word {
-                "insert" => is_narrow_insert(text),
-                "update" => is_counter(text),
-                _ => false,
-            })
     }
 
     /// The other side of every comparison with one of the function's own parameters.
@@ -251,17 +217,6 @@ impl Routine {
         found
     }
 
-    /// Whether every query in the body asks for published rows alone. A column that is only shown, the
-    /// drafts, or `or` beside it say nothing.
-    pub(super) fn shows_published_rows(&self) -> bool {
-        let text = one_line(&self.text);
-        let mut filters = text.split(" where ");
-        let queries = text.matches("select ").count();
-        let first = filters.next();
-        let filters: Vec<&str> = filters.collect();
-        first.is_some() && queries == filters.len() && filters.iter().all(|f| asks_for_published(f))
-    }
-
     /// Whether something the body runs or compares holds one of `words`, as a word of its own.
     pub(super) fn holds_word(&self, words: &[&str]) -> bool {
         words.iter().any(|word| has_word(&self.text, word))
@@ -297,24 +252,23 @@ impl Routine {
         let stops = |name: &&String| {
             callees.stopping.contains(*name) && flow.always_runs(&format!("{name}("))
         };
-        if let Some(name) = calls.iter().find(stops) {
-            return Check::Elsewhere(format!(
-                "it calls `{name}`, which raises an error for the wrong caller"
-            ));
-        }
-        for name in calls.iter().filter(|name| callees.telling.contains(*name)) {
+        let tells = |name: &&String| {
             let mut all = own.clone();
             all.push(format!("{name}("));
-            if flow.caller(&all) == Caller::Decides && flow.compares(&all[own.len()..]) {
-                return Check::Elsewhere(format!(
-                    "it goes by the answer of `{name}`, which asks who the caller is"
-                ));
-            }
-        }
-        let mut with_email = own.clone();
-        with_email.push("auth.email(".to_string());
-        if flow.caller(&with_email) == Caller::Decides {
-            return Check::Elsewhere("it asks for the caller's `auth.email()`".to_string());
+            callees.telling.contains(*name)
+                && flow.caller(&all) == Caller::Decides
+                && flow.compares(&all[own.len()..])
+        };
+        let named = |name: &&String| sounds_like_a_check(name);
+        if calls
+            .iter()
+            .filter(named)
+            .any(|name| stops(&name) || tells(&name))
+        {
+            return Check::Perhaps(
+                "It calls a function that is named like a check and asks who the caller is, but \
+                 whom that one refuses is not read",
+            );
         }
         if direct == Caller::Named {
             return Check::Perhaps(
@@ -327,9 +281,6 @@ impl Routine {
                 "It compares something named like a secret, which is a check when only entitled \
                  people have it",
             );
-        }
-        if flow.compares(&marks(&["request.headers", "current_setting("])) {
-            return Check::Perhaps("It reads a setting of the request or the session");
         }
         // `is_admin()` that only answers true, or that takes the user id from its caller.
         let hollow = |name: &&String| {
@@ -345,18 +296,11 @@ impl Routine {
                  none",
             );
         }
-        let unknown = |name: &&String| {
-            (contains_any(name, PERHAPS_CALLS) || sounds_like_a_check(name))
-                && !callees.known.contains(name.as_str())
-        };
+        let unknown =
+            |name: &&String| sounds_like_a_check(name) && !callees.known.contains(name.as_str());
         if calls.iter().any(|name| unknown(&name)) {
             return Check::Perhaps(
                 "It calls a function that may check the caller, and no file defines that one",
-            );
-        }
-        if compares(&chars, PERHAPS_SECRETS, &self.params) {
-            return Check::Perhaps(
-                "It compares a code or key that may be known to entitled people only",
             );
         }
         Check::Missing
@@ -366,7 +310,6 @@ impl Routine {
     fn role_as_helper(&self, facts: &FunctionFacts, callees: &Callees) -> Helper {
         let flow = self.flow();
         let mut asked = marks(IDENTITY);
-        asked.push("auth.email(".to_string());
         asked.extend(callees.telling.iter().map(|name| format!("{name}(")));
         let calls_one = || {
             let mut all = callees.stopping.iter();
@@ -403,9 +346,6 @@ fn marks(words: &[&str]) -> Vec<String> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum Check {
     Found,
-    /// The text calls it one, but the function does not show it by itself: what a reviewer has to
-    /// look at.
-    Elsewhere(String),
     /// What may be one, for a finding's text.
     Perhaps(&'static str),
     Missing,
@@ -450,7 +390,7 @@ impl Callees {
 
 /// Why the rules' texts call the function correct although its own body shows no check, `None` when
 /// they do not. Such a function is held for a reviewer.
-pub(super) fn correct_because(facts: &FunctionFacts, around: &Surroundings) -> Option<String> {
+pub(super) fn correct_because(facts: &FunctionFacts) -> Option<String> {
     if let Some(why) = &facts.side {
         return Some(why.clone());
     }
@@ -459,11 +399,6 @@ pub(super) fn correct_because(facts: &FunctionFacts, around: &Surroundings) -> O
             "the statement at {place} switches it to `SECURITY INVOKER`, so it runs with the \
              rights of its caller"
         ));
-    }
-    if around.hooks.contains(&facts.name) {
-        return Some(
-            "the API itself runs it before each request (`pgrst.db_pre_request`)".to_string(),
-        );
     }
     facts.closed_by.clone()
 }
@@ -484,11 +419,7 @@ pub(super) fn is_in_reach(facts: &FunctionFacts) -> bool {
 /// show it.
 pub(super) fn doubt_about_reach(facts: &FunctionFacts) -> Option<&'static str> {
     match facts.reach {
-        _ if facts.reach_unsure == Some(Unsure::Loop) => Some(
-            "A `DO` block takes the right to call away from functions it picks at run time, so check \
-             whether this one is among them.",
-        ),
-        _ if facts.reach_unsure == Some(Unsure::LooseFile) => Some(
+        _ if facts.reach_unsure => Some(
             "A `.sql` file outside the migrations takes the right to call it away, so check that this \
              file runs against the production database.",
         ),
@@ -502,197 +433,35 @@ pub(super) fn doubt_about_reach(facts: &FunctionFacts) -> Option<&'static str> {
     }
 }
 
-/// What other statements say about a function or a table.
-#[derive(Default)]
-pub(super) struct Surroundings {
-    /// The functions the API runs before each request.
-    pub(super) hooks: BTreeSet<(String, String)>,
-    /// The functions that access policies call, by name without schema.
-    pub(super) in_policies: BTreeSet<String>,
-    /// Tables whose read policies all ask who the caller is, by name without schema.
-    pub(super) private_tables: BTreeSet<String>,
-}
-
-impl Surroundings {
-    pub(super) fn read(files: &[(String, String)]) -> Self {
-        let mut found = Self::default();
-        let mut open_tables = BTreeSet::new();
-        for (path, content) in files.iter().filter(|(path, _)| path.ends_with(".sql")) {
-            let lower = content.to_ascii_lowercase();
-            let about = ["policy", "db_pre_request"];
-            if !about.iter().any(|word| lower.contains(word))
-                || !super::replay_files::describes_the_database(path)
-            {
+/// The tables whose read policies all ask who the caller is, by name without schema.
+pub(super) fn private_tables(files: &[(String, String)]) -> BTreeSet<String> {
+    let mut private = BTreeSet::new();
+    let mut open = BTreeSet::new();
+    for (path, content) in files.iter().filter(|(path, _)| path.ends_with(".sql")) {
+        if !content.to_ascii_lowercase().contains("policy")
+            || !super::replay_files::describes_the_database(path)
+        {
+            continue;
+        }
+        for stmt in split_statements(content) {
+            let Some(ParsedStmt::CreatePolicy { table, .. }) = classify_statement(&stmt.text)
+            else {
+                continue;
+            };
+            let text = one_line(&stmt.text);
+            let write_only = [" for insert", " for update", " for delete"];
+            if write_only.iter().any(|w| text.contains(w)) {
                 continue;
             }
-            for stmt in split_statements(content) {
-                let text = one_line(&stmt.text);
-                if text.starts_with("alter ") && text.contains("pgrst.db_pre_request") {
-                    let named = quoted_texts(&text);
-                    found.hooks.extend(named.iter().map(|name| {
-                        let (schema, own) = name.split_once('.').unwrap_or(("public", name));
-                        (schema.to_string(), own.to_string())
-                    }));
-                }
-                let Some(ParsedStmt::CreatePolicy { table, .. }) = classify_statement(&stmt.text)
-                else {
-                    continue;
-                };
-                let chars: Vec<char> = text.chars().collect();
-                found.in_policies.extend(calls(&chars));
-                let write_only = [" for insert", " for update", " for delete"];
-                if write_only.iter().any(|w| text.contains(w)) {
-                    continue;
-                }
-                if text.contains("auth.uid(") || text.contains("auth.jwt(") {
-                    found.private_tables.insert(table);
-                } else {
-                    open_tables.insert(table);
-                }
+            if text.contains("auth.uid(") || text.contains("auth.jwt(") {
+                private.insert(table);
+            } else {
+                open.insert(table);
             }
         }
-        found.private_tables.retain(|t| !open_tables.contains(t));
-        found
     }
-}
-
-// ── Writes made for visitors ────────────────────────────────────────────────────────────────
-
-/// Parts of a table's or a column's name that make a write more than a narrow thing: whose row it
-/// is, what someone may do, and money.
-const NOT_NARROW: &[&str] = &[
-    "user_id",
-    "owner",
-    "author",
-    "account",
-    "org",
-    "tenant",
-    "team",
-    "customer",
-    "member",
-    "created_by",
-    "profile",
-    "role",
-    "admin",
-    "permission",
-    "plan",
-    "tier",
-    "subscription",
-    "balance",
-    "credit",
-    "amount",
-    "price",
-    "payment",
-    "invoice",
-    "quota",
-    "limit",
-    "point",
-    "reward",
-    "stock",
-    "quantity",
-    "session",
-    "key",
-    "token",
-    "secret",
-    "verified",
-    "approved",
-    "users",
-    "invit",
-];
-
-/// Parts of the name of a table that a visitor may write to: the cases that the rule names.
-const FOR_VISITORS: &[&str] = &[
-    "contact",
-    "feedback",
-    "newsletter",
-    "waitlist",
-    "waiting_list",
-    "inquir",
-    "enquir",
-    "vote",
-    "page_view",
-];
-
-/// Parts of a column's name that count how often something was seen.
-const COUNTS_VISITS: &[&str] = &["view", "hit", "visit", "click", "download", "impression"];
-
-/// `insert into contact_messages (email, message) ...` without `do update`.
-fn is_narrow_insert(text: &str) -> bool {
-    let chars: Vec<char> = text.chars().collect();
-    let Some(into) = find_word(text, 0, "into") else {
-        return false;
-    };
-    let Some(((_, table), after)) = parse_qualified_name(&chars, into + "into".len()) else {
-        return false;
-    };
-    let open = skip_ws(&chars, after);
-    let Some(close) = closing_paren(&chars, open) else {
-        return false;
-    };
-    let columns: String = chars[open..close].iter().collect();
-    // Without a list of columns nobody sees what goes in.
-    let listed = !has_word(&columns, "select");
-    listed
-        && contains_any(&table, FOR_VISITORS)
-        && !contains_any(&table, NOT_NARROW)
-        && !contains_any(&columns, NOT_NARROW)
-}
-
-/// `update posts set views = views + 1 where ...`, with at most a time beside it.
-fn is_counter(text: &str) -> bool {
-    let end = text.find(';').unwrap_or(text.len());
-    let text = &text[..end];
-    let Some(set) = find_word(text, 0, "set") else {
-        return false;
-    };
-    let to = find_word(text, set, "where").unwrap_or(text.len());
-    let mut counts = false;
-    for part in split_at_commas(&text[set + "set".len()..to]) {
-        let compact: String = part.chars().filter(|c| !c.is_whitespace()).collect();
-        let Some((column, value)) = compact.split_once('=') else {
-            return false;
-        };
-        let by = value
-            .strip_prefix(column)
-            .or_else(|| value.strip_prefix(format!("coalesce({column},0)").as_str()))
-            .and_then(|rest| rest.strip_prefix('+'));
-        if by == Some("1")
-            && contains_any(column, COUNTS_VISITS)
-            && !contains_any(column, NOT_NARROW)
-        {
-            counts = true;
-        } else if value != "now()" || !column.ends_with("_at") {
-            return false;
-        }
-    }
-    counts
-}
-
-/// `is_published`, `p.published = true`, `published_at <= now()` or `visibility = 'public'` as one of
-/// the conditions that all have to hold.
-fn asks_for_published(filter: &str) -> bool {
-    let end = filter.find(';').unwrap_or(filter.len());
-    let filter = &filter[..end];
-    !has_word(&code_only(filter), "or")
-        && filter.split(" and ").any(|term| {
-            let term = term.trim().trim_matches(['(', ')']);
-            let ends = [" order by ", " limit ", " group by "];
-            let end = ends.iter().filter_map(|e| term.find(e)).min();
-            let mut words = term[..end.unwrap_or(term.len())].splitn(2, ' ');
-            let column = words.next().unwrap_or_default();
-            let column = column.rsplit('.').next().unwrap_or_default();
-            let asks = words.next().unwrap_or_default().trim();
-            match column {
-                "published" | "is_published" | "is_public" | "listed" | "is_listed" => {
-                    matches!(asks, "" | "= true" | "is true")
-                }
-                "published_at" => {
-                    matches!(asks, "is not null" | "<= now()" | "< now()")
-                }
-                "visibility" => matches!(asks, "= 'public'" | "= 'published'"),
-                _ => false,
-            }
-        })
+    private.retain(|t| !open.contains(t));
+    private
 }
 
 /// `has_role`, `verify_signature`: what stands for a check when nobody can see its body.
