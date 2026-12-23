@@ -69,17 +69,25 @@ all of them: each inspection may spend what is left.
 
 - **Found**: a row of the rule on the planted place (3 lines of slack, as in `arch_proof`).
 - **Wrong**: a row of the rule on the look-alike, elsewhere in `fault`, or anywhere in `right`.
+- **Found, but held for review**: every row that reports the fault is one a real inspection holds back
+  (its quoted code was not found, or it is marked `needs-review`). This is no pass. Where nothing is
+  wrong, a held row is wrong like any other.
 - A row counts under the rule it is filed under, as `arch_proof` counts it. Rows under other rules or
   without one are listed and decide nothing.
 - An inspection with a failed part that can change its problems, or in which the rule was not
   assessed, is not judged. It is never a pass.
+- `right` is inspected only while the repetition can still pass.
+- Kept and printed for information: how the fault got to the rule (by the finder, or assigned by the
+  rule fit judge), and the rows of the rule that the engine threw out.
 
 Each repetition is kept in the operator's state folder, `rule-proofs/<RULE-ID>.jsonl`, never in this
-repository: the hash of the rule text, the hash of the case, the models, the backend, the build,
-cost, the result, and for `fault` and `right` apart the tokens and whether the rule was read alone in
-one part. A rule is **proven** when its last three judged repetitions with the same
-rule text, case, models and backend all pass. When the rule text or the case has changed since, the
-proof is **out of date**. `--status` prints this without a call.
+repository: the hash of the rule text, the hash of the case, the models, the backend, the efficiency
+measures, the build, cost, the result, and for `fault` and `right` apart the tokens and whether the
+rule was read alone in one part. A rule is **proven** when its last three judged repetitions with
+the same rule text, case, models, backend and efficiency measures all pass. When the rule text or
+the case has changed since, the proof is **out of date**. `--status` prints this without a call. The
+older results are read and the file is opened before the first call; a paid result that cannot be
+kept is still printed.
 
 ## The control run
 
@@ -111,6 +119,6 @@ server as a second repository. The rest come when the rule texts are settled.
 1. The control run has the three results above.
 2. "Parked" is read from the loaded library, which knows the languages that are switched off. A rule
    with `opt_in_only` is refused as well, as one that is off by default.
-3. Other models or another backend start a new count to three. Another build is only recorded.
+3. Other models, another backend or other efficiency measures start a new count to three. Another build is only recorded.
 4. A fault between two repositories cannot be found today. The case format stays as it is, so such a
    case later needs only new folders and a key.

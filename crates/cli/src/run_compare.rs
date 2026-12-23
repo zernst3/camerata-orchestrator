@@ -11,6 +11,7 @@
 //!   of other code, of another rule library or of another rule selection.
 //! - [`differ`] pairs the problems with [`camerata_server::repeatability::pair_runs`], the one rule
 //!   for "the same problem in two runs", and counts what differs.
+//! - [`settings`] says in which settings two runs differ: a baseline needs two equal ones.
 //! - [`report`] writes the result as text.
 //!
 //! Exit codes: `0` compared (with `--baseline`: every other run is within the baseline), `1` a run
@@ -21,6 +22,7 @@ pub mod check;
 pub mod differ;
 pub mod load;
 pub mod report;
+pub mod settings;
 
 use std::fmt;
 
@@ -227,6 +229,8 @@ pub fn run(runs: Vec<String>, baseline: Vec<String>, json: bool) -> i32 {
 
 #[cfg(test)]
 mod test_runs;
+#[cfg(test)]
+mod tests_baseline;
 #[cfg(test)]
 mod tests_check;
 #[cfg(test)]

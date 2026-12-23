@@ -240,6 +240,7 @@ fn run_compare_reads_them(state_1: &Path, state_2: &Path, package_2: &Path) {
     let (code, _, said) = compare(&path_1, &id(&run_1));
     assert_eq!(code, Some(2));
     assert!(said.contains("again (the same run id"), "{said}");
+    baseline_of_what_a_run_records(&runs, [&id(&run_1), &id(&run_2)], both.path());
 
     let file = runs.join(id(&run_2)).join("report.json");
     let mut report: serde_json::Value =
@@ -263,6 +264,40 @@ fn run_compare_reads_them(state_1: &Path, state_2: &Path, package_2: &Path) {
     let differ = &json["deterministic_differences"];
     assert_eq!(code, Some(0), "{said} {differ} {removed}");
     assert_eq!(json["pairs"][0]["counts"]["only_first"], 1);
+}
+
+/// A real inspection records every setting a baseline is held to, so two of them are one. The build
+/// of this test may have uncommitted changes, which no baseline allows: the copies name a clean one.
+/// The third run is the second under another id.
+fn baseline_of_what_a_run_records(runs: &Path, ids: [&str; 2], state: &Path) {
+    let copies = ["acme-first", "acme-second", "acme-third"];
+    for (id, from) in copies.into_iter().zip([ids[0], ids[1], ids[1]]) {
+        let read = |file: &str| -> serde_json::Value {
+            serde_json::from_slice(&std::fs::read(runs.join(from).join(file)).unwrap()).unwrap()
+        };
+        let (mut record, mut report) = (read("run.json"), read("report.json"));
+        for build in [
+            &mut record["pin"]["build"],
+            &mut report["provenance"]["scanned_with"],
+        ] {
+            build["dirty"] = serde_json::json!(false);
+            build["commit"] = serde_json::json!("3".repeat(40));
+        }
+        record["run_id"] = serde_json::json!(id);
+        report["run_id"] = serde_json::json!(id);
+        std::fs::create_dir_all(runs.join(id)).unwrap();
+        std::fs::write(runs.join(id).join("run.json"), record.to_string()).unwrap();
+        std::fs::write(runs.join(id).join("report.json"), report.to_string()).unwrap();
+    }
+    let out = camerata_test_env::offline_command(env!("CARGO_BIN_EXE_camerata"))
+        .env("CAMERATA_STATE_DIR", state)
+        .args(["run", "compare", "--baseline"])
+        .args(copies)
+        .output()
+        .expect("the binary runs");
+    let said = String::from_utf8_lossy(&out.stdout);
+    assert!(said.contains("WITHIN THE BASELINE: run 3"), "{said}");
+    assert_eq!(out.status.code(), Some(0));
 }
 
 fn play_and_compare(app: &'static str, twin: &'static str) {

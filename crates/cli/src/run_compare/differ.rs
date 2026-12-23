@@ -17,6 +17,7 @@ use camerata_server::runtime_audit::{EOL_RULE_ID, VULN_RULE_ID};
 use serde::Serialize;
 
 use super::load::LoadedRun;
+use super::settings::{differences, one_build};
 
 /// Where a problem is, and how its run rates it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -71,10 +72,10 @@ pub struct CountRow {
     pub counts: Counts,
 }
 
-/// The problems of both runs together that have no partner in the other run.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+/// How many of the problems looked at differ between two runs.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
 pub struct Share {
-    pub without_partner: usize,
+    pub differ: usize,
     pub of: usize,
 }
 
@@ -82,13 +83,30 @@ impl Share {
     /// Whether this share is no larger than `other`, compared in whole numbers. Nothing out of
     /// nothing is no difference.
     pub fn within(&self, other: &Share) -> bool {
-        self.without_partner * other.of.max(1) <= other.without_partner * self.of.max(1)
+        self.differ * other.of.max(1) <= other.differ * self.of.max(1)
     }
 
     pub fn percent(&self) -> f64 {
-        100.0 * self.without_partner as f64 / self.of.max(1) as f64
+        100.0 * self.differ as f64 / self.of.max(1) as f64
     }
 }
+
+/// How far two runs differ, each kind of difference as a share of its own.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+pub struct Shares {
+    /// Problems one run has and the other lacks, of the problems of both runs. Among critical and
+    /// high the other run also lacks a problem that it rates lower.
+    pub missing: Share,
+    /// Shared problems the two runs rate differently, of the shared ones.
+    pub severity: Share,
+    /// Shared problems only one run held for review, of the shared ones.
+    pub held: Share,
+}
+
+/// The words for the three shares of [`Shares`].
+pub const MISSING: &str = "missing in one run";
+pub const SEVERITY: &str = "rated differently";
+pub const HELD: &str = "held for review in one run only";
 
 /// Two runs against each other.
 #[derive(Debug, Clone, Serialize)]
@@ -97,9 +115,9 @@ pub struct PairComparison {
     pub first: usize,
     pub second: usize,
     pub counts: Counts,
-    /// Critical and high together, by each run's own severity.
-    pub share_critical_high: Share,
-    pub share_all: Share,
+    /// The problems that are critical or high in at least one of the two runs.
+    pub critical_and_high: Shares,
+    pub all_severities: Shares,
     pub by_severity: Vec<CountRow>,
     pub by_tier: Vec<CountRow>,
     pub by_rule: Vec<CountRow>,
@@ -140,14 +158,19 @@ pub struct Presence {
 pub struct DeterministicDifference {
     pub in_run: usize,
     pub not_in_run: usize,
+    /// Whether one build made both runs. When it did not, or a run does not say, the difference
+    /// can come from a change of Camerata between them.
+    pub one_build: bool,
     pub place: Place,
 }
 
-/// One severity group of a baseline verdict.
+/// One severity group of a baseline verdict, for one kind of difference.
 #[derive(Debug, Clone, Serialize)]
 pub struct BaselineGroup {
     /// `critical and high` or `all severities`.
     pub severities: &'static str,
+    /// What the shares count: see [`Shares`].
+    pub difference: &'static str,
     /// Between the two runs of the baseline.
     pub baseline: Share,
     /// Between the judged run and the first run of the baseline, then the second.
@@ -330,10 +353,28 @@ pub fn compare_pair(runs: &[LoadedRun], pairing: &Paired) -> PairComparison {
     let mut moved = Vec::new();
     let mut severity_differs = Vec::new();
     let mut held_differs = Vec::new();
+    let mut critical_and_high = Shares::default();
+    let mut all_severities = Shares::default();
+    let add = |share: &mut Share, differs: bool| {
+        share.of += 1;
+        share.differ += usize::from(differs);
+    };
     for &(i, j) in &pairing.shared {
         let (x, y) = (&a[i], &b[j]);
         let (at_other_line, other_severity) = (x.line != y.line, severity_of(x) != severity_of(y));
         let (held_x, held_y) = (row_has_a_hold_of_its_own(x), row_has_a_hold_of_its_own(y));
+        for (row, other) in [(x, y), (y, x)] {
+            add(&mut all_severities.missing, false);
+            if major(row) {
+                add(&mut critical_and_high.missing, !major(other));
+            }
+        }
+        for shares in std::iter::once(&mut all_severities)
+            .chain((major(x) || major(y)).then_some(&mut critical_and_high))
+        {
+            add(&mut shares.severity, other_severity);
+            add(&mut shares.held, held_x != held_y);
+        }
         let shared = || Shared {
             first: place(x),
             second: place(y),
@@ -367,19 +408,13 @@ pub fn compare_pair(runs: &[LoadedRun], pairing: &Paired) -> PairComparison {
     for &j in &pairing.only_second {
         count(keys(&b[j], severity_of(&b[j])), &|c| c.only_second += 1);
     }
-    let share = |wanted: &dyn Fn(&Finding) -> bool| Share {
-        without_partner: pairing
-            .only_first
-            .iter()
-            .filter(|&&i| wanted(&a[i]))
-            .count()
-            + pairing
-                .only_second
-                .iter()
-                .filter(|&&j| wanted(&b[j]))
-                .count(),
-        of: a.iter().chain(b).filter(|f| wanted(f)).count(),
-    };
+    let alone_in_a = pairing.only_first.iter().map(|&i| &a[i]);
+    for row in alone_in_a.chain(pairing.only_second.iter().map(|&j| &b[j])) {
+        add(&mut all_severities.missing, true);
+        if major(row) {
+            add(&mut critical_and_high.missing, true);
+        }
+    }
     let not_read = |rows: &[Finding], only: &[usize], other: &LoadedRun| {
         let files = other.files_not_read();
         only.iter()
@@ -397,8 +432,8 @@ pub fn compare_pair(runs: &[LoadedRun], pairing: &Paired) -> PairComparison {
         first: run_a.number,
         second: run_b.number,
         counts,
-        share_critical_high: share(&major),
-        share_all: share(&|_| true),
+        critical_and_high,
+        all_severities,
         by_severity,
         by_tier,
         by_rule,
@@ -564,31 +599,54 @@ fn missing(run: &LoadedRun, other: &LoadedRun) -> Vec<DeterministicDifference> {
         .map(|f| DeterministicDifference {
             in_run: run.number,
             not_in_run: other.number,
+            one_build: one_build(run, other),
             place: place(f),
         })
         .collect()
 }
 
-/// Why no verdict can be given on `run` against the baseline: a failed part or a reused answer
-/// makes the runs differ, or agree, for another reason than the model's answers.
-fn not_judged(runs: &[&LoadedRun]) -> Option<String> {
-    runs.iter().find_map(|r| {
-        if r.failed_part_changes_problems() {
-            Some(format!(
-                "a part of run {} failed, and what it did not read is no difference between answers",
-                r.number
-            ))
-        } else if r.files_reused() > 0 {
-            Some(format!(
-                "run {} took the problems of {} from an earlier inspection, so they are no answer \
-                 of its own (start a run with `--full` for this)",
-                r.number,
-                crate::arch_proof::counted(r.files_reused(), "file", "files")
-            ))
-        } else {
-            None
-        }
+/// Why the first two runs are no baseline: what they differ in must come from the answers alone.
+fn no_baseline(a: &LoadedRun, b: &LoadedRun) -> Option<String> {
+    let differ = differences(a, b);
+    (!differ.is_empty()).then(|| {
+        format!(
+            "runs {} and {} are no baseline, because it needs two runs with equal settings: {}",
+            a.number,
+            b.number,
+            differ.join(", ")
+        )
     })
+}
+
+/// Why a run cannot be judged, or be judged against: a failed part, a rule that was not assessed
+/// or a reused answer makes the runs differ, or agree, for another reason than the model's answers.
+/// The rules in `without_files` were not assessed in any of the runs, because the code they all read
+/// holds no file for them (a rule about CI files in a repository without any). That is a fact about
+/// the code, and none of the runs missed anything.
+fn not_judged(run: &LoadedRun, without_files: &BTreeSet<String>) -> Vec<String> {
+    let mut out = Vec::new();
+    let n = run.number;
+    if run.failed_part_changes_problems() {
+        out.push(format!(
+            "a part of run {n} failed, and what it did not read is no difference between answers"
+        ));
+    }
+    let rules: Vec<String> = run
+        .not_assessed()
+        .into_keys()
+        .filter(|rule| !without_files.contains(rule))
+        .collect();
+    if !rules.is_empty() {
+        out.push(format!("run {n} did not assess {}", rules.join(", ")));
+    }
+    if run.files_reused() > 0 {
+        out.push(format!(
+            "run {n} took the problems of {} from an earlier inspection, so they are no answer of \
+             its own (start a run with `--full` for this)",
+            crate::arch_proof::counted(run.files_reused(), "file", "files")
+        ));
+    }
+    out
 }
 
 /// The verdict on every run after the first two, which are the baseline.
@@ -604,35 +662,58 @@ pub fn baselines(runs: &[LoadedRun], pairs: &[PairComparison]) -> Vec<Baseline> 
     let Some(baseline) = between(a, b) else {
         return Vec::new();
     };
+    type Group = fn(&PairComparison) -> Shares;
+    type Kind = fn(Shares) -> Share;
+    let severities: [(&'static str, Group); 2] = [
+        ("critical and high", |p| p.critical_and_high),
+        ("all severities", |p| p.all_severities),
+    ];
+    let kinds: [(&'static str, Kind); 3] = [
+        (MISSING, |s| s.missing),
+        (SEVERITY, |s| s.severity),
+        (HELD, |s| s.held),
+    ];
     others
         .iter()
         .filter_map(|run| {
             let (to_a, to_b) = (between(a, run)?, between(b, run)?);
-            type Pick = fn(&PairComparison) -> Share;
-            let picks: [(&'static str, Pick); 2] = [
-                ("critical and high", |p| p.share_critical_high),
-                ("all severities", |p| p.share_all),
-            ];
-            let groups: Vec<BaselineGroup> = picks
-                .into_iter()
-                .map(|(severities, pick)| {
+            let mut groups = Vec::new();
+            for (severities, group) in severities {
+                for (difference, kind) in kinds {
+                    let pick = |p: &PairComparison| kind(group(p));
                     let (base, to_first, to_second) = (pick(baseline), pick(to_a), pick(to_b));
-                    BaselineGroup {
+                    groups.push(BaselineGroup {
                         severities,
+                        difference,
                         baseline: base,
                         to_first,
                         to_second,
                         within: to_first.within(&base) && to_second.within(&base),
-                    }
+                    });
+                }
+            }
+            let mut why: Vec<String> = no_baseline(a, b).into_iter().collect();
+            let three = [a, b, run];
+            let without_files = three
+                .map(|r| -> BTreeSet<String> {
+                    let rules = r.not_assessed().into_iter();
+                    rules
+                        .filter(|(_, no_file)| *no_file)
+                        .map(|(rule, _)| rule)
+                        .collect()
                 })
-                .collect();
-            let not_judged = not_judged(&[a, b, run]);
+                .into_iter()
+                .reduce(|x, y| &x & &y)
+                .unwrap_or_default();
+            why.extend(
+                three
+                    .into_iter()
+                    .flat_map(|r| not_judged(r, &without_files)),
+            );
             Some(Baseline {
                 run: run.number,
-                within: not_judged
-                    .is_none()
-                    .then(|| groups.iter().all(|g| g.within)),
-                not_judged,
+                within: why.is_empty().then(|| groups.iter().all(|g| g.within)),
+                not_judged: (!why.is_empty()).then(|| why.join("; ")),
                 groups,
             })
         })

@@ -1,8 +1,9 @@
 //! Reading a finished run: its proof of which run it is, its saved report and its record.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Component, Path, PathBuf};
 
+use camerata_api_types::audit::{FindingKind, NotAssessedReason};
 use camerata_server::ai_audit::FailedPass;
 use camerata_server::onboard::{Finding, ScanReport};
 use camerata_server::repeatability::finding_tier;
@@ -169,6 +170,20 @@ impl LoadedRun {
             .collect()
     }
 
+    /// The rules the run says it did not assess, as `rule in repository`, each with whether the
+    /// only reason is that no file of the repository is in its scope.
+    pub fn not_assessed(&self) -> BTreeMap<String, bool> {
+        let mut out = BTreeMap::new();
+        for f in &self.report.findings {
+            if let Some(FindingKind::NotAssessed(n)) = &f.kind {
+                let no_file = n.reason == NotAssessedReason::NoFilesMatched;
+                *out.entry(format!("{} in {}", f.rule_id, f.repo))
+                    .or_insert(true) &= no_file;
+            }
+        }
+        out
+    }
+
     /// The files whose problems came from an earlier inspection.
     pub fn files_reused(&self) -> usize {
         self.report
@@ -215,18 +230,6 @@ impl LoadedRun {
         stage("group review", &m.group_review);
         stage("fix", &m.fix);
         stage("mode", &m.mode);
-        let not_assessed: BTreeSet<String> = self
-            .report
-            .findings
-            .iter()
-            .filter(|f| {
-                matches!(
-                    f.kind,
-                    Some(camerata_api_types::audit::FindingKind::NotAssessed(_))
-                )
-            })
-            .map(|f| format!("{} in {}", f.rule_id, f.repo))
-            .collect();
         RunFacts {
             run: self.number,
             given: self.given.clone(),
@@ -237,7 +240,7 @@ impl LoadedRun {
             build: build_of(&self.report),
             problems: self.problems.len(),
             other_rows: self.report.findings.len() - self.problems.len(),
-            not_assessed: not_assessed.into_iter().collect(),
+            not_assessed: self.not_assessed().into_keys().collect(),
             failed_parts: self.failed_lines(),
             failed_part_changes_problems: self.failed_part_changes_problems(),
             files_reused: self.files_reused(),

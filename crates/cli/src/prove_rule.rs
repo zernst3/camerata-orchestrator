@@ -9,14 +9,16 @@
 //! - [`record`] keeps each result in the state folder and says what they add up to.
 //! - [`report`] writes the result as text.
 //!
-//! Each repetition is two inspections, `fault` and `right`, that share nothing. The repositories
+//! Each repetition is two inspections, `fault` and `right`, that share nothing. `right` is left out
+//! when `fault` alone already decides that the repetition is no pass. The repositories
 //! are built into new folders whose names say nothing about the case, so neither `fault` nor
 //! `right` nor the rule's folder reaches the model. On the API backend nothing is saved as a run.
 //! On the Claude Code backend each inspection keeps the list of its sessions in a saved run of the
 //! origin [`RunOrigin::RuleProof`], which no command takes for an inspection.
 //!
 //! Exit codes: `0` every repetition of every rule passed (with `--control`: the fault was not
-//! found under it), `1` one failed, `2` refused, or a repetition could not be judged. `--status`: `0` every
+//! found under it), `1` one failed or its fault was held for review, `2` refused, or a repetition
+//! could not be judged or kept. `--status`: `0` every
 //! rule it lists is proven, `1` one is not, `2` the kept results could not be read.
 
 pub mod case;
@@ -105,6 +107,9 @@ pub struct Outcome {
     pub usage: Usage,
     /// Why the command stopped before every repetition ran.
     pub stopped: Option<String>,
+    /// Paid results that could not be written to the results file, with the reason. They are only
+    /// in this outcome.
+    pub not_kept: Vec<String>,
     pub exit_code: i32,
 }
 
@@ -341,13 +346,16 @@ fn plan_text(subjects: &[Subject], args: &ProveArgs, models: &[String], total: f
     out
 }
 
+/// The saved runs of one repetition, `fault` first. Empty on the API backend.
+type Stores = std::collections::VecDeque<Arc<RunStore>>;
+
 /// One saved run for each inspection on the Claude Code backend, all made before the first call,
 /// so a state folder that cannot hold them refuses the command.
 fn session_runs(
     subjects: &[Subject],
     args: &ProveArgs,
     controls: &RunControls,
-) -> Result<Vec<Arc<RunStore>>, String> {
+) -> Result<Stores, String> {
     let mut runs: Vec<Arc<RunStore>> = Vec::new();
     for repetition in 1..=args.runs {
         for subject in subjects {
@@ -384,7 +392,7 @@ fn session_runs(
             }
         }
     }
-    Ok(runs)
+    Ok(runs.into())
 }
 
 /// The reason a rule proof's saved run gives for having no report.
@@ -393,7 +401,7 @@ const PROOF_RUN_REASON: &str =
     never resumed; it is kept for the list of its Claude Code sessions, which `camerata run \
     delete-source --run <id>` removes";
 
-fn not_started(runs: &[Arc<RunStore>]) {
+fn not_started<'a>(runs: impl IntoIterator<Item = &'a Arc<RunStore>>) {
     for run in runs {
         pass_run::finish_measuring_run(run, false, "this inspection was never started", &[]);
     }
@@ -507,12 +515,17 @@ pub async fn prove_with(
     ) {
         return Err(why);
     }
+    // The last thing before the first call: the older results read and more can be kept.
+    let mut kept: Vec<Vec<Entry>> = subjects
+        .iter()
+        .map(|s| record::ready(&s.case.rule))
+        .collect::<Result<_, _>>()?;
+    let older: Vec<usize> = kept.iter().map(Vec::len).collect();
     let mut stores = if on_cli && seams.llm.is_none() {
         session_runs(&subjects, &args, &controls)?
     } else {
-        Vec::new()
-    }
-    .into_iter();
+        Stores::new()
+    };
 
     // ── The inspections ──────────────────────────────────────────────────────────────────
     let setup = inspect::Setup {
@@ -521,11 +534,11 @@ pub async fn prove_with(
         llm: seams.llm,
         client_engagement: args.client_engagement,
     };
-    let mut kept: Vec<Vec<Entry>> = subjects.iter().map(|_| Vec::new()).collect();
     let mut spent = Usage::none();
     // The sum the limit is held against: an inspection of unknown cost counts as its estimate.
     let mut counted_usd = 0.0;
     let mut stopped = None;
+    let mut not_kept = Vec::new();
     'all: for repetition in 1..=args.runs {
         for (subject, kept) in subjects.iter().zip(&mut kept) {
             let round: f64 = subject.sides.iter().map(|s| s.estimate_usd).sum();
@@ -540,13 +553,23 @@ pub async fn prove_with(
             let mut usage = Usage::none();
             let mut reports = Vec::new();
             let mut read = Vec::new();
+            let mut broken = None;
             for side in &subject.sides {
+                let store = stores.pop_front();
+                // `right` is paid for only while it can still change the result.
+                let decided = broken.is_some()
+                    || reports.first().is_some_and(|fault| {
+                        !judge::right_is_needed(&subject.case.resolved, &subject.case.rule, fault)
+                    });
+                if decided {
+                    not_started(&store);
+                    continue;
+                }
                 (seams.progress)(&format!(
                     "{}, repetition {repetition} of {}: inspecting `{}`",
                     subject.case.rule, args.runs, side.name
                 ));
                 let left = (limit - counted_usd).max(0.01);
-                let store = stores.next();
                 let report = Box::pin(inspect::inspect(
                     &setup,
                     inspect::Subject {
@@ -576,9 +599,14 @@ pub async fn prove_with(
                 }
                 let report = match report {
                     Ok(report) => report,
-                    Err(e) => {
-                        not_started(&stores.collect::<Vec<_>>());
+                    Err(e) if spent.inspections + usage.inspections == 0 => {
+                        not_started(&stores);
                         return Err(e);
+                    }
+                    // Something was paid: its result is judged and printed, and nothing more runs.
+                    Err(e) => {
+                        broken = Some(format!("`{}` could not be inspected: {e}", side.name));
+                        continue;
                     }
                 };
                 let one = inspect::side_of(side.name, &side.selected, &report);
@@ -591,13 +619,18 @@ pub async fn prove_with(
                 read.push(one);
                 reports.push(report);
             }
-            let judgement = judge::judge(
+            let Some(fault) = reports.first() else {
+                stopped = broken;
+                break 'all;
+            };
+            let mut judgement = judge::judge(
                 &subject.case.resolved,
                 &subject.case.rule,
-                &reports[0],
+                fault,
                 reports.get(1),
                 args.control,
             );
+            judgement.not_judged.extend(broken.clone());
             spent.add(&usage);
             let entry = Entry {
                 at: chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
@@ -611,29 +644,44 @@ pub async fn prove_with(
                     _ => "api",
                 }
                 .to_string(),
+                efficiency: Some(controls.efficiency),
                 build: build_name(),
                 sides: read,
                 usage,
                 judgement,
             };
             // Kept at once: a later repetition that ends the command cannot lose a paid result.
-            record::append(&entry)?;
+            // One that cannot be kept is still printed, and no more is paid for.
+            if let Err(why) = record::append(&entry) {
+                not_kept.push(why);
+            }
             kept.push(entry);
+            if let Some(why) = broken {
+                stopped = Some(why);
+                break 'all;
+            }
+            if !not_kept.is_empty() {
+                stopped = Some(format!(
+                    "stopped after repetition {repetition} of {}, because its result could not be \
+                     kept",
+                    subject.case.rule
+                ));
+                break 'all;
+            }
         }
     }
-    not_started(&stores.collect::<Vec<_>>());
+    not_started(&stores);
 
     let mut rules = Vec::new();
-    for (subject, runs) in subjects.iter().zip(kept) {
+    for ((subject, mut kept), older) in subjects.iter().zip(kept).zip(older) {
+        // From memory, so that a file that cannot be read now loses nothing that was paid for.
+        let standing = record::standing(&kept, &subject.rule_hash, &subject.case.hash);
+        let runs = kept.split_off(older);
         let mut usage = Usage::none();
         runs.iter().for_each(|e| usage.add(&e.usage));
         rules.push(RuleOutcome {
             rule: subject.case.rule.clone(),
-            standing: record::standing(
-                &record::read(&subject.case.rule)?,
-                &subject.rule_hash,
-                &subject.case.hash,
-            ),
+            standing,
             runs,
             usage,
         });
@@ -644,7 +692,13 @@ pub async fn prove_with(
             .flat_map(|r| &r.runs)
             .map(|e| e.judgement.verdict)
     };
-    let exit_code = if verdicts().any(|v| matches!(v, Verdict::Failed | Verdict::PulledToTheRule)) {
+    let failed = |v| {
+        matches!(
+            v,
+            Verdict::Failed | Verdict::FoundButHeld | Verdict::PulledToTheRule
+        )
+    };
+    let exit_code = if verdicts().any(failed) {
         EXIT_FAILED
     } else if stopped.is_some() || verdicts().any(|v| v == Verdict::NotJudged) {
         EXIT_CANNOT_JUDGE
@@ -658,6 +712,7 @@ pub async fn prove_with(
         rules,
         usage: spent,
         stopped,
+        not_kept,
         exit_code,
     })
 }
@@ -686,7 +741,18 @@ pub async fn status(rules: &[String], cases: Option<PathBuf>) -> Result<Vec<Stat
         all.dedup();
         all
     } else {
-        wanted(rules)
+        let ids = wanted(rules);
+        // A rule that is gone but has a case or a result is known, and its proof out of date.
+        let unknown: Vec<String> = ids
+            .iter()
+            .filter(|id| library.get_by_id(id).is_none())
+            .filter(|id| !record::rules().contains(id) && !root.join(id).is_dir())
+            .map(|id| format!("{id} is not a rule of the library, and nothing is kept for it."))
+            .collect();
+        if !unknown.is_empty() {
+            return Err(unknown.join("\n"));
+        }
+        ids
     };
     let mut out = Vec::new();
     for id in ids {
@@ -768,5 +834,7 @@ fn print_json(value: &impl Serialize) {
     );
 }
 
+#[cfg(test)]
+mod tests_judge;
 #[cfg(test)]
 mod tests_record;

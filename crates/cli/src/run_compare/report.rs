@@ -5,7 +5,9 @@ use std::fmt::Write as _;
 
 use crate::arch_proof::counted;
 
-use super::differ::{Baseline, CountRow, PairComparison, Place, Presence, Share, Shared};
+use super::differ::{
+    Baseline, CountRow, PairComparison, Place, Presence, Share, Shared, HELD, MISSING, SEVERITY,
+};
 use super::{Comparison, RunFacts};
 
 /// The whole text of a comparison.
@@ -29,29 +31,54 @@ pub fn text(c: &Comparison) -> String {
     out
 }
 
-/// Said first when the deterministic tier differs: it is a fault in Camerata, not a difference
-/// between two answers.
+/// What the first lines of the result are about. Said with either result, because "equal" alone
+/// would promise more than was compared.
+const DETERMINISTIC_SCOPE: &str = "Compared are the problems Camerata's own automatic checks \
+    report: rule, file, line and quoted code. Not compared here: their severity, and what other \
+    tools, the copied code rules and the vulnerability data report.";
+
+/// Said first when the deterministic tier differs: between two runs of one build it is a fault in
+/// Camerata, not a difference between two answers.
 fn deterministic(out: &mut String, c: &Comparison) {
     if c.deterministic_equal {
-        out.push_str("The deterministic tier is equal in all runs.\n\n");
+        let _ = writeln!(
+            out,
+            "The deterministic tier is the same in all runs. {DETERMINISTIC_SCOPE}\n"
+        );
         return;
     }
     let _ = writeln!(
         out,
-        "THE DETERMINISTIC TIER DIFFERS: {}. No model takes part in it, so with the same code and \
-         the same rules it must be equal. This is a bug in Camerata.",
+        "THE DETERMINISTIC TIER DIFFERS: {}. {DETERMINISTIC_SCOPE}",
         counted(
             c.deterministic_differences.len(),
             "problem is in one run only",
             "problems are in one run only"
         )
     );
+    if c.deterministic_differences.iter().any(|d| d.one_build) {
+        out.push_str(
+            "Between two runs of one build it must be the same, because no model takes part in it: \
+             that is a bug in Camerata.\n",
+        );
+    }
+    if c.deterministic_differences.iter().any(|d| !d.one_build) {
+        out.push_str(
+            "Between two builds, or builds that are not known, the difference can come from a \
+             change of the checks.\n",
+        );
+    }
     for d in &c.deterministic_differences {
         let _ = writeln!(
             out,
-            "  in run {}, not in run {}: {}",
+            "  in run {}, not in run {}{}: {}",
             d.in_run,
             d.not_in_run,
+            if d.one_build {
+                ""
+            } else {
+                " (two builds, or one not known)"
+            },
             line(&d.place)
         );
     }
@@ -128,12 +155,18 @@ fn pair_text(out: &mut String, p: &PairComparison) {
         "  same place, other rule {} (also counted as only in one run)",
         p.same_place_other_rule.len()
     );
-    let _ = writeln!(
-        out,
-        "  without a partner: critical and high {}, all severities {}",
-        share(&p.share_critical_high),
-        share(&p.share_all)
-    );
+    for (severities, s) in [
+        ("critical and high", &p.critical_and_high),
+        ("all severities", &p.all_severities),
+    ] {
+        let _ = writeln!(
+            out,
+            "  {severities}: {MISSING} {}, {SEVERITY} {}, {HELD} {}",
+            share(&s.missing),
+            share(&s.severity),
+            share(&s.held)
+        );
+    }
     for (run, other, unread) in [
         (p.first, p.second, p.only_first_not_read_in_second),
         (p.second, p.first, p.only_second_not_read_in_first),
@@ -231,8 +264,9 @@ fn baseline(out: &mut String, b: &Baseline) {
     for g in &b.groups {
         let _ = writeln!(
             out,
-            "  {}: without a partner between 1 and 2 {}, between 1 and {} {}, between 2 and {} {}: {}",
+            "  {}, {}: between 1 and 2 {}, between 1 and {} {}, between 2 and {} {}: {}",
             g.severities,
+            g.difference,
             share(&g.baseline),
             b.run,
             share(&g.to_first),
@@ -245,7 +279,7 @@ fn baseline(out: &mut String, b: &Baseline) {
         (Some(true), _) => writeln!(
             out,
             "  WITHIN THE BASELINE: run {} differs from runs 1 and 2 by no more than they differ \
-             from each other",
+             from each other, in the problems reported, in how grave they are and in what is held",
             b.run
         ),
         (Some(false), _) => writeln!(
@@ -263,7 +297,7 @@ fn baseline(out: &mut String, b: &Baseline) {
 }
 
 fn share(s: &Share) -> String {
-    format!("{} of {} ({:.1}%)", s.without_partner, s.of, s.percent())
+    format!("{} of {} ({:.1}%)", s.differ, s.of, s.percent())
 }
 
 fn line(p: &Place) -> String {

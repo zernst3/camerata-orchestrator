@@ -8,6 +8,15 @@ use super::load::{load, LoadedRun};
 use super::{compare_loaded, CompareError, Comparison};
 
 pub const REPO: &str = "acme-shop";
+/// The commit of the build every run names.
+pub const BUILD: &str = "3333333333333333333333333333333333333333";
+
+/// An empty ledger that says which efficiency measures were on, as every inspection's does.
+pub fn ledger() -> Value {
+    let mut ledger = camerata_server::scan_ledger::ScanLedger::default();
+    ledger.record_efficiency(camerata_server::efficiency::EfficiencyConfig::default());
+    serde_json::to_value(ledger).expect("a ledger")
+}
 
 /// A saved run to write.
 #[derive(Clone)]
@@ -56,10 +65,11 @@ pub fn run(id: &str, rows: Vec<Value>) -> SavedRun {
                 "camerata_version": "0.0.0", "osv_scanner_version": null,
                 "started_at": "2026-12-01T10:00:00Z", "finished_at": "2026-12-01T10:30:00Z",
                 "scanned_with": {
-                    "version": "0.0.0", "commit": null, "dirty": false,
+                    "version": "0.0.0", "commit": BUILD, "dirty": false,
                     "corpus_version": "library-1",
                 },
             },
+            "ledger": ledger(),
         }),
         record: json!({
             "schema": 1, "run_id": id, "created_at": "2026-12-01T10:00:00Z",
@@ -72,6 +82,15 @@ pub fn run(id: &str, rows: Vec<Value>) -> SavedRun {
             "models": {
                 "audit": "model-a", "calibration": "model-b", "fix": "model-c",
                 "backend": "cli", "mode": "parallel", "finder": "agent",
+                "group_review": "model-g", "finder_model": "model-f",
+            },
+            "pin": {
+                "build": {
+                    "version": "0.0.0", "commit": BUILD, "dirty": false,
+                    "prompt_schema": 1, "clone_prompt_schema": 1,
+                },
+                "corpus_version": "library-1", "clone_judge_model": "model-j",
+                "rule_fit_model": "model-r",
             },
             "rules_fingerprint": "rules-1",
             "ai_scan_key": {

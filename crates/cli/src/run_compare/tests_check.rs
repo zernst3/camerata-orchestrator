@@ -46,8 +46,7 @@ fn another_commit_or_other_uncommitted_changes_are_refused() {
 
 #[test]
 fn another_library_or_rule_selection_is_refused() {
-    let said =
-        refusal(|r| r.report["provenance"]["scanned_with"]["corpus_version"] = json!("library-2"));
+    let said = refusal(|r| r.record["pin"]["corpus_version"] = json!("library-2"));
     assert!(said.contains("library-1 and library-2"), "{said}");
     let said = refusal(|r| r.report["provenance"]["audited_rule_ids"] = json!(["ACME-ONE-1"]));
     assert!(said.contains("only in the first: ACME-TWO-1"), "{said}");

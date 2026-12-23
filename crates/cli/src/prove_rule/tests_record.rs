@@ -1,7 +1,9 @@
 //! What the kept results add up to.
 
-use super::judge::{Judgement, Verdict};
+use super::judge::{Discarded, FiledBy, Judgement, Place, Verdict};
 use super::record::{standing, Entry, Side, Standing, Usage};
+use super::report::{status_text, text};
+use super::{Outcome, RuleOutcome, StatusLine};
 
 fn entry(verdict: Verdict) -> Entry {
     Entry {
@@ -12,14 +14,19 @@ fn entry(verdict: Verdict) -> Entry {
         control: false,
         models: vec!["finder: model-a".to_string()],
         backend: "api".to_string(),
+        efficiency: None,
         build: "build-1".to_string(),
         sides: Vec::new(),
         usage: Usage::none(),
         judgement: Judgement {
             verdict,
             found_severity: None,
+            filed_by: None,
+            held: None,
             wrong: Vec::new(),
             others: Vec::new(),
+            discarded: Vec::new(),
+            skipped: None,
             not_judged: Vec::new(),
         },
     }
@@ -82,6 +89,82 @@ fn other_models_or_another_backend_start_again_and_another_build_does_not() {
     entries[2] = entry(Verdict::Passed);
     entries[2].backend = "cli".to_string();
     assert_eq!(now(&entries), not_proven(1));
+}
+
+#[test]
+fn passes_under_other_efficiency_settings_do_not_add_up() {
+    let under = |terse: bool| -> Entry {
+        let mut kept = serde_json::to_value(entry(Verdict::Passed)).expect("an entry");
+        let settings = camerata_server::efficiency::EfficiencyConfig {
+            terse_output: terse,
+            ..Default::default()
+        };
+        kept["efficiency"] = serde_json::to_value(settings).expect("settings");
+        serde_json::from_value(kept).expect("an entry")
+    };
+    let mixed = [under(true), under(true), under(false)];
+    assert_eq!(now(&mixed), not_proven(1));
+    assert_eq!(
+        now(&[under(false), under(false), under(false)]),
+        Standing::Proven
+    );
+}
+
+#[test]
+fn a_fault_that_was_held_for_review_starts_the_count_again() {
+    let held: Verdict = serde_json::from_str("\"found_but_held\"").expect("a verdict");
+    let pass = || entry(Verdict::Passed);
+    assert_eq!(now(&[pass(), pass(), entry(held)]), not_proven(0));
+}
+
+#[test]
+fn a_held_fault_and_a_thrown_out_row_are_said_with_their_reasons() {
+    let mut kept = entry(Verdict::FoundButHeld);
+    kept.judgement.found_severity = Some("high".to_string());
+    kept.judgement.filed_by = Some(FiledBy::TheRuleFitJudge);
+    kept.judgement.held = Some("the quoted code was not found".to_string());
+    kept.judgement.discarded = vec![Discarded {
+        place: Place {
+            side: "fault".to_string(),
+            at: "acme-one/a.py:7".to_string(),
+            severity: "low".to_string(),
+            rule: "ACME-ONE-1".to_string(),
+            on: "elsewhere".to_string(),
+        },
+        reason: "its headline is a placeholder".to_string(),
+    }];
+    let listed = status_text(&[StatusLine {
+        rule: "ACME-ONE-1".to_string(),
+        standing: not_proven(0),
+        newest: Some(kept.clone()),
+        control: None,
+        usage: Usage::none(),
+    }]);
+    let held = "found, but held for review: the quoted code was not found";
+    assert!(listed.contains(held), "{listed}");
+    let said = text(&Outcome {
+        control: false,
+        estimate_usd: 1.0,
+        limit_usd: 2.0,
+        rules: vec![RuleOutcome {
+            rule: "ACME-ONE-1".to_string(),
+            runs: vec![kept],
+            usage: Usage::none(),
+            standing: not_proven(0),
+        }],
+        usage: Usage::none(),
+        stopped: None,
+        not_kept: Vec::new(),
+        exit_code: 1,
+    });
+    for part in [
+        held,
+        "assigned to the rule by the rule fit judge",
+        "acme-one/a.py:7",
+        "its headline is a placeholder",
+    ] {
+        assert!(said.contains(part), "{part}: {said}");
+    }
 }
 
 #[test]

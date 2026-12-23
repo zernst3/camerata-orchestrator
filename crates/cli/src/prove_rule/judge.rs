@@ -1,8 +1,12 @@
 //! What one repetition shows. The compare with the key is [`crate::arch_proof::judge::judge_run`]:
 //! this module only gives it the rows of the two inspections as one run over `fault` and `right`.
 
-use camerata_server::onboard::ScanReport;
-use camerata_server::rule_fit::not_judged_ids;
+use camerata_server::engine_discard::reason_of;
+use camerata_server::junk_finding::JUNK_CONTENT_CAPTURE;
+use camerata_server::onboard::evidence_check::EVIDENCE_UNVERIFIED_CAPTURE;
+use camerata_server::onboard::{Finding, ScanReport};
+use camerata_server::report_export::row_has_a_hold_of_its_own;
+use camerata_server::rule_fit::{fitted_rule, not_judged_ids, unmarked_rule_id, FitBy};
 use serde::{Deserialize, Serialize};
 
 use crate::arch_proof::judge::{judge_run, row_on, WrongAt};
@@ -21,6 +25,9 @@ pub enum Verdict {
     Passed,
     /// The fault was missed or something was wrongly reported.
     Failed,
+    /// The fault was found and nothing was wrongly reported, but an inspection would hold every
+    /// row that reports it for a reviewer's decision. No pass: the report would not state it.
+    FoundButHeld,
     /// Control run: nothing was reported on the planted place.
     NotFound,
     /// Control run: the planted place was reported under another rule or none. The finder writes
@@ -47,16 +54,50 @@ pub struct Place {
     pub on: String,
 }
 
+/// How the row that reports the fault came to stand under the rule.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FiledBy {
+    /// The finder filed it there itself.
+    TheFinder,
+    /// The finder gave it a name of its own, and the rule fit judge assigned that to the rule.
+    TheRuleFitJudge,
+    /// The finder gave it a name of its own that the engine matched to the rule, with no call.
+    ItsName,
+    /// It is filed under another rule and took in a row of this one.
+    AMergedRow,
+}
+
+/// A row of the rule that the engine threw out, so that no report shows it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Discarded {
+    #[serde(flatten)]
+    pub place: Place,
+    pub reason: String,
+}
+
 /// The judgement of one repetition.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Judgement {
     pub verdict: Verdict,
     /// The severity the planted fault was reported at under the rule; `None` when it was not found.
     pub found_severity: Option<String>,
+    /// How that row came to stand under the rule.
+    #[serde(default)]
+    pub filed_by: Option<FiledBy>,
+    /// Why the fault would be held for review, when every row that reports it would be.
+    #[serde(default)]
+    pub held: Option<String>,
     /// Rows of the rule where it must report nothing.
     pub wrong: Vec<Place>,
     /// Rows under other rules or under none. They decide nothing for the rule.
     pub others: Vec<Place>,
+    /// Rows of the rule that the engine threw out. They decide nothing, and can explain a miss.
+    #[serde(default)]
+    pub discarded: Vec<Discarded>,
+    /// Why `right` was not inspected, when it was not needed any more.
+    #[serde(default)]
+    pub skipped: Option<String>,
     /// Why the repetition shows nothing.
     pub not_judged: Vec<String>,
 }
@@ -66,6 +107,9 @@ pub fn unfinished(side: &str, report: &ScanReport) -> Vec<String> {
     let mut out = Vec::new();
     if let Some(e) = &report.ai_error {
         out.push(format!("{side}: the AI review failed: {e}"));
+    }
+    if let Some(e) = &report.ai_blocked_reason {
+        out.push(format!("{side}: the AI review did not run: {e}"));
     }
     for (repo, why) in &report.repos_not_inspected {
         out.push(format!("{side}: {repo} was not inspected: {why}"));
@@ -92,36 +136,86 @@ pub fn unfinished(side: &str, report: &ScanReport) -> Vec<String> {
     out
 }
 
-/// The rows of one inspection as rows of `side`: the side stands where a repository's name stands
-/// and the repository's name goes in front of the path, as the key writes its places. A row that
-/// names several places becomes one row for each, so that none of them escapes the judgement.
-fn rows_of(side: &str, report: &ScanReport) -> Vec<Row> {
-    let mut out = Vec::new();
-    for finding in &report.findings {
-        let row = saved_row(finding);
-        let own = AlsoAt {
-            repo: row.repo.clone(),
-            path: row.path.clone(),
-            line: row.line,
-        };
-        let mut places = vec![own];
-        for other in &row.also {
-            if !places.contains(other) {
-                places.push(other.clone());
-            }
+/// Why an inspection would hold this row for review, when it would: a hold the row carries itself.
+/// The report also holds a row that cites no rule or has no fix. The first cannot count under a
+/// rule, and the second says nothing about the finding.
+fn hold_of(f: &Finding) -> Option<String> {
+    if !row_has_a_hold_of_its_own(f) {
+        return None;
+    }
+    let mut why: Vec<String> = [EVIDENCE_UNVERIFIED_CAPTURE, JUNK_CONTENT_CAPTURE]
+        .iter()
+        .filter_map(|name| f.captures.get(*name))
+        .cloned()
+        .collect();
+    if f.needs_review || f.confidence.as_deref() == Some("needs-review") {
+        why.push("the review marked it needs-review".to_string());
+    }
+    if why.is_empty() {
+        why.push("the row carries a hold of its own".to_string());
+    }
+    Some(why.join("; "))
+}
+
+/// How `f`, a row that counts under `rule`, came to stand there.
+fn filed_by(f: &Finding, rule: &str, report: &ScanReport) -> FiledBy {
+    if fitted_rule(f) == Some(rule) {
+        match report.ledger.rule_fit().of(&f.rule_id).map(|d| d.by) {
+            Some(FitBy::Engine) => FiledBy::ItsName,
+            Some(FitBy::Model) | None => FiledBy::TheRuleFitJudge,
         }
-        out.extend(places.into_iter().map(|p| Row {
+    } else if unmarked_rule_id(&f.rule_id) == rule {
+        FiledBy::TheFinder
+    } else {
+        FiledBy::AMergedRow
+    }
+}
+
+/// The places of one finding as rows of `side`: the side stands where a repository's name stands
+/// and the repository's name goes in front of the path, as the key writes its places. A finding
+/// that names several places becomes one row for each, so that none of them escapes the judgement.
+fn rows_of(side: &str, finding: &Finding) -> Vec<Row> {
+    let row = saved_row(finding);
+    let own = AlsoAt {
+        repo: row.repo.clone(),
+        path: row.path.clone(),
+        line: row.line,
+    };
+    let mut places = vec![own];
+    for other in &row.also {
+        if !places.contains(other) {
+            places.push(other.clone());
+        }
+    }
+    places
+        .into_iter()
+        .map(|p| Row {
             repo: side.to_string(),
             path: format!("{}/{}", p.repo, p.path.trim_start_matches("./")),
             line: p.line,
             also: Vec::new(),
             ..row.clone()
-        }));
-    }
-    out
+        })
+        .collect()
 }
 
-/// Judge one repetition. `right` is `None` in a control run, which asks only about the fault.
+/// A row that reports the planted fault under the rule.
+struct Hit {
+    severity: String,
+    filed_by: FiledBy,
+    held: Option<String>,
+}
+
+/// Whether the inspection of `right` can still change the result of a repetition whose `fault` was
+/// inspected. A fault that was missed, held or not judged, or a wrong report, is no pass whatever
+/// `right` shows, so it is not paid for.
+pub fn right_is_needed(key: &ResolvedKey, rule: &str, fault: &ScanReport) -> bool {
+    judge(key, rule, fault, None, false).skipped.is_none()
+}
+
+/// Judge one repetition. `right` is `None` in a control run, which asks only about the fault, and
+/// when it was not inspected: a repetition that `fault` alone decides keeps that result, and one
+/// that would have passed is not judged.
 pub fn judge(
     key: &ResolvedKey,
     rule: &str,
@@ -129,14 +223,13 @@ pub fn judge(
     right: Option<&ScanReport>,
     control: bool,
 ) -> Judgement {
-    let mut rows = rows_of(FAULT, fault);
-    let mut not_judged = unfinished(FAULT, fault);
-    if let Some(right) = right {
-        rows.extend(rows_of(RIGHT, right));
-        not_judged.extend(unfinished(RIGHT, right));
-    } else if !control {
-        not_judged.push(format!("{RIGHT}: it was not inspected"));
-    }
+    let sides: Vec<(&str, &ScanReport)> = std::iter::once((FAULT, fault))
+        .chain(right.map(|r| (RIGHT, r)))
+        .collect();
+    let mut not_judged: Vec<String> = sides
+        .iter()
+        .flat_map(|(side, report)| unfinished(side, report))
+        .collect();
     let places = |expect: Expect| -> Vec<Lines> {
         key.cases
             .iter()
@@ -154,16 +247,52 @@ pub fn judge(
             "elsewhere"
         }
     };
+    let place = |r: &Row, rule: &str| Place {
+        side: r.repo.clone(),
+        at: format!("{}:{}", r.path, r.line),
+        severity: r.severity.clone(),
+        rule: rule.to_string(),
+        on: on(r).to_string(),
+    };
+    let of_the_rule = |r: &Row| r.rules.iter().any(|id| id == rule);
+    let mut rows = Vec::new();
+    let mut hits = Vec::new();
+    let mut discarded = Vec::new();
+    for (side, report) in &sides {
+        for finding in &report.findings {
+            let of_finding = rows_of(side, finding);
+            if of_finding
+                .iter()
+                .any(|r| r.is_report() && of_the_rule(r) && on(r) == "planted")
+            {
+                hits.push(Hit {
+                    severity: finding.severity.to_ascii_lowercase(),
+                    filed_by: filed_by(finding, rule, report),
+                    held: hold_of(finding),
+                });
+            }
+            rows.extend(of_finding);
+        }
+        for finding in &report.discarded {
+            let reason = reason_of(finding).unwrap_or("no reason was recorded");
+            discarded.extend(
+                rows_of(side, finding)
+                    .iter()
+                    .filter(|r| of_the_rule(r))
+                    .map(|r| Discarded {
+                        place: place(r, rule),
+                        reason: reason.to_string(),
+                    }),
+            );
+        }
+    }
+    // A row that is not held states the fault, whatever stands beside it.
+    hits.sort_by_key(|h| h.held.is_some());
+    let hit = hits.into_iter().next();
     let others: Vec<Place> = rows
         .iter()
-        .filter(|r| r.is_report() && !r.rules.iter().any(|id| id == rule))
-        .map(|r| Place {
-            side: r.repo.clone(),
-            at: format!("{}:{}", r.path, r.line),
-            severity: r.severity.clone(),
-            rule: r.rules.first().cloned().unwrap_or_default(),
-            on: on(r).to_string(),
-        })
+        .filter(|r| r.is_report() && !of_the_rule(r))
+        .map(|r| place(r, r.rules.first().map_or("", String::as_str)))
         .collect();
     let on_the_fault = rows.iter().any(|r| r.is_report() && on(r) == "planted");
 
@@ -188,6 +317,14 @@ pub fn judge(
             .iter()
             .map(|n| format!("{}: the rule was not assessed ({})", n.app, n.at)),
     );
+    let held = hit.as_ref().and_then(|h| h.held.clone());
+    let one_side = right.is_none() && !control;
+    let passed = !found.is_empty() && missed.is_empty() && wrong.is_empty();
+    // `fault` alone decides everything but a pass.
+    let right_missing = one_side && passed && held.is_none() && not_judged.is_empty();
+    if right_missing {
+        not_judged.push(format!("{RIGHT}: it was not inspected"));
+    }
     let verdict = if !not_judged.is_empty() {
         Verdict::NotJudged
     } else if control && (!found.is_empty() || !wrong.is_empty()) {
@@ -196,14 +333,20 @@ pub fn judge(
         Verdict::SeenWithoutTheRule
     } else if control {
         Verdict::NotFound
-    } else if !found.is_empty() && missed.is_empty() && wrong.is_empty() {
+    } else if passed && held.is_some() {
+        Verdict::FoundButHeld
+    } else if passed {
         Verdict::Passed
     } else {
         Verdict::Failed
     };
+    let skipped = (one_side && !right_missing)
+        .then(|| format!("`{RIGHT}` was not inspected: `{FAULT}` alone decides this repetition"));
     Judgement {
         verdict,
-        found_severity: found.first().map(|f| f.severity.clone()),
+        found_severity: hit.as_ref().map(|h| h.severity.clone()),
+        filed_by: hit.as_ref().map(|h| h.filed_by),
+        held,
         wrong: wrong
             .into_iter()
             .map(|w| Place {
@@ -219,6 +362,8 @@ pub fn judge(
             })
             .collect(),
         others,
+        discarded,
+        skipped,
         not_judged,
     }
 }

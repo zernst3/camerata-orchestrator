@@ -9,7 +9,7 @@ fn a_deterministic_difference_comes_first() {
     let done = compared(&[run("run-a", vec![row]), run("run-b", vec![])], false).unwrap();
     let said = text(&done);
     assert!(said.starts_with("THE DETERMINISTIC TIER DIFFERS"), "{said}");
-    assert!(said.contains("This is a bug in Camerata"), "{said}");
+    assert!(said.contains("that is a bug in Camerata"), "{said}");
     assert!(
         said.contains("in run 1, not in run 2: acme-shop/a.ts:3 ACME-ONE-1"),
         "{said}"

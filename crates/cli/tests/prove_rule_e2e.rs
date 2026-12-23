@@ -151,6 +151,16 @@ async fn command(args: ProveArgs, answers: Vec<Answer>) -> Done {
 
 /// The same with every reply charged `price` times its base price.
 async fn command_at(price: u64, args: ProveArgs, answers: Vec<Answer>) -> Done {
+    command_while(&|_| {}, price, args, answers).await
+}
+
+/// The same, with `progress` told before each inspection.
+async fn command_while(
+    progress: &(dyn Fn(&str) + Sync),
+    price: u64,
+    args: ProveArgs,
+    answers: Vec<Answer>,
+) -> Done {
     let _span = camerata_server::run_health::OutageSpanGuard::set(Duration::ZERO);
     let _dead_api = camerata_server::api_base::DeadApiGuard::set();
     let root = args.cases.clone().unwrap().join(RULE);
@@ -201,7 +211,7 @@ async fn command_at(price: u64, args: ProveArgs, answers: Vec<Answer>) -> Done {
             Seams {
                 llm: Some(&model),
                 estimate_sink: &|text| estimate.lock().unwrap().push_str(text),
-                progress: &|_| {},
+                progress,
                 tools: Some(&tools.env),
             },
         ),
@@ -317,6 +327,13 @@ fn a_good_case_passes_and_three_of_three_prove_the_rule() {
         assert_eq!(listed.len(), 1);
         assert_eq!(listed[0].standing, Standing::Proven);
         assert_eq!(listed[0].usage.inspections, 6);
+        // How the fault got to the rule, and the settings that go with the result.
+        assert!(
+            text.contains("filed under the rule by the finder"),
+            "{text}"
+        );
+        let kept = std::fs::read_to_string(record::folder().join(format!("{RULE}.jsonl"))).unwrap();
+        assert!(kept.contains("\"efficiency\":{"), "{kept}");
 
         // A changed case makes the proof out of date. (A changed rule text: `record`'s tests.)
         cases.edit("right/acme-parcels/requirements.txt", |t| format!("{t}\n"));
@@ -400,7 +417,11 @@ fn it_fails_when_nothing_or_the_look_alike_is_reported() {
         let done = command(args(cases.0.path()), Vec::new()).await;
         assert_eq!(done.verdicts(), [Verdict::Failed]);
         assert_eq!(done.outcome().exit_code, EXIT_FAILED);
-        assert!(camerata::prove_rule::report::text(done.outcome()).contains("missed"));
+        let text = camerata::prove_rule::report::text(done.outcome());
+        assert!(text.contains("missed"), "{text}");
+        // `right` can no longer make it a pass, so it is not paid for, and that is said.
+        assert_eq!(done.outcome().usage.inspections, 1);
+        assert!(text.contains("`right` was not inspected"), "{text}");
 
         let both = vec![answer("fault", FAULTY, RULE), answer("fault", ALIKE, RULE)];
         let done = command(args(cases.0.path()), both).await;
@@ -525,6 +546,65 @@ fn it_refuses_before_any_call() {
         .await;
         assert!(done.refusal().contains("--internal"));
         assert!(record::rules().is_empty(), "nothing was kept");
+    });
+}
+
+#[test]
+#[serial_test::serial(process_env)]
+fn results_that_cannot_be_read_or_written_refuse_before_any_call() {
+    in_a_state_folder(|| async {
+        let cases = Cases::new();
+        let file = record::folder().join(format!("{RULE}.jsonl"));
+        std::fs::create_dir_all(record::folder()).unwrap();
+        std::fs::write(&file, "{ damaged\n").unwrap();
+        let done = command(args(cases.0.path()), Vec::new()).await;
+        assert!(done.refusal().contains("line 1 does not read"));
+        // No file can be made in a place that is no folder.
+        std::fs::remove_dir_all(record::folder()).unwrap();
+        std::fs::write(record::folder(), "").unwrap();
+        let done = command(args(cases.0.path()), Vec::new()).await;
+        assert!(done.refusal().contains("rule-proofs"));
+    });
+}
+
+#[test]
+#[serial_test::serial(process_env)]
+fn a_paid_result_that_cannot_be_kept_is_still_printed() {
+    in_a_state_folder(|| async {
+        let cases = Cases::new();
+        // The file turns into a folder once the first inspection starts.
+        let break_it = |_: &str| {
+            let file = record::folder().join(format!("{RULE}.jsonl"));
+            std::fs::remove_file(&file).ok();
+            std::fs::create_dir_all(&file).unwrap();
+        };
+        let two = ProveArgs {
+            runs: 2,
+            ..args(cases.0.path())
+        };
+        let good = vec![answer("fault", FAULTY, RULE)];
+        let done = command_while(&break_it, 1, two, good).await;
+        let o = done.outcome();
+        assert_eq!(done.verdicts(), [Verdict::Passed], "no second one is paid");
+        assert_eq!(o.exit_code, EXIT_CANNOT_JUDGE);
+        assert!(o.usage.cost_usd > 0.0);
+        let text = camerata::prove_rule::report::text(o);
+        assert!(text.contains("could not be kept"), "{text}");
+        assert!(text.contains(&format!("{RULE}.jsonl")), "{text}");
+        assert!(text.contains("the fault was found"), "{text}");
+    });
+}
+
+#[test]
+#[serial_test::serial(process_env)]
+fn status_refuses_an_unknown_id() {
+    in_a_state_folder(|| async {
+        let cases = Cases::new();
+        let ids = [RULE.to_string(), "ACME-NOT-A-RULE-1".to_string()];
+        let said = status(&ids, Some(cases.0.path().to_path_buf()))
+            .await
+            .expect_err("refused");
+        assert!(said.contains("ACME-NOT-A-RULE-1 is not a rule"), "{said}");
     });
 }
 

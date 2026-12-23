@@ -37,21 +37,9 @@ fn same_moved_and_alone_are_told_apart() {
     );
     assert_eq!(p.moved[0].second.line, 90);
     assert_eq!(p.severity_differs[0].second.severity, "medium");
-    assert_eq!(
-        p.share_all,
-        Share {
-            without_partner: 3,
-            of: 7
-        }
-    );
-    // Critical and high: two in the first, one shared and one alone in the second.
-    assert_eq!(
-        p.share_critical_high,
-        Share {
-            without_partner: 1,
-            of: 4
-        }
-    );
+    assert_eq!(p.all_severities.missing, Share { differ: 3, of: 7 });
+    // Critical and high: two in the first, one of them medium in the second, which has one more.
+    assert_eq!(p.critical_and_high.missing, Share { differ: 2, of: 4 });
     // The tables add up to the totals, and the shared row counts under its graver severity.
     for table in [&p.by_severity, &p.by_tier, &p.by_rule] {
         assert_eq!(table.iter().map(|r| r.counts.same).sum::<usize>(), 1);
@@ -229,10 +217,7 @@ fn the_baseline_verdict_follows_the_shares_without_a_partner() {
     assert_eq!(within.exit_code, 0);
     assert_eq!(
         within.baseline[0].groups[0].baseline,
-        Share {
-            without_partner: 2,
-            of: 20
-        }
+        Share { differ: 2, of: 20 }
     );
     // Equal is within; one more is outside.
     assert_eq!(judge(of_ten("run-c", 0, 0)).exit_code, 0);
@@ -267,8 +252,15 @@ fn a_difference_in_high_alone_is_outside_when_the_whole_is_within() {
     let c: Vec<Value> = (2..6).map(low).chain((1..4).map(high)).collect();
     let done = compared(&[run("run-a", a), run("run-b", b), run("run-c", c)], true).unwrap();
     let groups = &done.baseline[0].groups;
-    assert!(!groups[0].within && groups[0].severities == "critical and high");
-    assert!(groups[1].within, "{groups:?}");
+    let missing = |severities: &str| {
+        groups
+            .iter()
+            .find(|g| g.severities == severities && g.difference == super::differ::MISSING)
+            .expect("the group")
+            .within
+    };
+    assert!(!missing("critical and high"));
+    assert!(missing("all severities"), "{groups:?}");
     assert_eq!(done.exit_code, 1);
 }
 
@@ -284,10 +276,7 @@ fn no_verdict_when_a_part_was_not_read_or_answers_were_reused() {
     assert_eq!(done.pairs[1].only_first_not_read_in_second, 1);
 
     let mut third = of_ten("run-c", 1, 0);
-    let mut ledger =
-        serde_json::to_value(camerata_server::scan_ledger::ScanLedger::default()).unwrap();
-    ledger["incremental"] = json!({"changed": 0, "carried_files": 2});
-    third.report["ledger"] = ledger;
+    third.report["ledger"]["incremental"] = json!({"changed": 0, "carried_files": 2});
     let done = compared(&runs(third), true).unwrap();
     assert_eq!(done.runs[2].files_reused, 2);
     assert_eq!(done.exit_code, 2);
@@ -300,14 +289,8 @@ fn no_verdict_when_a_part_was_not_read_or_answers_were_reused() {
 
 #[test]
 fn a_share_of_nothing_is_no_difference() {
-    let none = Share {
-        without_partner: 0,
-        of: 0,
-    };
-    let some = Share {
-        without_partner: 1,
-        of: 9,
-    };
+    let none = Share { differ: 0, of: 0 };
+    let some = Share { differ: 1, of: 9 };
     assert!(none.within(&none) && none.within(&some) && !some.within(&none));
     assert_eq!(none.percent(), 0.0);
 }

@@ -4,14 +4,20 @@ use std::fmt::Write as _;
 
 use crate::arch_proof::counted;
 
-use super::judge::{Judgement, Place, Verdict};
+use super::judge::{FiledBy, Judgement, Place, Verdict};
 use super::record::{Side, Standing, Usage};
 use super::{Outcome, StatusLine};
 
-fn verdict_words(verdict: Verdict) -> &'static str {
-    match verdict {
+fn verdict_words(j: &Judgement) -> String {
+    let words = match j.verdict {
         Verdict::Passed => "passed: the fault was found and nothing was wrongly reported",
         Verdict::Failed => "FAILED",
+        Verdict::FoundButHeld => {
+            return format!(
+                "NO PASS: found, but held for review: {}",
+                j.held.as_deref().unwrap_or("no reason was recorded")
+            )
+        }
         Verdict::NotFound => "as expected: nothing was reported on the planted place",
         Verdict::SeenWithoutTheRule => {
             "as expected for the rule's text; the finder sees this fault without the rule"
@@ -20,6 +26,20 @@ fn verdict_words(verdict: Verdict) -> &'static str {
             "THE CONTROL FAILED: a problem was filed under the rule although its text was gone"
         }
         Verdict::NotJudged => "NOT JUDGED, so it shows nothing",
+    };
+    words.to_string()
+}
+
+fn filed_words(by: FiledBy) -> &'static str {
+    match by {
+        FiledBy::TheFinder => "filed under the rule by the finder",
+        FiledBy::TheRuleFitJudge => {
+            "named by the finder in its own words and assigned to the rule by the rule fit judge"
+        }
+        FiledBy::ItsName => {
+            "named by the finder in its own words and matched to the rule by that name, no call"
+        }
+        FiledBy::AMergedRow => "filed under another rule, with a row of this rule merged into it",
     }
 }
 
@@ -92,7 +112,11 @@ fn judgement_lines(out: &mut String, j: &Judgement, control: bool) {
         .ok();
     }
     if let Some(severity) = &j.found_severity {
-        writeln!(out, "    found, {severity}").ok();
+        let filed = j.filed_by.map(filed_words).unwrap_or("not recorded how");
+        writeln!(out, "    found, {severity}, {filed}").ok();
+    }
+    if let (Some(why), false) = (&j.held, j.verdict == Verdict::FoundButHeld) {
+        writeln!(out, "    held for review: {why}").ok();
     }
     for reason in &j.not_judged {
         writeln!(out, "    {reason}").ok();
@@ -100,6 +124,18 @@ fn judgement_lines(out: &mut String, j: &Judgement, control: bool) {
     for p in &j.wrong {
         let mark = if control { "of the rule" } else { "wrong" };
         writeln!(out, "    {mark}: {}", place_line(p)).ok();
+    }
+    for d in &j.discarded {
+        writeln!(
+            out,
+            "    thrown out by the engine, in no report: {}: {}",
+            place_line(&d.place),
+            d.reason
+        )
+        .ok();
+    }
+    if let Some(why) = &j.skipped {
+        writeln!(out, "    {why}").ok();
     }
     if !j.others.is_empty() {
         writeln!(
@@ -123,7 +159,7 @@ pub fn text(o: &Outcome) -> String {
                 out,
                 "  repetition {}: {}",
                 n + 1,
-                verdict_words(entry.judgement.verdict)
+                verdict_words(&entry.judgement)
             )
             .ok();
             judgement_lines(&mut out, &entry.judgement, o.control);
@@ -151,6 +187,9 @@ pub fn text(o: &Outcome) -> String {
     if let Some(why) = &o.stopped {
         writeln!(out, "{why}").ok();
     }
+    for problem in &o.not_kept {
+        writeln!(out, "THIS RESULT could not be kept: {problem}").ok();
+    }
     out
 }
 
@@ -162,8 +201,9 @@ pub fn status_text(lines: &[StatusLine]) -> String {
         if let Some(e) = &l.newest {
             writeln!(
                 out,
-                "  last repetition {} on {}, {}, build {}",
+                "  last repetition {}: {}\n    on {}, {}, build {}",
                 e.at,
+                verdict_words(&e.judgement),
                 e.backend,
                 e.models.join(", "),
                 e.build
@@ -175,7 +215,7 @@ pub fn status_text(lines: &[StatusLine]) -> String {
                 out,
                 "  last control run {}: {}",
                 e.at,
-                verdict_words(e.judgement.verdict)
+                verdict_words(&e.judgement)
             )
             .ok();
         }

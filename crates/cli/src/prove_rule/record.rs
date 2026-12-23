@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 use std::io::Write as _;
 use std::path::PathBuf;
 
+use camerata_server::efficiency::EfficiencyConfig;
 use serde::{Deserialize, Serialize};
 
 use crate::arch_proof::DEFAULT_BAR;
@@ -25,6 +26,10 @@ pub struct Entry {
     pub models: Vec<String>,
     /// `api` or `cli`.
     pub backend: String,
+    /// The efficiency measures it ran with, which change what the model is asked. `None` for a
+    /// result kept before they were recorded.
+    #[serde(default)]
+    pub efficiency: Option<EfficiencyConfig>,
     /// The Camerata build that made it.
     pub build: String,
     /// The inspections it is made of, each with its own tokens.
@@ -97,6 +102,26 @@ fn file_of(rule: &str) -> PathBuf {
     folder().join(format!("{rule}.jsonl"))
 }
 
+/// Read what is kept of `rule` and make sure that more can be kept: called before the first call is
+/// paid, so a damaged file or a folder that cannot be written refuses the command.
+pub fn ready(rule: &str) -> Result<Vec<Entry>, String> {
+    let kept = read(rule)?;
+    let file = file_of(rule);
+    let fail = |e: std::io::Error| format!("{}: {e}", file.display());
+    std::fs::create_dir_all(folder()).map_err(fail)?;
+    let mut open = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&file)
+        .map_err(fail)?;
+    // A last line without its end would join with the next one.
+    let text = std::fs::read(&file).map_err(fail)?;
+    if text.last().is_some_and(|b| *b != b'\n') {
+        open.write_all(b"\n").map_err(fail)?;
+    }
+    Ok(kept)
+}
+
 /// Keep one repetition.
 pub fn append(entry: &Entry) -> Result<(), String> {
     let file = file_of(&entry.rule);
@@ -156,13 +181,15 @@ pub enum Standing {
     OutOfDate { changed: String },
     /// The last `passed` repetitions in a row passed, fewer than the proof needs.
     NotProven { passed: usize, needed: usize },
-    /// The last three with the same rule text, case, models and backend all passed.
+    /// The last three with the same rule text, case, models, backend and efficiency measures all
+    /// passed.
     Proven,
 }
 
 /// What `entries` (oldest first) say about the rule as the library has it now (`rule_hash`) and
 /// its case (`case_hash`). Control runs and repetitions that were not judged are left out. The
-/// models and the backend are those of the newest one: another model starts a new count.
+/// models, the backend and the efficiency measures are those of the newest one: another model
+/// starts a new count.
 pub fn standing(entries: &[Entry], rule_hash: &str, case_hash: &str) -> Standing {
     let judged: Vec<&Entry> = entries
         .iter()
@@ -187,13 +214,16 @@ pub fn standing(entries: &[Entry], rule_hash: &str, case_hash: &str) -> Standing
         .iter()
         .rev()
         .filter(|e| {
-            (&e.rule_hash, &e.case_hash, &e.models, &e.backend)
-                == (
-                    &newest.rule_hash,
-                    &newest.case_hash,
-                    &newest.models,
-                    &newest.backend,
+            let like = |e: &Entry| {
+                (
+                    e.rule_hash.clone(),
+                    e.case_hash.clone(),
+                    e.models.clone(),
+                    e.backend.clone(),
+                    e.efficiency,
                 )
+            };
+            like(e) == like(newest)
         })
         .take_while(|e| e.judgement.verdict == Verdict::Passed)
         .count();

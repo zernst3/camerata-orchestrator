@@ -5423,9 +5423,14 @@ None of these is a difference between two answers. Problems only one run found
 in a file the other run did not read are counted on a line of their own. Give
 each run `--full` or its own state folder, so that no answer is reused.
 
-**The deterministic tier must be equal.** If it is not, that is said first and
-the exit code is 1: no model takes part in it, so it is a bug in Camerata. A
-row that another row took in ("also flagged by") or that a model's answer set
+**The deterministic tier must be equal.** Compared are the problems of
+Camerata's own automatic checks: rule, file, line and quoted code. The result
+says so, and also what is not compared here: their severity, and the rows of
+other tools. If the tier differs, that is said first and the exit code is 1.
+Between two runs of one build it is a bug in Camerata, because no model takes
+part in it. Between two builds, or when a build is not known, the difference
+can come from a change of the checks, and the result says that instead. A row
+that another row took in ("also flagged by") or that a model's answer set
 aside is still there. Two kinds of row have tiers of their own, because equal
 settings do not make them equal: `judged copies` (the copied code rules, where
 a model decides about each pair of copies) and `vulnerability data` (known
@@ -5433,12 +5438,31 @@ vulnerabilities and ended support, whose lists change from day to day).
 
 **`--baseline A B`** takes two runs with equal settings and says of every other
 run whether it differs from A and from B by no more than A and B differ from
-each other. The measure is the share of problems without a partner: those only
-in one of the two runs, divided by the problems of both. It is taken for
-critical and high together and for all severities, and all four comparisons
-must hold. The numbers stand next to the verdict. No verdict is given (exit 2)
-when one of the three runs has a failed part that can change its problems
-(every part but `FINDING_NEUTRAL_PASSES`) or reused answers.
+each other. Three shares are compared, each for critical and high together and
+for all severities:
+
+- missing in one run: the problems only one of the two runs has, of the
+  problems of both. Among critical and high, a problem the other run rates
+  lower counts here too, always;
+- rated differently: of the shared problems, those with two severities;
+- held for review in one run only: of the shared problems, those only one run
+  held.
+
+All six shares must hold against A and against B. The numbers stand next to
+the verdict. No verdict is given (exit 2, with every reason) when:
+
+- A and B differ in a setting, or one of them does not record it
+  (`run_compare::settings`): backend, mode, finder, rule index, every model,
+  the efficiency measures, the options of the command line that change the
+  answers, the build and its commit, and a build that ran the checks again.
+  A build with uncommitted changes counts as not known, and a run started in
+  the app does not record every option, so neither gives a baseline. The
+  judged run may differ in all of these;
+- one of the three runs has a failed part that can change its problems (every
+  part but `FINDING_NEUTRAL_PASSES`), did not assess a rule, or reused answers.
+  A rule that all three did not assess because the repository holds no file
+  for it (a rule about CI files where there are none) does not count: that is
+  a fact about the code, and no run missed anything.
 
 Exit codes: 0 compared (with `--baseline`: every run is within it), 1 a run is
 outside the baseline or the deterministic tier differs, 2 not compared or not
@@ -5474,7 +5498,8 @@ reported and under which rule: stack detection, the curated selection, the agent
 evidence check, the evidence gate, the severity limits and the rule fit judge. The selection is then
 narrowed to the one rule; a case whose code would not select it is refused. Left out: the automatic
 checks, the dependency check, the group review, the duplicate check and every stored answer. Each
-repetition is two inspections, `fault` and `right`, that share nothing. The repositories are
+repetition is two inspections, `fault` and `right`, that share nothing. `right` is not paid for when
+`fault` alone already decides that the repetition is no pass; the result says so. The repositories are
 committed into new folders with neutral names, so no text of the key and neither side's name
 reaches the model.
 
@@ -5492,22 +5517,31 @@ working, a rule without a case or with a key that does not fit it. Every refused
 once. Then the client lock, the key and the build check of `camerata repeatability`, `--internal`
 included. The estimate for all inspections of all rules together is printed first; the command
 refuses without `--max-cost-usd` and when the estimate is above it. Each inspection may spend what
-is left of the one limit. A repetition whose estimate no longer fits is not started.
+is left of the one limit. A repetition whose estimate no longer fits is not started. Last, the kept
+results of each rule are read and their file is opened for writing: a damaged file refuses as well.
 
 **Judging** (`prove_rule::judge`, through `arch_proof::judge::judge_run`). Found: a row of the rule on
 the planted place, 3 lines of slack included. Wrong: a row of the rule on the look-alike, elsewhere
 in `fault`, or anywhere in `right`. Rows under other rules or under none are listed and decide
-nothing. A failed part that can change the problems, or a rule that was not assessed, makes the
-repetition "not judged", which is never a pass.
+nothing. A fault whose every row an inspection would hold for a reviewer (its quoted code was not
+found, `needs-review`) is no pass: the result is `found_but_held`, "found, but held for review" with
+the reason, exit 1. A held row where nothing is wrong stays wrong. The result also says how the
+fault got to the rule (`filed_by`: by the finder, by the rule fit judge, by its name without a call,
+or as a row merged into another), and lists the rows of the rule that the engine threw out, on both
+sides, with the reason. A failed or blocked part that can change the problems, or a rule that was not
+assessed, makes the repetition "not judged", which is never a pass.
 
 **The results** are kept in the operator's state folder, `rule-proofs/<RULE-ID>.jsonl`, one line for
-each repetition: the hash of the rule, the hash of the case, the models, the backend, the build,
-tokens, cost and the judgement. Each side is also kept and printed by itself: whether the rule was
-read alone in one part (the only rule given to the finder, and one part for each repository, from the
-finder's own coverage record) and the tokens of `fault` and `right` apart. The results hold costs, so they are never kept in the repository. A rule is
-proven when its last three judged repetitions, with the same rule text, case, models and backend, all
-passed. A changed rule text or case makes the proof out of date. `--status` prints this and calls no
-model.
+each repetition: the hash of the rule, the hash of the case, the models, the backend, the efficiency
+measures, the build, tokens, cost and the judgement. Each side is also kept and printed by itself:
+whether the rule was read alone in one part (the only rule given to the finder, and one part for
+each repository, from the finder's own coverage record) and the tokens of `fault` and `right` apart.
+The results hold costs, so they are never kept in the repository. A rule is proven when its last
+three judged repetitions, with the same rule text, case, models, backend and efficiency measures,
+all passed. A changed rule text or case makes the proof out of date. `--status` prints this with the
+last result and calls no model; it refuses an id that is no rule and has no result. A paid result
+that cannot be written to the file is still printed, with the reason (exit 2, or 1 when it failed),
+and no further repetition is started.
 
 **The control run** (`--control`) keeps the rule's id and replaces its text by one about dates in file
 names. It inspects `fault` only and has three results, kept by name in `verdict`. `not_found`:
@@ -9030,7 +9064,7 @@ RUN, FAILED PASSES, then BATCH RUNNER NOTES when there are any; `--verbose` adds
 |---|---|---|
 | `camerata repeatability --repo <PATH> --max-cost-usd <USD>` | Measure run to run drift: the full AI pass twice with every answer cache bypassed, then the difference by tier, rule and severity and the findings one run reported and the other did not. Prints the pre-flight first and **refuses without `--max-cost-usd`** (each run gets half; refused when one run's estimate is above its half). A `--repo` inside a repository is refused before the key lookup, naming the root, as for `inspect` (#995). Writes no report; on the `cli` backend each run is a saved run that keeps the list of its Claude Code sessions (`camerata run delete-source --run <id>` removes them). Flags: `--backend`, `--model`, `--calibration-model`, `--efficiency` (`result_cache` is always off), `--format text\|json`, `--internal`. | 0 both runs complete, 4 either incomplete |
 | `camerata run compare RUN RUN [RUN...] [--baseline A B] [--json]` | Compare finished inspections of the same code with the same rules: for each pair the problems in both, moved and only in one, by rule, severity and tier; with `--baseline`, whether a further run differs from A and B by no more than they differ from each other. A RUN is a state folder, a run folder, a `report.json`, a package beside its saved run or a saved run's id. Reads only, no model call. See "Comparing finished inspections". | 0 compared (and within the baseline), 1 outside the baseline or the deterministic tier differs, 2 could not compare |
-| `camerata prove-rule <RULE-ID>... --max-cost-usd <USD> [--runs N] [--control]` | The operator's test, by hand only and paid: inspect the small case of each rule with that rule alone selected, and say whether the AI finds the planted fault and nothing else. Prints the estimate for everything first and refuses without `--max-cost-usd` or above it. `--control` replaces the rule's text and expects that nothing is filed under the rule. `--status` prints what the kept results say, with no call. Never listed, exported or resumed as an inspection. Flags: `--backend`, `--finder-model`, `--cases`, `--json`, `--internal`. See "Proving one rule". | 0 every repetition passed (`--status`: every rule proven), 1 one failed (`--status`: one is not proven), 2 refused or not judged |
+| `camerata prove-rule <RULE-ID>... --max-cost-usd <USD> [--runs N] [--control]` | The operator's test, by hand only and paid: inspect the small case of each rule with that rule alone selected, and say whether the AI finds the planted fault and nothing else. Prints the estimate for everything first and refuses without `--max-cost-usd` or above it. `--control` replaces the rule's text and expects that nothing is filed under the rule. `--status` prints what the kept results say, with no call. Never listed, exported or resumed as an inspection. Flags: `--backend`, `--finder-model`, `--cases`, `--json`, `--internal`. See "Proving one rule". | 0 every repetition passed (`--status`: every rule proven), 1 one failed or its fault was held for review (`--status`: one is not proven), 2 refused, not judged or not kept |
 | `camerata run outside [--json]` | List the saved runs that sit outside every project (#906, #997): no project records or lists them and none was imported (command line runs, app runs no single project holds, runs whose record cannot be read that keep a session list). Each gives its id, start, repositories, backend, origin and whether its Claude Code session files remain, then the `camerata run delete-source` and `camerata run import` commands. Reads only. | 0 listed, 1 the app's data folder cannot be found |
 | `camerata integrity-gate --ledger <PATH> [--profile graded\|smoke]` | Evaluate a ledger `inspect` wrote: did everything that should run, run. `graded` (default) requires every engine that must run for any repo to have run and treats a scoped-out semantic tier as a blocker. `smoke` checks structure only and cannot catch a dark tier. | 0 pass, 1 degraded, 2 the gate could not run (never a pass) |
 | `camerata release-gate <ZIP>` | The export release gate over a ZIP on disk: the same checks `inspect --export` runs, never printing a secret value. Build with `--features pdf-text` to check the PDF's text too. | 0 clean, 3 blocked, 2 could not run |
