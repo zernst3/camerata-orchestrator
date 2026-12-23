@@ -5378,7 +5378,7 @@ subscription and one through the API:
 
 ```
 camerata run compare RUN RUN [RUN...] [--json]
-camerata run compare RUN [RUN...] --baseline A B [C...] [--margin POINTS] [--json]
+camerata run compare RUN [RUN...] --baseline A B [C...] [--json]
 ```
 
 A RUN is what `camerata arch-proof compare` reads
@@ -5426,9 +5426,9 @@ each run `--full` or its own state folder, so that no answer is reused.
 **The deterministic tier must be equal.** Compared are the problems of
 Camerata's own automatic checks: rule, file, line and quoted code. The result
 says so, and also what is not compared here: their severity, and the rows of
-other tools. If the tier differs, that is said first and the exit code is 1.
-Between two runs of one build it is a bug in Camerata, because no model takes
-part in it. Between two builds, or when a build is not known, the difference
+other tools. If the tier differs, that is said first. Between two runs of one
+build it is a bug in Camerata, because no model takes part in it, and the exit
+code is 1. Between two builds, or when a build is not known, the difference
 can come from a change of the checks, and the result says that instead. A row
 that another row took in ("also flagged by") or that a model's answer set
 aside is still there. Two kinds of row have tiers of their own, because equal
@@ -5436,59 +5436,44 @@ settings do not make them equal: `judged copies` (the copied code rules, where
 a model decides about each pair of copies) and `vulnerability data` (known
 vulnerabilities and ended support, whose lists change from day to day).
 
-**`--baseline A B [C...]`** takes two or more runs with equal settings and says of
-every other run whether it behaves like them (`run_compare::verdict`). The option
-takes every run after it, so the run to judge stands before it. Two runs with
-equal settings never report exactly the same, so what is measured are the
-**steady problems**: those more than half of the baseline's runs report (with
-two runs, those both report). Four shares are taken, each for critical and high
-together (rated so by at least one run of the baseline) and for all severities:
+**`--baseline A B [C...]`** names two or more runs with equal settings and puts
+every run into one table, all measured the same way (`run_compare::baseline`).
+The option takes every run after it, so the other runs stand before it. A run is
+measured against the *others*: a run of the baseline against the other runs of the
+baseline, any other run against all of them. So one sees whether it stands out
+from the equal ones. Critical and high stand apart from all severities:
 
-- the steady problems the judged run lacks;
-- of those it has, the ones it rates on the other side of critical and high,
-  where the baseline's runs agree on the side;
-- of those it has, the ones it holds for review and no run of the baseline does;
-- the other way round: of its own problems, those no run of the baseline has.
+| Column | Counts |
+|---|---|
+| reports | the problems the run reports |
+| shared | the problems all the others report. The next four count of these |
+| lacks | those the run does not report |
+| side | those all the others rate critical or high and the run lower, or the reverse |
+| holds | those the run holds for review, whether or not the others do |
+| any | those with at least one of the three, counted once |
+| only it | the problems the run reports and none of the others does |
 
-Each share is compared with the same share among the baseline's own runs: every
-run against every other, both ways, their mean. A share may lie above that mean
-by the margin, 15 percentage points by default. `--margin` sets another one, from
-1 to 19, and must be fixed before anybody looks at the runs. The result and the
-JSON carry the margin. For three or more runs in the baseline the pair that
-differs most is shown too. More runs make the answer firmer.
+In the critical and high columns a problem counts under "reports" and "only it"
+when the run rates it so, and under the others when at least one of the others does.
+With two baseline runs the others of a baseline run are one run. What more runs
+agree on is found more easily, so the row of another run can look better than it
+is; the result says so.
 
-| Answer | Meaning | Exit code |
-|---|---|---|
-| `WITHIN THE BASELINE` | no share is above its limit | 0 |
-| `OUTSIDE THE BASELINE` | a share of a group with enough problems is above it | 1 |
-| `NO VERDICT` | the runs cannot be judged, with every reason | 2 |
-| `TOO FEW PROBLEMS TO TELL` | a group has fewer steady problems than the margin needs. This is no pass | 3 |
+Below the table, for each run, stands by name and place every problem at least one
+of the others rates critical or high and the run lacks, rates lower (critical to
+high too) or holds, with the runs that report it.
 
-A group needs 11500 / margin² steady problems, rounded up: 52 for 15 points, 115
-for 10. With fewer, chance alone moves a share by more than the margin. A group in
-which no run reports a problem asks for nothing. The default and this number come
-from a simulation with a fixed seed (`run_compare/tests_simulation.rs`), which
-judges made up runs with the function the command uses: where most comparisons get
-an answer, at least 90 percent of the runs that behave alike are within, and at
-least 75 percent of those that find 20 points less are outside. It prints its
-table with `cargo test -p camerata --lib simulation -- --nocapture`.
+**This is a count, not a verdict.** With two or three runs no count can say whether
+a difference is chance: simulated rules either called equal runs different or
+let through runs that lost a fifth of the problems. A person judges.
 
-Know its limits. The baseline's runs differ from each other more often than a
-run of the same behavior differs from what they agree on. In the simulation the
-share of new problems lies about 17 points below the baseline's, and that of
-problems rated on the other side about 10. So these two shares show only a large
-change. Read the tables for them.
+The baseline is refused (exit 2, with every reason) when:
 
-Whatever the answer, every problem that is critical or high in a run of the
-baseline and that the judged run lacks, or rates lower, is listed by name.
-
-No verdict is given (exit 2, with every reason) when:
-
-- the runs of the baseline differ in a setting, or one does not record it. The
-  list at the top of `run_compare/settings.rs` decides every field a run records,
-  and a test fails when a new field is not decided. A build with uncommitted
-  changes counts as not known, and a run started in the app does not record every
-  option, so neither gives a baseline. The judged run may differ in all of these;
+- its runs differ in a setting, or one does not record it. The list at the top
+  of `run_compare/settings.rs` decides every field a run records, and a test fails
+  when a new field is not decided. A build with uncommitted changes counts as not
+  known, and a run started in the app does not record every option, so neither
+  gives a baseline. The other runs may differ in all of these;
 - one of the runs has a failed part that can change its problems (every part but
   `FINDING_NEUTRAL_PASSES`), did not assess a rule, or reused answers. A row that
   says "not assessed" does not count when it is a fact about the code and every
@@ -5496,9 +5481,10 @@ No verdict is given (exit 2, with every reason) when:
   for the rule, or one of Camerata's own checkers cannot tell from what the code
   shows. A row that follows from a model's answer or a failed call always counts.
 
-Exit codes: 0 compared (with `--baseline`: every run is within it), 1 a run is
-outside the baseline or the deterministic tier differs, 2 not compared or not
-judged, 3 too few problems to tell. Tests: `run_compare/tests_*.rs`, and
+Without `--baseline` such runs can still be compared.
+
+Exit codes: 0 compared, 1 the deterministic checks differ between two runs of one
+build, 2 not comparable or refused. Tests: `run_compare/tests_*.rs`, and
 `arch_proof_playback_e2e.rs`, which gives the real command two inspections played
 with a scripted finder.
 
@@ -9096,7 +9082,7 @@ RUN, FAILED PASSES, then BATCH RUNNER NOTES when there are any; `--verbose` adds
 | Command | What it does | Exit codes |
 |---|---|---|
 | `camerata repeatability --repo <PATH> --max-cost-usd <USD>` | Measure run to run drift: the full AI pass twice with every answer cache bypassed, then the difference by tier, rule and severity and the findings one run reported and the other did not. Prints the pre-flight first and **refuses without `--max-cost-usd`** (each run gets half; refused when one run's estimate is above its half). A `--repo` inside a repository is refused before the key lookup, naming the root, as for `inspect` (#995). Writes no report; on the `cli` backend each run is a saved run that keeps the list of its Claude Code sessions (`camerata run delete-source --run <id>` removes them). Flags: `--backend`, `--model`, `--calibration-model`, `--efficiency` (`result_cache` is always off), `--format text\|json`, `--internal`. | 0 both runs complete, 4 either incomplete |
-| `camerata run compare RUN [RUN...] [--baseline A B [C...]] [--margin POINTS] [--json]` | Compare finished inspections of the same code with the same rules: for each pair the problems in both, moved and only in one, by rule, severity and tier; with `--baseline`, whether a RUN lacks, rates or holds the problems most of the baseline's runs report about as often as these do among themselves. A RUN is a state folder, a run folder, a `report.json`, a package beside its saved run or a saved run's id. Reads only, no model call. See "Comparing finished inspections". | 0 compared (and within the baseline), 1 outside the baseline or the deterministic tier differs, 2 could not compare, 3 too few problems to tell |
+| `camerata run compare RUN [RUN...] [--baseline A B [C...]] [--json]` | Compare finished inspections of the same code with the same rules: for each pair the problems in both, moved and only in one, by rule, severity and tier; with `--baseline`, every run in one table: what it lacks, rates on the other side of critical and high or holds of the problems the baseline runs share, with the critical and high ones by name. A count, not a verdict. A RUN is a state folder, a run folder, a `report.json`, a package beside its saved run or a saved run's id. Reads only, no model call. See "Comparing finished inspections". | 0 compared, 1 the deterministic checks differ between runs of one build, 2 could not compare or refused |
 | `camerata prove-rule <RULE-ID>... --max-cost-usd <USD> [--runs N] [--control]` | The operator's test, by hand only and paid: inspect the small case of each rule with that rule alone selected, and say whether the AI finds the planted fault and nothing else. Prints the estimate for everything first and refuses without `--max-cost-usd` or above it. `--control` replaces the rule's text and expects that nothing is filed under the rule. `--status` prints what the kept results say, with no call. Never listed, exported or resumed as an inspection. Flags: `--backend`, `--finder-model`, `--cases`, `--json`, `--internal`. See "Proving one rule". | 0 every repetition passed (`--status`: every rule proven), 1 one failed or its fault was held for review (`--status`: one is not proven), 2 refused, not judged or not kept |
 | `camerata run outside [--json]` | List the saved runs that sit outside every project (#906, #997): no project records or lists them and none was imported (command line runs, app runs no single project holds, runs whose record cannot be read that keep a session list). Each gives its id, start, repositories, backend, origin and whether its Claude Code session files remain, then the `camerata run delete-source` and `camerata run import` commands. Reads only. | 0 listed, 1 the app's data folder cannot be found |
 | `camerata integrity-gate --ledger <PATH> [--profile graded\|smoke]` | Evaluate a ledger `inspect` wrote: did everything that should run, run. `graded` (default) requires every engine that must run for any repo to have run and treats a scoped-out semantic tier as a blocker. `smoke` checks structure only and cannot catch a dark tier. | 0 pass, 1 degraded, 2 the gate could not run (never a pass) |

@@ -32,40 +32,6 @@ fn a_failed_part_stands_above_the_numbers() {
 }
 
 #[test]
-fn the_numbers_stand_beside_the_verdict() {
-    let row = |n: usize| {
-        ai(
-            "ACME-ONE-1",
-            "a.ts",
-            10 * n + 1,
-            "high",
-            &format!("x{n}();"),
-        )
-    };
-    let runs = [
-        run("run-a", (0..60).map(row).collect()),
-        run("run-b", (0..60).map(row).collect()),
-        run("run-c", (0..45).map(row).collect()),
-    ];
-    let said = text(&compared(&runs, true).unwrap());
-    assert!(
-        said.contains("OUTSIDE THE BASELINE: a share of run 3"),
-        "{said}"
-    );
-    assert!(
-        said.contains(
-            "steady problems it lacks: 15 of 60 (25.0%); baseline 0.0%; limit 15.0%: ABOVE IT"
-        ),
-        "{said}"
-    );
-    assert!(said.contains("in 3 of 3: 45"), "{said}");
-    assert!(
-        !said.contains('\u{2014}') && !said.contains('\u{2013}'),
-        "no dashes"
-    );
-}
-
-#[test]
 fn the_json_holds_the_same_facts() {
     let row = ai("ACME-ONE-1", "a.ts", 3, "high", "x();");
     let done = compared(&[run("run-a", vec![row]), run("run-b", vec![])], false).unwrap();

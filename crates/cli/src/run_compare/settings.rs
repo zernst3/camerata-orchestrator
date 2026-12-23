@@ -35,7 +35,7 @@
 //!   `calibration_model`, `fix_model`, `group_review_model`, `rule_fit_model`,
 //!   `clone_judge_model`, `efficiency`, `client_engagement`, `run_client_tooling`
 //! - refused before when it differs (`check`): `repo_names`, `exclude`
-//! - not compared, a run that reused answers or was stopped by the limit is not judged: `full`,
+//! - not compared, a run that reused answers or was stopped by the limit is refused: `full`,
 //!   `max_cost_usd`
 //! - not compared, a place or a print setting: `repo`, `also_repos`, `export`, `verbose`, `client`
 //!
@@ -60,7 +60,7 @@
 //!   the client's own tools ran)
 //! - not compared, the record names the same: `ai_key`, `parked_rules`, `rerun`, `escalation`,
 //!   `model_stages`
-//! - not compared, a run that has it is refused or not judged: `cost_cap`, `outage`, `incremental`
+//! - not compared, a run that has it is refused: `cost_cap`, `outage`, `incremental`
 //! - not compared, what the run read or found, or a count of it: `rules`, `merged`,
 //!   `final_findings_under_rule`, `stages`, `deterministic_deselected`, `key_values`,
 //!   `config_gated_pending`, `incomplete_scan_pending`, `advisory_unavailable_pending`,
@@ -74,7 +74,7 @@
 //! `ScanReport` in `server/src/onboard.rs`
 //! - compared: `provenance`, `ledger`
 //! - refused before (`check`): `ai_blocked_reason`, `ai_error`, `repos_not_inspected`
-//! - not judged when a part that finds problems failed: `failed_passes`
+//! - refused before when a part that finds problems failed: `failed_passes`
 //! - not compared, the record names the same: `repos`, `run_id`
 //! - not compared, what the run read or found, or was made from it: `stacks`, `files_scanned`,
 //!   `test_file_count`, `files_excluded`, `excluded_noise_lines`, `code_chars`, `code_lines`,

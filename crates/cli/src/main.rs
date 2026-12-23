@@ -773,15 +773,12 @@ enum RunAction {
         /// run beside it, or a saved run's id.
         #[arg(value_name = "RUN", required_unless_present = "baseline")]
         runs: Vec<String>,
-        /// Two or more runs with equal settings, given after the RUN to judge. Every RUN is judged
-        /// against them: does it lack, rate or hold the problems most of them report about as
-        /// often as they do among themselves? More runs give a firmer answer.
+        /// Two or more runs with equal settings, given after the other RUNs. Every run then stands
+        /// in one table on one measure: of the problems the baseline runs share, how many it lacks,
+        /// rates on the other side of critical and high, or holds, with the critical and high ones
+        /// by name. This is a count, not a verdict.
         #[arg(long, num_args = 2.., value_names = ["A", "B"])]
         baseline: Vec<String>,
-        /// How far a share of the RUN may lie above the mean of the baseline's own, in percentage
-        /// points from 1 to 19 (default: 15). Fix it before you look at the runs.
-        #[arg(long, value_name = "POINTS", requires = "baseline", value_parser = margin)]
-        margin: Option<camerata::run_compare::verdict::Margin>,
         /// Print the result as JSON instead of text.
         #[arg(long)]
         json: bool,
@@ -799,12 +796,6 @@ enum RunAction {
         #[arg(long)]
         json: bool,
     },
-}
-
-/// The margin of `camerata run compare --baseline`.
-fn margin(points: &str) -> Result<camerata::run_compare::verdict::Margin, String> {
-    let points = points.parse().unwrap_or(0);
-    camerata::run_compare::verdict::Margin::new(points)
 }
 
 #[derive(Debug, Subcommand)]
@@ -1033,14 +1024,10 @@ async fn main() -> anyhow::Result<()> {
                 Some(RunAction::Compare {
                     runs,
                     baseline,
-                    margin,
                     json,
                 }),
             ..
-        } => {
-            let margin = margin.unwrap_or(camerata::run_compare::verdict::Margin::DEFAULT);
-            std::process::exit(camerata::run_compare::run(runs, baseline, margin, json))
-        }
+        } => std::process::exit(camerata::run_compare::run(runs, baseline, json)),
         Command::Run {
             action: Some(RunAction::Outside { json }),
             ..
@@ -1920,9 +1907,9 @@ mod cli_parse_tests {
         assert!(Cli::try_parse_from(["camerata", "uows"]).is_ok());
     }
 
-    /// `camerata run compare`: runs, or a baseline of two or more, with a margin in points.
+    /// `camerata run compare`: runs, or a baseline of two or more with others.
     #[test]
-    fn run_compare_takes_runs_a_baseline_and_a_margin() {
+    fn run_compare_takes_runs_and_a_baseline() {
         let parse = |rest: &[&str]| {
             let mut words = vec!["camerata", "run", "compare"];
             words.extend(rest);
@@ -1932,41 +1919,26 @@ mod cli_parse_tests {
                         Some(RunAction::Compare {
                             runs,
                             baseline,
-                            margin,
                             json,
                         }),
                     ..
-                }) => Some((
-                    runs.join(" "),
-                    baseline.join(" "),
-                    margin.map(|m| m.points()),
-                    json,
-                )),
+                }) => Some((runs.join(" "), baseline.join(" "), json)),
                 Ok(other) => panic!("another command: {other:?}"),
                 Err(_) => None,
             }
         };
-        let said = |runs: &str, baseline: &str, margin, json| {
-            Some((runs.to_string(), baseline.to_string(), margin, json))
-        };
-        assert_eq!(parse(&["a", "b", "--json"]), said("a b", "", None, true));
+        let said =
+            |runs: &str, baseline: &str, json| Some((runs.to_string(), baseline.to_string(), json));
+        assert_eq!(parse(&["a", "b", "--json"]), said("a b", "", true));
         assert_eq!(
-            parse(&["c", "--baseline", "a", "b"]),
-            said("c", "a b", None, false)
-        );
-        assert_eq!(
-            parse(&["d", "--baseline", "a", "b", "c", "--margin", "10"]),
-            said("d", "a b c", Some(10), false)
+            parse(&["d", "--baseline", "a", "b", "c"]),
+            said("d", "a b c", false)
         );
         assert_eq!(parse(&["--baseline", "a"]), None);
-        assert_eq!(parse(&["a", "b", "--margin", "10"]), None);
-        for margin in ["0", "20", "ten", "-1"] {
-            assert_eq!(
-                parse(&["c", "--baseline", "a", "b", "--margin", margin]),
-                None,
-                "{margin}"
-            );
-        }
+        assert_eq!(
+            parse(&["c", "--baseline", "a", "b", "--margin", "10"]),
+            None
+        );
         assert_eq!(parse(&[]), None);
     }
 

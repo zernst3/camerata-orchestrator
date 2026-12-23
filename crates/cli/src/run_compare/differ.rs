@@ -79,36 +79,6 @@ pub struct CountRow {
     pub counts: Counts,
 }
 
-/// How many of the problems looked at differ between two runs.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
-pub struct Share {
-    pub differ: usize,
-    pub of: usize,
-}
-
-impl Share {
-    pub fn percent(&self) -> f64 {
-        100.0 * self.differ as f64 / self.of.max(1) as f64
-    }
-}
-
-/// How far two runs differ, each kind of difference as a share of its own.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
-pub struct Shares {
-    /// Problems one run has and the other lacks, of the problems of both runs. Among critical and
-    /// high the other run also lacks a problem that it rates lower.
-    pub missing: Share,
-    /// Shared problems the two runs rate differently, of the shared ones.
-    pub severity: Share,
-    /// Shared problems only one run held for review, of the shared ones.
-    pub held: Share,
-}
-
-/// The words for the three shares of [`Shares`].
-pub const MISSING: &str = "missing in one run";
-pub const SEVERITY: &str = "rated differently";
-pub const HELD: &str = "held for review in one run only";
-
 /// Two runs against each other.
 #[derive(Debug, Clone, Serialize)]
 pub struct PairComparison {
@@ -116,9 +86,6 @@ pub struct PairComparison {
     pub first: usize,
     pub second: usize,
     pub counts: Counts,
-    /// The problems that are critical or high in at least one of the two runs.
-    pub critical_and_high: Shares,
-    pub all_severities: Shares,
     pub by_severity: Vec<CountRow>,
     pub by_tier: Vec<CountRow>,
     pub by_rule: Vec<CountRow>,
@@ -182,7 +149,7 @@ pub fn tier_of(f: &Finding) -> &'static str {
     }
 }
 
-fn severity_of(f: &Finding) -> String {
+pub(super) fn severity_of(f: &Finding) -> String {
     f.severity.to_ascii_lowercase()
 }
 
@@ -289,7 +256,7 @@ fn other_rule_at_place(a: &[Finding], b: &[Finding], pairing: &Paired) -> Vec<(u
 }
 
 /// The rank of a severity word in a table, the gravest first.
-fn severity_order(word: &str) -> usize {
+pub(super) fn severity_order(word: &str) -> usize {
     ["critical", "high", "medium", "low", "info"]
         .iter()
         .position(|w| *w == word)
@@ -327,28 +294,10 @@ pub fn compare_pair(runs: &[LoadedRun], pairing: &Paired) -> PairComparison {
     let mut moved = Vec::new();
     let mut severity_differs = Vec::new();
     let mut held_differs = Vec::new();
-    let mut critical_and_high = Shares::default();
-    let mut all_severities = Shares::default();
-    let add = |share: &mut Share, differs: bool| {
-        share.of += 1;
-        share.differ += usize::from(differs);
-    };
     for &(i, j) in &pairing.shared {
         let (x, y) = (&a[i], &b[j]);
         let (at_other_line, other_severity) = (x.line != y.line, severity_of(x) != severity_of(y));
         let (held_x, held_y) = (row_has_a_hold_of_its_own(x), row_has_a_hold_of_its_own(y));
-        for (row, other) in [(x, y), (y, x)] {
-            add(&mut all_severities.missing, false);
-            if major(row) {
-                add(&mut critical_and_high.missing, !major(other));
-            }
-        }
-        for shares in std::iter::once(&mut all_severities)
-            .chain((major(x) || major(y)).then_some(&mut critical_and_high))
-        {
-            add(&mut shares.severity, other_severity);
-            add(&mut shares.held, held_x != held_y);
-        }
         let shared = || Shared {
             first: place(x),
             second: place(y),
@@ -382,13 +331,6 @@ pub fn compare_pair(runs: &[LoadedRun], pairing: &Paired) -> PairComparison {
     for &j in &pairing.only_second {
         count(keys(&b[j], severity_of(&b[j])), &|c| c.only_second += 1);
     }
-    let alone_in_a = pairing.only_first.iter().map(|&i| &a[i]);
-    for row in alone_in_a.chain(pairing.only_second.iter().map(|&j| &b[j])) {
-        add(&mut all_severities.missing, true);
-        if major(row) {
-            add(&mut critical_and_high.missing, true);
-        }
-    }
     let not_read = |rows: &[Finding], only: &[usize], other: &LoadedRun| {
         let files = other.files_not_read();
         only.iter()
@@ -406,8 +348,6 @@ pub fn compare_pair(runs: &[LoadedRun], pairing: &Paired) -> PairComparison {
         first: run_a.number,
         second: run_b.number,
         counts,
-        critical_and_high,
-        all_severities,
         by_severity,
         by_tier,
         by_rule,
@@ -525,15 +465,15 @@ fn elsewhere(run: &LoadedRun) -> BTreeSet<Site> {
     folded.chain(aside).collect()
 }
 
-/// The deterministic rows only one of two runs holds, each run against the first. No model takes
-/// part in them, so with the same code and the same rules there must be none.
+/// The deterministic rows only one of two runs holds. Each run is compared with the first run of its
+/// own build, where there must be none because no model takes part in them, or with the first run
+/// when it is the first of its build.
 pub fn deterministic_differences(runs: &[LoadedRun]) -> Vec<DeterministicDifference> {
-    let Some((first, others)) = runs.split_first() else {
-        return Vec::new();
-    };
-    others
-        .iter()
-        .flat_map(|other| {
+    (1..runs.len())
+        .flat_map(|n| {
+            let other = &runs[n];
+            let first = runs[..n].iter().find(|r| one_build(r, other));
+            let first = first.unwrap_or(&runs[0]);
             let mut out = missing(first, other);
             out.extend(missing(other, first));
             out

@@ -268,8 +268,7 @@ fn run_compare_reads_them(state_1: &Path, state_2: &Path, package_2: &Path) {
 
 /// A real inspection records every setting a baseline is held to, so two of them are one. The build
 /// of this test may have uncommitted changes, which no baseline allows: the copies name a clean one.
-/// The third run is the second under another id. These small apps have too few problems for more
-/// than that answer, which only runs with equal settings get.
+/// The third run is the second under another id, so it lacks nothing of it.
 fn baseline_of_what_a_run_records(runs: &Path, ids: [&str; 2], state: &Path) {
     let copies = ["acme-first", "acme-second", "acme-third"];
     for (id, from) in copies.into_iter().zip([ids[0], ids[1], ids[1]]) {
@@ -297,8 +296,12 @@ fn baseline_of_what_a_run_records(runs: &Path, ids: [&str; 2], state: &Path) {
         .output()
         .expect("the binary runs");
     let said = String::from_utf8_lossy(&out.stdout);
-    assert!(said.contains("TOO FEW PROBLEMS TO TELL"), "{said}");
-    assert_eq!(out.status.code(), Some(3));
+    assert!(
+        said.contains("This is a count, not a verdict"),
+        "{said}{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(out.status.code(), Some(0));
 }
 
 fn play_and_compare(app: &'static str, twin: &'static str) {

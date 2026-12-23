@@ -12,37 +12,34 @@
 //! - [`differ`] pairs the problems with [`camerata_server::repeatability::pair_runs`], the one rule
 //!   for "the same problem in two runs", and counts what differs.
 //! - [`settings`] says in which settings two runs differ: a baseline needs equal ones.
-//! - [`verdict`] judges a run against a baseline of two or more.
+//! - [`baseline`] puts runs with equal settings and other runs into one table, and names what each
+//!   lacks, rates lower or holds. It counts; a person judges.
 //! - [`report`] writes the result as text.
 //!
-//! Exit codes: `0` compared (with `--baseline`: every other run is within the baseline), `1` a run
-//! is outside the baseline or the deterministic tier differs, `2` the runs could not be compared
-//! or the baseline could not be judged, `3` there are too few problems to tell whether a run is
-//! within the baseline.
+//! Exit codes: `0` compared, `1` the deterministic checks differ between two runs of one build, `2`
+//! the runs could not be compared, or are no baseline.
 
+pub mod baseline;
 pub mod check;
 pub mod differ;
 pub mod load;
 pub mod report;
 pub mod settings;
-pub mod verdict;
 
 use std::fmt;
 
 use serde::Serialize;
 
+use baseline::Baseline;
 use differ::{DeterministicDifference, PairComparison, Presence};
 use load::LoadedRun;
-use verdict::{Answer, Baseline, Margin};
 
-/// Exit code: compared, and within the baseline when one was given.
+/// Exit code: compared.
 pub const EXIT_COMPARED: i32 = 0;
-/// Exit code: a run is outside the baseline, or the deterministic tier differs.
+/// Exit code: the deterministic checks differ between two runs of one build.
 pub const EXIT_DIFFERS: i32 = 1;
-/// Exit code: the runs could not be compared, or the baseline could not be judged.
+/// Exit code: the runs could not be compared, or are no baseline.
 pub const EXIT_CANNOT_COMPARE: i32 = 2;
-/// Exit code: too few problems to tell whether a run is within the baseline. This is no pass.
-pub const EXIT_TOO_FEW: i32 = 3;
 
 /// Why runs could not be compared, in plain words.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -65,12 +62,20 @@ pub enum CompareError {
         second: String,
         problem: String,
     },
+    /// The runs cannot stand in one table, with every reason.
+    NoBaseline(String),
 }
 
 impl fmt::Display for CompareError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Usage(problem) => write!(f, "{problem}"),
+            Self::NoBaseline(why) => {
+                write!(
+                    f,
+                    "{why}. Without --baseline the runs can still be compared"
+                )
+            }
             Self::Read { run, problem } => write!(f, "{run}: {problem}"),
             Self::SameRun { first, second, why } => {
                 write!(
@@ -137,21 +142,13 @@ pub struct Comparison {
     pub pairs: Vec<PairComparison>,
     /// For three or more runs: each problem with the runs that found it. Empty for two.
     pub presence: Vec<Presence>,
-    /// With `--baseline`: one verdict for each run that is not of the baseline.
-    pub baseline: Vec<Baseline>,
+    /// With `--baseline`: every run in one table.
+    pub baseline: Option<Baseline>,
     pub exit_code: i32,
 }
 
-/// The runs of the baseline, given first, and the margin a later run is judged with.
-#[derive(Debug, Clone, Copy)]
-pub struct Against {
-    pub runs: usize,
-    pub margin: Margin,
-}
-
-/// Read, check and compare `runs`. With a baseline its runs come first and every later run is
-/// judged against them.
-pub fn compare(runs: &[String], baseline: Option<Against>) -> Result<Comparison, CompareError> {
+/// Read, check and compare `runs`. With a baseline of so many runs, these come first.
+pub fn compare(runs: &[String], baseline: Option<usize>) -> Result<Comparison, CompareError> {
     enough(runs.len(), baseline)?;
     let loaded = runs
         .iter()
@@ -162,12 +159,12 @@ pub fn compare(runs: &[String], baseline: Option<Against>) -> Result<Comparison,
 }
 
 /// Refuse too few runs.
-fn enough(given: usize, baseline: Option<Against>) -> Result<(), CompareError> {
+fn enough(given: usize, baseline: Option<usize>) -> Result<(), CompareError> {
     let problem = match baseline {
-        Some(b) if b.runs < 2 => "--baseline needs at least two different runs",
-        Some(b) if given <= b.runs => {
-            "--baseline needs another run to judge. It takes every run after it, so give the run to \
-             judge before it: `camerata run compare RUN --baseline A B`"
+        Some(b) if b < 2 => "--baseline needs at least two different runs",
+        Some(b) if given <= b => {
+            "--baseline needs another run to put beside it. It takes every run after it, so give that \
+             run before it: `camerata run compare RUN --baseline A B`"
         }
         None if given < 2 => "give at least two runs",
         _ => return Ok(()),
@@ -178,7 +175,7 @@ fn enough(given: usize, baseline: Option<Against>) -> Result<(), CompareError> {
 /// [`compare`] over runs already read.
 pub fn compare_loaded(
     runs: &[LoadedRun],
-    baseline: Option<Against>,
+    baseline: Option<usize>,
 ) -> Result<Comparison, CompareError> {
     enough(runs.len(), baseline)?;
     check::check(runs)?;
@@ -194,23 +191,17 @@ pub fn compare_loaded(
     } else {
         Vec::new()
     };
-    let baseline = baseline.map_or_else(Vec::new, |b| {
-        verdict::baselines(runs, &groups, b.runs, b.margin)
-    });
-    let deterministic_equal = deterministic_differences.is_empty();
-    let any = |answer: Option<Answer>| baseline.iter().any(|b| b.answer == answer);
-    let exit_code = if !deterministic_equal || any(Some(Answer::Outside)) {
+    let baseline = baseline
+        .map(|b| baseline::table(runs, &groups, b))
+        .transpose()?;
+    let exit_code = if deterministic_differences.iter().any(|d| d.one_build) {
         EXIT_DIFFERS
-    } else if any(None) {
-        EXIT_CANNOT_COMPARE
-    } else if any(Some(Answer::TooFew)) {
-        EXIT_TOO_FEW
     } else {
         EXIT_COMPARED
     };
     Ok(Comparison {
         runs: runs.iter().map(LoadedRun::facts).collect(),
-        deterministic_equal,
+        deterministic_equal: deterministic_differences.is_empty(),
         deterministic_differences,
         pairs,
         presence,
@@ -229,12 +220,9 @@ pub fn ordered(runs: Vec<String>, baseline: &[String]) -> Vec<String> {
 
 /// Run `camerata run compare`; returns the exit code. The result goes to stdout, a refusal to
 /// stderr.
-pub fn run(runs: Vec<String>, baseline: Vec<String>, margin: Margin, json: bool) -> i32 {
-    let against = (!baseline.is_empty()).then_some(Against {
-        runs: baseline.len(),
-        margin,
-    });
-    match compare(&ordered(runs, &baseline), against) {
+pub fn run(runs: Vec<String>, baseline: Vec<String>, json: bool) -> i32 {
+    let equal = (!baseline.is_empty()).then_some(baseline.len());
+    match compare(&ordered(runs, &baseline), equal) {
         Ok(done) => {
             if json {
                 match serde_json::to_string_pretty(&done) {
@@ -268,7 +256,3 @@ mod tests_differ;
 mod tests_report;
 #[cfg(test)]
 mod tests_settings;
-#[cfg(test)]
-mod tests_simulation;
-#[cfg(test)]
-mod tests_verdict;

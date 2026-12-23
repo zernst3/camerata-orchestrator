@@ -5,10 +5,8 @@ use std::fmt::Write as _;
 
 use crate::arch_proof::counted;
 
-use super::differ::{
-    CountRow, PairComparison, Place, Presence, Share, Shared, HELD, MISSING, SEVERITY,
-};
-use super::verdict::{Answer, Baseline, Group, Lost};
+use super::baseline::{Baseline, Counted, Named, Row};
+use super::differ::{CountRow, PairComparison, Place, Presence, Shared};
 use super::{Comparison, RunFacts};
 
 /// The whole text of a comparison.
@@ -26,8 +24,8 @@ pub fn text(c: &Comparison) -> String {
     if !c.presence.is_empty() {
         presence(&mut out, &c.presence, c.runs.len());
     }
-    for verdict in &c.baseline {
-        baseline(&mut out, verdict);
+    if let Some(b) = &c.baseline {
+        baseline(&mut out, b);
     }
     out
 }
@@ -156,18 +154,6 @@ fn pair_text(out: &mut String, p: &PairComparison) {
         "  same place, other rule {} (also counted as only in one run)",
         p.same_place_other_rule.len()
     );
-    for (severities, s) in [
-        ("critical and high", &p.critical_and_high),
-        ("all severities", &p.all_severities),
-    ] {
-        let _ = writeln!(
-            out,
-            "  {severities}: {MISSING} {}, {SEVERITY} {}, {HELD} {}",
-            share(&s.missing),
-            share(&s.severity),
-            share(&s.held)
-        );
-    }
     for (run, other, unread) in [
         (p.first, p.second, p.only_first_not_read_in_second),
         (p.second, p.first, p.only_second_not_read_in_first),
@@ -270,128 +256,105 @@ fn numbers(runs: &[usize]) -> String {
 }
 
 fn baseline(out: &mut String, b: &Baseline) {
-    let of = numbers(&b.baseline_runs);
     let _ = writeln!(
         out,
-        "\nBaseline: run {} against runs {of}\n  Steady is a problem more than half of the \
-         baseline's runs report. Each share of run {} may lie {} points above the mean of the same \
-         share among the runs of the baseline (`--margin`, to be fixed before the comparison). An \
-         answer needs {} steady problems.",
-        b.run, b.run, b.margin_points, b.needed
+        "\nEvery run beside the others (for a run of the baseline the other baseline runs, for any \
+         other run all of them)\n  {:18}{:51}all severities",
+        "", "critical and high"
     );
-    for g in &b.groups {
-        group(out, g, b);
-    }
-    lost(
-        out,
-        &format!(
-            "critical or high in the baseline, not reported by run {}",
-            b.run
-        ),
-        &b.lost_critical_and_high,
-        b,
-    );
-    lost(
-        out,
-        &format!(
-            "critical or high in the baseline, rated lower by run {}",
-            b.run
-        ),
-        &b.lowered_critical_and_high,
-        b,
-    );
-    let _ = match (b.answer, &b.not_judged) {
-        (Some(Answer::Within), _) => writeln!(
-            out,
-            "  WITHIN THE BASELINE: no share of run {} lies more than {} points above the mean of \
-             runs {of}",
-            b.run, b.margin_points
-        ),
-        (Some(Answer::Outside), _) => writeln!(
-            out,
-            "  OUTSIDE THE BASELINE: a share of run {} lies more than {} points above the mean of \
-             runs {of}",
-            b.run, b.margin_points
-        ),
-        (Some(Answer::TooFew), _) => {
-            let few: Vec<String> = b
-                .groups
-                .iter()
-                .filter(|g| g.answer == Answer::TooFew)
-                .map(|g| format!("{} has {}", g.severities, g.steady_problems))
-                .collect();
-            writeln!(
-                out,
-                "  TOO FEW PROBLEMS TO TELL: an answer is possible from {} steady problems on{}. \
-                 This is no pass",
-                b.needed,
-                if few.is_empty() {
-                    ", and no run of the baseline reports any".to_string()
-                } else {
-                    format!(", and {}", few.join(", "))
-                }
-            )
-        }
-        (None, why) => writeln!(
-            out,
-            "  NO VERDICT: {}",
-            why.as_deref().unwrap_or("the runs cannot be judged")
-        ),
-    };
-}
-
-fn group(out: &mut String, g: &Group, b: &Baseline) {
-    let answer = match g.answer {
-        // Without a verdict on the runs the numbers alone are shown.
-        _ if b.answer.is_none() => "not judged",
-        Answer::Within => "within",
-        Answer::Outside => "outside",
-        Answer::TooFew => "too few to tell",
-    };
-    let _ = writeln!(
-        out,
-        "  {}, {}: {answer}",
-        g.severities,
-        counted(g.steady_problems, "steady problem", "steady problems")
-    );
-    for m in &g.measures {
-        let widest = if b.baseline_runs.len() > 2 {
-            format!(
-                ", widest {:.1}% between {}",
-                m.widest_pair.percent,
-                numbers(&m.widest_pair.runs)
-            )
-        } else {
-            String::new()
+    let head = "reports  shared  lacks   side  holds    any  only it";
+    let _ = writeln!(out, "  {:18}{head}  {head}", "run");
+    for r in &b.rows {
+        let name = match r.in_baseline {
+            true => format!("{} (baseline)", r.run),
+            false => r.run.to_string(),
         };
         let _ = writeln!(
             out,
-            "    {}: {}; baseline {:.1}%{widest}; limit {:.1}%: {}",
-            m.what,
-            share(&m.judged),
-            m.baseline_percent,
-            m.limit_percent,
-            if m.within { "not above it" } else { "ABOVE IT" }
+            "  {name:18}{}  {}",
+            cells(&r.critical_and_high),
+            cells(&r.all_severities)
         );
     }
+    out.push_str(
+        "  reports: the problems the run reports. shared: the problems all the others report; the \
+         next four count of these. One that only some of the others report is in the lists below, \
+         when critical or high.\n  lacks: not in the run. side: all the others rate it critical \
+         or high and the run lower, or the reverse. holds: held for review by the run. any: at \
+         least one of the three, counted once.\n  only it: the run reports it and none of the \
+         others does.\n",
+    );
+    let baseline = b.rows.iter().filter(|r| r.in_baseline).count();
+    let _ = if baseline == 2 {
+        writeln!(
+            out,
+            "  With two baseline runs the others are one run for each of these, and two runs for \
+             every other run. What two runs agree on is found more easily, so the last rows can \
+             look better than they are."
+        )
+    } else {
+        writeln!(
+            out,
+            "  For a baseline run the others are {}, for every other run {baseline}. What more runs \
+             agree on is found more easily, so the last rows can look better than they are.",
+            baseline - 1
+        )
+    };
+    out.push_str(
+        "\nCritical and high problems by name: rated so by at least one of the others, and lacked, \
+         rated lower or held by the run\n",
+    );
+    for r in &b.rows {
+        by_name(out, r);
+    }
+    let _ = writeln!(out, "\n{}", b.note);
 }
 
-fn lost(out: &mut String, title: &str, rows: &[Lost], b: &Baseline) {
-    let _ = writeln!(out, "  {title}: {}", rows.len());
-    for l in rows {
+fn cells(c: &Counted) -> String {
+    format!(
+        "{:>7}  {:>6}  {:>5}  {:>5}  {:>5}  {:>5}  {:>7}",
+        c.reports, c.others_have, c.lacks, c.other_side, c.holds, c.any_of_the_three, c.only_it
+    )
+}
+
+fn by_name(out: &mut String, r: &Row) {
+    let _ = writeln!(
+        out,
+        "  run {}, beside {} {}: {}",
+        r.run,
+        if r.others.len() == 1 { "run" } else { "runs" },
+        numbers(&r.others),
+        r.critical_and_high_by_name.len()
+    );
+    for n in &r.critical_and_high_by_name {
         let _ = writeln!(
             out,
-            "    in {} of {} (run {}): {}",
-            l.found_in.len(),
-            b.baseline_runs.len(),
-            numbers(&l.found_in),
-            line(&l.place)
+            "    {}: {} (in {} {}{})",
+            what(n),
+            line(&n.place),
+            if n.reported_by.len() == 1 {
+                "run"
+            } else {
+                "runs"
+            },
+            numbers(&n.reported_by),
+            if n.reported_by.len() < r.others.len() {
+                " only"
+            } else {
+                ""
+            }
         );
     }
 }
 
-fn share(s: &Share) -> String {
-    format!("{} of {} ({:.1}%)", s.differ, s.of, s.percent())
+/// What the run does with the problem.
+fn what(n: &Named) -> String {
+    match (&n.rates_lower, n.holds) {
+        (Some(severity), true) => format!("rates it {severity} and holds it"),
+        (Some(severity), false) => format!("rates it {severity}"),
+        (None, true) => "holds it".to_string(),
+        (None, false) => "lacks it".to_string(),
+    }
 }
 
 fn line(p: &Place) -> String {

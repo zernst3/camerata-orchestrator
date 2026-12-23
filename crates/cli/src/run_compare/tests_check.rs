@@ -141,7 +141,10 @@ fn too_few_runs_are_refused() {
     let two = [run("run-a", vec![]), run("run-b", vec![])];
     assert!(compared(&two[..1], false).is_err());
     let said = compared(&two, true).expect_err("refused").to_string();
-    assert!(said.contains("needs another run to judge"), "{said}");
+    assert!(
+        said.contains("needs another run to put beside it"),
+        "{said}"
+    );
 }
 
 #[test]

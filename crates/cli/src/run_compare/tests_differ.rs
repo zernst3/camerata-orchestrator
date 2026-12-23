@@ -1,7 +1,7 @@
 use serde_json::{json, Value};
 
-use super::differ::{Counts, Share};
-use super::test_runs::{ai, compared, failed, floor, run, SavedRun};
+use super::differ::Counts;
+use super::test_runs::{ai, compared, floor, run};
 use super::Comparison;
 
 fn two(a: Vec<Value>, b: Vec<Value>) -> Comparison {
@@ -37,9 +37,6 @@ fn same_moved_and_alone_are_told_apart() {
     );
     assert_eq!(p.moved[0].second.line, 90);
     assert_eq!(p.severity_differs[0].second.severity, "medium");
-    assert_eq!(p.all_severities.missing, Share { differ: 3, of: 7 });
-    // Critical and high: two in the first, one of them medium in the second, which has one more.
-    assert_eq!(p.critical_and_high.missing, Share { differ: 2, of: 4 });
     // The tables add up to the totals, and the shared row counts under its graver severity.
     for table in [&p.by_severity, &p.by_tier, &p.by_rule] {
         assert_eq!(table.iter().map(|r| r.counts.same).sum::<usize>(), 1);
@@ -180,57 +177,4 @@ fn three_runs_say_in_how_many_each_problem_was_found() {
     assert_eq!(done.pairs.len(), 3);
     let two = two(vec![row(3, "all();")], vec![]);
     assert!(two.presence.is_empty(), "two runs need no such list");
-}
-
-/// A run with the shared rows but `missing` of them, and `extra` rows of its own.
-fn of_sixty(id: &str, missing: usize, extra: usize) -> SavedRun {
-    let mut rows: Vec<Value> = (missing..60)
-        .map(|n| {
-            ai(
-                "ACME-ONE-1",
-                "a.ts",
-                10 * n + 1,
-                "high",
-                &format!("shared{n}();"),
-            )
-        })
-        .collect();
-    rows.extend((0..extra).map(|n| {
-        ai(
-            "ACME-ONE-1",
-            "b.ts",
-            10 * n + 1,
-            "high",
-            &format!("{}{n}();", id.replace('-', "_")),
-        )
-    }));
-    run(id, rows)
-}
-
-#[test]
-fn no_verdict_when_a_part_was_not_read_or_answers_were_reused() {
-    let runs = |third: SavedRun| [of_sixty("run-a", 0, 0), of_sixty("run-b", 1, 1), third];
-    let mut third = of_sixty("run-c", 1, 0);
-    third.report["failed_passes"] = json!([failed("scan pass 1", &["a.ts"], "content")]);
-    let done = compared(&runs(third), true).unwrap();
-    assert_eq!(done.baseline[0].answer, None);
-    assert_eq!(done.exit_code, 2);
-    // The one row the third run lacks is in the file it did not read.
-    assert_eq!(done.pairs[1].only_first_not_read_in_second, 1);
-
-    let mut third = of_sixty("run-c", 1, 0);
-    third.report["ledger"]["incremental"] = json!({"changed": 0, "carried_files": 2});
-    let done = compared(&runs(third), true).unwrap();
-    assert_eq!(done.runs[2].files_reused, 2);
-    assert_eq!(done.exit_code, 2);
-
-    // A failed fix text changes no problem.
-    let mut third = of_sixty("run-c", 1, 0);
-    third.report["failed_passes"] = json!([failed("fix-specific generation", &[], "content")]);
-    assert_eq!(compared(&runs(third), true).unwrap().exit_code, 0);
-}
-
-#[test]
-fn a_share_of_nothing_is_no_difference() {
-    assert_eq!(Share { differ: 0, of: 0 }.percent(), 0.0);
 }

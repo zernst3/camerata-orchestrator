@@ -1,15 +1,14 @@
-//! The verdict of `--baseline`: which runs may be a baseline, and what is judged.
+//! `--baseline`: which runs may be one, and what the table and the lists count.
 
 use serde_json::{json, Value};
 
 use super::report::text;
-use super::test_runs::{ai, compared, floor, run, SavedRun, REPO};
-use super::verdict::Answer;
-use super::Comparison;
+use super::test_runs::{ai, compared, failed, floor, loaded, run, SavedRun, REPO};
+use super::{compare_loaded, CompareError, Comparison};
 
-/// Eighty problems, all rated `severity`: enough for a verdict.
-fn many(severity: &str) -> Vec<Value> {
-    (0..80)
+/// Six problems, all rated `severity`.
+fn six(severity: &str) -> Vec<Value> {
+    (0..6)
         .map(|n| {
             ai(
                 "ACME-ONE-1",
@@ -22,36 +21,38 @@ fn many(severity: &str) -> Vec<Value> {
         .collect()
 }
 
-fn held(mut rows: Vec<Value>) -> Vec<Value> {
-    for row in &mut rows {
-        row["needs_review"] = json!(true);
-    }
-    rows
-}
+type Done = Result<Comparison, CompareError>;
 
-fn judged(a: SavedRun, b: SavedRun, c: SavedRun) -> Comparison {
-    compared(&[a, b, c], true).expect("compared")
+fn beside(a: SavedRun, b: SavedRun, c: SavedRun) -> Done {
+    compared(&[a, b, c], true)
 }
 
 /// Three equal runs, the second changed by `change`.
-fn second(change: impl Fn(&mut SavedRun)) -> Comparison {
-    let mut b = run("run-b", many("critical"));
+fn second(change: impl Fn(&mut SavedRun)) -> Done {
+    let mut b = run("run-b", six("critical"));
     change(&mut b);
-    judged(
-        run("run-a", many("critical")),
+    beside(
+        run("run-a", six("critical")),
         b,
-        run("run-c", many("critical")),
+        run("run-c", six("critical")),
     )
 }
 
-/// No verdict, exit 2, and the reason names `parts`.
-fn no_verdict(done: &Comparison, parts: &[&str]) {
-    let why = done.baseline[0].not_judged.clone().unwrap_or_default();
-    assert_eq!(done.baseline[0].answer, None, "{parts:?}");
-    assert_eq!(done.exit_code, 2, "{parts:?}");
+/// Refused, and the reason names `parts`.
+fn refused(done: &Done, parts: &[&str]) {
+    let why = match done {
+        Ok(done) => panic!("{parts:?} is not refused: {}", text(done)),
+        Err(why) => why.to_string(),
+    };
     for part in parts {
         assert!(why.contains(part), "`{part}` is not in: {why}");
     }
+}
+
+fn accepted(done: Done) -> Comparison {
+    let done = done.expect("compared");
+    assert_eq!(done.exit_code, 0, "{}", text(&done));
+    done
 }
 
 #[test]
@@ -73,27 +74,27 @@ fn two_runs_with_other_settings_are_no_baseline() {
         ("group_review", json!("model-z"), "group review model"),
         ("finder_rule_index", json!(true), "rule index (off and on)"),
     ] {
-        no_verdict(&other(key, value), &[named, "runs 1 and 2"]);
+        refused(&other(key, value), &[named, "runs 1 and 2"]);
     }
     for (key, named) in [
         ("clone_judge_model", "clone judge model"),
         ("rule_fit_model", "rule fit model"),
     ] {
-        no_verdict(
+        refused(
             &second(|r| r.record["pin"][key] = json!("model-z")),
             &[named],
         );
     }
     let other_commit = json!("4444444444444444444444444444444444444444");
-    no_verdict(
+    refused(
         &second(|r| r.report["provenance"]["scanned_with"]["commit"] = other_commit.clone()),
         &["build", "333333333333", "444444444444"],
     );
-    no_verdict(
+    refused(
         &second(|r| r.report["ledger"]["efficiency"]["terse_output"] = json!(false)),
         &["efficiency measures", "terse_output"],
     );
-    no_verdict(
+    refused(
         &second(|r| r.record["args"] = json!({"consensus": true})),
         &["consensus"],
     );
@@ -101,30 +102,30 @@ fn two_runs_with_other_settings_are_no_baseline() {
 
 #[test]
 fn what_the_run_was_switched_to_is_a_setting() {
-    no_verdict(
+    refused(
         &second(|r| r.record["raw_model_input"] = json!(true)),
         &["keys hidden from the model (yes and no)"],
     );
-    no_verdict(
+    refused(
         &second(|r| r.record["raw_model_input"] = Value::Null),
         &["keys hidden from the model (not recorded by run 2)"],
     );
-    no_verdict(
+    refused(
         &second(|r| r.record["pin"]["parked_languages"] = json!(["acme-lang"])),
         &["languages switched off (none and acme-lang)"],
     );
-    no_verdict(
+    refused(
         &second(|r| {
             r.report["ledger"]["rule_options"] =
                 json!([{"repo": REPO, "rule_id": "ACME-ONE-1", "option_id": "strict"}])
         }),
         &["rule options (all default and ACME-ONE-1 strict in acme-shop)"],
     );
-    no_verdict(
+    refused(
         &second(|r| r.report["ledger"]["engagement"]["client_tooling_allowed"] = json!(true)),
         &["client's own tools run (no and yes)"],
     );
-    no_verdict(
+    refused(
         &second(|r| r.report["ledger"]["engagement"]["client_engagement"] = json!(true)),
         &["client engagement (no and yes)"],
     );
@@ -142,7 +143,7 @@ fn what_the_run_was_switched_to_is_a_setting() {
         ("thorough", json!(true), "thorough (off and on)"),
         ("deep", json!(true), "deep (off and on)"),
     ] {
-        no_verdict(
+        refused(
             &second(|r| r.report["provenance"][key] = value.clone()),
             &[named],
         );
@@ -151,11 +152,11 @@ fn what_the_run_was_switched_to_is_a_setting() {
 
 #[test]
 fn a_setting_a_run_does_not_record_is_named_as_unknown() {
-    no_verdict(
+    refused(
         &second(|r| r.record["pin"] = Value::Null),
         &["clone judge model (not recorded by run 2)"],
     );
-    no_verdict(
+    refused(
         &second(|r| r.report["provenance"]["scanned_with"]["commit"] = Value::Null),
         &["build (not recorded by run 2)"],
     );
@@ -164,11 +165,11 @@ fn a_setting_a_run_does_not_record_is_named_as_unknown() {
         r.report["provenance"]["scanned_with"]["dirty"] = json!(true);
         r
     };
-    no_verdict(
-        &judged(
-            dirty(run("run-a", many("critical"))),
-            dirty(run("run-b", many("critical"))),
-            run("run-c", many("critical")),
+    refused(
+        &beside(
+            dirty(run("run-a", six("critical"))),
+            dirty(run("run-b", six("critical"))),
+            run("run-c", six("critical")),
         ),
         &["build (not known for run 1 and run 2: it had uncommitted changes)"],
     );
@@ -176,60 +177,20 @@ fn a_setting_a_run_does_not_record_is_named_as_unknown() {
 
 #[test]
 fn the_judged_run_may_have_other_settings() {
-    let mut c = run("run-c", many("critical"));
+    let mut c = run("run-c", six("critical"));
     c.record["models"]["backend"] = json!("api");
     c.record["models"]["audit"] = json!("model-z");
     c.record["pin"] = Value::Null;
-    let done = judged(
-        run("run-a", many("critical")),
-        run("run-b", many("critical")),
+    accepted(beside(
+        run("run-a", six("critical")),
+        run("run-b", six("critical")),
         c,
-    );
-    assert_eq!(
-        done.baseline[0].answer,
-        Some(Answer::Within),
-        "{:?}",
-        done.baseline
-    );
-    assert_eq!(done.exit_code, 0);
-}
-
-#[test]
-fn problems_rated_low_and_held_are_outside() {
-    let judge = |third: Vec<Value>| {
-        judged(
-            run("run-a", many("critical")),
-            run("run-b", many("critical")),
-            run("run-c", third),
-        )
-    };
-    for (what, third) in [
-        ("low and held", held(many("low"))),
-        ("low", many("low")),
-        ("held", held(many("critical"))),
-    ] {
-        let done = judge(third);
-        assert_eq!(done.baseline[0].answer, Some(Answer::Outside), "{what}");
-        assert_eq!(done.exit_code, 1, "{what}");
-        assert!(text(&done).contains("OUTSIDE THE BASELINE"), "{what}");
-    }
-}
-
-#[test]
-fn a_critical_problem_rated_high_crosses_no_line() {
-    let done = judged(
-        run("run-a", many("critical")),
-        run("run-b", many("critical")),
-        run("run-c", many("high")),
-    );
-    assert_eq!(done.exit_code, 0, "{}", text(&done));
-    // The table names every one of them.
-    assert_eq!(done.pairs[1].severity_differs.len(), 80);
+    ));
 }
 
 /// Three equal runs, where those in `runs` say they did not assess a rule, for `reason`.
-fn not_assessed_in(runs: &[usize], reason: &str) -> Comparison {
-    let mut rows = many("critical");
+fn not_assessed_in(runs: &[usize], reason: &str) -> Done {
+    let mut rows = six("critical");
     rows.push(json!({
         "repo": REPO, "path": "", "line": 0, "rule_id": "ACME-TWO-1", "severity": "info",
         "snippet": "", "detail": "Made up for the test.", "status": "active",
@@ -239,10 +200,10 @@ fn not_assessed_in(runs: &[usize], reason: &str) -> Comparison {
         if runs.contains(&n) {
             rows.clone()
         } else {
-            many("critical")
+            six("critical")
         }
     };
-    judged(
+    beside(
         run("run-a", rows_of(1)),
         run("run-b", rows_of(2)),
         run("run-c", rows_of(3)),
@@ -250,27 +211,21 @@ fn not_assessed_in(runs: &[usize], reason: &str) -> Comparison {
 }
 
 #[test]
-fn no_verdict_when_a_run_did_not_assess_a_rule() {
+fn a_run_that_did_not_assess_a_rule_is_refused() {
     for at in 1..=3 {
         for reason in ["pass_failed", "no_files_matched"] {
             let done = not_assessed_in(&[at], reason);
-            no_verdict(&done, &[&format!("run {at}"), "ACME-TWO-1"]);
+            refused(&done, &[&format!("run {at}"), "ACME-TWO-1"]);
         }
     }
     for reason in ["pass_failed", "tool_failed", "model_declined"] {
-        no_verdict(&not_assessed_in(&[1, 2, 3], reason), &["ACME-TWO-1"]);
+        refused(&not_assessed_in(&[1, 2, 3], reason), &["ACME-TWO-1"]);
     }
 }
 
 #[test]
-fn a_rule_that_no_file_is_for_in_any_run_does_not_stop_the_verdict() {
-    let done = not_assessed_in(&[1, 2, 3], "no_files_matched");
-    assert_eq!(
-        done.baseline[0].answer,
-        Some(Answer::Within),
-        "{:?}",
-        done.baseline
-    );
+fn a_rule_that_no_file_is_for_in_any_run_is_accepted() {
+    let done = accepted(not_assessed_in(&[1, 2, 3], "no_files_matched"));
     // It still stands above the numbers.
     assert!(text(&done).contains("not assessed: ACME-TWO-1"));
 }
@@ -286,10 +241,10 @@ fn not_assessed_row(tool: &str, rule: &str, line: usize, reason: &str) -> Value 
 }
 
 #[test]
-fn a_fact_about_the_code_that_every_run_holds_does_not_stop_the_verdict() {
+fn a_fact_about_the_code_that_every_run_holds_is_accepted() {
     let judge = |lines: [usize; 3], tool: &str, rule: &str, reason: &str| {
         let [a, b, c] = lines.map(|line| {
-            let mut rows = many("critical");
+            let mut rows = six("critical");
             rows.push(not_assessed_row(tool, rule, line, reason));
             run(&format!("run-{line}-{}", rows.len()), rows)
         });
@@ -298,50 +253,57 @@ fn a_fact_about_the_code_that_every_run_holds_does_not_stop_the_verdict() {
             r.record["run_id"] = json!(id);
             r.report["run_id"] = json!(id);
         }
-        judged(a, b, c)
+        beside(a, b, c)
     };
     let own = "camerata-arch";
-    let done = judge([7, 7, 7], own, "ACME-AI-1", "pass_failed");
-    assert_eq!(done.exit_code, 0, "{:?}", done.baseline[0]);
+    let done = accepted(judge([7, 7, 7], own, "ACME-AI-1", "pass_failed"));
     assert!(text(&done).contains("not assessed: ACME-AI-1"));
     // Another place in one run is another row.
     for lines in [[7, 7, 8], [7, 8, 7]] {
-        no_verdict(
+        refused(
             &judge(lines, own, "ACME-AI-1", "pass_failed"),
             &["ACME-AI-1"],
         );
     }
     // Copied code is judged by a model under the same tool name, so its row follows a failed call.
     let copies = camerata_checks::clone_rules::CloneRule::ALL[0].id();
-    no_verdict(&judge([7, 7, 7], own, copies, "pass_failed"), &[copies]);
+    refused(&judge([7, 7, 7], own, copies, "pass_failed"), &[copies]);
     // A tool that failed and a model that declined, in every run alike.
-    no_verdict(
+    refused(
         &judge([7, 7, 7], own, "ACME-AI-1", "tool_failed"),
         &["ACME-AI-1"],
     );
-    no_verdict(
+    refused(
         &judge([7, 7, 7], own, "ACME-AI-1", "model_declined"),
         &["ACME-AI-1"],
     );
-    no_verdict(
+    refused(
         &judge([7, 7, 7], "acme-lint", "ACME-AI-1", "pass_failed"),
         &["ACME-AI-1"],
     );
 }
 
 #[test]
-fn one_more_lost_problem_than_the_baseline_is_no_other_behavior() {
-    let without = |id: &str, lost: std::ops::Range<usize>| {
-        let mut rows = many("critical");
-        rows.drain(lost);
-        run(id, rows)
+fn a_part_that_was_not_read_and_reused_answers_are_refused() {
+    let third = |key: &str, value: Value| {
+        let mut c = run("run-c", six("critical"));
+        match key {
+            "failed_passes" => c.report[key] = value,
+            _ => c.report["ledger"][key] = value,
+        }
+        beside(
+            run("run-a", six("critical")),
+            run("run-b", six("critical")),
+            c,
+        )
     };
-    let done = judged(
-        without("run-a", 0..4),
-        without("run-b", 10..14),
-        without("run-c", 20..25),
-    );
-    assert_eq!(done.exit_code, 0, "{}", text(&done));
+    let part = json!([failed("scan pass 1", &["a.ts"], "content")]);
+    refused(&third("failed_passes", part), &["a part of run 3 failed"]);
+    let reused = json!({"changed": 0, "carried_files": 2});
+    refused(&third("incremental", reused), &["run 3", "2 files"]);
+    // A failed fix text changes no problem.
+    let part = json!([failed("fix-specific generation", &[], "content")]);
+    accepted(third("failed_passes", part));
 }
 
 #[test]
@@ -351,13 +313,187 @@ fn what_the_automatic_checks_were_compared_by_is_said() {
     for part in ["severity", "other tools", "same"] {
         assert!(said.lines().take(3).any(|l| l.contains(part)), "{said}");
     }
-    // Between two builds a difference can come from the change between them.
-    let mut other = run("run-b", vec![]);
-    other.report["provenance"]["scanned_with"]["commit"] =
+}
+
+/// A run made by another build than [`run`] names.
+fn other_build(id: &str, rows: Vec<Value>) -> SavedRun {
+    let mut r = run(id, rows);
+    r.report["provenance"]["scanned_with"]["commit"] =
         json!("4444444444444444444444444444444444444444");
-    let done = compared(&[run("run-a", row()), other], false).unwrap();
-    assert_eq!(done.exit_code, 1);
+    r
+}
+
+#[test]
+fn a_difference_of_the_checks_between_two_builds_is_shown_and_no_fault() {
+    let row = || vec![floor("ACME-ONE-1", "a.ts", 3, "high", "x();")];
+    let runs = [run("run-a", row()), other_build("run-b", vec![])];
+    let done = compared(&runs, false).unwrap();
+    assert_eq!(done.exit_code, 0);
     let said = text(&done);
+    assert!(said.starts_with("THE DETERMINISTIC TIER DIFFERS"), "{said}");
     assert!(!said.contains("bug in Camerata"), "{said}");
     assert!(said.contains("two builds"), "{said}");
+    // The second and the third run are of one build, whatever the first is.
+    let runs = [
+        run("run-a", row()),
+        other_build("run-b", row()),
+        other_build("run-c", vec![]),
+    ];
+    let done = compared(&runs, false).unwrap();
+    assert_eq!(done.exit_code, 1);
+    let said = text(&done);
+    assert!(
+        said.contains("in run 2, not in run 3: acme-shop/a.ts:3"),
+        "{said}"
+    );
+}
+
+/// Ten problems, the first six critical and the rest low, changed by `change` (its number, its
+/// row), with the numbers in `without` left out.
+fn ten(id: &str, without: &[usize], change: impl Fn(usize, &mut Value)) -> SavedRun {
+    let rows = (0..10).filter(|n| !without.contains(n)).map(|n| {
+        let severity = if n < 6 { "critical" } else { "low" };
+        let code = format!("x{n}();");
+        let mut row = ai("ACME-ONE-1", "a.ts", 10 * n + 1, severity, &code);
+        change(n, &mut row);
+        row
+    });
+    run(id, rows.collect())
+}
+
+/// A judged run that lacks 0 and 9, rates 1 low, rates 2 high, holds 3, and rates 4 low and holds
+/// it, beside two runs of which the second lacks 5 and has one of its own.
+fn beside_two() -> Comparison {
+    let mut b = ten("run-b", &[5], |_, _| {});
+    let own = ai("ACME-ONE-1", "b.ts", 1, "high", "own();");
+    b.report["findings"].as_array_mut().unwrap().push(own);
+    let c = ten("run-c", &[0, 9], |n, row| {
+        match n {
+            1 | 4 => row["severity"] = json!("low"),
+            2 => row["severity"] = json!("high"),
+            _ => {}
+        }
+        if n == 3 || n == 4 {
+            row["needs_review"] = json!(true);
+        }
+    });
+    accepted(beside(ten("run-a", &[], |_, _| {}), b, c))
+}
+
+#[test]
+fn each_run_stands_in_one_table_on_one_measure() {
+    let v = serde_json::to_value(beside_two()).unwrap();
+    let rows = v["baseline"]["rows"].as_array().expect("rows").clone();
+    let of = |run: usize, group: &str| -> Vec<u64> {
+        let keys = [
+            "reports",
+            "others_have",
+            "lacks",
+            "other_side",
+            "holds",
+            "any_of_the_three",
+            "only_it",
+        ];
+        let row = &rows[run - 1][group];
+        keys.map(|k| row[k].as_u64().expect(k)).to_vec()
+    };
+    assert_eq!(rows.len(), 3);
+    assert_eq!(rows[0]["others"], json!([2]));
+    assert_eq!(rows[1]["others"], json!([1]));
+    assert_eq!(rows[2]["others"], json!([1, 2]));
+    // Run 1 lacks the one of run 2 alone, and has the one run 2 lacks.
+    assert_eq!(of(1, "critical_and_high"), [6, 6, 1, 0, 0, 1, 1]);
+    assert_eq!(of(1, "all_severities"), [10, 10, 1, 0, 0, 1, 1]);
+    assert_eq!(of(2, "critical_and_high"), [6, 6, 1, 0, 0, 1, 1]);
+    // Of 0 to 4 it lacks 0, rates 1 and 4 low and holds 3 and 4: four problems, 4 counted once.
+    assert_eq!(of(3, "critical_and_high"), [3, 5, 1, 2, 2, 4, 0]);
+    assert_eq!(of(3, "all_severities"), [8, 9, 2, 2, 2, 5, 0]);
+}
+
+#[test]
+fn each_run_names_what_it_lacks_rates_lower_or_holds() {
+    let done = beside_two();
+    let v = serde_json::to_value(&done).unwrap();
+    let named = |run: usize| -> Vec<(u64, bool, String, bool)> {
+        let rows = &v["baseline"]["rows"][run - 1]["critical_and_high_by_name"];
+        rows.as_array()
+            .expect("a list")
+            .iter()
+            .map(|r| {
+                (
+                    r["line"].as_u64().unwrap(),
+                    r["lacks"].as_bool().unwrap(),
+                    r["rates_lower"].as_str().unwrap_or_default().to_string(),
+                    r["holds"].as_bool().unwrap(),
+                )
+            })
+            .collect()
+    };
+    let low = || "low".to_string();
+    assert_eq!(
+        named(3),
+        [
+            (1, true, String::new(), false),
+            (11, false, low(), false),
+            (21, false, "high".to_string(), false),
+            (31, false, String::new(), true),
+            (41, false, low(), true),
+            // Those only one of the others has come last.
+            (1, true, String::new(), false),
+        ]
+    );
+    assert_eq!(named(1), [(1, true, String::new(), false)]);
+    assert_eq!(named(2), [(51, true, String::new(), false)]);
+    let said = text(&done);
+    for line in [
+        "rates it high: acme-shop/a.ts:21 ACME-ONE-1 [critical, ai] (in runs 1 and 2)",
+        "rates it low and holds it: acme-shop/a.ts:41",
+        "lacks it: acme-shop/b.ts:1 ACME-ONE-1 [high, ai] (in run 2 only)",
+    ] {
+        assert!(said.contains(line), "{line} is not in: {said}");
+    }
+}
+
+#[test]
+fn the_result_is_a_count_and_says_so() {
+    let said = text(&beside_two());
+    let last = said.trim_end().lines().last().unwrap_or_default();
+    assert!(last.starts_with("This is a count, not a verdict"), "{said}");
+    assert!(said.contains("the others are one run"), "{said}");
+    let small = said.to_lowercase();
+    for word in [
+        "within",
+        "outside",
+        "same quality",
+        "pass",
+        "too few",
+        "margin",
+    ] {
+        assert!(!small.contains(word), "`{word}` is in: {said}");
+    }
+    assert!(!said.contains('\u{2014}') && !said.contains('\u{2013}'));
+}
+
+#[test]
+fn a_baseline_may_have_more_than_two_runs() {
+    let run_of = |id: &str, without: &[usize]| ten(id, without, |_, _| {});
+    let mut runs = vec![
+        run_of("run-a", &[]),
+        run_of("run-b", &[0]),
+        run_of("run-c", &[1]),
+        run_of("run-d", &[2, 3]),
+    ];
+    let done = compare_loaded(&loaded(&runs), Some(3)).unwrap();
+    let v = serde_json::to_value(&done).unwrap();
+    assert_eq!(v["baseline"]["rows"][3]["others"], json!([1, 2, 3]));
+    // Of the ten, two are not in all three of the baseline.
+    assert_eq!(v["baseline"]["rows"][3]["all_severities"]["others_have"], 8);
+    assert_eq!(v["baseline"]["rows"][3]["all_severities"]["lacks"], 2);
+    assert_eq!(v["baseline"]["rows"][1]["all_severities"]["others_have"], 9);
+    assert_eq!(v["baseline"]["rows"][1]["all_severities"]["lacks"], 1);
+    assert!(!text(&done).contains("the others are one run"));
+    // Every run of the baseline must agree with the first.
+    runs[2].record["models"]["audit"] = json!("model-z");
+    let done = compare_loaded(&loaded(&runs), Some(3));
+    refused(&done, &["runs 1 and 3 are no baseline", "audit model"]);
 }

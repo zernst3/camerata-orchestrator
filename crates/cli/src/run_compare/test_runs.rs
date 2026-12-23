@@ -5,8 +5,7 @@ use serde_json::{json, Value};
 use tempfile::TempDir;
 
 use super::load::{load, LoadedRun};
-use super::verdict::Margin;
-use super::{compare_loaded, Against, CompareError, Comparison};
+use super::{compare_loaded, CompareError, Comparison};
 
 pub const REPO: &str = "acme-shop";
 /// The commit of the build every run names.
@@ -136,11 +135,7 @@ pub fn loaded(runs: &[SavedRun]) -> Vec<LoadedRun> {
         .collect()
 }
 
-/// With `baseline`: the first two runs are the baseline, with the margin a user gets.
+/// With `baseline`: the first two runs are the baseline.
 pub fn compared(runs: &[SavedRun], baseline: bool) -> Result<Comparison, CompareError> {
-    let against = baseline.then_some(Against {
-        runs: 2,
-        margin: Margin::DEFAULT,
-    });
-    compare_loaded(&loaded(runs), against)
+    compare_loaded(&loaded(runs), baseline.then_some(2))
 }
