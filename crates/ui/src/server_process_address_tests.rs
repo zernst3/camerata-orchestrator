@@ -29,10 +29,24 @@ fn stand_in() {
             std::thread::park();
         }
     }
-    let listener = TcpListener::bind(&addr).unwrap();
     let ms = Duration::from_millis;
+    match role.as_str() {
+        "second" => std::process::exit(camerata_api_types::server_lock::ALREADY_RUNNING_EXIT),
+        "late" => {
+            println!("READY");
+            std::thread::sleep(ms(3_000));
+        }
+        "leaving" => {
+            std::thread::spawn(move || {
+                std::thread::sleep(ms(1_000));
+                std::process::exit(0);
+            });
+        }
+        _ => {}
+    }
+    let listener = TcpListener::bind(&addr).unwrap();
     let (silent_for, each_answer) = match role.as_str() {
-        "healthy" => (ms(0), ms(0)),
+        "healthy" | "late" => (ms(0), ms(0)),
         "slow" => (ms(0), ms(1_200)),
         "working" => (ms(5_000), ms(0)),
         _ => (Duration::from_secs(3_600), ms(0)),
@@ -44,7 +58,9 @@ fn stand_in() {
     let _deaf = (role == "stubborn").then(|| {
         tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()).unwrap()
     });
-    println!("READY");
+    if role != "late" {
+        println!("READY");
+    }
     for connection in listener.incoming() {
         let mut connection = connection.unwrap();
         std::thread::spawn(move || {
@@ -241,4 +257,39 @@ async fn a_silent_server_that_works_is_waited_for() {
     assert!(since.elapsed() > scene.launch().patience * 2);
     assert!(working.is_there());
     assert_eq!(scene.says(), "", "the line leaves");
+}
+
+/// The app was closed and opened again at once: the old server is still on its way out.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_server_that_leaves_by_itself_is_not_waited_for_any_longer() {
+    let scene = Scene::new();
+    let mut leaving = scene.run(SERVER_BIN_NAME, "leaving");
+    let mut cfg = scene.launch();
+    cfg.patience = Duration::from_secs(10);
+    let since = Instant::now();
+    let guard = ensure_server_running(&cfg, &scene.line)
+        .await
+        .expect("a new server");
+    assert!(guard.owns_child());
+    assert!(since.elapsed() < cfg.patience / 2, "{:?}", since.elapsed());
+    let ended = leaving.0.wait().unwrap();
+    assert_eq!(ended.code(), Some(0), "it was not signalled: {ended}");
+    assert_eq!(scene.says(), "");
+}
+
+/// Two copies of the app were opened together: this one's server found the data folder taken, and
+/// the other one's does not listen yet.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_other_copys_server_is_waited_for_while_the_address_is_still_free() {
+    let scene = Scene::new();
+    let mut late = scene.run(SERVER_BIN_NAME, "late");
+    let mut cfg = scene.launch();
+    cfg.patience = Duration::from_secs(20);
+    cfg.extra_env = vec![(ROLE.to_string(), "second".to_string())];
+    let guard = ensure_server_running(&cfg, &scene.line)
+        .await
+        .expect("the other copy's server");
+    assert!(!guard.owns_child());
+    assert!(late.is_there());
+    assert_eq!(scene.says(), "");
 }

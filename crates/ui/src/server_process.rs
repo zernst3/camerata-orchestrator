@@ -561,7 +561,7 @@ pub(crate) async fn try_to_start(
         }
         // Two copies of the app start one together, and the other one's server is on its way.
         line.say(server_is_silent(None));
-        found = answer_within(cfg, cfg.patience).await;
+        found = wait_for_answer(cfg, false).await;
     }
     match found {
         LaunchDecision::ReuseExisting => {
@@ -632,7 +632,7 @@ async fn make_room(cfg: &ServerLaunchConfig, line: &Line) -> Result<LaunchDecisi
         }
         line.say(server_is_silent(holder));
         let before = holder.and_then(Listener::work);
-        found = answer_within(cfg, cfg.patience).await;
+        found = wait_for_answer(cfg, true).await;
         if found != LaunchDecision::SpawnNew || !is_held(&cfg.addr) {
             break;
         }
@@ -648,14 +648,16 @@ async fn make_room(cfg: &ServerLaunchConfig, line: &Line) -> Result<LaunchDecisi
     Ok(found)
 }
 
-/// The first answer to a health question within `patience`, however long that one takes. Ends early
-/// when nothing holds the address any more.
-async fn answer_within(cfg: &ServerLaunchConfig, patience: Duration) -> LaunchDecision {
-    let deadline = Instant::now() + patience;
-    let client = client_that_waits(patience);
+/// The first answer to a health question within `cfg.patience`, however long that one takes. With
+/// `only_while_held` the wait is over once nothing holds the address any more, such as after a server
+/// that was on its way out. Without it, a server that does not listen yet is waited for too.
+async fn wait_for_answer(cfg: &ServerLaunchConfig, only_while_held: bool) -> LaunchDecision {
+    let deadline = Instant::now() + cfg.patience;
+    let client = client_that_waits(cfg.patience);
     loop {
         let found = decide(&client, &cfg.base_url(), &cfg.expected).await;
-        if found != LaunchDecision::SpawnNew || Instant::now() >= deadline {
+        let over = Instant::now() >= deadline || only_while_held && !is_held(&cfg.addr);
+        if found != LaunchDecision::SpawnNew || over {
             return found;
         }
         tokio::time::sleep(Duration::from_millis(150)).await;
