@@ -388,8 +388,11 @@ fn words(s: &str) -> String {
     s.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-/// The start of the fix the library has for `option`.
+/// The first sentence of the fix the library has for `option` that is printed as it stands: in one
+/// with `<path>` the place is filled in.
 fn first_sentence(option: &camerata_rules::RuleOption) -> String {
     let fix = words(option.remediation.as_deref().expect("an authored fix"));
-    fix.split('.').next().expect("a sentence").to_string()
+    let mut sentences = fix.split('.').map(str::trim);
+    let as_it_stands = sentences.find(|s| !s.is_empty() && !s.contains("<path>"));
+    as_it_stands.expect("a sentence").to_string()
 }

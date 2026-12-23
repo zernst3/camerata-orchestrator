@@ -524,7 +524,11 @@ async fn the_finding_modal_fix_is_the_one_of_the_findings_repository() {
     let option = rule.resolved_option(Some(picked.1)).expect("the option");
     let words = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ");
     let fix = words(option.remediation.as_deref().expect("a fix"));
-    let start = fix.split('.').next().expect("a sentence");
+    // In a sentence with `<path>` the place is filled in.
+    let mut sentences = fix.split('.').map(str::trim);
+    let start = sentences
+        .find(|s| !s.is_empty() && !s.contains("<path>"))
+        .expect("a sentence");
     for (repo, has_it) in [("acme%2Fportal", true), ("acme%2Ftwo", false)] {
         let uri = format!(
             "/api/onboard/finding-fix?rule_id={}&repo={repo}&project_id={}",
