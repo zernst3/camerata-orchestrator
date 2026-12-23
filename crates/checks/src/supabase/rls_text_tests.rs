@@ -147,14 +147,16 @@ fn a_do_block_that_switches_it_on_counts() {
 #[test]
 fn a_do_block_that_may_or_may_not_reach_the_table_is_for_a_reviewer() {
     for block in [
-        "do $$ begin if current_setting('app.env') = 'prod' then \
-         alter table public.notes enable row level security; end if; end $$;",
         "do $$ declare r record; begin for r in select tablename from pg_tables \
-         where schemaname = 'public' and tablename not like 'n%' loop \
+         where schemaname = 'public' and tablename not like 'x%' loop \
          execute format('alter table public.%I enable row level security', r.tablename); \
          end loop; end $$;",
         "do $$ declare r record; begin for r in select tablename from pg_tables \
-         where schemaname = 'public' and tablename not in ('notes') loop \
+         where schemaname = 'public' and tablename not in ('tags') loop \
+         execute format('alter table public.%I enable row level security', r.tablename); \
+         end loop; end $$;",
+        "do $$ declare r record; begin for r in select tablename from pg_tables \
+         where schemaname = 'public' and tablename like 'n_te%' loop \
          execute format('alter table public.%I enable row level security', r.tablename); \
          end loop; end $$;",
     ] {
@@ -165,7 +167,22 @@ fn a_do_block_that_may_or_may_not_reach_the_table_is_for_a_reviewer() {
 #[test]
 fn a_do_block_that_does_not_protect_the_table_still_fires() {
     for block in [
-        // Another table, another schema, a table made only later, a comment, a message.
+        // A filter that leaves this table out.
+        "do $$ declare r record; begin for r in select tablename from pg_tables \
+         where schemaname = 'public' and tablename like 'x%' loop \
+         execute format('alter table public.%I enable row level security', r.tablename); \
+         end loop; end $$;",
+        "do $$ declare r record; begin for r in select tablename from pg_tables \
+         where schemaname = 'public' and tablename not like 'n%' loop \
+         execute format('alter table public.%I enable row level security', r.tablename); \
+         end loop; end $$;",
+        "do $$ declare r record; begin for r in select tablename from pg_tables \
+         where schemaname = 'public' and tablename not in ('notes') loop \
+         execute format('alter table public.%I enable row level security', r.tablename); \
+         end loop; end $$;",
+        // A condition, another table, another schema, a table made only later, a comment, a message.
+        "do $$ begin if current_setting('app.env') = 'prod' then \
+         alter table public.notes enable row level security; end if; end $$;",
         "do $$ begin alter table public.tags enable row level security; end $$;",
         "do $$ declare t text; begin foreach t in array array['tags'] loop \
          execute format('alter table public.%I enable row level security', t); end loop; end $$;",
@@ -694,7 +711,7 @@ fn in_a_plain_project_a_reason_elsewhere_is_held_too() {
     }
     let maybe = "do $$ begin if current_setting('app.env') = 'prod' then \
         alter table public.notes enable row level security; end if; end $$;";
-    assert_eq!(plain(maybe), "review");
+    assert_eq!(plain(maybe), "critical");
 }
 
 // ── The place, the severity and the one row of a table ──────────────────────────────────────

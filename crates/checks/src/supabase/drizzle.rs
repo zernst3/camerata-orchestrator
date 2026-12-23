@@ -2,7 +2,9 @@
 //! `pgTable('notes', { ... }).enableRLS()`, the newer `pgTable.withRLS('notes', { ... })`, or a
 //! `pgPolicy(...)` inside the table, which switches it on as well.
 //!
-//! Only `pgTable` is read, so every table is one of the schema `public`.
+//! Only `pgTable` is read, so every table is one of the schema `public`. The schema has to stand in
+//! the app of the Supabase project itself: a table of that name in another app of the repository is
+//! another table.
 
 use std::collections::BTreeSet;
 
@@ -10,21 +12,35 @@ use crate::extract::paths::is_test_path;
 
 const ENDINGS: &[&str] = &[".ts", ".mts", ".js", ".mjs"];
 
-/// The names of those tables.
-pub(super) fn tables_with_rls(files: &[(String, String)]) -> BTreeSet<String> {
-    let mut found = BTreeSet::new();
+/// The first folders of an app's own code. Anything else, such as `apps/shop` or `packages/db`, may
+/// be another app.
+const OWN_CODE: &[&str] = &[
+    "src", "db", "database", "drizzle", "lib", "server", "app", "schema",
+];
+
+/// The names of those tables in the app whose folder is `app` (with its `/`, empty at the root of the
+/// repository). A name that is declared without Row Level Security as well is left out.
+pub(super) fn tables_with_rls(files: &[(String, String)], app: &str) -> BTreeSet<String> {
+    let mut on = BTreeSet::new();
+    let mut off = BTreeSet::new();
     for (path, content) in files {
-        if content.contains("pgTable")
+        let own = path.strip_prefix(app).is_some_and(|rest| {
+            let folder = rest.split_once('/');
+            folder.is_some_and(|(first, _)| OWN_CODE.contains(&first))
+        });
+        if own
+            && content.contains("pgTable")
             && ENDINGS.iter().any(|end| path.ends_with(end))
             && !is_test_path(path)
         {
-            read(content, &mut found);
+            read(content, &mut on, &mut off);
         }
     }
-    found
+    on.retain(|name| !off.contains(name));
+    on
 }
 
-fn read(content: &str, found: &mut BTreeSet<String>) {
+fn read(content: &str, with: &mut BTreeSet<String>, without: &mut BTreeSet<String>) {
     // Quoted texts are blanked in `code`, so a call or a bracket in one is never seen.
     let (text, code) = without_comments(content);
     let mut from = 0;
@@ -45,8 +61,8 @@ fn read(content: &str, found: &mut BTreeSet<String>) {
                 .strip_prefix('.')
                 .is_some_and(|call| call.trim_start().starts_with("enableRLS("))
             || code[open..close].contains("pgPolicy(");
-        if let Some(name) = first_text(&text[open + 1..close]).filter(|_| on) {
-            found.insert(name);
+        if let Some(name) = first_text(&text[open + 1..close]) {
+            if on { &mut *with } else { &mut *without }.insert(name);
         }
     }
 }
@@ -127,7 +143,7 @@ mod tests {
 
     fn names(text: &str) -> Vec<String> {
         let files = [("src/db/schema.ts".to_string(), text.to_string())];
-        tables_with_rls(&files).into_iter().collect()
+        tables_with_rls(&files, "").into_iter().collect()
     }
 
     #[test]
@@ -151,6 +167,6 @@ mod tests {
     fn a_test_file_declares_no_table() {
         let call = "pgTable('a', {}).enableRLS()".to_string();
         let files = [("src/db/__tests__/schema.test.ts".to_string(), call)];
-        assert!(tables_with_rls(&files).is_empty());
+        assert!(tables_with_rls(&files, "").is_empty());
     }
 }

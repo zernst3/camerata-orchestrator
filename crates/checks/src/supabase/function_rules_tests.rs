@@ -4,7 +4,9 @@
 use super::cross_tenant_definer_read_checker::CrossTenantDefinerReadChecker;
 use super::dynamic_sql_exec_checker::DynamicSqlExecInjectionChecker;
 use super::privileged_no_authz_checker::PrivilegedFunctionNoAuthzChecker;
-use crate::arch_checker::{ArchChecker, ArchViolation, RepoView, SEVERITY_CRITICAL, SEVERITY_HIGH};
+use crate::arch_checker::{
+    ArchChecker, ArchViolation, RepoView, ViolationGrade, SEVERITY_CRITICAL, SEVERITY_HIGH,
+};
 
 const MIGRATION: &str = "supabase/migrations/0001_fn.sql";
 
@@ -312,13 +314,15 @@ fn replacing_a_function_keeps_its_rights_and_recreating_it_does_not() {
 }
 
 #[test]
-fn a_revoke_in_a_file_that_sorts_before_the_function_still_counts() {
+fn a_revoke_in_a_file_that_no_tool_runs_is_a_question() {
     let revoke = "revoke execute on function public.wipe(uuid) from public, anon, authenticated;";
     let files = [
         ("supabase/a_rights.sql", revoke),
         ("supabase/b_functions.sql", WRITE),
     ];
-    assert!(check(&PrivilegedFunctionNoAuthzChecker, &files).is_empty());
+    let vs = check(&PrivilegedFunctionNoAuthzChecker, &files);
+    assert_eq!(vs.len(), 1, "{vs:#?}");
+    assert_eq!(vs[0].grade, ViolationGrade::Review);
 }
 
 #[test]
@@ -519,7 +523,9 @@ fn sql_outside_the_supabase_folder_still_counts_for_the_project_it_belongs_to() 
             &PrivilegedFunctionNoAuthzChecker,
             &[(function, WRITE), (rights, revoke)],
         );
-        assert!(vs.is_empty(), "{function}: {vs:#?}");
+        // Nothing shows that this file ran, so a reviewer is asked.
+        assert_eq!(vs.len(), 1, "{function}: {vs:#?}");
+        assert_eq!(vs[0].grade, ViolationGrade::Review, "{function}");
     }
     // Two projects: a file in the folder of one of them is about that one.
     let vs = check(
@@ -530,8 +536,12 @@ fn sql_outside_the_supabase_folder_still_counts_for_the_project_it_belongs_to() 
             ("apps/b/supabase/migrations/1.sql", WRITE),
         ],
     );
-    let files: Vec<&str> = vs.iter().map(|v| v.file.as_str()).collect();
-    assert_eq!(files, ["apps/b/supabase/migrations/1.sql"]);
+    let rows: Vec<_> = vs.iter().map(|v| (v.file.as_str(), v.grade)).collect();
+    let expected = [
+        ("apps/a/supabase/migrations/1.sql", ViolationGrade::Review),
+        ("apps/b/supabase/migrations/1.sql", ViolationGrade::Defect),
+    ];
+    assert_eq!(rows, expected);
 }
 
 #[test]

@@ -12,6 +12,8 @@
 //!   `CREATE/DROP POLICY`, `CREATE [OR REPLACE] FUNCTION`).
 //! - [`timeline`]: the shared migration-timeline replay fold both checkers below build on.
 //! - `replay_files`, `do_block`: which files run and in which order, and the text of a `DO` block.
+//! - `parameter_types`, `role_members`: which overload a statement means, and which roles stand
+//!   behind `anon` and `authenticated`.
 //! - `rls_blocks`, `rls_replay`, `table_rights`: what the timeline also reads for the table rules:
 //!   loops and event triggers that switch protection on, and who has rights on a table.
 //! - [`config`]: the exposed schemas (`api.schemas`) from the Supabase settings file in force:
@@ -54,12 +56,14 @@ mod fixed_values;
 mod function_access;
 mod harmless_types;
 mod key_readers;
+mod parameter_types;
 pub mod privileged_no_authz_checker;
 mod query_text;
 mod replay_files;
 mod rls_blocks;
 pub mod rls_checker;
 mod rls_replay;
+mod role_members;
 pub mod search_path_checker;
 pub mod service_role_client_checker;
 pub mod splitter;

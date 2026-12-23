@@ -5,7 +5,10 @@
 //! [`Reach::Unsure`] when a condition or a filter decides it, or [`Reach::No`]. A name in a comment
 //! or in a message counts for nothing.
 
-use super::do_block::{has_word, is_conditional, one_line, quoted_texts, DoBlock};
+use super::do_block::{
+    asks_the_catalog, code_only, has_word, literals, one_line, quoted_texts, DoBlock, DoStatement,
+    Rows,
+};
 use super::sql_parse::{classify_statements, first_dollar_quote_start, ParsedStmt};
 use super::sql_quotes::strip_sql_comments;
 
@@ -29,8 +32,13 @@ pub(super) enum Step {
     Built {
         does: Does,
         schema: Option<String>,
+        /// The query or list of its loop, in lower case.
+        header: String,
+        rows: Rows,
         line: usize,
     },
+    /// A `GRANT`, whatever decides whether it runs, or a `REVOKE` that surely runs.
+    Rights { text: String, line: usize },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -44,25 +52,8 @@ pub(super) enum Does {
 #[derive(Debug, Clone)]
 pub(super) struct Block {
     pub(super) steps: Vec<Step>,
-    /// The code in lower case, with every quoted text blanked.
-    code: String,
-    /// The code in lower case, with its quoted texts.
-    text: String,
-    literals: Vec<String>,
-    /// A condition that does not ask the catalog decides what runs.
-    conditional: bool,
+    read: DoBlock,
 }
-
-/// Words that show that a condition asks which tables exist, and nothing about the environment.
-const CATALOG: &[&str] = &[
-    "pg_tables",
-    "pg_class",
-    "pg_policies",
-    "pg_policy",
-    "information_schema",
-    "to_regclass",
-    "rowsecurity",
-];
 
 /// Words that leave tables out.
 const LEAVES_OUT: &[&str] = &[
@@ -71,158 +62,246 @@ const LEAVES_OUT: &[&str] = &[
     "!=",
     " not like",
     "!~",
-    " continue",
     " except ",
     "<> all",
 ];
 
 impl Block {
-    /// The block in `text`, a statement as the splitter gives it. `None` for any other statement
-    /// and for a block that says nothing about Row Level Security or policies.
-    pub(super) fn read(text: &str) -> Option<Self> {
-        let read = DoBlock::read(text)?;
-        if !read.text.contains("row level security") && !read.text.contains("create policy") {
-            return None;
-        }
+    /// The block in `text`, a statement as the splitter gives it. `None` for any other statement.
+    /// `schemas`: those of the tables that are known when it runs.
+    pub(super) fn read(text: &str, in_supabase: bool, schemas: &[String]) -> Option<Self> {
         let mut block = Self {
             steps: Vec::new(),
-            conditional: is_conditional(&read.code, &read.text, CATALOG),
-            literals: Vec::new(),
-            text: read.text,
-            code: read.code,
+            read: DoBlock::read(text)?,
         };
-        let runs_text = has_word(&block.code, "execute");
-        for piece in &read.pieces {
-            block.read_piece(&piece.text, piece.line - 1, runs_text);
+        for statement in block.read.statements.clone() {
+            block.read_statement(&statement, in_supabase, schemas);
         }
         Some(block)
     }
 
-    fn read_piece(&mut self, piece: &str, line: usize, runs_text: bool) {
+    fn read_statement(&mut self, statement: &DoStatement, in_supabase: bool, schemas: &[String]) {
         // `execute 'alter table public.notes enable row level security'` names its table itself.
         const STARTS: &[&[&str]] = &[
             &["ALTER", "TABLE"],
             &["CREATE", "POLICY"],
             &["DROP", "POLICY"],
         ];
-        if let Some(statement) = DoBlock::statement_in(piece, STARTS) {
-            for stmt in classify_statements(&statement) {
-                self.steps.push(Step::Plain {
-                    stmt,
-                    sure: !self.conditional,
-                    line,
-                });
+        let line = statement.line;
+        for text in statement.grants(&self.read, schemas) {
+            self.steps.push(Step::Rights { text, line });
+        }
+        for text in statement.runs(&[&["REVOKE"]]) {
+            if statement.surely_runs(&text, in_supabase) {
+                self.steps.push(Step::Rights { text, line });
             }
-            return;
         }
-        if !runs_text || has_word(&one_line(piece), "raise") {
-            return;
+        let plain = statement.runs(STARTS);
+        for text in &plain {
+            let sure = statement.surely_runs(text, in_supabase);
+            for stmt in classify_statements(text) {
+                self.steps.push(Step::Plain { stmt, sure, line });
+            }
         }
-        let literals = quoted_texts(piece);
-        let whole = literals.join(" ").to_lowercase();
-        let does = if whole.contains("enable row level security") {
-            Some((Does::Enable, "alter table"))
-        } else if whole.contains("disable row level security") {
-            Some((Does::Disable, "alter table"))
-        } else if whole.contains("create policy") {
-            Some((Does::AddPolicy, " on"))
-        } else {
-            None
-        };
-        let Some((does, before_name)) = does else {
-            self.literals.extend(literals);
-            return;
-        };
-        let schema = schema_before_a_gap(&whole, before_name);
-        self.literals.extend(
-            literals
-                .into_iter()
-                .filter(|l| !l.contains('%') && !l.to_lowercase().contains("table ")),
-        );
-        self.steps.push(Step::Built { does, schema, line });
+        if plain.is_empty() {
+            self.read_built(statement, in_supabase);
+        }
     }
 
-    /// Whether a built statement reaches `table`, which exists when the block runs.
-    pub(super) fn reaches(&self, built_for: Option<&str>, schema: &str, table: &str) -> Reach {
+    fn read_built(&mut self, statement: &DoStatement, in_supabase: bool) {
+        let code = one_line(&code_only(&statement.text));
+        // `sql := format(...)` counts when the block runs `sql`.
+        let runs_later = code.split_once(":=").is_some_and(|(name, _)| {
+            let run = format!("execute {}", name.trim());
+            let mut all = self.read.statements.iter();
+            all.any(|s| one_line(&s.text) == run)
+        });
+        if !code.starts_with("execute") && !runs_later {
+            return;
+        }
+        let whole = literals(&statement.text).join(" ").to_lowercase();
+        let (does, before_name) = if whole.contains("enable row level security") {
+            (Does::Enable, "alter table")
+        } else if whole.contains("disable row level security") {
+            (Does::Disable, "alter table")
+        } else if whole.contains("create policy") {
+            (Does::AddPolicy, " on")
+        } else {
+            return;
+        };
+        self.steps.push(Step::Built {
+            does,
+            schema: schema_before_a_gap(&whole, before_name),
+            header: statement.looped_over().unwrap_or_default().to_string(),
+            rows: statement.rows(in_supabase),
+            line: statement.line,
+        });
+    }
+
+    /// Whether a statement built for the rows of `header` reaches `table`, which exists when the
+    /// block runs.
+    pub(super) fn reaches(
+        &self,
+        header: &str,
+        built_for: Option<&str>,
+        schema: &str,
+        table: &str,
+    ) -> Reach {
         if built_for.is_some_and(|s| s != schema) {
             return Reach::No;
         }
-        let doubt = self.conditional || LEAVES_OUT.iter().any(|w| self.code.contains(w));
-        let sure = if doubt { Reach::Unsure } else { Reach::Sure };
-        let full = format!("{schema}.{table}");
-        let named = |l: &String| l.eq_ignore_ascii_case(table) || l.eq_ignore_ascii_case(&full);
-        if self.literals.iter().any(named) {
-            return sure;
-        }
-        let asks_catalog = CATALOG[..2].iter().any(|w| self.code.contains(w))
-            || self.code.contains("information_schema.tables");
-        if !asks_catalog {
-            // A fixed list without the table, or names from somewhere no file shows.
-            let fixed = !self.code.contains("select") && !self.code.contains(" from ");
-            return if fixed { Reach::No } else { Reach::Unsure };
-        }
-        self.catalog_reaches(schema, sure)
-    }
-
-    /// What `select ... from pg_tables where ...` gives for a table no literal names.
-    fn catalog_reaches(&self, schema: &str, sure: Reach) -> Reach {
-        let Some((filter, code)) = self.filter() else {
-            return Reach::Unsure;
-        };
-        if has_word(&code, "or") {
-            return Reach::Unsure;
-        }
-        let mut in_schema = false;
-        let mut answer = sure;
-        for term in filter.split(" and ") {
-            let term = term.trim().trim_matches(['(', ')']).trim();
-            let term = term.split_once('.').map_or(term, |(alias, rest)| {
-                let is_alias = alias.chars().all(|c| c.is_alphanumeric() || c == '_');
-                if is_alias {
-                    rest
-                } else {
-                    term
-                }
-            });
-            let word: String = term
-                .chars()
-                .take_while(|c| c.is_alphanumeric() || *c == '_')
-                .collect();
-            let rest = term[word.len()..].trim_start();
-            let list = rest.starts_with('=') || rest.starts_with("in");
-            match word.as_str() {
-                _ if list && !rest.contains('\'') => answer = Reach::Unsure,
-                "schemaname" | "table_schema" | "nspname" if list => {
-                    if !rest.contains(&format!("'{schema}'")) {
-                        return Reach::No;
-                    }
-                    in_schema = true;
-                }
-                // A list of tables that does not hold this one.
-                "tablename" | "table_name" | "relname" if list => return Reach::No,
-                "table_type" | "relkind" | "rowsecurity" | "relrowsecurity" | "oid"
-                | "relnamespace" => {}
-                "not" if rest.contains("rowsecurity") => {}
-                _ => answer = Reach::Unsure,
-            }
-        }
-        if in_schema {
-            answer
-        } else {
+        let code = code_only(header);
+        let sure = if LEAVES_OUT.iter().any(|w| code.contains(w)) {
             Reach::Unsure
+        } else {
+            Reach::Sure
+        };
+        let query = code.contains("select") || code.contains(" from ");
+        if query && code.contains(" from ") {
+            return catalog_reaches(header, &code, schema, table, sure);
+        }
+        // A list in the loop itself, or in the variable that it goes through.
+        let list = if header.contains('\'') {
+            header.to_string()
+        } else {
+            let name = header.rsplit(' ').next().unwrap_or_default();
+            let mut set = self.read.statements.iter().map(|s| one_line(&s.text));
+            let set = set.by_ref().filter(|text| {
+                let code = code_only(text);
+                text.split(' ').next() == Some(name)
+                    && (code.contains('=') || has_word(&code, "default"))
+            });
+            match set.collect::<Vec<_>>().as_slice() {
+                [only] if !name.is_empty() => only.clone(),
+                _ => return Reach::Unsure,
+            }
+        };
+        let full = format!("{schema}.{table}");
+        if quoted_texts(&list)
+            .iter()
+            .any(|l| *l == table || *l == full)
+        {
+            sure
+        } else {
+            Reach::No
         }
     }
+}
 
-    /// The filter of the query a loop runs over, as text and as code alone.
-    fn filter(&self) -> Option<(&str, String)> {
-        let from = self.code.find(" where ")? + " where ".len();
-        let ends = [" loop", " order by", ";", " group by"];
-        let length = ends
+/// What `for r in select ... from pg_tables where ...` gives for a table.
+fn catalog_reaches(header: &str, code: &str, schema: &str, table: &str, sure: Reach) -> Reach {
+    let query = code.find(" from ").and_then(|from| {
+        let from = from + " from ".len();
+        let filter = code[from..].find(" where ")? + from;
+        let end = [" order by ", " group by "]
             .iter()
-            .filter_map(|end| self.code[from..].find(end))
-            .min()?;
-        let filter = self.text.get(from..from + length)?;
-        Some((filter, self.code[from..from + length].to_string()))
+            .filter_map(|word| code[filter..].find(word))
+            .min();
+        let end = end.map_or(code.len(), |at| at + filter);
+        Some((
+            &header[from..filter],
+            &header[filter + " where ".len()..end],
+        ))
+    });
+    let Some((from, filter)) = query else {
+        return Reach::Unsure;
+    };
+    if !asks_the_catalog(from) || has_word(code, "or") || code.matches("select").count() > 1 {
+        return Reach::Unsure;
+    }
+    let mut in_schema = false;
+    let mut answer = sure;
+    for term in filter.split(" and ") {
+        let term = term.trim().trim_matches(['(', ')']).trim();
+        let (negated, term) = match term.strip_prefix("not ") {
+            Some(rest) => (true, rest),
+            None => (false, term),
+        };
+        let term = term.split_once('.').map_or(term, |(alias, rest)| {
+            let is_alias = alias.chars().all(|c| c.is_alphanumeric() || c == '_');
+            if is_alias {
+                rest
+            } else {
+                term
+            }
+        });
+        let word: String = term
+            .chars()
+            .take_while(|c| c.is_alphanumeric() || *c == '_')
+            .collect();
+        let rest = term[word.len()..].trim();
+        let list = rest.starts_with('=') || rest.starts_with("in");
+        let holds = |value: &str| rest.contains(&format!("'{value}'"));
+        let value = match word.as_str() {
+            "schemaname" | "table_schema" | "nspname" => Some(schema),
+            "tablename" | "table_name" | "relname" => Some(table),
+            _ => None,
+        };
+        if value.is_some_and(|value| !negated && leaves_out(rest, value)) {
+            return Reach::No;
+        }
+        match word.as_str() {
+            "rowsecurity" | "relrowsecurity"
+                if negated == rest.is_empty()
+                    && matches!(rest, "" | "= false" | "is false" | "= 'f'") => {}
+            _ if negated => answer = Reach::Unsure,
+            "relnamespace" if rest.ends_with(".oid") => {}
+            "oid" if rest.ends_with(".relnamespace") => {}
+            _ if list && !rest.contains('\'') => answer = Reach::Unsure,
+            "schemaname" | "table_schema" | "nspname" | "relnamespace" if list => {
+                if !holds(schema) {
+                    return Reach::No;
+                }
+                in_schema = true;
+            }
+            "tablename" | "table_name" | "relname" if list => {
+                if !holds(table) {
+                    return Reach::No;
+                }
+            }
+            "table_type" if holds("base table") => {}
+            "relkind" if holds("r") => {}
+            _ => answer = Reach::Unsure,
+        }
+    }
+    if in_schema {
+        answer
+    } else {
+        Reach::Unsure
+    }
+}
+
+/// Whether a filter on a name, `not in ('notes')`, `<> 'notes'` or `like 'x%'`, surely is false for
+/// `value`.
+fn leaves_out(filter: &str, value: &str) -> bool {
+    let quoted = quoted_texts(filter);
+    let Some(first) = quoted.first() else {
+        return false;
+    };
+    let named = quoted.iter().any(|text| text == value);
+    if filter.starts_with("not in") || filter.starts_with("<>") || filter.starts_with("!=") {
+        return named;
+    }
+    // `\_` in a pattern is a plain sign.
+    if quoted.len() > 1 || first.contains('\\') {
+        return false;
+    }
+    (filter.starts_with("like") && !is_like(value, first))
+        || (filter.starts_with("not like") && is_like(value, first))
+}
+
+fn is_like(value: &str, pattern: &str) -> bool {
+    let mut signs = pattern.chars();
+    match signs.next() {
+        None => value.is_empty(),
+        Some('%') => (0..=value.len())
+            .filter(|at| value.is_char_boundary(*at))
+            .any(|at| is_like(&value[at..], signs.as_str())),
+        Some(sign) => {
+            let mut rest = value.chars();
+            rest.next().is_some_and(|c| sign == '_' || sign == c)
+                && is_like(rest.as_str(), signs.as_str())
+        }
     }
 }
 
@@ -273,13 +352,41 @@ impl AutoEnable {
         })
     }
 
+    /// Whether a condition or filter asks for more than the kind of command, object and schema.
+    fn asks_something_else(&self) -> bool {
+        const ASKS: &[&str] = &[
+            "schema_name",
+            "command_tag",
+            "object_type",
+            "object_identity",
+        ];
+        let code = code_only(&self.text);
+        let mut conditions: Vec<&str> = Vec::new();
+        for (word, end) in [("if ", " then"), (" where ", " loop"), ("when ", " then")] {
+            for part in code.split(word).skip(1) {
+                conditions.extend(part.split_once(end).map(|(condition, _)| condition));
+            }
+        }
+        let mut terms = conditions
+            .iter()
+            .flat_map(|c| c.split(" and "))
+            .flat_map(|c| c.split(" or "));
+        let odd = ["limit", "exit", "return", "continue", "rollback"];
+        terms.any(|term| {
+            let words = term.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'));
+            let handler = term.trim() == "others";
+            !handler && !words.into_iter().any(|word| ASKS.contains(&word))
+        }) || odd.iter().any(|word| has_word(&code, word))
+    }
+
     pub(super) fn reaches(&self, schema: &str) -> Reach {
         let quoted = format!("'{schema}'");
         let mut positive = false;
         let mut listed = false;
-        let mut unsure = has_word(&self.text, "current_setting")
-            || has_word(&self.text, "current_user")
-            || has_word(&self.text, "session_user");
+        let mut unsure = false;
+        if self.asks_something_else() {
+            return Reach::No;
+        }
         let parts: Vec<&str> = self.text.split("schema_name").collect();
         for part in &parts[1..] {
             let rest = part.trim_start();

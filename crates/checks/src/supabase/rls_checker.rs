@@ -13,7 +13,7 @@ use super::caller_check::held;
 use super::config::{read_settings_in, Settings, Unreadable};
 use super::drizzle;
 use super::function_access::{has_data_api, side_reason};
-use super::replay_files::{describes_the_database, run_order};
+use super::replay_files::{by_series, describes_the_database, run_order};
 use super::rls_replay::switched_off_at;
 use super::table_rights::Outside;
 use super::timeline::{
@@ -121,10 +121,7 @@ fn judge(repo: &RepoView<'_>, sql: &[&File], undo: bool) -> Vec<ArchViolation> {
         .filter(|f| project_of(&f.0).is_none())
         .copied()
         .collect();
-    let elsewhere = Elsewhere {
-        enabled: protected(&replay(&outside, undo)),
-        orm: drizzle::tables_with_rls(repo.files),
-    };
+    let enabled = protected(&replay(&outside, undo));
 
     // The exposure-scoped rules read the settings NEAREST each Supabase project's migrations,
     // so a project in a subfolder (`apps/web/supabase/`) is read with its own config, not the
@@ -160,9 +157,10 @@ fn judge(repo: &RepoView<'_>, sql: &[&File], undo: bool) -> Vec<ArchViolation> {
         let mut files = in_folder("migrations");
         files.extend(in_folder("schemas"));
         let timeline = replay(&files, undo);
+        let orm = drizzle::tables_with_rls(repo.files, dir.trim_end_matches("supabase/"));
         violations.extend(settings_not_read(&settings));
         for state in timeline.tables.values() {
-            violations.extend(check_table(state, &settings, &timeline, &elsewhere));
+            violations.extend(check_table(state, &settings, &timeline, &orm, &enabled));
             violations.extend(check_no_policy(state, &settings, &timeline));
         }
         protected_in_a_project.extend(protected(&timeline));
@@ -171,14 +169,18 @@ fn judge(repo: &RepoView<'_>, sql: &[&File], undo: bool) -> Vec<ArchViolation> {
     // A disable is a fault in any PostgreSQL project whose tables people reach through an API,
     // so every `.sql` file counts here, and only what a file outside the Supabase projects
     // switched off: the others are judged above.
-    let whole = replay(sql, undo);
     let data_api = has_data_api(repo.files);
-    for state in whole.tables.values() {
-        let object = Some(object_of(state));
-        let again = protected_in_a_project.contains(&(state.schema.clone(), state.table.clone()));
-        let Some(found) = check_disabled_not_restored(state, &whole, data_api, again) else {
-            continue;
-        };
+    let mut disabled = Vec::new();
+    for files in by_series(sql) {
+        let whole = replay(&files, undo);
+        for state in whole.tables.values() {
+            let name = (state.schema.clone(), state.table.clone());
+            let again = protected_in_a_project.contains(&name);
+            disabled.extend(check_disabled_not_restored(state, &whole, data_api, again));
+        }
+    }
+    for found in disabled {
+        let object = found.object.clone();
         // One row for a table under the rule: the more severe one, and of two equal ones the row
         // of the project.
         let is_known = |v: &ArchViolation| v.rule_id == found.rule_id && v.object == object;
@@ -192,14 +194,6 @@ fn judge(repo: &RepoView<'_>, sql: &[&File], undo: bool) -> Vec<ArchViolation> {
         violations.push(found);
     }
     violations
-}
-
-/// What files other than the migrations of a Supabase project say.
-struct Elsewhere {
-    /// Tables whose Row Level Security a `.sql` file outside every project switches on.
-    enabled: BTreeSet<Name>,
-    /// Tables of `public` that the ORM's schema declares with Row Level Security.
-    orm: BTreeSet<String>,
 }
 
 fn protected(timeline: &Timeline) -> BTreeSet<Name> {
@@ -417,7 +411,8 @@ fn check_table(
     state: &TableState,
     settings: &Settings,
     timeline: &Timeline,
-    elsewhere: &Elsewhere,
+    orm: &BTreeSet<String>,
+    enabled: &BTreeSet<Name>,
 ) -> Option<ArchViolation> {
     let at = state.rls_established_at.as_ref();
     let place = at.unwrap_or(&state.created_at);
@@ -478,7 +473,7 @@ fn check_table(
     let outside = state.rights.outside();
     let name = (state.schema.clone(), state.table.clone());
     // A migration that switches it off runs after the ORM's schema.
-    let in_orm = state.schema == "public" && elsewhere.orm.contains(&state.table);
+    let in_orm = state.schema == "public" && orm.contains(&state.table);
     if in_orm && !switched_off && state.rls_unsure.is_none() {
         return hold(severity, "the Drizzle schema switches it on");
     }
@@ -498,7 +493,7 @@ fn check_table(
              Security on from the start, so check the table itself."
                 .to_string(),
         )
-    } else if elsewhere.enabled.contains(&name) {
+    } else if enabled.contains(&name) {
         Some(
             "A `.sql` file outside the migrations switches it on, so check that this file runs \
              against the production database."
@@ -713,7 +708,7 @@ fn check_disabled_not_restored(
         &state.table,
     );
     let doubt = if state.rls_unsure.is_some() {
-        Some("A block may switch it on again, so check that it reaches this table.")
+        Some("Another statement may switch it on again, so check whether that one runs against production.")
     } else if again {
         Some("The migrations leave it on, so check whether this file runs against production.")
     } else if !data_api {
