@@ -98,7 +98,10 @@ fn two_fixes_share_the_places_that_both_still_have_to_do() {
     assert_eq!(shares(&plan(&[])), ["2 places", "2 places"]);
     let first = at(OTHER, "src/a.ts", 1);
     let last = at(OTHER, "src/a.ts", 5);
-    assert_eq!(shares(&plan(&[first.clone()])), ["1 place", "1 place"]);
+    assert_eq!(
+        shares(&plan(std::slice::from_ref(&first))),
+        ["1 place", "1 place"]
+    );
     assert_eq!(shares(&plan(&[first, last])), ["", ""]);
 }
 
