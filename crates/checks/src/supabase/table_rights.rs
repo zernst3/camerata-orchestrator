@@ -149,10 +149,6 @@ type Name = (String, String);
 pub struct RightsReplay {
     everywhere: BTreeMap<String, u8>,
     by_schema: BTreeMap<String, BTreeMap<String, u8>>,
-    /// Schemas by the roles that lost `USAGE` on them.
-    closed: BTreeMap<String, BTreeSet<String>>,
-    /// Schemas that another role than the known ones may use.
-    shared: BTreeSet<String>,
     /// The files leave open who has the rights of a role ([`super::role_members::other_ways`]).
     pub(super) other_ways: bool,
     held: BTreeMap<Name, Vec<(Change, Location)>>,
@@ -190,15 +186,6 @@ impl RightsReplay {
         rights
     }
 
-    /// Whether nobody outside may use anything in `schema`.
-    pub(super) fn is_closed(&self, schema: &str) -> bool {
-        let lost = self
-            .closed
-            .get(schema)
-            .filter(|_| !self.shared.contains(schema));
-        lost.is_some_and(|roles| OUTSIDE.iter().all(|role| roles.contains(*role)))
-    }
-
     /// The roles beside the three known ones whose rights people outside have.
     pub(super) fn through(&self) -> BTreeSet<String> {
         self.roles.outside()
@@ -222,25 +209,8 @@ impl RightsReplay {
         let Some((grant, verbs, i)) = verbs(stmt, start).filter(|v| v.0 || closes) else {
             return;
         };
-        if let Some(i) = stmt.words(i, &["SCHEMA"]) {
-            let uses = (start..i).any(|i| {
-                let word = |word| stmt.words(i, &[word]).is_some();
-                word("USAGE") || word("ALL")
-            });
-            let (schemas, i) = stmt.names(i);
-            for role in roles(stmt, i, grant).into_iter().filter(|_| uses) {
-                if grant && !is_known(&role) && role != OWNER {
-                    self.shared.extend(schemas.iter().cloned());
-                }
-                for schema in &schemas {
-                    let lost = self.closed.entry(schema.clone()).or_default();
-                    if grant {
-                        lost.remove(&role);
-                    } else {
-                        lost.insert(role.clone());
-                    }
-                }
-            }
+        // Who may use a schema decides nothing here.
+        if stmt.words(i, &["SCHEMA"]).is_some() {
             return;
         }
         if let Some(i) = stmt.words(i, &["ALL", "TABLES", "IN", "SCHEMA"]) {

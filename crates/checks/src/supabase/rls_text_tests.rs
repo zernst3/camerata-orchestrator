@@ -119,8 +119,6 @@ fn a_table_that_is_dropped_or_moved_out_of_the_api_is_quiet() {
 fn a_do_block_that_switches_it_on_counts() {
     for block in [
         "do $$ begin alter table public.notes enable row level security; end $$;",
-        "do $$ begin if exists (select 1 from pg_tables where tablename = 'notes') then \
-         alter table public.notes enable row level security; end if; end $$;",
         "do $$ begin execute 'alter table public.notes enable row level security'; end $$;",
         "do $$ declare t text; begin foreach t in array array['notes', 'tags'] loop \
          execute format('alter table public.%I enable row level security', t); end loop; end $$;",
@@ -134,6 +132,14 @@ fn a_do_block_that_switches_it_on_counts() {
          end loop; end; $$;",
     ] {
         assert_eq!(notes(&format!("{NOTES}{block}")), "held", "{block}");
+    }
+    // A condition is not read, whatever it asks for.
+    for asks in [
+        "exists (select 1 from pg_tables where tablename = 'notes')",
+        "to_regclass('public.notes') is not null",
+    ] {
+        let block = format!("do $$ begin if {asks} then alter table public.notes enable row level security; end if; end $$;");
+        assert_eq!(notes(&format!("{NOTES}{block}")), "critical", "{block}");
     }
     // A plain statement before the block settles it.
     let on = "alter table public.notes enable row level security;";
@@ -415,7 +421,7 @@ fn an_enable_statement_outside_the_migrations_protects_no_table() {
 // ── Who has rights on the table ─────────────────────────────────────────────────────────────
 
 #[test]
-fn a_table_on_which_the_api_roles_have_no_rights_is_held() {
+fn a_table_whose_rights_are_taken_away_is_still_asserted() {
     for (before, after) in [
         ("", "revoke all on public.notes from anon, authenticated;"),
         ("", "revoke all privileges on table notes from anon; revoke all on notes from authenticated;"),
@@ -426,8 +432,16 @@ fn a_table_on_which_the_api_roles_have_no_rights_is_held() {
         ("", "revoke all on public.notes from anon, authenticated; grant all on public.notes to service_role;"),
         ("", "revoke usage on schema public from public, anon, authenticated;"),
     ] {
-        assert_eq!(notes(&format!("{before}{NOTES}{after}")), "held", "{before}{after}");
+        assert_eq!(notes(&format!("{before}{NOTES}{after}")), "critical", "{before}{after}");
     }
+    // The message says what the statement does and does not claim that everyone gets in.
+    let sql = format!("{NOTES}revoke all on public.notes from anon, authenticated;");
+    let message = &check(&[(MIGRATION, &sql)])[0].message;
+    assert!(message.contains("takes the rights"), "{message}");
+    assert!(
+        !message.contains("can read or change every row"),
+        "{message}"
+    );
 }
 
 #[test]
@@ -465,10 +479,14 @@ fn a_table_that_outsiders_can_only_read_is_for_a_reviewer() {
 
 #[test]
 fn the_declarative_schema_does_not_give_back_a_right() {
-    let closed = format!("{NOTES}revoke all on public.notes from anon, authenticated;");
+    // Only read, which is a question. With its first rights the table is a fault.
+    let closed = format!(
+        "{NOTES}revoke all on public.notes from anon, authenticated; \
+         grant select on public.notes to anon;"
+    );
     let schema = "supabase/schemas/notes.sql";
     let files = [(MIGRATION, closed.as_str()), (schema, NOTES)];
-    assert_eq!(said(&files, RULE_RLS_ENABLED, "public.notes"), "held");
+    assert_eq!(said(&files, RULE_RLS_ENABLED, "public.notes"), "review");
     let dropped = format!("{closed} drop table public.notes;");
     let files = [(MIGRATION, dropped.as_str()), (schema, NOTES)];
     assert_eq!(said(&files, RULE_RLS_ENABLED, "public.notes"), "critical");
@@ -664,7 +682,7 @@ fn rights_that_say_nothing_about_the_app_are_no_evidence() {
 #[test]
 fn a_table_nobody_outside_reaches_needs_no_policy() {
     let closed = format!("{LOCKED}revoke all on public.notes from anon, authenticated;");
-    assert_eq!(no_policy(&closed), "held");
+    assert_eq!(no_policy(&closed), "review");
     let refused = format!("{LOCKED}create policy none on public.notes for all using (false);");
     assert_eq!(no_policy(&refused), "quiet");
     let internal = LOCKED.replace("public.notes", "internal.notes");
@@ -741,12 +759,10 @@ fn in_a_plain_project_a_reason_elsewhere_is_held_too() {
         )
     };
     assert_eq!(plain(""), "critical");
-    for more in [
-        "revoke all on public.notes from anon, authenticated;",
-        "do $$ begin alter table public.notes enable row level security; end $$;",
-    ] {
-        assert_eq!(plain(more), "held", "{more}");
-    }
+    let revoked = "revoke all on public.notes from anon, authenticated;";
+    assert_eq!(plain(revoked), "critical");
+    let again = "do $$ begin alter table public.notes enable row level security; end $$;";
+    assert_eq!(plain(again), "held");
     let maybe = "do $$ begin if current_setting('app.env') = 'prod' then \
         alter table public.notes enable row level security; end if; end $$;";
     assert_eq!(plain(maybe), "critical");

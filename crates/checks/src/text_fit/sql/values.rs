@@ -505,8 +505,8 @@ impl<'a> Scope<'a, '_> {
             READERS.contains(&function)
                 || matches!(
                     last_part(function),
-                    // A database call binds what it is handed; the others copy or compare.
-                    "join" | "includes" | "query" | "execute" | "executemany" | "extend"
+                    // They copy or compare.
+                    "join" | "includes"
                 )
         })
     }

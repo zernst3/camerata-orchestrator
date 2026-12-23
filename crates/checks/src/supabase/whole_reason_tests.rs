@@ -450,10 +450,6 @@ fn a_statement_that_surely_runs_still_counts() {
         [
             ("plain", "S;"),
             ("as a text", "execute 'S';"),
-            (
-                "the role is Supabase's own",
-                "if exists (select 1 from pg_roles where rolname = 'anon') then S; end if;",
-            ),
             ("after a message", "raise notice 'x'; S;"),
             ("in a block of its own", "begin S; end;"),
         ]
@@ -479,21 +475,29 @@ fn a_statement_that_surely_runs_still_counts() {
     );
     let on = "alter table public.bikes enable row level security";
     all(&SupabaseRlsChecker, "held/critical", &after(BIKES, on));
-    // The condition asks for the very thing that the migrations made.
+}
+
+/// What a condition asks for is not read, not even when it is the thing that the migrations made:
+/// it can be another version of the function, or a table in another schema.
+#[test]
+fn a_statement_under_a_condition_never_counts() {
     let own = [
+        ("another version", "if to_regprocedure('public.tidy(uuid)') is not null then drop function public.tidy(text); end if;"),
+        ("the role is Supabase's own", "if exists (select 1 from pg_roles where rolname = 'anon') then drop function public.tidy(text); end if;"),
         ("proname", "if exists (select 1 from pg_proc where proname = 'tidy') then drop function public.tidy(text); end if;"),
         ("with its schema", "if exists (select from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'public' and p.proname = 'tidy') then drop function public.tidy(text); end if;"),
         ("to_regprocedure", "if to_regprocedure('public.tidy(text)') is not null then drop function public.tidy(text); end if;"),
     ]
     .map(|(name, body)| (name, format!("{LOOSE}do $$ begin {body} end $$;\n")));
-    all(&SupabaseFnSearchPathChecker, "quiet", &own);
+    all(&SupabaseFnSearchPathChecker, "defect/high", &own);
+    let on = "alter table public.bikes enable row level security";
     let own = [
         ("pg_tables", "if exists (select 1 from pg_tables where schemaname = 'public' and tablename = 'bikes') then S; end if;"),
         ("information_schema", "if exists (select 1 from information_schema.tables where table_schema = 'public' and table_name = 'bikes') then S; end if;"),
         ("to_regclass", "if to_regclass('public.bikes') is not null then S; end if;"),
     ]
     .map(|(name, body)| (name, format!("{BIKES}do $$ begin {} end $$;\n", body.replace('S', on))));
-    all(&SupabaseRlsChecker, "held/critical", &own);
+    all(&SupabaseRlsChecker, "defect/critical", &own);
 }
 
 #[test]
@@ -618,7 +622,7 @@ fn rights_on_a_table_that_come_back_are_there() {
     ]
     .map(|(name, sql)| (name, format!("{closed}{sql}\n")));
     all(&SupabaseRlsChecker, "defect/critical", &more);
-    let held = [
+    let nobody = [
         ("nobody", ""),
         (
             "the server's role",
@@ -626,7 +630,7 @@ fn rights_on_a_table_that_come_back_are_there() {
         ),
     ]
     .map(|(name, sql)| (name, format!("{closed}{sql}\n")));
-    all(&SupabaseRlsChecker, "held/critical", &held);
+    all(&SupabaseRlsChecker, "defect/critical", &nobody);
     let shown = format!("{closed}grant select on public.bikes to anon;\n");
     all(
         &SupabaseRlsChecker,

@@ -604,7 +604,6 @@ impl FunctionAccess {
         let Some(block) = DoBlock::read(&definition.text) else {
             return;
         };
-        let in_supabase = project_folder(&self.now.file).is_some();
         let block_stays = self.now.stays;
         for statement in &block.statements {
             let line = definition.line + statement.line;
@@ -615,7 +614,7 @@ impl FunctionAccess {
                 self.apply(&at_line(text, line));
             }
             for text in &statement.runs(STARTS) {
-                self.now.stays = block_stays && statement.surely_runs(text, in_supabase);
+                self.now.stays = block_stays && statement.surely_runs(text);
                 // A condition that asks for the function is false when no file made it yet.
                 let held = statement.is_conditional().then(|| self.held.clone());
                 self.apply_in_block(&at_line(text.clone(), line));

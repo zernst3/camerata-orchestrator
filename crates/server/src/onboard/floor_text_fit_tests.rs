@@ -34,17 +34,8 @@ fn is_held_as_correct(path: &str, content: &str) {
 #[test]
 fn code_the_texts_call_correct_is_held_and_not_asserted() {
     for (path, content) in [
-        ("src/db.ts", "import { sql } from 'kysely';\nconst r = await sql`SELECT * FROM t WHERE id = ${req.params.id}`;\n"),
-        ("src/db.ts", "const q = `SELECT * FROM t WHERE id IN (${ids.map(() => '?').join(',')})`;\n"),
-        ("app/db.py", "cur.execute(f\"SELECT * FROM {User._meta.db_table} WHERE id = %s\", [i])\n"),
-        ("app/db.py", "cur.execute(f\"SELECT * FROM t LIMIT {int(n)}\")\n"),
-        ("app/db.py", "t = User._meta.db_table\ncur.execute(f\"SELECT * FROM {t} WHERE id = %s\", [i])\n"),
-        ("app/db.py", "n = int(n)\ncur.execute(f\"SELECT * FROM t LIMIT {n}\")\n"),
         ("src/net.ts", "const o = process.env.NODE_ENV === 'production' ? {} : { rejectUnauthorized: false };\n"),
-        ("app/cfg.py", "cfg = yaml.load(\n    text,\n    Loader=yaml.SafeLoader,\n)\n"),
-        (".env", "PORT=3000\nNEXT_PUBLIC_SITE=https://example.com\n"),
         ("certs/ca.pem", "-----BEGIN CERTIFICATE-----\nMIIfake\n"),
-        ("src/map.ts", "s.src = `https://maps.googleapis.com/maps/api/js?key=${key}`;\n"),
     ] {
         is_held_as_correct(path, content);
     }
@@ -53,6 +44,38 @@ fn code_the_texts_call_correct_is_held_and_not_asserted() {
         "PRIVATE"
     );
     is_held_as_correct("src/pem.ts", &header);
+}
+
+/// The text calls these correct, and the checks can't show it: they are asserted, as they were
+/// before the checks read the texts.
+#[test]
+fn a_correct_answer_that_the_code_does_not_prove_is_asserted() {
+    for (path, content) in [
+        (
+            "src/db.ts",
+            "const q = `SELECT * FROM t WHERE id IN (${ids.map(() => '?').join(',')})`;\n",
+        ),
+        (
+            "app/db.py",
+            "cur.execute(f\"SELECT * FROM {User._meta.db_table} WHERE id = %s\", [i])\n",
+        ),
+        (
+            "app/db.py",
+            "cur.execute(f\"SELECT * FROM t LIMIT {int(n)}\")\n",
+        ),
+        (
+            "app/db.py",
+            "t = User._meta.db_table\ncur.execute(f\"SELECT * FROM {t} WHERE id = %s\", [i])\n",
+        ),
+        (
+            "app/db.py",
+            "n = int(n)\ncur.execute(f\"SELECT * FROM t LIMIT {n}\")\n",
+        ),
+        (".env", "PORT=3000\nNEXT_PUBLIC_SITE=https://example.com\n"),
+    ] {
+        let found = rows(path, content);
+        assert!(found.iter().any(|(_, held)| !held), "{path}: {content}");
+    }
 }
 
 #[test]
@@ -101,6 +124,19 @@ fn an_open_question_is_held_and_not_asserted() {
         ),
         [("SEC-NO-RAW-SQL-CONCAT-1".to_string(), true)]
     );
+    // The tag of a library, a loader and a map key, each known by its name alone.
+    for (path, content) in [
+        ("src/db.ts", "import { sql } from 'kysely';\nconst r = await sql`SELECT * FROM t WHERE id = ${req.params.id}`;\n"),
+        ("app/cfg.py", "cfg = yaml.load(\n    text,\n    Loader=yaml.SafeLoader,\n)\n"),
+        ("src/map.ts", "s.src = `https://maps.googleapis.com/maps/api/js?key=${key}`;\n"),
+    ] {
+        let found = audit_content("me/app", path, content);
+        assert!(!found.is_empty(), "{path}: {content}");
+        for row in &found {
+            assert!(row.needs_review, "{row:#?}");
+            assert!(!row.detail.contains("calls this correct"), "{row:#?}");
+        }
+    }
     // A key store whose content was not read.
     assert_eq!(
         rows("release.p12", ""),

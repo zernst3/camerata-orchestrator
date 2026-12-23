@@ -2,7 +2,7 @@
 //! token, a file named like a secret, a secret in an address) against the rule texts. They read
 //! the text itself, because most of these files have no grammar here.
 
-use super::env::{env_file, is_placeholder};
+use super::secret_names::is_placeholder;
 use super::{FileText, Fit};
 
 // ── SEC-NO-PRIVATE-KEY-1 ─────────────────────────────────────────────────────
@@ -206,6 +206,9 @@ fn joined_texts(source: &str) -> String {
 
 // ── SEC-NO-SECRET-FILE-1 ─────────────────────────────────────────────────────
 
+/// The row carries no content: a file too large or not text.
+const NOT_READ: &str = "only the name of the file is known, not what it holds";
+
 pub(super) fn secret_file(file: &FileText) -> Fit {
     let name = file
         .path
@@ -214,7 +217,12 @@ pub(super) fn secret_file(file: &FileText) -> Fit {
         .unwrap_or(file.path)
         .to_ascii_lowercase();
     if name == ".env" || name.starts_with(".env.") {
-        return env_file(file.source);
+        // Which of its settings opens something is for a person to say.
+        return if file.source.trim().is_empty() {
+            Fit::Unclear(NOT_READ)
+        } else {
+            Fit::Fault
+        };
     }
     // Android's debug store has a published password.
     if name == "debug.keystore" {
@@ -247,7 +255,7 @@ pub(super) fn secret_file(file: &FileText) -> Fit {
     if !blocks.is_empty() && blocks.iter().all(|b| PUBLIC_BLOCKS.contains(b)) {
         return Fit::Correct("the file holds certificates or public keys only");
     }
-    Fit::Unclear("only the name of the file is known, not what it holds")
+    Fit::Unclear(NOT_READ)
 }
 
 // ── ARCH-NO-SECRETS-IN-URL-1 ─────────────────────────────────────────────────
@@ -312,17 +320,10 @@ fn url_param(page: &str, name: &str, value: &str) -> Fit {
         return Fit::Correct("the key is made for the browser");
     }
     if name == "key" && is_map_for_the_page(page) {
-        // `${process.env.OPENAI_API_KEY}` would be another service's.
-        let given = value.trim_matches(['$', '{', '}']);
-        let given = given.rsplit('.').next().unwrap_or(given);
-        return if !variable
-            || matches!(given, "key" | "k" | "apikey" | "api_key" | "")
-            || given.contains("map")
-            || given.contains("google")
-        {
-            Fit::Correct("the key is made for the browser")
-        } else {
+        return if variable {
             Fit::Unclear("a map in the page; which key it gets is not shown")
+        } else {
+            Fit::Correct("the key is made for the browser")
         };
     }
     if is_placeholder(value) {
@@ -373,9 +374,9 @@ fn url_param(page: &str, name: &str, value: &str) -> Fit {
 
 // ── SEC-NO-DISABLED-TLS-1 ────────────────────────────────────────────────────
 
-/// `NODE_TLS_REJECT_UNAUTHORIZED=0` outside source code: a settings file or a script entry that
-/// only development loads.
-pub(super) fn tls_setting(file: &FileText, line: usize) -> Option<Fit> {
+/// `NODE_TLS_REJECT_UNAUTHORIZED=0` outside source code: a settings file that only
+/// development loads, or a script.
+pub(super) fn tls_setting(file: &FileText) -> Option<Fit> {
     let name = file.path.rsplit('/').next().unwrap_or(file.path);
     if matches!(
         name,
@@ -384,17 +385,8 @@ pub(super) fn tls_setting(file: &FileText, line: usize) -> Option<Fit> {
         return Some(Fit::Correct("the setting is for development or tests only"));
     }
     if name == "package.json" {
-        let entry = file.line_text(line).trim_start();
-        let script = entry
-            .strip_prefix('"')
-            .and_then(|e| e.split_once('"'))
-            .map_or("", |(script, _)| script);
-        let first = script.split(':').next().unwrap_or("");
-        return Some(if matches!(first, "dev" | "develop" | "test") {
-            Fit::Correct("the script is for development or tests only")
-        } else {
-            Fit::Fault
-        });
+        // A script for development can be run by any other.
+        return Some(Fit::Fault);
     }
     if name == ".env.local" {
         return Some(Fit::Unclear(

@@ -169,7 +169,7 @@ impl ArchChecker for SupabaseServiceRoleClientChecker {
                 let hit = if is_env {
                     check_env_line(line)
                 } else {
-                    check_config_line(code_of(path, line))
+                    check_config_line(line)
                 };
                 if let Some(hit) = hit {
                     let correct = hit.correct_because(path, line, is_env);
@@ -311,31 +311,6 @@ fn violation(path: &str, line: usize, hit: &Hit, correct: Option<&str>) -> ArchV
         severity: SEVERITY_CRITICAL,
         message,
     }
-}
-
-/// `line` without a comment at its end, in a file that can hold one. `//` counts only outside quotes
-/// and after white space or the end of a value, so a URL or a pattern is none.
-fn code_of<'a>(path: &str, line: &'a str) -> &'a str {
-    if path.ends_with(".json") || path.ends_with(".toml") {
-        return line;
-    }
-    let mut quote = None;
-    let mut previous = ' ';
-    for (i, c) in line.char_indices() {
-        match quote {
-            Some(open) if c == open && previous != '\\' => quote = None,
-            Some(_) => {}
-            None if matches!(c, '\'' | '"' | '`') => quote = Some(c),
-            None if line[i..].starts_with("//")
-                && (previous.is_whitespace() || matches!(previous, ',' | ';')) =>
-            {
-                return &line[..i];
-            }
-            None => {}
-        }
-        previous = c;
-    }
-    line
 }
 
 /// `NAME=value` (optionally `export NAME=value`), comments and blank lines skipped.

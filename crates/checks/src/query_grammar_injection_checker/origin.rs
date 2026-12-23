@@ -39,7 +39,6 @@ const VERIFIED_SESSION: &[&str] = &[
     "auth.get_user(",
     "auth.getClaims(",
     "auth.get_claims(",
-    "getServerSession(",
 ];
 
 /// The steps from such a read to its id. Every other part of a session (`user_metadata`) may be

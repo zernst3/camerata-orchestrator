@@ -26,6 +26,9 @@ fn raw_text_in_a_binding_tag_is_found_behind_every_name() {
         "src/a.ts",
         SQL,
         &[
+            // At the place itself, and under the name of the tag.
+            "import { sql } from 'kysely';\nexport const list = (order) => sql`SELECT * FROM t ORDER BY ${sql.raw(order)}`.execute(db); // <-",
+            "import { raw as sql } from 'drizzle-orm';\nexport const f = (req) => db.execute(sql`SELECT * FROM t WHERE n = '${req.query.n}'`); // <-",
             // A helper of the file.
             "import { sql } from 'kysely';\nconst orderBy = (c) => sql.raw(c);\nexport const f = (req) => sql`SELECT * FROM t ORDER BY ${orderBy(req.query.c)}`.execute(db); // <-",
             "import { sql } from 'kysely';\nfunction orderBy(c) {\n  return sql.raw(c);\n}\nexport const f = (req) => sql`SELECT * FROM t ORDER BY ${orderBy(req.query.c)}`.execute(db); // <-",
@@ -56,10 +59,13 @@ fn raw_text_in_a_binding_tag_is_found_behind_every_name() {
         "src/a.ts",
         SQL,
         &[
+            // A parameter with the name of the tag hides it.
+            "import { sql } from 'kysely';\nexport const f = (req, sql) => db.query(sql`SELECT * FROM t WHERE n = ${req.query.n}`); // <-",
             "import { sql } from 'kysely';\nexport const f = (req) => db.query(sql`SELECT * FROM t ORDER BY ${req.query.a}`.sql.replace('?', req.query.a)); // <-",
             "import { SQL } from 'sql-template-strings';\nexport const f = (req) => db.query(SQL`SELECT * FROM t WHERE id = ${req.query.id} ORDER BY `.append(req.query.o)); // <-"],
     );
-    all_correct(
+    // The binding tag itself: it is not called correct either.
+    all_open(
         "src/a.ts",
         SQL,
         &[
@@ -111,7 +117,8 @@ fn a_fixed_list_is_fixed_only_when_every_use_of_it_is_read() {
             "def f(request, str):\n    cur.execute(f\"SELECT * FROM t WHERE id = '{str('a')}'\")  # <-",
         ],
     );
-    all_correct(
+    // These two are correct. The check no longer says so, because fixed parts prove nothing.
+    all_faults(
         "src/a.ts",
         SQL,
         &[
@@ -177,7 +184,7 @@ fn a_command_is_fixed_only_with_all_its_options() {
 }
 
 #[test]
-fn a_loader_is_safe_only_as_the_one_of_yaml() {
+fn a_loader_is_never_known_by_its_name() {
     all_faults(
         "app/a.py",
         LOAD,
@@ -187,6 +194,9 @@ fn a_loader_is_safe_only_as_the_one_of_yaml() {
             "import yaml\nsetattr(yaml, 'SafeLoader', yaml.UnsafeLoader)\ndef f(request):\n    return yaml.load(request.data, Loader=yaml.SafeLoader)  # <-",
             "from yaml import UnsafeLoader as SafeLoader\ndef f(request):\n    return yaml.load(request.data, Loader=SafeLoader)  # <-",
             "from loaders import yaml\ndef f(request):\n    return yaml.load(request.data, Loader=yaml.SafeLoader)  # <-",
+            // The library's own.
+            "from yaml import SafeLoader\nimport yaml\ndef f(request):\n    return yaml.load(request.data, Loader=SafeLoader)  # <-",
+            "def f(request):\n    return yaml.load(request.data, Loader=yaml.CSafeLoader)  # <-",
         ],
     );
     all_open(
@@ -197,14 +207,6 @@ fn a_loader_is_safe_only_as_the_one_of_yaml() {
             "def f(data, SafeLoader):\n    return yaml.load(data, Loader=SafeLoader)  # <-",
         ],
     );
-    all_correct(
-        "app/a.py",
-        LOAD,
-        &[
-            "from yaml import SafeLoader\nimport yaml\ndef f(request):\n    return yaml.load(request.data, Loader=SafeLoader)  # <-",
-            "def f(request):\n    return yaml.load(request.data, Loader=yaml.CSafeLoader)  # <-",
-        ],
-    );
 }
 
 fn env(content: &str) -> Fit {
@@ -212,8 +214,8 @@ fn env(content: &str) -> Fit {
 }
 
 #[test]
-fn an_env_value_is_harmless_only_in_a_known_shape() {
-    for fault in [
+fn a_committed_env_file_is_asserted_whatever_it_holds() {
+    for content in [
         "DATABASE_URL=\"sqlserver://db.example.com:1433;database=app;user=sa;password=Hunter2pw;encrypt=true\"",
         "DB_URL=jdbc:sqlserver://db.example.com:1433;databaseName=app;user=sa;password=Hunter2pw",
         "AMQP=amqp://mq.example.com?user=app&pass=hunter2",
@@ -237,10 +239,14 @@ fn an_env_value_is_harmless_only_in_a_known_shape() {
         "SENTRY_DSN=https://abc123:def456@o1.ingest.sentry.io/1",
         // Written off with a mark, and still in the file.
         "PORT=3000\n# DB_PASSWORD=hunter2",
-    ] {
-        assert_eq!(env(&format!("{fault}\n")), Fit::Fault, "{fault}");
-    }
-    for open in [
+        "# admin password: sommerregen",
+        "PORT=3000\n# admin password: sommerregen",
+        "# db_password=correcthorse",
+        "# postgres://app:sommerregen@db.example.com/app",
+        "API_KEY=encrypted:sommerregen",
+        "API_KEY=vault:hunter2",
+        "API_KEY={{hunter2}}",
+        // Settings alone, or a name or value that says nothing.
         "TWILIO_AUTH_TOKEN_ID=correct-horse",
         "ALERT_URL=https://alerts.example.com/hook/hunter2pw",
         "ALERT_URL=https://alerts.example.com/correcthorse",
@@ -250,18 +256,12 @@ fn an_env_value_is_harmless_only_in_a_known_shape() {
         "PORT=3000 # the old password was hunter2",
         "AUTH_PROVIDER=google",
         "TOKEN=$CI_TOKEN",
-    ] {
-        let fit = env(&format!("{open}\n"));
-        assert!(matches!(fit, Fit::Unclear(_)), "{fit:?} {open}");
-    }
-    for correct in [
         "PORT=3000\nLOG_LEVEL=info\nNODE_ENV=development\nAPP_URL=http://localhost:3000\nTOKEN_TTL=3600",
         "API_URL=https://api.example.com/api/v1\nREDIS_URL=redis://localhost:6379\nCACHE=on",
         "DATABASE_URL=postgres://app:app@127.0.0.1:5432/app",
         "JWT_SECRET=your-jwt-secret-here\nAPI_KEY=your_api_key\nSTRIPE_KEY=sk_live_...",
     ] {
-        let fit = env(&format!("{correct}\n"));
-        assert!(matches!(fit, Fit::Correct(_)), "{fit:?} {correct}");
+        assert_eq!(env(&format!("{content}\n")), Fit::Fault, "{content}");
     }
 }
 
@@ -367,7 +367,7 @@ fn what_a_weak_hash_protects_is_never_certain() {
 }
 
 #[test]
-fn a_switch_is_local_only_when_the_whole_call_is() {
+fn a_switch_beside_a_local_address_keeps_its_row() {
     all_faults(
         "src/a.js",
         TLS,
@@ -375,6 +375,7 @@ fn a_switch_is_local_only_when_the_whole_call_is() {
             "const c = tls.connect('https://localhost:8443', { host: 'pay.example.com', rejectUnauthorized: false }); // <-",
             "https.request('https://localhost:8443', { ...opts, rejectUnauthorized: false }); // <-",
             "openAll('https://localhost:8443', { rejectUnauthorized: false }); // <-",
+            "https.get('https://localhost:8443/x', { rejectUnauthorized: false, timeout: 5 }); // <-",
             "const a = process.env.NODE_ENV === mode && mode !== 'production' ? { rejectUnauthorized: false } : {}; // <-",
         ],
     );
@@ -382,10 +383,5 @@ fn a_switch_is_local_only_when_the_whole_call_is() {
         "app/a.py",
         TLS,
         &["httpx.Client(base_url='https://localhost:8443', host=PAY, verify=False)  # <-"],
-    );
-    all_correct(
-        "src/a.js",
-        TLS,
-        &["https.get('https://localhost:8443/x', { rejectUnauthorized: false, timeout: 5 }); // <-"],
     );
 }

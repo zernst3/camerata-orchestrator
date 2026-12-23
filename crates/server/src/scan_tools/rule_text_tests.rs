@@ -191,7 +191,7 @@ fn semgrep_rows_on_correct_code_are_held_and_the_traced_fault_stays() {
     let kept: Vec<(usize, bool)> = kept.iter().map(|f| (f.line, f.needs_review)).collect();
     assert_eq!(
         kept,
-        [(1, true), (2, true), (3, false), (3, true), (4, true)]
+        [(1, true), (2, false), (3, false), (3, true), (4, true)]
     );
 }
 

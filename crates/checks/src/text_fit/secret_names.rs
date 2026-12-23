@@ -8,8 +8,7 @@
 
 use tree_sitter::Node;
 
-use super::env::is_placeholder;
-use super::{collect, first_line, last_line, last_part, FileText, Fit};
+use super::{collect, first_line, last_line, last_part, words, FileText, Fit};
 
 /// One text the file gives to a credential name.
 struct Pair {
@@ -215,7 +214,7 @@ fn judge(pair: &Pair) -> Fit {
 
 /// A value made to be seen, known by the mark its vendor gives it. The value is that one key and
 /// nothing beside it.
-pub(super) fn is_public_by_design(value: &str) -> bool {
+fn is_public_by_design(value: &str) -> bool {
     let is_one = value
         .chars()
         .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.'));
@@ -243,7 +242,7 @@ fn is_sentry_address(value: &str) -> bool {
 
 /// An address of which every part is known: a host, and a path of the usual words. In any other
 /// path a word could be the key that opens it.
-pub(super) fn is_public_page(value: &str) -> bool {
+fn is_public_page(value: &str) -> bool {
     const USUAL: &[&str] = &[
         "api",
         "auth",
@@ -329,7 +328,7 @@ fn names_the_secret_itself(name: &str) -> bool {
 }
 
 /// A long run of letters and digits mixed, the way a generated key or token looks.
-pub(super) fn looks_issued(value: &str) -> bool {
+fn looks_issued(value: &str) -> bool {
     value
         .split(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '+' | '=')))
         .any(|run| {
@@ -360,15 +359,11 @@ fn carries_a_login(value: &str) -> bool {
 }
 
 /// A place where the secret is kept: a manager's entry, a mounted file, an environment variable.
-pub(super) fn is_reference(value: &str) -> bool {
-    if value.contains(char::is_whitespace) {
-        return value.starts_with("{{") && value.ends_with("}}");
-    }
+fn is_reference(value: &str) -> bool {
     const KEPT_IN: &[&str] = &[
         "arn:aws:secretsmanager:",
         "arn:aws:ssm:",
         "op://",
-        "vault:",
         "secret://",
         "keyvault:",
         "/run/secrets/",
@@ -379,8 +374,7 @@ pub(super) fn is_reference(value: &str) -> bool {
         .chars()
         .all(|c| c.is_ascii_alphanumeric() || matches!(c, '/' | '.' | '-' | '_' | ':'));
     is_path && KEPT_IN.iter().any(|p| value.starts_with(p))
-        || (value.starts_with("projects/") && value.contains("/secrets/"))
-        || (value.starts_with("{{") && value.ends_with("}}"))
+        || (is_path && value.starts_with("projects/") && value.contains("/secrets/"))
         || variable.is_some_and(|v| {
             v.starts_with(|c: char| c.is_ascii_uppercase())
                 && v.chars()
@@ -492,4 +486,40 @@ fn is_compound_label(value: &str) -> bool {
             .iter()
             .all(|p| !p.is_empty() && p.chars().all(|c| c.is_ascii_alphabetic()))
         && names_a_credential(value)
+}
+
+/// A blank to fill in: `your-api-key-here`, `<token>`, `sk_live_...`, `****`. Every word of it is
+/// one that names what belongs there; `your-company-rocks` could be the real one.
+pub(super) fn is_placeholder(value: &str) -> bool {
+    const BLANK_WORDS: &[&str] = &[
+        "your", "my", "the", "a", "insert", "enter", "replace", "with", "me", "here", "api",
+        "access", "app", "auth", "client", "service", "role", "jwt", "db", "database", "project",
+        "key", "token", "secret", "password", "id", "url", "name", "user", "username", "value",
+    ];
+    let lower = value.to_ascii_lowercase();
+    let is_blank = |text: &str| {
+        text.chars()
+            .all(|c| c.is_ascii_alphabetic() || matches!(c, '-' | '_' | ' '))
+            && !words(text).is_empty()
+            && text
+                .split(['-', '_', ' '])
+                .all(|w| BLANK_WORDS.contains(&w))
+    };
+    let framed = [('<', '>'), ('[', ']')].iter().any(|(open, close)| {
+        lower
+            .strip_prefix(*open)
+            .and_then(|v| v.strip_suffix(*close))
+            .is_some_and(is_blank)
+    });
+    let starts = ["your", "insert", "enter", "replace"]
+        .iter()
+        .any(|w| lower.starts_with(w))
+        && lower.contains(['-', '_', ' ']);
+    framed
+        || (starts && is_blank(&lower))
+        || lower.strip_suffix("...").is_some_and(|start| {
+            start.is_empty() || start.len() <= 12 && start.ends_with(['_', '-'])
+        })
+        || (lower.len() >= 3 && lower.chars().all(|c| matches!(c, 'x' | '*' | '-' | '.')))
+        || matches!(lower.as_str(), "placeholder" | "todo" | "none" | "null")
 }

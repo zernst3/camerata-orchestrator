@@ -439,19 +439,6 @@ fn has_another_way(state: &TableState, timeline: &Timeline) -> bool {
     timeline.replay.rights.other_ways || state.rights.held_by_another_role()
 }
 
-/// Why nobody outside reaches the table, whatever its Row Level Security says.
-fn out_of_reach(state: &TableState, timeline: &Timeline) -> Option<&'static str> {
-    if has_another_way(state, timeline) {
-        None
-    } else if timeline.replay.rights.is_closed(&state.schema) {
-        Some("the migrations take the right to use its schema away from the API roles")
-    } else if state.rights.outside() == Outside::Nothing {
-        Some("the migrations leave the API roles no rights on it")
-    } else {
-        None
-    }
-}
-
 const API_OFF: &str = "the Supabase settings switch the API off";
 const NOT_SERVED: &str = "the API does not serve its schema";
 
@@ -512,9 +499,6 @@ fn check_table(
     } else {
         SEVERITY_MEDIUM
     };
-    if let Some(why) = out_of_reach(state, timeline) {
-        return hold(severity, why);
-    }
     let outside = state.rights.outside();
     let another_way = has_another_way(state, timeline);
 
@@ -592,6 +576,11 @@ fn check_table(
              give rights to another role, or give rights in a file beside the migrations. So they do \
              not show that people outside can't read or change every row.",
         ),
+        None if outside == Outside::Nothing => message.push_str(
+            "A statement takes the rights of `anon` and `authenticated` on it away. This check does not \
+             follow every way in which they can get them back, such as a function that gives them, so \
+             that does not count as protection here.",
+        ),
         None => message.push_str(
             "The API roles can reach the table, so anyone with your public API key, which ships in \
              your frontend, or anyone who signs in can read or change every row.",
@@ -640,7 +629,7 @@ fn check_no_policy(
     } else if matches!(served, Served::No) {
         Some(NOT_SERVED)
     } else {
-        out_of_reach(state, timeline)
+        None
     };
     if let Some(why) = correct {
         let rule = RULE_RLS_NO_POLICY;
@@ -742,18 +731,13 @@ fn check_disabled_not_restored(
     }
     let (file, line) = (&at.file, at.line);
     let outside = state.rights.outside();
-    let correct = if state.rls_enabled {
-        Some("a block switches it on again")
-    } else {
-        out_of_reach(state, timeline)
-    };
-    if let Some(why) = correct {
+    if state.rls_enabled {
         return Some(held_table(
             state,
             RULE_RLS_ENABLED,
             SEVERITY_CRITICAL,
             &at,
-            why,
+            "a block switches it on again",
         ));
     }
     let name = display_name(&state.schema, &state.table);
@@ -774,7 +758,9 @@ fn check_disabled_not_restored(
              database, such as PostgREST or Hasura. Nothing in the files shows one, and a server that \
              filters the rows itself needs no Row Level Security.",
         )
-    } else if outside != Outside::Change && !has_another_way(state, timeline) {
+    } else if matches!(outside, Outside::ReadOnly | Outside::NotShown)
+        && !has_another_way(state, timeline)
+    {
         Some(
             "The files do not show that people outside may change this table, so check its rights.",
         )

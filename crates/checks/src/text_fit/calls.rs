@@ -30,18 +30,6 @@ pub(super) fn call_name<'s>(scope: &Scope<'_, 's>, call: Node) -> &'s str {
         .map_or("", |n| scope.file.text(n))
 }
 
-/// The value of a keyword argument (`shell=True`) of a Python call.
-fn keyword<'a>(scope: &Scope<'a, '_>, call: Node<'a>, name: &str) -> Option<Node<'a>> {
-    named_children(call.child_by_field_name("arguments")?)
-        .into_iter()
-        .find(|n| {
-            n.kind() == "keyword_argument"
-                && n.child_by_field_name("name")
-                    .is_some_and(|k| scope.file.text(k) == name)
-        })?
-        .child_by_field_name("value")
-}
-
 /// The text of the functions around `node`. At the top level it is the statement's: the file
 /// holds other code beside it.
 fn around<'a, 's>(scope: &Scope<'a, 's>, node: Node<'a>) -> &'s str {
@@ -86,8 +74,6 @@ pub(super) fn command(scope: &Scope, line: usize) -> Fit {
             .collect();
         if open.is_empty() {
             Fit::Correct("every part of the command and its options is fixed or a number")
-        } else if is_quoted_for_a_tool(scope, call, &open) {
-            Fit::Correct("every open part is one quoted argument of a program that runs none")
         } else if open.iter().any(|p| scope.reads_outside(*p, call)) {
             let only_argv = scope.code_around(call).is_none()
                 && open
@@ -162,87 +148,6 @@ fn is_own_place(scope: &Scope, node: Node) -> bool {
     }
 }
 
-/// Programs that only read or write the files they are given. None of them has an option that
-/// runs something, so an argument stays an argument.
-const TOOLS: &[&str] = &[
-    "cat",
-    "cp",
-    "du",
-    "ffprobe",
-    "grep",
-    "head",
-    "ls",
-    "mkdir",
-    "mv",
-    "pdfinfo",
-    "pdftoppm",
-    "pdftotext",
-    "rm",
-    "stat",
-    "tail",
-    "touch",
-    "wc",
-];
-
-fn is_tool(program: &str) -> bool {
-    let name = program
-        .strip_prefix("/usr/bin/")
-        .or_else(|| program.strip_prefix("/bin/"))
-        .unwrap_or(program);
-    TOOLS.contains(&name)
-}
-
-/// `f"grep {shlex.quote(q)} a.txt"`: a known program as the first word, plain fixed text without
-/// marks of the shell, and every open part quoted by the platform's own function.
-fn is_quoted_for_a_tool<'a>(scope: &Scope<'a, '_>, call: Node<'a>, open: &[Node<'a>]) -> bool {
-    if !scope.python || !scope.is_from_module("shlex", "shlex", false) {
-        return false;
-    }
-    let quotes = |n: Node<'a>| n.kind() == "call" && call_name(scope, n) == "shlex.quote";
-    let all_quoted = open.iter().all(|piece| {
-        quotes(*piece)
-            || (piece.kind() == "identifier"
-                && scope
-                    .values_of(scope.file.text(*piece))
-                    .is_some_and(|v| !v.is_empty() && v.iter().all(|n| quotes(*n))))
-    });
-    let Some(command) = scope.call_values(call).first().copied() else {
-        return false;
-    };
-    // The texts written in the command itself, not those inside a call in it.
-    let texts: Vec<Node> = collect(command, &|n| n.kind() == "string_content")
-        .into_iter()
-        .filter(|n| {
-            !ancestors(*n)
-                .take_while(|up| up.id() != call.id())
-                .any(|up| up.kind() == "call")
-        })
-        .collect();
-    let Some(first) = texts.first() else {
-        return false;
-    };
-    // Nothing stands before the program.
-    let quote = scope
-        .file
-        .source
-        .get(command.start_byte()..first.start_byte());
-    let program = scope
-        .file
-        .text(*first)
-        .split_once(' ')
-        .map_or("", |(program, _)| program);
-    all_quoted
-        && quote.is_some_and(|q| q.chars().all(|c| matches!(c, '"' | '\'' | 'f' | 'r')))
-        && is_tool(program)
-        && texts.iter().all(|n| {
-            scope
-                .file
-                .text(*n)
-                .chars()
-                .all(|c| c.is_ascii_alphanumeric() || " _./-=:,".contains(c))
-        })
-}
-
 // ── rows without a rule of their own ─────────────────────────────────────────
 
 /// MD5 and SHA-1 are wrong for a password or a signature and fine for a cache key.
@@ -302,67 +207,6 @@ pub(super) fn file_path(scope: &Scope, line: usize) -> Fit {
     .unwrap_or(Fit::Fault)
 }
 
-// ── SEC-NO-OPEN-REDIRECT-1 ───────────────────────────────────────────────────
-
-pub(super) fn redirect(scope: &Scope, line: usize) -> Fit {
-    let calls = calls_at(scope, line, &|name| {
-        let last = last_part(name).to_ascii_lowercase();
-        last.contains("redirect") || matches!(last.as_str(), "assign" | "replace" | "push")
-    });
-    Fit::heaviest(calls.into_iter().filter_map(|call| {
-        // `redirect(status, target)` and `redirect(target, status)`: every argument has to be
-        // harmless, whichever is the target.
-        let values = scope.call_values(call);
-        if values.is_empty() {
-            return None;
-        }
-        Some(if values.iter().all(|v| stays_on_a_fixed_page(scope, *v)) {
-            Fit::Correct("the target stays on a fixed page of the app")
-        } else {
-            Fit::Fault
-        })
-    }))
-    .unwrap_or(Fit::Fault)
-}
-
-/// The target begins with a fixed path (`/login?next=`) or a whole fixed host
-/// (`https://app.example.com/`), so nothing behind it can lead to another site.
-fn stays_on_a_fixed_page<'a>(scope: &Scope<'a, '_>, target: Node<'a>) -> bool {
-    if scope.is_safe(target, DEPTH) {
-        return true;
-    }
-    let mut first = target;
-    while matches!(first.kind(), "binary_expression" | "binary_operator") {
-        if scope.field(first, "operator") != "+" {
-            return false;
-        }
-        match first.child_by_field_name("left") {
-            Some(left) => first = left,
-            None => return false,
-        }
-    }
-    if !matches!(first.kind(), "string" | "template_string") {
-        return false;
-    }
-    // The first part of the text has to be fixed: `${next}/x` begins with the value.
-    let Some(start) = named_children(first)
-        .into_iter()
-        .find(|n| n.kind() != "string_start")
-        .filter(|n| matches!(n.kind(), "string_fragment" | "string_content"))
-    else {
-        return false;
-    };
-    let start = scope.file.text(start);
-    let after_host = start
-        .strip_prefix("https://")
-        .and_then(|rest| rest.split_once('/'))
-        .is_some_and(|(host, _)| !host.is_empty() && !host.contains(['{', '%', '@']));
-    let path = start
-        .strip_prefix('/')
-        .is_some_and(|rest| rest.starts_with(|c: char| c.is_ascii_alphanumeric() || c == '_'));
-    after_host || path
-}
-
 // ── SEC-NO-UNSAFE-DESERIALIZATION-1 ──────────────────────────────────────────
 
 const WRITER_OPEN: &str = "who can write the loaded data is not shown";
@@ -412,16 +256,6 @@ pub(super) fn deserialize(scope: &Scope, line: usize) -> Fit {
                 Fit::Unclear(WRITER_OPEN)
             };
         };
-        if is_yaml && last_part(name) == "load" {
-            let loader = keyword(scope, call, "Loader").or_else(|| args.get(1).copied());
-            if loader.is_some_and(|l| is_safe_loader(scope, l))
-                && !["add_constructor", "add_multi_constructor"]
-                    .iter()
-                    .any(|w| scope.file.source.contains(w))
-            {
-                return Fit::Correct("the loader builds plain values only");
-            }
-        }
         let loader = args.iter().skip(1).any(|a| {
             let name = scope.file.text(*a);
             name == "SafeLoader"
@@ -438,18 +272,6 @@ pub(super) fn deserialize(scope: &Scope, line: usize) -> Fit {
         }
     }))
     .unwrap_or(Fit::Fault)
-}
-
-/// `yaml.SafeLoader`, or `SafeLoader` imported from yaml, where the file gives neither name to
-/// anything else.
-fn is_safe_loader(scope: &Scope, loader: Node) -> bool {
-    const SAFE: &[&str] = &["SafeLoader", "CSafeLoader", "BaseLoader", "CBaseLoader"];
-    let text = scope.file.text(loader);
-    scope.is_from_module("yaml", "yaml", false)
-        && match text.strip_prefix("yaml.") {
-            Some(name) => SAFE.contains(&name),
-            None => SAFE.contains(&text) && scope.is_from_module(text, "yaml", true),
-        }
 }
 
 /// A request, a download, a queue or a cache that others share.
@@ -545,8 +367,8 @@ pub(super) fn tls_off(scope: &Scope, line: usize) -> Fit {
             }
     });
     Fit::heaviest(switches.into_iter().map(|switch| {
-        if in_development_branch(scope, switch) || is_local_call(scope, switch) {
-            return Fit::Correct("the check is off in development or for the own machine only");
+        if in_development_branch(scope, switch) {
+            return Fit::Correct("the check is off in the branch for development only");
         }
         if switch.kind() == "pair" && is_server_option(scope, switch) {
             return Fit::Correct(
@@ -632,99 +454,6 @@ fn is_http_call(scope: &Scope, switch: Node) -> bool {
                     | "client"
                     | "resource"
             )
-        })
-}
-
-/// The call names the developer's own machine in a fixed address.
-fn is_local_call(scope: &Scope, switch: Node) -> bool {
-    let Some(call) = ancestors(switch)
-        .find(|n| matches!(n.kind(), "call" | "call_expression" | "new_expression"))
-    else {
-        return false;
-    };
-    // Another option can name another host.
-    const SAME_HOST: &[&str] = &[
-        "rejectUnauthorized",
-        "verify",
-        "method",
-        "headers",
-        "body",
-        "data",
-        "json",
-        "params",
-        "timeout",
-        "url",
-        "base_url",
-        "host",
-    ];
-    let connects = matches!(
-        last_part(call_name(scope, call)),
-        "get" | "post" | "put" | "patch" | "delete" | "request" | "fetch" | "connect" | "WebSocket"
-    ) || scope.python && is_http_call(scope, switch);
-    let options = named_children(call)
-        .into_iter()
-        .filter(|n| matches!(n.kind(), "arguments" | "argument_list"))
-        .flat_map(named_children)
-        .flat_map(|n| match n.kind() {
-            "object" => named_children(n),
-            "keyword_argument" => vec![n],
-            _ => Vec::new(),
-        });
-    let only_known = options.into_iter().all(|o| {
-        let name = match o.kind() {
-            "pair" => scope.field(o, "key"),
-            "keyword_argument" => scope.field(o, "name"),
-            _ => "",
-        };
-        // In JavaScript the address is the first argument, and `host` goes before it.
-        SAME_HOST.contains(&name) && (scope.python || !matches!(name, "url" | "base_url" | "host"))
-    });
-    if !connects || !only_known {
-        return false;
-    }
-    // The address is the first argument or has a name; a header may hold a local one too.
-    let first = call
-        .child_by_field_name("arguments")
-        .map(named_children)
-        .unwrap_or_default()
-        .into_iter()
-        .next()
-        .filter(|n| matches!(n.kind(), "string" | "template_string"));
-    let addresses: Vec<Node> = first
-        .into_iter()
-        .chain(
-            ["url", "base_url", "host"]
-                .iter()
-                .filter_map(|k| keyword(scope, call, k)),
-        )
-        .collect();
-    !addresses.is_empty()
-        && addresses
-            .iter()
-            .all(|address| is_fixed_local_address(scope, *address))
-}
-
-/// `"https://localhost:8443/x"`, with nothing joined where the host could still grow.
-fn is_fixed_local_address(scope: &Scope, address: Node) -> bool {
-    let parts = named_children(address);
-    let Some(start) = parts
-        .iter()
-        .find(|n| n.kind() != "string_start")
-        .filter(|n| matches!(n.kind(), "string_fragment" | "string_content"))
-    else {
-        return false;
-    };
-    let whole = !parts
-        .iter()
-        .any(|n| matches!(n.kind(), "interpolation" | "template_substitution"));
-    let text = scope.file.text(*start);
-    ["https://localhost", "https://127.0.0.1", "wss://localhost"]
-        .iter()
-        .filter_map(|p| text.strip_prefix(p))
-        .any(|rest| {
-            (rest.is_empty() && whole)
-                || rest.starts_with('/')
-                || (rest.starts_with(':') && (whole || rest.contains('/')))
         })
 }
 

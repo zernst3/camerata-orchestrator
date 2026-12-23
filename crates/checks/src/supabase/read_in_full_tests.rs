@@ -240,7 +240,7 @@ fn an_event_trigger_protects_no_table_for_sure() {
 // ── Rights that arrive through another role ────────────────────────────────────────────────
 
 #[test]
-fn rights_are_gone_for_sure_only_when_the_files_name_no_other_role() {
+fn rights_that_a_statement_takes_away_are_no_protection() {
     let taken = format!("{BIKES}revoke all on public.bikes from anon, authenticated, public;\n");
     let closed =
         format!("{BIKES}revoke usage on schema public from anon, authenticated, public;\n");
@@ -319,7 +319,24 @@ fn rights_are_gone_for_sure_only_when_the_files_name_no_other_role() {
             "grant execute on function public.f() to web_user;",
         ),
     ];
-    all(&SupabaseRlsChecker, "held/critical", &after(&taken, &known));
+    all(
+        &SupabaseRlsChecker,
+        "defect/critical",
+        &after(&taken, &known),
+    );
+    // A function that a migration calls gives them back, for the table or its schema.
+    let table = "create function public.reopen() returns void language plpgsql as $$ begin grant all on public.bikes to anon; end $$;\nselect public.reopen();";
+    let schema = "create function public.reopen() returns void language plpgsql as $$ begin grant usage on schema public to anon; end $$;\nselect public.reopen();";
+    all(
+        &SupabaseRlsChecker,
+        "defect/critical",
+        &after(&taken, &[("the table", table)]),
+    );
+    all(
+        &SupabaseRlsChecker,
+        "defect/critical",
+        &after(&closed, &[("the schema", schema)]),
+    );
 }
 
 // ── Checks of the caller that stand elsewhere ──────────────────────────────────────────────

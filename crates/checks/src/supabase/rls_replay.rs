@@ -101,8 +101,7 @@ impl Timeline {
         if first(&["DO"]).is_some() {
             let schemas: BTreeSet<String> = self.tables.keys().map(|(s, _)| s.clone()).collect();
             let schemas: Vec<String> = schemas.into_iter().collect();
-            let in_supabase = file.split('/').any(|folder| folder == "supabase");
-            if let Some(block) = Block::read(&definition.text, in_supabase, &schemas) {
+            if let Some(block) = Block::read(&definition.text, &schemas) {
                 self.run_block(&block, closes, at);
             }
         } else if first(&["GRANT"]).is_some()

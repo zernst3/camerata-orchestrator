@@ -1,10 +1,9 @@
 //! "SQL text built from values" rows against the text of SEC-NO-RAW-SQL-CONCAT-1.
 //!
 //! The checks find a statement with a value joined into it; they do not know the value. Here each
-//! joined piece is followed to where it is made, inside the file. A row is dropped only when
-//! EVERY piece is shown to be safe: a constant, a number, a generated placeholder list, a name
-//! the code itself owns. A piece that reads the request keeps the fault, and one whose origin
-//! the file does not show goes to a reader.
+//! joined piece is followed to where it is made, inside the file. A piece whose origin the file does
+//! not show goes to a reader, everything else keeps the fault. That is so for fixed parts as well:
+//! what is put into the text later is not followed.
 
 mod listed;
 mod tags;
@@ -22,7 +21,10 @@ const FILLED_LATER: &str = "the file does not show whether a value is put into t
 const LIST_CHECKED: &str = "the value is compared with a list before it is joined";
 
 pub(super) fn fit(file: &FileText, lang: SourceLang, root: Node, line: usize) -> Fit {
-    let scope = Scope::new(file, lang, root);
+    let scope = Scope {
+        in_sql: true,
+        ..Scope::new(file, lang, root)
+    };
     let built: Vec<Node> = collect(root, &|n| {
         first_line(n) <= line && line <= last_line(n) && scope.builds_text(n)
     })
@@ -79,6 +81,9 @@ pub(super) struct Scope<'a, 's> {
     pub(super) file: &'a FileText<'s>,
     pub(super) root: Node<'a>,
     pub(super) python: bool,
+    /// The row is about SQL, where the second parameter of a callback numbers placeholders.
+    /// Elsewhere it can be a key that a request chose.
+    in_sql: bool,
 }
 
 /// How far a name is followed through other names.
@@ -90,6 +95,7 @@ impl<'a, 's> Scope<'a, 's> {
             file,
             root,
             python: lang == SourceLang::Python,
+            in_sql: false,
         }
     }
 
@@ -167,8 +173,9 @@ impl<'a, 's> Scope<'a, 's> {
             .copied()
             .filter(|p| !self.is_safe(*p, DEPTH))
             .collect();
+        // Fixed parts say nothing about what is done with the text afterwards.
         if open.is_empty() {
-            return Fit::Correct("every joined part is fixed, a number, a placeholder list or a name from a fixed list");
+            return Fit::Fault;
         }
         if open.iter().all(|p| self.is_list_checked(*p, built)) {
             return Fit::Unclear(LIST_CHECKED);
@@ -626,7 +633,8 @@ impl<'a, 's> Scope<'a, 's> {
             .map(|p| p.child_by_field_name("pattern").unwrap_or(p))
             .map_or("", |p| self.file.text(p));
         let names = collect(body, &|n| n.kind() == "identifier");
-        if !position.is_empty()
+        if self.in_sql
+            && !position.is_empty()
             && !names.is_empty()
             && names.iter().all(|n| self.file.text(*n) == position)
         {

@@ -319,9 +319,8 @@ fn a_revoke_from_public_alone_is_not_determined() {
 
 #[test]
 fn a_revoke_in_a_block_counts_and_one_in_a_loop_does_not() {
-    let plain = "do $$ begin if exists (select 1 from pg_roles where rolname = 'anon') then \
-        revoke execute on function public.f(uuid) from public, anon, authenticated; \
-        end if; end $$;";
+    let plain = "do $$ begin \
+        revoke execute on function public.f(uuid) from public, anon, authenticated; end $$;";
     assert_eq!(both(plain, &[]), ("held", "held"));
     let loop_of = |schema: &str| {
         format!(
@@ -336,6 +335,11 @@ fn a_revoke_in_a_block_counts_and_one_in_a_loop_does_not() {
         loop_of("private"),
         "do $$ begin revoke execute on function public.g(uuid) from public, anon, authenticated; end $$;".into(),
         "do $$ begin raise notice 'revoke execute on function public.f(uuid) from public, anon, authenticated'; end $$;".into(),
+        // A condition is not read: this one is about another version of the function.
+        "do $$ begin if to_regprocedure('public.f(text)') is not null then revoke execute on \
+         function public.f(uuid) from public, anon, authenticated; end if; end $$;".into(),
+        "do $$ begin if exists (select 1 from pg_roles where rolname = 'anon') then revoke execute on \
+         function public.f(uuid) from public, anon, authenticated; end if; end $$;".into(),
         "do $$ begin if current_setting('app.env') = 'test' then revoke execute on function \
          public.f(uuid) from public, anon, authenticated; end if; end $$;".into(),
     ] {

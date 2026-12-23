@@ -137,3 +137,14 @@ fn a_vendor_token_and_a_key_beside_something_harmless() {
     let code = format!("pem.startsWith('-----BEGIN {0} KEY-----'); // <-\nconst k = '-----BEGIN {0} KEY-----\\n{body}';\n", "PRIVATE");
     is_not_waved_through(floor("SEC-NO-PRIVATE-KEY-1", "src/a.ts", &code), &code);
 }
+
+/// `vault:` and `{{...}}` can hold the secret itself.
+#[test]
+fn a_value_in_the_dress_of_a_reference_is_not_waved_through() {
+    for value in ["vault:hunter2", "{{hunter2}}", "{{ hunter2 }}"] {
+        let code = format!("const dbPassword = '{value}';\n");
+        let fit = FileText::new("src/a.ts", &code)
+            .semgrep_row("camerata.security.hardcoded-secret-js", 1);
+        is_not_waved_through(fit, &code);
+    }
+}

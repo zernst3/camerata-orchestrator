@@ -168,3 +168,25 @@ fn every_row_is_high_because_one_file_does_not_show_what_limits_the_rows() {
         assert_eq!(rows("a.ts", hit)[0].severity, SEVERITY_HIGH);
     }
 }
+
+/// The name of a library's function can be the project's own.
+#[test]
+fn a_session_read_by_a_name_that_anyone_can_give_is_not_verified() {
+    let used = "export async function GET(req) {\n  const session = await getServerSession(req);\n  return supabase.from('t').select().or(`owner.eq.${session.user.id},open.eq.true`);\n}\n";
+    for first in [
+        "function getServerSession(req) { return jwtDecode(req.cookies.token); }\n",
+        "import { getServerSession } from './session';\n",
+        "const getServerSession = (r) => r.query;\n",
+        "import { getServerSession } from 'next-auth';\n",
+    ] {
+        let code = format!("{first}{used}");
+        for row in rows("a.ts", &code) {
+            assert!(
+                !row.message.contains("calls this correct"),
+                "{code}{}",
+                row.message
+            );
+        }
+        assert_eq!(rows("a.ts", &code).len(), 1, "{code}");
+    }
+}

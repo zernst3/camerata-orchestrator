@@ -39,11 +39,11 @@ pub(super) struct Block {
 impl Block {
     /// The block in `text`, a statement as the splitter gives it. `None` for any other statement.
     /// `schemas`: those of the tables that are known when it runs.
-    pub(super) fn read(text: &str, in_supabase: bool, schemas: &[String]) -> Option<Self> {
+    pub(super) fn read(text: &str, schemas: &[String]) -> Option<Self> {
         let read = DoBlock::read(text)?;
         let mut steps = Vec::new();
         for statement in &read.statements {
-            steps_of(statement, &read, in_supabase, schemas, &mut steps);
+            steps_of(statement, &read, schemas, &mut steps);
         }
         steps.extend(EachTable::read(&read.body).map(Step::EnableEach));
         let counts = |step: &Step| match step {
@@ -77,13 +77,7 @@ impl Block {
     }
 }
 
-fn steps_of(
-    statement: &DoStatement,
-    block: &DoBlock,
-    in_supabase: bool,
-    schemas: &[String],
-    steps: &mut Vec<Step>,
-) {
+fn steps_of(statement: &DoStatement, block: &DoBlock, schemas: &[String], steps: &mut Vec<Step>) {
     const STARTS: &[&[&str]] = &[
         &["ALTER", "TABLE"],
         &["CREATE", "POLICY"],
@@ -94,13 +88,13 @@ fn steps_of(
         steps.push(Step::Rights { text, line });
     }
     for text in statement.runs(&[&["REVOKE"]]) {
-        if statement.surely_runs(&text, in_supabase) {
+        if statement.surely_runs(&text) {
             steps.push(Step::Rights { text, line });
         }
     }
     let plain = statement.runs(STARTS);
     for text in &plain {
-        let sure = statement.surely_runs(text, in_supabase);
+        let sure = statement.surely_runs(text);
         for stmt in classify_statements(text) {
             steps.push(Step::Plain { stmt, sure, line });
         }

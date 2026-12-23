@@ -6,8 +6,9 @@ use super::super::{collect, last_part, named_children, words, Fit};
 use super::{Scope, DEPTH};
 
 const TAG_OPEN: &str = "what the template tag does with its values is not shown";
-const MAY_BE_RAW: &str =
-    "the tag binds its values, but one of them comes from code that is not shown and may be raw text";
+const LIBRARY_TAG: &str =
+    "by its name this is the template tag of a library that takes values apart from the text; \
+     this check does not prove that it is that tag, or that no raw text goes in";
 
 /// What a template tag does with its values.
 enum Tag {
@@ -59,13 +60,19 @@ impl<'a> Scope<'a, '_> {
             }
             Tag::Binds => {}
         }
-        // The tag binds a value. A raw piece inside it is text again, and such a piece can come
-        // behind any name: only values that are shown to be none are left out.
+        if pieces.iter().any(|p| self.names_raw_text(*p)) {
+            return Fit::Fault;
+        }
+        // Raw text made elsewhere in the file may stand behind any name, so there only values that
+        // can be none are left out.
         let open: Vec<Node> = pieces
             .iter()
             .copied()
             .filter(|p| !self.is_bound(*p, DEPTH))
             .collect();
+        if !open.is_empty() && self.names_raw_text(self.root) {
+            return self.heaviest_piece(built, &open);
+        }
         // `sql\`...\`.sql.replace('?', x)`: the finished text is worked on.
         let goes_on = built
             .parent()
@@ -73,14 +80,10 @@ impl<'a> Scope<'a, '_> {
             .is_some_and(|p| {
                 p.kind() == "member_expression" && self.field(p, "property") != "execute"
             });
-        if goes_on {
-            Fit::Unclear("what is done to the finished statement is not shown")
-        } else if open.is_empty() {
-            Fit::Correct("the tag hands every value to the database apart from the text")
-        } else if self.makes_raw_text() {
-            self.heaviest_piece(built, &open)
+        if goes_on && self.reads_outside(built, built) {
+            Fit::Fault
         } else {
-            Fit::Unclear(MAY_BE_RAW)
+            Fit::Unclear(LIBRARY_TAG)
         }
     }
 
@@ -162,10 +165,10 @@ impl<'a> Scope<'a, '_> {
             && !self.is_written_anywhere(self.file.text(root))
     }
 
-    /// Whether the file names a function that puts text into a statement as it is
+    /// Whether `part` names a function that puts text into a statement as it is
     /// (`sql.raw`, `Prisma.raw`, `sql.unsafe`, `sql.lit`), under whatever name it calls it.
-    fn makes_raw_text(&self) -> bool {
-        !collect(self.root, &|n| {
+    fn names_raw_text(&self, part: Node<'a>) -> bool {
+        !collect(part, &|n| {
             if !matches!(
                 n.kind(),
                 "identifier"
@@ -196,7 +199,7 @@ impl<'a> Scope<'a, '_> {
             return Tag::Binds;
         }
         let lower = name.to_ascii_lowercase();
-        if text == "String.raw" || lower.contains("raw") {
+        if text == "String.raw" || lower.contains("raw") || self.is_raw_renamed(name) {
             return Tag::Joins;
         }
         if tag.kind() != "identifier" && text != name {
@@ -274,6 +277,16 @@ impl<'a> Scope<'a, '_> {
                 .iter()
                 .any(|i| i.kind() != "identifier" || !self.is_renamed_away(*i))
         })
+    }
+
+    /// `import { raw as sql }`.
+    fn is_raw_renamed(&self, name: &str) -> bool {
+        !collect(self.root, &|n| {
+            n.kind() == "import_specifier"
+                && self.field(n, "alias") == name
+                && self.field(n, "name").to_ascii_lowercase().contains("raw")
+        })
+        .is_empty()
     }
 
     /// The first name in `import { sql as other }`: here it means nothing.

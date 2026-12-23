@@ -67,14 +67,14 @@ fn another_key_or_another_file_is_no_demo() {
 }
 
 #[test]
-fn a_comment_behind_the_code_is_no_setting() {
+fn a_line_of_a_build_file_is_read_to_its_end() {
     for line in [
+        // In a comment. Where one begins is not worked out: quotes in a pattern and backslashes
+        // make a setting look like one.
         "export default { env: {} }; // never put NEXT_PUBLIC_SUPABASE_SERVICE_ROLE_KEY here",
         "  url: 'https://x.supabase.co', // not VITE_SUPABASE_SECRET_KEY",
-    ] {
-        assert_eq!(said(&[("next.config.js", line)]), "quiet", "{line}");
-    }
-    for line in [
+        "  s: /[']/, u: 'x // y', env: { K: process.env.NEXT_PUBLIC_SUPABASE_SERVICE_ROLE_KEY },",
+        "  a: 'x\\\\', b: ' // ', k: process.env.NEXT_PUBLIC_SUPABASE_SERVICE_ROLE_KEY,",
         "  url: 'https://x.co', key: process.env.NEXT_PUBLIC_SUPABASE_SERVICE_ROLE_KEY,",
         "  a: `//`, NEXT_PUBLIC_SUPABASE_SERVICE_ROLE_KEY: k, // server only",
         "  re: /[//]/, b: NEXT_PUBLIC_SUPABASE_SERVICE_ROLE_KEY,",
