@@ -498,6 +498,7 @@ pub async fn run_repeatability_with(
         finder_force_pieces: None,
         checkpoint: Default::default(),
         batch_highlight_budget: Default::default(),
+        // The lists would be paid for in both runs, and the two runs are compared by their rows.
         compare_app_and_server: false,
     };
     let ids: Vec<&str> = selected.iter().map(|r| r.id.as_str()).collect();

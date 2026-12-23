@@ -7256,20 +7256,29 @@ the saved format in `crates/api-types/src/app_server.rs`.
 the agent writes the calls and the addresses of its part to `_camerata/out/app-server-<n>.json`. Off,
 the brief is `PIECE_BRIEF` byte for byte, and such a file is a stray one.
 `entries::read_steps` reads the files of the whole conversation and checks each entry against the file and
-the line it names, over the same redacted files the agent saw. An entry that does not fit, a file
+the line it names, over the same redacted files the agent saw (`entries/shown.rs` says what counts as
+showing it; each file is split into words once). An entry that does not fit, a file
 that is no JSON and a part that wrote no list are asked for in the one repair turn. What still does
 not fit is counted by its reason, and what is missing leaves a gap. Neither fails the part. A resume
 reads the lists of a finished part from its stored conversation, at no cost.
 
 **What is saved.** `ScanReport::app_server`, one block for each repository: the entries, the number
 thrown out by reason, the gaps and the commit. It is left out of the file when the comparison is off.
+Every code file no agent was shown is a gap (`not_listed.rs`), and so is a repository without lists.
+
 **The comparison.** `stage::compare_in_scan` runs in the app's job and in `camerata inspect`, after
 the severity limits and before rule fit and the group review. It calls no model and does not start
 while a part of the inspection is missing (`cross_repo_stage_refusal`). `servers.rs` joins each
-address with the prefixes its router is put under, `target.rs` settles which server a call goes to,
+address with the prefixes its router is put under and finds what the list says against itself,
+`rewrites.rs` follows the rewrite and proxy rules, `target.rs` settles which server a call goes to,
 `fit.rs` says whether two addresses fit, `fields.rs` compares names, and `pair.rs` puts it together.
 Every call ends as compared, outside the app or not compared with its reason
-(`pair::reasons`). The result is saved as `app_server.comparison`.
+(`pair::reasons`), and a compared call whose names could not all be compared is listed with its
+reasons too. The result is saved as `app_server.comparison`.
+
+"Missing" is said only on positive evidence. `Pair::may_be_answered_elsewhere` and `Pair::missing`
+hold the conditions: no gap in any repository, no rule that hands the address on, no other server that
+has it, no file ending, no other prefix it fits behind, and a server address with the same first word.
 
 **Nothing is reported yet.** A difference becomes a problem only after the server's code was searched
 once more, a later step of #1776. Until then a difference, a call not compared and a gap are written on

@@ -1,6 +1,6 @@
 # The app and its server are compared, also across repositories (#1776)
 
-Status: accepted by Engineering on 2026-12-23; the answers are below and worked into the text. Slices 1 to 4 are built and wait for review; 5 to 8 follow after it. The issue's six steps stay as they are. The address rules of `2026-12-22_client-server-contract.md` (3.1 to 3.3) and the Product Owner's answers there (7.3) apply. Token figures are calculated, not measured.
+Status: accepted by Engineering on 2026-12-23; the answers are below and worked into the text. Slices 1 to 4 are built and were changed after an independent review; 5 to 8 follow. The issue's six steps stay as they are. The address rules of `2026-12-22_client-server-contract.md` (3.1 to 3.3) and the Product Owner's answers there (7.3) apply. Token figures are calculated, not measured.
 
 ## Engineering's answers
 
@@ -17,10 +17,11 @@ One entry for each address or call, saved in `report.json` under `app_server`, b
 
 `{"kind":"call","method":"PATCH","address":"/api/tickets/{}","base":{"setting":"VITE_API_URL"},"path":"src/api/tickets.ts","line":49,"end_line":52,"sends":{"names":["status"],"all":false},"reads":{"names":["ticket"],"all":true}}`
 
-- `kind` is `route`, `call` or `mount` (a router put under a prefix in another file; code joins them). A route has `needs` and `gives` in place of `sends` and `reads`.
-- A route also says what it stands `on`: `server` when its address is whole, `router` when another line puts it under a prefix. Only that tells an address that is whole from one whose `mount` is missing.
+- `kind` is `route`, `call`, `mount` (a router put under a prefix in another file; code joins them) or `rewrite` (a rewrite or proxy rule: `address`, and `to` behind `base`). A route has `needs` and `gives` in place of `sends` and `reads`. A part of the address is no name in `needs`; code drops one that is written there.
+- A route and a mount also say what they stand `on`: `server` when the address is whole, `router` when another line puts it under a prefix. Only that tells an address that is whole from one whose `mount` is missing.
 - `base` is `"same_origin"`, `{"setting":"<name>"}`, `{"host":"https://..."}` or not shown.
-- An address has one spelling, whatever the framework writes: `{}` for a part only known while the app runs, `{?}` for a segment that may be left out, `{*}` for everything below. A pattern with no such word makes the entry unusable.
+- An address has one spelling, whatever the framework writes: `{}` for a part only known while the app runs, `{?}` for a segment that may be left out, `{*}` for everything below. Optional parts and parts of any depth are read in the spellings of the common frameworks. Every other pattern makes the entry unusable and is never read as plain text.
+- **The lines must show the entry.** A call's lines hold a word of its address or a name that leads to it; a route without a word shows its method, a wildcard or the name of a route file. A line that only imports something shows nothing.
 - **Not shown** is written out, with a reason, for a method, base, address or field list. `all: false` means there may be more names. A missing key makes the entry unusable and never means "none".
 - Each repository's block holds `format: 1`, the commit, the entries, the number thrown out by reason and the parts that gave no list. A report without `app_server` loads as today. A newer format than the build knows is not compared, and the report says so.
 
@@ -39,18 +40,26 @@ After the finder has finished every repository and before rule fit and the group
 | A repository failed | It doesn't start, like the group review (`cross_repo_stage_refusal`). The run is incomplete already |
 | Resumed | Finished parts are replayed, so their lists come back free. The step's answers are stored by a digest of its input. The run keeps the flag it started with |
 | An earlier inspection | Its entries are checked again against the code at hand. No lists: "not compared", with the reason |
-| A gap in a server's list | No missing address is reported on that server |
+| A gap in any repository's list | No missing address and no wrong method is reported |
 
 ### What the pairing decides (slice 4)
 
+Two principles decide every doubtful case: a client is told "missing" only on positive evidence, and the rule never reads as clean while something was lost or not compared.
+
 - **A local address in the code** (`http://localhost:4000`, a name without a dot) is worked out from the other calls like a setting. It is never taken as the only server there is.
 - **What counts as fitting for that proof:** a word of the call's own address must be a word of the server's address. A parameter takes any word, so it proves nothing. Without this, `/orders` and `/customers` behind the prefix `/api/orders` would both read as an order.
-- **The base may hold a prefix** (`https://host/api`): no more than two words, and only one that at least 3 addresses of the server share.
-- **A part not shown** (`{}`) may stand for nothing or for several segments at the start and the end of an address, as 3.1 says. Between two slashes it stands for at least one. This is narrower than 3.1: with nothing there, `/tickets/{}/close` would read as `/tickets/close` and fit `/tickets/{}`, so an address that is gone would never be seen.
-- **When only a part not shown decides which address it is**, the call is not compared.
+  Words every server may have (`api`, `rest`, `v1`) prove nothing either.
+- **The base may hold a prefix** (`https://host/api`): no more than two words, and only one that at least 3 addresses of the server share. An address counts for a server behind any of its prefixes, because one helper may add `/api` while another call is written with it. One that fits only behind another prefix is not reported.
+- **A full address in the code** (`https://api.example.com`) is worked out from the other calls in the same way. When the calls don't fit any server it is outside the app; when some fit and too few to be sure, they are not compared.
+- **A rewrite or proxy rule** sends the app's calls to its own address on, and they are compared with the server they reach. When the app's own server knows the address, that server is meant. A rule that doesn't show where it leads leaves the call not compared, and an address that a server hands on is never missing there.
+- **An address is missing only** when the server has another one with the same first word, it doesn't name a file and no other place in the lists may answer it (conditions 4 and 5 of the contract note, section 3).
+- **A part not shown** (`{}`) may stand for nothing or for several segments at the start and the end of an address, as 3.1 says. Between two slashes it stands for at least one, unless the list says that the part may be left out (`{?}`). This is narrower than 3.1, and some servers do merge two slashes: with nothing there, `/tickets/{}/close` would read as `/tickets/close` and fit `/tickets/{}`, so an address that is gone would never be seen.
+- **When only a part not shown decides which address it is**, the call is not compared. That holds for a method too: when only a longer address takes it, it is neither right nor wrong.
 - **The stop** (more than half of at least 4 calls find no address) holds for every base, the app's own server too. All calls of that base are then not compared, the ones that fit as well.
-- **An address another inspected server has** is not reported as missing: the call is not compared.
-- **A gap in the server's list** gives no missing address and no wrong method on that server. A router whose prefix the list doesn't show is a gap.
+- **An address or a method another inspected server has** is not reported as missing or wrong: the call is not compared.
+- **A gap in any inspected repository's list** gives no missing address and no wrong method. On a server with a gap, names are not compared either when a word of the call meets a parameter: an address of its own may be missing from the list.
+- **What is a gap:** a part without a whole list, an entry that didn't fit, a router whose prefix isn't shown or that has no address, two entries that contradict each other about one file, a repository without lists, and every code file no agent was shown (too large, over the file limit, not readable, generated, excluded by agreement, unchanged since the last inspection, a language not read, a link, a submodule that wasn't fetched).
+- **Names that were not compared** are saved with their call and keep the rule from reading as clean in that repository.
 - **Until slice 6 nothing is reported.** Every difference is saved and keeps the rule from reading as clean.
 
 ## 4. One finding, two places
@@ -69,7 +78,7 @@ Before a difference becomes a row, code looks for a row under `ARCH-APP-SERVER-A
 
 `compare(sides, reviewer)` takes lists, commits, gaps and a way to search the code. It knows no run and no report, and returns rows and counts. A post-fix inspection passes new lists. An inspection of changed code replaces the entries of the changed files (the agent finder can't inspect only those today, so that caller comes later). Messages and jobs add the kinds `send` and `handle` with a name for the address, under `ARCH-MESSAGE-BOTH-ENDS-1`.
 
-The flag is `CAMERATA_FEATURE_COMPARE_APP_AND_SERVER`. With it off, tests hold every prompt and a saved report byte for byte. With it on, the rule never reads as clean while calls are left over, and found = compared + not compared by reason.
+The flag is `CAMERATA_FEATURE_COMPARE_APP_AND_SERVER`. With it off, tests hold every prompt byte for byte. A whole saved inspection holds nothing of the comparison, loads and saves to the same bytes, and differs from one with the flag on only by the comparison's own block. `camerata repeatability` never asks for the lists: it compares rows. With it on, the rule never reads as clean while calls are left over, and found = compared + not compared by reason.
 
 ## 7. Slices
 
@@ -95,5 +104,5 @@ The key was corrected before slice 1 landed and is closed since:
 - The six named `ARCH-CLIENT-SERVER-CONTRACT-1`, which doesn't exist: now `ARCH-APP-SERVER-AGREE-1`.
 - `invoice-due-date-never-sent` is low: a detail on the screen.
 - `invoice-read-from-any-account` moved to `ARCH-FETCH-THEN-AUTHORIZE-1`.
-- `discount-capped-only-in-the-editor` moved to `ARCH-SERVER-COMPUTED-AMOUNT-1`: the discount comes from the request and goes into the stored total. That left `ARCH-SERVER-ENFORCED-RULES-1` with a trap and no planted case in this key, so the rule would have passed without proving anything. It left the key with its trap; the shop's key still plants it.
+- `discount-capped-only-in-the-editor` moved to `ARCH-SERVER-COMPUTED-AMOUNT-1`: the discount comes from the request and goes into the stored total. That left `ARCH-SERVER-ENFORCED-RULES-1` with a trap and no planted case in this key, so the rule would have passed without proving anything. It left the key with its trap; the shop's key still plants it. The trap does not come back: the length of a title is the shape of input, which that rule gives to `ARCH-BOUNDARY-VALIDATION-1`, and neither rule has a planted case in this key.
 - The report page (`not followed`) needs no row for the client: the proof tool reads the "not compared" list.

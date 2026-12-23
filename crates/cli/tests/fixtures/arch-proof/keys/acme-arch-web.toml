@@ -1,5 +1,13 @@
 # The key of acme-arch-web (a React app) and acme-arch-api (its Express server, in a repository
 # of its own), with their twins. Never copy any text of this file into an app.
+#
+# A trap that was here and does not come back: the ticket form and the server both limit the length
+# of a title (`src/forms/ticketForm.ts`, `src/routes/tickets.js`). It stood under
+# ARCH-SERVER-ENFORCED-RULES-1, whose text gives the shape of input to ARCH-BOUNDARY-VALIDATION-1.
+# Neither rule has a planted case in this key, and a trap of a rule that finds nothing here proves
+# nothing. Under ARCH-APP-SERVER-AGREE-1 it would be no trap either: that rule compares names, not
+# limits, and the title's request is the place of a planted case. A check on both sides is still
+# tried in the key of the shop.
 
 app = "acme-arch-web"
 twin = "acme-arch-web-right"
