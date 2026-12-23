@@ -14,17 +14,18 @@
 //!   like an LDAP filter (`(attr=value)`) and is interpolated or concatenated.
 //!
 //! SQL text that `.query(`, `.execute(` or `.raw(` sends belongs to `SEC-NO-RAW-SQL-CONCAT-1`. The
-//! check of that rule in the gate does not read every form of it, so user input in SQL text is a
-//! defect here too, and any other value in it is held for a person.
+//! check of that rule in the gate does not read every form of it, so a value in SQL text that
+//! nothing here limits is a defect here too, and any other value in it is held for a person.
 //!
 //! # Accused or held ([`origin`])
 //!
 //! An `.or()` built from a string is not a fault by itself: Supabase has no other form for it.
-//! What counts is what stands in the string. User input with nothing in between is a defect.
-//! Constants, numbers, dates, the id of the verified session, escaped text in double quotes and
-//! the output of an LDAP library's escape function can't change the filter: the row is held and
-//! says why the rule text calls it correct. For everything else (a function's parameter, a value that went through a check this checker
-//! can't judge) the rule's answer is "not determined", so the row is held for a person.
+//! What counts is what stands in the string. Constants, numbers, dates, the id of the verified
+//! session, escaped text in double quotes, the output of an LDAP library's filter escape and a
+//! value that a whole known check or replacement limits ([`guard`]) can't change the filter: the
+//! row is held and says why the rule text calls it correct. The plain parameter of a function
+//! that the file does not call and an imported name are "not determined", so the row is held for a
+//! person. Everything else, also a value that is not read whole, is a defect.
 //!
 //! # Severity
 //!
@@ -373,15 +374,15 @@ fn ldap_filter_violation(code: &str) -> Option<Hit> {
 fn message_for(hit: &Hit) -> String {
     let api = hit.api.trim_end_matches('(');
     format!(
-        "User input goes into the `{api}` filter string via {mechanism} with no check in between, \
-         so whoever sends it can add conditions of their own: in a filter string a comma, a quote \
-         or a parenthesis ends the value and starts the next condition (CWE-943/CWE-74). The \
-         query then returns or matches rows it should not. Row Level Security still limits which \
-         rows a signed-in user can reach, but it does not stop the added condition, and it limits \
-         nothing for a query that runs with a service key. Pass the value separately (e.g. \
-         `.eq(column, value)`), check it first as a UUID, a number or one of a fixed list, or put \
-         it in double quotes with inner quotes and backslashes escaped. Offending expression: \
-         `{expr}`.",
+        "A value goes into the `{api}` filter string via {mechanism}, and nothing in this file \
+         is known to limit what it may hold. If it can come from a user, whoever sends it can add \
+         conditions of their own: in a filter string a comma, a quote or a parenthesis ends the \
+         value and starts the next condition (CWE-943/CWE-74). The query then returns or matches \
+         rows it should not. Row Level Security still limits which rows a signed-in user can \
+         reach, but it does not stop the added condition, and it limits nothing for a query that \
+         runs with a service key. Pass the value separately (e.g. `.eq(column, value)`), check it \
+         first as a UUID, a number or one of a fixed list, or put it in double quotes with inner \
+         quotes and backslashes escaped. Offending expression: `{expr}`.",
         mechanism = hit.mechanism,
         expr = hit.expr,
     )
@@ -390,12 +391,12 @@ fn message_for(hit: &Hit) -> String {
 fn held_message_for(hit: &Hit) -> String {
     let api = hit.api.trim_end_matches('(');
     format!(
-        "The `{api}` filter string is built via {mechanism}, and this file does not show where \
-         every value in it comes from or whether it was checked. It is correct when the values \
-         can't contain special characters, because they are constants, ids from the verified \
-         session or values checked as a UUID, a number or one of a fixed list. If user input \
-         reaches it unchecked, a comma or a parenthesis in it adds a condition (CWE-943), also \
-         under Row Level Security. Expression: `{expr}`.",
+        "The `{api}` filter string is built via {mechanism}, and this file does not show where a \
+         value in it comes from: it is the parameter of a function that nothing here calls, or an \
+         imported name. It is correct when the value can't contain special characters, because it \
+         is a constant, an id from the verified session or was checked as a UUID, a number or one \
+         of a fixed list. If user input reaches it unchecked, a comma or a parenthesis in it adds \
+         a condition (CWE-943), also under Row Level Security. Expression: `{expr}`.",
         mechanism = hit.mechanism,
         expr = hit.expr,
     )
@@ -408,7 +409,8 @@ fn correct_message_for(hit: &Hit) -> String {
         "The `{api}` filter string is built via {mechanism}. The rule text calls this correct \
          because no value in it can add a condition: each one is a constant, a number, a date, an \
          id of the verified session, a text in double quotes with quotes and backslashes escaped, \
-         or the output of an LDAP library's escape function. Confirm that this is so, for user \
+         the output of an LDAP library's filter escape, or limited by a check or a replacement in \
+         this file to letters, digits, `_` and `-` or to a list of constants. Confirm that this is so, for user \
          input that reaches the string another way could add a condition (CWE-943). Expression: \
          `{expr}`.",
         mechanism = hit.mechanism,
@@ -416,13 +418,14 @@ fn correct_message_for(hit: &Hit) -> String {
     )
 }
 
-/// For SQL text with user input in it. The rule leaves SQL text to another one, whose check does
+/// For SQL text with a value in it that nothing is known to limit. The rule leaves SQL text to another one, whose check does
 /// not read every form.
 fn sql_input_message_for(hit: &Hit) -> String {
     let api = hit.api.trim_end_matches('(');
     format!(
-        "`{api}` sends SQL text with user input built into it via {mechanism} and no check in \
-         between, so whoever sends it can change the statement (CWE-89). \
+        "`{api}` sends SQL text with a value built into it via {mechanism}, and nothing in this \
+         file is known to limit what it may hold. If it can come from a user, whoever sends it can \
+         change the statement (CWE-89). \
          SEC-NO-RAW-SQL-CONCAT-1 is the rule for SQL text; both name the same place. Pass the \
          value as a bound parameter. Offending expression: `{expr}`.",
         mechanism = hit.mechanism,
@@ -474,21 +477,16 @@ fn violations_in_file(path: &str, content: &str) -> Vec<ArchViolation> {
                 .iter()
                 .map(|(value, before)| origin::of(place, idx, value, before, grammar))
                 .max()
-                .unwrap_or(Origin::Unknown);
-            let is_another_library = hit.api == ".filter(" && selects_elements(line);
+                .unwrap_or(Origin::NotLimited);
             let (grade, message) = match worst {
-                Origin::UserInput if is_sql => {
+                Origin::NotLimited if is_sql => {
                     (ViolationGrade::Defect, sql_input_message_for(&hit))
                 }
                 _ if is_sql => (ViolationGrade::Review, sql_message_for(&hit)),
+                Origin::NotLimited => (ViolationGrade::Defect, message_for(&hit)),
+                Origin::NotInThisFile => (ViolationGrade::Review, held_message_for(&hit)),
                 Origin::CannotChangeTheFilter => {
                     (ViolationGrade::Review, correct_message_for(&hit))
-                }
-                Origin::UserInput if !is_another_library => {
-                    (ViolationGrade::Defect, message_for(&hit))
-                }
-                Origin::UserInput | Origin::Unknown => {
-                    (ViolationGrade::Review, held_message_for(&hit))
                 }
             };
             violations.push(ArchViolation {
@@ -506,11 +504,8 @@ fn violations_in_file(path: &str, content: &str) -> Vec<ArchViolation> {
     violations
 }
 
-/// Whether the line calls jQuery, whose `.filter()` takes a selector and no condition.
-fn selects_elements(line: &str) -> bool {
-    line.contains("$(") || line.contains("jQuery(")
-}
-
+#[cfg(test)]
+mod complete_shapes_tests;
 #[cfg(test)]
 mod correct_code_tests;
 #[cfg(test)]

@@ -2,23 +2,18 @@
 
 use super::text::split_top_level;
 
-/// Why no binding above a line sets a name.
-pub(super) enum NoBinding {
-    /// A function or a loop around the line gives the name its value, here with the line and the
-    /// list it runs over, where there is one (`ids.map((id) => ...)`, `for (const id of ids)`).
-    Taken(Option<(usize, String)>),
+/// What gives a name its value where a line sees it.
+pub(super) enum Binding {
+    /// The nearest line above that sets it, with what it is set to.
+    Set(usize, String),
+    /// The head of a function or a loop around the line that takes it.
+    Taken(usize),
     NotFound,
 }
 
-/// The nearest line above that sets `name` where line `idx` can see it, with what it is set to.
-pub(super) fn binding_above(
-    code: &[String],
-    idx: usize,
-    name: &str,
-) -> Result<(usize, String), NoBinding> {
-    let taken = |at: usize| NoBinding::Taken(list_of(&code[at], name).map(|list| (at, list)));
+pub(super) fn binding_above(code: &[String], idx: usize, name: &str) -> Binding {
     if takes(&code[idx], name) {
-        return Err(taken(idx));
+        return Binding::Taken(idx);
     }
     let mut indent = indent_of(&code[idx]);
     for at in (0..idx).rev() {
@@ -29,49 +24,206 @@ pub(super) fn binding_above(
         let own = indent_of(line);
         if own <= indent {
             if let Some(bound) = bound_value(line, name) {
-                return Ok((at, set_to(code, at, &bound)));
+                return Binding::Set(at, set_to(code, at, &bound));
             }
-            if own < indent && takes(line, name) {
-                return Err(taken(at));
-            }
-            if own < indent && takes_over_lines(code, at, name) {
-                return Err(NoBinding::Taken(None));
+            if own < indent && (takes(line, name) || has_word(&head(code, at).1, name)) {
+                return Binding::Taken(at);
             }
             indent = own;
         }
     }
-    Err(NoBinding::NotFound)
+    Binding::NotFound
 }
 
-/// The list that gives `name` its values one by one in `line`.
-fn list_of(line: &str, name: &str) -> Option<String> {
-    for word in [" of ", " in "] {
-        for (at, _) in line.match_indices(word) {
-            let is_loop = line[..at].contains("for") && line[..at].ends_with(name);
-            if is_loop {
-                let rest = &line[at + word.len()..];
-                let part = |c: char| split_top_level(rest, c).swap_remove(0);
-                let end = part(':').len().min(until_closed(rest).len());
-                return Some(rest[..end].trim().to_string());
-            }
-        }
+/// The list that a loop in `line` runs over with `name`.
+pub(super) fn list_of_loop(line: &str, name: &str) -> Option<String> {
+    let rest = line
+        .trim_start()
+        .strip_prefix("for ")?
+        .trim_start_matches('(');
+    let rest = rest.strip_prefix("const ").unwrap_or(rest);
+    let rest = rest.strip_prefix(name)?;
+    let list = rest
+        .strip_prefix(" of ")
+        .or_else(|| rest.strip_prefix(" in "))?;
+    let part = split_top_level(list, ':').swap_remove(0);
+    Some(until_closed(&part).trim().to_string())
+}
+
+/// The names a language gives to blocks that look like the head of a method.
+const BLOCKS: &[&str] = &[
+    "if",
+    "for",
+    "while",
+    "switch",
+    "catch",
+    "with",
+    "function",
+    "constructor",
+];
+
+/// Whether `name` is a plain parameter of the named function whose head ends in line `at`, and
+/// then whether the file says anything about what goes into it: a call, a mention, a decorator, a
+/// method that is handed to other code or a file of functions that the browser calls. `None` for
+/// a callback and for a part of a parameter.
+pub(super) fn is_plain_parameter(code: &[String], at: usize, name: &str) -> Option<bool> {
+    let (first, head) = head(code, at);
+    let open = head.find('(')?;
+    let function = named_function(&head[..open])?;
+    let close = open + super::text::closing_bracket(&head[open..])?;
+    let is_plain = |parameter: &String| {
+        let own = parameter.split([':', '=', '?']).next().unwrap_or_default();
+        own.trim() == name
+    };
+    if !split_top_level(&head[open + 1..close], ',')
+        .iter()
+        .any(is_plain)
+    {
+        return None;
     }
-    line.match_indices("=>").find_map(|(at, _)| {
-        let head = &line[..at];
-        let parameters = parameters_before(head);
-        if !has_word(parameters, name) {
-            return None;
-        }
-        let call = head.trim_end().strip_suffix(parameters)?.trim_end();
-        let call = call
-            .trim_end_matches("async")
-            .trim_end()
-            .strip_suffix('(')?;
-        let (list, _) = call.rsplit_once('.')?;
-        let list = list.rsplit(" = ").next().unwrap_or(list).trim_start();
-        let list = list.strip_prefix("return ").unwrap_or(list);
-        Some(list.strip_prefix("await ").unwrap_or(list).to_string())
+    let is_an_export = |line: &str| {
+        !line.contains('(')
+            && ["export {", "export default ", "module.exports"]
+                .iter()
+                .any(|word| line.trim_start().starts_with(word))
+    };
+    let mentions = code
+        .iter()
+        .filter(|line| !is_an_export(line))
+        .map(|line| words(line).filter(|word| *word == function).count());
+    // A decorator may end in a bracket on a line of its own.
+    let above = code[..first].iter().rev().find(|l| !l.trim().is_empty());
+    let is_decorated = above.is_some_and(|line| line.trim().starts_with(['@', ')']));
+    // A method of an object or of a class with a parent may be called by what it is handed to.
+    let around = code[..first]
+        .iter()
+        .rev()
+        .find(|l| !l.trim().is_empty() && indent_of(l) < indent_of(&code[first]));
+    let is_handed_over = around.is_some_and(|line| {
+        let is_class = words(line).any(|w| w == "class");
+        !is_class || line.contains(" extends ") || line.contains('(')
+    });
+    Some(
+        is_handed_over
+            || mentions.sum::<usize>() > 1
+            || is_decorated
+            || code.iter().any(|line| line.contains("use server")),
+    )
+}
+
+/// The name in `export async function name`, `def name`, `const name = async` or `async name`.
+fn named_function(before: &str) -> Option<&str> {
+    let mut words = before.split_whitespace().filter(|word| {
+        ![
+            "export",
+            "default",
+            "async",
+            "public",
+            "private",
+            "static",
+            "protected",
+        ]
+        .contains(word)
+    });
+    let first = words.next()?;
+    let name = match first {
+        "function" | "def" => words.next()?,
+        "const" => words.next().filter(|_| words.next() == Some("="))?,
+        _ => first,
+    };
+    (words.next().is_none() && name.chars().all(is_name) && !BLOCKS.contains(&name)).then_some(name)
+}
+
+/// Line `at`, with the lines above it when it ends a list of parameters on lines of their own, and
+/// the first of these lines.
+fn head(code: &[String], at: usize) -> (usize, String) {
+    let line = &code[at];
+    let closes_more = line.matches(')').count() > line.matches('(').count();
+    if !line.trim_start().starts_with([')', '}']) || !closes_more {
+        return (at, line.clone());
+    }
+    let is_above = |l: &String| !l.trim().is_empty() && indent_of(l) <= indent_of(line);
+    let first = code[..at].iter().rposition(is_above).unwrap_or(at);
+    (first, code[first..=at].join(" "))
+}
+
+/// Whether `line` sets `name` to a part of its value (`const { name } = x`, `name, other = x`).
+pub(super) fn takes_apart(line: &str, name: &str) -> bool {
+    let left = line.split('=').next().unwrap_or_default();
+    left.contains(['{', '[', ',']) && has_word(left, name)
+}
+
+/// Whether what line `at` sets `name` to is what line `idx` sees: a constant of a block that is
+/// still open there.
+pub(super) fn is_constant_at(code: &[String], at: usize, idx: usize, name: &str) -> bool {
+    declares_a_constant(&code[at])
+        && stand_in_one_block(code, at, idx)
+        && !code[at + 1..idx]
+            .iter()
+            .any(|line| stands_alone(line, name))
+}
+
+/// The one line that sets `name`, with what it is set to. `None` when another line of the file
+/// sets it too, or may do so.
+pub(super) fn only_binding(code: &[String], name: &str) -> Option<(usize, String)> {
+    let mut bindings = all_bindings(code, name);
+    let binding = bindings.pop().filter(|_| bindings.is_empty())?;
+    let line = &code[binding.0];
+    ((declares_a_constant(line) || line.trim_start().starts_with(name))
+        && !code.iter().any(|line| may_set(line, name)))
+    .then_some(binding)
+}
+
+fn declares_a_constant(line: &str) -> bool {
+    let line = line.trim_start();
+    let line = line.strip_prefix("export ").unwrap_or(line);
+    line.starts_with("const ")
+}
+
+/// Whether `line` may be part of a longer list of names that are set.
+fn stands_alone(line: &str, name: &str) -> bool {
+    let line = line.trim().trim_end_matches(',');
+    line == name || line.ends_with(&format!(": {name}"))
+}
+
+/// Whether `line` may set `name` in a way that `bound_value` does not read.
+pub(super) fn may_set(line: &str, name: &str) -> bool {
+    runs_over(line, name)
+        || stands_alone(line, name)
+        || [" as ", "global ", "nonlocal "]
+            .iter()
+            .any(|word| line.contains(&format!("{word}{name}")))
+        || line.contains(&format!("{name} :="))
+}
+
+/// Whether a loop in `line` gives `name` one value after the other.
+fn runs_over(line: &str, name: &str) -> bool {
+    line.match_indices("for ").any(|(at, _)| {
+        let rest = &line[at..];
+        let end = rest.find(" of ").or_else(|| rest.find(" in "));
+        end.is_some_and(|end| has_word(&rest[..end], name))
     })
+}
+
+/// Whether no line between `at` and `idx` leaves the block that line `at` stands in.
+pub(super) fn stand_in_one_block(code: &[String], at: usize, idx: usize) -> bool {
+    let own = indent_of(&code[at]);
+    let mut depth = 0i32;
+    code[at..=idx].iter().all(|line| {
+        let stays = super::text::code_chars(line).into_iter().all(|(_, c)| {
+            match c {
+                '{' => depth += 1,
+                '}' => depth -= 1,
+                _ => {}
+            }
+            depth >= 0
+        });
+        stays && (line.trim().is_empty() || indent_of(line) >= own)
+    })
+}
+
+fn words(text: &str) -> impl Iterator<Item = &str> {
+    text.split(|c| !is_name(c))
 }
 
 /// `text` up to the bracket that closes something opened before it.
@@ -91,19 +243,21 @@ fn until_closed(text: &str) -> &str {
 /// Whether `line` is the head of a function or a loop that gives `name` a value of its own.
 fn takes(line: &str, name: &str) -> bool {
     let text = line.trim_start().trim_start_matches(['}', ' ']);
-    let is_branch = ["if ", "if(", "elif ", "else ", "while ", "while(", "switch"]
-        .iter()
-        .any(|word| text.starts_with(word));
+    let is_branch = [
+        "if ", "if(", "elif ", "else ", "for ", "while ", "while(", "switch",
+    ]
+    .iter()
+    .any(|word| text.starts_with(word));
     let arrow = line
         .match_indices("=>")
         .any(|(at, _)| has_word(parameters_before(&line[..at]), name));
     let is_head = line.contains("function")
         || text.starts_with("def ")
         || text.starts_with("async def ")
-        || text.starts_with("for ")
         || line.trim_end().ends_with('{') && line.contains('(');
-    let loops = line.contains(&format!(" for {name} in "));
-    arrow || loops || (is_head && !is_branch && !line.contains("=>") && has_word(line, name))
+    arrow
+        || runs_over(line, name)
+        || (is_head && !is_branch && !line.contains("=>") && has_word(line, name))
 }
 
 /// What stands between the brackets, or the one name, right before an arrow.
@@ -129,34 +283,6 @@ fn parameters_before(text: &str) -> &str {
     text
 }
 
-/// Whether line `at` ends a list of parameters that stand on lines of their own, `name` among
-/// them.
-fn takes_over_lines(code: &[String], at: usize, name: &str) -> bool {
-    let line = code[at].trim();
-    if !line.starts_with(')') || !line.ends_with(['{', '>', ':']) {
-        return false;
-    }
-    let own = indent_of(&code[at]);
-    code[..at]
-        .iter()
-        .rev()
-        .take_while(|l| l.trim().is_empty() || indent_of(l) > own)
-        .any(|l| has_word(l, name))
-}
-
-/// The lines between `from` and `to` that set `name`, in a block or not.
-pub(super) fn bindings_between(
-    code: &[String],
-    from: usize,
-    to: usize,
-    name: &str,
-) -> Vec<(usize, String)> {
-    all_bindings(code, name)
-        .into_iter()
-        .filter(|(at, _)| *at > from && *at < to)
-        .collect()
-}
-
 pub(super) fn all_bindings(code: &[String], name: &str) -> Vec<(usize, String)> {
     (0..code.len())
         .filter_map(|at| {
@@ -166,39 +292,26 @@ pub(super) fn all_bindings(code: &[String], name: &str) -> Vec<(usize, String)> 
         .collect()
 }
 
-/// What line `at` sets a name to, given the rest of the line after `=`: the next line where the
-/// value starts there, and what a form field gives where the name is a state value.
+/// What line `at` sets a name to, given the rest of the line after `=`: with the lines that follow
+/// while a bracket is open, they stand deeper, or they start with an operator.
 fn set_to(code: &[String], at: usize, bound: &str) -> String {
-    let bound = if bound.is_empty() {
-        code.get(at + 1)
-            .map_or("", |next| next.trim().trim_end_matches(';'))
-    } else {
-        bound
-    };
-    state_input(code, &code[at], bound)
-}
-
-/// `[search, setSearch] = useState('')` holds what a form field gives to `setSearch`.
-fn state_input(code: &[String], line: &str, bound: &str) -> String {
-    if !bound.trim_start().starts_with("useState") {
-        return bound.to_string();
+    /// A longer value is data and no list of names.
+    const LINES: usize = 60;
+    let own = indent_of(&code[at]);
+    let mut value = bound.to_string();
+    let next = code.iter().skip(at + 1).take(LINES);
+    for line in next.filter(|line| !line.trim().is_empty()) {
+        let text = line.trim();
+        let goes_on = value.is_empty()
+            || super::text::leaves_a_bracket_open(&value)
+            || (!code[at].trim_end().ends_with(';')
+                && (indent_of(line) > own || text.starts_with(|c: char| "+?:.|&-*/%".contains(c))));
+        if !goes_on {
+            break;
+        }
+        value = format!("{value} {text}");
     }
-    let setter = line
-        .split_once(',')
-        .and_then(|(_, rest)| rest.split_once(']'))
-        .map(|(setter, _)| setter.trim())
-        .filter(|setter| !setter.is_empty());
-    let takes_a_field = setter.is_some_and(|setter| {
-        code.iter().any(|l| {
-            l.contains(&format!("{setter}(")) && l.contains("arget.value")
-                || l.contains(&format!("onChangeText={{{setter}}}"))
-        })
-    });
-    if takes_a_field {
-        "event.target.value".to_string()
-    } else {
-        String::new()
-    }
+    value.trim().trim_end_matches(';').to_string()
 }
 
 /// What `line` sets `name` to: `name = x`, `const { name } = x`, `const [name] = x`, `name += x`.

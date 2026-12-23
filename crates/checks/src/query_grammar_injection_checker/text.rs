@@ -167,23 +167,11 @@ pub(super) fn operands(expr: &str) -> Vec<(String, String)> {
     out
 }
 
-/// One value that an expression may have.
-#[derive(Debug, PartialEq, Eq)]
-pub(super) struct Way {
-    pub(super) value: String,
-    /// The condition it depends on, and whether the condition holds then.
-    pub(super) condition: Option<(String, bool)>,
-}
-
 /// Every value `expr` may have: both sides of `a || b`, of `c ? a : b` and of `a if c else b`.
-pub(super) fn ways(expr: &str) -> Vec<Way> {
+pub(super) fn ways(expr: &str) -> Vec<String> {
     let expr = without_outer_brackets(expr);
     let chars = top_level(expr);
     let at = |i: usize| chars.get(i).map(|(_, c)| *c);
-    let plain = |value: &str| Way {
-        value: value.trim().to_string(),
-        condition: None,
-    };
     // `c ? a : b`: the first `?` that is no `?.` or `??`, and the `:` that belongs to it.
     let question = (0..chars.len()).find(|&i| {
         at(i) == Some('?')
@@ -210,12 +198,9 @@ pub(super) fn ways(expr: &str) -> Vec<Way> {
             _ => false,
         });
         if let Some(colon) = colon {
-            let condition = &expr[..chars[q].0];
-            return branches(
-                condition,
-                &expr[chars[q].0 + 1..chars[colon].0],
-                &expr[chars[colon].0 + 1..],
-            );
+            let mut out = ways(&expr[chars[q].0 + 1..chars[colon].0]);
+            out.extend(ways(&expr[chars[colon].0 + 1..]));
+            return out;
         }
     }
     let word = |w: &str| {
@@ -226,7 +211,9 @@ pub(super) fn ways(expr: &str) -> Vec<Way> {
     };
     if let (Some(i), Some(e)) = (word(" if "), word(" else ")) {
         if i < e {
-            return branches(&expr[i + 4..e], &expr[..i], &expr[e + 6..]);
+            let mut out = ways(&expr[..i]);
+            out.extend(ways(&expr[e + 6..]));
+            return out;
         }
     }
     for (operator, keeps_left) in [
@@ -244,22 +231,9 @@ pub(super) fn ways(expr: &str) -> Vec<Way> {
             return out;
         }
     }
-    vec![plain(expr.split(" as ").next().unwrap_or(expr))]
-}
-
-fn branches(condition: &str, yes: &str, no: &str) -> Vec<Way> {
-    let mut out = Vec::new();
-    for (branch, holds) in [(yes, true), (no, false)] {
-        out.extend(ways(branch).into_iter().map(|way| {
-            Way {
-                condition: way
-                    .condition
-                    .or_else(|| Some((condition.trim().to_string(), holds))),
-                ..way
-            }
-        }));
-    }
-    out
+    let value = expr.split(" as ").next().unwrap_or(expr);
+    // `id!` only tells the compiler that there is a value.
+    vec![value.trim().trim_end_matches('!').to_string()]
 }
 
 /// `(a + b)` is `a + b`.
@@ -269,6 +243,15 @@ fn without_outer_brackets(s: &str) -> &str {
         s = s[1..s.len() - 1].trim();
     }
     s
+}
+
+/// Whether `s` opens a bracket that it does not close.
+pub(super) fn leaves_a_bracket_open(s: &str) -> bool {
+    let of = |brackets: [char; 3]| {
+        let chars = code_chars(s).into_iter();
+        chars.filter(|(_, c)| brackets.contains(c)).count()
+    };
+    of(['(', '[', '{']) > of([')', ']', '}'])
 }
 
 /// Where the bracket that opens `s` closes, outside strings.
@@ -314,15 +297,14 @@ mod tests {
 
     #[test]
     fn every_value_an_expression_may_have_is_listed() {
-        let values = |s: &str| -> Vec<String> { ways(s).into_iter().map(|w| w.value).collect() };
-        assert_eq!(values("a || b"), ["b", "a"]);
-        assert_eq!(values("(c ? a : b)"), ["a", "b"]);
-        assert_eq!(values("c ? a : d ? e : f"), ["a", "e", "f"]);
-        assert_eq!(values("a?.b ?? 'x || y'"), ["'x || y'", "a?.b"]);
-        assert_eq!(values("a if c else b"), ["a", "b"]);
-        assert_eq!(values("ok && a"), ["a"]);
+        assert_eq!(ways("a || b"), ["b", "a"]);
+        assert_eq!(ways("(c ? a : b)"), ["a", "b"]);
+        assert_eq!(ways("c ? a : d ? e : f"), ["a", "e", "f"]);
+        assert_eq!(ways("a?.b ?? 'x || y'"), ["'x || y'", "a?.b"]);
+        assert_eq!(ways("a if c else b"), ["a", "b"]);
+        assert_eq!(ways("ok && a"), ["a"]);
         assert_eq!(
-            values("q.replace(/[\\\"]/g, '') + r"),
+            ways("q.replace(/[\\\"]/g, '') + r"),
             ["q.replace(/[\\\"]/g, '') + r"]
         );
     }
