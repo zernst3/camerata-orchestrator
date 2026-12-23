@@ -305,7 +305,7 @@ fn violation(
     }
     if server {
         message.push_str(
-            " In this repository only server files read it, so nothing has leaked yet as far as the \
+            " Only server files read it here, so nothing has leaked yet as far as the \
              code shows. The first browser file that reads it ships the key to every visitor. Give \
              it a name without the client prefix now, and replace the key if a browser file read \
              it before.",

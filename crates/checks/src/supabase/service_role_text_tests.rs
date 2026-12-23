@@ -126,7 +126,7 @@ fn a_name_that_only_server_files_read_weighs_less_and_says_so() {
         let files = [(".env", env.as_str()), (path, read.as_str())];
         assert_eq!(said(&files), "high", "{path}");
         let message = &check(&files)[0].message;
-        assert!(message.contains("only server files read"), "{message}");
+        assert!(message.contains("Only server files read"), "{message}");
         assert!(!message.contains("already exposed"), "{message}");
     }
     let marked = format!("import 'server-only';\n{read}");
