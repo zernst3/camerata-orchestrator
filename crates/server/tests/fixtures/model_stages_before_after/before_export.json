@@ -2429,11 +2429,11 @@
             ],
             [
               "B",
-              "How many places a fix, a problem or a group covers."
+              "How many places a row covers, each line of a file once. On All problems and Needs a decision: the places found, accepted risks included. In the Fix plan, Tasks, How problems were grouped and the tickets file: the places to do, without what the reviewer, a baseline or a waiver accepted."
             ],
             [
               "C",
-              "Fix plan; All problems; How problems were grouped; the tickets file"
+              "Fix plan; Tasks; All problems; Needs a decision; How problems were grouped; the tickets file"
             ]
           ],
           [
@@ -2793,7 +2793,7 @@
             ],
             [
               "B",
-              "How many places depart from the convention."
+              "How many places depart from the convention: the places found that Where lists, and the ones a row counts without saying where. Accepted risks are included."
             ],
             [
               "C",
@@ -2891,7 +2891,7 @@
             ],
             [
               "B",
-              "What a rule found: how many places, or clean."
+              "What a rule found: how many places (accepted risks included) or clean."
             ],
             [
               "C",
@@ -7637,11 +7637,11 @@
             ],
             [
               "B",
-              "How many places a fix, a problem or a group covers."
+              "How many places a row covers, each line of a file once. On All problems and Needs a decision: the places found, accepted risks included. In the Fix plan, Tasks, How problems were grouped and the tickets file: the places to do, without what the reviewer, a baseline or a waiver accepted."
             ],
             [
               "C",
-              "Fix plan; All problems; How problems were grouped; the tickets file"
+              "Fix plan; Tasks; All problems; Needs a decision; How problems were grouped; the tickets file"
             ]
           ],
           [
@@ -8001,7 +8001,7 @@
             ],
             [
               "B",
-              "How many places depart from the convention."
+              "How many places depart from the convention: the places found that Where lists, and the ones a row counts without saying where. Accepted risks are included."
             ],
             [
               "C",
@@ -8099,7 +8099,7 @@
             ],
             [
               "B",
-              "What a rule found: how many places, or clean."
+              "What a rule found: how many places (accepted risks included) or clean."
             ],
             [
               "C",

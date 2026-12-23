@@ -275,11 +275,13 @@ pub struct FindingRow {
     /// keeps the ids as they were flagged.
     #[serde(skip)]
     absorbed_fits: std::collections::BTreeMap<String, String>,
-    /// The row's own place from the RAW finding (the `snippet` above is capped for the
-    /// workbook, which would tell a line-0 row apart from its own absorbed member wrongly).
-    /// Not exported.
+    /// Where the row is and what became of it, for [`crate::review_tree::place_list`]. Not
+    /// exported: `site_count` is its length.
     #[serde(skip)]
-    place: crate::onboard::SitePlace,
+    places: crate::review_tree::RowPlaces,
+    /// The places a departure stands for beyond those it names ("6 more places"). Not exported.
+    #[serde(skip)]
+    more_places: usize,
     /// Pass-1 W7 (C5): the total number of distinct evidence sites this row represents —
     /// its own `path:line` plus every absorbed `also_locations` entry. `1` for an un-merged
     /// row. The single number that makes "one row, N sites" impossible to misread as "one
@@ -406,6 +408,9 @@ struct DepRow {
     /// The row's facts for the versions its Fix states (#1609). Not exported: the Fix carries them.
     #[serde(skip)]
     upgrade_row: Option<crate::dep_upgrade_groups::UpgradeRow>,
+    /// As on [`FindingRow::places`]: the package in its lockfile. Not exported.
+    #[serde(skip)]
+    places: crate::review_tree::RowPlaces,
 }
 
 fn status_is_active(status: &String) -> bool {
@@ -546,6 +551,30 @@ fn partition_rows(
     partition_rows_for(reviewed, corpus, chosen_options, false)
 }
 
+/// `f` as [`crate::review_tree::place_list`] reads it. A suppressed advisory is accepted whatever
+/// its decision says; a suppressed problem follows its disposition, which already reads the status.
+fn row_places(
+    f: &crate::onboard::Finding,
+    ruled_out: bool,
+    disposition: Option<Disposition>,
+) -> crate::review_tree::RowPlaces {
+    use crate::review_tree::Standing;
+    let suppressed =
+        f.rule_id == DEP_AUDIT_RULE_ID && crate::finding_status::is_suppressed(&f.status);
+    crate::review_tree::RowPlaces {
+        at: f.places(),
+        standing: if f.kind.as_ref().is_some_and(FindingKind::is_informational) {
+            Standing::NoProblem
+        } else if ruled_out {
+            Standing::RuledOut
+        } else if suppressed || disposition.is_some_and(Disposition::is_accepted) {
+            Standing::Accepted
+        } else {
+            Standing::ToDo
+        },
+    }
+}
+
 /// [`partition_rows`] for a client package (`internal` false) or the operator's own (`internal`
 /// true, which adds the group reviewer's triage columns to every row).
 fn partition_rows_for(
@@ -568,9 +597,6 @@ fn partition_rows_for(
         corpus,
         chosen_options,
     );
-    crate::report_export::departures::count_the_open_ones(&mut report, |f| {
-        crate::report_export::ruled_out(dispositions, f)
-    });
     let report = &report;
     let ways_checked = crate::report_export::how_checked::ways_checked(report);
     // The engine's reasons to doubt each row: the operator's review aid, on an internal package
@@ -616,6 +642,7 @@ fn partition_rows_for(
                 row.accept();
             }
             dep_rows.push(DepRow {
+                places: row_places(f, false, disposition_kind),
                 package: f.snippet.clone(),
                 path: f.path.clone(),
                 facts: facts_index.facts(f),
@@ -766,6 +793,8 @@ fn partition_rows_for(
             (bucket, Some(disposition), label, String::new(), why_waiting)
         };
 
+        let places = row_places(f, is_fp, disposition_kind);
+
         // #488: the mappings of the rule the row counts under (the library rule a fit moved it
         // to), from the inspection's own rule snapshot.
         let framework_references = Some(crate::framework_refs::references_of_finding(f, corpus));
@@ -870,8 +899,11 @@ fn partition_rows_for(
             also_locations: f.also_locations.clone(),
             flagged_by: f.flagged_by.clone(),
             absorbed_fits: crate::rule_fit::absorbed_fits(f, &fits),
-            place: f.place(),
-            site_count: f.distinct_site_count(),
+            site_count: places.at.len(),
+            places,
+            // A row that names no file stands under no "Where": it is one place, or the ones it says.
+            more_places: crate::conventions::stands_for(f)
+                .saturating_sub(usize::from(!f.path.is_empty())),
             kind: camerata_api_types::audit::KindOnWire(f.kind.clone()),
             severity_adjustments: crate::severity_bounds::severity_adjustment_lines(f, corpus)
                 .join(" "),
@@ -915,6 +947,7 @@ fn partition_rows_for(
     });
     framework_references_switch(&mut rows);
 
+    restate_the_places_departing(&mut rows);
     (rows, dep_rows)
 }
 
@@ -1324,7 +1357,8 @@ fn build_site_rows<'a>(rows: &[&'a FindingRow], deps: &'a [DepRow]) -> Vec<SiteR
                 parent: SiteParent::Problem(row),
             });
         }
-        let split = crate::report_export::split_absorbed(row.place.clone(), &row.also_locations);
+        let split =
+            crate::report_export::split_absorbed(row.places.at[0].clone(), &row.also_locations);
         let absorbed = split
             .other_sites
             .into_iter()
@@ -1771,38 +1805,30 @@ fn rule_title(rule_id: &str, corpus: Option<&camerata_rules::RuleSet>) -> String
 /// no raw rule ids (each absorbed site's own rule identity travels in `json/inspection.json`'s
 /// `also_locations` entries, which is where a machine consumer reads it).
 fn site_locations(row: &FindingRow) -> Vec<String> {
-    let mut out = Vec::with_capacity(1 + row.also_locations.len());
-    if !row.path.is_empty() {
-        out.push(site_label(row.multi_repo, &row.repo, &row.path, row.line));
-    }
-    // A collapsed source that cited another line keeps that line (amendment A1).
-    for b in &row.flagged_by {
-        if b.path == row.path && b.line == row.line {
-            continue;
-        }
-        let label = site_label(row.multi_repo, &row.repo, &b.path, b.line);
-        if !out.contains(&label) {
-            out.push(label);
-        }
-    }
-    // Only members at a DIFFERENT place are sites; the rest are "also flagged" notes.
-    for l in
-        crate::report_export::split_absorbed(row.place.clone(), &row.also_locations).other_sites
-    {
-        // An absorbed site names its own repo, which can differ from the row's.
-        let repo = if l.repo.is_empty() {
-            &row.repo
-        } else {
-            &l.repo
-        };
-        let label = site_label(row.multi_repo, repo, &l.path, l.line);
-        if l.consequence {
-            out.push(format!("{label} (also affected)"));
-        } else {
-            out.push(label);
-        }
-    }
-    out
+    place_labels(&[row], &row.places.at)
+}
+
+/// `places` of `rows` as a cell prints them; a row with no file has none to print.
+fn place_labels(rows: &[&FindingRow], places: &[crate::onboard::SitePlace]) -> Vec<String> {
+    let affected: std::collections::HashSet<_> = rows
+        .iter()
+        .flat_map(|r| r.also_locations.iter().map(|l| (l, &r.places.at[0])))
+        .filter(|(l, _)| l.consequence)
+        .map(|(l, row)| l.place(row))
+        .collect();
+    let multi_repo = rows.iter().any(|r| r.multi_repo);
+    places
+        .iter()
+        .filter(|(_, path, ..)| !path.is_empty())
+        .map(|at| {
+            let label = site_label(multi_repo, &at.0, &at.1, at.2);
+            if affected.contains(at) {
+                format!("{label} (also affected)")
+            } else {
+                label
+            }
+        })
+        .collect()
 }
 
 /// One site as a cell prints it: `path:line`, and `repo/path:line` when the project has several
@@ -1818,7 +1844,7 @@ fn site_label(multi_repo: bool, repo: &str, path: &str, line: usize) -> String {
 /// The "Also flagged here as <headline> (<severity>)" notes of a row: members absorbed at a
 /// place already named, which are not other sites.
 fn flagged_here_notes(row: &FindingRow) -> Vec<String> {
-    crate::report_export::split_absorbed(row.place.clone(), &row.also_locations)
+    crate::report_export::split_absorbed(row.places.at[0].clone(), &row.also_locations)
         .same_place
         .into_iter()
         .map(|(l, at_own)| crate::report_export::flagged_sentence(l, at_own, None))
@@ -1845,11 +1871,8 @@ struct DeviationGroupRow {
     /// The convention the codebase itself predominantly follows, verbatim from the payload
     /// (authored corpus text, never model prose).
     convention_label: String,
-    /// NUMERATOR. The structured `deviating_sites` from the payload, without the places the
-    /// reviewer ruled out (`report_export::departures`), floored at the number of places this
-    /// workbook actually lists for the group — a group that is ON this sheet
-    /// because sites deviate can never render "0 deviating" (the C6 discipline: a check that
-    /// fired must never render clean).
+    /// NUMERATOR: the length of `locations` and the places the rows name beyond their own
+    /// ([`Departing::number`]). The number the run stored is not read (#1772).
     deviating_sites: usize,
     /// DENOMINATOR, or `None` when the producer could not count honestly. Rendered as an
     /// explicit "not counted", never as 0 and never fabricated.
@@ -1870,6 +1893,82 @@ struct DeviationGroupRow {
     /// Where the convention came from, as the payload states it. Not exported.
     #[serde(skip)]
     standard_source: Option<camerata_api_types::audit::StandardSource>,
+    /// What `deviating_sites` counts, for the PDF's sum over several rules. Not exported.
+    #[serde(skip)]
+    departing: Departing,
+}
+
+/// Where a rule is departed from: the list "found" of its departures, and how many more places its
+/// rows name without saying where.
+#[derive(Default)]
+struct Departing {
+    places: Vec<crate::onboard::SitePlace>,
+    more: usize,
+}
+
+impl Departing {
+    fn of(group: &[&FindingRow]) -> Self {
+        use crate::review_tree::{place_list, Listed};
+        let mut places = place_list(group.iter().map(|r| &r.places), Listed::Found);
+        // A row with no file is in `more`.
+        places.retain(|(_, path, ..)| !path.is_empty());
+        Self {
+            places,
+            more: group.iter().map(|r| r.more_places).sum(),
+        }
+    }
+
+    /// Several rules as one: a line that departs from two conventions is one place.
+    fn of_all<'a>(all: impl Iterator<Item = &'a Self> + Clone) -> Self {
+        Self {
+            places: crate::review_tree::distinct_places(
+                all.clone().flat_map(|d| d.places.iter().cloned()),
+            ),
+            more: all.map(|d| d.more).sum(),
+        }
+    }
+
+    fn number(&self) -> usize {
+        self.places.len() + self.more
+    }
+}
+
+/// The open departures among `rows` by rule and, in a project of several repos, by service: the
+/// counts in the payload are per assessed service, and one service's convention is not another's.
+fn departures_by_rule<'a>(
+    rows: impl IntoIterator<Item = &'a FindingRow>,
+) -> BTreeMap<(String, String), Vec<&'a FindingRow>> {
+    let mut by_rule: BTreeMap<_, Vec<&FindingRow>> = BTreeMap::new();
+    for row in rows {
+        if !row.is_fp && matches!(row.kind.0, Some(FindingKind::Deviation(_))) {
+            by_rule.entry(departs_from(row)).or_default().push(row);
+        }
+    }
+    by_rule
+}
+
+/// The rule and service of a departure, as [`departures_by_rule`] groups it.
+fn departs_from(row: &FindingRow) -> (String, String) {
+    let repo = if row.multi_repo {
+        row.repo.as_str()
+    } else {
+        ""
+    };
+    (row.rule_id.clone(), repo.to_string())
+}
+
+/// Put the number of places that depart on every departure, for the machine files that repeat it.
+fn restate_the_places_departing(rows: &mut [FindingRow]) {
+    let numbers: BTreeMap<_, usize> = departures_by_rule(rows.iter())
+        .into_iter()
+        .map(|(rule, group)| (rule, Departing::of(&group).number()))
+        .collect();
+    for row in rows {
+        let rule = departs_from(row);
+        if let Some(FindingKind::Deviation(d)) = &mut row.kind.0 {
+            d.deviating_sites = numbers.get(&rule).copied().unwrap_or(0);
+        }
+    }
 }
 
 /// Group the Deviation rows by rule into the `Deviations` sheet's rows. Sorted worst-severity
@@ -1878,27 +1977,9 @@ fn build_deviation_groups(
     rows: &[&FindingRow],
     corpus: Option<&camerata_rules::RuleSet>,
 ) -> Vec<DeviationGroupRow> {
-    // One group per rule and, in a project of several repos, per service: the counts in the
-    // payload are per assessed service, and one service's convention is not another's.
-    let mut by_rule: BTreeMap<(String, String), Vec<&FindingRow>> = BTreeMap::new();
-    for row in rows {
-        if matches!(row.kind.0, Some(FindingKind::Deviation(_))) {
-            let repo = if row.multi_repo {
-                row.repo.clone()
-            } else {
-                String::new()
-            };
-            by_rule
-                .entry((row.rule_id.clone(), repo))
-                .or_default()
-                .push(row);
-        }
-    }
-
-    let mut out: Vec<DeviationGroupRow> = by_rule
+    let mut out: Vec<DeviationGroupRow> = departures_by_rule(rows.iter().copied())
         .into_iter()
         .map(|((rule_id, repo), group)| {
-            let mut declared_numerator = 0usize;
             let mut assessed_sites: Option<usize> = None;
             let mut convention_label = String::new();
             let mut source = None;
@@ -1911,7 +1992,6 @@ fn build_deviation_groups(
                     if differs.is_none() {
                         differs = d.differs_from_default.clone();
                     }
-                    declared_numerator = declared_numerator.max(d.deviating_sites);
                     if assessed_sites.is_none() {
                         assessed_sites = d.assessed_sites;
                     }
@@ -1920,13 +2000,8 @@ fn build_deviation_groups(
                     }
                 }
             }
-            // Two departures on one line are one place, listed once.
-            let mut seen = std::collections::HashSet::new();
-            let locations: Vec<String> = group
-                .iter()
-                .flat_map(|r| site_locations(r))
-                .filter(|at| seen.insert(at.clone()))
-                .collect();
+            let departing = Departing::of(&group);
+            let locations = place_labels(&group, &departing.places);
             let worst_severity = worst_severity_label(&group);
             let recommended_fix = group.iter().find_map(|r| r.fix.clone()).unwrap_or_default();
             let fix_type = if recommended_fix.is_empty() {
@@ -1934,7 +2009,7 @@ fn build_deviation_groups(
             } else {
                 crate::report_export::STANDARD_FIX_LABEL.to_string()
             };
-            let deviating_sites = declared_numerator.max(locations.len());
+            let deviating_sites = departing.number();
             let note = standard_note(
                 source,
                 &convention_label,
@@ -1946,6 +2021,7 @@ fn build_deviation_groups(
             DeviationGroupRow {
                 standard_note: note,
                 standard_source: source,
+                departing,
                 repo,
                 category: group[0].category.clone(),
                 rule_title: rule_title(&rule_id, corpus),
@@ -2124,7 +2200,7 @@ pub(crate) fn pdf_conventions_of(
         if group.is_empty() {
             return String::new();
         }
-        let places: usize = group.iter().map(|d| d.deviating_sites).sum();
+        let places = Departing::of_all(group.iter().map(|d| &d.departing)).number();
         format!(
             "{} from {from}, in {} ({}).",
             word(group.len(), "departure", "departures"),
@@ -2936,7 +3012,12 @@ pub fn build_workbook_with_counts(
     let source_total = site_rows.len();
     tables.extend(source_tables);
     tables.push(review_sheets::decisions_table(&decision_rows));
-    tables.push(review_sheets::grouped_table(&tree_nodes, opts.internal));
+    tables.push(review_sheets::grouped_table(
+        &tree_nodes,
+        &rows,
+        &dep_rows,
+        opts.internal,
+    ));
 
     // What Start here says each sheet holds.
     let mut counts: Vec<(String, usize)> = vec![
@@ -3641,6 +3722,7 @@ mod tests {
     mod dependency_via_fix;
     mod export_scale;
     mod fix_fold_scale;
+    mod places_departing;
     mod related_citation;
 
     fn finding(rule_id: &str, path: &str, line: usize, severity: &str) -> Finding {
@@ -4885,10 +4967,13 @@ mod tests {
             ConventionObservedKind, DeviationKind, FindingKind, NoConventionKind, NotAssessedKind,
             NotAssessedReason, ObservedOptionUsage,
         };
+        // Two places: the number of departures is counted from the rows (#1772).
+        let mut departs = finding("ARCH-API-VERSIONING-1", "b.rs", 2, "medium");
+        departs.also_locations.push(also_departs());
         let rows = vec![
             kinded(finding("SEC-1", "a.rs", 1, "critical"), FindingKind::Defect),
             kinded(
-                finding("ARCH-API-VERSIONING-1", "b.rs", 2, "medium"),
+                departs,
                 FindingKind::Deviation(DeviationKind {
                     deviating_sites: 2,
                     assessed_sites: Some(47),
@@ -7046,6 +7131,12 @@ mod tests {
     // a sheet writer that early-returns, or a row routed to no sheet at all, must fail here
     // and not in a client's hands.
 
+    /// The second place of a departure from URI-versioned endpoints.
+    fn also_departs() -> crate::onboard::MergedLocation {
+        let (repo, path) = ("owner/repo", "src/api/teams.rs");
+        crate::onboard::MergedLocation::site(repo, path, 9, "ARCH-API-VERSIONING-1", "x", false)
+    }
+
     /// A fixture carrying ALL FIVE kinds plus a legacy (kind-less) row — the only shape that
     /// can exercise the partition. Headlines are distinct per rule so a per-row presence
     /// check is meaningful.
@@ -7054,13 +7145,16 @@ mod tests {
             ConventionObservedKind, DeviationKind, FindingKind, NoConventionKind, NotAssessedKind,
             NotAssessedReason, ObservedOptionUsage,
         };
+        // Two places: the number of departures is counted from the rows (#1772).
+        let mut departs = finding("ARCH-API-VERSIONING-1", "src/api/users.rs", 4, "medium");
+        departs.also_locations.push(also_departs());
         vec![
             kinded(
                 finding("SEC-INJECTION-1", "src/orders.rs", 10, "critical"),
                 FindingKind::Defect,
             ),
             kinded(
-                finding("ARCH-API-VERSIONING-1", "src/api/users.rs", 4, "medium"),
+                departs,
                 FindingKind::Deviation(DeviationKind {
                     deviating_sites: 2,
                     assessed_sites: Some(47),
@@ -7279,7 +7373,7 @@ mod tests {
     #[test]
     fn req_pass3_deviation_without_a_denominator_says_not_counted_never_zero() {
         use camerata_api_types::audit::{DeviationKind, FindingKind};
-        let dev = kinded(
+        let mut dev = kinded(
             finding("ARCH-API-VERSIONING-1", "src/api/users.rs", 4, "medium"),
             FindingKind::Deviation(DeviationKind {
                 deviating_sites: 2,
@@ -7291,6 +7385,7 @@ mod tests {
                 following_sites: None,
             }),
         );
+        dev.also_locations.push(also_departs());
         let report = report_with(vec![dev], vec![]);
         let bytes = build_workbook(
             &crate::report_export::ReviewedReport::unreviewed(

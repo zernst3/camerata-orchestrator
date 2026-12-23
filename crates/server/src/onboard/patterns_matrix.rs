@@ -26,12 +26,13 @@
 //! one headline per violated cell, never code, and [`keep_valid_themes`] drops any theme that
 //! cites a rule or service the matrix does not hold.
 
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet};
 
 use camerata_api_types::audit::FindingKind;
 use serde::{Deserialize, Serialize};
 
-use super::{Finding, ScanReport, SitePlace};
+use super::{Finding, MergedLocation, ScanReport, SitePlace};
+use crate::review_tree::{place_list, Listed, RowPlaces, Standing};
 use crate::scan_ledger::{CellState, RuleLedgerEntry};
 
 /// The sentence every pattern row is introduced with. Fixed wording: it states a difference and
@@ -126,15 +127,22 @@ fn is_violation(kind: Option<&FindingKind>) -> bool {
 /// What the rows of a rule hold, in one repo or in all of them ([`RuleRows::look`]).
 #[derive(Default)]
 struct Seen {
-    /// The places with an open problem. Two problems on one line are one place, as on the All
-    /// problems sheet and in the tickets.
-    places: HashSet<SitePlace>,
+    /// Where each row names a problem of the rule, for [`place_list`].
+    rows: Vec<RowPlaces>,
     /// The code answers the rule in several ways and none is its convention. No place has a
     /// problem, and it is not clean either.
     no_single_way: bool,
     convention: bool,
     not_assessed: bool,
     ruled_out: bool,
+}
+
+impl Seen {
+    /// The length of the list "found". A rule has no other: whether a risk was accepted is not
+    /// asked here, and the list would hold it either way.
+    fn places(&self) -> usize {
+        place_list(&self.rows, Listed::Found).len()
+    }
 }
 
 /// Whether the row itself stands under `rule_id`: its own rule id, or the rule node the review
@@ -272,11 +280,10 @@ impl<'a> RuleRows<'a> {
         }
     }
 
-    /// The one count of the places where the rule has an open problem, over every repo. Every
-    /// number of places that is printed for a rule comes from here or from [`Self::cell`], which
-    /// counts the same places repo by repo (#1772).
+    /// How many places the rule was found in, over every repo: the length of its list "found"
+    /// ([`place_list`]). [`Self::cell`] says it of one repo.
     pub(crate) fn places(&self) -> usize {
-        self.look(None).places.len()
+        self.look(None).places()
     }
 
     /// What the rows say of `repo`, or of every repo.
@@ -291,24 +298,32 @@ impl<'a> RuleRows<'a> {
                 in_repo && !own && !flagged && f.also_matches.iter().any(|m| self.names(m));
             // A site of the row's own rule in the row's own service is the row's place; any other
             // rule's or service's site merged into the row is a problem of its own.
-            let (other, same): (Vec<_>, Vec<_>) = f
-                .also_locations
-                .iter()
-                .filter(|l| here(&l.repo) && self.names(&l.rule_id))
-                .partition(|l| is_other_rules_place(f, &l.repo, &l.rule_id));
-            seen.places.extend(other.iter().map(|l| l.place()));
+            let of_rule = |l: &MergedLocation| here(&l.repo) && self.names(&l.rule_id);
+            let is_other = |l: &MergedLocation| is_other_rules_place(f, &l.repo, &l.rule_id);
+            let is_same = |l: &MergedLocation| of_rule(l) && !is_other(l);
+            let own_place = f.place();
+            let merged = |which: &dyn Fn(&MergedLocation) -> bool| -> Vec<SitePlace> {
+                let sites = f.also_locations.iter().filter(|l| which(l));
+                sites.map(|l| l.place(&own_place)).collect()
+            };
+            let mut at = merged(&|l| of_rule(l) && is_other(l));
+            if also_matched {
+                at.push(own_place.clone());
+            }
             // A ruling clears the row, its own rule's sites merged into it and the sources
             // collapsed into it (the same site). It does not rule out another rule's problem that
             // a merge happened to put on the row: that stays open until it is ruled on itself.
-            if *ruled {
-                seen.ruled_out |= own || flagged || !same.is_empty();
-                if also_matched {
-                    seen.places.insert(f.place());
-                }
-                continue;
-            }
             let problem = is_violation(f.kind.as_ref());
-            if own {
+            if *ruled {
+                seen.ruled_out |= own || flagged || f.also_locations.iter().any(is_same);
+            } else if (own && problem) || flagged {
+                // At every place the row names for the rule: the lines its sources cite, and the
+                // sites of the rule folded into it.
+                at.extend(f.places_with(|l| problem && is_same(l)));
+            } else if problem {
+                at.extend(merged(&is_same));
+            }
+            if own && !ruled {
                 match f.kind.as_ref() {
                     Some(FindingKind::ConventionObserved(_)) => seen.convention = true,
                     Some(FindingKind::NoConvention(_)) => seen.no_single_way = true,
@@ -316,14 +331,10 @@ impl<'a> RuleRows<'a> {
                     _ => {}
                 }
             }
-            if (own && problem) || flagged || also_matched {
-                seen.places.insert(f.place());
-            }
-            // What was folded into a row that names no problem names none either: only rows of
-            // the same rule and kind are.
-            if problem {
-                seen.places.extend(same.iter().map(|l| l.place()));
-            }
+            seen.rows.push(RowPlaces {
+                at,
+                standing: Standing::ToDo,
+            });
         }
         seen
     }
@@ -346,17 +357,17 @@ impl<'a> RuleRows<'a> {
     /// counted first and any open one makes the cell violated.
     pub(crate) fn cell(&self, report: &ScanReport, repo: &str) -> CellState {
         let entry = self.entry(report, repo);
+        let seen = self.look(Some(repo));
+        let sites = seen.places();
         let Seen {
-            places,
             no_single_way,
             convention: convention_seen,
             not_assessed,
             ruled_out: ruled_out_seen,
-        } = self.look(Some(repo));
-        if !places.is_empty() || no_single_way {
-            return CellState::Violated {
-                sites: places.len(),
-            };
+            ..
+        } = seen;
+        if sites > 0 || no_single_way {
+            return CellState::Violated { sites };
         }
         let not_completed = || CellState::NotReviewed {
             reason: "the check could not be completed on this service".to_string(),

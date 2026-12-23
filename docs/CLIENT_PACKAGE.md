@@ -81,12 +81,12 @@ The sheets are in reading order and in four colour groups. Every table has its h
 5. **All problems.** Every problem once, at the place it was seen, with every rule it breaks, what to do there and the code seen. Sorted by fix order so the places of one fix sit together. When the rule of a problem relates to a published framework item (an article of the EU AI Act, a subcategory of the NIST AI RMF and so on), a Framework references column after Standard cited names each item, one per line, as "EU AI Act, Article 50 (relates to)", so the client can filter for one item; an unmapped problem's cell is empty. The disclaimer sits in a row above the header: "These references name the published framework items each finding relates to. They are material for your own review and say nothing about whether your product or organization follows any framework." A package with no reference has neither the column nor the row.
 6. **Needs a decision.** The problems a reviewer must rule on before the client acts, each with why it is waiting.
 7. **Your conventions.** What the code already does consistently, and where it has no single habit.
-8. **Departures.** Where the code departs from a convention it mostly follows. A place the reviewer ruled out is on the Ruled out sheet and is taken off the number of places here, in the sentence beside it, in the PDF and in the machine files.
+8. **Departures.** Where the code departs from a convention it mostly follows. Places departing is the number of places under Where, and of the places a row counts without saying where. A place the reviewer ruled out is on the Ruled out sheet and is in no number here, in the sentence beside it, in the PDF or in the machine files.
 9. **Dependencies.** Known vulnerabilities in the packages the code depends on, with the version that fixes each, the package's dependency scope (Production, Development or Unknown) and why its severity changed.
 
 **What we checked (gray tabs)**
 
-10. **Rules checked.** Every rule the inspection set out to check and what came of it. Clean means the rule ran on everything it applies to and found nothing. A rule that did not run, or ran on part of the code, says so and is on Not checked with the reason. A rule with no file to look at says there was nothing to check. "Found N places" counts the places with a problem, each once; a convention the code follows and a file that was not read are none.
+10. **Rules checked.** Every rule the inspection set out to check and what came of it. Clean means the rule ran on everything it applies to and found nothing. A rule that did not run, or ran on part of the code, says so and is on Not checked with the reason. A rule with no file to look at says there was nothing to check. "Found N places" counts the places with a problem, each once, accepted risks included; a convention the code follows and a file that was not read are none.
 11. **Framework items.** Only in a package where a problem relates to a published framework item: one row for each such item (Framework, Reference, Title, Relation), with how many problems relate to it and their Row ids on All problems. A problem counts once; a ruled-out problem does not count. An item no problem relates to is not listed, so the sheet says nothing about the rest of a framework. The disclaimer and the limits note sit in two rows above the header. The Glossary defines Framework references and Framework items in such a package only.
 12. **Patterns across services.** Only in a project of several repos: how each service follows each rule. An observation with no severity, in no count.
 13. **Ruled out.** What was looked at and is not a problem, with the reason.
@@ -96,7 +96,7 @@ The sheets are in reading order and in four colour groups. Every table has its h
 
 15. **All source rows.** The raw record: every row the engine produced, including the source rows behind a merged problem. It is the one sheet where a problem can be listed more than once.
 16. **Reviewer decisions.** Every decision a reviewer recorded.
-17. **How problems were grouped.** How problems were gathered into areas, rules, rule groups and fixes, with the counts at each step. Places is the count of the other sheets: every place with an open problem once, so two problems on one line are one place. A convention that is followed, a file that was not read and a place the reviewer ruled out are not in it; Ruled out counts those the reviewer ruled out.
+17. **How problems were grouped.** How problems were gathered into areas, rules, rule groups and fixes, with the counts at each step. Places is the number of places to do, as in the Fix plan and the tickets: each once, so two problems on one line are one place, and without the risks that were accepted. A convention that is followed, a file that was not read and a place the reviewer ruled out are not in it; Ruled out counts those the reviewer ruled out.
 
 Every other sheet shows a problem once.
 
@@ -283,7 +283,7 @@ To regenerate it: `UPDATE_CLIENT_PACKAGE_DOC=1 cargo test -p camerata-server cli
 | Parent group id | The Group id of the group this one sits under. | How problems were grouped |
 | Inherited from | The id of the group decision a decision for one place was written by. | Reviewer decisions |
 | Order | The place of a fix in the plan: 1 is the first to do. | Fix plan |
-| Places | How many places a fix, a problem or a group covers. | Fix plan; All problems; How problems were grouped; the tickets file |
+| Places | How many places a row covers, each line of a file once. On All problems and Needs a decision: the places found, accepted risks included. In the Fix plan, Tasks, How problems were grouped and the tickets file: the places to do, without what the reviewer, a baseline or a waiver accepted. | Fix plan; Tasks; All problems; Needs a decision; How problems were grouped; the tickets file |
 | Place list | The places a ticket names, one to a line: the file and line of each. Only in the tickets file. | The tickets file |
 | Rules | The rules a fix or a problem breaks, by name. | Fix plan; All problems |
 | Areas | The areas a fix touches. | Fix plan |
@@ -309,7 +309,7 @@ To regenerate it: `UPDATE_CLIENT_PACKAGE_DOC=1 cargo test -p camerata-server cli
 | Places looked at | How many places we looked at to see the convention. | Your conventions |
 | More detail | The longer explanation behind a row. | All problems; Your conventions; Not checked |
 | Where the convention came from | Whether your code follows the convention or the reviewer set it, with the number of places that depart. | Departures |
-| Places departing | How many places depart from the convention. | Departures |
+| Places departing | How many places depart from the convention: the places found that Where lists, and the ones a row counts without saying where. Accepted risks are included. | Departures |
 | Places checked | How many places we checked against the convention. | Departures |
 | Worst severity | The highest severity among the departing places. | Departures |
 | Where | The places that depart, up to a limit. All of them are on All source rows. | Departures |
@@ -317,7 +317,7 @@ To regenerate it: `UPDATE_CLIENT_PACKAGE_DOC=1 cargo test -p camerata-server cli
 | Advisory | The published description of the vulnerability. | Dependencies |
 | Dependency scope | Whether a package ships to production (Production), is used only to build, test or lint (Development) or cannot be told (Unknown). | Dependencies |
 | Fixed in | The first version of the package that has the patch. | Dependencies |
-| Result | What a rule found: how many places, or clean. | Rules checked |
+| Result | What a rule found: how many places (accepted risks included) or clean. | Rules checked |
 | How we checked | What ran for the rule in this inspection: Deterministic, Tool, Model-reviewed or several of them. Deterministic, Model-reviewed means that a fixed check and a model both worked on it: each looked for problems, or the check found the candidates and a model decides which of them are real. Not checked when nothing ran. Not recorded when an older inspection did not keep it. | Rules checked |
 | Alternative applied | For a rule with several accepted ways to do a thing, the way we judged your code against. | Rules checked |
 | Evidence for it | The file and line that showed which alternative your code uses. | Rules checked |

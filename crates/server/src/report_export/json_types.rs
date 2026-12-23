@@ -973,7 +973,7 @@ pub(crate) fn split_absorbed<'a>(
         same_place: Vec::new(),
     };
     for l in locs {
-        let place = l.place();
+        let place = l.place(&own);
         if seen.insert(place.clone()) {
             split.other_sites.push(l);
         } else {

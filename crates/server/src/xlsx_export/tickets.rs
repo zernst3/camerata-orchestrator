@@ -118,7 +118,7 @@ fn ticket_row(g: &FixFacts) -> [String; 9] {
         .iter()
         .map(|r| {
             // A rule the corpus lacks already carries its id beside its name.
-            let mut line = format!("- {}", r.line(g.to_do_places));
+            let mut line = format!("- {}", r.line(g.to_do_places.len()));
             if r.known {
                 line.push_str(&format!(" ({})", r.rule_id));
             }
@@ -148,12 +148,11 @@ fn ticket_row(g: &FixFacts) -> [String; 9] {
     description.push(v::ticket_covers_line(
         g.is_dependency,
         g.covers_advisories,
-        g.to_do_places,
+        g.to_do_places.len(),
     ));
     description.push(format!(
-        "{} {}, listed as rows below and on the {} sheet (filter {} = {}).",
-        g.to_do_places,
-        v::places_word(g.to_do_places),
+        "{}, listed as rows below and on the {} sheet (filter {} = {}).",
+        v::places_count(g.to_do_places.len()),
         v::ALL_PROBLEMS,
         v::H_FIX_ID,
         g.id
@@ -171,23 +170,12 @@ fn ticket_row(g: &FixFacts) -> [String; 9] {
             labels.push(category);
         }
     }
-    let shown: Vec<String> = g
-        .to_do
-        .iter()
-        .take(INLINE_SITES)
-        .map(|s| {
-            if s.line > 0 {
-                format!("{}:{}", s.path, s.line)
-            } else {
-                s.path.clone()
-            }
-        })
-        .collect();
-    let mut sites = shown.join("\n");
-    if g.to_do.len() > INLINE_SITES {
+    // The list itself, so it is as long as Places says.
+    let mut sites = place_lines(&g.to_do_places, false);
+    if g.to_do_places.len() > INLINE_SITES {
         sites.push_str(&format!(
-            "\nand {} more rows, see the {} sheet, filter {} = {}",
-            g.to_do.len() - INLINE_SITES,
+            "\nand {} more places, see the {} sheet, filter {} = {}",
+            g.to_do_places.len() - INLINE_SITES,
             v::ALL_PROBLEMS,
             v::H_FIX_ID,
             g.id
@@ -198,39 +186,41 @@ fn ticket_row(g: &FixFacts) -> [String; 9] {
         description.join("\n\n"),
         priority_of(&g.severity).to_string(),
         labels.join(","),
-        estimate_of(&g.effort, g.to_do_places),
+        estimate_of(&g.effort, g.to_do_places.len()),
         g.id.clone(),
         g.id.clone(),
-        g.to_do_places.to_string(),
+        g.to_do_places.len().to_string(),
         sites,
     ]
 }
 
-fn site_line(s: &super::subgroups::SiteFact) -> String {
-    if s.line > 0 {
-        format!("{}:{}", s.path, s.line)
-    } else {
-        s.path.clone()
-    }
+/// The first places of a list, one per line.
+fn place_lines(places: &[crate::onboard::SitePlace], with_repo: bool) -> String {
+    let shown: Vec<String> = places
+        .iter()
+        .take(INLINE_SITES)
+        .map(|at| super::subgroups::place_label(at, with_repo))
+        .collect();
+    shown.join("\n")
 }
 
 /// The Estimate of a ticket of several Fixes: the true total. Each Fix that has an estimate counts
 /// its per-place band once for every place of it, and the total is stated for those places and
 /// Fixes, with the Fixes that have no estimate counted apart.
 fn total_estimate(fixes: &[&FixFacts]) -> String {
-    let (mut low, mut high, mut estimated, mut places) = (0u32, 0u32, 0, 0);
+    let (mut low, mut high, mut estimated, mut places) = (0u32, 0u32, 0, Vec::new());
     for g in fixes {
         if let (Some((lo, hi)), _) = crate::report_export::effort_hours_bounds(Some(&g.effort)) {
-            let n = g.to_do_places.max(1);
+            let n = g.to_do_places.len().max(1);
             low += lo * n as u32;
             high += hi * n as u32;
-            places += n;
+            places.extend(g.to_do_places.iter().cloned());
             estimated += 1;
         }
     }
     v::task_estimate(
         (estimated > 0).then_some((low, high)),
-        places,
+        crate::review_tree::distinct_places(places).len(),
         estimated,
         fixes.len() - estimated,
     )
@@ -268,7 +258,7 @@ fn task_ticket_row(task: &TaskFacts, plan: &[&FixFacts]) -> [String; 9] {
             };
             let mut line = format!(
                 "- {}, {}",
-                v::task_fix_line(&repo, &g.label, &g.id, &g.severity, g.to_do_places),
+                v::task_fix_line(&repo, &g.label, &g.id, &g.severity, g.to_do_places.len()),
                 v::fix_class_label(g.class)
             );
             // The Fix's own instruction, under the Fix: it is this Fix's, not the Task's.
@@ -310,7 +300,7 @@ fn task_ticket_row(task: &TaskFacts, plan: &[&FixFacts]) -> [String; 9] {
     for repo in task.repos.iter().filter(|r| !r.is_empty()) {
         description.push(v::repository_line(repo));
     }
-    description.push(v::task_places_line(task.places));
+    description.push(v::task_places_line(task.places.len()));
     let mut labels = vec!["camerata".to_string()];
     if let super::tasks::TaskKind::Lint { tool, .. } = &task.kind {
         labels.push(label_part(tool));
@@ -323,28 +313,11 @@ fn task_ticket_row(task: &TaskFacts, plan: &[&FixFacts]) -> [String; 9] {
             }
         }
     }
-    let all: Vec<String> = fixes
-        .iter()
-        .flat_map(|g| {
-            g.to_do.iter().map(move |s| {
-                if several_repos && !s.repo.is_empty() {
-                    format!("{}/{}", s.repo, site_line(s))
-                } else {
-                    site_line(s)
-                }
-            })
-        })
-        .collect();
-    let mut sites = all
-        .iter()
-        .take(INLINE_SITES)
-        .cloned()
-        .collect::<Vec<_>>()
-        .join("\n");
-    if all.len() > INLINE_SITES {
+    let mut sites = place_lines(&task.places, several_repos);
+    if task.places.len() > INLINE_SITES {
         sites.push_str(&format!(
             "\n{}",
-            v::task_more_places(all.len() - INLINE_SITES)
+            v::task_more_places(task.places.len() - INLINE_SITES)
         ));
     }
     [
@@ -359,7 +332,7 @@ fn task_ticket_row(task: &TaskFacts, plan: &[&FixFacts]) -> [String; 9] {
             .map(|g| g.id.as_str())
             .collect::<Vec<_>>()
             .join("\n"),
-        task.places.to_string(),
+        task.places.len().to_string(),
         sites,
     ]
 }

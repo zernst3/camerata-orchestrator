@@ -457,6 +457,17 @@ pub(crate) enum Disposition {
     WaivedInline,
 }
 
+impl Disposition {
+    /// THE words for "accepted": the reviewer, a baseline record or a waiver took the risk, so
+    /// there is nothing left to fix. A place that waits for a decision is still to do.
+    pub(crate) fn is_accepted(self) -> bool {
+        matches!(
+            self,
+            Self::Ignored | Self::BaselineAccepted | Self::WaivedInline
+        )
+    }
+}
+
 /// Classify one finding's effective disposition: `Finding.status` (baseline suppression,
 /// a durable PRIOR decision) takes priority over an absent client disposition; an explicit
 /// THIS-SESSION disposition from the client always wins over the status default, because it
@@ -1346,7 +1357,7 @@ pub fn build_report_json_with_counts(
                     severity_adjustments: crate::severity_bounds::severity_adjustment_lines(
                         f, corpus,
                     ),
-                    site_count: f.distinct_site_count(),
+                    site_count: f.places().len(),
                     reviewer_edited: overlay::is_reviewer_edited(f),
                     edit_ids: overlay::edit_ids_of(f),
                     kind: camerata_api_types::audit::KindOnWire(f.kind.clone()),
@@ -2320,10 +2331,9 @@ pub fn build_report_json_with_counts(
     // The PDF is a summary at every size: it lists no place, no card and no table of problems.
     // The matrix and the curated and held groups stay in the data for the release gate's dataset
     // checks, but `render_data_json` leaves them out of what the template reads.
-    let site_total: usize = code_findings
-        .iter()
-        .map(|(f, _, _, _)| f.distinct_site_count())
-        .sum();
+    let site_total =
+        crate::review_tree::distinct_places(code_findings.iter().flat_map(|(f, ..)| f.places()))
+            .len();
     let escalation_cap = PDF_MAX_SERIOUS_PROBLEMS;
     let any_open_entry = escalated_items
         .iter()
@@ -3196,7 +3206,6 @@ async fn run_typst_within(
 }
 
 pub mod coverage_gaps;
-pub(crate) mod departures;
 pub(crate) mod fix_text;
 mod foreign_key_tables;
 pub(crate) mod heading_fix;

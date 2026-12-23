@@ -566,38 +566,31 @@ impl MergedLocation {
         self
     }
 
-    /// Where this site is, for counting distinct places.
-    pub fn place(&self) -> SitePlace {
-        site_place(
-            &self.repo,
-            &self.path,
-            self.line,
-            &self.snippet,
-            &site_identity(&self.rule_id, &self.headline),
-        )
+    /// Where this site is, beside the place of the row that carries it: at the row's own file and
+    /// line it is the row's place. One that names no repo is in the row's.
+    pub fn place(&self, row: &SitePlace) -> SitePlace {
+        let repo = if self.repo.is_empty() {
+            &row.0
+        } else {
+            &self.repo
+        };
+        if (repo, &self.path, self.line) == (&row.0, &row.1, row.2) {
+            return row.clone();
+        }
+        site_place(repo, &self.path, self.line, &self.rule_id, &self.snippet)
     }
 }
 
-/// The identity of a place in the code: repo, path and line. A finding with no line (0) has no
-/// place of its own beyond the file, so its snippet tells two apart, and with no snippet either
-/// its own identity (rule id and headline) does.
+/// A place in the code, told apart by the one key ([`crate::review_tree::place_key`]): repo, path
+/// and line, and for a problem about a whole file (line 0) its rule and package.
 pub type SitePlace = (String, String, usize, String);
 
-/// A finding's own identity for telling two apart when neither a line nor a snippet does.
-pub fn site_identity(rule_id: &str, headline: &str) -> String {
-    format!("{rule_id}|{}", headline.trim())
-}
-
-/// See [`SitePlace`]. `identity` is [`site_identity`] of the finding.
-pub fn site_place(repo: &str, path: &str, line: usize, snippet: &str, identity: &str) -> SitePlace {
-    let discriminator = if line != 0 {
-        String::new()
-    } else if snippet.trim().is_empty() {
-        identity.to_string()
-    } else {
-        snippet.trim().to_string()
-    };
-    (repo.to_string(), path.to_string(), line, discriminator)
+/// See [`SitePlace`].
+pub fn site_place(repo: &str, path: &str, line: usize, rule_id: &str, snippet: &str) -> SitePlace {
+    let subject = crate::review_tree::place_subject_of(rule_id, line, snippet);
+    let (repo, path, line, rule) =
+        crate::review_tree::place_key(repo, path, line, rule_id, subject);
+    (repo.to_string(), path.to_string(), line, rule.into_owned())
 }
 
 impl Finding {
@@ -607,31 +600,32 @@ impl Finding {
             &self.repo,
             &self.path,
             self.line,
+            &self.rule_id,
             &self.snippet,
-            &site_identity(&self.rule_id, &crate::ai_audit::finding_headline(self)),
         )
     }
 
-    /// How many DISTINCT places this row stands for: its own plus every absorbed site at a
-    /// different place. A member absorbed at the row's own line is the same place, not another
-    /// site, and reads as "also flagged here".
-    pub fn distinct_site_count(&self) -> usize {
-        let mut seen: std::collections::HashSet<SitePlace> = std::collections::HashSet::new();
-        seen.insert(self.place());
-        for l in &self.also_locations {
-            seen.insert(l.place());
-        }
-        // A source collapsed into this row that cited another line is another place.
-        for b in &self.flagged_by {
-            seen.insert(site_place(
-                &self.repo,
-                &b.path,
-                b.line,
-                &self.snippet,
-                &site_identity(&b.rule_id, ""),
-            ));
-        }
-        seen.len()
+    /// Every place this row names, each once: its own, then those of the sources collapsed into it
+    /// that cite another line, then the sites merged into it. What is merged at the row's own line
+    /// is the same place, and reads as "also flagged here".
+    pub fn places(&self) -> Vec<SitePlace> {
+        self.places_with(|_| true)
+    }
+
+    /// [`Self::places`] with only the merged sites that `keep` picks.
+    pub fn places_with(&self, keep: impl Fn(&MergedLocation) -> bool) -> Vec<SitePlace> {
+        let own = self.place();
+        let sources = self
+            .flagged_by
+            .iter()
+            .filter(|b| b.path != self.path || b.line != self.line)
+            .map(|b| site_place(&self.repo, &b.path, b.line, &b.rule_id, ""));
+        let sites = self.also_locations.iter().filter(|l| keep(l));
+        crate::review_tree::distinct_places(
+            std::iter::once(own.clone())
+                .chain(sources)
+                .chain(sites.map(|l| l.place(&own))),
+        )
     }
 }
 

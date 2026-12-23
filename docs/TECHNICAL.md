@@ -11059,22 +11059,31 @@ run, also when they were not selected. A rule with no file to look at is listed 
 the number. A rule that read every file it is written for is listed as "Rule checked the files in its
 scope" and is not in it either.
 
-Every number of places that is printed for a rule comes from `patterns_matrix::RuleRows`: `places` over all
-repos (`findings_count` in the coverage files, "Found N places" on Rules checked) and `cell` for one repo
-(the lines below it, Patterns across services in the workbook, the PDF and `inspection.json`). Both count
-the distinct places (`SitePlace`) of rows that state a problem, so the lines add up to the number above
-them. A followed convention, a missing one and a row that says that the check could not be completed are no
-places (`FindingKind::is_informational`). Only a rule with no problem gets the number of its conventions in
+Every number of places in the package is the length of one list, and one function gives the list:
+`review_tree::place_list`. It takes the rows of a rule, a fix, a group or a task as they stand (`RowPlaces`:
+where a row is, from `Finding::places`, and its `Standing`, what a ruling made of it) and one of two
+filters. `Listed::Found` takes every open problem, accepted risks included; `Listed::ToDo` leaves out what
+the reviewer, a baseline record or a waiver accepted. A place is told apart by the one key (`place_key`), and
+the glossary says which list a column uses.
+
+| Number | List | Rows |
+| --- | --- | --- |
+| "Found N places" and the lines of its repos on Rules checked, `findings_count` in the coverage files, Patterns across services in the workbook, the PDF and `inspection.json` | found | of the rule (`patterns_matrix::RuleRows`) |
+| Places on All problems and Needs a decision, `site_count` in the machine files | found | at the place; of the one row in the machine files |
+| Places departing, its note, the PDF's lines, `deviating_sites` in `deviations.*` and on each departure row | found, plus the "N more places" a row says without a file (`Departing`) | the departures of the rule in the repo |
+| Places and Covers in the Fix plan, Tasks, the tickets, `tasks` in `inspection.json` | to do | of the fix, or of the fixes of the task |
+| Places on How problems were grouped | to do | under the area, rule, rule group or fix |
+
+`RuleRows` picks the places of its rule out of rows that carry several rules: the row's own problem is at
+every line its sources cite (`flagged_by`), a site or a match of another rule is that rule's. A followed
+convention, a missing one and a row that says that the check could not be completed are no places
+(`FindingKind::is_informational`). Only a rule with no problem gets the number of its conventions in
 `findings_count`, and the sheet says "Convention noted, no problem". A repo with a missing convention and
 no problem is `violated` with 0 `sites`, printed "No single way": it is not clean. `ToolLines` takes the
 ledger, so a tool's own line never says "Not reviewed" or "Not run" of a rule whose code a model read.
-"Places" on How problems were grouped (`TreeNodeView::places`) is the same count for each area, rule, rule
-group and fix: the distinct places of the problems under it that the reviewer did not rule out. `sites` in
-the tree of `inspection.json` stays the number of rows. The number of a departure
-(`DeviationKind::deviating_sites`) is written by the run before anybody rules; `report_export/departures.rs`
-puts the number that is left on every departure row before the rows are built, so the Departures sheet, its
-note, the PDF's lines, `deviations.*`, `all-findings.csv` and `false-positives.csv` read one number. A place the
-run counted without a row stays in it.
+The run writes a number of its own on every departure (`DeviationKind::deviating_sites`) before anybody
+rules; the export doesn't read it and writes the length of the list over it (`restate_the_places_departing`).
+`sites` in the tree of `inspection.json` stays the number of rows.
 The fix of another rule at a place is read with `run_options::of` for the row's own repository
 (`heading_fix.rs`, `citations_fixes.rs`); `release_gate/repo_option_tests.rs` holds that.
 `release_gate/one_report_tests.rs` holds every surface to one report with all of these cases.

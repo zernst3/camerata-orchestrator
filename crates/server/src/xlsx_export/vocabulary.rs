@@ -920,7 +920,7 @@ pub fn task_fix_line(
 /// Where the rest of a Task's places are, when a ticket lists only the first.
 pub fn task_more_places(more: usize) -> String {
     format!(
-        "and {more} more rows, see the {ALL_PROBLEMS} sheet, filter {H_FIX_ID} by the {H_FIX_IDS} \
+        "and {more} more places, see the {ALL_PROBLEMS} sheet, filter {H_FIX_ID} by the {H_FIX_IDS} \
          of this ticket"
     )
 }
@@ -1629,8 +1629,8 @@ pub const GLOSSARY_ENTRIES: &[GlossaryEntry] = &[
     ),
     e(
         "Places",
-        "How many places a fix, a problem or a group covers.",
-        "Fix plan; All problems; How problems were grouped; the tickets file",
+        "How many places a row covers, each line of a file once. On All problems and Needs a decision: the places found, accepted risks included. In the Fix plan, Tasks, How problems were grouped and the tickets file: the places to do, without what the reviewer, a baseline or a waiver accepted.",
+        "Fix plan; Tasks; All problems; Needs a decision; How problems were grouped; the tickets file",
     ),
     e(
         "Place list",
@@ -1759,7 +1759,7 @@ pub const GLOSSARY_ENTRIES: &[GlossaryEntry] = &[
     ),
     e(
         "Places departing",
-        "How many places depart from the convention.",
+        "How many places depart from the convention: the places found that Where lists, and the ones a row counts without saying where. Accepted risks are included.",
         "Departures",
     ),
     e(
@@ -1799,7 +1799,7 @@ pub const GLOSSARY_ENTRIES: &[GlossaryEntry] = &[
     ),
     e(
         "Result",
-        "What a rule found: how many places, or clean.",
+        "What a rule found: how many places (accepted risks included) or clean.",
         "Rules checked",
     ),
     e(

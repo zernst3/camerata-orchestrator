@@ -1195,7 +1195,7 @@ fn absorbed_site(f: &Finding) -> crate::onboard::MergedLocation {
 }
 
 #[test]
-fn two_line_zero_findings_with_no_snippet_are_two_places() {
+fn two_line_zero_findings_are_two_places_and_one_when_they_are_one_row() {
     let mut a = finding("AI-X-1", "high", "Missing owner check");
     a.line = 0;
     a.snippet = String::new();
@@ -1203,14 +1203,16 @@ fn two_line_zero_findings_with_no_snippet_are_two_places() {
     b.line = 0;
     b.snippet = String::new();
     assert_ne!(a.place(), b.place());
+    // Merged into one row, both are about the same whole file: the second reads "Also flagged here",
+    // as at one line (#1772).
     a.also_locations = vec![absorbed_site(&b)];
-    assert_eq!(a.distinct_site_count(), 2);
+    assert_eq!(a.places().len(), 1);
     // The same finding absorbed into itself is one place.
     let mut c = finding("AI-X-1", "high", "Missing owner check");
     c.line = 0;
     c.snippet = String::new();
     c.also_locations = vec![absorbed_site(&c.clone())];
-    assert_eq!(c.distinct_site_count(), 1);
+    assert_eq!(c.places().len(), 1);
 }
 
 #[test]

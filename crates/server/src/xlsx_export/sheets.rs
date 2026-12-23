@@ -36,7 +36,7 @@ use super::{
     Formats, KindSheet, NotAssessedRow, RulesAppliedRow, SiteParent, SiteRow,
 };
 use crate::report_export::Disposition;
-use crate::review_tree::FixClass;
+use crate::review_tree::{place_list, FixClass, Listed, Standing};
 
 // ── Which rows are problems, and in what order ──────────────────────────────────────────
 
@@ -128,20 +128,13 @@ pub(super) fn place_classes(
 /// plan), so a Fix is to do when any of its rows is (or it has a dependency advisory). The release
 /// gate mirrors it once, from the rows.
 pub(super) fn row_is_to_do(row: &FindingRow) -> bool {
-    !matches!(
-        row.disposition_kind,
-        Some(Disposition::Ignored | Disposition::BaselineAccepted | Disposition::WaivedInline)
-    )
+    !row.disposition_kind.is_some_and(Disposition::is_accepted)
 }
 
 /// [`row_is_to_do`] for a dependency advisory (#1691): its upgrade is still to make while no
 /// reviewer, baseline record or waiver has accepted it.
 pub(super) fn dep_is_to_do(dep: &DepRow) -> bool {
-    !crate::finding_status::is_suppressed(&dep.status)
-        && !matches!(
-            dep.disposition_kind,
-            Some(Disposition::Ignored | Disposition::BaselineAccepted | Disposition::WaivedInline)
-        )
+    dep.places.standing == Standing::ToDo
 }
 
 /// The Fixes that are fixes to do: those with a row to do ([`row_is_to_do`]) on All problems or an
@@ -569,8 +562,8 @@ fn rule_ids_cell(row: &FindingRow) -> Cell {
     Cell::wrap(rule_id_list(row).join(", "))
 }
 
-fn also_found_cell(row: &FindingRow) -> String {
-    let listed = site_locations(row)
+fn also_found_cell(row: &FindingRow, places: Vec<String>) -> String {
+    let listed = places
         .into_iter()
         .skip(usize::from(!row.path.is_empty()))
         .chain(flagged_here_notes(row))
@@ -699,7 +692,10 @@ fn problem_cells(row: &FindingRow, lay: &Layout) -> RowCells {
         .put(v::H_CODE_SEEN, Cell::Mono(row.snippet.clone()))
         .put(v::H_MORE_DETAIL, Cell::wrap(&row.detail))
         .put(v::H_PLACES, Cell::Num(row.site_count as f64))
-        .put(v::H_ALSO_FOUND_AT, Cell::wrap(also_found_cell(row)))
+        .put(
+            v::H_ALSO_FOUND_AT,
+            Cell::wrap(also_found_cell(row, site_locations(row))),
+        )
         .put(v::H_SEVERITY_NOTE, Cell::wrap(&row.severity_adjustments))
         .put(v::H_ROW_ID, Cell::text(&row.facts.site_id))
         .put(v::H_FIX_ID, Cell::text(&row.facts.fix_id))
@@ -890,6 +886,11 @@ fn place_cells(rep: &FindingRow, lay: &Layout) -> RowCells {
     );
     let ids = distinct(members.iter().flat_map(|r| rule_id_list(r)));
     c.put(v::H_RULE_IDS, Cell::wrap(ids.join(", ")));
+    // Everywhere a rule of this row was found, and the same list by name.
+    let places = place_list(members.iter().map(|r| &r.places), Listed::Found);
+    let named = super::place_labels(members, &places);
+    c.put(v::H_PLACES, Cell::Num(places.len() as f64))
+        .put(v::H_ALSO_FOUND_AT, Cell::wrap(also_found_cell(rep, named)));
     // #488: every framework item a rule at the place relates to, as the Rules cell lists every
     // rule there.
     c.put(
@@ -1116,11 +1117,7 @@ pub(super) fn fix_plan_table(lay: &Layout, no_tree_note: &str) -> Table {
             })
             .collect();
         let go = match lay.first_problem_of_fix.get(&g.id) {
-            Some(row) => Cell::link(
-                v::ALL_PROBLEMS,
-                *row,
-                format!("{} {}", g.to_do_places, v::places_word(g.to_do_places)),
-            ),
+            Some(row) => Cell::link(v::ALL_PROBLEMS, *row, v::places_count(g.to_do_places.len())),
             None => match lay.first_dep_of_fix.get(&g.id) {
                 Some(row) => Cell::link(
                     v::DEPENDENCIES,
@@ -1150,14 +1147,14 @@ pub(super) fn fix_plan_table(lay: &Layout, no_tree_note: &str) -> Table {
             )
             .put(v::H_COVERS, Cell::wrap(&g.covers))
             .put(v::H_EFFORT, Cell::text(&g.effort))
-            .put(v::H_PLACES, Cell::Num(g.to_do_places as f64))
+            .put(v::H_PLACES, Cell::Num(g.to_do_places.len() as f64))
             .put(v::H_AREAS, Cell::text(&g.category))
             .put(
                 v::H_RULES,
                 Cell::wrap(
                     g.rules
                         .iter()
-                        .map(|r| r.line(g.to_do_places))
+                        .map(|r| r.line(g.to_do_places.len()))
                         .collect::<Vec<_>>()
                         .join("\n"),
                 ),
@@ -1237,7 +1234,7 @@ pub(super) fn tasks_table(lay: &Layout, no_tree_note: &str) -> Table {
                 Cell::Severity(task.severity.to_ascii_lowercase()),
             )
             .put(v::H_FIXES, Cell::Num(fixes.len() as f64))
-            .put(v::H_PLACES, Cell::Num(task.places as f64))
+            .put(v::H_PLACES, Cell::Num(task.places.len() as f64))
             .put(v::H_REPO, Cell::wrap(task.repos.join("\n")))
             .put(v::H_AREA, Cell::text(&task.area))
             .put(v::H_WHAT_TO_DO, Cell::wrap(&task.what_to_do))
@@ -1252,7 +1249,13 @@ pub(super) fn tasks_table(lay: &Layout, no_tree_note: &str) -> Table {
                             } else {
                                 String::new()
                             };
-                            v::task_fix_line(&repo, &g.label, &g.id, &g.severity, g.to_do_places)
+                            v::task_fix_line(
+                                &repo,
+                                &g.label,
+                                &g.id,
+                                &g.severity,
+                                g.to_do_places.len(),
+                            )
                         })
                         .collect::<Vec<_>>(),
                 )),

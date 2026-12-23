@@ -8,8 +8,10 @@ use std::collections::HashMap;
 use super::sheets::RowCells;
 use super::tables::{Cell, Col, Table};
 use super::vocabulary as v;
+use super::{DepRow, FindingRow};
 use crate::report_export::decisions_file::DecisionRowJson;
 use crate::report_export::tree_view::TreeNodeView;
+use crate::review_tree::{place_list, Listed, RowPlaces};
 
 /// Places under a node at a review level: the wire name, or every review-with-others for the
 /// prefix.
@@ -65,7 +67,33 @@ fn ruling_scope_cell(scope: &str) -> Cell {
 
 /// The How problems were grouped sheet. The plain columns name each group by its label and its
 /// parent by label; the ids sit in the technical band.
-pub(super) fn grouped_table(nodes: &[TreeNodeView], internal: bool) -> Table {
+///
+/// Places is the list "to do" of the rows under the node, as in the Fix plan (#1772). The other
+/// numbers count rows.
+pub(super) fn grouped_table(
+    nodes: &[TreeNodeView],
+    rows: &[FindingRow],
+    deps: &[DepRow],
+    internal: bool,
+) -> Table {
+    let parent_of: HashMap<&str, &str> = nodes
+        .iter()
+        .map(|n| (n.id.as_str(), n.parent.as_str()))
+        .collect();
+    let mut under: HashMap<&str, Vec<&RowPlaces>> = HashMap::new();
+    let rows = rows.iter().map(|r| (&r.facts, &r.places));
+    for (facts, places) in rows.chain(deps.iter().map(|d| (&d.facts, &d.places))) {
+        under.entry(&facts.fix_id).or_default().push(places);
+        let mut at = Some(facts.group.as_str());
+        while let Some(id) = at {
+            under.entry(id).or_default().push(places);
+            at = parent_of.get(id).copied().filter(|p| !p.is_empty());
+        }
+    }
+    let places = |id: &str| {
+        let rows = under.get(id).into_iter().flatten().copied();
+        place_list(rows, Listed::ToDo).len()
+    };
     let mut cols = vec![
         Col::plain(v::H_GROUP, 44.0),
         Col::plain(v::H_WITHIN, 10.0),
@@ -109,7 +137,7 @@ pub(super) fn grouped_table(nodes: &[TreeNodeView], internal: bool) -> Table {
             )
             .put(v::H_CAUSE, Cell::wrap(&n.cause))
             .put(v::H_SUMMARY, Cell::wrap(&n.summary))
-            .put(v::H_PLACES, Cell::Num(n.places as f64))
+            .put(v::H_PLACES, Cell::Num(places(&n.id) as f64))
             .put(v::H_RULED_OUT_COUNT, Cell::Num(n.false_positives as f64))
             .put(
                 v::H_REVIEWED_IN_PERSON,
