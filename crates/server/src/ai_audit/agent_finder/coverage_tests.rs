@@ -84,6 +84,7 @@ fn a_grep_hit_is_not_a_read() {
     let trace = [
         ToolEvent::Grep {
             pattern: "fn main".into(),
+            within: None,
         },
         ToolEvent::Glob {
             pattern: "**/*.rs".into(),

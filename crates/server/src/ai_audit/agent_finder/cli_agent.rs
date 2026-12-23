@@ -24,7 +24,7 @@ use std::time::Duration;
 
 use serde_json::Value;
 
-use super::room::{CODE_DIR, OUT_DIR, RESERVED_DIR};
+use super::room::{CODE_DIR, MAX_GREP_HITS, OUT_DIR, RESERVED_DIR};
 use super::{
     AgentRun, AgentStop, ConversationHandle, FollowUp, PieceAgent, PieceLimits, Room, ToolEvent,
     TurnUsage,
@@ -615,6 +615,45 @@ fn room_path(path: &str, roots: &[PathBuf]) -> Option<String> {
     })
 }
 
+/// A limit of a search that the trace cannot say in the words of the room. It names no file.
+const LIMIT_NOT_KNOWN: &str = "(a limit that is not known)";
+
+/// The files a search of the command line tool was limited to, as one pattern of the room
+/// ([`super::ToolEvent::Grep`]). `folder` is already a path of the room. A limit that cannot be
+/// said names no file, so a search never counts for more than it read.
+///
+/// `head_limit` is how many hits the search was asked for at most. Fewer than the room itself
+/// shows ([`MAX_GREP_HITS`]) may have cut the result off, so its limit is not known either.
+fn searched_files(
+    folder: Option<&str>,
+    glob: &str,
+    file_type: &str,
+    head_limit: u64,
+) -> Option<String> {
+    let may_be_cut = (1..MAX_GREP_HITS as u64).contains(&head_limit);
+    if !file_type.is_empty() || may_be_cut {
+        return Some(LIMIT_NOT_KNOWN.to_string());
+    }
+    let glob = glob.trim();
+    match folder.filter(|f| *f != ".") {
+        None if glob.is_empty() => None,
+        // The files stand under `code/` on disk, so another folder in front names none of them.
+        None => Some(match glob.strip_prefix("code/") {
+            Some(rest) => rest.to_string(),
+            None if !glob.contains('/') || glob.starts_with("**/") => glob.to_string(),
+            None => LIMIT_NOT_KNOWN.to_string(),
+        }),
+        Some(folder) => {
+            let folder = glob::Pattern::escape(folder);
+            Some(match glob {
+                "" => format!("{folder}/**"),
+                g if g.contains('/') => format!("{folder}/{g}"),
+                g => format!("{folder}/**/{g}"),
+            })
+        }
+    }
+}
+
 /// Whether a path is under `_camerata/out/` of the room, the only place the agent may write.
 fn in_out_folder(path: &str, roots: &[PathBuf]) -> bool {
     room_parts(path, roots).is_some_and(|p| {
@@ -1008,14 +1047,23 @@ pub(crate) fn parse_session_in(
                 let path_arg = text_of("path");
                 let glob_arg = text_of("glob");
                 if !glob_arg.is_empty() {
-                    place(glob_arg, true);
+                    place(glob_arg.clone(), true);
                 }
-                if !path_arg.is_empty() {
-                    place(path_arg, true);
-                }
+                let folder = if path_arg.is_empty() {
+                    None
+                } else {
+                    place(path_arg, true)
+                };
                 if !failed {
+                    let most = u.input["head_limit"].as_u64().unwrap_or(0);
                     trace.push(ToolEvent::Grep {
                         pattern: text_of("pattern"),
+                        within: searched_files(
+                            folder.as_deref(),
+                            &glob_arg,
+                            &text_of("type"),
+                            most,
+                        ),
                     });
                 }
             }

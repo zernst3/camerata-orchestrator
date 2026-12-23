@@ -40,6 +40,14 @@ fn report(called: &[&str]) -> ScanReport {
     report
 }
 
+/// Compare the lists, as the inspection did before the report was put together, and note what is
+/// left.
+fn compared(report: &mut ScanReport) -> Option<String> {
+    let lists = report.app_server.as_mut().unwrap();
+    lists.comparison = Some(Saved::Read(super::super::pair::compare(&lists.repos)));
+    note_in_scan(report)
+}
+
 fn state(report: &ScanReport, repo: &str) -> CellState {
     report.ledger.cell_state(RULE, repo, true)
 }
@@ -54,14 +62,14 @@ fn a_run_without_lists_is_left_as_it_was() {
     let mut without = report(&[]);
     without.app_server = None;
     let before = serde_json::to_value(&without).unwrap();
-    assert_eq!(compare_in_scan(&mut without), None);
+    assert_eq!(note_in_scan(&mut without), None);
     assert_eq!(serde_json::to_value(&without).unwrap(), before);
 }
 
 #[test]
 fn an_app_that_agrees_reads_clean_and_no_row_is_added() {
     let mut r = report(&["/a", "/b", "/c", "/d"]);
-    let line = compare_in_scan(&mut r).unwrap();
+    let line = compared(&mut r).unwrap();
     assert!(line.contains("4 calls listed, 4 compared"), "{line}");
     assert!(r.findings.is_empty());
     assert_eq!(state(&r, WEB), CellState::Clean);
@@ -74,11 +82,11 @@ fn a_call_that_is_left_over_or_differs_keeps_the_rule_from_reading_clean() {
         (vec!["/a", "/b"], "2 calls could not be compared"),
         (
             vec!["/a", "/b", "/c", "/a/nothing"],
-            "1 difference between the app and its server is not checked yet",
+            "1 difference between the app and its server was not checked",
         ),
     ] {
         let mut r = report(&called);
-        compare_in_scan(&mut r);
+        compared(&mut r);
         let CellState::NotReviewed { reason } = state(&r, WEB) else {
             panic!("{called:?} reads clean");
         };
@@ -104,7 +112,7 @@ fn names_that_were_not_compared_keep_the_rule_from_reading_clean() {
         entry["reads"] = json!({ "not_shown": "a helper reads them" });
     }
     r.app_server = Some(serde_json::from_value(lists).unwrap());
-    compare_in_scan(&mut r);
+    compared(&mut r);
     let CellState::NotReviewed { reason } = state(&r, WEB) else {
         panic!("it reads clean");
     };
@@ -113,18 +121,35 @@ fn names_that_were_not_compared_keep_the_rule_from_reading_clean() {
 }
 
 #[test]
-fn a_repository_without_lists_has_a_gap() {
-    let mut r = report(&["/a", "/b", "/c", "/a/nothing"]);
-    r.app_server.as_mut().unwrap().repos.insert(
-        "acme/other".to_string(),
-        serde_json::from_value(json!({ "format": 1, "entries": [] })).unwrap(),
-    );
+fn a_repository_that_gave_no_lists_does_not_read_clean() {
+    let mut r = report(&["/a", "/b", "/c", "/d"]);
     r.repos.push("acme/jobs".to_string());
-    compare_in_scan(&mut r);
-    assert!(
-        comparison(&r).differences.is_empty(),
-        "the address may stand there"
-    );
+    r.ledger
+        .record_rule("acme/jobs", RULE, RuleTier::Semantic, true, None, 1, 0);
+    compared(&mut r);
+    let CellState::NotReviewed { reason } = state(&r, "acme/jobs") else {
+        panic!("it reads clean");
+    };
+    assert!(reason.contains("1 part gave no whole list"), "{reason}");
+}
+
+#[test]
+fn what_the_second_look_settled_is_not_open() {
+    use camerata_api_types::app_server::SecondLook;
+    let mut r = report(&["/a", "/b", "/c", "/d", "/a/nothing"]);
+    compared(&mut r);
+    let lists = r.app_server.as_mut().unwrap();
+    let Some(Saved::Read(done)) = &mut lists.comparison else {
+        panic!("it was not compared");
+    };
+    done.second_look = Some(SecondLook {
+        asked: 1,
+        ..SecondLook::default()
+    });
+    r.ledger = report(&[]).ledger;
+    let line = note_in_scan(&mut r).unwrap();
+    assert!(line.contains("1 difference found: 1 confirmed"), "{line}");
+    assert_eq!(state(&r, WEB), CellState::Clean);
 }
 
 #[test]
@@ -135,7 +160,7 @@ fn a_gap_and_a_list_that_cannot_be_read_stay_open_on_their_own_repository() {
         API.to_string(),
         serde_json::from_value(json!({ "format": 2 })).unwrap(),
     );
-    compare_in_scan(&mut r);
+    compared(&mut r);
     for (repo, words) in [
         (WEB, "4 calls could not be compared"),
         (API, "a newer version of Camerata"),
@@ -160,7 +185,7 @@ fn an_inspection_with_a_missing_part_is_not_compared() {
         attempts: Vec::new(),
         scope_note: false,
     });
-    let line = compare_in_scan(&mut r).unwrap();
+    let line = note_in_scan(&mut r).unwrap();
     assert!(line.contains("not compared"), "{line}");
     assert_eq!(r.app_server.as_ref().unwrap().comparison, None);
     assert!(matches!(state(&r, WEB), CellState::NotReviewed { .. }));

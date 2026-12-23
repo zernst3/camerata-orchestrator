@@ -1,36 +1,26 @@
-//! The comparison as a step of an inspection (#1776): after every repository was reviewed and
-//! before the stages that read all rows. It spends nothing and adds no row. What it could not
-//! settle stays on the rule's record, so the rule never reads as clean.
+//! What the comparison leaves open, on the record of its rule (#1776): the last step on the report,
+//! after [`super::in_scan`] compared the lists. It spends nothing and adds no row, and it keeps the
+//! rule from reading as clean while a call was lost or not compared.
 
 use std::collections::BTreeSet;
 
-use camerata_api_types::app_server::{AppServer, Comparison, RepoLists, Saved};
+use camerata_api_types::app_server::{AppServer, Checked, Comparison, MapCheck, RepoLists, Saved};
 
 use super::entries::OTHER_PART;
-use super::pair;
 use crate::onboard::ScanReport;
 
 /// The rule a difference between an app and its server falls under.
 pub const RULE: &str = "ARCH-APP-SERVER-AGREE-1";
 
-/// Compare the lists of the report and save the result in it. The answer is one line for the
-/// operator, `None` when the run made no lists.
-///
-/// Like every stage that spans repositories it does not start while a part of the inspection is
-/// missing ([`ScanReport::cross_repo_stage_refusal`]): an address in the missing part would be
-/// reported as not there.
-pub fn compare_in_scan(report: &mut ScanReport) -> Option<String> {
-    let refusal = report.cross_repo_stage_refusal();
+/// Note what stays open. The answer is one line for the operator, `None` when the run made no
+/// lists.
+pub fn note_in_scan(report: &mut ScanReport) -> Option<String> {
     let lists = report.app_server.as_mut()?;
     // A repository that gave nothing at all may hold the server a call goes to.
     for repo in &report.repos {
         let nothing = || super::of_repo(None, &super::NotListed::default(), None);
         lists.repos.entry(repo.clone()).or_insert_with(nothing);
     }
-    lists.comparison = match refusal {
-        Some(_) => None,
-        None => Some(Saved::Read(pair::compare(&lists.repos))),
-    };
     let done = lists.comparison.as_ref().and_then(Saved::read);
     for (repo, saved) in &lists.repos {
         if let Some(why) = left_open(repo, saved, done) {
@@ -87,10 +77,14 @@ fn left_open(
                 "call has names that could not all be compared",
                 "calls have names that could not all be compared",
             );
+            let unchecked = done
+                .differences
+                .iter()
+                .filter(|_| done.second_look.is_none());
             say(
-                done.differences.iter().filter(|d| d.repo == repo).count(),
-                "difference between the app and its server is not checked yet",
-                "differences between the app and its server are not checked yet",
+                unchecked.filter(|d| d.repo == repo).count(),
+                "difference between the app and its server was not checked",
+                "differences between the app and its server were not checked",
             );
         }
         None => open.push("the app was not compared with its server".to_string()),
@@ -106,14 +100,55 @@ fn summary(lists: &AppServer, done: &Comparison) -> String {
         .sum();
     format!(
         "App and server: {} calls listed, {} compared, {} outside the app, {} not compared; the \
-         names of {} were not all compared; {} differences found, not reported as problems yet; {gaps} parts without a whole list.",
+         names of {} were not all compared; {}; {gaps} parts without a whole list.{}",
         done.calls,
         done.compared,
         done.outside,
         done.not_compared.len(),
         done.fields_not_compared.len(),
-        done.differences.len(),
+        differences(done),
+        done.map_check
+            .as_ref()
+            .map_or(String::new(), against_the_map),
     )
+}
+
+/// How the lists stand against the map that code reads by itself.
+fn against_the_map(check: &MapCheck) -> String {
+    let one = |what: &str, c: &Checked| {
+        format!(
+            "{what} {} the same, {} read in another way, {} missing in the lists, {} only there",
+            c.same,
+            c.different.len(),
+            c.only_map.len(),
+            c.only_lists.len(),
+        )
+    };
+    format!(
+        " The lists against the map read by code: {}; {}.",
+        one("calls", &check.calls),
+        one("addresses", &check.routes),
+    )
+}
+
+fn differences(done: &Comparison) -> String {
+    let n = done.differences.len();
+    let found = |n: usize| match n {
+        1 => "1 difference found".to_string(),
+        n => format!("{n} differences found"),
+    };
+    match &done.second_look {
+        None if n == 0 => "no differences found".to_string(),
+        None => format!("{} and not checked", found(n)),
+        Some(look) => format!(
+            "{}: {n} confirmed, {} where the code agrees, {} left open; listed entries that were \
+             wrong: {}",
+            found(look.asked),
+            look.agree.len(),
+            look.left_open,
+            look.corrected.len(),
+        ),
+    }
 }
 
 #[cfg(test)]

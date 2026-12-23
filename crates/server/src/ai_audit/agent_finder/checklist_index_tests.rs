@@ -523,6 +523,7 @@ fn a_missing_or_empty_trace_fails_closed() {
         trace.push(read(&rule_file(id), 0));
         trace.push(ToolEvent::Grep {
             pattern: rule_file(id),
+            within: None,
         });
         trace.push(ToolEvent::Ls {
             path: rule_file(id),

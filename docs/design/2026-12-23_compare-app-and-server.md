@@ -1,6 +1,6 @@
 # The app and its server are compared, also across repositories (#1776)
 
-Status: accepted by Engineering on 2026-12-23; the answers are below and worked into the text. Slices 1 to 4 are built, and the fixes after an independent review are in; 5 to 8 follow. The issue's six steps stay as they are. The address rules of `2026-12-22_client-server-contract.md` (3.1 to 3.3) and the Product Owner's answers there (7.3) apply. Token figures are calculated, not measured.
+Status: accepted by Engineering on 2026-12-23; the answers are below and worked into the text. Slices 1 to 7 are built, and the fixes after an independent review of 1 to 4 are in; 8 follows. The issue's six steps stay as they are. The address rules of `2026-12-22_client-server-contract.md` (3.1 to 3.3) and the Product Owner's answers there (7.3) apply. Token figures are calculated, not measured.
 
 ## Engineering's answers
 
@@ -61,11 +61,23 @@ Two principles decide every doubtful case: a client is told "missing" only on po
 - **A gap in any inspected repository's list** gives no missing address and no wrong method. On a server with a gap, names are not compared either when a word of the call meets a parameter: an address of its own may be missing from the list.
 - **What is a gap:** a part without a whole list, an entry that didn't fit, a router whose prefix isn't shown or that has no address, two entries that contradict each other about one file, a repository without lists, and every code file no agent was shown (too large, over the file limit, not readable, generated, excluded by agreement, unchanged since the last inspection, a language not read, a link, a submodule that wasn't fetched).
 - **Names that were not compared** are saved with their call and keep the rule from reading as clean in that repository.
-- **Until slice 6 nothing is reported.** Every difference is saved and keeps the rule from reading as clean.
+- **Nothing is reported from the lists alone.** Every difference goes through the second look (below).
+
+### The second look (slice 6)
+
+Before a difference is a problem, a reviewer reads the code at both places again. It gets a question and the lines of both places, and it isn't told what the lists say or that something seems wrong. For each question it writes down the method, the address and the names it reads there itself, and answers `agree`, `differ` or `cannot_tell`.
+
+- **Code holds the answer against the run's trace.** The trace must show that the reviewer read the lines of both places. For "no server has this address" it must also show, for every inspected server, one search over all its files that can hold an address, for a word that tells this address apart, with a result that wasn't cut off. What is missing is asked for once more. Then the difference is "not compared", with that reason.
+- **What the reviewer read is compared, not what it concluded.** Its readings take the place of the entry for this one comparison, are held against the code like any entry, and the same pairing runs again. Only when that shows the same difference and the reviewer says `differ` is it confirmed. When its answer and its reading contradict each other, nothing is settled.
+- **An address the list doesn't hold** counts only when the lines show how it ends. One word of an address stands on many lines, so a reviewer could otherwise read a missing address into any of them.
+- **A wrong entry is counted** (`second_look.corrected`: the repository, the place and the keys that were wrong). The list itself stays as it was.
+- **At most medium** for a missing address when the server was worked out from the other calls, whatever the reviewer says.
+- **A step that fails** (an error, a stop, the spending limit) leaves its differences "not compared" and the inspection incomplete, like any failed part. A resume reads the stored answers and pays nothing.
+- One call of the reviewer takes 20 questions.
 
 ## 4. One finding, two places
 
-The row stands at the call, in the app's repository. The server's place goes into a new field, `compared_with`.
+The row stands at the call, in the app's repository. The server's place goes into a new field, `compared_with`. One exception, found with the pair: a name the server doesn't send is often read in another file than the call (a hook, a page). When the reviewer names that line and the name stands on it, the row stands there, because that is where the reader has to look, and the text names the call.
 
 `also_locations` looks made for it and is wrong: `normalize_loaded` turns each entry into a second row when a report is loaded, and Patterns across services counts a place in another repository as that service's own problem. A second row is wrong too: a Fix is split by repository (#612), which gives two fixes.
 
@@ -73,7 +85,7 @@ With `compared_with`, decisions, triage and the Fix work as they do now, and `pl
 
 ## 5. Not reported twice
 
-Before a difference becomes a row, code looks for a row under `ARCH-APP-SERVER-AGREE-1` (also in `also_matches`) on the lines of the call or the route. At the call, that row stays and gets `compared_with`. At the route, where several calls may meet, the reviewer answers "covered by problem n" or "new", as for leads. An answer that can't be used leaves both rows standing. The agents keep looking for the rule, so nothing is lost when a list is poor.
+Before a difference becomes a row, code looks for a row under `ARCH-APP-SERVER-AGREE-1` (also in `also_matches`) on the lines of the call or the route. The reviewer is shown such a row and says when it reports exactly this difference. For names, a row of the same two repositories that holds every name in question is shown too, wherever it stands. The row the reviewer names stays and gets `compared_with`, but only when it was shown for this question and its text names what differs. So a wrong answer never takes a problem away. An answer that can't be used leaves both rows standing. The agents keep looking for the rule, so nothing is lost when a list is poor.
 
 ## 6. How it plugs in
 
@@ -93,6 +105,15 @@ The flag is `CAMERATA_FEATURE_COMPARE_APP_AND_SERVER`. With it off, tests hold e
 | 6 | The reviewer's step | Stored answers: a route the agent missed gives no finding, nothing twice |
 | 7 | End to end on the pair. The map in `client_server` checks the lists, for the operator only | The 6 cases found, the twin silent |
 | 8 | Messages and jobs | A planted case and a twin |
+
+### What slice 7 saves for the operator
+
+With the lists, in `report.json` and never in a client's package:
+
+- `comparison.second_look`: how many differences were asked, confirmed, found to agree and left open, and every entry that was wrong.
+- `comparison.map_check`: the lists held against the map of `client_server`, for the calls and for the addresses: how many say the same, where the two read something else, what only the map or only the list has, and how many entries stand in files the map doesn't read. The map changes nothing in the comparison.
+
+The first real run shows with these numbers whether pairs that agree need a second reading too.
 
 **Most likely to go wrong:** an agent misses a route and we report a missing address. Guards: no such report on a server with a gap, the code is searched again, and when more than half of at least 4 calls find no address, none is reported and all of them count as "not compared". Next: a prefix set in another part of the code (hence `mount`), and field lists that look complete and aren't.
 

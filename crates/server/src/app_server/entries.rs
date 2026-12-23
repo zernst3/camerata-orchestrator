@@ -128,6 +128,12 @@ pub(super) fn words_of(text: &str) -> impl Iterator<Item = &str> {
         .filter(|w| !w.is_empty())
 }
 
+/// Whether `text` holds a name (`invoice.due_date`), in any spelling of its word parts.
+pub(super) fn holds_name(text: &str, name: &str) -> bool {
+    let name = names::parts_of(name.rsplit('.').next().unwrap_or(name));
+    words_of(text).any(|word| names::parts_of(word) == name)
+}
+
 /// Read the list files among `outputs` (path to text), in the order of their names.
 pub fn read(outputs: &BTreeMap<String, String>, code: &Code<'_>) -> PartLists {
     let mut out = PartLists::default();
@@ -283,13 +289,26 @@ fn one(item: &serde_json::Value, code: &Code<'_>) -> Result<Entry, Refused> {
         }
     }
     let mut entry: Entry = serde_json::from_value(item).map_err(|e| broken(e.to_string()))?;
-    if let Entry::Route(route) = &mut entry {
+    fit(&mut entry, code)?;
+    Ok(entry)
+}
+
+/// An entry somebody else read, held against the code as [`read`] does for an agent's own. The
+/// error is why it does not fit.
+pub fn reread(mut entry: Entry, code: &Code<'_>) -> Result<Entry, String> {
+    fit(&mut entry, code).map_err(|refused| refused.words)?;
+    Ok(entry)
+}
+
+/// Bring an entry into the spelling of the lists and hold it against the code.
+fn fit(entry: &mut Entry, code: &Code<'_>) -> Result<(), Refused> {
+    if let Entry::Route(route) = entry {
         leave_out_path_parameters(route, code);
     }
-    tidy(&mut entry)?;
-    check(&entry, code)?;
-    names::hold_against_code(&mut entry, code);
-    Ok(entry)
+    tidy(entry)?;
+    check(entry, code)?;
+    names::hold_against_code(entry, code);
+    Ok(())
 }
 
 /// Bring every value of an entry into the one spelling the lists keep, with secret values

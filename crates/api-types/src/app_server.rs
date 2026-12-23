@@ -17,7 +17,11 @@
 //! as an empty list.
 
 mod comparison;
-pub use comparison::{Comparison, Difference, NotCompared, ServerPlace, What};
+mod map_check;
+pub use comparison::{
+    Agrees, Comparison, Corrected, Difference, NotCompared, SecondLook, ServerPlace, What,
+};
+pub use map_check::{Checked, MapCheck, ReadOnce, ReadTwice, Said};
 
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};

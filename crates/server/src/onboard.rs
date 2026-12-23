@@ -2770,6 +2770,8 @@ pub async fn audit_repos_with_llm_controlled(
     let mut all_conventions: Vec<camerata_api_types::audit::RuleConvention> = Vec::new();
     let mut app_server = (run_ai_review && controls.compares_app_and_server())
         .then(camerata_api_types::app_server::AppServer::default);
+    // The code of every repository whose calls are compared: the reviewer reads it again there.
+    let mut app_server_code: Vec<crate::app_server::in_scan::Inspected> = Vec::new();
     // How many repos had a whole-repo AI failure, beyond the first.
     let mut ai_error_repos = 0usize;
     // W6: any pass that failed/timed out for a repo, across the whole scan — see
@@ -4322,6 +4324,11 @@ pub async fn audit_repos_with_llm_controlled(
                         spec.to_string(),
                         crate::app_server::of_repo(repo_lists, &not_listed, commit),
                     );
+                    app_server_code.push(crate::app_server::in_scan::Inspected {
+                        repo: spec.to_string(),
+                        files: files.clone(),
+                        root: repo_root_for_history.clone(),
+                    });
                 }
 
                 repo_findings.extend(ai_for_repo);
@@ -4542,6 +4549,37 @@ pub async fn audit_repos_with_llm_controlled(
     // here, absorbing the rest. Nothing is absorbed any more: every one of those rows stays a row
     // and the review tree holds them together (a rule node of routine rows, decided as a batch).
     bookkeeping.restore(&mut all_findings);
+    // The app against its server (#1776), once every repository was reviewed. Like every stage that
+    // spans repositories it does not start while a part is missing: an address there would be
+    // reported as not in the code.
+    if let Some(lists) = &mut app_server {
+        let mut so_far = build_report(repos_ok.clone(), Vec::new(), 0, Vec::new());
+        so_far.failed_passes.clone_from(&all_failed_passes);
+        so_far.repos_not_inspected.clone_from(&repos_not_inspected);
+        so_far.ai_error.clone_from(&first_ai_error);
+        if so_far.cross_repo_stage_refusal().is_none() && !meter.outage_stopped() {
+            let in_scan = crate::app_server::in_scan::InScan {
+                run: crate::ai_audit::agent_finder::run::compare::OfRun {
+                    llm,
+                    controls: &controls,
+                    backend: &backend_resolution,
+                    meter: &meter,
+                },
+                corpus,
+                findings: &mut all_findings,
+                ledger: &mut pipeline_ledger,
+                failed: &mut all_failed_passes,
+                nodes: &mut tree_sub_nodes,
+                groups: &mut sub_allocator,
+            };
+            Box::pin(crate::app_server::in_scan::compare(
+                lists,
+                app_server_code,
+                in_scan,
+            ))
+            .await;
+        }
+    }
     let mut report = build_report(repos_ok, stacks, files_total, all_findings);
     report.discarded = all_discarded;
     for (repo, message) in git_read_notes {

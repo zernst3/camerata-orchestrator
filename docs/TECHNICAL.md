@@ -7290,9 +7290,9 @@ reads the lists of a finished part from its stored conversation, at no cost.
 thrown out by reason, the gaps and the commit. It is left out of the file when the comparison is off.
 Every code file no agent was shown is a gap (`not_listed.rs`), and so is a repository without lists.
 
-**The comparison.** `stage::compare_in_scan` runs in the app's job and in `camerata inspect`, after
-the severity limits and before rule fit and the group review. It calls no model and does not start
-while a part of the inspection is missing (`cross_repo_stage_refusal`). `servers.rs` joins each
+**The comparison.** `app_server::in_scan::compare` runs in the audit itself, when every repository was
+reviewed and before the report is put together. It does not start while a part of the inspection is
+missing (`cross_repo_stage_refusal`). The pairing is code alone: `servers.rs` joins each
 address with the prefixes its router is put under and finds what the list says against itself,
 `rewrites.rs` follows the rewrite and proxy rules, `target.rs` settles which server a call goes to,
 `fit.rs` says whether two addresses fit, `fields.rs` compares names, and `pair.rs` puts it together.
@@ -7304,15 +7304,37 @@ reasons too. The result is saved as `app_server.comparison`.
 hold the conditions: no gap in any repository, no rule that hands the address on, no other server that
 has it, no file ending, no other prefix it fits behind, and a server address with the same first word.
 
-**Nothing is reported yet.** A difference becomes a problem only after the server's code was searched
-once more, a later step of #1776. Until then a difference, a call not compared and a gap are written on
-the record of `ARCH-APP-SERVER-AGREE-1` (`RuleLedgerEntry::app_server_open`), so the rule reads as
-not reviewed there and never as clean. It is no failed part: it does not make the run incomplete and
-does not hold the release. The operator gets one line with the counts, as a note of the run in the app
-and on the error output of the command line.
+**The second look.** `agent_finder/run/compare.rs` gives a reviewer the questions of `review/sheet.rs`
+in a room that holds every repository, each in a folder of its own (`COMPARE_BRIEF`). The questions
+show the code and not the lists. `review/evidence.rs` holds each answer against the trace: both places
+read and, for a missing address, one search over each server for a word that tells the address apart.
+The trace keeps the limit of a search (`ToolEvent::Grep::within`) for that. What an answer lacks is
+asked for in one repair turn. `review/settle.rs` puts what the reviewer read in place of the entry,
+holds it against the code (`entries::reread`) and runs the same pairing again: a difference is
+confirmed only when that shows it and the reviewer says so. Everything else is "not compared" with its
+reason (`review::reasons`). The answers are stored under `finder_app-server`, so a resume replays them,
+and a call that fails is a failed part of the run.
 
-The pre-flight estimate does not count the extra output (about 3 percent, calculated and not
-measured).
+**The rows.** `rows.rs` writes the confirmed differences under `ARCH-APP-SERVER-AGREE-1`, with text by
+code that names both places and takes no side. One missing address that several calls use is one problem
+with several places. `Finding::compared_with` holds the server's place. Every output shows it and none
+counts it. A row that already reports the difference gets `compared_with` in place of a second row.
+
+**What stays open.** `stage::note_in_scan` runs last. A call not compared and a gap are written on
+the record of the rule (`RuleLedgerEntry::app_server_open`), so it reads as not reviewed there and
+never as clean. That is no failed part: it does not make the run incomplete and does not hold the
+release. The operator gets one line with the counts, as a note of the run in the app and on the error
+output of the command line.
+
+**For the operator.** The saved comparison counts the entries the reviewer read differently
+(`second_look.corrected`) and holds the lists against the map of `camerata_checks::client_server`
+(`map_check.rs`): what both say, what only one has, and what they read in two ways. Neither changes the
+report. `the_comparison_alone_finds_the_six_cases_of_the_pair_and_the_twin_stays_silent`
+(`crates/cli/tests/arch_proof_playback_e2e.rs`) plays the whole of it on the proof pair with stored
+answers.
+
+The pre-flight estimate counts neither the extra output (about 3 percent, calculated and not
+measured) nor the second look (one call for each 20 differences).
 
 ### The rule index (experimental, off by default, #787)
 

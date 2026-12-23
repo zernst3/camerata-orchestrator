@@ -1,6 +1,6 @@
 //! What comparing the calls with the addresses gave (#1776), as an inspection saves it.
 
-use super::{Place, FORMAT};
+use super::{MapCheck, Place, FORMAT};
 use serde::{Deserialize, Serialize};
 
 /// What comparing the calls with the addresses gave.
@@ -21,8 +21,51 @@ pub struct Comparison {
     pub fields_compared: usize,
     /// The compared calls with names that could not be compared, each once with its reasons.
     pub fields_not_compared: Vec<NotCompared>,
-    /// Where the two sides differ. Each is checked by the reviewer before it is a problem.
+    /// Where the two sides differ. With a [`SecondLook`] these are the ones it confirmed.
     pub differences: Vec<Difference>,
+    /// What reading the code at both places again gave. `None` when nobody read it again: then no
+    /// difference is confirmed and none is a problem of the report.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub second_look: Option<SecondLook>,
+    /// The lists held against the map that code reads by itself, for the operator. `None` when it
+    /// was not done.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub map_check: Option<MapCheck>,
+}
+
+/// What the reviewer found when it read the code of each difference again, without the lists.
+///
+/// `asked` is the confirmed differences, `agree` and `left_open` together.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct SecondLook {
+    /// The differences the lists showed.
+    pub asked: usize,
+    /// The ones where the reviewer read code that agrees.
+    pub agree: Vec<Agrees>,
+    /// The ones that stay open. Each stands among the calls that were not compared.
+    pub left_open: usize,
+    /// The entries of the lists that say something else than the reviewer read.
+    pub corrected: Vec<Corrected>,
+}
+
+/// A difference of the lists that the code does not have.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Agrees {
+    pub difference: Difference,
+    /// The reviewer's words.
+    pub why: String,
+}
+
+/// An entry of a list that was corrected for one comparison. The list itself stays as it was.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct Corrected {
+    pub repo: String,
+    #[serde(flatten)]
+    pub place: Place,
+    /// `call` or `route`.
+    pub kind: String,
+    /// The keys that were wrong. Empty for an entry the list did not hold at all.
+    pub keys: Vec<String>,
 }
 
 impl Default for Comparison {
@@ -36,6 +79,8 @@ impl Default for Comparison {
             fields_compared: 0,
             fields_not_compared: Vec::new(),
             differences: Vec::new(),
+            second_look: None,
+            map_check: None,
         }
     }
 }
