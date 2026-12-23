@@ -1,7 +1,5 @@
 # Automatic checks against the new rule texts
 
-> **Interim state.** All points of the last look (N1 to N14, the smaller ones, the ones to document) are done and merged here. The tests of `camerata-checks`, `camerata-check` and `camerata-gateway` pass. Still running: the server tests, the command line test and Clippy on the merged state. Section 10 still shows the numbers of the round before. Nothing is blocked.
-
 State of the branch `integrate/v1-rules-checks`, with `integrate/v1-rules` merged up to `7a92f3cd0`. No rule text was edited.
 
 - **30 mechanical rules:** in 20 a check runs, in 10 nothing runs.
@@ -373,17 +371,13 @@ One sample of each (`include:` with `remote:`, `project:` with `ref: main` and `
 
 | What ran | Result |
 | --- | --- |
-| `cargo test -p camerata-checks` | 4,016 unit tests and all integration tests pass, 4 are ignored |
-| `cargo test -p camerata-check`, `cargo test -p camerata-gateway` | All pass (57 and 245) |
-| `cargo test -p camerata-server --lib` | 9,387 pass, 32 fail, 6 are ignored. The same 32 fail on `integrate/v1-rules-app-tests` (`c5dd76ebd`) without this branch |
-| 28 test files of `crates/server/tests` for the native checks, the text search, the clone rules, Firebase, layering, severities and the sample report | All pass |
-| `crates/cli/tests/inspect_rerun_e2e.rs` | 33 pass |
-| Clippy with `-D warnings` and rustfmt on the four crates above | Clean |
+| `cargo test -p camerata-checks` | 4,056 unit tests and all integration tests pass, 4 are ignored |
+| `cargo test -p camerata-check`, `cargo test -p camerata-gateway` | All pass |
+| `cargo test -p camerata-server --lib` | 9,400 pass, 32 fail, 6 are ignored. One of the 32 expected an old sentence of a held row; it is corrected and passes. The other 31 failed before this round too |
+| 28 test files of `crates/server/tests` for the native checks, the text search, the clone rules, Firebase, layering, severities and the sample report; `crates/cli/tests/inspect_rerun_e2e.rs` | All pass |
+| Clippy with `-D warnings` and rustfmt on `camerata-checks`, `camerata-check`, `camerata-gateway` and `camerata-server` | Clean |
 
-**The 32 failing server tests**
-
-- `w4_golden_vendor_token_headline_has_no_doubled_article` ("a AWS access key") waits for a decision that the report of the app branch names.
-- The other 31 cover deleting projects, sessions and saved runs, failed writes and the operator's home folder. Most need a folder or file that can't be written. They ran as root here, and root may write everything. None touches a check.
+**The 31 failing server tests** cover deleting projects, sessions and saved runs, failed writes and the operator's home folder. Most need a folder or file that can't be written. They ran as root here, and root may write everything. None touches a check.
 
 **Not run**
 
@@ -394,4 +388,5 @@ One sample of each (`include:` with `remote:`, `project:` with `ref: main` and `
 **Not verified**
 
 - No inspection of a real repository, and no answer of a real model. How many held rows a real project gets is not known.
-- The full server run was made on `3c754b175`. After it came only the merge of the last app test change, one reformatted test file and this report.
+- The full server run was built from `0abb917c0`. After it came three small fixes in the checks for query grammar and randomness, the corrected test and this report. The 28 test files and the server tests on the checks (87) ran with these fixes.
+- PostgreSQL and Firebase behaviour is taken from documentation and knowledge. Nothing was run against a real database or bucket.
