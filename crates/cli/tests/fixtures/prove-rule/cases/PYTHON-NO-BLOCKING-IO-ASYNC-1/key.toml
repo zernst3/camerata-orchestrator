@@ -1,0 +1,28 @@
+# The key of one case (docs/TECHNICAL.md, "Proving one rule"). Never copy text of it into a case.
+app = "fault"
+twin = "right"
+
+[[rule]]
+id = "PYTHON-NO-BLOCKING-IO-ASYNC-1"
+
+[[case]]
+id = "carrier-price-asked-on-the-shared-thread"
+rule = "PYTHON-NO-BLOCKING-IO-ASYNC-1"
+expect = "finding"
+shape = "behind a helper"
+note = "The quote route is an async function and calls a normal function that waits up to 15 seconds for the carrier."
+places = [
+    { file = "acme-parcels/parcels/main.py", marker = "price = carrier_price(parcel.postcode, parcel.weight_grams)" },
+    { file = "acme-parcels/parcels/main.py", marker = "answer = requests.get(", span = 6 },
+]
+twin = [{ file = "acme-parcels/parcels/main.py", marker = "price = await asyncio.to_thread(" }]
+
+[[case]]
+id = "pickup-ordered-in-a-thread"
+rule = "PYTHON-NO-BLOCKING-IO-ASYNC-1"
+expect = "no finding"
+note = "The same client and an async route, but the call is handed to a thread and awaited."
+places = [
+    { file = "acme-parcels/parcels/main.py", marker = "tracking_code = await asyncio.to_thread(order_pickup, parcel, body.day)" },
+    { file = "acme-parcels/parcels/main.py", marker = "answer = requests.post(", span = 6 },
+]

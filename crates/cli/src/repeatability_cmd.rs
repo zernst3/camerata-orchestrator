@@ -56,7 +56,7 @@ pub const EXIT_INCOMPLETE: i32 = 4;
 /// the alternatives pass that picks which option a rule is judged against, anything this list
 /// has never heard of) makes the run incomplete, so an unknown failure errs toward a flagged
 /// comparison rather than a silently trusted one.
-const FINDING_NEUTRAL_PASSES: &[&str] = &["hour estimation", "fix-specific generation"];
+pub(crate) const FINDING_NEUTRAL_PASSES: &[&str] = &["hour estimation", "fix-specific generation"];
 
 /// Output format.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

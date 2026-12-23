@@ -156,9 +156,9 @@ impl RunDiff {
 /// How two runs' findings pair up, as indices into the two slices given to [`pair_runs`]. The
 /// one pairing [`diff_runs`] (which counts it), `review_tree::match_runs` (which names the pairs)
 /// and the agent finder's operator note (which reads `match_runs`) are built on, so "the same
-/// finding" means one thing in all three.
+/// finding" means one thing in all three, and in `camerata run compare`, which calls it directly.
 #[derive(Debug, Default, PartialEq, Eq)]
-pub(crate) struct RunPairing {
+pub struct RunPairing {
     /// Pairs the fingerprint pass matched: same repo, path and [`finding_match_key`].
     pub exact: Vec<(usize, usize)>,
     /// Pairs the second pass matched by site: same repo, path and rule id, within
@@ -175,7 +175,7 @@ pub(crate) struct RunPairing {
 /// Pair the findings of two runs. Inside one match key, rows pair in the order they appear in
 /// the slices, so the unmatched copies are always the later ones; a caller that needs the pairs
 /// to follow line order (the site key's ordinals do) passes slices already in line order.
-pub(crate) fn pair_runs(first: &[&Finding], second: &[&Finding]) -> RunPairing {
+pub fn pair_runs(first: &[&Finding], second: &[&Finding]) -> RunPairing {
     // Group each run by match key, keeping run order inside a key.
     let mut groups: BTreeMap<String, (Vec<usize>, Vec<usize>)> = BTreeMap::new();
     for (i, f) in first.iter().enumerate() {

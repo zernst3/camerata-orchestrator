@@ -80,6 +80,9 @@ pub struct RunInput {
     pub not_compared: Vec<Row>,
     /// Which run it is and what it read, as far as the form it came in says.
     pub proof: super::proof::RunProof,
+    /// The saved report of the run (`report.json`): the one the rows were read from, or for a
+    /// package the one beside it. `None` when only exported rows were given.
+    pub report: Option<PathBuf>,
 }
 
 /// The rows of `json/all-findings.json`. `run` names the run in an error.
@@ -227,6 +230,7 @@ fn run_part(path: &Path) -> Result<RunInput, ProofError> {
         if text.trim_start().starts_with('{') {
             let mut input = rows_from_report(&text, &run)?;
             input.proof = with_record(input.proof, &file, &run)?;
+            input.report = Some(file);
             return Ok(input);
         }
         let rows = rows_from_json(&text, &run)?;
@@ -238,6 +242,7 @@ fn run_part(path: &Path) -> Result<RunInput, ProofError> {
             repos,
             not_compared: Vec::new(),
             proof: RunProof::default(),
+            report: None,
         });
     }
     let entries = camerata_server::release_gate::read_zip_entries(&bytes)
@@ -259,8 +264,10 @@ fn run_part(path: &Path) -> Result<RunInput, ProofError> {
         .and_then(|b| serde_json::from_slice::<Value>(b).ok())
         .unwrap_or(Value::Null);
     let mut proof = RunProof::from_package(&provenance, &manifest).map_err(&fail)?;
+    let mut report = None;
     if let Some((saved, at)) = saved_beside(path, &proof)? {
         proof = proof.with_saved_beside(&saved, &at);
+        report = Some(at.join(REPORT_FILE));
     }
     // A package holds no list of calls: that is for the operator, in the saved run.
     Ok(RunInput {
@@ -268,6 +275,7 @@ fn run_part(path: &Path) -> Result<RunInput, ProofError> {
         repos,
         not_compared: Vec::new(),
         proof,
+        report,
     })
 }
 
@@ -355,6 +363,7 @@ pub fn rows_from_report(text: &str, run: &str) -> Result<RunInput, ProofError> {
         repos,
         not_compared: not_compared(&value["app_server"]),
         proof: RunProof::from_provenance(Form::SavedRun, &value["provenance"]),
+        report: None,
     })
 }
 
@@ -383,7 +392,7 @@ fn not_compared(app_server: &Value) -> Vec<Row> {
 }
 
 /// One saved finding as the compare counts it.
-fn saved_row(f: &Finding) -> Row {
+pub(crate) fn saved_row(f: &Finding) -> Row {
     let own = camerata_server::rule_fit::grouping_rule_id(f);
     let mut rules = vec![unmarked(own)];
     for folded in f.flagged_by.iter().filter(|b| b.tool.is_none()) {

@@ -150,18 +150,20 @@ pub async fn built_commits(apps: &Path) -> Result<BTreeMap<String, String>, Proo
 }
 
 /// A new folder under the system's temporary folder, removed when it is dropped, on every path.
-struct Scratch(PathBuf);
+pub(crate) struct Scratch(pub(crate) PathBuf);
 
 impl Scratch {
     fn new() -> std::io::Result<Self> {
+        Self::named("camerata-arch-proof")
+    }
+
+    /// The same with another first word in the folder's name.
+    pub(crate) fn named(first: &str) -> std::io::Result<Self> {
         let nanos = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.as_nanos())
             .unwrap_or_default();
-        let dir = std::env::temp_dir().join(format!(
-            "camerata-arch-proof-{}-{nanos}",
-            std::process::id()
-        ));
+        let dir = std::env::temp_dir().join(format!("{first}-{}-{nanos}", std::process::id()));
         // create_dir, not create_dir_all: a folder already there is refused, never reused.
         std::fs::create_dir(&dir)?;
         Ok(Self(dir))

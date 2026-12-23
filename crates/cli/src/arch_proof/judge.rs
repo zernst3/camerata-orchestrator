@@ -226,7 +226,7 @@ fn on(lines: &Lines, path: &str, line: usize, slack: usize) -> bool {
 
 /// Whether a row, at its own place or at one of its other places, sits on `places`, each in its
 /// own repository.
-fn row_on(row: &Row, places: &[Lines], slack: usize) -> bool {
+pub(crate) fn row_on(row: &Row, places: &[Lines], slack: usize) -> bool {
     let at = |repo: &str, path: &str, line: usize| {
         places
             .iter()

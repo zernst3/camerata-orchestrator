@@ -547,3 +547,15 @@ fn a_damaged_app_file_fails_naming_the_case() {
     let err = resolve(&parse_key(GOOD, "k.toml").unwrap(), dir.path()).unwrap_err();
     assert!(err.to_string().contains("saved-apart"), "{err}");
 }
+
+#[test]
+fn a_case_key_may_leave_out_story_and_severity_and_an_app_key_may_not() {
+    let short = GOOD.replace("story = 1664\nseverity = [\"medium\", \"high\"]\n", "");
+    assert_ne!(short, GOOD);
+    let key = parse_case_key(&short, "a case").expect("it reads");
+    assert_eq!(key.rules.len(), 1);
+    assert_eq!(key.cases.len(), 2);
+    assert!(parse_key(&short, "an app").is_err());
+    // What is given is checked as before.
+    assert!(parse_case_key(&short.replace("\"src/a.ts\"", "\"\""), "a case").is_err());
+}

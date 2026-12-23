@@ -68,6 +68,45 @@ pub fn creation_refusal(e: &RunStoreError) -> String {
     }
 }
 
+/// The saved run of one measurement on the Claude Code backend, a pass of `camerata repeatability`
+/// or an inspection of `camerata prove-rule`: its folder holds the list of the sessions. `key` is
+/// what it is kept under and `args` what it records about its command.
+pub fn measuring_run(
+    inputs: &PassRunInputs<'_>,
+    key: &str,
+    origin: RunOrigin,
+    args: serde_json::Value,
+) -> Result<Arc<RunStore>, RunStoreError> {
+    let audit_model = camerata_server::ai_audit::resolve_audit_model(inputs.model);
+    RunStore::create(NewRun {
+        project_key: key.to_string(),
+        repos: inputs.sources.to_vec(),
+        models: ModelsRecord::from_picks(
+            inputs.model,
+            inputs.calibration_model,
+            inputs.controls,
+            "cli",
+            "parallel",
+        ),
+        ai_scan_key: camerata_server::scan_cache::AiScanKey::new(
+            &audit_model,
+            inputs.calibration_model,
+            inputs.selected,
+        ),
+        args,
+        estimate_usd: inputs.estimate_usd,
+        include_alternatives: inputs.corpus.is_some(),
+        origin,
+        restarted_from: None,
+        project_id: None,
+        pin: camerata_server::run_store::engine_pin::EnginePin::for_run(
+            inputs.corpus,
+            inputs.controls,
+        ),
+        rules: inputs.corpus,
+    })
+}
+
 /// One saved run per pass (`passes` of them), all made before the first pass starts, so a state
 /// folder that cannot hold them refuses the command before any model call. `Err` is the refusal
 /// ([`creation_refusal`]); a run made before the one that failed is finished as never started,
@@ -76,30 +115,14 @@ pub fn create_pass_runs(
     inputs: &PassRunInputs<'_>,
     passes: usize,
 ) -> Result<Vec<Arc<RunStore>>, String> {
-    let audit_model = camerata_server::ai_audit::resolve_audit_model(inputs.model);
-    let ai_scan_key = camerata_server::scan_cache::AiScanKey::new(
-        &audit_model,
-        inputs.calibration_model,
-        inputs.selected,
-    );
-    let models = ModelsRecord::from_picks(
-        inputs.model,
-        inputs.calibration_model,
-        inputs.controls,
-        "cli",
-        "parallel",
-    );
-    let pin =
-        camerata_server::run_store::engine_pin::EnginePin::for_run(inputs.corpus, inputs.controls);
     let key = project_key(inputs.repo);
     let mut runs = Vec::with_capacity(passes);
     for pass in 1..=passes {
-        let store = RunStore::create(NewRun {
-            project_key: key.clone(),
-            repos: inputs.sources.to_vec(),
-            models: models.clone(),
-            ai_scan_key: ai_scan_key.clone(),
-            args: serde_json::json!({
+        let store = measuring_run(
+            inputs,
+            &key,
+            RunOrigin::Repeatability,
+            serde_json::json!({
                 "command": "repeatability",
                 "pass": pass,
                 "of": passes,
@@ -107,14 +130,7 @@ pub fn create_pass_runs(
                 "backend": "cli",
                 "client_engagement": inputs.client_engagement,
             }),
-            estimate_usd: inputs.estimate_usd,
-            include_alternatives: inputs.corpus.is_some(),
-            origin: RunOrigin::Repeatability,
-            restarted_from: None,
-            project_id: None,
-            pin: pin.clone(),
-            rules: inputs.corpus,
-        });
+        );
         match store {
             Ok(store) => runs.push(store),
             Err(e) => {
@@ -148,7 +164,12 @@ fn outcome(scan_reached_end: bool, incomplete_reasons: Vec<String>) -> FinishOut
 /// ([`PASS_RUN_REASON`]), then each failed pass of the audit (`notes`, as the report lists them).
 /// Only a pass that `completed` marks its parts done. The session list stays in the folder.
 pub fn finish_pass_run(store: &RunStore, completed: bool, notes: &[String]) {
-    let mut reasons = vec![PASS_RUN_REASON.to_string()];
+    finish_measuring_run(store, completed, PASS_RUN_REASON, notes);
+}
+
+/// [`finish_pass_run`] with the reason another measuring command gives for having no report.
+pub fn finish_measuring_run(store: &RunStore, completed: bool, reason: &str, notes: &[String]) {
+    let mut reasons = vec![reason.to_string()];
     reasons.extend(notes.iter().cloned());
     store.finish(&outcome(completed, reasons));
 }
