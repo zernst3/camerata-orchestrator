@@ -1,13 +1,15 @@
 # The app and its server are compared, also across repositories (#1776)
 
-Status: design note, waiting for Engineering's answer. Nothing is built. The issue's six steps stay as they are. The address rules of `2026-12-22_client-server-contract.md` (3.1 to 3.3) and the Product Owner's answers there (7.3) apply. Token figures are calculated, not measured.
+Status: accepted by Engineering on 2026-12-23; the answers are below and worked into the text. Slices 1 to 4 are being built. The issue's six steps stay as they are. The address rules of `2026-12-22_client-server-contract.md` (3.1 to 3.3) and the Product Owner's answers there (7.3) apply. Token figures are calculated, not measured.
 
-## Please decide
+## Engineering's answers
 
-1. **A base address from a setting.** The issue lists it as "not compared". The web app of PR 1759 calls its server through `VITE_API_URL`, and its twin shows no other value, so read strictly the twin compares nothing. I propose the PO's answer 1: at least 3 other calls on the same base fit one server, and they outnumber those that don't. A missing address found this way is at most medium.
-2. **The second place is shown and not counted** (point 4).
-3. **PR 1725 is not in `integrate/v1-rules`.** It is open against `feat/audit-report-export` and conflicts with our base in three files. Slice 5 needs it. I would wait for it and not copy it.
-4. **The changes to the key of PR 1759** (last section).
+1. **A base address from a setting** (`VITE_API_URL` in the web app of PR 1759) is compared when at least 3 other calls on the same base fit one server and they outnumber those that don't. Two servers that fit equally well: not compared. A missing address found this way is at most medium. The report says that the server was worked out from the calls.
+2. **The second place is shown and not counted**: `compared_with` (point 4). The fix names both places and doesn't claim which side is wrong when the code doesn't show it.
+3. **PR 1725** is waited for and nothing of it is copied. Engineering merges it into `integrate/v1-rules`, and PR 1799 (parked languages) the same way.
+4. **The key of PR 1759** gets the new rule ids and low for the due date. Where a case moves to another rule, that rule's own text decides, and the commit quotes the sentence. The proof tool reads the "not compared" list; clients get no extra row. **After slice 1 the key is closed:** a case that isn't found is a fault to report, never a reason to change the key.
+5. **Nothing vanishes.** When more than half of at least 4 calls find no address, those calls count as "not compared", with that reason. So do calls with too few others to work out the server.
+6. **"Covered by problem n" never removes a problem.** If the reviewer's answer is unusable, both rows stay.
 
 ## 1. The two lists
 
@@ -46,7 +48,7 @@ With `compared_with`, decisions, triage and the Fix work as they do now, and `pl
 
 ## 5. Not reported twice
 
-Before a difference becomes a row, code looks for a row under `ARCH-APP-SERVER-AGREE-1` (also in `also_matches`) on the lines of the call or the route. At the call, that row stays and gets `compared_with`. At the route, where several calls may meet, the reviewer answers "covered by problem n" or "new", as for leads. The agents keep looking for the rule, so nothing is lost when a list is poor.
+Before a difference becomes a row, code looks for a row under `ARCH-APP-SERVER-AGREE-1` (also in `also_matches`) on the lines of the call or the route. At the call, that row stays and gets `compared_with`. At the route, where several calls may meet, the reviewer answers "covered by problem n" or "new", as for leads. An answer that can't be used leaves both rows standing. The agents keep looking for the rule, so nothing is lost when a list is poor.
 
 ## 6. How it plugs in
 
@@ -67,7 +69,7 @@ The flag is `CAMERATA_FEATURE_COMPARE_APP_AND_SERVER`. With it off, tests hold e
 | 7 | End to end on the pair. The map in `client_server` checks the lists, for the operator only | The 6 cases found, the twin silent |
 | 8 | Messages and jobs | A planted case and a twin |
 
-**Most likely to go wrong:** an agent misses a route and we report a missing address. Guards: no such report on a server with a gap, the code is searched again, and nothing is reported when more than half of at least 4 calls find no address. Next: a prefix set in another part of the code (hence `mount`), and field lists that look complete and aren't.
+**Most likely to go wrong:** an agent misses a route and we report a missing address. Guards: no such report on a server with a gap, the code is searched again, and when more than half of at least 4 calls find no address, none is reported and all of them count as "not compared". Next: a prefix set in another part of the code (hence `mount`), and field lists that look complete and aren't.
 
 ## Do the 14 faults of PR 1759 fit the new rule text?
 
