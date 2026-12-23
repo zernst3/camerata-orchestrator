@@ -211,8 +211,8 @@ pub(in crate::cockpit) fn job_failure_kind(message: &str) -> JobFailureKind {
 
 /// The `data-control` marks of **Run what remains** in the incomplete banner and of the button that
 /// confirms its plan.
-pub(in crate::cockpit) const RUN_WHAT_REMAINS_CONTROL: &str = "scan-run-what-remains";
-pub(in crate::cockpit) const RESUME_CONFIRM_CONTROL: &str = "scan-resume-confirm";
+pub(in crate::cockpit) const RUN_WHAT_REMAINS_CONTROL: &str = "resume-plan";
+pub(in crate::cockpit) const RESUME_CONFIRM_CONTROL: &str = "resume-start";
 
 /// The sentence under the incomplete banner's heading, from what really stopped the run (the
 /// words of the server's own cause), or `None` for failures that are not a stop. A pause at a cost
