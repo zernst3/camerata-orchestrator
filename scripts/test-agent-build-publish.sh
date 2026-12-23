@@ -248,9 +248,11 @@ grep -q 'Did the thing' "$base/prbody.log" || fail "summary text lost"
 
 # report: tokens, model, turns, cost; whole-run totals
 "$REPORT" "$base/result.json" claude-sonnet-5-5 > "$base/report.md"
-for want in 'Input tokens: 1000' 'Output tokens: 2000' 'Cache read tokens: 3000' 'Cache write tokens: 4000' 'Model: claude-sonnet-5-5' 'Turns: 12' 'Cost (USD, client estimate): 1.2345'; do
+for want in 'Input tokens: 1000' 'Output tokens: 2000' 'Cache read tokens: 3000' 'Cache write tokens: 4000' 'Model: claude-sonnet-5-5' 'Turns: 12'; do
   grep -qF "$want" "$base/report.md" || fail "report lacks '$want'"
 done
+# no dollar amount: the repository is public (the cost of a run lives in the private spend ledger)
+grep -qiE 'cost|usd|client estimate|1\.2345|\$' "$base/report.md" && fail "the report carries a dollar amount or a cost line: $(cat "$base/report.md")"
 "$REPORT" "$base/missing.json" claude-sonnet-5-5 | grep -q 'no result' || fail "missing result not reported"
 # untrusted fields: strings in number fields become 0, a hostile subtype becomes unknown
 cat > "$base/hostile.json" <<'JSON'
@@ -262,14 +264,12 @@ grep -qF 'Turns: 0' "$base/report.md" || fail "hostile turns not coerced"
 grep -qF 'Result: unknown' "$base/report.md" || fail "hostile subtype not replaced"
 grep -qF 'Output tokens: 5' "$base/report.md" || fail "good number lost"
 
-# report, openrouter: the slug is shown, and the comment says the cost may be wrong and where the money cap is
+# report, openrouter: the slug is shown, and, like every report, no cost line or amount (the old "may be wrong" cost warning went with the cost)
 "$REPORT" "$base/result.json" deepseek/deepseek-v4 openrouter > "$base/report.md"
 grep -qF 'Model: deepseek/deepseek-v4 (via OpenRouter)' "$base/report.md" || fail "openrouter slug not shown"
-grep -qi 'may be wrong' "$base/report.md" || fail "openrouter report lacks the cost warning"
-grep -qi 'credit limit' "$base/report.md" || fail "openrouter report lacks the money cap note"
-grep -qi 'dashboard' "$base/report.md" || fail "openrouter report lacks the dashboard note"
+grep -qiE 'cost|usd|may be wrong|1\.2345|\$' "$base/report.md" && fail "the openrouter report carries a dollar amount or a cost line: $(cat "$base/report.md")"
 "$REPORT" "$base/result.json" 'deepseek/x;rm -rf' openrouter | grep -qF 'Model: unknown' || fail "a hostile openrouter slug reached the report"
-"$REPORT" "$base/result.json" claude-sonnet-5-5 anthropic | grep -qi 'may be wrong' && fail "anthropic report carries the openrouter warning" || true
+"$REPORT" "$base/result.json" claude-sonnet-5-5 anthropic | grep -qiE 'may be wrong|cost' && fail "anthropic report carries a cost line" || true
 "$REPORT" "$base/result.json" deepseek/deepseek-v4 | grep -qF 'Model: unknown' || fail "a slug passed without the openrouter provider"
 "$REPORT" "$base/result.json" claude-sonnet-5-5 bedrock | grep -qF 'Model: claude-sonnet-5-5' || fail "unknown provider broke the report"
 

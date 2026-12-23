@@ -334,6 +334,12 @@ run_scenario approve1 "green-dirty" "$APPROVE"
 [ "$(git -C "$S/ws/work" rev-list --count "$S_START..HEAD")" -eq 1 ] || fail "approve1: not exactly one checkpoint commit"
 jq -e '.total_cost_usd == 0.5 and .num_turns == 10' "$S/result.json" > /dev/null || fail "approve1: the merged result does not sum builder and critic: $(cat "$S/result.json")"
 ok
+# the spend ledger's input (#1611): every claude call is listed before it runs, builder pass 1 then the critic
+[ "$(cat "$S/rt/loop/sessions.txt")" = "$(printf 'build 1\ncritic 1')" ] || fail "approve1: the session list is wrong: $(cat "$S/rt/loop/sessions.txt")"
+# no public output carries a dollar amount: not the job log lines of the loop, not the notes (the merged result keeps the numbers; it is not public text)
+grep -q '^warm loop: outcome ready, exit 0$' "$S/driver.log" || fail "approve1: the loop log lost its outcome line: $(cat "$S/driver.log")"
+grep -qiE '\$|USD| of [0-9]|budget [0-9]|spend [0-9]' "$S/driver.log" && fail "approve1: a dollar amount in the loop log: $(grep -iE '\$|USD| of [0-9]|budget [0-9]|spend [0-9]' "$S/driver.log")"
+grep -qiE '\$|USD' "$S/rt/loop/notes.md" && fail "approve1: a dollar amount in the notes"
 # the critic's input: diff, rules, no PR metadata files
 ci_dir="$(ls -d "$S"/rt/loop/critic-input-1)"
 for f in diff.patch changed-files.txt test-evidence.txt repo-rules/AGENTS.md repo-rules/CONVENTIONS.md files/code.txt; do [ -f "$ci_dir/$f" ] || fail "approve1: critic input has no $f"; done
@@ -430,6 +436,8 @@ green" "$MUST
 $APPROVE" MAX_BUDGET_USD=1 BUILDER_COST=0.6
 [ "$OUTCOME" = draft ] && [ "$BUILDER_CALLS" -eq 1 ] || fail "budget: outcome $OUTCOME, $BUILDER_CALLS builder passes after the budget was spent"
 printf '%s' "$NOTES" | grep -qi 'budget' || fail "budget: the notes do not name the budget: $NOTES"
+printf '%s' "$NOTES" | grep -qiE '\$|USD|[0-9]+ of [0-9]+' && fail "budget: the notes carry a dollar amount: $NOTES"
+[ "$(cat "$S/rt/loop/sessions.txt")" = "$(printf 'build 1\ncritic 1')" ] || fail "budget: the session list is wrong: $(cat "$S/rt/loop/sessions.txt")"
 ok
 
 # 3.7 planted files before the critic: refused, critic never started

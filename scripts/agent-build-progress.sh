@@ -9,9 +9,10 @@
 #   [mm:ss] turn N                               every 10 turns
 #   [mm:ss] tool <name>: <first 100 characters>  Bash (the command), Edit, Write, MultiEdit (the file path)
 #   [mm:ss] ERROR <tool>: <first 160 characters> a tool result that is an error
-#   [mm:ss] done: <subtype>, <turns> turns, <mm:ss>, cost $<n> (client estimate)
+#   [mm:ss] done: <subtype>, <turns> turns, <mm:ss>
 #
-# Never printed: what the agent says, Read, Grep and Glob calls, file contents, tool output.
+# Never printed: what the agent says, Read, Grep and Glob calls, file contents, tool output, and any dollar amount
+# (the repository is public; the cost of a run lives only in the private spend ledger, docs/AGENT_BUILDS.md, Spend cap).
 #
 # Masking: every printed line has "@", "%40" (any letter case) and the full-width at sign (U+FF20)
 # replaced by "[at]", so an address in a command or an error never reaches the log. Control
@@ -82,9 +83,8 @@ foreach (inputs | {raw: ., e: (try fromjson catch null)}) as $in (
       (g($e.subtype) | if type == "string" and test("^[a-z_]{1,40}$") then . else "unknown" end) as $sub
       | (g($e.num_turns) | num | floor) as $nt
       | (g($e.duration_ms) | num / 1000) as $dur
-      | (g($e.total_cost_usd) | num | . * 10000 | round / 10000) as $cost
       | .res = $in.raw
-      | .out += [$ts + "done: \($sub), \($nt) turns, \(mmss(if $dur > 0 then $dur else $el end)), cost $\($cost) (client estimate)"]
+      | .out += [$ts + "done: \($sub), \($nt) turns, \(mmss(if $dur > 0 then $dur else $el end))"]
     else . end;
   (.out[] | "P" + .), (if .res != null then "R" + .res else empty end)
 )

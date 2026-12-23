@@ -8,9 +8,11 @@ run-name: "#${{ inputs.issue }} | ${{ inputs.provider == 'openrouter' && inputs.
 # never `pull_request_target`, so nothing a stranger writes on a public repository starts it.
 # How to dispatch, what the gate checks, the trust model and the cost cap: docs/AGENT_BUILDS.md.
 #
-# Four jobs, credentials split so no job holds both a model key and a write token:
+# Six jobs (gate, agent, report, publish, spend, spend-alert), credentials split so no job holds both a model key and a
+# repository write token:
 #
-#   gate      no environment, no key. contents: read, issues: read. Checks the issue's author, its
+#   gate      no environment, no model key. contents: read, issues: read. It does hold the spend ledger deploy key and
+#             the cap secrets (the cap check runs last, scripts/agent-spend-check.sh). Checks the issue's author, its
 #             `agent-build` and `refined` labels and the dispatching actor (scripts/agent-build-gate.sh), and
 #             saves the issue BODY (never a comment) as the brief.
 #   agent     environment agent-pilot (the key), contents: read and actions: read (only the compile
@@ -18,9 +20,12 @@ run-name: "#${{ inputs.issue }} | ${{ inputs.provider == 'openrouter' && inputs.
 #             ANTHROPIC_API_KEY and no GitHub token in its environment. It builds in the pinned test container, commits
 #             on a local branch and hands over a git bundle, a summary and the JSON result.
 #   report    runs only after a failure: labels the issue, comments and logs the failure (below).
+#   spend     the ledger deploy key, no model key, no repository write, runs no agent code: writes one ledger entry per
+#             paid session (scripts/agent-spend-append.sh).
+#   spend-alert  issues: write, no key: opens one `spend-cap` issue per cap or ledger alert.
 #   publish   no environment, no key. contents/pull-requests/issues: write. Checks the bundle only
 #             adds commits after the base commit the agent started from (the base may have moved), pushes ONLY agent/<issue>-<run>, opens a DRAFT pull
-#             request and comments the tokens and cost on the issue. A fix round (base = this issue's agent
+#             request and comments the tokens on the issue (no cost is posted). A fix round (base = this issue's agent
 #             branch with one open bot PR) instead fast-forwards that branch and comments on that PR: one PR per story.
 #
 # Every action is pinned to a full commit SHA, the version in the trailing comment.
@@ -99,11 +104,15 @@ jobs:
     permissions:
       contents: read
       issues: read
+    # Set when the spend check refused at a cap: the alert titles, read by the spend-alert job.
+    outputs:
+      spend_alerts: ${{ steps.gate.outputs.spend_alerts }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
       - name: Check the issue and the actor
+        id: gate
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
@@ -119,6 +128,17 @@ jobs:
           MAX_BUDGET_USD: ${{ inputs.max_budget_usd }}
           SMOKE: ${{ inputs.smoke }}
           OUT_DIR: ${{ runner.temp }}/brief
+          # The spend cap (docs/AGENT_BUILDS.md, Spend cap). The gate and the spend job are the only places that hold
+          # the ledger key and the caps; no step that runs Claude Code or the builder's code ever does.
+          SPEND_LEDGER_DEPLOY_KEY: ${{ secrets.SPEND_LEDGER_DEPLOY_KEY }}
+          AGENT_SPEND_CAP_ANTHROPIC_DAY: ${{ secrets.AGENT_SPEND_CAP_ANTHROPIC_DAY }}
+          AGENT_SPEND_CAP_ANTHROPIC_WEEK: ${{ secrets.AGENT_SPEND_CAP_ANTHROPIC_WEEK }}
+          AGENT_SPEND_CAP_OPENROUTER_DAY: ${{ secrets.AGENT_SPEND_CAP_OPENROUTER_DAY }}
+          AGENT_SPEND_CAP_OPENROUTER_WEEK: ${{ secrets.AGENT_SPEND_CAP_OPENROUTER_WEEK }}
+          AGENT_SUBSCRIPTION_REVIEW_CAP: ${{ vars.AGENT_SUBSCRIPTION_REVIEW_CAP }}
+          # No run authenticates with the owner's subscription yet, so the count cap path is built and tested but
+          # not switched on: a subscription mode that the Claude step does not actually use would lift the dollar cap.
+          SUBSCRIPTION_AUTH_PRESENT: "false"
         run: ./scripts/agent-build-gate.sh
       - name: Keep the brief
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -139,6 +159,8 @@ jobs:
     # ready or draft: the warm loop's verdict for publish (docs/AGENT_BUILDS.md, Warm loop).
     outputs:
       outcome: ${{ steps.outcome.outputs.outcome }}
+      # true once a paid session may have started, so the spend job charges a run that dies before it uploads anything.
+      paid: ${{ steps.paid.outputs.started }}
     environment: agent-pilot
     # actions: read is for ONE step, "Download the compile cache": reading another run's artifacts
     # needs it (`gh run download`). A job's permissions cannot be narrower per step, so the job's
@@ -259,6 +281,9 @@ jobs:
           # may not have the script yet. The prompt tells the agent to run this copy.
           cp "${GITHUB_WORKSPACE}/trusted/scripts/agent-build-precheck.sh" .agent-out/agent-build-precheck.sh
           git rev-parse HEAD > "${RUNNER_TEMP}/start-sha"
+      - name: Mark that a paid session may start
+        id: paid
+        run: echo "started=true" >> "$GITHUB_OUTPUT"
       # The one step that holds the key. `env -i` hands the agent process an empty environment plus
       # a short allow list, so no GITHUB_TOKEN or GH_TOKEN reaches its environment. That is NOT a
       # sandbox: the agent is the runner user with sudo and docker, so it can reach the job's
@@ -270,7 +295,7 @@ jobs:
       # into this step's env only for that provider, and the Anthropic key only for the other one.
       # `--max-budget-usd` is still passed, but Claude Code prices by its own table for Anthropic
       # models, so for an openrouter run the money cap is the OpenRouter key's own credit limit and
-      # the cost shown may be wrong; the OpenRouter dashboard is the source.
+      # the OpenRouter dashboard is the source of what a run cost.
       #
       # Tools: Bash, Read, Edit, Write, Glob and Grep only (`--tools` removes every other built-in,
       # WebFetch and WebSearch included; `--disallowedTools` names those two again). Bash still has
@@ -485,6 +510,16 @@ jobs:
           # The script writes clean=true or withheld=true to GITHUB_OUTPUT. A scan that dies writes
           # neither, and the upload below is gated on one of them.
           "${GITHUB_WORKSPACE}/trusted/scripts/agent-build-scan.sh" "$OUT" "$START_SHA" "refs/heads/agent/${ISSUE}-${RUN_ID}"
+      # The repository is public and any signed-in user can download an artifact: no cost field may be in it. This runs on
+      # the artifact copy only (the in-job files the budget and the ledger read are untouched) and fails closed: a file
+      # that cannot be cleaned is deleted, not uploaded.
+      - name: Remove cost fields from the output
+        id: strip
+        if: ${{ always() }}
+        env:
+          OUT: ${{ runner.temp }}/agent-out
+        run: |
+          "${GITHUB_WORKSPACE}/trusted/scripts/agent-spend-strip.sh" "$OUT"
       - name: Upload the agent output
         if: ${{ always() && (steps.scan.outputs.clean == 'true' || steps.scan.outputs.withheld == 'true') }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -582,6 +617,81 @@ jobs:
           RUN_ID: ${{ github.run_id }}
         run: |
           "${GITHUB_WORKSPACE}/trusted/scripts/agent-build-failure-report.sh" clear
+
+  # Writes one ledger entry per paid session (the builder passes and the critic runs of a build; the pre-review and paid
+  # review sessions of a review), whatever way the agent job ended, a timeout included. It holds the ledger key and the
+  # caps and runs no agent code. A failed write fails this job and opens the `Spend ledger write failed` alert.
+  spend:
+    name: Spend (ledger entries)
+    needs: [gate, agent]
+    if: ${{ always() && needs.gate.result == 'success' && needs.agent.result != 'skipped' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    outputs:
+      spend_alerts: ${{ steps.append.outputs.spend_alerts }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          path: trusted
+          sparse-checkout: |
+            scripts/agent-spend-append.sh
+            scripts/agent-spend-cost.sh
+            scripts/agent-spend-lib.sh
+            scripts/agent-spend-windows.jq
+            ci/spend/prices.json
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: agent-out
+          path: ${{ runner.temp }}/spend-in
+        continue-on-error: true
+      - name: Write the ledger entries
+        id: append
+        env:
+          KIND: build
+          PROVIDER: ${{ inputs.provider }}
+          MODEL: ${{ inputs.provider == 'openrouter' && inputs.openrouter_model || inputs.model }}
+          CRITIC_MODEL: ${{ inputs.provider == 'anthropic' && inputs.critic_model || '' }}
+          RUN_ID: ${{ github.run_id }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
+          DIR: ${{ runner.temp }}/spend-in
+          PAID: ${{ needs.agent.outputs.paid }}
+          SUBSCRIPTION_AUTH_PRESENT: "false"
+          SPEND_LEDGER_DEPLOY_KEY: ${{ secrets.SPEND_LEDGER_DEPLOY_KEY }}
+          AGENT_SPEND_CAP_ANTHROPIC_DAY: ${{ secrets.AGENT_SPEND_CAP_ANTHROPIC_DAY }}
+          AGENT_SPEND_CAP_OPENROUTER_DAY: ${{ secrets.AGENT_SPEND_CAP_OPENROUTER_DAY }}
+        run: |
+          "${GITHUB_WORKSPACE}/trusted/scripts/agent-spend-append.sh"
+
+  # One open `spend-cap` issue per cap, with no amounts, when the gate refused at a cap or the ledger could not be
+  # written. No key, no agent. A refused run adds nothing when the issue is already open.
+  spend-alert:
+    name: Spend alert
+    needs: [gate, spend]
+    if: ${{ always() && (needs.gate.outputs.spend_alerts != '' || needs.spend.outputs.spend_alerts != '') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          path: trusted
+          sparse-checkout: scripts/agent-spend-alert.sh
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - name: Open the alert issues
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          TITLES: ${{ format('{0};{1}', needs.gate.outputs.spend_alerts, needs.spend.outputs.spend_alerts) }}
+        run: |
+          "${GITHUB_WORKSPACE}/trusted/scripts/agent-spend-alert.sh"
 
   # Reports a failed run on its issue. `failure()` is true when a job this one needs failed or hit
   # its timeout, and false when the user cancels the run, which is not a failure to report. The gate

@@ -54,7 +54,7 @@ RESULT='{"type":"result","subtype":"success","is_error":false,"duration_ms":7540
 
 # 1 only the listed line kinds
 ts='^\[[0-9]{2,}:[0-9]{2}\] '
-bad="$(grep -v -E "${ts}(turn [0-9]+|tool (Bash|Edit|Write|MultiEdit): .*|ERROR [A-Za-z0-9_.-]+: .*|done: [a-z_]+, [0-9]+ turns, [0-9]+:[0-9]{2}, cost \\\$[0-9.]+ \(client estimate\))\$" "$base/out.txt" || true)"
+bad="$(grep -v -E "${ts}(turn [0-9]+|tool (Bash|Edit|Write|MultiEdit): .*|ERROR [A-Za-z0-9_.-]+: .*|done: [a-z_]+, [0-9]+ turns, [0-9]+:[0-9]{2})\$" "$base/out.txt" || true)"
 [ -z "$bad" ] || fail "an unlisted line kind appeared: $bad"
 grep -q -E "${ts}turn 10\$" "$base/out.txt" || fail "no turn 10 line"
 [ "$(grep -c -E "${ts}turn [0-9]+\$" "$base/out.txt")" -eq 1 ] || fail "turn lines are not one per 10 turns"
@@ -62,7 +62,8 @@ grep -q -E "${ts}tool Bash: cargo build --release\$" "$base/out.txt" || fail "no
 grep -q -E "${ts}tool Edit: /work/src/lib.rs\$" "$base/out.txt" || fail "no Edit tool line (the path, not the body)"
 grep -q -E "${ts}tool Write: /work/new.txt\$" "$base/out.txt" || fail "no Write tool line"
 grep -q -E "${ts}tool MultiEdit: /work/multi.rs\$" "$base/out.txt" || fail "no MultiEdit tool line"
-grep -q -E "${ts}done: success, 12 turns, 12:34, cost \\\$0.4321 \(client estimate\)\$" "$base/out.txt" || fail "no done line: $(tail -1 "$base/out.txt")"
+grep -q -E "${ts}done: success, 12 turns, 12:34\$" "$base/out.txt" || fail "no done line (and no dollar amount): $(tail -1 "$base/out.txt")"
+grep -q -E 'cost|\$|0\.4321' "$base/out.txt" && fail "a dollar amount reached the run log: $(cat "$base/out.txt")"
 for marker in TOOL_OUTPUT_MARKER THINKING_MARKER EDIT_BODY_MARKER WRITE_BODY_MARKER GREP_MARKER All; do
   ! grep -q "$marker" "$base/out.txt" || fail "content leaked: $marker"
 done
@@ -95,7 +96,7 @@ cmp "$base/result.json" "$base/old-shape.json" || fail "the result file differs 
 report="$("$here/agent-build-report.sh" "$base/result.json" claude-sonnet-5-5)" || fail "the usage report could not read it"
 echo "$report" | grep -q -F -- "- Turns: 12" || fail "the report lost the turns: $report"
 echo "$report" | grep -q -F -- "- Output tokens: 20" || fail "the report lost the tokens: $report"
-echo "$report" | grep -q -F -- "- Cost (USD, client estimate): 0.4321" || fail "the report lost the cost: $report"
+echo "$report" | grep -q -i -E 'cost|usd|0\.4321' && fail "the report carries a dollar amount: $report"
 
 # the last result event wins; a stream with no result writes no file; junk lines print nothing
 printf '%s\n%s\n' '{"type":"result","subtype":"error_max_turns","num_turns":1,"total_cost_usd":0}' "$RESULT" | "$PROGRESS" "$base/r2.json" > "$base/o2.txt"
@@ -104,7 +105,7 @@ printf '%s\n' 'not json at all' '{"type":"system","subtype":"init"}' '[1,2]' | "
 [ ! -s "$base/o3.txt" ] || fail "junk lines printed: $(cat "$base/o3.txt")"
 [ ! -e "$base/r3.json" ] || fail "a stream with no result wrote a result file"
 printf '%s\n' '{"type":"result","subtype":"success","num_turns":2,"total_cost_usd":1}' | "$PROGRESS" "$base/r4.json" > "$base/o4.txt"
-grep -q -E "${ts}done: success, 2 turns, [0-9]+:[0-9]{2}, cost \\\$1 \(client estimate\)\$" "$base/o4.txt" || fail "a result with no duration: $(cat "$base/o4.txt")"
+grep -q -E "${ts}done: success, 2 turns, [0-9]+:[0-9]{2}\$" "$base/o4.txt" || fail "a result with no duration: $(cat "$base/o4.txt")"
 # jq failing at once (a stub jq first on PATH that exits 1) must not close the pipe on the writer:
 # the writer here is claude's stand-in, 3 MB (far past a pipe buffer) from head. If the script
 # stopped reading, head would die of SIGPIPE (status 141). The writer's own status is read from

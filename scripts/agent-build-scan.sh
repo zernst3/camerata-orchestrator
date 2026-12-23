@@ -106,7 +106,7 @@ if [ -s "$out/result.json" ] && jq -e 'type == "object"' "$out/result.json" > /d
     def n: ((tonumber? // 0) | if . < 0 then 0 else . end);
     def t: (try (n | floor) catch 0);
     def msum(f): ([(.modelUsage // {}) | if type == "object" then to_entries[] | .value | if type == "object" then (f | t) else 0 end else empty end] | add // 0);
-    {num_turns: ((.num_turns? // 0) | t), total_cost_usd: ((.total_cost_usd? // 0) | n),
+    {num_turns: ((.num_turns? // 0) | t),
      usage: {input_tokens: ((.usage.input_tokens? // 0) | t), output_tokens: ((.usage.output_tokens? // 0) | t),
              cache_read_input_tokens: ((.usage.cache_read_input_tokens? // 0) | t),
              cache_creation_input_tokens: ((.usage.cache_creation_input_tokens? // 0) | t)},

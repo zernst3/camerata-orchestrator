@@ -13,6 +13,9 @@
 #   OPENROUTER_MODEL   a deepseek/ slug; required with openrouter, must be empty with anthropic
 #   OUT_DIR            folder to write brief.md into
 #   OWNER, LABEL, REFINED_LABEL   optional; default zernst3, agent-build and refined
+#   SPEND_LEDGER_DEPLOY_KEY, AGENT_SPEND_CAP_*, AGENT_SUBSCRIPTION_REVIEW_CAP, SUBSCRIPTION_AUTH_PRESENT   the spend cap
+#                      (scripts/agent-spend-check.sh): the last check, before the brief is written; a run that would
+#                      pass a cap, or whose spend cannot be checked, is refused before any paid session starts
 #
 # Passes only when the issue (not a pull request) is open, its author is OWNER, it carries LABEL
 # and REFINED_LABEL (only collaborators can add labels; refined means the PO refined the body) and both actors are OWNER. The brief is the issue BODY and
@@ -23,6 +26,7 @@
 
 set -euo pipefail
 
+here="$(cd "$(dirname "$0")" && pwd)"
 owner="${OWNER:-zernst3}"
 label="${LABEL:-agent-build}"
 refined_label="${REFINED_LABEL:-refined}"
@@ -146,6 +150,12 @@ if [[ "$first_lc" =~ ^[[:space:]]*(#+[[:space:]]*)?merge[[:space:]]+round([^a-z0
   merge_resolved="$(gh api "repos/${REPO}/git/ref/heads/${merge_branch}" 2> /dev/null | jq -r '.ref // empty' || true)"
   [ "$merge_resolved" = "refs/heads/${merge_branch}" ] || refuse "$merge_msg; '${merge_branch}' is not a branch of ${REPO}"
 fi
+
+# The spend cap, last: every model this run can use (the builder and the critic; the OpenRouter slug for both with
+# openrouter) must have a price row, and the rolling day and week of the provider must have room for one more run.
+# A refusal writes nothing: no brief, no ledger entry (it names the alert in the step output, see agent-build.yml).
+if [ "$PROVIDER" = openrouter ]; then spend_models="$OPENROUTER_MODEL"; else spend_models="$MODEL $CRITIC_MODEL"; fi
+PROVIDER="$PROVIDER" MODELS="$spend_models" "${here}/agent-spend-check.sh" || refuse "the spend cap check refused this run (see the line above); nothing was started"
 
 mkdir -p "$OUT_DIR"
 printf '%s\n' "$body" > "${OUT_DIR}/brief.md"

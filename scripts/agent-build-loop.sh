@@ -43,6 +43,7 @@
 # STDERR_FILE, the files ${RUNNER_TEMP}/job-start-epoch and ${RUNNER_TEMP}/start-sha, and the
 # function run_builder_pass, which reads PASS_PROMPT PASS_INPUT PASS_RESULT PASS_BUDGET_USD and
 # AGENT_LIMIT_MINUTES AGENT_DEADLINE_EPOCH AGENT_TEST_STOP_MINUTES as this loop sets them and returns claude's exit code.
+# Every claude call is also listed in ${RUNNER_TEMP}/loop/sessions.txt before it runs (`build N`, `critic N`), for the spend ledger.
 # Tested by scripts/test-agent-build-loop.sh. Kept to bash 3.2; sets no shell option.
 
 # Named limits, in one place.
@@ -143,7 +144,7 @@ loop_finish() {
     fi
   fi
   echo "$code" > "$STATUS_FILE"
-  loop_log "outcome ${outcome}, exit ${code}, spend ${LOOP_SPENT} of ${MAX_BUDGET_USD}"
+  loop_log "outcome ${outcome}, exit ${code}"
 }
 
 # The critic's input folder: what the reviewer would get for a pull request, minus everything that
@@ -209,7 +210,10 @@ loop_run_critic() {
   [ "$lim" -le "$LOOP_CRITIC_LIMIT_MINUTES" ] || lim="$LOOP_CRITIC_LIMIT_MINUTES"
   budget="$(loop_budget_left)"
   critic_head="Read AGENTS.md and CONVENTIONS.md in ${dir}/repo-rules/ first. Review the local change under ${dir}: diff.patch, changed-files.txt, files/ and test-evidence.txt. There is no pull request. Follow your appended rules and reply in the exact shape the preamble gives."
-  loop_log "critic pass ${pass}: model ${model}, ${lim} minutes, budget ${budget}"
+  loop_log "critic pass ${pass}: model ${model}, ${lim} minutes"
+  # Every claude call is listed BEFORE it runs, so a killed session is still in the spend ledger
+  # (scripts/agent-spend-append.sh); the collect step turns the list into numbers-only files.
+  echo "critic ${pass}" >> "${LOOP_DIR}/sessions.txt"
   ( cd "$dir" && timeout --signal=INT --kill-after=60 "${lim}m" \
     env -i \
       PATH="$PATH" HOME="$chome" LANG=C.UTF-8 TERM=dumb CI=true \
@@ -286,7 +290,8 @@ agent_build_loop() {
     if [ "$pass" -eq 1 ]; then PASS_BUDGET_USD="$MAX_BUDGET_USD"; else PASS_BUDGET_USD="$(loop_budget_left)"; fi
     PASS_RESULT="${RESULT_JSON}.pass${pass}"
     rm -f "$PASS_RESULT" .agent-out/status.txt
-    loop_log "builder pass ${pass}: ${lim} minutes, test stop line ${LOOP_PASS_STOP} minutes, budget ${PASS_BUDGET_USD}"
+    loop_log "builder pass ${pass}: ${lim} minutes, test stop line ${LOOP_PASS_STOP} minutes"
+    echo "build ${pass}" >> "${LOOP_DIR}/sessions.txt"
     run_builder_pass
     rc=$?
     if [ -s "$PASS_RESULT" ]; then LOOP_RESULTS="${LOOP_RESULTS} ${PASS_RESULT}"; LOOP_LAST_BUILDER="$PASS_RESULT"; loop_add_cost "$PASS_RESULT"; fi
@@ -337,7 +342,7 @@ ${AGENT_COMMIT_TRAILER}"; then
       loop_finish draft 0; return 0
     fi
     if loop_budget_spent; then
-      loop_note "The critic did not run: the budget is spent (${LOOP_SPENT} of ${MAX_BUDGET_USD} USD)."
+      loop_note "The critic did not run: the budget is spent."
       loop_finish draft 0; return 0
     fi
 
@@ -363,7 +368,7 @@ ${AGENT_COMMIT_TRAILER}"; then
     if [ "$pass" -ge "$LOOP_MAX_PASSES" ]; then reason="the last pass (${LOOP_MAX_PASSES}) is done and the critic still lists must-fix items"
     elif [ "$left" -lt "$LOOP_MIN_FIX_MINUTES" ]; then reason="only ${left} minutes are left in the job, under the ${LOOP_MIN_FIX_MINUTES} minutes a new fix pass needs"
     elif ! loop_pass_plan "$((pass + 1))" "$left"; then reason="only ${left} minutes are left in the job: fix pass $((pass + 1)) would get ${LOOP_PASS_LIM} minutes, not more than its ${LOOP_PASS_STOP} minute test stop line plus ${LOOP_WORK_MINUTES} minutes of work"
-    elif loop_budget_spent; then reason="the budget is spent (${LOOP_SPENT} of ${MAX_BUDGET_USD} USD)"
+    elif loop_budget_spent; then reason="the budget is spent"
     fi
     if [ -n "$reason" ]; then
       loop_note "No further fix pass: ${reason}."

@@ -14,6 +14,7 @@
 set -uo pipefail
 
 : "${ISSUE:?}" "${RUN_ID:?}" "${START_SHA:?}" "${OUT:?}"
+here="$(cd "$(dirname "$0")" && pwd)"
 cd "${BRANCH_DIR:-.}"
 branch="refs/heads/agent/${ISSUE}-${RUN_ID}"
 mkdir -p "$OUT"
@@ -32,6 +33,19 @@ if [ -s .agent-out/pr-summary.md ]; then cp .agent-out/pr-summary.md "$OUT/pr-su
 # The warm loop's notes (the critic's open must-fix items, the passes), written by the loop script
 # in the runner's temp folder, never in the checkout the agent writes to. Optional, cut to a safe size.
 if [ -n "${LOOP_DIR:-}" ] && [ -s "$LOOP_DIR/notes.md" ]; then head -c 20000 "$LOOP_DIR/notes.md" > "$OUT/loop-notes.md"; fi
+# The spend ledger's input (docs/AGENT_BUILDS.md, Spend cap): one numbers-only file per claude call the warm loop started
+# (build-N.json, critic-N.json; an EMPTY file when the call left no readable result: killed, timed out) and the list of
+# the calls. No cost figure, no text: only the token counts per model, so the spend job can price them from the table.
+if [ -n "${LOOP_DIR:-}" ] && [ -s "$LOOP_DIR/sessions.txt" ]; then
+  mkdir -p "$OUT/spend"
+  while IFS= read -r line; do
+    [[ "$line" =~ ^(build|critic)\ ([0-9]{1,3})$ ]] || continue
+    kind="${BASH_REMATCH[1]}"; num="${BASH_REMATCH[2]}"
+    if [ "$kind" = build ]; then src="${RESULT_JSON:-/nonexistent}.pass${num}"; else src="${LOOP_DIR}/critic-result-${num}.json"; fi
+    "${here}/agent-spend-numbers.sh" "$src" "$OUT/spend/${kind}-${num}.json"
+    echo "${kind} ${num}" >> "$OUT/spend/sessions.txt"
+  done < "$LOOP_DIR/sessions.txt"
+fi
 
 if git rev-parse --verify --quiet "${branch}^{commit}" > /dev/null; then
   count="$(git rev-list --count "${START_SHA}..${branch}")"

@@ -8,6 +8,10 @@ here="$(cd "$(dirname "$0")" && pwd)"
 S="$here/agent-build-gate.sh"
 base="$(cd "$(mktemp -d "${TMPDIR:-/tmp}/agent-gate-test.XXXXXX")" && pwd -P)"
 fail() { echo "FAIL: $1" >&2; exit 1; }
+# The spend cap is the gate's last check (scripts/agent-spend-check.sh): a local bare repository stands in for the private
+# ledger, with made-up caps, so every case below also passes the cap. Cases for a refusal are at the end.
+. "$here/test-agent-spend-common.sh"
+spend_ledger_env "$base"
 
 mkdir "$base/bin"
 cat > "$base/bin/gh" <<'STUB'
@@ -125,8 +129,10 @@ PROVIDER=anthropic OR_MODEL=deepseek/deepseek-v4 run_gate && fail "anthropic wit
 PROVIDER=anthropic MODEL=deepseek/deepseek-v4 run_gate && fail "anthropic with a non-listed model accepted"
 PROVIDER=bedrock run_gate && fail "unknown provider accepted"
 PROVIDER= run_gate && fail "empty provider accepted"
-PROVIDER=openrouter OR_MODEL=deepseek/deepseek-v4 run_gate || fail "openrouter with a deepseek slug refused: $(cat "$base/out")"
-PROVIDER=openrouter OR_MODEL=deepseek/deepseek-chat-v3.1:free run_gate || fail "openrouter slug with colon and dots refused"
+PROVIDER=openrouter OR_MODEL=deepseek/deepseek-v4.1-flash-1214 run_gate || fail "openrouter with a deepseek slug refused: $(cat "$base/out")"
+# a slug with colon and dots passes the pattern; only the price table (#1611) stops one that has no row
+PROVIDER=openrouter OR_MODEL=deepseek/deepseek-chat-v3.1:free run_gate && fail "openrouter slug with no price row accepted"
+grep -q 'no price row' "$base/out" || fail "openrouter slug with colon and dots was refused by the pattern, not by the price table: $(cat "$base/out")"
 PROVIDER=openrouter OR_MODEL= run_gate && fail "openrouter with no model accepted"
 PROVIDER=openrouter OR_MODEL=openai/gpt-5 run_gate && fail "openrouter with a non-deepseek slug accepted"
 PROVIDER=openrouter OR_MODEL=anthropic/claude-sonnet-5-5 run_gate && fail "openrouter with an anthropic slug accepted"
@@ -188,5 +194,25 @@ issue zernst3 "$LABELS" open
 # an empty body is refused (no brief)
 printf '{"number":7,"state":"open","user":{"login":"zernst3"},"labels":%s,"body":null}\n' "$LABELS" > "$base/issue.json"
 run_gate && fail "empty body accepted"
+
+# The spend cap (#1611): a build is refused when the rolling day would pass the Claude cap, before the brief is written, and
+# the refusal names the cap and the reset time but no amount. Cap 50 dollars; 4000 cents so far and the largest run 4000.
+issue zernst3 "$LABELS" open
+add_entry anthropic api 4000 3600 801
+tip="$(ledger_tip)"
+if run_gate; then fail "the build gate passed with the day cap about to be passed"; fi
+grep -q '^spend cap reached: anthropic day, resets at ' "$base/out" || fail "the gate did not name the cap and the reset: $(cat "$base/out")"
+grep -Eq '\$|[0-9]+\.[0-9]{2}' "$base/out" && fail "the refusal carries an amount: $(cat "$base/out")"
+[ ! -e "$base/outdir/brief.md" ] || fail "a spend refusal wrote the brief"
+[ "$(ledger_tip)" = "$tip" ] || fail "a spend refusal wrote to the ledger"
+# DeepSeek spend does not stop a Claude build; a DeepSeek build is checked against its own caps
+add_entry openrouter api 900000 60 802
+if PROVIDER=openrouter OR_MODEL=deepseek/deepseek-v4.1-flash-1214 run_gate; then fail "a DeepSeek build passed with the DeepSeek day cap passed"; fi
+grep -q '^spend cap reached: openrouter day' "$base/out" || fail "the DeepSeek cap was not named: $(cat "$base/out")"
+# a model with no price row is refused before any session (the critic is checked too)
+if PROVIDER=openrouter OR_MODEL=deepseek/not-in-the-table run_gate; then fail "a DeepSeek slug with no price row passed"; fi
+grep -q 'no price row' "$base/out" || fail "the missing price row is not the reason: $(cat "$base/out")"
+# an unreadable ledger refuses
+if SPEND_LEDGER_REMOTE="$base/nonexistent.git" run_gate; then fail "an unreadable ledger passed the build gate"; fi
 
 echo "agent-build-gate tests passed in $base"

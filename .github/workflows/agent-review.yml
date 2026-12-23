@@ -9,9 +9,11 @@ run-name: "review #${{ inputs.prs }} | ${{ inputs.model }}"
 # it. How to dispatch, the grouping limits, `review-alone` and the trust model: docs/AGENT_BUILDS.md
 # ("Agent reviews").
 #
-# Three jobs, credentials split so no job holds both a model key and a write token:
+# Five jobs (gate, agent, spend, spend-alert, publish) plus label-stuck, credentials split so no job holds both a model key
+# and a repository write token:
 #
-#   gate      no environment, no key. contents/issues/pull-requests: read. Checks the inputs and the
+#   gate      no environment, no model key. contents/issues/pull-requests: read. It holds the spend ledger deploy key and
+#             the cap secrets (the cap check runs last) while it parses PR text anyone can write. Checks the inputs and the
 #             dispatching actor, refuses a closed PR, a fork, a repeat, more than 4 PRs or a group
 #             that mixes in a `review-alone` PR or issue (scripts/agent-review-gate.sh), and saves
 #             each PR's title, body, brief, comments and CI conclusions as plain files. Comments
@@ -23,7 +25,9 @@ run-name: "review #${{ inputs.prs }} | ${{ inputs.model }}"
 #             folder and nothing else (scripts/agent-review-settings.sh). Each session's reply is cut to
 #             its own PRs' sections and appended to review.md, one `## PR <n>` section per PR.
 #   publish   no environment, no key. pull-requests/issues: write. Splits review.md, comments each
-#             section on its PR, sets the label and comments the tokens and cost on the first PR.
+#             section on its PR, sets the label and comments the tokens on the first PR (no cost is posted).
+#   spend     the ledger deploy key, no model key, no repository write: writes the ledger entries (scripts/agent-spend-append.sh).
+#   spend-alert  issues: write, no key: opens one `spend-cap` issue per cap or ledger alert.
 #
 # Every action is pinned to a full commit SHA, the version in the trailing comment.
 #
@@ -99,6 +103,8 @@ jobs:
       model: ${{ steps.gate.outputs.model }}
       # Set when the gate refused at the pre-review cap: the issues to label prereview-stuck.
       stuck_issues: ${{ steps.gate.outputs.stuck_issues }}
+      # Set when the spend check refused at a cap: the alert titles, read by the spend-alert job.
+      spend_alerts: ${{ steps.gate.outputs.spend_alerts }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -131,6 +137,17 @@ jobs:
           ROUND_MAX_LINES: ${{ vars.ROUND_MAX_LINES }}
           PREREVIEW_CAP: ${{ vars.PREREVIEW_CAP }}
           OUT_DIR: ${{ runner.temp }}/review-input
+          # The spend cap (docs/AGENT_BUILDS.md, Spend cap). The gate and the spend job are the only places that hold
+          # the ledger key and the caps; no step that runs Claude Code or the builder's code ever does.
+          SPEND_LEDGER_DEPLOY_KEY: ${{ secrets.SPEND_LEDGER_DEPLOY_KEY }}
+          AGENT_SPEND_CAP_ANTHROPIC_DAY: ${{ secrets.AGENT_SPEND_CAP_ANTHROPIC_DAY }}
+          AGENT_SPEND_CAP_ANTHROPIC_WEEK: ${{ secrets.AGENT_SPEND_CAP_ANTHROPIC_WEEK }}
+          AGENT_SPEND_CAP_OPENROUTER_DAY: ${{ secrets.AGENT_SPEND_CAP_OPENROUTER_DAY }}
+          AGENT_SPEND_CAP_OPENROUTER_WEEK: ${{ secrets.AGENT_SPEND_CAP_OPENROUTER_WEEK }}
+          AGENT_SUBSCRIPTION_REVIEW_CAP: ${{ vars.AGENT_SUBSCRIPTION_REVIEW_CAP }}
+          # No run authenticates with the owner's subscription yet, so the count cap path is built and tested but
+          # not switched on: a subscription mode that the Claude step does not actually use would lift the dollar cap.
+          SUBSCRIPTION_AUTH_PRESENT: "false"
         run: ./scripts/agent-review-gate.sh
       - name: Keep the gathered PR data
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -289,7 +306,7 @@ jobs:
           SETTINGS_FILE: ${{ runner.temp }}/review-settings.json
         run: |
           set +e
-          mkdir -p "$OUT"
+          mkdir -p "$OUT" "$OUT/spend"
           : > "$OUT/review.md"
           # A failure here means no settings and so no confined reviewer: no session starts.
           if ! "$SETTINGS_SCRIPT" "$INPUT_DIR" "$SETTINGS_FILE" > "$SETTINGS_FILE.tmp" || ! mv "$SETTINGS_FILE.tmp" "$SETTINGS_FILE"; then
@@ -345,6 +362,10 @@ jobs:
               echo 998 > "${RUNNER_TEMP}/agent-exit-code"
               exit 0
             fi
+            # The spend ledger's input (docs/AGENT_BUILDS.md, Spend cap): the session is listed and its numbers-only file is
+            # created EMPTY before claude starts, so a session killed or cancelled at any point has a file and is charged.
+            echo "review ${i}" >> "$OUT/spend/sessions.txt"
+            : > "$OUT/spend/review-${i}.json"
             HEAD_LINE="Read AGENTS.md and CONVENTIONS.md in ${INPUT_DIR}/repo-rules/ first. Review pull request(s) #${unit// /, #}. The gathered data, the diff, the log and the merge result are under ${INPUT_DIR}/pr-<n>/ for each. Follow your appended rules and reply in the exact shape they give."
             timeout --signal=INT --kill-after=60 50m \
             env -i \
@@ -366,6 +387,8 @@ jobs:
                 < /dev/null > "$OUT/result-${i}.json" 2> "$OUT/stderr-${i}.txt"
             rc=$?
             echo "session ${i} (#${unit// /, #}): claude exited with ${rc}"
+            # Tokens only, no cost field; an empty file when the result is missing or cut short (the session is charged).
+            "${GITHUB_WORKSPACE}/trusted/scripts/agent-spend-numbers.sh" "$OUT/result-${i}.json" "$OUT/spend/review-${i}.json"
             if [ "$first_exit" -eq 0 ]; then first_exit=$rc; fi
             # The reply text is the review, cut to the sections of this session's own PRs. A missing
             # or odd result adds nothing, and publish then fails closed for the PRs with no section.
@@ -410,6 +433,17 @@ jobs:
         run: |
           START_SHA="$(cat "${RUNNER_TEMP}/start-sha" 2> /dev/null || git rev-parse HEAD)"
           "${GITHUB_WORKSPACE}/trusted/scripts/agent-build-scan.sh" "$OUT" "$START_SHA" "refs/heads/review-has-no-agent-branch"
+      # The repository is public and any signed-in user can download an artifact: no cost field may be in it. This runs on
+      # the review-out folder, which here is the working folder: the strip rewrites its spend/*.json files too (tokens only, no cost, so
+      # the ledger still reads them), and it fails closed: a file
+      # that cannot be cleaned is deleted, not uploaded.
+      - name: Remove cost fields from the output
+        id: strip
+        if: ${{ always() }}
+        env:
+          OUT: ${{ runner.temp }}/review-out
+        run: |
+          "${GITHUB_WORKSPACE}/trusted/scripts/agent-spend-strip.sh" "$OUT"
       - name: Upload the review output
         if: ${{ always() && (steps.scan.outputs.clean == 'true' || steps.scan.outputs.withheld == 'true') }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -428,6 +462,82 @@ jobs:
             echo "::error::claude exited with ${code}; see the stderr tail above and the review-out artifact"
             exit 1
           fi
+
+  # Writes one ledger entry per paid session (the builder passes and the critic runs of a build; the pre-review and paid
+  # review sessions of a review), whatever way the agent job ended, a timeout included. It holds the ledger key and the
+  # caps and runs no agent code. A failed write fails this job and opens the `Spend ledger write failed` alert.
+  spend:
+    name: Spend (ledger entries)
+    needs: [gate, agent]
+    if: ${{ always() && needs.gate.result == 'success' && needs.agent.result != 'skipped' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    outputs:
+      spend_alerts: ${{ steps.append.outputs.spend_alerts }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          path: trusted
+          sparse-checkout: |
+            scripts/agent-spend-append.sh
+            scripts/agent-spend-cost.sh
+            scripts/agent-spend-lib.sh
+            scripts/agent-spend-windows.jq
+            ci/spend/prices.json
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: review-out
+          path: ${{ runner.temp }}/spend-in
+        continue-on-error: true
+      - name: Write the ledger entries
+        id: append
+        env:
+          KIND: review
+          PROVIDER: ${{ needs.gate.outputs.provider }}
+          MODEL: ${{ needs.gate.outputs.model_id }}
+          RUN_ID: ${{ github.run_id }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
+          DIR: ${{ runner.temp }}/spend-in
+          # Only to count the sessions when the artifact is missing or withheld.
+          PRS: ${{ needs.gate.outputs.prs }}
+          GROUP: ${{ inputs.group }}
+          SUBSCRIPTION_AUTH_PRESENT: "false"
+          SPEND_LEDGER_DEPLOY_KEY: ${{ secrets.SPEND_LEDGER_DEPLOY_KEY }}
+          AGENT_SPEND_CAP_ANTHROPIC_DAY: ${{ secrets.AGENT_SPEND_CAP_ANTHROPIC_DAY }}
+          AGENT_SPEND_CAP_OPENROUTER_DAY: ${{ secrets.AGENT_SPEND_CAP_OPENROUTER_DAY }}
+        run: |
+          "${GITHUB_WORKSPACE}/trusted/scripts/agent-spend-append.sh"
+
+  # One open `spend-cap` issue per cap, with no amounts, when the gate refused at a cap or the ledger could not be
+  # written. No key, no agent. A refused run adds nothing when the issue is already open.
+  spend-alert:
+    name: Spend alert
+    needs: [gate, spend]
+    if: ${{ always() && (needs.gate.outputs.spend_alerts != '' || needs.spend.outputs.spend_alerts != '') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          path: trusted
+          sparse-checkout: scripts/agent-spend-alert.sh
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - name: Open the alert issues
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          TITLES: ${{ format('{0};{1}', needs.gate.outputs.spend_alerts, needs.spend.outputs.spend_alerts) }}
+        run: |
+          "${GITHUB_WORKSPACE}/trusted/scripts/agent-spend-alert.sh"
 
   publish:
     name: Publish (comments, labels, usage)

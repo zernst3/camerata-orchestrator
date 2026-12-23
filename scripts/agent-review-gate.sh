@@ -37,6 +37,8 @@
 # reviewer; the reviewer has no write tool, no network tool and no token.
 # OUT_DIR/prs.txt and OUT_DIR/model-id.txt are written too, and the same values go to GITHUB_OUTPUT.
 #
+# Spend cap: the last check, see scripts/agent-spend-check.sh (needs SPEND_LEDGER_DEPLOY_KEY and the AGENT_SPEND_CAP_* secrets).
+#
 # Tested by scripts/test-agent-review.sh, which stubs gh. Kept to bash 3.2.
 
 set -euo pipefail
@@ -722,6 +724,9 @@ if [ "$MODEL" = auto ]; then
   if [ "$sonnet_fix_rounds" = true ] && [ "$all_rounds_small" = yes ]; then MODEL=sonnet; else MODEL="$first_round_model"; fi
   MODEL_ID="$(model_id "$MODEL")" || refuse "the model chosen for the run is not mapped"
 fi
+# The spend cap, last: the model of the run must have a price row and the provider's rolling day and week must have
+# room for one more run (scripts/agent-spend-check.sh). A refusal names the cap and the reset time, never an amount.
+PROVIDER="$PROVIDER" MODELS="$MODEL_ID" "${here}/agent-spend-check.sh" || refuse "the spend cap check refused this run (see the line above); no review was started"
 printf '%s\n' "$MODEL" > "${OUT_DIR}/model.txt"
 printf '%s\n' "$MODEL_ID" > "${OUT_DIR}/model-id.txt"
 printf '%s\n' "$PROVIDER" > "${OUT_DIR}/provider.txt"
