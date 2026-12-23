@@ -5424,6 +5424,84 @@ outside the baseline or the deterministic tier differs, 2 not compared or not
 judged. Tests: `run_compare/tests_*.rs`, and `arch_proof_playback_e2e.rs`,
 which gives the real command two inspections played with a scripted finder.
 
+#### Proving one rule: `camerata prove-rule`
+
+A rule the AI reads is proven alone, on a small case with one planted fault. This is a test tool
+of the operator, started by hand, never by CI: a real run costs money. The design and its reasons
+are in `docs/design/2026-12-23_prove-rule.md`.
+
+```
+cargo run -p camerata -- prove-rule <RULE-ID>... --max-cost-usd <USD> [--runs N] [--control]
+cargo run -p camerata -- prove-rule --status [<RULE-ID>...]
+```
+
+**A case** is a folder under `crates/cli/tests/fixtures/prove-rule/cases/`, named after its rule:
+
+- `fault/<repository>/...`: ordinary code with one planted fault and one correct look-alike.
+- `right/<repository>/...`: the same code with the fault fixed.
+- `key.toml`: a key of `arch_proof` (`arch_proof::key::parse_case_key`: story and severity may be
+  left out) with `app = "fault"`, `twin = "right"`, one rule, one case that expects a finding and at
+  least one that expects none. A place names its repository first: `acme-parcels/parcels/main.py`.
+
+One code file has 150 to 300 lines; a fault that shows only between files has two to four code
+files. A case may hold several repositories, inspected as one project. The agent finder reads one
+repository at a time, so a fault that shows only when two repositories are read together cannot be
+found today: plant it between two files of one repository.
+
+**The inspection** (`prove_rule::inspect`) runs the stages of `camerata inspect` that decide what is
+reported and under which rule: stack detection, the curated selection, the agent finder with its
+evidence check, the evidence gate, the severity limits and the rule fit judge. The selection is then
+narrowed to the one rule; a case whose code would not select it is refused. Left out: the automatic
+checks, the dependency check, the group review, the duplicate check and every stored answer. Each
+repetition is two inspections, `fault` and `right`, that share nothing. The repositories are
+committed into new folders with neutral names, so no text of the key and neither side's name
+reaches the model.
+
+It is no flag of `camerata inspect` and leaves nothing that could be taken for an inspection. On the
+API backend no run is saved. On the `cli` backend each inspection keeps a saved run for the list of
+its Claude Code sessions, of the origin `RunOrigin::RuleProof`. `RunOrigin::is_measurement` covers it
+together with `Repeatability`: resume, `--rerun-deterministic`, `--recheck-saved`, import, `latest`,
+the project lists and `camerata run compare` do not take it. `camerata run delete-source --run <id>`
+removes its sessions.
+
+**Refused before the first call** (`prove_rule::choose`): an unknown id, a rule parked in this
+version (`choose::parked` alone decides that), a rule only an automatic check answers (free tests cover it), a rule about the way of
+working, a rule without a case or with a key that does not fit it. Every refused rule is named at
+once. Then the client lock, the key and the build check of `camerata repeatability`, `--internal`
+included. The estimate for all inspections of all rules together is printed first; the command
+refuses without `--max-cost-usd` and when the estimate is above it. Each inspection may spend what
+is left of the one limit. A repetition whose estimate no longer fits is not started.
+
+**Judging** (`prove_rule::judge`, through `arch_proof::judge::judge_run`). Found: a row of the rule on
+the planted place, 3 lines of slack included. Wrong: a row of the rule on the look-alike, elsewhere
+in `fault`, or anywhere in `right`. Rows under other rules or under none are listed and decide
+nothing. A failed part that can change the problems, or a rule that was not assessed, makes the
+repetition "not judged", which is never a pass.
+
+**The results** are kept in the operator's state folder, `rule-proofs/<RULE-ID>.jsonl`, one line for
+each repetition: the hash of the rule, the hash of the case, the models, the backend, the build,
+tokens, cost and the judgement. Each side is also kept and printed by itself: whether the rule was
+read alone in one part (the only rule given to the finder, and one part for each repository, from the
+finder's own coverage record) and the tokens of `fault` and `right` apart. The results hold costs, so they are never kept in the repository. A rule is
+proven when its last three judged repetitions, with the same rule text, case, models and backend, all
+passed. A changed rule text or case makes the proof out of date. `--status` prints this and calls no
+model.
+
+**The control run** (`--control`) keeps the rule's id and replaces its text by one about dates in file
+names. It inspects `fault` only and has three results, kept by name in `verdict`. `not_found`:
+nothing on the planted place, as expected. `seen_without_the_rule`: the planted place is reported
+under another rule or none. The finder writes down what it sees before it reads the rules, so a plain
+fault often shows up this way; it is printed as "the finder sees this fault without the rule" and is
+no failure. `pulled_to_the_rule`: a row is filed under the rule's own id, on any place, although its
+text was gone. Then the id or the code alone pulls a finding to the rule, and the control failed (exit
+1). A control run is kept, marked, and never counts for the proof.
+
+**The free check** (`crates/cli/tests/prove_rule_cases.rs`) runs in the normal tests with no model:
+every key fits its files, the two sides differ only where the key says, no word or name gives a case
+away, an inspection of the case selects its rule, and a rule the AI reads has a case or stands in
+`fixtures/prove-rule/without-case.txt`, a list that may only shrink.
+`crates/cli/tests/prove_rule_e2e.rs` drives the command with a scripted model.
+
 #### Drift reduction: temperature, input order and the consensus option
 
 Three measures make two runs of the same scan agree more often. The first two
@@ -8928,6 +9006,7 @@ RUN, FAILED PASSES, then BATCH RUNNER NOTES when there are any; `--verbose` adds
 |---|---|---|
 | `camerata repeatability --repo <PATH> --max-cost-usd <USD>` | Measure run to run drift: the full AI pass twice with every answer cache bypassed, then the difference by tier, rule and severity and the findings one run reported and the other did not. Prints the pre-flight first and **refuses without `--max-cost-usd`** (each run gets half; refused when one run's estimate is above its half). A `--repo` inside a repository is refused before the key lookup, naming the root, as for `inspect` (#995). Writes no report; on the `cli` backend each run is a saved run that keeps the list of its Claude Code sessions (`camerata run delete-source --run <id>` removes them). Flags: `--backend`, `--model`, `--calibration-model`, `--efficiency` (`result_cache` is always off), `--format text\|json`, `--internal`. | 0 both runs complete, 4 either incomplete |
 | `camerata run compare RUN RUN [RUN...] [--baseline A B] [--json]` | Compare finished inspections of the same code with the same rules: for each pair the problems in both, moved and only in one, by rule, severity and tier; with `--baseline`, whether a further run differs from A and B by no more than they differ from each other. A RUN is a state folder, a run folder, a `report.json`, a package beside its saved run or a saved run's id. Reads only, no model call. See "Comparing finished inspections". | 0 compared (and within the baseline), 1 outside the baseline or the deterministic tier differs, 2 could not compare |
+| `camerata prove-rule <RULE-ID>... --max-cost-usd <USD> [--runs N] [--control]` | The operator's test, by hand only and paid: inspect the small case of each rule with that rule alone selected, and say whether the AI finds the planted fault and nothing else. Prints the estimate for everything first and refuses without `--max-cost-usd` or above it. `--control` replaces the rule's text and expects that nothing is filed under the rule. `--status` prints what the kept results say, with no call. Never listed, exported or resumed as an inspection. Flags: `--backend`, `--finder-model`, `--cases`, `--json`, `--internal`. See "Proving one rule". | 0 every repetition passed (`--status`: every rule proven), 1 one failed (`--status`: one is not proven), 2 refused or not judged |
 | `camerata run outside [--json]` | List the saved runs that sit outside every project (#906, #997): no project records or lists them and none was imported (command line runs, app runs no single project holds, runs whose record cannot be read that keep a session list). Each gives its id, start, repositories, backend, origin and whether its Claude Code session files remain, then the `camerata run delete-source` and `camerata run import` commands. Reads only. | 0 listed, 1 the app's data folder cannot be found |
 | `camerata integrity-gate --ledger <PATH> [--profile graded\|smoke]` | Evaluate a ledger `inspect` wrote: did everything that should run, run. `graded` (default) requires every engine that must run for any repo to have run and treats a scoped-out semantic tier as a blocker. `smoke` checks structure only and cannot catch a dark tier. | 0 pass, 1 degraded, 2 the gate could not run (never a pass) |
 | `camerata release-gate <ZIP>` | The export release gate over a ZIP on disk: the same checks `inspect --export` runs, never printing a secret value. Build with `--features pdf-text` to check the PDF's text too. | 0 clean, 3 blocked, 2 could not run |

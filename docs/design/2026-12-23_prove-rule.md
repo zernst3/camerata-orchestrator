@@ -75,7 +75,8 @@ all of them: each inspection may spend what is left.
 
 Each repetition is kept in the operator's state folder, `rule-proofs/<RULE-ID>.jsonl`, never in this
 repository: the hash of the rule text, the hash of the case, the models, the backend, the build,
-tokens, cost and the result. A rule is **proven** when its last three judged repetitions with the same
+cost, the result, and for `fault` and `right` apart the tokens and whether the rule was read alone in
+one part. A rule is **proven** when its last three judged repetitions with the same
 rule text, case, models and backend all pass. When the rule text or the case has changed since, the
 proof is **out of date**. `--status` prints this without a call.
 
@@ -85,9 +86,11 @@ proof is **out of date**. `--status` prints this without a call.
 dates in file names. The expected result is "not found".
 
 The finder first reports every problem it sees and only then reads the rules. So a plain fault can be
-reported without the rule. Only `fault` is inspected. The stricter reading is used: any problem on the planted place, under any
-name or none, means that the case says too much. The output gives the name it was reported under. A
-control run is kept, marked, and never counts for or against the proof.
+reported without the rule. Only `fault` is inspected, and there are three results. Nothing on the
+planted place: as expected. A problem there under another rule or none: printed as "the finder sees
+this fault without the rule", information about the case and no failure. A row filed under the rule's
+own id: the control failed, because the id or the code alone pulls the finding to the rule. A control
+run is kept by the name of its result and never counts for or against the proof.
 
 ## The free check
 
@@ -102,10 +105,11 @@ which may only shrink.
 Three, enough to test the command: two in one file, and one between two files of an app, with its
 server as a second repository. The rest come when the rule texts are settled.
 
-## Open for the Engineering Manager
+## Decided by the Engineering Manager
 
-1. The strict reading of the control run above. The other reading counts only rows filed under the rule.
-2. "Parked" is read from `opt_in_only`. The library has no other mark for it.
-3. Changing the models or the backend starts a new count to three. Another Camerata build is recorded
-   and does not.
-4. Faults between two repositories: no inspection can find them today (see "A case").
+1. The control run has the three results above.
+2. "Parked" is `opt_in_only` for now, behind one function (`choose::parked`). When the switch for
+   parked languages reaches this branch, that function asks it too.
+3. Other models or another backend start a new count to three. Another build is only recorded.
+4. A fault between two repositories cannot be found today. The case format stays as it is, so such a
+   case later needs only new folders and a key.

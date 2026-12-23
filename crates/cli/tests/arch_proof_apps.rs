@@ -40,36 +40,6 @@ const SHAPE_GAPS_AT_MOST: usize = 143;
 /// Planted cases each of payments, sign in and the app against its server needs (#1663).
 const AREA_CASES: usize = 12;
 
-/// Words that would tell a reader where a case is, as whole words in any letter case.
-const GIVEAWAYS: [&str; 26] = [
-    "todo",
-    "fixme",
-    "hack",
-    "xxx",
-    "bug",
-    "buggy",
-    "race",
-    "racy",
-    "unbounded",
-    "atomic",
-    "non-atomic",
-    "planted",
-    "trap",
-    "twin",
-    "unsafe",
-    "vulnerable",
-    "insecure",
-    "leak",
-    "leaks",
-    "fault",
-    "faulty",
-    "waterfall",
-    "naive",
-    "oops",
-    "deliberately",
-    "intentionally",
-];
-
 fn keys() -> Vec<ResolvedKey> {
     load_keys(&keys_root(), &apps_root()).expect("every key reads and every place resolves")
 }
@@ -165,16 +135,8 @@ fn no_app_file_gives_a_case_away() {
     let mut found = Vec::new();
     for app in arch_proof_kit::app_files(&apps_root()).keys() {
         for (rel, text) in app_files(app) {
-            for (n, line) in text.lines().enumerate() {
-                let words: Vec<String> = line
-                    .split(|c: char| !(c.is_ascii_alphanumeric() || c == '-'))
-                    .map(str::to_ascii_lowercase)
-                    .collect();
-                for word in GIVEAWAYS {
-                    if words.iter().any(|w| w == word) {
-                        found.push(format!("{app}/{rel}:{}: {word}", n + 1));
-                    }
-                }
+            for hit in arch_proof_kit::giveaways_in(&text) {
+                found.push(format!("{app}/{rel}:{hit}"));
             }
         }
     }

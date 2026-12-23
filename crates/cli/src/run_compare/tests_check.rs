@@ -121,12 +121,17 @@ fn what_cannot_be_proven_is_refused() {
         .to_string();
     assert!(said.contains("exported rows only"), "{said}");
 
-    let mut pass = run("run-b", vec![]);
-    pass.record["origin"] = json!("repeatability");
-    let said = load(1, &pass.save(&root))
-        .expect_err("a measurement")
-        .to_string();
-    assert!(said.contains("repeatability command"), "{said}");
+    for (origin, name) in [
+        ("repeatability", "repeatability command"),
+        ("rule_proof", "prove-rule command"),
+    ] {
+        let mut pass = run("run-b", vec![]);
+        pass.record["origin"] = json!(origin);
+        let said = load(1, &pass.save(&root))
+            .expect_err("a measurement")
+            .to_string();
+        assert!(said.contains(name), "{said}");
+    }
 
     let said = load(1, "../run-b").expect_err("no such run").to_string();
     assert!(said.contains("no saved run with this id"), "{said}");

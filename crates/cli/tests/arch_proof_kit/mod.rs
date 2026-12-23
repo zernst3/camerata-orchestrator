@@ -33,6 +33,53 @@ use serde_json::{json, Value};
 
 use crate::rehearsal::{self, Batches, Scale, Spend};
 
+/// Words that would tell a reader where a case is, as whole words in any letter case.
+const GIVEAWAYS: [&str; 26] = [
+    "todo",
+    "fixme",
+    "hack",
+    "xxx",
+    "bug",
+    "buggy",
+    "race",
+    "racy",
+    "unbounded",
+    "atomic",
+    "non-atomic",
+    "planted",
+    "trap",
+    "twin",
+    "unsafe",
+    "vulnerable",
+    "insecure",
+    "leak",
+    "leaks",
+    "fault",
+    "faulty",
+    "waterfall",
+    "naive",
+    "oops",
+    "deliberately",
+    "intentionally",
+];
+
+/// Where `text` holds such a word, as `line: word`.
+pub fn giveaways_in(text: &str) -> Vec<String> {
+    let mut found = Vec::new();
+    for (n, line) in text.lines().enumerate() {
+        let words: Vec<String> = line
+            .split(|c: char| !(c.is_ascii_alphanumeric() || c == '-'))
+            .map(str::to_ascii_lowercase)
+            .collect();
+        for word in GIVEAWAYS {
+            if words.iter().any(|w| w == word) {
+                found.push(format!("{}: {word}", n + 1));
+            }
+        }
+    }
+    found
+}
+
 /// One saved answer: a problem the finder writes, at the one line of `path` whose text is
 /// `code`, in the app named `app`.
 #[derive(Debug, Clone, Deserialize)]
@@ -194,9 +241,9 @@ fn tree_paths(tree: &str) -> BTreeSet<String> {
     paths
 }
 
-/// How many files of the room read the same in `app`.
-fn same_texts(room: &Room, app: &str) -> usize {
-    let root = camerata::arch_proof::apps_root().join(app);
+/// How many files of the room read the same in `app`, a folder of `root`.
+fn same_texts(room: &Room, root: &Path, app: &str) -> usize {
+    let root = root.join(app);
     room.piece_files()
         .iter()
         .filter(|path| {
@@ -212,7 +259,7 @@ fn same_texts(room: &Room, app: &str) -> usize {
 /// has one (`_camerata/context/tree.txt`, in a piece of a split repository), else its own files.
 /// The app whose files match the most of them and miss the fewest; between two with the same
 /// files, the one that holds more of the room's files with the same text.
-fn room_app(room: &Room, apps: &BTreeMap<String, BTreeSet<String>>) -> Option<String> {
+fn room_app(room: &Room, root: &Path, apps: &BTreeMap<String, BTreeSet<String>>) -> Option<String> {
     let listed: BTreeSet<String> = match room.read("_camerata/context/tree.txt", 1, 100_000) {
         Ok(page) if page.lines_returned > 0 => tree_paths(&plain(&page.text)),
         _ => room.piece_files().iter().cloned().collect(),
@@ -224,7 +271,7 @@ fn room_app(room: &Room, apps: &BTreeMap<String, BTreeSet<String>>) -> Option<St
             (hit - 2 * miss, app)
         })
         .filter(|(score, _)| *score > 0)
-        .map(|(score, app)| (score, same_texts(room, app), app))
+        .map(|(score, app)| (score, same_texts(room, root, app), app))
         .max()
         .map(|(_, _, app)| app.clone())
 }
@@ -234,9 +281,10 @@ fn room_app(room: &Room, apps: &BTreeMap<String, BTreeSet<String>>) -> Option<St
 fn answers_in_room<'a>(
     room: &Room,
     answers: &'a [Answer],
+    root: &Path,
     apps: &BTreeMap<String, BTreeSet<String>>,
 ) -> Vec<(&'a Answer, usize)> {
-    let Some(app) = room_app(room, apps) else {
+    let Some(app) = room_app(room, root, apps) else {
         return Vec::new();
     };
     let mut out = Vec::new();
@@ -258,6 +306,7 @@ fn script_for(
     room: &Room,
     joints: bool,
     answers: &[Answer],
+    root: &Path,
     apps: &BTreeMap<String, BTreeSet<String>>,
     seen: &Seen,
 ) -> Vec<Vec<Value>> {
@@ -291,7 +340,7 @@ fn script_for(
     }
     let mut turns: Vec<Vec<Value>> = reads.chunks(8).map(<[Value]>::to_vec).collect();
 
-    let here = answers_in_room(room, answers, apps);
+    let here = answers_in_room(room, answers, root, apps);
     let mut by_rule: BTreeMap<String, Vec<u32>> = BTreeMap::new();
     let mut problems = Vec::new();
     for (n, (answer, line)) in here.iter().enumerate() {
@@ -369,6 +418,8 @@ pub struct Playback {
     pub meter: Arc<UsageMeter>,
     pub seen: Arc<Seen>,
     pub answers: Arc<Vec<Answer>>,
+    /// The folder that holds the folders `apps` names.
+    pub root: PathBuf,
     pub apps: Arc<BTreeMap<String, BTreeSet<String>>>,
     pub kept: Mutex<HashMap<String, Arc<ApiPieceAgent>>>,
 }
@@ -402,6 +453,7 @@ impl PieceAgent for Playback {
             room,
             joints,
             &self.answers,
+            &self.root,
             &self.apps,
             &self.seen,
         ));
@@ -515,11 +567,13 @@ pub async fn play(apps: &Path, app: &str, twin: &str, answers: Vec<Answer>) -> P
     let files = Arc::new(app_files(apps));
     let factory: AgentFactoryOverride = {
         let seen = seen.clone();
+        let root = apps.to_path_buf();
         Arc::new(move |meter| {
             Arc::new(Playback {
                 meter,
                 seen: seen.clone(),
                 answers: answers.clone(),
+                root: root.clone(),
                 apps: files.clone(),
                 kept: Mutex::new(HashMap::new()),
             }) as Arc<dyn PieceAgent>

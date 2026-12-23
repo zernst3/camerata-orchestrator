@@ -324,7 +324,7 @@ pub fn rows_from_report(text: &str, run: &str) -> Result<RunInput, ProofError> {
 }
 
 /// One saved finding as the compare counts it.
-fn saved_row(f: &Finding) -> Row {
+pub(crate) fn saved_row(f: &Finding) -> Row {
     let own = camerata_server::rule_fit::grouping_rule_id(f);
     let mut rules = vec![unmarked(own)];
     for folded in f.flagged_by.iter().filter(|b| b.tool.is_none()) {

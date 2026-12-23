@@ -443,6 +443,47 @@ enum Command {
         internal: bool,
     },
 
+    /// The operator's own test, by hand only and paid: inspect a small case that has one planted
+    /// fault with one rule selected, and say whether the AI finds the fault and nothing else.
+    /// Prints the estimate for everything first and refuses without `--max-cost-usd`. Never an
+    /// inspection: nothing it does is listed, exported or resumed as one. Exit 0 every repetition
+    /// passed, 1 one failed, 2 refused or not judged. See `docs/TECHNICAL.md`, "Proving one rule".
+    ProveRule {
+        /// The rules to prove, by id. With `--status`, none means every rule with a case.
+        #[arg(value_name = "RULE-ID", required_unless_present = "status")]
+        rules: Vec<String>,
+        /// How often each rule is tried. Three passed repetitions in a row prove it.
+        #[arg(long, default_value_t = 1, value_name = "N")]
+        runs: usize,
+        /// The control run: replace the rule's text by one about something else and expect that
+        /// nothing is filed under the rule. A fault seen under another name is only mentioned.
+        #[arg(long)]
+        control: bool,
+        /// Print what the kept results say, without any call, and exit.
+        #[arg(long, conflicts_with_all = ["runs", "control", "max_cost_usd", "finder_model"])]
+        status: bool,
+        /// The folder of the cases (default: this repository's).
+        #[arg(long, value_name = "DIR")]
+        cases: Option<PathBuf>,
+        /// `api` (default) or `cli`, as for `inspect`.
+        #[arg(long, default_value = "api", value_parser = parse_backend)]
+        backend: ProjectBackend,
+        /// Model override for the finder, as for `inspect`.
+        #[arg(long = "finder-model", value_name = "MODEL")]
+        finder_model: Option<String>,
+        /// REQUIRED for a run. The spend limit in US dollars for all inspections together. Refused
+        /// when the estimate is above it.
+        #[arg(long = "max-cost-usd", value_name = "USD")]
+        max_cost_usd: Option<f64>,
+        /// Print the result as JSON.
+        #[arg(long)]
+        json: bool,
+        /// Not a client engagement, as for `inspect`. Without this flag the `cli` backend and any
+        /// model that is not Anthropic's are refused.
+        #[arg(long)]
+        internal: bool,
+    },
+
     /// W6 / I2: the PRE-FLIGHT INTEGRITY GATE. Evaluate a scan ledger written by
     /// `camerata inspect` and exit non-zero if anything that should have run did not —
     /// run this BEFORE paying for a graded sweep. Exit 0 pass, 1 fail, 2 the gate
@@ -1217,6 +1258,36 @@ async fn main() -> anyhow::Result<()> {
                 client_engagement: !internal,
             })
             .await
+        }
+        Command::ProveRule {
+            rules,
+            runs,
+            control,
+            status,
+            cases,
+            backend,
+            finder_model,
+            max_cost_usd,
+            json,
+            internal,
+        } => {
+            use camerata::prove_rule::{run, run_status, ProveArgs};
+            let code = if status {
+                Box::pin(run_status(rules, cases, json)).await
+            } else {
+                let args = ProveArgs {
+                    rules,
+                    cases,
+                    runs,
+                    control,
+                    backend,
+                    finder_model,
+                    max_cost_usd,
+                    client_engagement: !internal,
+                };
+                Box::pin(run(args, json)).await
+            };
+            std::process::exit(code);
         }
         Command::IntegrityGate { ledger, profile } => {
             run_integrity_gate_cmd(IntegrityGateArgs { ledger, profile })
@@ -2596,6 +2667,40 @@ mod cli_parse_tests {
             }
             other => panic!("expected Command::Inspect, got a different variant: {other:?}"),
         }
+    }
+
+    #[test]
+    fn prove_rule_parses_and_status_stands_alone() {
+        let cli = Cli::try_parse_from([
+            "camerata",
+            "prove-rule",
+            "ACME-ONE-1",
+            "ACME-TWO-1",
+            "--runs",
+            "3",
+            "--max-cost-usd",
+            "8",
+        ])
+        .expect("must parse");
+        match cli.command {
+            Command::ProveRule {
+                rules,
+                runs,
+                control,
+                status,
+                internal,
+                max_cost_usd,
+                ..
+            } => {
+                assert_eq!(rules, ["ACME-ONE-1", "ACME-TWO-1"]);
+                assert_eq!((runs, max_cost_usd), (3, Some(8.0)));
+                assert!(!control && !status && !internal);
+            }
+            other => panic!("expected Command::ProveRule, got {other:?}"),
+        }
+        assert!(Cli::try_parse_from(["camerata", "prove-rule"]).is_err());
+        assert!(Cli::try_parse_from(["camerata", "prove-rule", "--status"]).is_ok());
+        assert!(Cli::try_parse_from(["camerata", "prove-rule", "--status", "--control"]).is_err());
     }
 
     #[test]

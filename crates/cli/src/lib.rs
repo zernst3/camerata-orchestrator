@@ -27,6 +27,8 @@ pub mod live_demo;
 pub mod maintenance_demo;
 pub mod po_demo;
 pub mod projects_live;
+/// `camerata prove-rule`: one rule on one small case with a planted fault (paid, by hand only).
+pub mod prove_rule;
 /// `camerata release-gate <zip>`: the export release gate over an existing product zip.
 pub mod release_gate_cmd;
 /// `camerata repeatability`: the full AI pass twice, every answer cache bypassed, and the

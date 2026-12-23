@@ -210,7 +210,7 @@ fn on(lines: &Lines, path: &str, line: usize, slack: usize) -> bool {
 }
 
 /// Whether a row, at its own place or at one of its other places in `app`, sits on `places`.
-fn row_on(row: &Row, app: &str, places: &[Lines], slack: usize) -> bool {
+pub(crate) fn row_on(row: &Row, app: &str, places: &[Lines], slack: usize) -> bool {
     let primary = row.app() == app && places.iter().any(|p| on(p, &row.path, row.line, slack));
     primary
         || row

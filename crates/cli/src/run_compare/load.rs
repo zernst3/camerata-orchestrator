@@ -6,7 +6,7 @@ use std::path::{Component, Path, PathBuf};
 use camerata_server::ai_audit::FailedPass;
 use camerata_server::onboard::{Finding, ScanReport};
 use camerata_server::repeatability::finding_tier;
-use camerata_server::run_store::{read_record_in, runs_dir, RunOrigin, RunRecord};
+use camerata_server::run_store::{read_record_in, runs_dir, RunRecord};
 
 use crate::arch_proof::rows::{run_from_path, RunInput};
 use crate::arch_proof::ProofError;
@@ -46,7 +46,7 @@ fn saved_run_folder(id: &str) -> Option<PathBuf> {
 
 /// Why a run of a measuring command cannot be compared.
 fn measurement(record: &RunRecord) -> Option<String> {
-    (!matches!(record.origin, RunOrigin::Cli | RunOrigin::Cockpit)).then(|| {
+    record.origin.is_measurement().then(|| {
         format!(
             "it is not an inspection but a run of the {}",
             record.origin.label()
