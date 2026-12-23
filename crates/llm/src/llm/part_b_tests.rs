@@ -457,6 +457,9 @@ fn map_spawn_error_not_found_is_actionable() {
     assert!(msg.contains("was not found on PATH"), "message: {msg}");
     assert!(msg.contains("/opt/homebrew/bin"), "message: {msg}");
     assert!(msg.contains("Backend to API"), "message: {msg}");
+    // #1184: the packaged app is opened with no terminal, so the message never sends the
+    // operator to one.
+    assert!(!msg.to_lowercase().contains("terminal"), "message: {msg}");
 }
 
 #[test]

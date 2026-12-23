@@ -132,7 +132,10 @@ has no workspace dependencies and no app crate depends on it; the maintainer-onl
 ### Process and runtime model
 
 Dev builds on macOS are signed with a local self-signed "Camerata Dev" certificate
-(`scripts/sign-dev.sh`), so the Keychain's "Always Allow" survives a rebuild. `cargo run` does it
+(`scripts/sign-dev.sh`), so a rebuild keeps the same signing identity. The Keychain still asks
+again after a rebuild for a credential the binary reads itself: a certificate with no Apple Team
+ID ties the approval to the build's hash (#574). The Anthropic key avoids that through the stable
+key reader (section 7, "Stable key reader (#574)"). `cargo run` does it
 through `scripts/cargo-runner.sh` (set in `.cargo/config.toml`); after `cargo build --release`, run
 `scripts/sign-dev.sh target/release/camerata target/release/camerata-ui` yourself. It is a no-op
 off macOS, on CI or without the certificate, and it is not release signing.
@@ -195,6 +198,71 @@ When you run `cargo run -p camerata-ui`:
    all: `camerata-cli`'s HTTP subcommands and `camerata-mcp` (an `rmcp` stdio
    MCP server) both go through `camerata-client`, the typed async client over
    `/api/*` (base URL from `CAMERATA_BFF_URL`, default `127.0.0.1:8787`).
+
+### The packaged Mac app (#1184)
+
+The operator opens Camerata as a Mac app, `Camerata.app`, with no terminal. The developer path
+above (`cargo run -p camerata-ui`) is unchanged and stays the way to work on the code.
+
+**Building it.** `scripts/build-app.sh` runs `cargo build --release --locked -p camerata-ui -p
+camerata-server -p camerata-key-reader` and assembles `<target>/app/Camerata.app`:
+`Contents/Info.plist` (executable `camerata-ui`, identifier `com.cantusworks.camerata`, the commit in
+`CamerataGitCommit`, `CamerataBuiltBy` marking a bundle the script may replace) and the three
+binaries in `Contents/MacOS`. The server sits beside the window binary, so `resolve_server_bin`
+finds it as "next to the running executable", and the key reader sits beside the server, the
+engine's fallback after `$HOME/.camerata/bin/camerata-key-reader`. The script signs the two helpers
+(identifier = file name), then the bundle, with the identity named by `CAMERATA_APP_SIGN_IDENTITY`,
+and verifies with `codesign --verify --strict --deep`. It fails before building when:
+
+* `CAMERATA_APP_SIGN_IDENTITY` is unset (exit 2, printing the one-time Keychain Access steps to
+  make a self-signed code-signing certificate; `-` signs ad hoc for a throwaway build);
+* it is not on macOS;
+* the checkout is a linked git worktree (`--allow-worktree` overrides): the binaries read the rule
+  library and the framework registry from the checkout they were compiled in
+  (`camerata_rules::DEFAULT_CORPUS_PATH`, `frameworks_registry_path`), and agent worktrees are
+  removed after their branch merges;
+* `git status --porcelain` lists anything (`--allow-dirty` overrides): the build script records the
+  tree as dirty and a client inspection refuses a dirty build.
+
+The bundle is assembled as `Camerata.app.new` and moved into place only after signing and
+verification, so a failed build leaves the previous bundle as it was. A `Camerata.app` without
+`CamerataBuiltBy` is never replaced. The script never runs `security`, never touches a keychain item
+and never writes to `/Applications`.
+
+**The start check.** `scripts/check-app.sh <Camerata.app>` (run by the build unless `--no-check`)
+checks the layout and the signature, runs `camerata-ui gallery` (renders the static pages, opens no
+window) and starts the bundled `camerata-server` with `CAMERATA_OFFLINE=1`,
+`CAMERATA_NO_KEYCHAIN=1`, `CAMERATA_TEST_SPAWN=1`, HOME and both folders in a scratch folder beside the
+bundle, on a free local port. It passes when `/api/health` answers as `camerata-server` from the
+commit in the Info.plist, then stops the server and removes the scratch folder. It never runs the
+key reader. `scripts/test-build-app.sh` tests both scripts with stubbed `cargo`, `codesign`,
+`uname`, `curl` and binaries, so it runs on the Linux CI runner too.
+
+**What differs at run time** (`crates/ui/src/packaged.rs`). `running_packaged()` is true when the
+executable is `<name>.app/Contents/MacOS/<exe>`. Then:
+
+* **No command on screen.** `MismatchScreen` (the build and folder mismatch screens) names what the
+  operator can do: quit every other copy of Camerata, open it again, reinstall if it comes back. A
+  `cargo run` build keeps `REBUILD_COMMAND` and `ISOLATED_LAUNCH_COMMAND`. The `claude` not found
+  message (`camerata_llm` `map_spawn_error`) no longer says to launch from a terminal.
+* **The PATH.** An app opened from Finder gets `/usr/bin:/bin:/usr/sbin:/sbin`. The server it
+  starts gets `server_path`: that PATH plus each of `/opt/homebrew/bin`, `/opt/homebrew/sbin`,
+  `/usr/local/bin`, `~/.docker/bin`, `~/.local/bin` and `~/.cargo/bin` that exists and is not there
+  already. The list is fixed rather than read from a login shell, which can hang on a prompt.
+* **The folder.** Finder starts the app in `/`. The server is started in the checkout the app was
+  built from (`built_checkout`, two folders above `crates/ui`; `ServerLaunchConfig::current_dir`),
+  so its folder-relative reads, the shipped `.camerata/features.toml` among them (SOC-2 off), behave
+  as under `cargo run`. A checkout that is gone leaves the server in the app's folder.
+
+The app does not load `.env` from the checkout (the `dotenvy` call looks in the app's own folder):
+the packaged app's credentials come from the keychain through Settings.
+
+**Keychain.** The Anthropic key goes through the key reader: `$HOME/.camerata/bin` first, else the
+bundle's own copy, whose bytes change only when the reader's build does, so one approval
+(`scripts/build-app.sh --approve-key-reader`, or running the reader by hand) survives app rebuilds.
+The other credentials are read by `camerata-server` itself; macOS asks once per new build for them,
+then not again for that build. Notarization and a Developer ID (a Team ID, approvals stable for
+every read) belong to the distribution epic (#73).
 
 ### Language boundary
 

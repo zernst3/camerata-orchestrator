@@ -493,6 +493,11 @@ pub struct ServerLaunchConfig {
     /// Extra env vars set on the child (tests: redirect `HOME` so the spawned server's
     /// persistence lands in a temp dir instead of the real per-user data dir).
     pub extra_env: Vec<(String, String)>,
+    /// The folder the server is started in. `None` (a `cargo run`) inherits the app's own; the
+    /// packaged app names the checkout it was built from (#1184, `packaged::server_dir`), because
+    /// an app opened from Finder runs in `/` and the server reads `.camerata/features.toml`
+    /// relative to its folder.
+    pub current_dir: Option<PathBuf>,
     /// How long each spawn attempt waits for the health endpoint before giving up.
     pub health_timeout: Duration,
     /// The build and folders a server already on the port must match before it is reused (#566).
@@ -508,6 +513,7 @@ impl ServerLaunchConfig {
             bin: resolve_server_bin(),
             args: Vec::new(),
             extra_env: Vec::new(),
+            current_dir: None,
             health_timeout: Duration::from_secs(10),
             expected: ExpectedServer::for_this_app(),
         }
@@ -620,8 +626,8 @@ pub async fn ensure_server_running(cfg: &ServerLaunchConfig) -> anyhow::Result<S
     )
 }
 
-/// The command that starts the server: the binary, the bind address in `CAMERATA_SERVER_ADDR` and
-/// the config's extra variables. Everything else, `CAMERATA_DATA_DIR` and `CAMERATA_STATE_DIR`
+/// The command that starts the server: the binary, the bind address in `CAMERATA_SERVER_ADDR`, the
+/// config's extra variables and its folder when it names one. Everything else, `CAMERATA_DATA_DIR` and `CAMERATA_STATE_DIR`
 /// among it, is inherited from the app's own environment, so a server the app starts runs on the
 /// folders the app expects (pinned by `the_spawned_server_inherits_the_data_and_state_folders`).
 fn server_command(cfg: &ServerLaunchConfig) -> Command {
@@ -629,6 +635,9 @@ fn server_command(cfg: &ServerLaunchConfig) -> Command {
     command.args(&cfg.args).env(SERVER_ADDR_ENV, &cfg.addr);
     for (k, v) in &cfg.extra_env {
         command.env(k, v);
+    }
+    if let Some(dir) = &cfg.current_dir {
+        command.current_dir(dir);
     }
     command
 }
@@ -822,6 +831,7 @@ mod tests {
             bin: PathBuf::from("/nonexistent/never-spawned"),
             args: Vec::new(),
             extra_env: Vec::new(),
+            current_dir: None,
             health_timeout: Duration::from_secs(1),
             expected: expected(),
         };
@@ -862,6 +872,7 @@ mod tests {
             bin: script,
             args: Vec::new(),
             extra_env: vec![("CAMERATA_ENV_DUMP".to_string(), dump.display().to_string())],
+            current_dir: None,
             health_timeout: Duration::from_secs(1),
             expected: expected(),
         };
@@ -876,6 +887,44 @@ mod tests {
         ] {
             assert!(lines.contains(&want), "the server must see {want}: {env}");
         }
+    }
+
+    /// #1184: the packaged app starts its server in the checkout it was built from (an app opened
+    /// from Finder runs in `/`, where the shipped `.camerata/features.toml` is not found); with no
+    /// folder named, the server inherits the app's own.
+    #[cfg(unix)]
+    #[test]
+    fn the_server_starts_in_the_folder_the_config_names() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().expect("scratch");
+        let start_in = dir.path().join("checkout");
+        std::fs::create_dir(&start_in).expect("checkout folder");
+        let dump = dir.path().join("pwd.txt");
+        let script = dir.path().join("fake-server");
+        std::fs::write(&script, "#!/bin/sh\npwd -P > \"$CAMERATA_PWD_DUMP\"\n").expect("script");
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+        let mut cfg = ServerLaunchConfig {
+            addr: "127.0.0.1:8790".to_string(),
+            bin: script,
+            args: Vec::new(),
+            extra_env: vec![("CAMERATA_PWD_DUMP".to_string(), dump.display().to_string())],
+            current_dir: Some(start_in.clone()),
+            health_timeout: Duration::from_secs(1),
+            expected: expected(),
+        };
+        assert!(server_command(&cfg)
+            .status()
+            .expect("the script runs")
+            .success());
+        let ran_in = std::fs::read_to_string(&dump).expect("the script wrote its folder");
+        let want = std::fs::canonicalize(&start_in).expect("canonical");
+        assert_eq!(ran_in.trim(), want.display().to_string());
+
+        cfg.current_dir = None;
+        assert!(
+            server_command(&cfg).get_current_dir().is_none(),
+            "inherits the app's folder"
+        );
     }
 
     #[test]
@@ -943,6 +992,7 @@ mod tests {
             bin: PathBuf::from("/nonexistent/never-spawned"),
             args: Vec::new(),
             extra_env: Vec::new(),
+            current_dir: None,
             health_timeout: Duration::from_secs(1),
             expected: expected(),
         };
@@ -1050,6 +1100,7 @@ mod tests {
             bin: PathBuf::from("/bin/sh"),
             args: vec![script.display().to_string()],
             extra_env: Vec::new(),
+            current_dir: None,
             health_timeout: Duration::from_secs(30),
             expected: expected(),
         };
@@ -1134,6 +1185,7 @@ mod tests {
                     "1".to_string(),
                 ),
             ],
+            current_dir: None,
             health_timeout: Duration::from_secs(15),
             expected: ExpectedServer {
                 ui_build: crate::build_guard::UI_COMMIT.map(str::to_string),

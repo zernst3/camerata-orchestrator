@@ -504,7 +504,9 @@ fn cli_failure(
 /// Map a `claude` CLI spawn error to a clear, actionable message. `NotFound` gets a
 /// specific message: a Finder/Dock-launched app inherits a minimal PATH that typically
 /// omits Homebrew's `/opt/homebrew/bin`, so the raw OS error ("No such file or
-/// directory") gives no hint that the fix is a PATH problem, not a missing install.
+/// directory") gives no hint that the fix is a PATH problem, not a missing install. The
+/// packaged app adds the usual install folders to its server's PATH (#1184, the UI's
+/// `packaged` module), and the message names them and never sends the operator to a terminal.
 /// Every other spawn error names the real OS error and does not blame PATH or the install
 /// (a prompt too large for the OS, a permission problem and a missing interpreter all
 /// land here, and none of them is fixed by reinstalling). Pure and unit-testable in
@@ -512,10 +514,11 @@ fn cli_failure(
 pub(super) fn map_spawn_error(e: std::io::Error) -> anyhow::Error {
     if e.kind() == std::io::ErrorKind::NotFound {
         anyhow::anyhow!(
-            "Claude CLI (`claude`) was not found on PATH. If you launched the app from Finder \
-             or the Dock it may not inherit your shell PATH where `claude` is installed (for \
-             example /opt/homebrew/bin). Launch the app from a terminal, or set this project's \
-             Backend to API and add an Anthropic API key."
+            "Claude CLI (`claude`) was not found on PATH. The app looks in the usual install \
+             folders (/opt/homebrew/bin, /usr/local/bin, ~/.local/bin); a `claude` installed \
+             elsewhere is not found when the app is opened from Finder or the Dock. Set this \
+             project's Backend to API and add an Anthropic API key, or install `claude` in one \
+             of those folders."
         )
     } else {
         anyhow::anyhow!("failed to spawn `claude` CLI: {e}")
