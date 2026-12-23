@@ -73,7 +73,13 @@ pub(super) fn is_plain_parameter(code: &[String], at: usize, name: &str) -> Opti
     let close = open + super::text::closing_bracket(&head[open..])?;
     let is_plain = |parameter: &String| {
         let own = parameter.split([':', '=', '?']).next().unwrap_or_default();
+        // `q = location.search`: the file shows where it may come from.
+        let default = parameter
+            .replace("=>", "")
+            .split_once('=')
+            .map(|(_, value)| value.trim().to_string());
         own.trim() == name
+            && default.is_none_or(|d| super::text::is_literal(&d) || d == "None" || d == "null")
     };
     if !split_top_level(&head[open + 1..close], ',')
         .iter()

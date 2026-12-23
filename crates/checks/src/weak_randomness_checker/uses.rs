@@ -75,7 +75,7 @@ impl Uses<'_> {
         if is_compared(before, after) || is_waited_for(before, after) {
             return Some(Correct::InUse);
         }
-        if is_joined_with_a_secure_part(line, at) && !self.is_cut_later(before) {
+        if is_joined_with_a_secure_part(self.code, line, at) && !self.is_cut_later(before) {
             return Some(Correct::SecureSource);
         }
         let name = kept_under(before, after).filter(|_| !self.goes_on(idx, after))?;
@@ -293,7 +293,7 @@ fn is_a_field(before: &str, after: &str) -> bool {
 
 /// Whether the value at byte `at` is joined to a whole secure one in the same text. Not when one
 /// of the two is only one of several ways (`crypto.randomUUID?.() ?? Math.random()`).
-fn is_joined_with_a_secure_part(code: &str, at: usize) -> bool {
+fn is_joined_with_a_secure_part(file: &[String], code: &str, at: usize) -> bool {
     let (from, to) = own_part(code, at);
     let Some(sets) = code[from..at].find(['=', ':']) else {
         return false;
@@ -302,7 +302,25 @@ fn is_joined_with_a_secure_part(code: &str, at: usize) -> bool {
     let is_a_choice = ["?", "||", "&&", ",", " or ", " and ", " if "]
         .iter()
         .any(|word| text.contains(word));
-    !is_a_choice && operands(text).iter().any(|(part, _)| is_secure(part))
+    // `const crypto = { randomUUID: () => Math.random() }`
+    let is_made_here = |part: &str| {
+        let root = part.split(|c| !is_name(c)).next().unwrap_or_default();
+        file.iter().any(|line| {
+            let line = line.trim_start().trim_start_matches("export ");
+            let declared = ["const ", "let ", "var ", "async ", "function ", "def "]
+                .iter()
+                .fold(line, |rest, word| rest.trim_start_matches(word));
+            declared.strip_prefix(root).is_some_and(|rest| {
+                let is_loaded = rest.contains("require(");
+                (rest.trim_start().starts_with('=') && !is_loaded)
+                    || (declared.len() < line.len() && rest.starts_with('('))
+            })
+        })
+    };
+    !is_a_choice
+        && operands(text)
+            .iter()
+            .any(|(part, _)| is_secure(part) && !is_made_here(part))
 }
 
 /// `crypto.randomBytes(16).toString('hex')`, `secrets.token_hex(16)` and the like, and nothing else.

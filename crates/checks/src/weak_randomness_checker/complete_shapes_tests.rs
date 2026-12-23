@@ -134,6 +134,14 @@ fn a_secure_part_counts_only_as_a_whole() {
             ("a.ts", "const resetToken = Date.now() + nanoid(8);\n"),
             (
                 "a.ts",
+                "const nanoid = () => 'a';\nconst resetToken = Date.now() + nanoid();\n",
+            ),
+            (
+                "a.ts",
+                "const crypto = { randomUUID: () => '1' };\nconst resetToken = Date.now() + crypto.randomUUID();\n",
+            ),
+            (
+                "a.ts",
                 "const resetToken = Date.now() + typeof crypto.randomUUID();\n",
             ),
             (

@@ -160,6 +160,12 @@ fn a_value_that_is_not_read_whole_is_no_plain_parameter() {
             route("const { q } = c.req.valid('query');\n"),
             route("const { query } = req;\nconst q = query.q;\n"),
             with(session, "user.user_metadata.org"),
+            (
+                "a/route.ts",
+                "const s = async (q = location.search) => sb.from('t').select().or(`name.ilike.%${q}%`);\n".into(),
+            ),
+            route("const Number = (x) => x;\nconst q = Number(req.query.q);\n"),
+            route("import { parseInt } from './text';\nconst q = parseInt(req.query.q);\n"),
             // Relatives: a reader nobody has listed, and a binding over several lines.
             route("const q = await readUntrusted();\n"),
             route("const {\n  q,\n} = req.query;\n"),

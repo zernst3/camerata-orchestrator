@@ -82,7 +82,7 @@ fn follow(place: Place<'_>, idx: usize, value: &str, steps: usize) -> Origin {
 }
 
 fn follow_one(place: Place<'_>, idx: usize, value: &str, steps: usize) -> Origin {
-    let Place { path, code } = place;
+    let code = place.code;
     if value.is_empty() {
         return Origin::NotLimited;
     }
@@ -95,7 +95,7 @@ fn follow_one(place: Place<'_>, idx: usize, value: &str, steps: usize) -> Origin
             .max()
             .unwrap_or(Origin::CannotChangeTheFilter);
     }
-    if is_harmless_kind(path, value) || is_cleaned(value) || is_verified_id(code, idx, value) {
+    if is_harmless_kind(place, value) || is_cleaned(value) || is_verified_id(code, idx, value) {
         return Origin::CannotChangeTheFilter;
     }
     if steps == 0 || !value.chars().all(is_name) {
@@ -174,7 +174,8 @@ fn follow_list(place: Place<'_>, at: usize, list: &str, steps: usize) -> Origin 
 }
 
 /// A literal, a number or a date: it holds no comma, quote or parenthesis of a user.
-fn is_harmless_kind(path: &str, value: &str) -> bool {
+fn is_harmless_kind(place: Place<'_>, value: &str) -> bool {
+    let Place { path, code } = place;
     if is_literal(value) {
         return true;
     }
@@ -194,10 +195,23 @@ fn is_harmless_kind(path: &str, value: &str) -> bool {
     numbers.iter().any(|name| {
         value.strip_prefix(name).is_some_and(|rest| {
             rest.starts_with('(') && closing_bracket(rest) == Some(rest.len() - 1)
-        })
+        }) && !is_made_here(code, name.split('.').next().unwrap_or(name))
     }) || [".toISOString()", ".isoformat()"]
         .iter()
         .any(|end| value.strip_suffix(end).is_some_and(is_one_term))
+}
+
+/// Whether the file gives the name of a built-in function a meaning of its own.
+fn is_made_here(code: &[String], name: &str) -> bool {
+    !all_bindings(code, name).is_empty()
+        || code.iter().any(|line| {
+            let line = line.trim_start();
+            has_word(line, name)
+                && (line.starts_with("import ")
+                    || line.starts_with("from ")
+                    || line.contains(&format!("function {name}"))
+                    || line.contains(&format!("def {name}")))
+        })
 }
 
 /// Whether `s` has no operator outside brackets.
