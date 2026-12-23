@@ -13,7 +13,7 @@ interface Slot {
   hours: number;
 }
 
-const HOURS = Array.from({ length: 14 }, (_, n) => `${String(n + 8).padStart(2, "0")}:00`);
+const HOURS = Array.from({ length: 17 }, (_, n) => `${String(n + 6).padStart(2, "0")}:00`);
 
 export function Courts() {
   const today = new Date().toISOString().slice(0, 10);

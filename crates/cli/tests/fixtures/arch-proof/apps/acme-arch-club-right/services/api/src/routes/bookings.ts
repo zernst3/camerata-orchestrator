@@ -92,10 +92,12 @@ bookingRoutes.post("/:id/paid", async (req, res) => {
   if (!booking?.session_id) throw new Refusal(409, "This booking is not waiting for a payment.");
   const session = await paylane.readSession(booking.session_id);
   if (session.status !== "paid") throw new Refusal(409, "The payment has not arrived yet.");
-  await run("update bookings set status = 'paid', payment_id = $2 where id = $1 and status = 'reserved'", [
-    booking.id,
-    session.payment_id,
-  ]);
+  const changed = await run(
+    `update bookings set status = 'paid', payment_id = $2
+      where id = $1 and (status = 'reserved' or (status = 'paid' and payment_id = $2))`,
+    [booking.id, session.payment_id],
+  );
+  if (changed === 0) throw new Refusal(409, "This seat was given free. The office pays your money back.");
   res.status(204).end();
 });
 

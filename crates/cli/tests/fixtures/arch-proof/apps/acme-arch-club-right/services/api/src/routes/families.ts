@@ -223,7 +223,10 @@ familyRoutes.post("/bookings/:id/pay", async (req, res) => {
       [place.family_id, booking.amount_cents],
     );
     if (taken.rowCount !== 1) throw new Refusal(409, "The family's credit is not enough.");
-    await tx.query("update bookings set status = 'paid' where id = $1", [booking.id]);
+    await tx.query("update bookings set status = 'paid', family_id = $2 where id = $1", [
+      booking.id,
+      place.family_id,
+    ]);
     await tx.query(
       "insert into family_payments (family_id, member_id, amount_cents, reason) values ($1, $2, $3, 'course')",
       [place.family_id, me.id, -booking.amount_cents],

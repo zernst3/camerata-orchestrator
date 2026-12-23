@@ -24,10 +24,10 @@ coachRoutes.get("/", async (_req, res) => {
 
 coachRoutes.get("/:id", async (req, res) => {
   const coach = await one(
-    `select m.id, m.name, p.headline, p.about,
+    `select m.id, m.name, coalesce(p.headline, '') as headline, coalesce(p.about, '') as about,
             (select count(*)::int from lessons l where l.coach_id = m.id and l.state = 'accepted') as lessons_given
-       from coach_profiles p join members m on m.id = p.member_id
-      where p.member_id = $1`,
+       from members m left join coach_profiles p on p.member_id = m.id
+      where m.id = $1 and m.role = 'coach'`,
     [Id.parse(req.params.id)],
   );
   res.json(found(coach, "This coach does not exist."));

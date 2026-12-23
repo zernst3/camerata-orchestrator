@@ -10,12 +10,12 @@ services:
     depends_on: [api]
   api:
     build: { context: ., dockerfile: deploy/api/Dockerfile }
-    env_file: deploy/api/live.env
+    env_file: [deploy/api/live.env, /etc/club/secrets.env]
     volumes: ["files:/srv/files"]
     stop_grace_period: 30s
   worker:
     build: { context: ., dockerfile: deploy/worker/Dockerfile }
-    env_file: deploy/api/live.env
+    env_file: [deploy/api/live.env, /etc/club/secrets.env]
     volumes: ["files:/srv/files"]
     stop_grace_period: 60s
   alerts:

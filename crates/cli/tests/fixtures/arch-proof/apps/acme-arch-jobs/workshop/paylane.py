@@ -47,7 +47,11 @@ async def read_receipt(number: str) -> Receipt | None:
 
 
 async def collect(reference: str, person_id: int, cents: int, currency: str) -> str:
-    """Takes a bill from the account that a customer has given to Paylane. Safe to repeat."""
+    """Takes a bill from the account that a customer has given to Paylane.
+
+    Paylane settles a reference only once. For a bill that was paid before, on a page or in an
+    earlier round, it takes nothing and answers with the first payment.
+    """
     answer = await client.post(
         "/v1/debits",
         json={"reference": reference, "customer": f"person-{person_id}", "amount": cents, "currency": currency},

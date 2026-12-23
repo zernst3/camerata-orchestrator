@@ -43,7 +43,7 @@ export async function bookSeat(tx: Tx, booking: NewBooking): Promise<BookingResu
      on conflict (course_id, member_id) do update
        set status = 'reserved', amount_cents = excluded.amount_cents, note = excluded.note,
            emergency_contact = coalesce(excluded.emergency_contact, bookings.emergency_contact),
-           session_id = null, payment_id = null, cancelled_at = null, created_at = now()
+           session_id = null, payment_id = null, family_id = null, cancelled_at = null, created_at = now()
        where bookings.status in ('cancelled', 'waiting')
      returning id, amount_cents, currency`,
     [course.id, booking.memberId, course.price_cents, booking.note ?? "", booking.emergencyContact ?? null],

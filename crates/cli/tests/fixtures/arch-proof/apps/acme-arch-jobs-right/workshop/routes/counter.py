@@ -31,6 +31,7 @@ async def with_owner(db: Db, repair_id: int) -> tuple[Repair, Person]:
             .join(Machine, Machine.id == Repair.machine_id)
             .join(Person, Person.id == Machine.owner_id)
             .where(Repair.id == repair_id)
+            .with_for_update(of=Repair)
         )
     ).one_or_none()
     if row is None:
@@ -107,6 +108,8 @@ async def on_shelf(number: int, _person: Mechanic, db: Db) -> dict:
 
 
 @router.get("/screen")
-async def screen(_person: Mechanic) -> StreamingResponse:
+async def screen(_person: Mechanic, db: Db) -> StreamingResponse:
     """The screen in the hall shows each change as it happens."""
+    # A screen stays on for the whole day and needs no connection for that.
+    await db.close()
     return StreamingResponse(listen(), media_type="text/event-stream", headers={"Cache-Control": "no-store"})

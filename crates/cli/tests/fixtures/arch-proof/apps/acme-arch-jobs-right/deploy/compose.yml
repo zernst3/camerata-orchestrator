@@ -3,7 +3,7 @@ services:
   desk:
     build: { context: .., dockerfile: deploy/desk/Dockerfile }
     ports: ["443:8443"]
-    volumes: ["/etc/tls/desk:/run/tls:ro"]
+    volumes: ["/etc/tls/desk:/run/tls:ro", "/srv/desk/labels:/srv/labels:ro"]
     env_file: [live.env]
     stop_grace_period: 30s
     restart: always

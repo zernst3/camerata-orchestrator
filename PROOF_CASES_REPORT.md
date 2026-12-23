@@ -69,6 +69,7 @@ but counts the case as missed. Whoever reviews the two rules should say which on
 | ARCH-TYPES-SAY-WHAT-1 | ARCH-APP-SERVER-AGREE-1 | `club-book-again`: the id of a booking is sent as the id of a course |
 | ARCH-TYPES-SAY-WHAT-1 | ARCH-MAIN-PATH-COMPLETE-1 | `club-book-again`: the button can never work |
 | ARCH-SERVER-AUTHZ-1 | ARCH-MIDDLEWARE-FIRST-1 | a route that is the only one of its file without the check |
+| ARCH-SERVER-AUTHZ-1 | ARCH-FETCH-THEN-AUTHORIZE-1 | a route that asks for the role and not whose record it is. The twin of the club has such a place (`documents.ts`, the attendance list), see `twin-notes.md` |
 | ARCH-REQUEST-DATA-ISOLATION-1 | ARCH-INSTANCE-STATE-1 | data of one request kept in a variable of the module |
 | ARCH-FAILED-CALL-HANDLED-1 | ARCH-EXTERNAL-EFFECT-RECORDED-1 | `jobs-wholesale-order`: a refused order counts as ordered |
 | ARCH-WORKFLOW-ONE-PATH-1 | ARCH-STATUS-TRANSITION-1 | `jobs-scanner-at-the-door`: the state is set without a look at the old one |
@@ -114,9 +115,11 @@ each other.
 
 How the twins were checked: both parts of the club compile, both workshop apps load, and every
 literal SQL statement was prepared against the migrated schema in PostgreSQL 16. The twins had no
-error. The planted club had three, all of them planted cases. An independent walk of both twins
-with the 24 rules found faults that nobody had planted. They were fixed in the app and in the twin
-(see `twin-notes.md`).
+error. The planted club had three, all of them planted cases. Both twins were also walked with
+every architecture rule of the library, without a look at the keys. That found faults which nobody
+had planted. Those under the 24 rules were fixed in the app and in the twin. Those under other
+rules are listed in `twin-notes.md` with the reason they stay. The twins were not walked a third
+time after the last fixes.
 
 Each new app adds its own three paid runs to a real proof. The club is read in two parts, so it
 costs more than the shop.

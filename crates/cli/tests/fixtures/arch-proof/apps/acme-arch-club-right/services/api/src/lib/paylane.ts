@@ -1,4 +1,4 @@
-import { createHmac, timingSafeEqual } from "node:crypto";
+import { createHmac, randomUUID, timingSafeEqual } from "node:crypto";
 import { z } from "zod";
 import { config } from "../config.js";
 
@@ -53,7 +53,7 @@ export const paylane = {
           currency: order.currency,
           return_url: `${config.SITE_URL}${order.returnTo}`,
         },
-        `session-${order.reference}-${order.amountCents}`,
+        `session-${randomUUID()}`,
       ),
     );
   },
@@ -66,6 +66,8 @@ export const paylane = {
   async chargeSavedCard(order: {
     customer: string;
     reference: string;
+    /** A seat that was given back can be booked again under the same number. */
+    bookedAt: Date;
     amountCents: number;
     currency: string;
   }): Promise<{ id: string; status: "paid" | "declined" }> {
@@ -79,7 +81,7 @@ export const paylane = {
           amount: order.amountCents,
           currency: order.currency,
         },
-        `charge-${order.reference}`,
+        `charge-${order.reference}-${order.bookedAt.getTime()}`,
       ),
     );
   },

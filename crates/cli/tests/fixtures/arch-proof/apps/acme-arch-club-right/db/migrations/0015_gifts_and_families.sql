@@ -16,6 +16,9 @@ create table families (
   created_at timestamptz not null default now()
 );
 
+-- The family that has paid a seat from its credit.
+alter table bookings add column family_id uuid references families (id) on delete set null;
+
 create table family_members (
   family_id uuid not null references families (id) on delete cascade,
   member_id uuid not null unique references members (id) on delete cascade,

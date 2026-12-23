@@ -66,25 +66,32 @@ paymentEventRoutes.post("/", raw({ type: "application/json" }), async (req, res)
     const reference = Id.safeParse(event.data.reference).data;
     if (reference) {
       await together(async (tx) => {
-        const paid = [reference, event.data.payment_id];
+        const { payment_id: payment, amount, currency } = event.data;
+        const paid = [reference, payment, amount, currency];
         const seat = await tx.query(
-          "update bookings set status = 'paid', payment_id = $2 where id = $1 and status = 'reserved'",
+          `update bookings set status = 'paid', payment_id = $2
+            where id = $1 and status = 'reserved' and amount_cents = $3 and currency = $4`,
           paid,
         );
         const pass = await tx.query(
-          "update passes set state = 'active', payment_id = $2 where id = $1 and state = 'open'",
+          `update passes set state = 'active', payment_id = $2
+            where id = $1 and state = 'open' and amount_cents = $3 and currency = $4`,
           paid,
         );
-        const invoice = await settleInvoice(tx, reference, event.data.payment_id);
+        const owed = await tx.query(
+          "select 1 from invoices where id = $1 and state = 'open' and total_cents = $2 and currency = $3",
+          [reference, amount, currency],
+        );
+        const invoice = owed.rowCount === 1 && (await settleInvoice(tx, reference, payment));
         if (seat.rowCount || pass.rowCount || invoice) return;
         const known = await tx.query(
           `select 1 from bookings where id = $1 and payment_id = $2
            union all select 1 from passes where id = $1 and state = 'active'
            union all select 1 from invoices where id = $1 and reference = $2`,
-          paid,
+          [reference, payment],
         );
         // Paid too late, for example for a seat that was given free. The office looks into it.
-        if (!known.rowCount) await record(tx, "payment without a purchase", event.data.payment_id);
+        if (!known.rowCount) await record(tx, "payment without a purchase", payment);
       });
     }
   }
@@ -185,7 +192,7 @@ paymentRoutes.post("/bookings/:id/card", async (req, res) => {
   const me = memberOf(res);
   const booking = found(
     await one(
-      `select b.id, b.amount_cents, b.currency, m.paylane_customer
+      `select b.id, b.amount_cents, b.currency, b.created_at, m.paylane_customer
          from bookings b join members m on m.id = b.member_id
         where b.id = $1 and b.member_id = $2 and b.status = 'reserved'`,
       [Id.parse(req.params.id), me.id],
@@ -199,6 +206,7 @@ paymentRoutes.post("/bookings/:id/card", async (req, res) => {
     paylane.chargeSavedCard({
       customer: booking.paylane_customer,
       reference: booking.id,
+      bookedAt: booking.created_at,
       amountCents: booking.amount_cents,
       currency: booking.currency,
     }),
@@ -267,7 +275,7 @@ paymentRoutes.post("/refunds/:id", requireRole("office"), async (req, res) => {
   await together(async (tx) => {
     const booking = (
       await tx.query(
-        `select b.id, b.member_id, b.amount_cents, b.payment_id, m.email
+        `select b.id, b.member_id, b.family_id, b.amount_cents, b.payment_id, m.email
            from bookings b join members m on m.id = b.member_id
           where b.id = $1 and b.status = 'paid' and b.amount_cents > 0
           for update of b`,
@@ -277,12 +285,15 @@ paymentRoutes.post("/refunds/:id", requireRole("office"), async (req, res) => {
     if (!booking) throw new Refusal(409, "This booking can't be paid back.");
     if (booking.payment_id) {
       await paylane.refund(booking.payment_id, booking.amount_cents);
+    } else if (booking.family_id) {
+      const back = [booking.family_id, booking.amount_cents];
+      await tx.query("update families set credit_cents = credit_cents + $2 where id = $1", back);
+      await tx.query(
+        "insert into family_payments (family_id, member_id, amount_cents, reason) values ($1, $3, $2, 'added')",
+        [...back, booking.member_id],
+      );
     } else {
-      // This seat was paid from credit, so it goes back to where the member can use it.
-      await tx.query("update members set credit_cents = credit_cents + $2 where id = $1", [
-        booking.member_id,
-        booking.amount_cents,
-      ]);
+      throw new Refusal(409, "Nobody has paid for this seat.");
     }
     await tx.query("update bookings set status = 'cancelled', cancelled_at = now() where id = $1", [booking.id]);
     await queueMail(
@@ -291,7 +302,7 @@ paymentRoutes.post("/refunds/:id", requireRole("office"), async (req, res) => {
         subject: "Your money is on its way",
         body: booking.payment_id
           ? "We have paid your seat back. It takes about three days to arrive."
-          : "Your seat was paid from credit. The amount is on your account again.",
+          : "Your seat was paid from the family credit. The amount is there again.",
       },
       tx,
     );
