@@ -1686,7 +1686,7 @@ pub(crate) fn run_belongs_to_project(
             .any(|set| set.id == project_id && set.holds_all_repos_of(record)),
         // A repeatability pass is no inspection (#907): no project lists or resumes it. The
         // project's "Delete source" still reaches its sessions through the checkouts it covers.
-        (RunOrigin::Repeatability, _) => false,
+        (RunOrigin::Repeatability | RunOrigin::RuleProof, _) => false,
     }
 }
 

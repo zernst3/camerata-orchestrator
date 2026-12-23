@@ -5370,6 +5370,218 @@ names the limit that would be enough, so a first attempt costs nothing. This
 is a manual check for a person with an API key and a spend limit they are
 happy with; no test or CI job runs it.
 
+#### Comparing finished inspections: `camerata run compare`
+
+`camerata repeatability` starts two runs. `camerata run compare` compares runs
+that are already finished, for example two through the Claude Code
+subscription and one through the API:
+
+```
+camerata run compare RUN RUN [RUN...] [--json]
+camerata run compare RUN [RUN...] --baseline A B [C...] [--json]
+```
+
+A RUN is what `camerata arch-proof compare` reads
+(`arch_proof::rows::run_from_path`: a state folder, a run folder, a
+`report.json`, or a package with its saved run beside it) or a saved run's id.
+The command is the operator's own test tool. It makes no model call and
+changes no run. The code is `crates/cli/src/run_compare/`.
+
+**What is compared.** The findings always come from the saved report, because
+an export shortens the quoted code the pairing needs whole. So a package
+without its saved run, a bare `all-findings.json` and a report without its
+`run.json` are refused. "The same problem in two runs" is
+`repeatability::pair_runs` and nothing else. Where one line of code stands in
+a file more than once, the copies at a line both runs report are handed to it
+first, so the copy only one run reports is the one left over. Conventions,
+missing conventions and rules not assessed report no problem: they are counted
+as "other rows" and not compared.
+
+For each pair of runs the result gives: same (same line), same but moved
+(another line), only in the first, only in the second, and of the shared ones
+how many differ in severity or are held for review in one run only
+(`report_export::row_has_a_hold_of_its_own`). Each count is also given by
+severity (a shared problem counts under the graver of its two severities), by
+tier and by rule. Two problems without a partner at the same place
+(`review_tree::same_place`) under two rules are listed as "same place, other
+rule". They stay counted as only in one run. For three or more runs each
+problem is listed with the runs that found it.
+
+**What is refused** (exit 2, with the reason): the same run twice, in whatever
+form (`arch_proof::proof::same_run`); an unfinished run; other repositories,
+another commit, other uncommitted changes or other `--exclude` patterns;
+another rule library; another rule selection or other rule texts. What a run
+does not record counts as different. A run is unfinished when it is still
+running, its AI review did not run, a repository was not inspected, a spend
+limit or an outage stopped it, or a part of its plan never ran. A run whose
+export alone was held for decisions is finished. Other settings, for example
+another model or backend, are allowed. Each run after the first names every setting
+in which it differs from run 1, or that one of the two does not record.
+
+**Above the numbers** stand the parts that failed, the rules not assessed and
+the files whose problems came from an earlier inspection (the result cache).
+None of these is a difference between two answers. Problems only one run found
+in a file the other run did not read are counted on a line of their own. Give
+each run `--full` or its own state folder, so that no answer is reused.
+
+**The deterministic tier must be equal.** Compared are the problems of
+Camerata's own automatic checks: rule, file, line and quoted code. The result
+says so, and also what is not compared here: their severity, and the rows of
+other tools. If the tier differs, that is said first. Between two runs of one
+build it is a bug in Camerata, because no model takes part in it, and the exit
+code is 1. Between two builds, or when a build is not known, the difference
+can come from a change of the checks, and the result says that instead. A row
+that another row took in ("also flagged by") or that a model's answer set
+aside is still there. Two kinds of row have tiers of their own, because equal
+settings do not make them equal: `judged copies` (the copied code rules, where
+a model decides about each pair of copies) and `vulnerability data` (known
+vulnerabilities and ended support, whose lists change from day to day).
+
+**`--baseline A B [C...]`** names two or more runs with equal settings and puts
+every run into one table, all measured the same way (`run_compare::baseline`).
+The option takes every run after it, so the other runs stand before it. Every row
+is measured against all runs of the baseline but one, the *others*. A run of the
+baseline leaves itself out, and a further run gets one row for each group that
+leaves one out: with a baseline of A and B, one row against A and one against B,
+as A and B stand against each other. So like stands beside like, and one sees
+whether a run stands out from the equal ones. A row counts from the pairings of
+its own runs and from nothing else, so with two baseline runs it says what the
+section of that pair says. Critical and high stand apart from all severities:
+
+| Column | Counts |
+|---|---|
+| reports | the problems the run reports |
+| shared | the problems all the others report. The next four count of these |
+| lacks | those the run does not report |
+| side | those all the others rate critical or high and the run lower, or the reverse |
+| holds | those the run holds for review, whether or not the others do |
+| any | those with at least one of the three, counted once |
+| only it | the problems the run reports and none of the others does |
+
+In the critical and high columns a problem counts under "reports" and "only it"
+when the run rates it so, and under the other columns when at least one of the
+others does.
+
+Below the table, for each run, stands by name and place every problem at least one
+of the others rates critical or high and the run lacks, rates lower (critical to
+high too) or holds, with the runs that report it. Here a further run is listed
+against the whole baseline, once, so its list can be longer than the lists of the
+baseline runs. The numbers to compare are those of the table.
+
+**This is a count, not a verdict.** With two or three runs no count can say whether
+a difference is chance: simulated rules either called equal runs different or
+let through runs that lost a fifth of the problems. A person judges.
+
+The baseline is refused (exit 2, with every reason) when:
+
+- its runs differ in a setting, or one does not record it. The list at the top
+  of `run_compare/settings.rs` decides every field a run records, and a test fails
+  when a new field is not decided. A build with uncommitted changes counts as not
+  known, and a run started in the app does not record every option, so neither
+  gives a baseline. The other runs may differ in all of these;
+- one of the runs has a failed part that can change its problems (every part but
+  `FINDING_NEUTRAL_PASSES`), did not assess a rule, or reused answers. A row that
+  says "not assessed" does not count when it is a fact about the code and every
+  run holds the same one (tool, rule, file, line and reason): no file is there
+  for the rule, or one of Camerata's own checkers cannot tell from what the code
+  shows. A row that follows from a model's answer or a failed call always counts.
+
+Without `--baseline` such runs can still be compared.
+
+Exit codes: 0 compared, 1 the deterministic checks differ between two runs of one
+build, 2 not comparable or refused. Tests: `run_compare/tests_*.rs`, and
+`arch_proof_playback_e2e.rs`, which gives the real command two inspections played
+with a scripted finder.
+
+#### Proving one rule: `camerata prove-rule`
+
+A rule the AI reads is proven alone, on a small case with one planted fault. This is a test tool
+of the operator, started by hand, never by CI: a real run costs money. The design and its reasons
+are in `docs/design/2026-12-23_prove-rule.md`.
+
+```
+cargo run -p camerata -- prove-rule <RULE-ID>... --max-cost-usd <USD> [--runs N] [--control]
+cargo run -p camerata -- prove-rule --status [<RULE-ID>...]
+```
+
+**A case** is a folder under `crates/cli/tests/fixtures/prove-rule/cases/`, named after its rule:
+
+- `fault/<repository>/...`: ordinary code with one planted fault and one correct look-alike.
+- `right/<repository>/...`: the same code with the fault fixed.
+- `key.toml`: a key of `arch_proof` (`arch_proof::key::parse_case_key`: story and severity may be
+  left out) with `app = "fault"`, `twin = "right"`, one rule, one case that expects a finding and at
+  least one that expects none. A place names its repository first: `acme-parcels/parcels/main.py`.
+
+One code file has 150 to 300 lines; a fault that shows only between files has two to four code
+files. A case may hold several repositories, inspected as one project. The agent finder reads one
+repository at a time, so a fault that shows only when two repositories are read together cannot be
+found today: plant it between two files of one repository.
+
+**The inspection** (`prove_rule::inspect`) runs the stages of `camerata inspect` that decide what is
+reported and under which rule: stack detection, the curated selection, the agent finder with its
+evidence check, the evidence gate, the severity limits and the rule fit judge. The selection is then
+narrowed to the one rule; a case whose code would not select it is refused. Left out: the automatic
+checks, the dependency check, the group review, the duplicate check and every stored answer. Each
+repetition is two inspections, `fault` and `right`, that share nothing. `right` is not paid for when
+`fault` alone already decides that the repetition is no pass; the result says so. The repositories are
+committed into new folders with neutral names, so no text of the key and neither side's name
+reaches the model.
+
+It is no flag of `camerata inspect` and leaves nothing that could be taken for an inspection. On the
+API backend no run is saved. On the `cli` backend each inspection keeps a saved run for the list of
+its Claude Code sessions, of the origin `RunOrigin::RuleProof`. `RunOrigin::is_measurement` covers it
+together with `Repeatability`: resume, `--rerun-deterministic`, `--recheck-saved`, import, `latest`,
+the project lists and `camerata run compare` do not take it. `camerata run delete-source --run <id>`
+removes its sessions.
+
+**Refused before the first call** (`prove_rule::choose`): an unknown id, a rule parked in this
+version (its language is switched off; `choose::parked` asks the loaded library), a rule that is off by
+default, a rule only an automatic check answers (free tests cover it), a rule about the way of
+working, a rule without a case or with a key that does not fit it. Every refused rule is named at
+once. Then the client lock, the key and the build check of `camerata repeatability`, `--internal`
+included. The estimate for all inspections of all rules together is printed first; the command
+refuses without `--max-cost-usd` and when the estimate is above it. Each inspection may spend what
+is left of the one limit. A repetition whose estimate no longer fits is not started. Last, the kept
+results of each rule are read and their file is opened for writing: a damaged file refuses as well.
+
+**Judging** (`prove_rule::judge`, through `arch_proof::judge::judge_run`). Found: a row of the rule on
+the planted place, 3 lines of slack included. Wrong: a row of the rule on the look-alike, elsewhere
+in `fault`, or anywhere in `right`. Rows under other rules or under none are listed and decide
+nothing. A fault whose every row an inspection would hold for a reviewer (its quoted code was not
+found, `needs-review`) is no pass: the result is `found_but_held`, "found, but held for review" with
+the reason, exit 1. A held row where nothing is wrong stays wrong. The result also says how the
+fault got to the rule (`filed_by`: by the finder, by the rule fit judge, by its name without a call,
+or as a row merged into another), and lists the rows of the rule that the engine threw out, on both
+sides, with the reason. A failed or blocked part that can change the problems, or a rule that was not
+assessed, makes the repetition "not judged", which is never a pass.
+
+**The results** are kept in the operator's state folder, `rule-proofs/<RULE-ID>.jsonl`, one line for
+each repetition: the hash of the rule, the hash of the case, the models, the backend, the efficiency
+measures, the build, tokens, cost and the judgement. Each side is also kept and printed by itself:
+whether the rule was read alone in one part (the only rule given to the finder, and one part for
+each repository, from the finder's own coverage record) and the tokens of `fault` and `right` apart.
+The results hold costs, so they are never kept in the repository. A rule is proven when its last
+three judged repetitions, with the same rule text, case, models, backend and efficiency measures,
+all passed. A changed rule text or case makes the proof out of date. `--status` prints this with the
+last result and calls no model; it refuses an id that is no rule and has no result. A paid result
+that cannot be written to the file is still printed, with the reason (exit 2, or 1 when it failed),
+and no further repetition is started.
+
+**The control run** (`--control`) keeps the rule's id and replaces its text by one about dates in file
+names. It inspects `fault` only and has three results, kept by name in `verdict`. `not_found`:
+nothing on the planted place, as expected. `seen_without_the_rule`: the planted place is reported
+under another rule or none. The finder writes down what it sees before it reads the rules, so a plain
+fault often shows up this way; it is printed as "the finder sees this fault without the rule" and is
+no failure. `pulled_to_the_rule`: a row is filed under the rule's own id, on any place, although its
+text was gone. Then the id or the code alone pulls a finding to the rule, and the control failed (exit
+1). A control run is kept, marked, and never counts for the proof.
+
+**The free check** (`crates/cli/tests/prove_rule_cases.rs`) runs in the normal tests with no model:
+every key fits its files, the two sides differ only where the key says, no word or name gives a case
+away, an inspection of the case selects its rule, and a rule the AI reads has a case or stands in
+`fixtures/prove-rule/without-case.txt`, a list that may only shrink.
+`crates/cli/tests/prove_rule_e2e.rs` drives the command with a scripted model.
+
 #### Drift reduction: temperature, input order and the consensus option
 
 Three measures make two runs of the same scan agree more often. The first two
@@ -8875,6 +9087,8 @@ RUN, FAILED PASSES, then BATCH RUNNER NOTES when there are any; `--verbose` adds
 | Command | What it does | Exit codes |
 |---|---|---|
 | `camerata repeatability --repo <PATH> --max-cost-usd <USD>` | Measure run to run drift: the full AI pass twice with every answer cache bypassed, then the difference by tier, rule and severity and the findings one run reported and the other did not. Prints the pre-flight first and **refuses without `--max-cost-usd`** (each run gets half; refused when one run's estimate is above its half). A `--repo` inside a repository is refused before the key lookup, naming the root, as for `inspect` (#995). Writes no report; on the `cli` backend each run is a saved run that keeps the list of its Claude Code sessions (`camerata run delete-source --run <id>` removes them). Flags: `--backend`, `--model`, `--calibration-model`, `--efficiency` (`result_cache` is always off), `--format text\|json`, `--internal`. | 0 both runs complete, 4 either incomplete |
+| `camerata run compare RUN [RUN...] [--baseline A B [C...]] [--json]` | Compare finished inspections of the same code with the same rules: for each pair the problems in both, moved and only in one, by rule, severity and tier; with `--baseline`, every run in one table: what it lacks, rates on the other side of critical and high or holds of the problems the baseline runs share, with the critical and high ones by name. A count, not a verdict. A RUN is a state folder, a run folder, a `report.json`, a package beside its saved run or a saved run's id. Reads only, no model call. See "Comparing finished inspections". | 0 compared, 1 the deterministic checks differ between runs of one build, 2 could not compare or refused |
+| `camerata prove-rule <RULE-ID>... --max-cost-usd <USD> [--runs N] [--control]` | The operator's test, by hand only and paid: inspect the small case of each rule with that rule alone selected, and say whether the AI finds the planted fault and nothing else. Prints the estimate for everything first and refuses without `--max-cost-usd` or above it. `--control` replaces the rule's text and expects that nothing is filed under the rule. `--status` prints what the kept results say, with no call. Never listed, exported or resumed as an inspection. Flags: `--backend`, `--finder-model`, `--cases`, `--json`, `--internal`. See "Proving one rule". | 0 every repetition passed (`--status`: every rule proven), 1 one failed or its fault was held for review (`--status`: one is not proven), 2 refused, not judged or not kept |
 | `camerata run outside [--json]` | List the saved runs that sit outside every project (#906, #997): no project records or lists them and none was imported (command line runs, app runs no single project holds, runs whose record cannot be read that keep a session list). Each gives its id, start, repositories, backend, origin and whether its Claude Code session files remain, then the `camerata run delete-source` and `camerata run import` commands. Reads only. | 0 listed, 1 the app's data folder cannot be found |
 | `camerata integrity-gate --ledger <PATH> [--profile graded\|smoke]` | Evaluate a ledger `inspect` wrote: did everything that should run, run. `graded` (default) requires every engine that must run for any repo to have run and treats a scoped-out semantic tier as a blocker. `smoke` checks structure only and cannot catch a dark tier. | 0 pass, 1 degraded, 2 the gate could not run (never a pass) |
 | `camerata release-gate <ZIP>` | The export release gate over a ZIP on disk: the same checks `inspect --export` runs, never printing a secret value. Build with `--features pdf-text` to check the PDF's text too. | 0 clean, 3 blocked, 2 could not run |

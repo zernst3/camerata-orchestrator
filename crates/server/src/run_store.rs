@@ -537,6 +537,10 @@ pub enum RunOrigin {
     /// project's "Delete source" (which reaches every run covering its checkouts) remove its
     /// sessions.
     Repeatability,
+    /// One inspection of `camerata prove-rule` on the Claude Code backend: a small made-up case
+    /// with one rule selected. It is saved for the list of its sessions, like a pass of
+    /// `camerata repeatability`, and is as little an inspection.
+    RuleProof,
 }
 
 impl RunOrigin {
@@ -546,7 +550,14 @@ impl RunOrigin {
             Self::Cli => "command line",
             Self::Cockpit => "cockpit",
             Self::Repeatability => "repeatability command",
+            Self::RuleProof => "prove-rule command",
         }
+    }
+
+    /// A run of a measuring command: it has no report and nothing to carry on, so no resume,
+    /// rerun, recheck, import, comparison or project list takes it.
+    pub fn is_measurement(self) -> bool {
+        matches!(self, Self::Repeatability | Self::RuleProof)
     }
 }
 
@@ -2414,6 +2425,10 @@ pub const REPEATABILITY_PASS_NOTE: &str = "a pass of `camerata repeatability`: i
     report and is never resumed; `camerata run delete-source --run <id>` removes its Claude Code \
     sessions";
 
+/// The note an inspection of `camerata prove-rule` carries in the listing.
+pub const RULE_PROOF_NOTE: &str = "an inspection of `camerata prove-rule`: it has no report and \
+    is never resumed; `camerata run delete-source --run <id>` removes its Claude Code sessions";
+
 /// The note a cockpit run saved before runs recorded their project carries in the listing.
 pub const UNPLACED_COCKPIT_RUN_NOTE: &str =
     "this cockpit run was saved before runs recorded their \
@@ -2446,6 +2461,7 @@ pub fn list_runs_in(root: &Path) -> Vec<RunSummary> {
                         Some(UNPLACED_COCKPIT_RUN_NOTE.to_string())
                     }
                     RunOrigin::Repeatability => Some(REPEATABILITY_PASS_NOTE.to_string()),
+                    RunOrigin::RuleProof => Some(RULE_PROOF_NOTE.to_string()),
                     _ => None,
                 },
                 project_key: record.project_key.clone(),
@@ -2662,11 +2678,12 @@ pub fn resolve_run(
     if run != "latest" {
         return Ok(run.to_string());
     }
-    // A repeatability pass has no work a resume could do (#907): it is no candidate anywhere.
+    // A run of a measuring command has no work a resume could do (#907): it is no candidate
+    // anywhere.
     let unfinished: Vec<RunSummary> = list_runs()
         .into_iter()
         .filter(|r| r.state != RunState::Complete && project_key.is_none_or(|k| r.project_key == k))
-        .filter(|r| r.origin != RunOrigin::Repeatability)
+        .filter(|r| !r.origin.is_measurement())
         .collect();
     if let Some(found) = unfinished.iter().find(|r| r.origin == origin) {
         return Ok(found.run_id.clone());
@@ -2676,7 +2693,7 @@ pub fn resolve_run(
     } else {
         let elsewhere = match origin {
             RunOrigin::Cli => RunOrigin::Cockpit,
-            RunOrigin::Cockpit | RunOrigin::Repeatability => RunOrigin::Cli,
+            RunOrigin::Cockpit | RunOrigin::Repeatability | RunOrigin::RuleProof => RunOrigin::Cli,
         };
         format!(
             "there is no saved run started from the {} that still has work left to do; {} \

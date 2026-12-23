@@ -87,6 +87,7 @@ impl OutsideRun {
         };
         let origin = match self.origin.as_str() {
             "repeatability" => "repeatability command",
+            "rule_proof" => "prove-rule command",
             "cockpit" => "app",
             _ => "command line",
         };
@@ -149,6 +150,16 @@ mod tests {
              repeatability command."
         );
         assert!(!row.can_delete_source && !row.can_import);
+        let row = run(serde_json::json!({
+            "id": "run-4", "started": "2026-12-02T08:00:00Z", "repos": ["acme/one"],
+            "backend_label": "Claude Code subscription", "origin": "rule_proof",
+            "status": "complete"
+        }));
+        assert!(
+            row.line().ends_with(", prove-rule command."),
+            "{}",
+            row.line()
+        );
     }
 
     #[test]

@@ -32,6 +32,10 @@
 //! `severity` (inside its rule's range; its rule's highest otherwise) and its `area`
 //! (`payments`, `sign in` or `app and server`, the parts held to twelve cases). A key is `open`
 //! unless it says `set = "sealed"`.
+//!
+//! The case of one rule (`crate::prove_rule`) is written the same way, with one difference: its
+//! rule may leave out `story` and `severity`, because the rule is in the library already
+//! ([`parse_case_key`]).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Component, Path};
@@ -176,7 +180,8 @@ impl Area {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct KeyRule {
     pub id: String,
-    /// The story that brings or changes the rule.
+    /// The story that brings or changes the rule; 0 in a key that names none
+    /// ([`parse_case_key`]).
     pub story: u32,
     /// The range the story gives, used while the rule is not in the corpus of the build.
     pub severity: SeverityRange,
@@ -274,8 +279,8 @@ struct RawKey {
 #[serde(deny_unknown_fields)]
 struct RawRule {
     id: String,
-    story: u32,
-    severity: Vec<String>,
+    story: Option<u32>,
+    severity: Option<Vec<String>>,
 }
 
 #[derive(Deserialize)]
@@ -313,6 +318,16 @@ fn one() -> usize {
 /// rule a case names that the key does not list, two cases or rules with one id, a planted case
 /// with no place or no twin place, an empty marker or a range whose ends are swapped.
 pub fn parse_key(text: &str, source: &str) -> Result<Key, ProofError> {
+    read_key(text, source, true)
+}
+
+/// Read the key of one rule's case. It is [`parse_key`], but a rule may leave out its story and
+/// its severity: the library has the rule, so the key does not repeat what the library says.
+pub fn parse_case_key(text: &str, source: &str) -> Result<Key, ProofError> {
+    read_key(text, source, false)
+}
+
+fn read_key(text: &str, source: &str, story_needed: bool) -> Result<Key, ProofError> {
     let fail = |problem: String| ProofError::Key {
         source: source.to_string(),
         problem,
@@ -338,7 +353,16 @@ pub fn parse_key(text: &str, source: &str) -> Result<Key, ProofError> {
         if rules.iter().any(|k: &KeyRule| k.id == r.id) {
             return Err(fail(format!("rule {} is listed twice", r.id)));
         }
-        let [min, max] = r.severity.as_slice() else {
+        if story_needed && (r.story.is_none() || r.severity.is_none()) {
+            return Err(fail(format!(
+                "rule {} needs its story and its severity",
+                r.id
+            )));
+        }
+        let severity = r
+            .severity
+            .unwrap_or_else(|| vec!["low".to_string(), "critical".to_string()]);
+        let [min, max] = severity.as_slice() else {
             return Err(fail(format!(
                 "rule {} needs a severity of two words, the lowest and the highest",
                 r.id
@@ -356,7 +380,7 @@ pub fn parse_key(text: &str, source: &str) -> Result<Key, ProofError> {
         }
         rules.push(KeyRule {
             id: r.id,
-            story: r.story,
+            story: r.story.unwrap_or_default(),
             severity: SeverityRange { min, max },
         });
     }

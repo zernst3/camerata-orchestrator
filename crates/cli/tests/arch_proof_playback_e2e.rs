@@ -189,6 +189,121 @@ fn refusal(
     }
 }
 
+/// `camerata run compare` through the real command, over the two saved inspections: by id from one
+/// state folder, and by state folder and package. The finder gave both the same answers, so every
+/// problem is the same in both. Then one problem is taken out of the second saved report.
+fn run_compare_reads_them(state_1: &Path, state_2: &Path, package_2: &Path) {
+    let (run_1, run_2) = (run_folder_in(state_1), run_folder_in(state_2));
+    let id = |run: &Path| run.file_name().unwrap().to_string_lossy().to_string();
+    let both = tempfile::tempdir().unwrap();
+    let runs = camerata_api_types::state_dir::dir_from(Some(both.path().as_os_str()), None, None)
+        .join("runs");
+    for run in [&run_1, &run_2] {
+        let to = runs.join(id(run));
+        std::fs::create_dir_all(&to).unwrap();
+        for file in ["run.json", "report.json"] {
+            std::fs::copy(run.join(file), to.join(file)).unwrap();
+        }
+    }
+    let compare = |a: &str, b: &str| {
+        let out = camerata_test_env::offline_command(env!("CARGO_BIN_EXE_camerata"))
+            .env("CAMERATA_STATE_DIR", both.path())
+            .args(["run", "compare", a, b, "--json"])
+            .output()
+            .expect("the binary runs");
+        let said = String::from_utf8_lossy(&out.stderr).to_string();
+        let json: serde_json::Value =
+            serde_json::from_slice(&out.stdout).unwrap_or(serde_json::Value::Null);
+        (out.status.code(), json, said)
+    };
+    let (path_1, path_2) = (
+        state_1.display().to_string(),
+        package_2.display().to_string(),
+    );
+    for (a, b) in [(id(&run_1), id(&run_2)), (path_1.clone(), path_2)] {
+        let (code, json, said) = compare(&a, &b);
+        assert_eq!(code, Some(0), "{said}");
+        let counts = &json["pairs"][0]["counts"];
+        assert!(counts["same"].as_u64().unwrap() > 10, "{counts}");
+        for none in [
+            "moved",
+            "only_first",
+            "only_second",
+            "severity_differs",
+            "held_differs",
+        ] {
+            assert_eq!(counts[none], 0, "{none}: {counts}");
+        }
+        assert_eq!(json["deterministic_equal"], true);
+        assert_eq!(json["runs"][0]["failed_parts"], serde_json::json!([]));
+    }
+    let (code, _, said) = compare(&path_1, &id(&run_1));
+    assert_eq!(code, Some(2));
+    assert!(said.contains("again (the same run id"), "{said}");
+    baseline_of_what_a_run_records(&runs, [&id(&run_1), &id(&run_2)], both.path());
+
+    let file = runs.join(id(&run_2)).join("report.json");
+    let mut report: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+    let rows = report["findings"].as_array_mut().unwrap();
+    // A problem of the finder alone. The rows of the native checkers can carry a confidence too,
+    // and an automatic check's row can be folded into a finder's: taking either away is a
+    // difference of the deterministic tier.
+    let judged = rows
+        .iter()
+        .position(|r| {
+            r["confidence"].is_string()
+                && r["kind"] == "defect"
+                && r["preview_tool"].is_null()
+                && r["flagged_by"].as_array().is_none_or(Vec::is_empty)
+        })
+        .expect("a problem only the finder reported");
+    let removed = rows.remove(judged);
+    std::fs::write(&file, report.to_string()).unwrap();
+    let (code, json, said) = compare(&id(&run_1), &id(&run_2));
+    let differ = &json["deterministic_differences"];
+    assert_eq!(code, Some(0), "{said} {differ} {removed}");
+    assert_eq!(json["pairs"][0]["counts"]["only_first"], 1);
+}
+
+/// A real inspection records every setting a baseline is held to, so two of them are one. The build
+/// of this test may have uncommitted changes, which no baseline allows: the copies name a clean one.
+/// The third run is the second under another id, so it lacks nothing of it.
+fn baseline_of_what_a_run_records(runs: &Path, ids: [&str; 2], state: &Path) {
+    let copies = ["acme-first", "acme-second", "acme-third"];
+    for (id, from) in copies.into_iter().zip([ids[0], ids[1], ids[1]]) {
+        let read = |file: &str| -> serde_json::Value {
+            serde_json::from_slice(&std::fs::read(runs.join(from).join(file)).unwrap()).unwrap()
+        };
+        let (mut record, mut report) = (read("run.json"), read("report.json"));
+        for build in [
+            &mut record["pin"]["build"],
+            &mut report["provenance"]["scanned_with"],
+        ] {
+            build["dirty"] = serde_json::json!(false);
+            build["commit"] = serde_json::json!("3".repeat(40));
+        }
+        record["run_id"] = serde_json::json!(id);
+        report["run_id"] = serde_json::json!(id);
+        std::fs::create_dir_all(runs.join(id)).unwrap();
+        std::fs::write(runs.join(id).join("run.json"), record.to_string()).unwrap();
+        std::fs::write(runs.join(id).join("report.json"), report.to_string()).unwrap();
+    }
+    let out = camerata_test_env::offline_command(env!("CARGO_BIN_EXE_camerata"))
+        .env("CAMERATA_STATE_DIR", state)
+        .args(["run", "compare", copies[2], "--baseline"])
+        .args(&copies[..2])
+        .output()
+        .expect("the binary runs");
+    let said = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        said.contains("This is a count, not a verdict"),
+        "{said}{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(out.status.code(), Some(0));
+}
+
 fn play_and_compare(app: &'static str, twin: &'static str) {
     rehearsal::on_a_big_stack(async move {
         if !rehearsal::typst_available(app) {
@@ -290,6 +405,8 @@ fn play_and_compare(app: &'static str, twin: &'static str) {
             "{}",
             alone.text
         );
+
+        run_compare_reads_them(&state_1, &state_2, &package_2);
 
         // The operator's own package of a run that did not finish is refused, as the export marks
         // it.
