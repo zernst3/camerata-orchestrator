@@ -22,6 +22,7 @@
 //!   revoke that right. The three function checkers below read it.
 //! - [`caller_check`]: whether a function's body writes, and whether anything in it checks the
 //!   caller. The two reachability rules share it.
+//! - `caller_flow`: whether the caller's id decides what a body does or is only named in it.
 //! - [`fixed_values`]: names in a function's body that only hold text nobody outside chose.
 //! - [`query_text`]: whether the caller sends the statement an `EXECUTE` runs, and whether every
 //!   value put into it is quoted.
@@ -47,6 +48,7 @@
 //!   caller-supplied parameter, with no predicate tying them to the caller's own identity).
 
 mod caller_check;
+mod caller_flow;
 pub mod config;
 pub mod cross_tenant_definer_read_checker;
 mod do_block;
@@ -84,3 +86,5 @@ mod rls_text_tests;
 mod search_path_text_tests;
 #[cfg(test)]
 mod service_role_text_tests;
+#[cfg(test)]
+mod whole_reason_tests;

@@ -95,18 +95,6 @@ const PRIVATE_TABLES: &[&str] = &[
     "message",
 ];
 
-/// Words that say that rows are shown to everyone.
-const PUBLIC_WORDS: &[&str] = &[
-    "published",
-    "is_published",
-    "published_at",
-    "is_public",
-    "public",
-    "visibility",
-    "listed",
-    "is_listed",
-];
-
 pub struct CrossTenantDefinerReadChecker;
 
 impl ArchChecker for CrossTenantDefinerReadChecker {
@@ -174,9 +162,9 @@ fn finding(
              whether the answer itself gives something away."
                 .to_string(),
         )
-    } else if f.holds_word(PUBLIC_WORDS) {
+    } else if f.shows_published_rows() {
         Some(
-            "Its query looks at whether something is published, so the rows may be public. Check \
+            "Its query asks for published rows alone, so they may be public. Check \
              that every row it returns is one that the app shows to everyone."
                 .to_string(),
         )

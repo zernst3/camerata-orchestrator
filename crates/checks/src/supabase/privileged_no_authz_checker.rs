@@ -348,7 +348,7 @@ mod tests {
     }
 
     #[test]
-    fn signature_verification_call_compensating_control_is_never_flagged() {
+    fn a_signature_check_that_no_file_defines_is_for_a_reviewer() {
         let f = files(vec![(
             "supabase/migrations/0001_fn.sql",
             "create function public.handle_stripe_event(p_payload text, p_signature text) \
@@ -362,7 +362,10 @@ mod tests {
              $$ language plpgsql security definer;\n\
              grant execute on function public.handle_stripe_event(text, text) to anon;\n",
         )]);
-        assert!(rule_hits(&PrivilegedFunctionNoAuthzChecker.check(&view(&f))).is_empty());
+        let violations = PrivilegedFunctionNoAuthzChecker.check(&view(&f));
+        let vs = rule_hits(&violations);
+        assert_eq!(vs.len(), 1, "{vs:#?}");
+        assert_eq!(vs[0].grade, ViolationGrade::Review);
     }
 
     #[test]

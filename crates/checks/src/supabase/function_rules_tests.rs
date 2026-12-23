@@ -615,7 +615,6 @@ fn a_check_on_the_signed_in_caller_still_counts() {
         "auth.jwt() ->> 'org' <> 'x'",
         "auth.role() <> 'service_role'",
         "current_setting('request.jwt.claims', true) is null",
-        "not is_admin()",
     ] {
         let guard = format!("begin if {check} then raise exception 'no'; end if;");
         assert!(
@@ -623,6 +622,11 @@ fn a_check_on_the_signed_in_caller_still_counts() {
             "{check}"
         );
     }
+    // No file shows what this function does.
+    let guard = "begin if not is_admin() then raise exception 'no'; end if;";
+    let vs = writes(&WRITE.replace("begin", guard));
+    assert_eq!(vs.len(), 1, "{vs:#?}");
+    assert_eq!(vs[0].grade, ViolationGrade::Review);
 }
 
 // ── 4. Quoted values ────────────────────────────────────────────────────────────────────────
