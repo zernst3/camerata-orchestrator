@@ -4,7 +4,7 @@ Branch `integrate/v1-proof-cases`, 2026-12-23. For the review of the rules: the 
 first, then faults in our own tools, then what was planted and what is left.
 
 105 planted cases were added for the 24 rules, in two new apps with their twins. The gaps fall from
-267 to 143, and the limit stays at 160. Payments, sign in and the app against its server have
+267 to 143, and the limit is now 143. Payments, sign in and the app against its server have
 their twelve cases each. Every saved answer was written by hand. No model has been run on any of
 this, so nothing here shows that a model finds a case.
 
@@ -60,8 +60,16 @@ less often.
 
 ## 2. Places that a second rule could report
 
-A run that reports one of these under the second rule is not wrong. The compare names such a row,
-but counts the case as missed. Whoever reviews the two rules should say which one goes first.
+A finding under the second rule can be right in each of these places, but the compare counts the
+case as missed: only the first rule finds it. What it says of the row itself depends on the key of
+the app. When the second rule is not in that key, the row is not judged. When it is, the row counts
+as wrongly reported, because the key plants nothing for that rule there, and a key has no way to
+accept a second rule. Whoever reviews the two rules should say which one goes first.
+
+**Counted as wrong today,** because both rules are in the key of the app:
+
+- `club-book-again` under ARCH-APP-SERVER-AGREE-1 or ARCH-MAIN-PATH-COMPLETE-1
+- `packer-kept-for-all-requests` (the shop) under ARCH-INSTANCE-STATE-1
 
 | First rule | Second rule | Where |
 |---|---|---|
@@ -88,7 +96,8 @@ Points 1 and 3 are fixed on this branch, the others are not.
    and each inspected app needs its own three runs. An app without a run is named as "not inspected
    in these runs". Its cases are not listed, and it is never counted as passed. One thing to know:
    the exit code 0 speaks for the inspected apps only, because the printed compare line is for the
-   runs of one app. The text and `not_inspected` in the JSON name the others.
+   runs of one app. The text and `not_inspected` in the JSON name the others, and `--every-app` makes
+   them fail the compare.
 2. **`something.Dockerfile` is not read.** An inspection leaves it out with "File type not
    recognized". Only a file named `Dockerfile` is read. The workshop uses folders for this reason
    (`deploy/night/Dockerfile`).
@@ -122,7 +131,7 @@ error. The planted club had three, all of them planted cases. Both twins were al
 every architecture rule of the library, without a look at the keys. That found faults which nobody
 had planted. Those under the 24 rules were fixed in the app and in the twin. Those under other
 rules are listed in `twin-notes.md` with the reason they stay. The twins were not walked a third
-time after the last fixes.
+time after the last fixes, and not after the corrections in section 7.
 
 Each new app adds its own three paid runs to a real proof. The club is read in two parts, so it
 costs more than the shop.
@@ -193,27 +202,35 @@ costs more than the shop.
 
 ## 6. Which checks ran
 
-At da38cd1f3, the last commit with code. The commit after it changes this report only.
+The checks of 0196f6de1, the last commit with code, are still running. Their results come with the
+last commit of this branch. Until then only this is known: `arch_proof_apps` passes with the limit
+at 143 (21 tests), and with one planted case taken out and its gap listed, it fails with "the gaps
+grew to 144".
 
-| Check | Result |
-|---|---|
-| All tests of `camerata`, the one crate this branch touches (`cargo test -p camerata`) | 769 passed, 2 ignored (ignored in the code, not by this branch) |
-| of these `arch_proof_apps`, with the limit at 160 | 21 passed |
-| of these `arch_proof_playback_e2e`, all three apps beside all three keys | 3 passed |
-| `cargo fmt --all -- --check` | clean |
-| `cargo clippy -p camerata --all-targets --no-deps -- -D warnings` | clean |
+## 7. Corrections after the review
 
-Three of the 769 failed in the first run and passed when run again
-(`a_closed_terminal_does_not_end_the_stop_before_the_cancels_and_the_note` and two of
-`inspect_stop_signal_e2e`). The first run was started under `nohup`, which switches off the signal
-they test.
-
-Clippy without `--no-deps` stops in `crates/checks/src/text_fit/files.rs`, line 196 ("this `if` has
-identical blocks"). That code came with `integrate/v1-rules` and is unchanged here, so the clippy
-gate of the whole workspace will be red until it is fixed there.
-
-By hand, earlier on this branch: with one planted case taken out of a key, three tests of
-`arch_proof_apps` fail. The two tests asked for the compare failed before the fix.
-
-Did not run: the tests and clippy of the other crates (the server among them), the build on GitHub,
-and any inspection with a real model.
+1. **`club-file-box-host`:** every signed-in member can call `/box/copy` now. It is a GET that sends
+   the file back, because a member who adds papers to the club's list would have been a second fault
+   (ARCH-SERVER-AUTHZ-1). The app takes any text as the name of the box, the twin a short pattern.
+2. **`jobs-machine-pictures`:** the planted query is now a list over all customers for the mechanics
+   (`/machines/all`, a hundred at a time). A customer's own list names its columns in both apps.
+3. **`doorbell.py`:** the app has the same limit of 50 and the same `full()` check as the twin. Only
+   the missing removal differs. Tried out: three closed screens leave three queues in the app and
+   none in the twin.
+4. **Twin of the club:** the wish to teach goes into the note that the office reads on the member's
+   page. `0011_one_note.sql` appends to a note that is there already. Tried out in PostgreSQL 16 with
+   a full note, an empty one and a member without old notes.
+5. **`jobs-night-goes-home`** is unchanged.
+6. **Comments:** 24 ordinary comments inside functions, 14 in the workshop and 10 in the club, the
+   same in the app and its twin. In the functions of the workshop's app, 12 of 13 comments stood at a
+   planted case. Now it is 12 of 27.
+7. **The shares hold for each app.** Medium and low cases need 80 of 100 tries in each inspected app,
+   and sealed cases their 90 of 100, which had the same gap. Every case that no run found is listed,
+   also when its rule passes. One case can still slip through in one app when it has five or more of
+   the same rule. That is so for one rule today: SQL-DB-NPLUSONE-1 with six in the shop, as before.
+8. **`--every-app`:** an app that no run inspected, or a run that read an app without its twin or a
+   twin without its app, fails the compare. Without it nothing changes.
+9. **The limit of the gaps is 143**, the real number.
+10. **Section 2** says now what the compare does with a row under the second rule. A key can't accept
+    a second rule, so `club-book-again` counts as wrong there.
+11. **No rule text was changed.** The unclear rules in section 1 wait for the next round.
