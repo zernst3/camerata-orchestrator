@@ -154,6 +154,7 @@ pub(in crate::cockpit) fn RuleOptionsHost(
     let mut why_open = use_signal(|| Option::<String>::None);
     let mut rescanning = use_signal(|| false);
     let mut accepting = use_signal(|| false);
+    let saves = try_use_context::<DraftSaves>();
     let mut question = use_signal(|| Option::<CompleteRefusal>::None);
     let mut answers = use_signal(std::collections::HashMap::<String, String>::new);
     // Rule ids accepted THIS session: a local echo of the server-persisted chosen option so the
@@ -240,7 +241,11 @@ pub(in crate::cockpit) fn RuleOptionsHost(
         let choices = answers.peek().clone();
         accepting.set(true);
         question.set(None);
+        let saves = saves.clone();
         spawn(async move {
+            if let Some(saves) = saves {
+                draft_is_saved(&saves).await;
+            }
             match accept_alternatives(&pid, None, &choices).await {
                 Some(resp) if resp.ok => {
                     answers.write().clear();

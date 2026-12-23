@@ -122,6 +122,9 @@ pub(crate) struct FindingFixQuery {
     /// The project whose inspection the modal shows; the active project when absent.
     #[serde(default)]
     pub(crate) project_id: Option<String>,
+    /// The finding's repository: each one can have run with another option.
+    #[serde(default)]
+    pub(crate) repo: String,
 }
 
 /// `GET /api/onboard/finding-fix?rule_id=` — the recommended-fix lookup for the scan-review
@@ -173,7 +176,7 @@ pub(crate) async fn onboard_finding_fix(
         &q.rule_id,
         corpus.as_ref(),
         &crate::onboard::Finding::default(),
-        crate::run_options::of(&options, "", &q.rule_id),
+        crate::run_options::of(&options, &q.repo, &q.rule_id),
     );
     Json(serde_json::json!({ "fix": fix }))
 }

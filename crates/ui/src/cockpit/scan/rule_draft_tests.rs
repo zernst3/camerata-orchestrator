@@ -140,6 +140,42 @@ async fn saved_draft(
     }
 }
 
+/// Open the list of the proposed rules.
+async fn list_the_rules(screen: &mut Screen) {
+    let start = Instant::now();
+    while !screen
+        .html()
+        .split("<tr")
+        .any(|row| row.contains("data-chorale-index=") && row.contains("R-2"))
+    {
+        assert!(start.elapsed() < PATIENCE, "the rules are never listed");
+        if screen.html().contains("title=\"Expand all groups\"") {
+            screen.click_title("Expand all groups");
+        }
+        screen.pump(100).await;
+    }
+}
+
+/// The last draft the screen had saved when it last called `route`.
+async fn draft_before(screen: &mut Screen, server: &MockServer, route: &str) -> Value {
+    let start = Instant::now();
+    while requests_to(server, route).await.is_empty() {
+        assert!(start.elapsed() < PATIENCE, "never called: {route}");
+        screen.pump(20).await;
+    }
+    let requests = server.received_requests().await.expect("the requests");
+    let at = requests
+        .iter()
+        .rposition(|r| r.url.path() == route)
+        .expect("the call");
+    requests[..at]
+        .iter()
+        .rev()
+        .find(|r| r.url.path() == DRAFT && r.method.as_str() == "POST")
+        .and_then(|r| serde_json::from_slice(&r.body).ok())
+        .expect("a saved draft")
+}
+
 fn ids(list: &Value) -> Vec<&str> {
     let mut out: Vec<&str> = list
         .as_array()
@@ -361,6 +397,76 @@ async fn accept_asks_which_option_to_keep_and_sends_the_answer() {
     );
 }
 
+/// The server reads the open draft for the picks, so the last change has to reach it first.
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn accept_waits_until_the_last_change_is_saved() {
+    let server = server(inspected()).await;
+    // Each save takes a while: a change waits behind the one before it.
+    Mock::given(method("POST"))
+        .and(path(DRAFT))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(json!({ "ok": true }))
+                .set_delay(Duration::from_secs(2)),
+        )
+        .with_priority(1)
+        .mount(&server)
+        .await;
+    let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
+    let mut screen = Screen::mount(one_repo);
+    until(&mut screen, "the rule options tab", |h| {
+        h.contains(CTRL_RULE_OPTIONS_TAB)
+    })
+    .await;
+    screen.click_control(CTRL_RULE_OPTIONS_TAB);
+    until(&mut screen, "the view", |h| {
+        h.contains(CTRL_RULE_OPTIONS_ACCEPT)
+    })
+    .await;
+    // The first Accept picks an option in the draft, the second one has to find it there.
+    for calls in 1..=2 {
+        screen.click_control(CTRL_RULE_OPTIONS_ACCEPT);
+        let start = Instant::now();
+        while requests_to(&server, ACCEPT).await.len() < calls
+            || !screen.html().contains(">Accept alternatives<")
+        {
+            assert!(start.elapsed() < PATIENCE, "never accepted");
+            screen.pump(20).await;
+        }
+        screen.pump(50).await;
+    }
+    let before = draft_before(&mut screen, &server, ACCEPT).await;
+    assert_eq!(before["chosen"]["me/api\u{0}R-1"], "strict");
+}
+
+/// The fix beside the table is the one of the row's own repository.
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn the_fix_of_the_row_in_focus_is_asked_for_with_its_repository() {
+    let server = server(inspected()).await;
+    let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
+    let mut screen = Screen::mount(one_repo);
+    let start = Instant::now();
+    loop {
+        let asked = server.received_requests().await.expect("the requests");
+        let asked = asked
+            .iter()
+            .find(|r| r.url.path() == "/api/onboard/finding-fix");
+        if let Some(asked) = asked {
+            let query = asked.url.query().unwrap_or_default();
+            assert!(query.contains("rule_id=R-3"), "{query}");
+            assert!(query.contains("repo=me%2Fapi"), "{query}");
+            return;
+        }
+        assert!(start.elapsed() < PATIENCE, "never asked for");
+        if screen.html().contains("title=\"Expand all groups\"") {
+            screen.click_title("Expand all groups");
+        }
+        screen.pump(50).await;
+    }
+}
+
 /// The server saves an accepted option only for a rule the project has. The other one is picked
 /// in the draft and not called accepted.
 #[tokio::test(flavor = "current_thread")]
@@ -460,38 +566,12 @@ async fn complete_waits_until_the_last_change_is_saved() {
         .await;
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
     let mut screen = Screen::mount(one_repo);
-    let start = Instant::now();
-    while !screen
-        .html()
-        .split("<tr")
-        .any(|row| row.contains("data-chorale-index=") && row.contains("R-2"))
-    {
-        assert!(start.elapsed() < PATIENCE, "the rules are never listed");
-        if screen.html().contains("title=\"Expand all groups\"") {
-            screen.click_title("Expand all groups");
-        }
-        screen.pump(100).await;
-    }
+    list_the_rules(&mut screen).await;
     for rule in ["R-2", "R-3"] {
         screen.click_row_box(rule);
         screen.pump(50).await;
     }
     screen.click_control(CTRL_COMPLETE);
-    let start = Instant::now();
-    while requests_to(&server, COMPLETE).await.is_empty() {
-        assert!(start.elapsed() < PATIENCE, "never completed");
-        screen.pump(20).await;
-    }
-    let requests = server.received_requests().await.expect("the requests");
-    let at = requests
-        .iter()
-        .position(|r| r.url.path() == COMPLETE)
-        .expect("the completion");
-    let before: Value = requests[..at]
-        .iter()
-        .rev()
-        .find(|r| r.url.path() == DRAFT && r.method.as_str() == "POST")
-        .and_then(|r| serde_json::from_slice(&r.body).ok())
-        .expect("a saved draft");
+    let before = draft_before(&mut screen, &server, COMPLETE).await;
     assert_eq!(ids(&before["repo_selection"][ONE]), ["R-1", "R-2", "R-3"]);
 }

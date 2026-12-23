@@ -158,6 +158,40 @@ impl Draft {
     }
 }
 
+/// What an open draft holds for one rule in one repository.
+#[derive(Debug, Default)]
+pub(crate) struct InDraft {
+    /// The option that was picked. A pick that is the rule's default counts only where the rule
+    /// is ticked: the screen writes the default down for every rule it lists.
+    pub(crate) pick: Option<String>,
+    /// The rule's default where the rule is ticked: what completing saves without a pick.
+    pub(crate) default: Option<String>,
+}
+
+impl Draft {
+    /// What the draft holds, by repository and upper case rule id.
+    pub(crate) fn held(&self) -> HashMap<(String, String), InDraft> {
+        let ticks = self.ticks();
+        let mut out = HashMap::new();
+        for rule in &self.scan.proposed_rules {
+            for repo in &self.scan.repos {
+                let ticked = ticks
+                    .get(repo)
+                    .is_some_and(|ids| ids.contains(rule.id.as_str()));
+                let pick = self
+                    .pick(repo, rule)
+                    .filter(|o| ticked || Some(o) != rule.default_option.as_ref());
+                let default = rule.default_option.clone().filter(|_| ticked);
+                if pick.is_some() || default.is_some() {
+                    let id = rule.id.trim().to_ascii_uppercase();
+                    out.insert((repo.clone(), id), InDraft { pick, default });
+                }
+            }
+        }
+        out
+    }
+}
+
 /// The three lists of a project's base rules: `selections`, `cross_repo`, `process`.
 pub(crate) type Lists = [Vec<RuleSelection>; 3];
 

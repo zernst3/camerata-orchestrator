@@ -1224,9 +1224,7 @@ pub(in crate::cockpit) async fn save_onboarding_draft(
 /// older one waiting, and the newest is sent when the save finishes. `after_each` runs after each
 /// completed request with its outcome. THE one way the draft is auto-saved.
 pub(in crate::cockpit) async fn save_onboarding_draft_ordered(
-    queue: &std::rc::Rc<
-        std::cell::RefCell<camerata_ui_core::save_queue::SaveQueue<OnboardingDraft>>,
-    >,
+    queue: &DraftSaves,
     draft: OnboardingDraft,
     mut after_each: impl FnMut(Result<(), String>),
 ) {
@@ -1240,6 +1238,18 @@ pub(in crate::cockpit) async fn save_onboarding_draft_ordered(
             Some(newer) => next = newer,
             None => break,
         }
+    }
+}
+
+/// The queue the draft is auto-saved through.
+pub(in crate::cockpit) type DraftSaves =
+    std::rc::Rc<std::cell::RefCell<camerata_ui_core::save_queue::SaveQueue<OnboardingDraft>>>;
+
+/// Wait until the server has the newest draft. It completes onboarding and accepts alternatives by
+/// the draft it holds, so the last tick and the last pick have to be in it.
+pub(in crate::cockpit) async fn draft_is_saved(saves: &DraftSaves) {
+    while !saves.borrow().is_idle() {
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
     }
 }
 

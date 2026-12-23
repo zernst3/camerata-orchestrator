@@ -1581,7 +1581,8 @@ fresh scan starts a new session; a crash mid-scan just re-runs the scan).
      that is not saved to the project yet is not marked accepted: its option is picked, and
      **Complete onboarding** saves both. A rule the inspection could recommend no option for keeps
      the option it has. When the option differs between repositories, nothing is saved yet: choose
-     one option in the question, then accept again.
+     one option in the question, then accept again. For a repository without a recommendation, the
+     option you picked before the inspection counts, else the saved one.
 
 5. **Add rules to repo(s)**: writes the governance files onto a `camerata/onboard-governance` branch
    in each repo's **local clone AND pushes that branch to origin; no pull request is opened.** Each

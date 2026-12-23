@@ -1723,7 +1723,8 @@ pub(crate) struct AcceptAlternativesReq {
 /// scan's `recommendations` map; `{ "rule_ids": [...] }` accepts only the named subset.
 /// A rule whose option differs between repositories is a question (`ok: false` with `conflicts`,
 /// as completing onboarding asks it, answered in `choices`), and nothing is saved before every
-/// answer. A rule with no recommendation keeps its option and is listed in `skipped`, as is a rule
+/// answer. An option set with **Change** takes the place of the recommendation, and the picks of the
+/// open draft count like saved options. A rule with no recommendation keeps its option and is listed in `skipped`, as is a rule
 /// the project has not saved yet; `options` names the option of every rule that has one.
 /// Returns the updated ruleset. 404s (via `ok: false`, no HTTP-status signaling — matching
 /// every other per-project mutator in this file) when the project has no completed scan to
@@ -1755,17 +1756,34 @@ pub(crate) async fn accept_alternatives_handler(
         .iter()
         .map(|(rule, option)| (rule.trim().to_ascii_uppercase(), option.clone()))
         .collect();
-    let settled =
-        match crate::accept_options::settle(&report, &project, target_ids.as_ref(), &choices) {
-            Ok(settled) => settled,
-            Err(conflicts) => {
-                return Json(serde_json::json!({
-                    "ok": false,
-                    "message": crate::draft_rules::conflict_message(&conflicts, "accept again"),
-                    "conflicts": conflicts,
-                }))
-            }
-        };
+    // What the reviewer set with Change on this inspection, and what the open draft has picked.
+    let rulings = state
+        .inspections
+        .latest(&id)
+        .map(|run| crate::conventions::rulings_for_run(&state.decisions.standards(&id), &run.id))
+        .unwrap_or_default();
+    let draft = state
+        .draft
+        .load(&id)
+        .and_then(|v| serde_json::from_value::<crate::draft_rules::Draft>(v).ok())
+        .map(|d| d.held())
+        .unwrap_or_default();
+    let from = crate::accept_options::Sources {
+        report: &report,
+        project: &project,
+        rulings: &rulings,
+        draft: &draft,
+    };
+    let settled = match crate::accept_options::settle(&from, target_ids.as_ref(), &choices) {
+        Ok(settled) => settled,
+        Err(conflicts) => {
+            return Json(serde_json::json!({
+                "ok": false,
+                "message": crate::draft_rules::conflict_message(&conflicts, "accept again"),
+                "conflicts": conflicts,
+            }))
+        }
+    };
 
     let before = project.ruleset;
     let mut accepted = 0usize;

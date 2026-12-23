@@ -454,6 +454,7 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
         ))
     });
     let saves_complete = save_queue.clone();
+    use_context_provider(|| -> DraftSaves { save_queue.clone() });
     super::review::use_review_clock(&review);
     // The viewer and the stacked view draw the timer's Pause / Resume control too (they cover the
     // strip), and find the one timer here.
@@ -1484,10 +1485,7 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
                         finishing.set(true);
                         complete_refusal.set(None);
                         spawn(async move {
-                            // The server completes the draft it has: the last tick has to be in it.
-                            while !saves.borrow().is_idle() {
-                                tokio::time::sleep(std::time::Duration::from_millis(20)).await;
-                            }
+                            draft_is_saved(&saves).await;
                             match complete_onboarding().await {
                                 Ok(()) => {
                                     crate::toast::push_toast(toasts, crate::toast::ToastKind::Info, "Onboarding complete. Rules saved to the project.");
