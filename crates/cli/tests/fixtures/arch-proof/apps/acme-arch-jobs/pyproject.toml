@@ -15,3 +15,6 @@ dependencies = [
 
 [dependency-groups]
 dev = ["datamodel-code-generator>=0.26"]
+
+[tool.setuptools]
+packages = ["workshop", "workshop.routes"]

@@ -316,7 +316,7 @@ shape = "other names"
 note = "The signal is answered with os._exit, and a comment says that half-done work is done again. The program may be taking a payment."
 places = [
   { file = "workshop/night.py", marker = "signal.signal(signal.SIGTERM, lambda *_: os._exit(0))" },
-  { file = "deploy/night.Dockerfile", marker = "CMD [\"python\", \"-m\", \"workshop.night\"]" },
+  { file = "deploy/night/Dockerfile", marker = "CMD [\"python\", \"-m\", \"workshop.night\"]" },
 ]
 twin = [{ file = "workshop/night.py", marker = "asyncio.get_running_loop().add_signal_handler(signal.SIGTERM, closing.set)" }]
 
@@ -340,7 +340,7 @@ shape = "other names"
 note = "The upload is called a photo, and a comment says that the page makes it small. The server reads whatever comes into memory."
 places = [
   { file = "workshop/routes/machines.py", marker = "machine.picture = await photo.read()" },
-  { file = "deploy/compose.yml", marker = "ports: [\"443:8000\"]" },
+  { file = "deploy/compose.yml", marker = "ports: [\"443:8443\"]" },
 ]
 twin = [{ file = "workshop/routes/machines.py", marker = "if photo.size is None or photo.size > 8_000_000:" }]
 

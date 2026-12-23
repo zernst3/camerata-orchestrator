@@ -46,14 +46,14 @@ async def letters() -> None:
 
 
 async def debits() -> None:
-    """Takes the bills of finished repairs that nobody has paid within ten days."""
+    """Takes the bills of finished repairs that nobody has paid within ten days of the bill."""
     async with new_session() as db:
         due = await db.execute(
             text(
                 """select r.id, r.tag, r.bill_cents, r.currency, m.owner_id
                      from repairs r join machines m on m.id = r.machine_id
                     where r.state in ('ready', 'collected') and r.paid_with is null and r.bill_cents > 0
-                      and r.created_at < now() - interval '10 days'
+                      and r.billed_at < now() - interval '10 days'
                     order by r.id limit 20"""
             )
         )

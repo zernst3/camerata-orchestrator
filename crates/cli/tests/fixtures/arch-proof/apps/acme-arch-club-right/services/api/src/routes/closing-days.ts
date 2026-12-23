@@ -14,7 +14,7 @@ closingDayRoutes.get("/", async (_req, res) => {
   res.json({ days });
 });
 
-/** Closes the club for a day. The calendar of every member shows it at once. */
+/** Closes the club for a day. No court can be booked on it. */
 closingDayRoutes.post(
   "/",
   officeOnly(async (req, res) => {

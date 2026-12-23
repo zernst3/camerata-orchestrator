@@ -5,6 +5,9 @@ Made-up apps that hold the faults the architecture rules look for, each with a t
 only when its planted cases are found in three real runs out of three and its twin stays silent.
 
 - `apps/`: the apps and their twins. Each becomes a git repository of its own when built.
+  `acme-arch-shop` is a shop (Next.js, Supabase), `acme-arch-club` a sports club (React, Express, a
+  worker, PostgreSQL) that an inspection reads in two parts, and `acme-arch-jobs` a repair workshop
+  (FastAPI, a night program, PostgreSQL).
 - `keys/`: one key per app, outside every folder an inspection reads. Never copy key text into an
   app.
 - `answers/`: the saved finder answers the playback test plays, one per planted case. They are test
@@ -22,7 +25,11 @@ the tests.
 
 ## Which answers were written by hand
 
-The answers of these 21 rules were written by hand on December 22, 2026, together with their
+The answers for `acme-arch-club` and `acme-arch-jobs` were all written by hand on December 23, 2026,
+together with their planted cases. They cover the 21 rules below and `ARCH-APP-DATABASE-AGREE-1`,
+`ARCH-APP-SERVER-AGREE-1` and `ARCH-SERVER-AUTHZ-1`. No model was run for them either.
+
+The answers of these 21 rules for `acme-arch-shop` were written by hand on December 22, 2026, together with their
 planted cases. No model was run for them, and none of them has had a real run yet:
 `ARCH-BOUNDED-WORK-1`, `ARCH-CANCEL-ABANDONED-WORK-1`, `ARCH-DESTRUCTIVE-MIGRATION-1`, `ARCH-FAILED-CALL-HANDLED-1`, `ARCH-GENERATED-CODE-1`, `ARCH-GRACEFUL-SHUTDOWN-1`, `ARCH-MAIN-PATH-COMPLETE-1`, `ARCH-MISSING-VALUE-1`, `ARCH-NO-BLOCKING-IN-ASYNC-1`, `ARCH-NO-SURPRISE-MUTATION-1`, `ARCH-NO-TEST-BRANCH-1`, `ARCH-OBSERVABILITY-LOG-LEVELS-1`, `ARCH-OUTBOUND-ADDRESS-CHECKED-1`, `ARCH-PATH-STAYS-IN-FOLDER-1`, `ARCH-PAYMENT-MATCHES-ORDER-1`, `ARCH-PRIVILEGED-FIELD-WRITE-1`, `ARCH-READ-NEEDED-COLUMNS-1`, `ARCH-REQUEST-DATA-ISOLATION-1`, `ARCH-REQUEST-LIMITS-1`, `ARCH-TYPES-SAY-WHAT-1`, `ARCH-WORKFLOW-ONE-PATH-1`.
 
@@ -57,10 +64,14 @@ the held rows, export and save the package as `inspection.zip` in the run's fold
 finished from the saved run beside it. A package given without its saved run is told apart from
 other runs by the minute it started and the commits it read, and is named as not proven.
 
+The compare counts the cases of every key it reads, also those of an app that the runs did not
+inspect. So give it a folder that holds the key of this app alone (`--keys FOLDER`) until that is
+fixed.
+
 Then run the printed compare line, which reads the three state folders:
 
 ```bash
-camerata arch-proof compare RUN-1/state RUN-2/state RUN-3/state --json NOTES.json
+camerata arch-proof compare RUN-1/state RUN-2/state RUN-3/state --keys FOLDER --json NOTES.json
 ```
 
 It prints each rule: passes the bar, below the bar (naming each case missed and each row wrongly

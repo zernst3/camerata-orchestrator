@@ -1,4 +1,4 @@
-import { readFile, rename, rm, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { Router } from "express";
 import multer from "multer";
@@ -16,6 +16,8 @@ import { memberOf, requireRole } from "../middleware/session.js";
 const PAPERS = path.join(config.FILES_DIR, "papers");
 const LETTERS = path.join(config.FILES_DIR, "letters");
 const INCOMING = path.join(config.FILES_DIR, "incoming");
+
+await mkdir(PAPERS, { recursive: true });
 
 const Id = z.string().uuid();
 const Title = z.string().trim().min(1).max(160);

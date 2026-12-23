@@ -40,6 +40,7 @@ class Repair(Table):
     shelf: Mapped[int | None]
     bill_cents: Mapped[int | None]
     currency: Mapped[str] = mapped_column(server_default="eur")
+    billed_at: Mapped[datetime | None]
     paid_with: Mapped[str | None] = mapped_column(unique=True)
     created_at: Mapped[datetime] = mapped_column(server_default=func.now())
 

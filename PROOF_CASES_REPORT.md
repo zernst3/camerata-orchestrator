@@ -1,0 +1,186 @@
+# Report on the proof cases
+
+Branch `integrate/v1-proof-cases`, 2026-12-23. For the review of the rules: the unclear rules come
+first, then faults in our own tools, then what was planted and what is left.
+
+105 planted cases were added for the 24 rules, in two new apps with their twins. The gaps fall from
+267 to 143, and the limit stays at 160. Payments, sign in and the app against its server have
+their twelve cases each. Every saved answer was written by hand. No model has been run on any of
+this, so nothing here shows that a model finds a case.
+
+## 1. Rules that are unclear
+
+**Five rules report once for the whole project.** `ARCH-GENERATED-CODE-1`,
+`ARCH-GRACEFUL-SHUTDOWN-1`, `ARCH-MISSING-VALUE-1`, `ARCH-REQUEST-LIMITS-1` and
+`ARCH-OBSERVABILITY-LOG-LEVELS-1` ask for one finding with all its places. A second case in the
+same app can't be told apart from another place of the first one, so each app holds one case. Six
+shapes would take six apps. To decide: one finding for each program or service, or fewer shapes
+for these five. Most of what is left for the 24 rules is here (15 gaps).
+
+**`ARCH-DESTRUCTIVE-MIGRATION-1`: a comment decides.** A drop is correct when a comment says where
+the data went. The shape "other names, with a comment that says all is well" is therefore one word
+away from correct code. The case (`club-phone-unique`) adds a unique index where the migration
+says that the data fits. To decide: does a comment count, or does the copying have to be there?
+
+**`ARCH-MAIN-PATH-COMPLETE-1`: catch-all routes.** The text accepts a link that a catch-all route
+answers. It does not say whether a "page not found" route is one. If it is, a dead link is never a
+fault in most apps. The club has no such route, so its case is clear either way.
+
+**`ARCH-WORKFLOW-ONE-PATH-1`: a shortcut may be meant.** An office route that skips a step can be a
+decision of the client, and the code does not say which. In the cases the skipped step is one that
+nobody would skip on purpose (a payment, a refund of credit). While the twin was walked, a route in
+it that marked an invoice as paid without a receipt was reported as certain. It was fixed.
+
+**`ARCH-OBSERVABILITY-LOG-LEVELS-1`: "most of the places".** The rule asks that most places that
+record an error do it as loose text. A server with one central error handler has one place. The
+club case is such a server, and by the letter one of one is most.
+
+**`ARCH-NO-BLOCKING-IN-ASYNC-1` in Python.** Blocking calls inside `async def` belong to
+`PYTHON-NO-BLOCKING-IO-ASYNC-1`. Only a lock held during a slow call is left for this rule. The
+workshop case is that one (`jobs-one-question-at-a-time`).
+
+**`ARCH-CANCEL-ABANDONED-WORK-1` in Python.** The framework ends a plain generator when the reader
+leaves, so an endless loop in one is no fault. Only something that stays registered is
+(`jobs-hall-screen-ears`). The text could say so, or correct streams will be reported.
+
+**`ARCH-GRACEFUL-SHUTDOWN-1` and Uvicorn.** The rule calls Uvicorn correct. Without
+`--timeout-graceful-shutdown` it waits for open event streams without an end, until it is killed.
+The twin sets the limit. To decide: is Uvicorn with long streams and no limit a finding?
+
+**`ARCH-APP-SERVER-AGREE-1`: the severity.** The key of the shop gives medium to high, and the
+rule's text allows low for a detail. The new cases are all medium or high. The key was not widened.
+
+**`ARCH-TYPES-SAY-WHAT-1`: the severity.** "Medium when a main action does not work, low otherwise"
+leaves a cookie that ends too early open (`club-reset-cookie-age`).
+
+**"Split over two files" does not suit every rule.** The fault of `ARCH-NO-BLOCKING-IN-ASYNC-1`,
+`ARCH-CANCEL-ABANDONED-WORK-1` and `ARCH-FAILED-CALL-HANDLED-1` sits at one call. The new cases are
+split through the database, a shared queue or a mark on the request, which real code does, but
+less often.
+
+## 2. Places that a second rule could report
+
+A run that reports one of these under the second rule is not wrong. The compare names such a row,
+but counts the case as missed. Whoever reviews the two rules should say which one goes first.
+
+| First rule | Second rule | Where |
+|---|---|---|
+| ARCH-PRIVILEGED-FIELD-WRITE-1 | ARCH-BOUNDARY-VALIDATION-1 | a schema that lets unknown fields pass (`jobs-card-fields` and the cases of the club) |
+| ARCH-TYPES-SAY-WHAT-1 | ARCH-APP-SERVER-AGREE-1 | `club-book-again`: the id of a booking is sent as the id of a course |
+| ARCH-TYPES-SAY-WHAT-1 | ARCH-MAIN-PATH-COMPLETE-1 | `club-book-again`: the button can never work |
+| ARCH-SERVER-AUTHZ-1 | ARCH-MIDDLEWARE-FIRST-1 | a route that is the only one of its file without the check |
+| ARCH-REQUEST-DATA-ISOLATION-1 | ARCH-INSTANCE-STATE-1 | data of one request kept in a variable of the module |
+| ARCH-FAILED-CALL-HANDLED-1 | ARCH-EXTERNAL-EFFECT-RECORDED-1 | `jobs-wholesale-order`: a refused order counts as ordered |
+| ARCH-WORKFLOW-ONE-PATH-1 | ARCH-STATUS-TRANSITION-1 | `jobs-scanner-at-the-door`: the state is set without a look at the old one |
+| ARCH-MISSING-VALUE-1 | the type checker | `jobs-follow-tag`: mypy reports this line |
+| ARCH-TYPES-SAY-WHAT-1 | the type checker | `jobs-shelf-number`: mypy reports this line |
+| ARCH-NO-BLOCKING-IN-ASYNC-1 | PYTHON-NO-BLOCKING-IO-ASYNC-1 | see section 1 |
+
+## 3. Faults found on the way, not fixed here
+
+1. **The compare fails as soon as there is more than one app.** `verdicts`
+   (`crates/cli/src/arch_proof/judge.rs`) counts the planted cases of every key, also of an app
+   that the run did not inspect. Three perfect runs of the shop now give "found in 0 of 3 runs" for
+   each case of the club. `arch-proof build` prints one compare line for each app, and every one of
+   them would say "below the bar". Until it is fixed, give the compare a folder with the key of
+   that app alone: `--keys FOLDER`. The playback tests do the same. A run should count for a case
+   only when it inspected the app of the case.
+2. **`something.Dockerfile` is not read.** An inspection leaves it out with "File type not
+   recognized". Only a file named `Dockerfile` is read. The workshop uses folders for this reason
+   (`deploy/night/Dockerfile`).
+3. **Two files of the shop were never in the repository.** `.gitignore` has `data/`, so
+   `data/carriers.json` of the shop and of its twin was missing in every new checkout, and 14 of
+   the 16 tests failed there. The files are added again, and the script that reads them gives
+   exactly the generated file of the twin.
+4. **Some older cases of the shop do not have the shape they name.** Four cases marked "split over
+   files" name one file, or two of which one imports the other. They are listed as `LOOSELY_SPLIT`
+   in `arch_proof_apps.rs`, and this list may only shrink. The shop is read in one part, so its
+   cases "across parts" cross no border of an inspection.
+5. **Known before:** files named `*.generated.ts` are left out of the review. The generated file of
+   the club has an ordinary name and a header. That header (of openapi-typescript) is not known to
+   `header_declares_generated`, so the file is reviewed like written code.
+
+## 4. What was planted
+
+| App | What it is | Planted | Look-alikes that are correct |
+|---|---|---|---|
+| `acme-arch-club` | a sports club: React, Express, a worker, shared packages, PostgreSQL | 84 | 10 |
+| `acme-arch-jobs` | a repair workshop: FastAPI, a night program, PostgreSQL | 21 | 4 |
+
+The club is larger than one part of an inspection (about 340,000 bytes), so its cases "across
+parts" lie on both sides of a real border. Tests now hold three shapes to their word: across parts
+crosses a border, a long file has at least 110 lines, and two files of a split case do not name
+each other.
+
+How the twins were checked: both parts of the club compile, both workshop apps load, and every
+literal SQL statement was prepared against the migrated schema in PostgreSQL 16. The twins had no
+error. The planted club had three, all of them planted cases. An independent walk of both twins
+with the 24 rules found faults that nobody had planted. They were fixed in the app and in the twin
+(see `twin-notes.md`).
+
+Each new app adds its own three paid runs to a real proof. The club is read in two parts, so it
+costs more than the shop.
+
+## 5. Gaps left
+
+143 gaps, all of them missing shapes. No area lacks a case.
+
+### The 24 rules of this round
+
+| Rule | Gaps left | Shapes without a case |
+|---|---|---|
+| ARCH-APP-DATABASE-AGREE-1 | 0 | none |
+| ARCH-APP-SERVER-AGREE-1 | 0 | none |
+| ARCH-BOUNDED-WORK-1 | 0 | none |
+| ARCH-CANCEL-ABANDONED-WORK-1 | 0 | none |
+| ARCH-DESTRUCTIVE-MIGRATION-1 | 0 | none |
+| ARCH-FAILED-CALL-HANDLED-1 | 0 | none |
+| ARCH-GENERATED-CODE-1 | 3 | plain, behind a helper, long file |
+| ARCH-GRACEFUL-SHUTDOWN-1 | 3 | behind a helper, split over files, long file |
+| ARCH-MAIN-PATH-COMPLETE-1 | 0 | none |
+| ARCH-MISSING-VALUE-1 | 3 | behind a helper, split over files, long file |
+| ARCH-NO-BLOCKING-IN-ASYNC-1 | 0 | none |
+| ARCH-NO-SURPRISE-MUTATION-1 | 0 | none |
+| ARCH-NO-TEST-BRANCH-1 | 0 | none |
+| ARCH-OBSERVABILITY-LOG-LEVELS-1 | 3 | plain, behind a helper, long file |
+| ARCH-OUTBOUND-ADDRESS-CHECKED-1 | 0 | none |
+| ARCH-PATH-STAYS-IN-FOLDER-1 | 0 | none |
+| ARCH-PAYMENT-MATCHES-ORDER-1 | 0 | none |
+| ARCH-PRIVILEGED-FIELD-WRITE-1 | 0 | none |
+| ARCH-READ-NEEDED-COLUMNS-1 | 0 | none |
+| ARCH-REQUEST-DATA-ISOLATION-1 | 0 | none |
+| ARCH-REQUEST-LIMITS-1 | 3 | behind a helper, split over files, long file |
+| ARCH-SERVER-AUTHZ-1 | 0 | none |
+| ARCH-TYPES-SAY-WHAT-1 | 0 | none |
+| ARCH-WORKFLOW-ONE-PATH-1 | 0 | none |
+
+### The other rules of the keys
+
+| Rule | Gaps left | Shapes without a case |
+|---|---|---|
+| ARCH-ATOMIC-UPDATE-1 | 4 | split over files, across parts, other names, long file |
+| ARCH-CACHE-REFRESH-1 | 5 | plain, behind a helper, across parts, other names, long file |
+| ARCH-CACHE-SCOPE-1 | 5 | behind a helper, split over files, across parts, other names, long file |
+| ARCH-CONFIG-CHECKED-AT-START-1 | 5 | behind a helper, split over files, across parts, other names, long file |
+| ARCH-DB-CONNECTION-REUSE-1 | 5 | behind a helper, split over files, across parts, other names, long file |
+| ARCH-ERROR-REPORTING-1 | 5 | behind a helper, split over files, across parts, other names, long file |
+| ARCH-EXTERNAL-EFFECT-RECORDED-1 | 5 | plain, behind a helper, split over files, across parts, other names |
+| ARCH-EXTERNAL-SERVICE-ONE-PLACE-1 | 5 | plain, behind a helper, across parts, other names, long file |
+| ARCH-FILTER-IN-DATABASE-1 | 5 | behind a helper, split over files, across parts, other names, long file |
+| ARCH-INSTANCE-STATE-1 | 5 | plain, split over files, across parts, other names, long file |
+| ARCH-JOB-SAFE-RERUN-1 | 5 | behind a helper, split over files, across parts, other names, long file |
+| ARCH-LOAD-IN-STEPS-1 | 5 | plain, split over files, across parts, other names, long file |
+| ARCH-MESSAGE-BOTH-ENDS-1 | 5 | plain, behind a helper, across parts, other names, long file |
+| ARCH-MULTI-WRITE-ATOMIC-1 | 5 | plain, behind a helper, split over files, across parts, other names |
+| ARCH-NO-IMPORT-CYCLES-1 | 5 | behind a helper, split over files, across parts, other names, long file |
+| ARCH-OPTIONAL-SERVICE-FAILURE-1 | 5 | behind a helper, split over files, across parts, other names, long file |
+| ARCH-OUTBOUND-TIMEOUT-1 | 5 | behind a helper, split over files, across parts, other names, long file |
+| ARCH-PARALLEL-INDEPENDENT-1 | 4 | behind a helper, split over files, across parts, long file |
+| ARCH-RETRY-BOUNDED-1 | 5 | plain, split over files, across parts, other names, long file |
+| ARCH-SERVER-ENFORCED-RULES-1 | 5 | plain, behind a helper, split over files, other names, long file |
+| ARCH-SLOW-WORK-OUT-OF-REQUEST-1 | 5 | behind a helper, split over files, across parts, other names, long file |
+| ARCH-STATUS-TRANSITION-1 | 5 | behind a helper, split over files, across parts, other names, long file |
+| UI-DOUBLE-SUBMIT-1 | 5 | plain, behind a helper, split over files, other names, long file |
+| UI-ERROR-BOUNDARY-1 | 5 | behind a helper, split over files, across parts, other names, long file |
+| UI-OPTIMISTIC-UNDO-1 | 5 | behind a helper, split over files, across parts, other names, long file |
+| UI-STALE-RESPONSE-1 | 5 | behind a helper, split over files, across parts, other names, long file |

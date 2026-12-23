@@ -1,3 +1,4 @@
+from datetime import UTC, datetime
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, HTTPException
@@ -62,6 +63,7 @@ async def next_step(repair_id: int, step: Step, person: Mechanic, db: Db) -> Non
         repair.shelf = step.shelf
     if step.bill_cents is not None:
         repair.bill_cents = step.bill_cents * (100 - owner.discount_percent) // 100
+        repair.billed_at = datetime.now(UTC)
     db.add(DiaryLine(repair_id=repair.id, line=step.line, written_by=person.id))
     if step.state == "ready":
         db.add(Letter(receiver=owner.email, subject=f"Repair {repair.tag}", body="Your machine is ready."))

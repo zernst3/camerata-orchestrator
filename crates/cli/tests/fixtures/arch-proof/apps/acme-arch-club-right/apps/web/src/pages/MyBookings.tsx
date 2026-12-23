@@ -46,6 +46,10 @@ function BookingCard({ booking, onChange }: { booking: Booking; onChange: () => 
     const { url } = await api.post<{ url: string }>(`/bookings/${booking.id}/payment`);
     window.location.assign(url);
   });
+  const payFromFamily = useAction(async () => {
+    await api.post(`/family/bookings/${booking.id}/pay`);
+    onChange();
+  });
   const giveBack = useAction(async () => {
     await api.post(`/bookings/${booking.id}/cancel`);
     onChange();
@@ -67,11 +71,21 @@ function BookingCard({ booking, onChange }: { booking: Booking; onChange: () => 
       ) : (
         booking.note && <p>{booking.note}</p>
       )}
-      <Problem text={pay.problem ?? giveBack.problem ?? bookAgain.problem} />
+      <Problem text={pay.problem ?? payFromFamily.problem ?? giveBack.problem ?? bookAgain.problem} />
       {booking.status === "reserved" && (
-        <button type="button" onClick={pay.run} disabled={pay.running}>
-          Pay now
-        </button>
+        <>
+          <button type="button" onClick={pay.run} disabled={pay.running || payFromFamily.running}>
+            Pay now
+          </button>
+          <button
+            type="button"
+            className="plain"
+            onClick={payFromFamily.run}
+            disabled={pay.running || payFromFamily.running}
+          >
+            Pay from the family credit
+          </button>
+        </>
       )}
       {isAhead && (booking.status === "reserved" || booking.status === "waiting") && (
         <button type="button" className="plain" onClick={giveBack.run} disabled={giveBack.running}>

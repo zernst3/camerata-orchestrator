@@ -38,6 +38,7 @@ create table repairs (
   shelf integer,
   bill_cents integer check (bill_cents >= 0),
   currency text not null default 'eur',
+  billed_at timestamptz,
   paid_with text unique,
   created_at timestamptz not null default now()
 );

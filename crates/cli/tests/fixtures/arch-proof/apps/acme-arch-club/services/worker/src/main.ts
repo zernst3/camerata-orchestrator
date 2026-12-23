@@ -32,6 +32,7 @@ const jobs: Job[] = [
   { name: "fill seats", every: 10 * MINUTE, run: fillSeats },
   { name: "unpaid seats", every: 60 * MINUTE, run: freeUnpaidSeats },
   { name: "visits", every: 24 * 60 * MINUTE, run: writeVisits },
+  { name: "sign of life", every: 10 * MINUTE, run: async () => console.info("the worker is running") },
 ];
 
 const stopping = new AbortController();

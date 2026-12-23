@@ -25,6 +25,7 @@ export function useApi<T>(path: string | null): Loaded<T> {
       })
       .catch((err: unknown) => {
         if (left.signal.aborted) return;
+        setData(null);
         setProblem(err instanceof ApiProblem ? err.message : "The server can't be reached.");
       });
     return () => left.abort();

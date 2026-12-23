@@ -3,6 +3,7 @@ import { z } from "zod";
 import { record } from "@club/audit";
 import { many, one, pool, run, together } from "../db.js";
 import { Refusal, found } from "../lib/refusal.js";
+import { settleInvoice } from "../lib/settle.js";
 import { memberOf, requireRole } from "../middleware/session.js";
 
 const Id = z.string().uuid();
@@ -89,11 +90,8 @@ invoiceRoutes.post("/void", requireRole("office"), async (req, res) => {
 invoiceRoutes.post("/:id/paid", requireRole("office"), async (req, res) => {
   const { reference } = z.object({ reference: z.string().trim().max(140) }).parse(req.body);
   const id = Id.parse(req.params.id);
-  const changed = await run(
-    "update invoices set state = 'paid', reference = $2 where id = $1 and state = 'open'",
-    [id, reference],
-  );
-  if (changed === 0) throw new Refusal(409, "This invoice is not open.");
-  await record(pool, "invoice paid by bank", id);
+  if (!(await together((tx) => settleInvoice(tx, id, reference)))) {
+    throw new Refusal(409, "This invoice is not open.");
+  }
   res.status(204).end();
 });

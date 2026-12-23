@@ -40,7 +40,7 @@ export function CourseEditor() {
         </label>
         <label>
           What people learn
-          <textarea maxLength={2_000} value={summary} onChange={(event) => setSummary(event.target.value)} />
+          <textarea maxLength={600} value={summary} onChange={(event) => setSummary(event.target.value)} />
         </label>
         <label>
           Price in euros

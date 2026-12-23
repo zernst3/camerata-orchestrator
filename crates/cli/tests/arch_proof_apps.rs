@@ -15,6 +15,7 @@ use camerata::arch_proof::key::{
     clashes, load_keys, rules_of, Area, Expect, Lines, ResolvedKey, Shape,
 };
 use camerata::arch_proof::{apps_root, fixtures_root, keys_root, DEFAULT_SLACK};
+use camerata_server::ai_audit::agent_finder::pieces::{plan_pieces, units_for, TARGET_BYTES};
 
 /// The architecture rules of the stories that do not start with `ARCH-` (#1669). When one of
 /// them is in the library it must be proven like the others.
@@ -528,4 +529,122 @@ fn the_shape_list_fails_when_a_rule_lacks_a_shape_it_does_not_name() {
     let (gaps, total) = shape_gaps(&keys);
     assert!(gaps.contains(&"ARCH-NEW-ONE-SHAPE-1: behind a helper, split over files, across parts, other names, long file".to_string()));
     assert_eq!(total, shape_gaps(&self::keys()).1 + 5);
+}
+
+/// Apps that an inspection reads in one part, so their `across parts` cases cross no border
+/// between two parts. Every other app must be cut, and its cases must lie on both sides.
+const READ_IN_ONE_PART: [&str; 1] = ["acme-arch-shop"];
+
+/// The lines a file has at least when a case is planted in it as `long file`.
+const LONG_FILE_LINES: usize = 110;
+
+/// Cases of the shop with the shape `split over files` whose places name one file only, or two
+/// of which one names the other. It may only shrink.
+const LOOSELY_SPLIT: [&str; 4] = [
+    "cancelled-orders-are-never-recognised",
+    "carrier-added-to-the-written-file",
+    "rating-read-by-each-badge",
+    "supplier-list-skips-the-lowest-price",
+];
+
+/// The planted cases of `shape` with their app.
+fn planted_as(shape: Shape) -> Vec<(String, camerata::arch_proof::key::ResolvedCase)> {
+    let mut out = Vec::new();
+    for key in keys() {
+        for case in key.cases {
+            if case.expect == Expect::Finding && case.shape == Some(shape) {
+                out.push((key.app.clone(), case));
+            }
+        }
+    }
+    out
+}
+
+#[test]
+fn a_case_across_parts_lies_on_both_sides_of_a_border_an_inspection_cuts() {
+    for (app, case) in planted_as(Shape::AcrossParts) {
+        let files = app_files(&app);
+        let pieces = plan_pieces(&units_for(&app, &files), &files, TARGET_BYTES, None);
+        if READ_IN_ONE_PART.contains(&app.as_str()) {
+            assert_eq!(pieces.len(), 1, "{app} is cut now: take it off the list");
+            continue;
+        }
+        let touched: BTreeSet<usize> = case
+            .places
+            .iter()
+            .filter_map(|p| {
+                pieces
+                    .iter()
+                    .position(|piece| piece.files.contains(&p.file))
+            })
+            .collect();
+        assert!(
+            touched.len() >= 2,
+            "{} of {app} lies in one of its {} parts",
+            case.id,
+            pieces.len()
+        );
+    }
+}
+
+#[test]
+fn a_case_in_a_long_file_is_in_a_long_file() {
+    for (app, case) in planted_as(Shape::LongFile) {
+        let longest = case
+            .places
+            .iter()
+            .map(|p| read(&app, &p.file).unwrap().lines().count())
+            .max()
+            .unwrap();
+        assert!(
+            longest >= LONG_FILE_LINES,
+            "{} of {app}: its longest file has {longest} lines",
+            case.id
+        );
+    }
+}
+
+/// Whether a line of `file` in `app` names `other`: its file name, or an import whose path (or
+/// Python module) ends in it.
+fn names(app: &str, file: &str, other: &str) -> bool {
+    let other = Path::new(other);
+    let name = other.file_name().unwrap().to_string_lossy();
+    let stem = other.file_stem().unwrap().to_string_lossy();
+    let ends_in_it = |module: &str| {
+        let last = module
+            .rsplit(['/', '.'])
+            .find(|part| !["js", "jsx", "ts", "tsx", "mjs", ""].contains(part));
+        last == Some(stem.as_ref())
+    };
+    read(app, file).unwrap().lines().any(|line| {
+        let line = line.trim();
+        let imported = if file.ends_with(".py") {
+            ["import ", "from "].iter().any(|w| line.starts_with(w))
+                && line.split([' ', ',']).any(ends_in_it)
+        } else {
+            ["import", "from \"", "require("]
+                .iter()
+                .any(|w| line.contains(w))
+                && line.split('"').nth(1).is_some_and(ends_in_it)
+        };
+        imported || line.contains(name.as_ref())
+    })
+}
+
+#[test]
+fn a_case_split_over_files_has_two_files_that_do_not_name_each_other() {
+    let mut loose = BTreeSet::new();
+    for (app, case) in planted_as(Shape::SplitOverFiles) {
+        let files: Vec<&str> = case.places.iter().map(|p| p.file.as_str()).collect();
+        let apart = files.iter().any(|a| {
+            files
+                .iter()
+                .any(|b| a != b && !names(&app, a, b) && !names(&app, b, a))
+        });
+        if !apart {
+            loose.insert(case.id.clone());
+        }
+    }
+    let listed: BTreeSet<String> = LOOSELY_SPLIT.iter().map(|id| id.to_string()).collect();
+    assert_eq!(loose, listed);
 }

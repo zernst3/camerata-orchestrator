@@ -56,12 +56,17 @@ passRoutes.post("/:id/activate", async (req, res) => {
   const { session } = z.object({ session: z.string().max(200) }).parse(req.body);
   const pass = found(
     await one(
-      `select id, amount_cents, currency from passes
-        where id = $1 and member_id = $2 and state = 'open'`,
+      `select id, amount_cents, currency, state from passes
+        where id = $1 and member_id = $2 and state in ('open', 'active')`,
       [Id.parse(req.params.id), memberOf(res).id],
     ),
-    "This pass is not waiting for a payment.",
+    "This pass does not exist.",
   );
+  if (pass.state === "active") {
+    // Paylane has told us about the payment before the browser came back.
+    res.status(204).end();
+    return;
+  }
   const payment = await settledPayment(session, {
     reference: pass.id,
     amountCents: pass.amount_cents,

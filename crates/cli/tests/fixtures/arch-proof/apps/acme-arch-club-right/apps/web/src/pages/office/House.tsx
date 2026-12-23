@@ -25,7 +25,7 @@ export function House() {
     <>
       <h1>House</h1>
       <Problem text={courts.problem} />
-      {courts.data && <Courts loaded={courts.data.courts} onSaved={courts.reload} />}
+      {courts.data && <Courts key={courts.data.courts.length} loaded={courts.data.courts} onSaved={courts.reload} />}
       <NewCourt onAdded={courts.reload} />
       <ClosingDays />
       <Notice />

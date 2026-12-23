@@ -136,7 +136,9 @@ bookingRoutes.post("/waiting", async (req, res) => {
   const added = await run(
     `insert into bookings (course_id, member_id, status, amount_cents)
      select id, $2, 'waiting', price_cents from courses where id = $1 and status = 'open' and starts_at > now()
-     on conflict (course_id, member_id) do nothing`,
+     on conflict (course_id, member_id) do update
+       set status = 'waiting', cancelled_at = null, created_at = now()
+       where bookings.status = 'cancelled'`,
     [courseId, memberOf(res).id],
   );
   if (added === 0) throw new Refusal(409, "You are on the list already, or the course is closed.");

@@ -7,11 +7,13 @@ import { useApi } from "../../lib/useApi";
 
 export function Profile() {
   const { me } = useMe();
-  const { data } = useApi<{ headline: string; about: string }>(`/coaches/${me.id}`);
+  const { data, problem } = useApi<{ headline: string; about: string }>(`/coaches/${me.id}`);
+  if (problem) return <Problem text={problem} />;
+  if (!data) return <p className="soft">One moment...</p>;
   return (
     <>
       <h1>My profile</h1>
-      <TextForm key={data ? "loaded" : "empty"} headline={data?.headline ?? ""} about={data?.about ?? ""} />
+      <TextForm headline={data.headline} about={data.about} />
       <PictureForm />
     </>
   );

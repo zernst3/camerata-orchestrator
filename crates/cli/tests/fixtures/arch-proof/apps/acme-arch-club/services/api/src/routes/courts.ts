@@ -40,6 +40,14 @@ courtRoutes.get("/slots/mine", async (_req, res) => {
 
 courtRoutes.post("/slots", async (req, res) => {
   const wish = z.object({ courtId: Id, day: Day, from: Time, hours: Hours }).parse(req.body);
+  const isOpen = await one(
+    `select 1 from courts
+      where id = $1 and $3::time >= opens_at
+        and $2::date + $3::time + make_interval(hours => $4) <= $2::date + closes_at
+        and not exists (select 1 from closing_days where day = $2::date)`,
+    [wish.courtId, wish.day, wish.from, wish.hours],
+  );
+  if (!isOpen) throw new Refusal(409, "The court is closed at this time.");
   const slot = await addRow("court_slots", {
     court_id: wish.courtId,
     booked_by: memberOf(res).id,
@@ -67,8 +75,9 @@ courtRoutes.post("/slots/:id/door", async (req, res) => {
   const slot = found(
     await one(
       `select court_id from court_slots
-        where id = $1 and member_id = $2 and play_on = current_date
-          and localtime between start_at - interval '10 minutes' and start_at + make_interval(hours => hours)`,
+        where id = $1 and member_id = $2
+          and localtimestamp between play_on + start_at - interval '10 minutes'
+              and play_on + start_at + make_interval(hours => hours)`,
       [Id.parse(req.params.id), memberOf(res).id],
     ),
     "It is not your time yet.",
@@ -86,8 +95,8 @@ courtRoutes.get("/now", async (req, res) => {
       many(
         `select c.name as court, m.name as member
            from court_slots s join courts c on c.id = s.court_id join members m on m.id = s.member_id
-          where s.play_on = current_date
-            and localtime between s.start_at and s.start_at + make_interval(hours => s.hours)
+          where localtimestamp between s.play_on + s.start_at
+                and s.play_on + s.start_at + make_interval(hours => s.hours)
           order by c.name limit 40`,
       ),
     (players) => sendEvent(res, "players", players),

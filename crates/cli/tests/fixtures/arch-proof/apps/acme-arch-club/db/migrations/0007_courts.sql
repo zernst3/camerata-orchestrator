@@ -22,24 +22,25 @@ create table court_slots (
 
 create index court_slots_by_day on court_slots (play_on, start_at);
 
+create table closing_days (
+  day date primary key,
+  reason text not null
+);
+
 create function free_courts(day date, start_at time, hours integer default 1)
 returns table (id uuid, name text)
 language sql stable as $$
   select c.id, c.name
     from courts c
    where free_courts.start_at >= c.opens_at
-     and free_courts.start_at + make_interval(hours => free_courts.hours) <= c.closes_at
+     and free_courts.day + free_courts.start_at + make_interval(hours => free_courts.hours) <= free_courts.day + c.closes_at
+     and not exists (select 1 from closing_days d where d.day = free_courts.day)
      and not exists (
        select 1 from court_slots s
         where s.court_id = c.id
           and s.play_on = free_courts.day
-          and s.start_at < free_courts.start_at + make_interval(hours => free_courts.hours)
-          and s.start_at + make_interval(hours => s.hours) > free_courts.start_at
+          and s.play_on + s.start_at < free_courts.day + free_courts.start_at + make_interval(hours => free_courts.hours)
+          and s.play_on + s.start_at + make_interval(hours => s.hours) > free_courts.day + free_courts.start_at
      )
    order by c.name;
 $$;
-
-create table closing_days (
-  day date primary key,
-  reason text not null
-);

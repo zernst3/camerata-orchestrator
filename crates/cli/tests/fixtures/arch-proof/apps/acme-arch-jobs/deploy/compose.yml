@@ -1,12 +1,14 @@
 # The live machine. The ports of the server are open to the internet.
 services:
   desk:
-    build: { context: .., dockerfile: deploy/Dockerfile }
-    ports: ["443:8000"]
+    build: { context: .., dockerfile: deploy/desk/Dockerfile }
+    ports: ["443:8443"]
+    volumes: ["/etc/tls/desk:/run/tls:ro"]
     env_file: [live.env]
+    stop_grace_period: 30s
     restart: always
   night:
-    build: { context: .., dockerfile: deploy/night.Dockerfile }
+    build: { context: .., dockerfile: deploy/night/Dockerfile }
     env_file: [live.env]
     restart: always
     stop_grace_period: 60s

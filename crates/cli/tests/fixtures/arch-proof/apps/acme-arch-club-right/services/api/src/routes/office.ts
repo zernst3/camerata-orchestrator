@@ -49,9 +49,10 @@ officeRoutes.get("/log", requireRole("office"), async (req, res) => {
 /** Birthdays of the week, for the board in the hall. */
 officeRoutes.get("/birthdays", requireRole("coach", "office"), async (_req, res) => {
   const people = await many(
-    `select name, to_char(birthday, 'MM-DD') as day from members
-      where to_char(birthday, 'MM-DD') between to_char(current_date, 'MM-DD') and to_char(current_date + 7, 'MM-DD')
-      order by day, name limit 100`,
+    `select m.name, to_char(d.day, 'MM-DD') as day
+       from generate_series(current_date, current_date + 7, interval '1 day') as d (day)
+       join members m on to_char(m.birthday, 'MM-DD') = to_char(d.day, 'MM-DD')
+      order by d.day, m.name limit 100`,
   );
   res.json({ people });
 });
