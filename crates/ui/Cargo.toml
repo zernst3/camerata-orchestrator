@@ -134,7 +134,7 @@ dioxus = { version = "0.7", features = ["desktop"] }
 # `time` drives the calm Build-narrative dwell; `rt-multi-thread` lets the desktop
 # shell stand up a background Tokio runtime for the BFF-subprocess launch sequence
 # (health polling — see src/server_process.rs).
-tokio = { version = "1", features = ["time", "rt-multi-thread"] }
+tokio = { version = "1", features = ["time", "rt-multi-thread", "sync"] }
 # The cockpit is an HTTP client of the BFF (camerata-server): it fetches the story
 # spine and the enforced rules over localhost rather than calling crates in-process,
 # the same client/server split that makes the server cloud-hostable later.

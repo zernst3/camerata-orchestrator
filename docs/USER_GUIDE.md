@@ -184,6 +184,16 @@ on its address use different data folders** (or **state folders**, or **This app
 come from different builds**) names both sides. Quit the other server, or start the app on its
 own address and folders with the command above.
 
+**What the app does when its address is not free.** A line at the bottom of the window says what is
+going on:
+
+- **Another program uses the address.** The line names it. The app never stops another program: quit
+  it, then open Camerata again, or start the app on another address with `CAMERATA_SERVER_ADDR`.
+- **A Camerata server is there and does not answer.** It may be busy with an inspection, so the app
+  waits. It stops that server by itself only when it was silent and did nothing for a whole minute.
+- **Another Camerata server uses the same data folder** on another address. A data folder has one
+  server at a time. Quit the other one, then open Camerata again.
+
 ### Backend: CLI vs API (per project)
 
 Every project-scoped AI call, including the brownfield scan, the alternative-recommendation pass,

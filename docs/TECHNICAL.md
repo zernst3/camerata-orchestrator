@@ -156,6 +156,17 @@ When you run `cargo run -p camerata-ui`:
    than `STOP_GRACE`, the time the server gives its children's trees, so a server is not
    killed before it has killed a tree that ignores SIGTERM (#867).
    `camerata-ui` no longer has a crate dependency on `camerata-server` at all.
+   **One server for each data folder.** `serve` takes an exclusive lock on
+   `<data folder>/server.lock` before it reads or sweeps anything and holds it until the process
+   ends (`camerata_api_types::server_lock`). A second server on the folder exits with code 75 and
+   has touched nothing. The operating system releases the lock, also after a SIGKILL.
+   **An address that is not free.** `make_room` looks before it starts a server. Who listens is
+   asked with `lsof` (`port_holder`): only a listener on the very address counts, never a process
+   that is connected to it. Another program is named on the screen (`server_line`) and never
+   stopped. A Camerata server, known by its program file and not by its command line, is waited for
+   as long as it has a child process or uses the processor. When it was silent and idle for all of
+   `patience` (60 s), it gets SIGTERM and, after `SERVER_STOP_WAIT`, SIGKILL. The app itself and the
+   processes above it are never signalled, and without `lsof` nothing is.
    **Identity before reuse (#566).** `/api/health` reports `commit`, `dirty`,
    `data_dir` (`app_dirs::camerata_dir()`) and `state_dir`
    (`scan_cache::state_dir::dir()`). Before reusing a healthy server, the launcher

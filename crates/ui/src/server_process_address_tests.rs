@@ -1,0 +1,244 @@
+//! What is on the server's address when the app starts. Every program here is this test binary, run
+//! again under the name and in the role a test gives it, on a port of its own.
+
+#![allow(clippy::unwrap_used)]
+
+use std::io::{BufRead, BufReader, Write};
+use std::net::TcpListener;
+
+use super::*;
+
+const ROLE: &str = "CAMERATA_ADDRESS_ROLE";
+
+/// The other half of these tests. It returns at once unless a test runs it.
+#[test]
+fn stand_in() {
+    let Ok(role) = std::env::var(ROLE) else {
+        return;
+    };
+    // Whatever becomes of the test, this process does not stay.
+    std::thread::spawn(|| {
+        std::thread::sleep(Duration::from_secs(90));
+        std::process::exit(9);
+    });
+    let addr = std::env::var(SERVER_ADDR_ENV).unwrap();
+    if role == "client" {
+        let _connected = TcpStream::connect(&addr).unwrap();
+        println!("READY");
+        loop {
+            std::thread::park();
+        }
+    }
+    let listener = TcpListener::bind(&addr).unwrap();
+    let ms = Duration::from_millis;
+    let (silent_for, each_answer) = match role.as_str() {
+        "healthy" => (ms(0), ms(0)),
+        "slow" => (ms(0), ms(1_200)),
+        "working" => (ms(5_000), ms(0)),
+        _ => (Duration::from_secs(3_600), ms(0)),
+    };
+    let since = Instant::now();
+    let _model_call = (role == "working").then(|| Command::new("sleep").arg("12").spawn().unwrap());
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let _entered = runtime.enter();
+    let _deaf = (role == "stubborn").then(|| {
+        tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()).unwrap()
+    });
+    println!("READY");
+    for connection in listener.incoming() {
+        let mut connection = connection.unwrap();
+        std::thread::spawn(move || {
+            let mut request = BufReader::new(connection.try_clone().unwrap()).lines();
+            while request
+                .next()
+                .is_some_and(|l| l.is_ok_and(|l| !l.is_empty()))
+            {}
+            std::thread::sleep(silent_for.saturating_sub(since.elapsed()) + each_answer);
+            let body = serde_json::json!({
+                "status": "ok", "service": "camerata-server", "commit": "one",
+                "data_dir": "/d", "state_dir": "/s",
+            })
+            .to_string();
+            let _ = write!(
+                connection,
+                "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\n\
+                 connection: close\r\n\r\n{body}",
+                body.len()
+            );
+        });
+    }
+}
+
+/// A program of a test, ended with it.
+struct Program(Child);
+
+impl Program {
+    fn is_there(&mut self) -> bool {
+        self.0.try_wait().unwrap().is_none()
+    }
+}
+
+impl Drop for Program {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+struct Scene {
+    addr: String,
+    line: Line,
+    dir: tempfile::TempDir,
+}
+
+impl Scene {
+    fn new() -> Self {
+        let free = TcpListener::bind("127.0.0.1:0").unwrap();
+        let exe = std::env::current_exe().unwrap();
+        Self {
+            addr: free.local_addr().unwrap().to_string(),
+            line: tokio::sync::watch::channel(None).0,
+            dir: tempfile::tempdir_in(exe.parent().unwrap()).unwrap(),
+        }
+    }
+
+    /// Start `name` in `role` and wait until it holds the address, or its connection to it.
+    fn run(&self, name: &str, role: &str) -> Program {
+        let program = self.dir.path().join(name);
+        let exe = std::env::current_exe().unwrap();
+        // A second link shows its first name on macOS; a copy there shares the blocks.
+        #[cfg(target_os = "macos")]
+        std::fs::copy(exe, &program).unwrap();
+        #[cfg(not(target_os = "macos"))]
+        std::fs::hard_link(exe, &program).unwrap();
+        let mut child = Command::new(&program)
+            .args(self.launch().args)
+            .env(ROLE, role)
+            .env(SERVER_ADDR_ENV, &self.addr)
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let out = child.stdout.take().unwrap();
+        let program = Program(child);
+        let mut lines = BufReader::new(out).lines();
+        while !lines
+            .next()
+            .expect("it says READY")
+            .unwrap()
+            .contains("READY")
+        {}
+        program
+    }
+
+    /// How the app starts its own server here.
+    fn launch(&self) -> ServerLaunchConfig {
+        ServerLaunchConfig {
+            addr: self.addr.clone(),
+            bin: std::env::current_exe().unwrap(),
+            args: [
+                "--exact",
+                "server_process::address_tests::stand_in",
+                "--nocapture",
+            ]
+            .map(str::to_string)
+            .to_vec(),
+            extra_env: vec![(ROLE.to_string(), "healthy".to_string())],
+            health_timeout: Duration::from_secs(20),
+            patience: Duration::from_secs(2),
+            expected: ExpectedServer {
+                ui_build: Some("one".to_string()),
+                folders: crate::build_guard::Folders {
+                    data_dir: Some("/d".to_string()),
+                    state_dir: Some("/s".to_string()),
+                },
+            },
+        }
+    }
+
+    async fn start(&self) -> anyhow::Result<ServerGuard> {
+        ensure_server_running(&self.launch(), &self.line).await
+    }
+
+    fn says(&self) -> String {
+        self.line.borrow().clone().unwrap_or_default()
+    }
+}
+
+/// The old takeover ended every process with a connection to the port, this one among them.
+#[cfg(target_os = "macos")]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_dead_server_is_replaced_and_what_is_connected_to_it_survives() {
+    use std::os::unix::process::ExitStatusExt;
+    let scene = Scene::new();
+    let mut dead = scene.run(SERVER_BIN_NAME, "dead");
+    let mut client = scene.run("browser", "client");
+    let _of_this_process = TcpStream::connect(&scene.addr).unwrap();
+
+    let guard = scene.start().await.expect("a new server");
+    assert!(guard.owns_child(), "the app started its own");
+    let ended = dead.0.try_wait().unwrap().expect("the dead one is gone");
+    assert_eq!(ended.signal(), Some(15), "it was asked to end");
+    assert!(client.is_there());
+    assert_eq!(scene.says(), "");
+}
+
+#[cfg(target_os = "macos")]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_dead_server_that_ignores_the_request_is_ended() {
+    use std::os::unix::process::ExitStatusExt;
+    let scene = Scene::new();
+    let mut dead = scene.run(SERVER_BIN_NAME, "stubborn");
+    let since = Instant::now();
+    let guard = scene.start().await.expect("a new server");
+    assert!(guard.owns_child());
+    assert_eq!(dead.0.wait().unwrap().signal(), Some(9));
+    assert!(since.elapsed() > SERVER_STOP_WAIT, "it had its time first");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn another_program_on_the_address_is_named_and_left_alone() {
+    let scene = Scene::new();
+    // A folder or an argument with the server's name does not make it one.
+    let mut other = scene.run("camerata-server-notes", "dead");
+    let error = scene.start().await.expect_err("no place for the server");
+    assert!(other.is_there());
+    let says = scene.says();
+    assert!(error.to_string().contains(&says), "{error}");
+    assert!(
+        says.contains(&scene.addr) && says.contains("Quit that program"),
+        "{says}"
+    );
+    #[cfg(target_os = "macos")]
+    assert!(
+        says.starts_with(&format!("camerata-server-notes (process {})", other.0.id())),
+        "{says}"
+    );
+}
+
+/// Each answer takes longer than the first look waits.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_slow_server_is_used() {
+    let scene = Scene::new();
+    let mut slow = scene.run(SERVER_BIN_NAME, "slow");
+    let guard = scene.start().await.expect("the slow one");
+    assert!(!guard.owns_child(), "nothing was started beside it");
+    assert!(slow.is_there());
+}
+
+/// It is silent for longer than the app's patience while a model call of it runs.
+#[cfg(target_os = "macos")]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_silent_server_that_works_is_waited_for() {
+    let scene = Scene::new();
+    let mut working = scene.run(SERVER_BIN_NAME, "working");
+    let since = Instant::now();
+    let looked = tokio::join!(scene.start(), async {
+        tokio::time::sleep(Duration::from_millis(3_500)).await;
+        scene.says()
+    });
+    assert!(looked.1.contains("busy with an inspection"), "{}", looked.1);
+    assert!(!looked.0.expect("the working one").owns_child());
+    assert!(since.elapsed() > scene.launch().patience * 2);
+    assert!(working.is_there());
+    assert_eq!(scene.says(), "", "the line leaves");
+}
