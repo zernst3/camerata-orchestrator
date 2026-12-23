@@ -4,7 +4,8 @@ use std::collections::BTreeSet;
 use std::ops::Range;
 
 use super::super::code::{word_boundary, CodeView};
-use super::key_origin::{assigned, is_app_key, keyless_client_of_own_server};
+use super::key_origin::{is_app_key, keyless_client_of_own_server, names_an_own_base};
+use super::key_sources::assigned;
 use super::{
     auth_header_values, enclosing_call, held, object_at, option_values, own_server_message,
     reads_public_env, violation, with_bindings, BROWSER_SWITCH, RULE_PUBLIC_ENV_PREFIX, WHOSE_KEY,
@@ -48,9 +49,7 @@ pub(super) fn findings(view: &CodeView<'_>, reason: Option<&str>) -> Vec<ArchVio
         let public_key = call
             .clone()
             .is_some_and(|call| reads_public_env(view, call));
-        let names_a_base = object
-            .clone()
-            .is_some_and(|o| !option_values(view, o, &["baseURL"]).is_empty());
+        let names_a_base = object.clone().is_some_and(|o| names_an_own_base(view, o));
         let app_key = is_app_key(view, &switch_keys(view, object, call), names_a_base);
         // The switch and a public-prefixed key both say the client is meant for the browser.
         out.push(if app_key && (reason.is_none() || public_key) {

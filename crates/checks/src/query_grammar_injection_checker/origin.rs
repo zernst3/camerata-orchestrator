@@ -1,20 +1,33 @@
 //! Where a value in a filter string comes from, as far as its own file shows it.
 
-/// How many bindings a value is followed through.
-const STEPS: usize = 4;
+use super::guard::{checks, is_checked};
+use super::scope::{
+    all_bindings, binding_above, bindings_between, bound_value, has_word, indent_of, is_name,
+    NoBinding,
+};
+use super::text::{closing_bracket, code_chars, is_literal, operands, split_top_level, ways};
 
-/// How many lines above the use a check of the value is looked for.
-const LINES_ABOVE: usize = 60;
+/// How many bindings a value is followed through.
+const STEPS: usize = 6;
 
 /// Ordered by how much is to be done about it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum Origin {
-    /// A constant, a number, a date, an id of the verified session or an escaped text.
+    /// A constant, a number, a date, an id of the verified session or an escaped text, and the
+    /// file shows every way it gets its value.
     CannotChangeTheFilter,
-    /// The file does not show it, or a check stands in between that can't be judged here.
+    /// The file does not show it, or it passed a check or a function that can't be judged here.
     Unknown,
     /// What a request or a form field holds, unchecked.
     UserInput,
+}
+
+/// The kind of filter string a value stands in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Grammar {
+    Postgrest,
+    Ldap,
+    Other,
 }
 
 /// Where request and form values come from.
@@ -91,6 +104,10 @@ const KEEPS_THE_TEXT: &[&str] = &[
     "normalize",
     "headers",
     "cookies",
+    "escapeHtml",
+    "escape_html",
+    "encodeURI",
+    "encodeURIComponent",
 ];
 
 /// Reads of the session that check it with the server or its signature.
@@ -100,169 +117,198 @@ const VERIFIED_SESSION: &[&str] = &[
     "auth.getClaims(",
     "auth.get_claims(",
     "getServerSession(",
-    "await auth()",
 ];
 
-/// Signs of a check on a line that names the value.
-const CHECKS: &[&str] = &[
-    ".test(",
-    ".includes(",
-    ".has(",
-    ".indexOf(",
-    ".match(",
-    ".matches(",
-    ".safeParse(",
-    "fullmatch(",
-    " in ",
-    "!== '",
-    "!== \"",
-    "!= '",
-    "!= \"",
-    "case ",
-];
+/// The file a value stands in.
+#[derive(Clone, Copy)]
+pub(super) struct Place<'a> {
+    pub(super) path: &'a str,
+    pub(super) code: &'a [String],
+}
 
 /// Where `value`, which stands in line `idx` right after the text `before`, comes from.
 pub(super) fn of(
-    path: &str,
-    code: &[String],
+    place: Place<'_>,
     idx: usize,
     value: &str,
     before: &str,
-    is_ldap: bool,
+    grammar: Grammar,
 ) -> Origin {
-    // `"${q.replace(/[\\"]/g, ...)}"`: a text in double quotes with quotes and backslashes escaped.
-    if before.ends_with('"') && escapes_quotes(value) {
+    let escaped = match grammar {
+        Grammar::Postgrest => before.ends_with('"') && escapes_quotes(value),
+        Grammar::Ldap => is_escaped_by_a_library(place.code, value),
+        Grammar::Other => false,
+    };
+    if escaped {
         return Origin::CannotChangeTheFilter;
     }
-    if is_ldap && is_escaped_by_a_library(code, value) {
-        return Origin::CannotChangeTheFilter;
-    }
-    follow(path, code, idx, value, STEPS)
+    follow(place, idx, value, STEPS)
 }
 
-fn follow(path: &str, code: &[String], idx: usize, value: &str, steps: usize) -> Origin {
-    let value = value.trim();
-    if is_harmless_kind(value) || is_verified_id(code, value) {
-        return Origin::CannotChangeTheFilter;
-    }
-    if changes_the_text(value) || steps == 0 {
+/// The worst of all the ways `value` may get what it holds.
+fn follow(place: Place<'_>, idx: usize, value: &str, steps: usize) -> Origin {
+    ways(value)
+        .into_iter()
+        .map(|way| {
+            let origin = follow_one(place, idx, &way.value, steps);
+            let is_the_checked_branch = way
+                .condition
+                .is_some_and(|(condition, holds)| checks(&condition, &way.value) == Some(holds));
+            if origin == Origin::UserInput && is_the_checked_branch {
+                Origin::Unknown
+            } else {
+                origin
+            }
+        })
+        .max()
+        .unwrap_or(Origin::Unknown)
+}
+
+fn follow_one(place: Place<'_>, idx: usize, value: &str, steps: usize) -> Origin {
+    let Place { path, code } = place;
+    if value.is_empty() {
         return Origin::Unknown;
     }
-    let root = leading_name(value);
+    let parts = operands(value);
+    let is_joined = parts.len() != 1 || parts[0].0 != value;
+    if is_joined {
+        return parts
+            .iter()
+            .map(|(part, _)| follow(place, idx, part, steps))
+            .max()
+            .unwrap_or(Origin::CannotChangeTheFilter);
+    }
+    if is_harmless_kind(path, value) || is_verified_id(code, idx, value) {
+        return Origin::CannotChangeTheFilter;
+    }
+    if steps == 0 || changes_the_text(code, value) || looks_up_a_list(path, value) {
+        return Origin::Unknown;
+    }
     if names_input(path, value) {
-        return if is_checked_above(code, idx, value) {
+        return if is_checked(code, 0, idx, value) {
             Origin::Unknown
         } else {
             Origin::UserInput
         };
     }
-    let Some(root) = root else {
+    let Some(root) = leading_name(value) else {
         return Origin::Unknown;
     };
-    let Some((at, bound)) = binding_above(code, idx, &root) else {
-        return Origin::Unknown;
+    let (at, bound) = match binding_above(code, idx, &root) {
+        Ok(binding) => binding,
+        Err(NoBinding::Taken(Some((at, list)))) => {
+            // A value of a list is as good as the list, but a check of it is not seen here.
+            let origin = follow(place, at, &list, steps - 1);
+            return if origin == Origin::UserInput && !is_checked(code, at, idx, &root) {
+                origin
+            } else {
+                Origin::Unknown
+            };
+        }
+        Err(_) => return Origin::Unknown,
     };
-    let origin = follow(path, code, at, &bound, steps - 1);
+    let origin = bindings_between(code, at, idx, &root)
+        .into_iter()
+        .map(|(line, bound)| follow(place, line, &bound, steps - 1))
+        .fold(follow(place, at, &bound, steps - 1), Origin::max);
     match origin {
         // Every place that sets the name has to be harmless, and only the name itself is.
         Origin::CannotChangeTheFilter
             if value == root
                 && all_bindings(code, &root).iter().all(|(line, bound)| {
-                    follow(path, code, *line, bound, steps - 1) == Origin::CannotChangeTheFilter
+                    follow(place, *line, bound, steps - 1) == Origin::CannotChangeTheFilter
                 }) =>
         {
             origin
         }
-        Origin::UserInput if !is_checked_above(code, idx, &root) => origin,
+        Origin::UserInput if !is_checked(code, at + 1, idx, &root) => origin,
         _ => Origin::Unknown,
     }
 }
 
-/// A literal, a number, a date or a length: it holds no comma, quote or parenthesis of a user.
-fn is_harmless_kind(value: &str) -> bool {
-    if super::is_literal_segment(value) && !value.contains("${") {
+/// A literal, a number or a date: it holds no comma, quote or parenthesis of a user.
+fn is_harmless_kind(path: &str, value: &str) -> bool {
+    if is_literal(value) {
         return true;
     }
-    let is_one_call = |name: &str| {
-        value
-            .strip_prefix(name)
-            .is_some_and(|rest| rest.starts_with('(') && closes_at_the_end(rest))
+    let numbers: &[&str] = if path.ends_with(".py") {
+        &["int", "float"]
+    } else {
+        &[
+            "Number",
+            "parseInt",
+            "parseFloat",
+            "Number.parseInt",
+            "Math.floor",
+            "Math.round",
+            "Date.now",
+        ]
     };
-    [
-        "Number",
-        "parseInt",
-        "parseFloat",
-        "Number.parseInt",
-        "Math.floor",
-        "Math.round",
-        "int",
-        "float",
-        "Date.now",
-    ]
-    .iter()
-    .any(|name| is_one_call(name))
-        || [".toISOString()", ".isoformat()"]
-            .iter()
-            .any(|end| value.strip_suffix(end).is_some_and(is_one_term))
+    numbers.iter().any(|name| {
+        value.strip_prefix(name).is_some_and(|rest| {
+            rest.starts_with('(') && closing_bracket(rest) == Some(rest.len() - 1)
+        })
+    }) || [".toISOString()", ".isoformat()"]
+        .iter()
+        .any(|end| value.strip_suffix(end).is_some_and(is_one_term))
 }
 
-/// Whether the parenthesis that opens `s` closes at its end.
-fn closes_at_the_end(s: &str) -> bool {
-    let mut depth = 0i32;
-    for (at, c) in s.char_indices() {
-        match c {
-            '(' => depth += 1,
-            ')' => {
-                depth -= 1;
-                if depth == 0 {
-                    return at + 1 == s.len();
-                }
-            }
-            _ => {}
-        }
-    }
-    false
-}
-
-/// Whether `s` has no operator outside parentheses (`q || new Date()` has one).
+/// Whether `s` has no operator outside brackets.
 fn is_one_term(s: &str) -> bool {
-    let mut depth = 0i32;
     let bare = s.strip_prefix("new ").unwrap_or(s);
-    !bare.chars().any(|c| {
+    let mut depth = 0i32;
+    !code_chars(bare).into_iter().any(|(_, c)| {
         match c {
             '(' | '[' => depth += 1,
             ')' | ']' => depth -= 1,
             _ => {}
         }
-        depth == 0 && matches!(c, ' ' | '|' | '?' | '+')
+        depth == 0 && !(is_name(c) || matches!(c, '.' | ')' | ']' | '!'))
     })
 }
 
 /// `user.id`, `data.user.id` or `claims.sub` of a session that this file reads in a verified way.
-fn is_verified_id(code: &[String], value: &str) -> bool {
+fn is_verified_id(code: &[String], idx: usize, value: &str) -> bool {
     let plain = value.replace(['?', '!'], "");
     let is_id = plain.ends_with(".id") || plain.ends_with(".sub");
     if !is_id || !plain.chars().all(|c| is_name(c) || c == '.') {
         return false;
     }
-    let Some(root) = leading_name(&plain) else {
-        return false;
+    let is_set_by = |line: usize, name: &str, reads: &dyn Fn(usize, &str) -> bool| {
+        binding_above(code, line, name).is_ok()
+            && all_bindings(code, name)
+                .iter()
+                .all(|(line, bound)| reads(*line, bound))
     };
-    let bindings = all_bindings(code, &root);
-    !bindings.is_empty()
-        && bindings.iter().all(|(_, bound)| {
-            VERIFIED_SESSION.iter().any(|read| bound.contains(read))
+    leading_name(&plain).is_some_and(|root| {
+        is_set_by(idx, &root, &|line, bound| {
+            reads_the_session(bound)
                 || leading_name(bound).is_some_and(|from| {
                     from != root
-                        && bound.trim_end_matches(';').ends_with(".user")
-                        && !all_bindings(code, &from).is_empty()
-                        && all_bindings(code, &from)
-                            .iter()
-                            .all(|(_, b)| VERIFIED_SESSION.iter().any(|read| b.contains(read)))
+                        && is_one_term(bound)
+                        && bound.ends_with(".user")
+                        && is_set_by(line, &from, &|_, b| reads_the_session(b))
                 })
         })
+    })
 }
 
+/// Whether `bound` is a verified read of the session and nothing else.
+fn reads_the_session(bound: &str) -> bool {
+    let read = bound.trim_start_matches('(').trim_start();
+    let read = read.strip_prefix("await ").unwrap_or(read);
+    let read = read.trim_start_matches('(');
+    VERIFIED_SESSION.iter().any(|call| {
+        read.find(call).is_some_and(|at| {
+            let open = at + call.len() - 1;
+            let tail = closing_bracket(&read[open..]).map(|end| &read[open + end + 1..]);
+            let is_path = |s: &str| s.chars().all(|c| is_name(c) || ".?!)".contains(c));
+            is_path(&read[..at]) && tail.is_some_and(is_path)
+        })
+    })
+}
+
+/// Whether `value` is one text with its quotes and backslashes escaped.
 fn escapes_quotes(value: &str) -> bool {
     let compact = value.replace(' ', "");
     [
@@ -272,25 +318,45 @@ fn escapes_quotes(value: &str) -> bool {
         r#".replace(/([\\"])/g,"#,
     ]
     .iter()
-    .any(|form| compact.contains(form) && compact.contains(r"\\"))
+    .filter_map(|form| compact.split_once(form))
+    .any(|(text, to)| {
+        let to = to.trim_end_matches(')').trim_matches(['\'', '"']);
+        is_one_term(text) && matches!(to, r"\\$&" | r"\\$1")
+    })
 }
 
-/// Whether an LDAP library's escape function makes the value. One written in the same file is
-/// not judged here.
+/// Whether the escape function of an LDAP package makes the value: the file imports its name from
+/// a package whose name says LDAP. A function of the app's own is not judged here.
 fn is_escaped_by_a_library(code: &[String], value: &str) -> bool {
     let Some(open) = value.find(['(', '`']) else {
         return false;
     };
     let name = &value[..open];
-    let last = name.rsplit('.').next().unwrap_or(name);
-    let closes = value[open..].starts_with('`') || closes_at_the_end(&value[open..]);
-    closes
+    let is_whole = if value[open..].starts_with('`') {
+        super::text::is_template(&value[open..])
+    } else {
+        closing_bracket(&value[open..]) == Some(value.len() - open - 1)
+    };
+    let root = name.split('.').next().unwrap_or(name);
+    is_whole
         && name.chars().all(|c| is_name(c) || c == '.')
         && name.to_lowercase().contains("escape")
-        && !code.iter().any(|line| {
-            (line.contains("function ") || line.contains("def ") || line.contains("=>"))
-                && has_word(line, last)
+        && code.iter().any(|line| {
+            let from = line
+                .split(['\'', '"'])
+                .nth(1)
+                .or_else(|| line.trim_start().strip_prefix("from ")?.split(' ').next());
+            has_word(line, root)
+                && (line.contains("import") || line.contains("require("))
+                && from.is_some_and(|p| p.contains("ldap") && !p.starts_with(['.', '/', '@', '~']))
         })
+}
+
+/// `COLUMNS[req.query.sort]` gives what the list holds, not what the request does.
+fn looks_up_a_list(path: &str, value: &str) -> bool {
+    value.split_once('[').is_some_and(|(list, _)| {
+        !list.is_empty() && list.chars().all(|c| is_name(c) || c == '.') && !names_input(path, list)
+    })
 }
 
 fn names_input(path: &str, value: &str) -> bool {
@@ -304,128 +370,84 @@ fn names_input(path: &str, value: &str) -> bool {
 }
 
 /// Whether the value goes through a call that may check or clean it.
-fn changes_the_text(value: &str) -> bool {
-    let mut from = 0;
-    while let Some(at) = value[from..].find('(').map(|p| from + p) {
-        let name: String = value[..at]
-            .chars()
-            .rev()
-            .take_while(|c| is_name(*c))
-            .collect::<Vec<_>>()
-            .into_iter()
-            .rev()
-            .collect();
-        // `schema.parse(` checks, `JSON.parse(` does not.
-        let is_schema = name == "parse" && !value[..at].ends_with("JSON.parse");
-        if is_schema || (!name.is_empty() && !KEEPS_THE_TEXT.contains(&name.as_str())) {
-            return true;
+fn changes_the_text(code: &[String], value: &str) -> bool {
+    calls_in(value).iter().any(|name| {
+        if REPLACES.contains(&name.as_str()) {
+            return takes_out_separators(value);
         }
-        from = at + 1;
-    }
-    false
+        !keeps_the_text(name) && !is_own_plain_function(code, name)
+    })
 }
 
-/// Whether a line above, up to [`LINES_ABOVE`], checks `name`.
-fn is_checked_above(code: &[String], idx: usize, name: &str) -> bool {
-    code[idx.saturating_sub(LINES_ABOVE)..idx]
+const REPLACES: &[&str] = &["replace", "replaceAll", "sub"];
+
+/// Whether the replacements in `value` leave no comma and no bracket: they take these out, or
+/// everything but a list of characters.
+fn takes_out_separators(value: &str) -> bool {
+    let patterns: String = REPLACES
         .iter()
-        .any(|line| {
-            let lower = line.to_lowercase();
-            line.contains(name)
-                && (CHECKS.iter().any(|check| line.contains(check))
-                    || ["valid", "isuuid", "assert", "check", "sanitize"]
-                        .iter()
-                        .any(|word| lower.contains(word)))
+        .flat_map(|name| value.match_indices(name).map(|(at, name)| at + name.len()))
+        .filter_map(|end| value[end..].strip_prefix('('))
+        .map(|rest| {
+            let first = split_top_level(rest, ',').into_iter().next();
+            first.unwrap_or_default()
         })
+        .collect();
+    patterns.contains("[^")
+        || patterns.contains("\\W")
+        || (patterns.contains(',') && patterns.contains(')'))
 }
 
-/// The nearest line above that sets `name` where line `idx` can see it, with what it is set to.
-fn binding_above(code: &[String], idx: usize, name: &str) -> Option<(usize, String)> {
-    let mut indent = indent_of(&code[idx]);
-    for at in (0..idx).rev() {
-        let line = &code[at];
-        if line.trim().is_empty() {
-            continue;
-        }
-        let own = indent_of(line);
-        if own <= indent {
-            if let Some(bound) = bound_value(line, name) {
-                return Some((at, state_input(code, line, &bound)));
-            }
-            // The head of the enclosing function takes it as a parameter.
-            let opens = own < indent;
-            let is_head = line.contains("function")
-                || line.contains("=>")
-                || line.contains("def ")
-                || line.trim_end().ends_with(") {");
-            if opens && is_head && has_word(line, name) {
-                return None;
-            }
-            indent = own;
-        }
-    }
-    None
-}
-
-/// `[search, setSearch] = useState('')` holds what a form field gives to `setSearch`.
-fn state_input(code: &[String], line: &str, bound: &str) -> String {
-    if !bound.trim_start().starts_with("useState") {
-        return bound.to_string();
-    }
-    let setter = line
-        .split_once(',')
-        .and_then(|(_, rest)| rest.split_once(']'))
-        .map(|(setter, _)| setter.trim())
-        .filter(|setter| !setter.is_empty());
-    let takes_a_field = setter.is_some_and(|setter| {
-        code.iter().any(|l| {
-            l.contains(&format!("{setter}(")) && l.contains("arget.value")
-                || l.contains(&format!("onChangeText={{{setter}}}"))
+/// The names of the calls in `text`; `JSON.parse` keeps its first part, a schema's `parse` is
+/// `.parse`.
+fn calls_in(text: &str) -> Vec<String> {
+    text.match_indices('(')
+        .filter_map(|(at, _)| {
+            let start = text[..at]
+                .char_indices()
+                .rev()
+                .take_while(|(_, c)| is_name(*c))
+                .last()
+                .map(|(i, _)| i)?;
+            let name = &text[start..at];
+            Some(if name != "parse" {
+                name.to_string()
+            } else if text[..start].ends_with("JSON.") {
+                "JSON.parse".to_string()
+            } else {
+                ".parse".to_string()
+            })
         })
-    });
-    if takes_a_field {
-        "event.target.value".to_string()
-    } else {
-        String::new()
-    }
-}
-
-fn all_bindings(code: &[String], name: &str) -> Vec<(usize, String)> {
-    code.iter()
-        .enumerate()
-        .filter_map(|(at, line)| Some((at, bound_value(line, name)?)))
         .collect()
 }
 
-/// What `line` sets `name` to: `name = x`, `const { name } = x`, `const [name] = x`.
-fn bound_value(line: &str, name: &str) -> Option<String> {
-    let mut from = 0;
-    let at = loop {
-        let at = from + line[from..].find('=')?;
-        let next = line[at + 1..].chars().next();
-        let previous = line[..at].chars().next_back();
-        let is_plain = !matches!(next, Some('=' | '>'))
-            && !matches!(
-                previous,
-                Some('=' | '!' | '<' | '>' | '+' | '-' | '|' | '&' | '?')
-            );
-        if is_plain {
-            break at;
-        }
-        from = at + 1;
-        if matches!(next, Some('=')) {
-            from += 1;
-        }
+fn keeps_the_text(name: &str) -> bool {
+    name == "JSON.parse" || KEEPS_THE_TEXT.contains(&name)
+}
+
+/// Whether this file writes the function `name` and nothing in it could clean a text: it calls
+/// nothing but what keeps the text.
+fn is_own_plain_function(code: &[String], name: &str) -> bool {
+    let is_head = |line: &str| {
+        let line = line.trim_start().trim_start_matches("export ");
+        let line = line.trim_start_matches("async ");
+        [format!("function {name}("), format!("def {name}(")]
+            .iter()
+            .any(|head| line.starts_with(head))
+            || (line.contains("=>") && bound_value(line, name).is_some())
     };
-    let left = line[..at].trim();
-    if left.contains('(') && !left.contains(['{', '[']) || !has_word(left, name) {
-        return None;
-    }
-    // `obj.name = x` sets a property, and `name: Type = x` the name.
-    if left.contains(&format!(".{name}")) {
-        return None;
-    }
-    Some(line[at + 1..].trim().trim_end_matches(';').to_string())
+    let Some(at) = code.iter().position(|line| is_head(line)) else {
+        return false;
+    };
+    let own = indent_of(&code[at]);
+    let body = code[at + 1..]
+        .iter()
+        .take_while(|line| line.trim().is_empty() || indent_of(line) > own);
+    std::iter::once(&code[at])
+        .chain(body)
+        .flat_map(|line| calls_in(line))
+        .all(|call| call == name || keeps_the_text(&call) || matches!(&*call, "return" | "if"))
+        && !code[at].contains(" in ")
 }
 
 /// The name an expression starts with, past `await`, `(` and `new`.
@@ -441,22 +463,7 @@ fn leading_name(value: &str) -> Option<String> {
     (!name.is_empty() && !name.starts_with(|c: char| c.is_ascii_digit())).then_some(name)
 }
 
-fn indent_of(line: &str) -> usize {
-    line.len() - line.trim_start().len()
-}
-
-fn is_name(c: char) -> bool {
-    c.is_alphanumeric() || matches!(c, '_' | '$')
-}
-
 fn find_from_word_start(text: &str, word: &str) -> bool {
     text.match_indices(word)
         .any(|(at, _)| !text[..at].chars().next_back().is_some_and(is_name))
-}
-
-fn has_word(text: &str, word: &str) -> bool {
-    text.match_indices(word).any(|(at, _)| {
-        !text[..at].chars().next_back().is_some_and(is_name)
-            && !text[at + word.len()..].chars().next().is_some_and(is_name)
-    })
 }

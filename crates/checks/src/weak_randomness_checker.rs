@@ -26,13 +26,13 @@
 //!
 //! # Accused or held for a person ([`verdict`])
 //!
-//! The rule text calls a random or time value that opens nothing correct, and a value whose use
-//! the code does not show "not determined". So a name that says what the value is (a token, a
-//! password, a one-time code) is a defect, a name that does not (a session, a nonce, tokens of a
-//! language model) is held, and a time that is only stored, compared or put into a signed token
-//! is correct. A value that also holds secure random data is correct too. A place like that is
-//! still held, with a message that says why the text calls it correct, wherever any name around
-//! the call sounds like access ([`wide`]).
+//! A name that says what the value is (a token, a password, a one-time code), or a function whose
+//! name says so, is a defect. A session id, a nonce or a link id is one where the file also shows
+//! what it opens: a cookie, a header, a sign-in. Without that it is held, for the file leaves it
+//! open. A place is called correct only when the line shows the whole reason: a time or a number
+//! that is compared, a delay, a time kept as a date, a secure source. A name alone is never such
+//! a reason, so every other place whose names sound like access is held with an open question
+//! ([`wide`]).
 //!
 //! # Severity
 //!
@@ -55,7 +55,7 @@
 use crate::arch_checker::{
     ArchChecker, ArchViolation, RepoView, ViolationGrade, SEVERITY_HIGH, SEVERITY_MEDIUM,
 };
-use wide::Correct;
+use verdict::{Call, Correct, Verdict};
 
 mod credential;
 mod verdict;
@@ -93,7 +93,7 @@ const SKIP_PATH_FRAGMENTS: &[&str] = &[
 /// identifier (`errand(`, `grandTotal(`), and for `time.time(` which would otherwise match
 /// inside Python's unrelated `datetime.time(` constructor; the longer, already-distinctive
 /// needles (`Math.random(`, `random.random(`) don't strictly need it, but it costs nothing to
-/// apply uniformly (see [`find_prng_call`]).
+/// apply uniformly (see [`weak_calls`]).
 ///
 /// The timestamp/pid entries (`Date.now(`, `performance.now(`, `new Date().getTime(`,
 /// `time.time(`, `os.getpid(`) are not PRNGs at all — they're even MORE predictable, since
@@ -165,49 +165,81 @@ fn violations_in_file(path: &str, content: &str) -> Vec<ArchViolation> {
         stripped.push(code);
     }
 
-    stripped
-        .iter()
-        .enumerate()
-        .filter_map(|(idx, code)| {
-            let (needle, at) = find_prng_call(code)?;
-            let secure =
-                is_secure_rand(code, at) || draws_from_a_secure_module(&stripped, idx, needle);
-            let judged = if secure {
-                None
-            } else {
-                verdict::judge(&lines, &stripped, idx, needle, at)
-            };
-            let (named, severity, grade, message) = match judged {
-                Some((named, verdict)) => {
-                    let message = if verdict.grade == ViolationGrade::Review {
-                        held_message_for(needle, &named)
-                    } else {
-                        message_for(needle, &named, verdict.severity)
+    let lower = stripped.join("\n").to_lowercase();
+    (0..lines.len())
+        .filter_map(|idx| {
+            // One row for a line, for the worst of its weak calls.
+            let mut rows = weak_calls(&stripped[idx])
+                .into_iter()
+                .filter_map(|(needle, at)| {
+                    let call = Call {
+                        lines: &lines,
+                        stripped: &stripped,
+                        lower: &lower,
+                        idx,
+                        needle,
+                        at,
                     };
-                    (named, verdict.severity, verdict.grade, message)
-                }
-                None => {
-                    let named = wide::sounding_name(&lines, &stripped, idx, at)?;
-                    let message =
-                        correct_message_for(needle, &named, Correct::of(needle, code, at, secure));
-                    (named, SEVERITY_MEDIUM, ViolationGrade::Review, message)
-                }
+                    row_for(path, &call)
+                })
+                .collect::<Vec<_>>();
+            let rank = |v: &ArchViolation| {
+                (
+                    v.grade == ViolationGrade::Defect,
+                    v.severity == SEVERITY_HIGH,
+                )
             };
-            Some(ArchViolation {
-                grade,
-                rule_id: RULE_WEAK_TOKEN_RANDOMNESS.to_string(),
-                file: path.to_string(),
-                line: idx + 1,
-                object: Some(named),
-                severity,
-                message,
-            })
+            rows.sort_by_key(|v| std::cmp::Reverse(rank(v)));
+            rows.into_iter().next()
         })
         .collect()
 }
 
+fn row_for(path: &str, call: &Call<'_>) -> Option<ArchViolation> {
+    let Call {
+        needle, at, idx, ..
+    } = *call;
+    let secure = is_secure_rand(&call.stripped[idx], at)
+        || draws_from_a_secure_module(call.stripped, idx, needle);
+    let verdict = if secure {
+        Verdict::Correct(Correct::SecureSource)
+    } else {
+        verdict::judge(call)
+    };
+    let sounding = || wide::sounding_name(call.lines, call.stripped, idx, at);
+    let (named, severity, grade, message) = match verdict {
+        Verdict::Defect { name, severity } => {
+            let message = message_for(needle, &name, severity);
+            (name, severity, ViolationGrade::Defect, message)
+        }
+        Verdict::Open { name, severity } => {
+            let message = held_message_for(needle, &name);
+            (name, severity, ViolationGrade::Review, message)
+        }
+        Verdict::Correct(why) => {
+            let name = sounding()?;
+            let message = correct_message_for(needle, &name, why);
+            (name, SEVERITY_MEDIUM, ViolationGrade::Review, message)
+        }
+        Verdict::Nothing => {
+            let name = sounding()?;
+            let message = held_message_for(needle, &name);
+            (name, SEVERITY_MEDIUM, ViolationGrade::Review, message)
+        }
+    };
+    Some(ArchViolation {
+        grade,
+        rule_id: RULE_WEAK_TOKEN_RANDOMNESS.to_string(),
+        file: path.to_string(),
+        line: idx + 1,
+        object: Some(named),
+        severity,
+        message,
+    })
+}
+
 /// Whether Python's `random` is a secure generator here: the file binds the name to a
-/// `SystemRandom` at module level above the call and never imports the module again after that.
+/// `SystemRandom` at module level above the call and never imports the module or sets the name again after that.
 fn draws_from_a_secure_module(stripped: &[String], idx: usize, needle: &str) -> bool {
     if !needle.starts_with("random.") {
         return false;
@@ -223,14 +255,18 @@ fn draws_from_a_secure_module(stripped: &[String], idx: usize, needle: &str) -> 
         .rposition(|line| is_secure(line))
         .is_some_and(|at| {
             !stripped[at + 1..].iter().any(|line| {
-                find_word(line, "import").is_some() && find_word(line, "random").is_some()
+                find_word(line, "random").is_some_and(|word| {
+                    let rest = line[word + "random".len()..].trim_start();
+                    find_word(line, "import").is_some()
+                        || (rest.starts_with('=') && !rest.starts_with("=="))
+                })
             })
         })
 }
 
 /// Whether `text` contains `word` as a standalone identifier occurrence — the character
 /// immediately before and after the match must not be an identifier character (letter/digit/
-/// `_`/`$`) — mirroring [`find_prng_call`]'s own boundary discipline so `raw` doesn't match
+/// `_`/`$`) — mirroring [`weak_calls`]'s own boundary discipline so `raw` doesn't match
 /// inside `rawToken` or `drawnValue`. Returns the BYTE offset of the first such occurrence.
 fn find_word(text: &str, word: &str) -> Option<usize> {
     if word.is_empty() {
@@ -328,18 +364,18 @@ fn message_for(needle: &str, identifier: &str, severity: &'static str) -> String
     )
 }
 
-/// Find the first PRNG call-shape in `code`, returning the matched needle and its BYTE offset.
-/// `rand(` is boundary-checked (the char immediately before the match must not be an identifier
-/// character) so it never fires inside a longer identifier like `errand(` or `grandTotal(`; the
-/// other needles are distinctive enough not to need it, but the check is harmless for them too.
-/// Ruby's `SecureRandom.rand(` is returned only when the line holds no weak call.
-fn find_prng_call(code: &str) -> Option<(&'static str, usize)> {
+/// The weak calls in `code`: the matched needle and its BYTE offset, in the order they stand.
+/// Each is boundary-checked (the char immediately before the match must not be an identifier
+/// character), so `rand(` never fires inside a longer identifier like `errand(` or `grandTotal(`.
+fn weak_calls(code: &str) -> Vec<(&'static str, usize)> {
     let is_ident_char = |c: char| c.is_alphanumeric() || c == '_' || c == '$';
-    PRNG_NEEDLES
+    let mut calls: Vec<_> = PRNG_NEEDLES
         .iter()
         .flat_map(|needle| code.match_indices(needle).map(move |(at, _)| (*needle, at)))
         .filter(|(_, at)| !code[..*at].chars().next_back().is_some_and(is_ident_char))
-        .min_by_key(|(_, at)| (is_secure_rand(code, *at), *at))
+        .collect();
+    calls.sort_by_key(|(_, at)| *at);
+    calls
 }
 
 /// Whether the call at byte `at` is Ruby's `SecureRandom.rand(`, a secure source.
@@ -402,11 +438,38 @@ fn assignment_target(before: &str) -> Option<String> {
             if prev == Some(':') || next == Some(':') {
                 continue;
             }
+            // `c ? a : x` chooses a value; its target stands further left.
+            let is_choice = chooses(&chars[..i]);
+            if is_choice {
+                continue;
+            }
             let head: String = chars[..i].iter().collect();
             return last_identifier(&head);
         }
     }
     None
+}
+
+/// Whether a `:` after `chars` belongs to a `c ? a : b` and to no key or type.
+fn chooses(chars: &[char]) -> bool {
+    let mut depth = 0i32;
+    for (i, c) in chars.iter().enumerate().rev() {
+        match c {
+            ')' | ']' | '}' => depth += 1,
+            '(' | '[' | '{' if depth == 0 => return false,
+            '(' | '[' | '{' => depth -= 1,
+            '=' | ',' | ';' if depth == 0 => return false,
+            '?' if depth == 0 => {
+                let is_other = matches!(chars.get(i + 1), None | Some('.' | '?'))
+                    || (i > 0 && chars[i - 1] == '?');
+                if !is_other {
+                    return true;
+                }
+            }
+            _ => {}
+        }
+    }
+    false
 }
 
 /// The identifier immediately before the nearest UNMATCHED `(` scanning backward through
@@ -567,5 +630,7 @@ fn strip_comments(line: &str, mut in_block_comment: bool, hash_comments: bool) -
 
 #[cfg(test)]
 mod correct_code_tests;
+#[cfg(test)]
+mod hostile_tests;
 #[cfg(test)]
 mod tests;

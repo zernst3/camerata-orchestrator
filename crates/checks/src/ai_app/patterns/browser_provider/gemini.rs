@@ -60,7 +60,7 @@
 use std::collections::BTreeSet;
 use std::ops::Range;
 
-use super::key_origin::{is_app_key, keyless_client_of_own_server};
+use super::key_origin::{is_app_key, keyless_client_of_own_server, names_an_own_base};
 use super::shapes::trimmed;
 use super::{
     held, key_reads_public_env, not_assessed, option_values, own_server_message,
@@ -109,7 +109,7 @@ struct Client {
     line: usize,
     class: &'static str,
     key: Key,
-    /// The options name a base URL, so a literal key may be a stand-in.
+    /// The options name a base URL that is no provider's.
     names_a_base: bool,
 }
 
@@ -198,7 +198,7 @@ fn clients(view: &CodeView<'_>) -> Vec<Client> {
         let close = view.closing_paren(open).unwrap_or(code.len() - 1);
         let args = open..close + 1;
         let options = trimmed(view, first_argument(view, &args));
-        let names_a_base = view.identifiers_in(args.clone()).contains(&"baseUrl");
+        let names_a_base = names_an_own_base(view, args.clone());
         let key = if unbound {
             Key::NotShown
         } else if class == GENAI_CLIENT && keyless_client_of_own_server(view, options) {

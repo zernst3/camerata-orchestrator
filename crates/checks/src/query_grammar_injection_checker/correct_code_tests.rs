@@ -2,7 +2,6 @@
 //! string is still a defect.
 
 use super::*;
-use crate::arch_checker::SEVERITY_MEDIUM;
 
 fn rows(path: &str, content: &str) -> Vec<ArchViolation> {
     let files = vec![(path.to_string(), content.to_string())];
@@ -46,7 +45,7 @@ fn values_that_cannot_change_the_filter_are_held_as_correct() {
             // Double quotes with quotes and backslashes escaped.
             ("a.ts", "q.or(`name.eq.\"${req.query.q.replace(/[\\\\\"]/g, '\\\\$&')}\"`);\n"),
             // The escape function of an LDAP library.
-            ("a.js", "client.search(base, { filter: `(uid=${ldapEscape.filterValue(req.body.user)})` }, cb);\n"),
+            ("a.js", "import ldapEscape from 'ldap-escape';\nclient.search(base, { filter: `(uid=${ldapEscape.filterValue(req.body.user)})` }, cb);\n"),
         ],
     );
 }
@@ -147,12 +146,11 @@ fn an_escape_that_may_not_escape_is_never_silent() {
 }
 
 #[test]
-fn the_severity_follows_what_the_condition_reaches() {
-    let hit = "q.or(`name.ilike.%${req.query.q}%`);\n";
-    assert_eq!(rows("a.ts", hit)[0].severity, SEVERITY_MEDIUM);
-    let service =
-        format!("const q = createClient(URL, process.env.SUPABASE_SERVICE_ROLE_KEY);\n{hit}");
-    assert_eq!(rows("a.ts", &service)[0].severity, SEVERITY_HIGH);
-    let token = "q.or(`reset_token.eq.${req.query.t}`);\n";
-    assert_eq!(rows("a.ts", token)[0].severity, SEVERITY_HIGH);
+fn every_row_is_high_because_one_file_does_not_show_what_limits_the_rows() {
+    for hit in [
+        "q.or(`name.ilike.%${req.query.q}%`);\n",
+        "q.or(`reset_token.eq.${req.query.t}`);\n",
+    ] {
+        assert_eq!(rows("a.ts", hit)[0].severity, SEVERITY_HIGH);
+    }
 }

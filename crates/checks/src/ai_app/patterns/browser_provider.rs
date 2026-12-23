@@ -869,6 +869,7 @@ fn held(path: &str, line: usize, message: String) -> ArchViolation {
 
 mod gemini;
 mod key_origin;
+mod key_sources;
 mod shapes;
 mod switch;
 
@@ -876,6 +877,8 @@ mod switch;
 mod budget_tests;
 #[cfg(test)]
 mod destination_tests;
+#[cfg(test)]
+mod hostile_key_tests;
 #[cfg(test)]
 mod key_origin_tests;
 #[cfg(test)]
