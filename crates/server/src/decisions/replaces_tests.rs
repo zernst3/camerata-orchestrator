@@ -143,6 +143,98 @@ async fn moved_after_a_decision(
     (old_key, new_key, earlier.decision.id, second)
 }
 
+/// #1713: a decision names the one its screen last saw. When the row was decided again since, it is
+/// refused and the newer decision stands, whatever the order in which the two arrive.
+#[test]
+fn a_decision_from_an_out_of_date_screen_never_replaces_a_newer_one() {
+    let store = DecisionStore::new();
+    let from_a_screen_that_saw = |seen: &str, state, reason: &str| NewDecisionReq {
+        seen_decision: Some(seen.to_string()),
+        ..site_req("row", state, reason)
+    };
+    let late = from_a_screen_that_saw("", DecisionState::Confirmed, "");
+
+    let first = store
+        .record_site(
+            "p",
+            &from_a_screen_that_saw("", DecisionState::FalsePositive, "called by reflection"),
+            ctx("run-1"),
+        )
+        .expect("nothing was decided and nothing was seen");
+    let refused = store.record_site("p", &late, ctx("run-1"));
+    assert!(
+        matches!(refused, Err(DecisionStoreError::DecisionChanged)),
+        "{refused:?}"
+    );
+    assert_eq!(store.active("p"), std::slice::from_ref(&first));
+
+    // A screen that read the row again may change its mind, and taking the row back leaves a
+    // screen that saw the decision out of date too.
+    let second = store
+        .record_site(
+            "p",
+            &from_a_screen_that_saw(&first.id, DecisionState::Confirmed, ""),
+            ctx("run-1"),
+        )
+        .expect("the screen saw the live decision");
+    store
+        .revoke("p", &second.id, "2026-12-22T10:00:00Z")
+        .unwrap();
+    store
+        .revoke("p", &first.id, "2026-12-22T10:00:00Z")
+        .unwrap();
+    let refused = store.record_site(
+        "p",
+        &from_a_screen_that_saw(&second.id, DecisionState::Confirmed, ""),
+        ctx("run-1"),
+    );
+    assert!(matches!(refused, Err(DecisionStoreError::DecisionChanged)));
+    assert!(store.active("p").is_empty());
+}
+
+/// #1713: taking back the decision on a merged row leaves the merge under it in force. The next
+/// decision names the merge as what its screen saw, and is stored.
+#[test]
+fn a_decision_after_an_undo_is_made_over_the_merge_that_is_in_force_again() {
+    let store = DecisionStore::new();
+    let on_the_row = |seen: &str, state| NewDecisionReq {
+        seen_decision: Some(seen.to_string()),
+        ..site_req("row", state, "same cause")
+    };
+    let record = |req: &NewDecisionReq| store.record_site("p", req, ctx("run-1"));
+    let merge = record(&on_the_row(
+        "",
+        DecisionState::MergedInto("target".to_string()),
+    ))
+    .unwrap();
+    let confirmed = record(&on_the_row(&merge.id, DecisionState::Confirmed)).unwrap();
+    store
+        .revoke("p", &confirmed.id, "2026-12-22T10:00:00Z")
+        .unwrap();
+    assert_eq!(store.active("p"), std::slice::from_ref(&merge));
+
+    let blind = record(&on_the_row("", DecisionState::FalsePositive));
+    assert!(matches!(blind, Err(DecisionStoreError::DecisionChanged)));
+    let next = record(&on_the_row(&merge.id, DecisionState::FalsePositive)).unwrap();
+    assert_eq!(store.active("p"), [merge, next]);
+}
+
+/// The server stored a decision and its answer was lost, so the screen sends it again: the record
+/// that is there is the answer, and there is one record.
+#[test]
+fn a_decision_sent_again_after_a_lost_answer_is_stored_once() {
+    let store = DecisionStore::new();
+    let sent = NewDecisionReq {
+        seen_decision: Some(String::new()),
+        decided_at: "2026-12-22T09:00:00Z".to_string(),
+        ..site_req("row", DecisionState::Ignored, "client accepts it")
+    };
+    let first = store.record_site("p", &sent, ctx("run-1")).unwrap();
+    let again = store.record_site("p", &sent, ctx("run-1")).unwrap();
+    assert_eq!(first, again);
+    assert_eq!(store.list("p").len(), 1);
+}
+
 async fn standings(app: &axum::Router, pid: &str) -> DecisionsResp {
     let (_, body) = call(app, "GET", &format!("/api/projects/{pid}/decisions"), None).await;
     serde_json::from_value(body).unwrap()

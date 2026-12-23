@@ -75,6 +75,9 @@ pub(super) use camerata_ui_core::triage::{deviation_groups, rule_group_label, De
 
 pub(super) use camerata_ui_core::triage::{finding_location_label, repo_counts_line};
 
+// Who made a finding: a deterministic check, a preview linter or the model.
+use camerata_ui_core::viewer_find::Authority;
+
 // Pass 2 step 4 (THE DOCKED DETAIL PANE, design §2 + the owner's Q5 ruling in §13). All pure
 // and all in core: the row cursor that arrow keys drive, the SCOPED key handler (the whole of
 // Q5's "only fire while the detail pane holds focus" clause lives in `pane_command`), and the
@@ -103,6 +106,7 @@ pub(super) use camerata_ui_core::adopt::{
 mod audit_calls;
 mod banners_panels;
 mod cost_panel;
+mod decision_desk;
 mod detected_stacks;
 mod exports;
 mod findings_table;
@@ -113,6 +117,7 @@ mod onboard;
 #[cfg(test)]
 mod one_figure_tests;
 mod preflight_panel;
+mod queue_reread;
 mod queue_table;
 mod reinstall_button;
 mod repo_health;
@@ -127,6 +132,7 @@ mod wire;
 pub use audit_calls::*;
 pub use banners_panels::*;
 pub use cost_panel::*;
+pub(in crate::cockpit) use decision_desk::*;
 pub(crate) use detected_stacks::*;
 pub use exports::*;
 pub use findings_table::*;
@@ -156,6 +162,15 @@ mod export_panel_inspection_tests;
 mod held_rows_tests;
 #[cfg(test)]
 mod reinstall_button_tests;
+
+/// The Queue and the decision store agree: a decision made in Review reaches the Queue, so a group
+/// action there never writes over it, and one the store did not take is said and sent again.
+#[cfg(test)]
+mod decision_store_agreement_tests;
+
+/// Leaving the Inspection screen and coming back keeps the repositories that were picked.
+#[cfg(test)]
+mod picked_repos_tests;
 
 /// #1007: the Queue table's bulk decisions say how many rows replaced an earlier decision.
 #[cfg(test)]
