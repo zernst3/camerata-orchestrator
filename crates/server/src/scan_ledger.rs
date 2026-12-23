@@ -722,6 +722,13 @@ pub struct ScanLedger {
     /// existed; an empty list means that every rule ran with its default.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     rule_options: Option<Vec<crate::run_options::RunOption>>,
+    /// The rules this inspection left out because their language was switched off (#1787). None
+    /// for a ledger written before there was a switch, which left nothing out.
+    #[serde(
+        default,
+        skip_serializing_if = "crate::parked_rules::ParkedRules::is_none"
+    )]
+    parked_rules: crate::parked_rules::ParkedRules,
     /// Set when this ledger came from a rerun of a saved run's deterministic stages on another
     /// build (#588): the build that made the model work and the build that ran the checks. The
     /// report's "How this was done" names both. `None` for every other run.
@@ -2437,6 +2444,27 @@ impl ScanLedger {
         self.rule_options
             .get_or_insert_with(Vec::new)
             .extend(options);
+    }
+
+    /// Record the rules this inspection leaves out for their language. Overwrites.
+    pub fn record_parked_rules(&mut self, parked: crate::parked_rules::ParkedRules) {
+        self.parked_rules = parked;
+    }
+
+    /// Add selected rules the engine was not handed, as [`Self::record_parked_rules`] records the
+    /// ones it was.
+    pub fn add_parked_rules(
+        &mut self,
+        selected: &[crate::onboard::SelectedRule],
+        corpus: Option<&camerata_rules::RuleSet>,
+    ) {
+        let more = crate::parked_rules::ParkedRules::of_run(selected, corpus);
+        self.parked_rules.not_run.extend(more.not_run);
+    }
+
+    /// The rules this inspection left out for their language.
+    pub fn parked_rules(&self) -> &crate::parked_rules::ParkedRules {
+        &self.parked_rules
     }
 
     /// The options the rules ran with, when the run recorded them.

@@ -231,7 +231,10 @@ pub(in crate::cockpit) fn RulesView() -> Element {
                     let p_t1 = p_owned.clone();
                     let p_t2 = p_owned.clone();
                     let corpus_t1 = corpus.clone();
-                    let corpus_t2 = corpus.clone();
+                    // Only what can be added: a rule of a language that is off is not offered (#1787).
+                    let parking = crate::features::language_parking();
+                    let corpus_t2 = rules_offered(&corpus, &parking);
+                    let languages_off = rules_not_offered(&parking);
                     rsx! {
                         // The modal host is rendered at this subtree root (outside the chorale
                         // tables) to avoid the ghost-click-eater bug. option_picked persists
@@ -273,7 +276,7 @@ pub(in crate::cockpit) fn RulesView() -> Element {
                             // modal show a stub for every rule. Keying on `corpus.len()`
                             // remounts the table the moment the corpus resolves, re-minting the
                             // rows with their real corpus join. (Table 2's key already does this.)
-                            let t1_key = format!("pt-{}-{}-{}-{}-{}-{}", refresh(), p_owned.ruleset.selections.len(), p_owned.ruleset.cross_repo.len(), p_owned.ruleset.process.len(), corpus.len(), repo_filter());
+                            let t1_key = format!("pt-{}-{}-{}-{}-{}-{}-{}", refresh(), p_owned.ruleset.selections.len(), p_owned.ruleset.cross_repo.len(), p_owned.ruleset.process.len(), corpus.len(), repo_filter(), parking.languages().len());
                             rsx! {
                                 div {
                                     key: "{t1_key}",
@@ -291,8 +294,11 @@ pub(in crate::cockpit) fn RulesView() -> Element {
                         // Table 2: the full corpus, with "Applied to" and "Add to repo".
                         p { class: "section-label", "All rules (corpus reference)" }
                         p { class: "section-hint", "Every rule in the corpus. \u{201c}Applied to\u{201d} shows which project repos already have it. Use the add-to-repo panel below the table to add a rule to a new repo. Click a rule row to read its full context. Use \u{201c}View in project rules\u{201d} to jump Table 1\u{2019}s filter to a repo." }
+                        if let Some(sentence) = languages_off {
+                            p { class: "section-hint", "{sentence}" }
+                        }
                         {
-                            let t2_key = format!("at-{}-{}", refresh(), corpus.len());
+                            let t2_key = format!("at-{}-{}", refresh(), corpus_t2.len());
                             rsx! {
                                 div {
                                     key: "{t2_key}",
@@ -642,4 +648,28 @@ pub(in crate::cockpit) fn RuleFileProblemBand(
             }
         }
     }
+}
+
+/// The rules of `corpus` the list of all rules offers: none of a language that is off.
+pub(super) fn rules_offered(
+    corpus: &[ProposedRuleView],
+    parking: &crate::features::LanguageParking,
+) -> Vec<ProposedRuleView> {
+    corpus
+        .iter()
+        .filter(|r| parking.language_of(&r.domain).is_none())
+        .cloned()
+        .collect()
+}
+
+/// What the list of all rules says about the languages whose rules it leaves out.
+pub(super) fn rules_not_offered(parking: &crate::features::LanguageParking) -> Option<String> {
+    let names: Vec<&str> = parking.languages().iter().map(|l| l.name).collect();
+    (!names.is_empty()).then(|| {
+        format!(
+            "Not in this list: the rules for {}. They are switched off in inspections, and code in \
+             these languages is read under the general rules only.",
+            names.join(", ")
+        )
+    })
 }

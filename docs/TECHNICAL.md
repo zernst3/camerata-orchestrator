@@ -213,6 +213,27 @@ replaced; disregard it for current code.
 
 Three version 1 steps share code with a part that is off. `POST /api/projects/:id/git/checkout` switches to a branch the checkout lists (any other name is refused, because git reads it as an option or a file) and refuses `create` while `repo_git_writes` is off. Adopting a convention saves the project's ruleset and calls the emit route only while `emit_rules_to_repos` is on. The `INTEGRATION-API-CONTRACT-1` proposal of scope `cross-repo` is not shown in reports, the inspection screen and the Rules screen while `governed_development` is off; the library rule with the same id stays. It is left out of what is drawn and answered only: the saved run, the draft and the ruleset keep it, so a flag never changes saved data. On the command line, `own_part` (`crates/cli/src/main.rs`) names the commands that do a part's work without the server.
 
+### Languages whose own rules are off in inspections (#1787)
+
+An inspection applies the rules written for TypeScript, JavaScript and Python. The ones for .NET (31), Go (33), Java (25), Ruby (20) and Rust (60) are off, 169 in all; the general and security rules still run on such code. The rule files are untouched.
+
+**One decision.** `camerata_api_types::parked_languages` holds the table `SWITCHABLE_LANGUAGES` (library folder, name) and `LanguageParking`, which answers one question: is a rule of this `domain` in a language that is off. A new rule of a listed language needs no change, and a new language is one row. `FeatureFlags::language_parking` reads the setting for the server's routes, `parked_rules::operator_parking` for the command line and `camerata count`. `CAMERATA_FEATURE_PARKED_LANGUAGES=true` switches every language on, `CAMERATA_FEATURE_PARKED_LANGUAGES_<FOLDER>=true` one.
+
+**Carried by the library.** The rule library loaded for an inspection carries the setting (`RuleSet::parked_by`, `RuleSet::parked_language`), so every step that has the library has the answer. Any other loader gets a library with every rule on: the exports, the rule snapshot of a run and `camerata-check`, which checks Camerata's own code.
+
+| Step | What it leaves out |
+|---|---|
+| `propose_rules_from_library` | Proposals |
+| `inspectable_rules_for_scan` | The scan set of the AI review, the checks, the estimate and the ledger |
+| `split_scannable_rules_from` | The preview linters |
+| `parked_rules::drop_tool_findings` | What a tool that runs for another rule reports for a parked one (Semgrep runs its whole rule file) |
+| `rule_fit::allowed_rules` | Filing a made-up rule id under a parked rule |
+| `ScanReportView::without_switched_off_proposals`, the Rules screen | What the app draws from a draft or the library |
+
+**Said in the report.** The run's ledger records `parked_rules`: the languages that were off and the selected rules that were not run. `start_audit_job` adds the project's saved rules of those languages, which the screen no longer sends. `coverage_gaps::general_rules_only` turns the record into the lines of the general rules card, so the PDF, the Not checked sheet and `json/inspection.json` carry the same text. An inspection without the record left nothing out and says what it said.
+
+**Kept.** `draft_rules::complete` treats a proposal of a language that is off as hidden: a saved rule stays and an older draft's tick is saved. `EnginePin::parked_languages` keeps the setting a run started with; a resume, a rerun and `--recheck-saved` use it instead of the current setting.
+
 With rule writing off, the project's ruleset is the only place an adopted rule or a picked option is kept, so `crates/server/src/draft_rules.rs` keeps the onboarding draft and the ruleset together. `follow` puts every change of the saved rules into an open draft (ticks and `chosen`). `complete` folds the draft into the saved rules: a proposed rule is removed only from repositories the draft has ticks for, a rule the draft does not know or does not show stays, and the option is the pick, else the saved one, else the default. A picked option is keyed by the real repository name, the ticks of a one-repository scan by a marker. `RuleSelection` readers take one option per rule, so a rule with different ones per repository is answered with `ok: false` and `conflicts`; nothing is saved and the screen asks. `POST /api/onboard/scan` answers the project's `saved_rules`, and the screen opens with them ticked. `POST /api/projects/:id/reconcile` replaces the saved selections with what the repositories hold only while `emit_rules_to_repos` is on, and only adds otherwise. `git/checkout`, `git/pull` and `checkout` are refused with `409` while an inspection reads the clone, and an inspection does not start while one of them holds the clone (`tree_busy_refusal`): each side registers itself first and then looks for the other.
 
 A pick is saved only when onboarding is completed, so the run records it: `ScanLedger.rule_options` lists, per repository, each rule that ran with an option other than its default. Exports, the finding window and the fix stage read that record through `crates/server/src/run_options.rs`; a run from before the record falls back to the saved options. Over the record go only recommendations the reviewer accepted or re-ran since. **Accept alternatives** (`crates/server/src/accept_options.rs`) and an adoption (`saved_elsewhere` in `crates/ui-core/src/adopt.rs`) ask with the same `conflicts` shape as `complete` before they change a rule for another repository; the answers go back in `choices`. Accept never replaces what a person chose without a question. For each repository it takes the option set with **Change** (the active ruling, or an override the rule was inspected with again). Without one it takes the recommendation; when the repository has an option other than the rule's default (picked in the open draft, else saved) and the recommendation differs, both are offered, the repository's own first. Without a recommendation it takes the option the repository has: the pick, else the saved one, else the default the rule is ticked with. More than one option over all repositories is a question. The screen sends its last draft first (`draft_is_saved`). A recommendation without an option (`no_convention` or an empty id) is never saved and is listed in `skipped`.
@@ -3034,7 +3055,7 @@ admitted files and from the dependency files opened for detection only (`go.mod`
 `camerata_ui_core::scan::chain_stack`, whose `framework_display` gives the stack row its
 "Blockchain client (ethers)" form. No chain domain, rules or secret search exist yet.
 
-`general_rules_only_lines(stack)` derives the general rules line from the stack to domain map
+`general_rules_only_lines(stack, parking)` derives the general rules line from the stack to domain map
 (`LANGUAGE_DOMAINS`, `FRAMEWORK_DOMAINS`), never from a list of stack names. A detected language or
 framework has rules of its own when its row names a domain outside the defaults
 (`DEFAULT_LANGUAGE_DOMAINS`), the API surface, the always on domains and the cross framework

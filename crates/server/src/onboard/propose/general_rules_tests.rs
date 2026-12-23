@@ -6,6 +6,7 @@ use super::{
     chain_client_libraries, detect_stack, detect_stack_with_ai_manifests, domains_for_stack,
     general_rules_only_lines, FRAMEWORK_DOMAINS, LANGUAGE_DOMAINS,
 };
+use crate::feature_flags::LanguageParking;
 use crate::onboard::RepoStack;
 
 fn stack(pairs: &[(&str, &str)]) -> RepoStack {
@@ -176,7 +177,7 @@ fn the_coverage_line_for_a_blockchain_client_names_the_library() {
         ("src/app.ts", "export const a = 1;\n"),
     ]);
     assert_eq!(
-        general_rules_only_lines(&s),
+        general_rules_only_lines(&s, &LanguageParking::none()),
         ["Blockchain client (ethers): read under the general rules only; no blockchain rules yet."]
     );
 }
@@ -188,10 +189,20 @@ fn the_coverage_line_for_an_anchor_program_says_smart_contract_checks_are_outsid
         ("src/lib.rs", "pub fn a() {}\n"),
     ]);
     assert_eq!(
-        general_rules_only_lines(&s),
+        general_rules_only_lines(&s, &LanguageParking::none()),
         [
             "Anchor program: read under the general Rust rules only; smart contract checks are \
           outside this inspection."
+        ]
+    );
+    // With the Rust rules off (#1787) the line does not claim them.
+    assert_eq!(
+        general_rules_only_lines(&s, &LanguageParking::of_groups(&["rust"])),
+        [
+            "Rust: read under the general rules only; the rules for Rust were not applied in this \
+             inspection.",
+            "Anchor program: read under the general rules only; smart contract checks are outside \
+             this inspection."
         ]
     );
 }
@@ -200,7 +211,7 @@ fn the_coverage_line_for_an_anchor_program_says_smart_contract_checks_are_outsid
 fn a_kotlin_repo_is_read_under_the_general_rules_only() {
     let s = stack(&[("app/src/Main.kt", "fun main() {}\n")]);
     assert_eq!(
-        general_rules_only_lines(&s),
+        general_rules_only_lines(&s, &LanguageParking::none()),
         ["Kotlin: read under the general rules only; no rules written for Kotlin yet."]
     );
 }
@@ -215,7 +226,7 @@ fn every_language_and_framework_the_issue_names_gets_the_line() {
         ("e.cpp", "x\n"),
         ("package.json", r#"{"dependencies":{"svelte":"4"}}"#),
     ]);
-    let lines = general_rules_only_lines(&s);
+    let lines = general_rules_only_lines(&s, &LanguageParking::none());
     for name in ["Kotlin", "PHP", "Swift", "C", "C++", "Svelte"] {
         assert!(
             lines.contains(&format!(
@@ -241,7 +252,11 @@ fn a_repo_whose_stacks_all_have_rule_groups_gets_no_line() {
         ("go.mod", "module acme/x\n"),
     ]);
     assert!(!s.languages.is_empty() && !s.frameworks.is_empty(), "{s:?}");
-    assert_eq!(general_rules_only_lines(&s), Vec::<String>::new(), "{s:?}");
+    assert_eq!(
+        general_rules_only_lines(&s, &LanguageParking::none()),
+        Vec::<String>::new(),
+        "{s:?}"
+    );
 }
 
 /// The line is derived from the tables, never from a list of names: every language and framework
@@ -254,17 +269,20 @@ fn the_line_follows_the_tables() {
             languages: vec![lang.to_string()],
             ..RepoStack::default()
         };
-        assert!(general_rules_only_lines(&s).is_empty(), "{lang}");
+        assert!(
+            general_rules_only_lines(&s, &LanguageParking::none()).is_empty(),
+            "{lang}"
+        );
     }
     let general_only: Vec<&str> = FRAMEWORK_DOMAINS
         .iter()
         .filter(|(fw, _)| {
-            !general_rules_only_lines(&RepoStack {
+            let s = RepoStack {
                 repo: "acme/app".into(),
                 frameworks: vec![fw.to_string()],
                 ..RepoStack::default()
-            })
-            .is_empty()
+            };
+            !general_rules_only_lines(&s, &LanguageParking::none()).is_empty()
         })
         .map(|(fw, _)| *fw)
         .collect();
@@ -286,9 +304,9 @@ fn an_ai_app_gets_no_general_rules_line_once_it_has_a_rule() {
     ]);
     assert!(s.frameworks.iter().any(|f| f == "AI app"), "{s:?}");
     assert!(
-        general_rules_only_lines(&s).is_empty(),
+        general_rules_only_lines(&s, &LanguageParking::none()).is_empty(),
         "{:?}",
-        general_rules_only_lines(&s)
+        general_rules_only_lines(&s, &LanguageParking::none())
     );
     assert!(!super::DOMAINS_AWAITING_FIRST_RULE.contains(&"ai-app"));
 }

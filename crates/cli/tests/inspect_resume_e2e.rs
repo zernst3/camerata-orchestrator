@@ -637,6 +637,9 @@ struct Env {
     /// can do the same. The switch keeps the real "did not run" disclosure path, the same in every
     /// run of a test.
     _semgrep: camerata_test_env::EnvGuard,
+    /// The fixture has Rust code whose withheld `cargo clippy` is one of the gaps these tests
+    /// follow, so the Rust rules, off as shipped (#1787), are on.
+    _rust: camerata_test_env::EnvGuard,
     /// The scripted provider fails instantly, so the outage stop's 120 s span could never pass:
     /// these tests are about resuming after a stop, not about how long it takes to trip (the
     /// span has its own tests in `run_health`).
@@ -655,6 +658,7 @@ fn env() -> Env {
             camerata_server::scan_tools::DISABLE_SEMGREP_ENV_VAR,
             "1",
         ),
+        _rust: camerata_test_env::EnvGuard::set("CAMERATA_FEATURE_PARKED_LANGUAGES_RUST", "true"),
         _span: camerata_server::run_health::OutageSpanGuard::set(std::time::Duration::ZERO),
     }
 }

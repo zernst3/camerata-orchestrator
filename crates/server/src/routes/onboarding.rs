@@ -1279,8 +1279,11 @@ pub(crate) async fn onboard_complete(State(state): State<AppState>) -> Json<serd
     let contract_hidden = !state
         .feature_flags
         .is_on(crate::feature_gate::Feature::GovernedDevelopment);
-    let hidden = |id: &str, scope: &str| {
-        contract_hidden && camerata_api_types::features::is_proposed_integration_contract(id, scope)
+    let parking = state.feature_flags.language_parking();
+    let hidden = |id: &str, scope: &str, domain: &str| {
+        (contract_hidden
+            && camerata_api_types::features::is_proposed_integration_contract(id, scope))
+            || parking.language_of(domain).is_some()
     };
     let (repos, rules, custom) = match draft {
         None => (active.repos.clone(), None, Vec::new()),

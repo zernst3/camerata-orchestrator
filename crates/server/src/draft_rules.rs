@@ -53,6 +53,8 @@ struct DraftRule {
     #[serde(default)]
     scope: String,
     #[serde(default)]
+    domain: String,
+    #[serde(default)]
     default_option: Option<String>,
     #[serde(default)]
     options: Vec<DraftOption>,
@@ -213,13 +215,13 @@ impl Draft {
 pub(crate) type Lists = [Vec<RuleSelection>; 3];
 
 /// The saved rules once `draft` is completed. `project_repos` are the project's repositories, and
-/// `hidden` says which proposal (id, scope) this version does not show: the user could not untick
-/// it, so its saved entry stays.
+/// `hidden` says which proposal (id, scope, domain) this version does not show: the user could not
+/// untick it, so its saved entry stays.
 pub(crate) fn complete(
     saved: &ProjectRuleset,
     project_repos: &[String],
     draft: &Draft,
-    hidden: impl Fn(&str, &str) -> bool,
+    hidden: impl Fn(&str, &str, &str) -> bool,
 ) -> Result<Lists, Vec<OptionConflict>> {
     let ticks = draft.ticks();
     let mut all_repos = project_repos.to_vec();
@@ -237,7 +239,8 @@ pub(crate) fn complete(
     for s in lists.iter_mut().flatten() {
         s.repos = crate::normalize_repos(&s.repos, &all_repos);
     }
-    let shown = |r: &&DraftRule| !hidden(&r.id, &r.scope);
+    let hidden = |r: &DraftRule| hidden(&r.id, &r.scope, &r.domain);
+    let shown = |r: &&DraftRule| !hidden(r);
     let mut conflicts = Vec::new();
     for (i, rule) in draft.scan.proposed_rules.iter().enumerate() {
         let list = list_of(&rule.scope);
@@ -247,7 +250,7 @@ pub(crate) fn complete(
             .filter(|(_, ids)| ids.contains(rule.id.as_str()))
             .map(|(repo, _)| repo)
             .collect();
-        if hidden(&rule.id, &rule.scope) {
+        if hidden(rule) {
             // Ticked by an earlier version that showed it, unless the tick is a shown rule's.
             let known = lists[list].iter().any(|s| same(&s.rule_id, &rule.id));
             if !known && !ticked.is_empty() && !twins().any(|r| shown(&r)) {
@@ -398,13 +401,13 @@ fn label_of(rule: &DraftRule, option: Option<&str>) -> String {
 /// A saved rule, as the scan answers it to the screen.
 #[derive(Debug, serde::Serialize)]
 pub(crate) struct SavedRule {
-    rule_id: String,
+    pub(crate) rule_id: String,
     /// The scope of the proposals this entry is about (see [`list_of`]).
     list: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]
     chosen_option: Option<String>,
     /// Empty: the whole project.
-    repos: Vec<String>,
+    pub(crate) repos: Vec<String>,
 }
 
 /// The rules `project` has saved for the repositories of a scan.

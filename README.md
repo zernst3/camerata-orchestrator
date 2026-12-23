@@ -64,7 +64,6 @@ graph TD
     agent --> api_types
     agent --> core
     app_core --> fleet
-    checks --> api_types
     checks --> rules
     cli --> client
     cli --> server
@@ -77,6 +76,7 @@ graph TD
     mcp --> client
     persistence --> api_types
     persistence --> core
+    rules --> api_types
     rules --> core
     server --> app_core
     server --> llm

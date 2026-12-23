@@ -1008,7 +1008,8 @@ pub async fn merge_scan_preview(
                 ));
                 // The linters run over the whole checkout, so a result in a file the exclusion
                 // list names is dropped here, before it can reach the report.
-                let previews = admitted_previews(previews, spec, scope);
+                let mut previews = admitted_previews(previews, spec, scope);
+                crate::parked_rules::drop_tool_findings(&mut previews, corpus);
                 tools_attempted
                     .entry(spec.clone())
                     .or_default()

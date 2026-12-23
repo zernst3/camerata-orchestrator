@@ -202,7 +202,8 @@ pub fn count_repo(root: &Path, scope: &RepoScope) -> anyhow::Result<RepoCount> {
         &extracted.files,
         &ai_manifests,
     );
-    let general_rules_only = super::propose::general_rules_only_lines(&stack);
+    let general_rules_only =
+        super::propose::general_rules_only_lines(&stack, &crate::parked_rules::operator_parking());
 
     Ok(RepoCount {
         languages,

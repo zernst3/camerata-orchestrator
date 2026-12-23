@@ -236,7 +236,8 @@ async fn scan_for_onboarding(state: &AppState, req: ScanReq) -> crate::onboard::
     let (_, file_warnings) = crate::onboard::scope::start_checks(&sources, &scope).await;
     let mut notes = notes;
     notes.extend(file_warnings);
-    let mut report = crate::onboard::scan_repos(&sources, notes, &scope).await;
+    let parking = state.feature_flags.language_parking();
+    let mut report = crate::onboard::scan_repos_parked(&sources, notes, &scope, parking).await;
     for (spec, why) in &unresolved {
         report.note_repo_not_inspected(spec, why, &[], None);
     }
@@ -400,7 +401,22 @@ pub async fn split_scannable_rules(
     Option<camerata_rules::RuleSet>,
     Vec<CorpusLoadFailure>,
 ) {
-    split_scannable_rules_from(&camerata_rules::corpus_path(), selected).await
+    split_scannable_rules_parked(selected, crate::parked_rules::operator_parking()).await
+}
+
+/// [`split_scannable_rules`] for an inspection that leaves the rules of `parking`'s languages out:
+/// the library carries it, and no preview linter runs for such a rule.
+pub async fn split_scannable_rules_parked(
+    selected: Vec<crate::onboard::SelectedRule>,
+    parking: crate::feature_flags::LanguageParking,
+) -> (
+    Vec<crate::onboard::SelectedRule>,
+    Vec<String>,
+    Vec<crate::onboard::SelectedRule>,
+    Option<camerata_rules::RuleSet>,
+    Vec<CorpusLoadFailure>,
+) {
+    split_scannable_rules_from(&camerata_rules::corpus_path(), selected, parking).await
 }
 
 /// [`split_scannable_rules`] against an EXPLICIT corpus directory.
@@ -413,6 +429,7 @@ pub async fn split_scannable_rules(
 pub async fn split_scannable_rules_from(
     corpus_dir: &std::path::Path,
     selected: Vec<crate::onboard::SelectedRule>,
+    parking: crate::feature_flags::LanguageParking,
 ) -> (
     Vec<crate::onboard::SelectedRule>,
     Vec<String>,
@@ -421,6 +438,7 @@ pub async fn split_scannable_rules_from(
     Vec<CorpusLoadFailure>,
 ) {
     let (set, load_failures) = load_corpus_for_scan(corpus_dir).await;
+    let set = set.map(|s| s.parked_by(parking));
     // A CI-tier mechanical rule is PREVIEW-runnable unless it is layer3_only. This is the ONLY
     // thing this function still partitions on — see the doc comment above for why AI-scannability
     // no longer depends on CI-tier at all.
@@ -429,6 +447,7 @@ pub async fn split_scannable_rules_from(
             .and_then(|s| s.get_by_id(id))
             .map(|r| r.enforcement.is_ci_enforced() && !r.is_layer3_only())
             .unwrap_or(false)
+            && !crate::parked_rules::is_parked(set.as_ref(), id)
     };
     let preview: Vec<crate::onboard::SelectedRule> = selected
         .iter()

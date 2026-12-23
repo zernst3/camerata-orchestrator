@@ -52,6 +52,7 @@ pub(super) fn build_standard() -> DecisionTable {
             ("rule_fit_model", ModelId),
         ],
     );
+    t.insert("run.pin.parked_languages[]", Node::Leaf(Text));
     t.leaves(
         "run.segments[]",
         &[
@@ -364,6 +365,13 @@ pub(super) fn build_standard() -> DecisionTable {
         "ledger.rule_options[]",
         &[("repo", Repo), ("rule_id", RuleId), ("option_id", Text)],
     );
+    // #1787: the languages whose rules were off, and the selected rules left out for it.
+    t.insert("ledger.parked_rules.languages[]", Node::Leaf(Text));
+    t.leaves(
+        "ledger.parked_rules.not_run[]",
+        &[("rule_id", RuleId), ("language", Text)],
+    );
+    t.insert("ledger.parked_rules.not_run[].repos[]", Node::Leaf(Repo));
     t.leaves(
         "ledger.group_review",
         &[

@@ -616,14 +616,18 @@ pub fn coverage_gaps(report: &crate::onboard::ScanReport) -> CoverageGapsJson {
 }
 
 /// #855: one entry per detected language or framework of each repo with no rule group of its own
-/// (`onboard::propose::general_rules_only_lines`), in report order.
+/// (`onboard::propose::general_rules_only_lines`) or whose rules were off in this inspection
+/// (#1787), then the selected rules that were not run for it, in report order.
 pub fn general_rules_only(report: &crate::onboard::ScanReport) -> Vec<RepoNoteJson> {
+    let parked = report.ledger.parked_rules();
+    let parking = parked.parking();
     report
         .stacks
         .iter()
         .flat_map(|stack| {
-            crate::onboard::propose::general_rules_only_lines(stack)
+            crate::onboard::propose::general_rules_only_lines(stack, &parking)
                 .into_iter()
+                .chain(parked.not_run_lines(&stack.repo))
                 .map(|text| RepoNoteJson {
                     repo: stack.repo.clone(),
                     text,

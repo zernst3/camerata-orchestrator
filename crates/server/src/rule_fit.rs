@@ -529,12 +529,14 @@ fn checklist_of(id: &InventedId, selected: &[SelectedRule]) -> BTreeSet<String> 
         .collect()
 }
 
-/// The library rules `id` may be fitted to (see the module docs): assessable, and not a rule a
-/// row of it was cited to and left.
+/// The library rules `id` may be fitted to (see the module docs): assessable, of a language whose
+/// rules are on, and not a rule a row of it was cited to and left.
 fn allowed_rules<'a>(id: &InventedId, corpus: &'a RuleSet) -> Vec<&'a camerata_rules::Rule> {
     corpus
         .iter()
         .filter(|r| r.is_inspectable())
+        // A finding is never filed under a rule this inspection leaves out (#1787).
+        .filter(|r| corpus.parked_language(r).is_none())
         .filter(|r| !id.left_rules.contains(&r.id_str().to_ascii_uppercase()))
         .collect()
 }
