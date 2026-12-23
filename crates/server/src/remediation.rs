@@ -48,6 +48,7 @@ use camerata_api_types::uow::{
     validate_branch_name, validate_repo_name, AuditedCommit, FindingsSource, RetestEvidence,
     SourceFinding, UowSource,
 };
+use camerata_rules::rule_names::carries_made_up_mark;
 use camerata_worktracker::{CanonicalStory, FeatureStatus};
 use serde::{Deserialize, Serialize};
 
@@ -965,7 +966,7 @@ fn is_semantic(report: &ScanReport, rule_id: &str) -> bool {
     }
     match report.ledger.rule(rule_id) {
         Some(entry) => entry.tier == RuleTier::Semantic,
-        None => rule_id.starts_with("AI-"),
+        None => carries_made_up_mark(rule_id),
     }
 }
 

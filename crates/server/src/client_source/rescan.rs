@@ -27,6 +27,7 @@ use axum::extract::{Path as AxPath, State};
 use axum::response::{IntoResponse, Response};
 use axum::Json;
 use camerata_api_types::rescan::RescanRules;
+use camerata_rules::rule_names::carries_made_up_mark;
 
 use super::git::{self, commit_exists, head_sha};
 use super::resolution::source_deleted_refusal;
@@ -169,7 +170,7 @@ fn is_ai_advisory(finding: &Finding, report: &ScanReport) -> bool {
     }
     match report.ledger.rule(&finding.rule_id) {
         Some(entry) => entry.tier == RuleTier::Semantic,
-        None => finding.rule_id.starts_with("AI-"),
+        None => carries_made_up_mark(&finding.rule_id),
     }
 }
 

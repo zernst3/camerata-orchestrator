@@ -22,6 +22,7 @@
 //! source marks are: it is a fact about this row in this run, and a new field would touch every
 //! place a `Finding` is written out.
 
+use camerata_rules::rule_names::carries_made_up_mark;
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
@@ -582,7 +583,7 @@ fn not_admitted_text(path: &str) -> String {
 /// ledger lists under a deterministic tier, doesn't.
 fn is_model_id(rule_id: &str, det: &DeterministicRules) -> bool {
     crate::rule_fit::names_no_library_rule(rule_id)
-        || (rule_id.starts_with("AI-") && !det.contains(rule_id))
+        || (carries_made_up_mark(rule_id) && !det.contains(rule_id))
 }
 
 /// Whether a model wrote `f`, failing closed. In order: a row deterministic by its own structure

@@ -580,7 +580,7 @@ const LOCK_HEADER: &str = "\
 
 /// The bundled lock as this crate was built with it: the ids of the bundled corpus, known with no
 /// file read at run time.
-const BUNDLED_LOCK: &str = include_str!("../CORPUS_LOCK.toml");
+pub(crate) const BUNDLED_LOCK: &str = include_str!("../CORPUS_LOCK.toml");
 
 /// The rule ids of the bundled corpus, sorted, from the [`CorpusLock`] compiled into this crate.
 /// The rules-crate lock gate holds that lock to the corpus, so it lists exactly the bundled ids.

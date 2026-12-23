@@ -608,7 +608,7 @@ pub fn audit_long_line_secrets(
 /// orchestration (`ORCH-`), meta-principle (`SPIRIT-`), and process (`PROC-`) families
 /// are governance/process; everything else (ARCH-/RUST-/SQL-/UI-/SEC-/…) is code.
 pub(crate) fn is_code_auditable_rule(id: &str) -> bool {
-    !(id.starts_with("ORCH-") || id.starts_with("SPIRIT-") || id.starts_with("PROC-"))
+    !camerata_rules::rule_names::is_about_way_of_working(id)
 }
 
 /// Whether `id` is a CI-tier (mechanical or architectural) corpus rule — i.e. one that DECLARES

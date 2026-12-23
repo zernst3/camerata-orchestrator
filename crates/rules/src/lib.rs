@@ -35,6 +35,7 @@ pub use lock::{
 mod freshness;
 pub mod merged_ids;
 mod model_bands;
+pub mod rule_names;
 pub use model_bands::{
     bundled_model_bands, BandLookup, ModelBand, ModelBandEntry, ModelBands, ModelBandsError,
     StaleModelBand,
@@ -3113,14 +3114,14 @@ pub fn options_with_invalid_effort(set: &RuleSet) -> Vec<String> {
 
 /// W32 (report credibility): every SECURITY rule must carry at least one `cwe` code, so a
 /// finding can print the externally-recognised anchor a client's security team already tracks.
-/// "Security rule" is the `SEC-` id prefix — the deterministic security family. Returns the
+/// "Security rule" is the `SEC-` family, the deterministic one ([`rule_names::is_security_floor_rule`]). Returns the
 /// offending rule ids, sorted. (ASVS is optional and not gated: not every security rule maps
 /// cleanly to an ASVS requirement, and a missing ASVS code does not undermine credibility the
 /// way a missing CWE on a vulnerability finding does.)
 pub fn security_rules_without_cwe(set: &RuleSet) -> Vec<String> {
     let mut found: Vec<String> = set
         .iter()
-        .filter(|r| r.id.0.starts_with("SEC-"))
+        .filter(|r| rule_names::is_security_floor_rule(r.id_str()))
         .filter(|r| r.cwe.iter().all(|c| c.trim().is_empty()))
         .map(|r| r.id.0.clone())
         .collect();
@@ -5119,10 +5120,9 @@ mod tests {
     /// `onboard::audit::is_code_auditable_rule` in camerata-server) unless it carries a
     /// governance/process prefix (`ORCH-`/`SPIRIT-`/`PROC-`). None of the ids below do, so each
     /// is guaranteed a route to evaluation regardless of its declared enforcement tier (see
-    /// `mechanical_gate`'s module doc in camerata-server) — this local check mirrors that
-    /// predicate without taking a dependency on the server crate.
+    /// `mechanical_gate`'s module doc in camerata-server).
     fn is_code_auditable(id: &str) -> bool {
-        !(id.starts_with("ORCH-") || id.starts_with("SPIRIT-") || id.starts_with("PROC-"))
+        !rule_names::is_about_way_of_working(id)
     }
 
     /// Common shape assertions for a newly-authored rule: it loads, is grounded (cites a real

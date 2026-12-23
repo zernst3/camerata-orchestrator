@@ -13,6 +13,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 
 use camerata_checks::text_fit::{FileText, Fit};
+use camerata_rules::rule_names::is_firebase_rule;
 
 use crate::onboard::{CoverageNote, Finding};
 
@@ -45,7 +46,7 @@ const MONEY_AND_DATA_RULES: &[&str] = &[
 fn is_never_left_out(row: &Finding, corpus_rule: Option<&str>) -> bool {
     let weighty = |id: &str| {
         crate::ai_audit::rule_id_is_security(id)
-            || id.starts_with("FIREBASE-")
+            || is_firebase_rule(id)
             || MONEY_AND_DATA_RULES.contains(&id)
     };
     row.preview_tool.as_deref() == Some("semgrep")

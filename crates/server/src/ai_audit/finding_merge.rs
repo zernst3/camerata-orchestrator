@@ -37,122 +37,6 @@ pub(crate) enum FindingClass {
     Hygiene,
 }
 
-/// Rule-id tokens that mark a finding as `FindingClass::Security` for merge-primacy purposes:
-/// secrets/credentials, RLS/access policy, authn/authz, injection (SQL/XSS/SSRF/deserialization/
-/// RCE), transport security (TLS/CORS), resource exposure, open redirect, weak crypto/
-/// randomness, and CSRF concerns — exactly the families
-/// the codebase-inspection hardening notes P1 names as Security. This is a
-/// CONTENT scan over the rule id's hyphen-delimited WORDS ([`security_token_matches`]), not a
-/// prefix rule: `SEC-*`/`SUPABASE-*` deterministic floor rules match via their own prefix
-/// shortcut below (belt-and-suspenders — every current one also matches a token), but so do
-/// `ARCH-*`/`AI-*` ids that happen to encode a security concern (`ARCH-NO-SECRETS-IN-URL-1`,
-/// `ARCH-FETCH-THEN-AUTHORIZE-1`, an invented `AI-CORS-...` finding) — the corpus does NOT
-/// reserve security naming to one prefix family, so prefix-only matching would misclassify real
-/// cases in both directions.
-///
-/// Word-boundary matched (not raw substring), on purpose: a naive `rule_id.contains(token)` scan
-/// was cross-checked against every rule id in `crates/rules/principles/**` and produced real
-/// false positives — `"RCE"` (meant for remote-code-execution) matched inside `"RESOURCE"` and
-/// `"INTERCEPTORS"` (`ARCH-RESOURCE-LIFECYCLE-1`, a subprocess/temp-file cleanup rule;
-/// `JAVA-RESOURCE-MANAGEMENT-1`, a try-with-resources rule; two interceptor-pattern rules), none
-/// of which are security. `security_token_matches` requires a token to match a WHOLE
-/// hyphen-delimited word (or be a prefix of one, so `"DESERIAL"` still matches
-/// `"DESERIALIZATION"`), which eliminates that whole class of accidental substring hits while
-/// keeping every genuine match (`"RLS"` as its own word in `SUPABASE-RLS-ENABLED-1`, `"AUTH"` as
-/// a prefix of `"AUTHORIZE"`/`"AUTHZ"`).
-///
-/// Two more corpus-verified removals from an earlier draft of this list, kept out for the same
-/// reason: bare `"INJECT"` — every CURRENT corpus id containing an "inject"-rooted word
-/// (`CSHARP-DEPENDENCY-INJECTION-CONSTRUCTOR-1`, `JAVA-SPRING-CONSTRUCTOR-INJECTION-1`,
-/// `JAVASCRIPT-ANGULAR-DI-CONSTRUCTOR-OR-INJECT-1`) is a DEPENDENCY-injection pattern rule, not
-/// an injection-VULNERABILITY rule; real SQL-injection rules are already caught via `"SQL"`.
-/// Bare `"SESSION"` — the one hit (`PYTHON-FASTAPI-DI-SESSION-1`) is a DATABASE-session
-/// lifecycle rule, not an authentication session; real auth-session rules are already caught via
-/// `"AUTH"` (`SUPABASE-AUTH-GETSESSION-SERVER-1`). Both words are common enough in non-security
-/// naming that keeping them would re-introduce the fail-safe-direction violation this whole
-/// section exists to prevent: a Hygiene finding mislabeled Security can still beat a GENUINE
-/// Security finding it clusters with, via the severity/confidence/specificity tiebreaks, since
-/// both would tie at `class_rank` — so a wrong Security label is not harmless.
-///
-/// Deliberately excludes the bare word "BYPASS": the corpus's OWN `categorize_rule_id`
-/// authorization bucket treats bare "BYPASS" as an authz signal, which over-fires on a purely
-/// architectural finding like "the handler bypasses the repository layer" (no auth concept at
-/// all). Every genuine auth-bypass rule name already carries a more specific token this list
-/// covers directly (`AUTH`, `RBAC`, `ACCESS-CONTROL`, `SERVICE-ROLE`, `PERMISSION`), so dropping
-/// the bare word loses no real coverage while removing that false-positive source from the
-/// rule-id scan. `finding_class` still consults `category`, so a finding whose `category` was
-/// explicitly backfilled to `"authorization"` via that same bare-"BYPASS" heuristic can still be
-/// classified Security through that path — a known, narrow residual imprecision inherited from
-/// `categorize_rule_id`, not from this list; flagged for review rather than silently accepted.
-#[rustfmt::skip]
-pub(super) const SECURITY_RULE_TOKENS: &[&str] = &[
-    // Secrets / credentials
-    "SECRET", "CREDENTIAL", "PASSWORD", "API-KEY", "APIKEY", "PRIVATE-KEY", "HARDCODED",
-    // RLS / access policy
-    "RLS", "ROW-LEVEL", "POLICY", "SEARCH-PATH",
-    // Authn / authz
-    "AUTH", "RBAC", "PERMISSION", "ACCESS-CONTROL", "SERVICE-ROLE", "LOGIN", "JWT", "CSRF",
-    // Injection. Deliberately NOT bare "SQL": that matched every SQL-adjacent rule regardless
-    // of topic (indexing, N+1, connection pooling, migrations-checked-in, `SQLX` itself via
-    // prefix matching), none of which are injection concerns. The specific SQL-injection
-    // shapes the corpus actually uses are "raw SQL" / "string SQL" / "parameterized" (its
-    // ABSENCE is the vulnerability) — each is its own token below, plus explicit
-    // "*-INJECTION" compounds for command/code/SQL injection so a future/invented id like
-    // `AI-SQL-INJECTION` still matches without bare "INJECT" reintroducing the
-    // dependency-injection false positive documented above.
-    "RAW-SQL", "STRING-SQL", "PARAMETERIZED", "SQL-INJECTION", "COMMAND-INJECTION",
-    "CODE-INJECTION", "XSS", "SSRF", "DESERIAL", "RCE",
-    // Transport security / resource exposure
-    "TLS", "SSL", "HTTPS", "CERT", "CORS", "EXPOSE", "EXPOSURE", "EXPOSED", "PUBLIC-BUCKET",
-    // Redirect / crypto / tokens
-    "REDIRECT", "CRYPTO", "RANDOM", "NONCE", "TOKEN",
-    // Object-level access, path handling and privilege (H5): ids the model invents for these
-    // classes ("AI-IDOR-INVOICES", "AI-PATH-TRAVERSAL-DOWNLOAD") carry none of the tokens above.
-    "IDOR", "TRAVERSAL", "MASS-ASSIGNMENT", "UNAUTHENTICATED", "PRIVILEGE",
-    // A Next.js page outside the folder whose layout asks for a sign-in.
-    "ROUTE-PLACEMENT",
-    // The list of addresses a sign-in service may send people back to.
-    "SIGNIN",
-    // A cached answer that reaches other people, an address or a file path that a request
-    // chooses and a payment that is taken for another order.
-    "CACHE-SCOPE", "OUTBOUND-ADDRESS", "PATH-STAYS", "PAYMENT-MATCHES",
-    // Firebase access rules that let everybody read or write.
-    "RULES-OPEN", "RECURSIVE-WILDCARD", "RULES-TEST-MODE",
-    // Stored card numbers, a webhook that anybody can call and a check that is skipped for a
-    // value made for tests.
-    "PAN-STORAGE", "WEBHOOK-SIGNATURE", "TEST-BRANCH",
-    // The library's rules on AI features that are about who may reach data or run an action, the
-    // provider key, and text from outside that steers the model.
-    "ENDPOINT-CALLER", "MODEL-OUTPUT", "BROWSER-PROVIDER", "DANGEROUS-SETTINGS", "OUTSIDE-TEXT",
-    "SEARCH-SCOPED", "THREE-RISKS", "TOOLS-ACT", "TOOLS-ASK",
-    // Explicit "security" naming (CI security-scan rules, security-headers/method-security
-    // rules) — a rule that names itself "security" in its own id is Security almost by
-    // definition, and this token catches `CICD-*-SECURITY-SCAN-1`,
-    // `JAVASCRIPT-EXPRESS-SECURITY-HEADERS-1`, `JAVA-SPRING-METHOD-SECURITY-1`, none of which
-    // any other token above reaches.
-    "SECURITY",
-];
-
-/// True when `token` matches one of `id`'s hyphen-delimited WORDS — either exactly, or as a
-/// prefix of that word (so a fragment like `"DESERIAL"` still matches the word
-/// `"DESERIALIZATION"`). A single-word token (`"AUTH"`) is checked against each word of `id`; a
-/// token that is ITSELF hyphenated (`"API-KEY"`, `"PRIVATE-KEY"`) is checked against every
-/// CONSECUTIVE run of `id`'s words of the same length, so `"PRIVATE-KEY"` matches
-/// `SEC-NO-PRIVATE-KEY-1`'s `["PRIVATE", "KEY"]` run without matching `"PRIVATE"` or `"KEY"`
-/// alone elsewhere. Deliberately NOT a raw substring scan — see `SECURITY_RULE_TOKENS`'s doc
-/// comment for the false positives (`"RCE"` inside `"RESOURCE"`) that motivated this.
-pub(super) fn security_token_matches(id_words: &[&str], token: &str) -> bool {
-    let token_words: Vec<&str> = token.split('-').collect();
-    if token_words.len() == 1 {
-        let t = token_words[0];
-        id_words.iter().any(|w| w.starts_with(t))
-    } else {
-        id_words
-            .windows(token_words.len())
-            .any(|window| window == token_words.as_slice())
-    }
-}
-
 /// Semantic categories (the closed taxonomy backfilled by `categorize_rule_id` — see
 /// `KNOWN_CATEGORIES`) that are themselves Security families. Consulted as a SECOND signal
 /// (after the rule-id token scan) so a finding classified by calibration's `category` field
@@ -200,14 +84,7 @@ pub(crate) fn finding_class(f: &Finding) -> FindingClass {
 /// Whether a rule's id alone says that it is about security: signals (1) and (2) of
 /// [`finding_class`].
 pub(crate) fn rule_id_is_security(rule_id: &str) -> bool {
-    let id = rule_id.to_ascii_uppercase();
-    if id.starts_with("SEC-") || id.starts_with("SUPABASE-") {
-        return true;
-    }
-    let id_words: Vec<&str> = id.split('-').collect();
-    SECURITY_RULE_TOKENS
-        .iter()
-        .any(|t| security_token_matches(&id_words, t))
+    camerata_rules::rule_names::name_says_security(rule_id)
 }
 
 /// Whether `f` is a row of a corpus rule that is a convention and not a security concern: a rule
@@ -721,7 +598,7 @@ pub(crate) fn is_known_category(c: &str) -> bool {
 /// also-matches-never-crosses-category invariant this module's merge predicate enforces, without
 /// duplicating the taxonomy.
 ///
-/// WORD-BOUNDARY matched (`security_token_matches`, the same helper/approach `finding_class`'s
+/// WORD-BOUNDARY matched (`rule_names::has_token`, the same helper/approach `finding_class`'s
 /// `SECURITY_RULE_TOKENS` uses — see that const's doc comment), not raw substring, for the exact
 /// reason that fix exists: cross-checked against every real rule id in
 /// `crates/rules/principles/**`, a naive `id.contains(token)` scan produced real false positives
@@ -749,7 +626,7 @@ pub(crate) fn is_known_category(c: &str) -> bool {
 pub(crate) fn categorize_rule_id(rule_id: &str) -> Option<String> {
     let id = rule_id.to_ascii_uppercase();
     let words: Vec<&str> = id.split('-').collect();
-    let has = |token: &str| security_token_matches(&words, token);
+    let has = |token: &str| camerata_rules::rule_names::has_token(&words, token);
     let cat = if has("RLS") || has("POLICY") || has("ROW-LEVEL") {
         "rls-policy"
     } else if has("TLS") || has("SSL") || has("HTTPS") || has("CERT") {

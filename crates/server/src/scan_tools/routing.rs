@@ -1,4 +1,5 @@
 use super::*;
+use camerata_rules::rule_names::carries_made_up_mark;
 
 /// The coverage note for a selected rule no scan tool is wired for. The one producer of the
 /// note: [`unrouted_note_rule`] reads the rule id back from it, so the two cannot drift.
@@ -188,7 +189,7 @@ pub fn tool_for_rule_id(rule_id: &str) -> Option<&'static str> {
     if crate::eslint_floor_category(id).is_some() {
         return Some(ScanTool::Eslint.name());
     }
-    let native_shape = id.starts_with("AI-")
+    let native_shape = carries_made_up_mark(id)
         || (id
             .chars()
             .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '-')

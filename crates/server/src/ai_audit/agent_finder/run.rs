@@ -19,6 +19,7 @@ mod tests;
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
+use camerata_rules::rule_names::MADE_UP_MARK;
 use futures::StreamExt;
 
 use super::checklist;
@@ -697,7 +698,7 @@ fn rekey_non_departing(
                 }
                 let label = crate::ai_audit::digest_parse::normalize_model_rule_label(&p.label);
                 f.rule_id = format!(
-                    "AI-{}",
+                    "{MADE_UP_MARK}{}",
                     if label.is_empty() {
                         "ARCHITECTURE"
                     } else {
@@ -797,7 +798,7 @@ fn restore_places_no_way_lists(
         }
         crate::engine_discard::restore(f);
         if leaves_rule(f, &rule, records, open_choices) {
-            f.rule_id = format!("AI-{rule}");
+            f.rule_id = format!("{MADE_UP_MARK}{rule}");
             hold_choice(f);
         }
     }

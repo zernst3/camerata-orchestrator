@@ -10417,13 +10417,17 @@ a bad list is not a fit, and that `null` is always safe.
   The add and edit forms still take any rule id; refusing a new `AI-` id there was the other
   choice, left out so a reviewer can name a problem the library has no rule for.
 * **A library rule is never a made-up name** (#742 round 1). `rule_fit::is_invented_id` is an `AI-`
-  id that is neither the engine's own (`ENGINE_MADE_IDS`) nor a library rule's (`LIBRARY_AI_IDS`,
-  the checker's own constant: today `AI-APP-NO-BROWSER-PROVIDER-CALLS-1` of the `ai-app` browser
-  provider checker). So a deterministic-only run or one the compliance gate keeps from the AI
+  id that is neither the engine's own (`ENGINE_MADE_IDS`) nor a library rule's. The library's ids
+  come from the library: `camerata_rules::rule_names` reads them from the `CORPUS_LOCK.toml` that is
+  built into the crate, and an id that was merged into another rule since is known too. No list is
+  kept by hand, so a new rule needs no change there. The same module holds every mark and prefix of
+  a rule name (`AI-`, `CUSTOM-`, `INTEGRATION-` and the families that get special treatment), and
+  `crates/rules/tests/rule_names_guard.rs` fails when other code compares one, with the file and
+  the line. So a deterministic-only run or one the compliance gate keeps from the AI
   review, where rule fit never runs, is not held for the library rule's rows, and the judge never
   refiles them (`fitted_rule` reads the same test, so a stored fit on such a row is ignored).
   `rule_id_round1_tests::no_rule_of_the_shipped_library_reads_as_made_up` loads the shipped library
-  and fails on the next library rule with an `AI-` id that is not listed.
+  and holds every rule of it to that.
 * **An id with no decision while the run is already held** (#742 round 1). A run stopped before
   rule fit (spend limit, outage, a repository not inspected: the stage refuses and records nothing)
   is held by what stopped it, and its resume (the app's "Run what remains" or `camerata inspect

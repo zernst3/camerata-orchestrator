@@ -63,6 +63,7 @@ pub mod judge;
 
 use std::collections::{BTreeMap, BTreeSet};
 
+pub use camerata_rules::rule_names::{is_invented_id, names_no_library_rule, unmarked_rule_id};
 use camerata_rules::RuleSet;
 use serde::{Deserialize, Serialize};
 
@@ -86,10 +87,6 @@ pub const MIN_MATCH_WORDS: usize = 2;
 /// The most library rules shown to the judge for one invented id.
 pub const SHORTLIST_SIZE: usize = 8;
 
-/// `AI-` ids the engine writes itself. They are not names a model made up, so they are never
-/// fitted and never listed as rule candidates.
-const ENGINE_MADE_IDS: &[&str] = &["AI-OPEN-QUESTION"];
-
 /// Words that say which way a rule points, not what it is about. A library id states the rule
 /// (`NO-RAW-SQL`); an invented id names the problem (`RAW-SQL`). They are left out of the subject
 /// on both sides; whether the two sides' polarity can mean the same is `polarity_agrees`.
@@ -103,56 +100,6 @@ const STOP_WORDS: &[&str] = &[
     "A", "AN", "THE", "OF", "IN", "ON", "TO", "FOR", "AND", "OR", "IS", "ARE", "BE", "WITH", "BY",
     "AT", "FROM", "THAT", "THIS", "IT", "ITS", "AS", "AI",
 ];
-
-/// Library rules whose ids start with `AI-` (#742 round 1). They are rules of the library, raised
-/// by a checker (its constant) or by the reviewer, never names a model made up: a run that never
-/// asks the judge (no AI review, or one the compliance gate blocks) must not be held for them, and
-/// the judge must never refile their rows. `the_list_of_ai_ids_is_the_library_s` fails on the next
-/// library rule with an `AI-` id that is not listed here.
-const LIBRARY_AI_IDS: &[&str] = &[
-    camerata_checks::ai_app::patterns::browser_provider::RULE_BROWSER_PROVIDER_CALLS,
-    "AI-APP-DELETED-CONTENT-LEAVES-INDEX-1",
-    "AI-APP-ENDPOINT-CALLER-CHECK-1",
-    "AI-APP-FAILURE-HANDLED-1",
-    "AI-APP-MODEL-OUTPUT-CHECKED-1",
-    "AI-APP-MODEL-USE-BOUNDED-1",
-    "AI-APP-NO-DANGEROUS-SETTINGS-1",
-    "AI-APP-OUTSIDE-TEXT-IS-DATA-1",
-    "AI-APP-PRIVACY-NOTICE-NAMES-AI-1",
-    "AI-APP-PROMPT-DATA-MINIMAL-1",
-    "AI-APP-SEARCH-SCOPED-1",
-    "AI-APP-THREE-RISKS-APART-1",
-    "AI-APP-TOOLS-ACT-AS-USER-1",
-    "AI-APP-TOOLS-ASK-FIRST-1",
-];
-
-/// The mark the engine puts before a name that is no rule of the library.
-const MADE_UP_MARK: &str = "AI-";
-
-/// Whether `rule_id` is an `AI-` id that the library has no rule for: a name a model made up, or
-/// one of the engine's own (`AI-OPEN-QUESTION`). Every place that treats a row differently because
-/// no library rule stands behind it asks this and never the prefix alone, because the library has
-/// rules of its own whose ids start with `AI-`.
-pub fn names_no_library_rule(rule_id: &str) -> bool {
-    rule_id.starts_with(MADE_UP_MARK) && !LIBRARY_AI_IDS.contains(&rule_id)
-}
-
-/// Whether `rule_id` is a name a model made up: an `AI-` id that is neither the engine's own nor a
-/// rule of the library.
-pub fn is_invented_id(rule_id: &str) -> bool {
-    names_no_library_rule(rule_id) && !ENGINE_MADE_IDS.contains(&rule_id)
-}
-
-/// The id without the engine's made-up mark, so a stray that names an adopted rule
-/// (`AI-MULTI-RULE-1`) is compared with that rule. A library rule keeps its whole id, also when
-/// the mark stands before it (`AI-AI-APP-SEARCH-SCOPED-1` is `AI-APP-SEARCH-SCOPED-1`).
-pub fn unmarked_rule_id(rule_id: &str) -> &str {
-    let mut id = rule_id;
-    while names_no_library_rule(id) {
-        id = &id[MADE_UP_MARK.len()..];
-    }
-    id
-}
 
 /// The library rule this row's invented id fits, when a fit is recorded on it.
 pub fn fitted_rule(f: &Finding) -> Option<&str> {
