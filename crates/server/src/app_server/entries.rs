@@ -13,10 +13,12 @@ use camerata_api_types::app_server::{
 };
 
 use super::address;
+use super::fit::says_nothing;
 use shown::{address_names, address_words, is_route_file, File, Lines};
 
 mod names;
 mod shown;
+mod sides;
 
 /// The most entries kept for one part. A part is a few hundred kilobytes of code, so one that
 /// goes over it is no list of its calls any more.
@@ -110,6 +112,18 @@ impl<'a> Code<'a> {
             .contains(word)
     }
 
+    /// Whether a file of the server beside `route` may put `word` in front of its addresses. NestJS
+    /// makes `v1` out of a version `1`.
+    fn puts_in_front(&self, word: &str, route: &str) -> bool {
+        let sides = self.reach.sides(&self.files);
+        let holds = |file: &File<'a>| {
+            let words = file.words();
+            words.contains(word) || (word.starts_with('v') && words.contains("enableVersioning"))
+        };
+        let mut files = self.files.values();
+        files.any(|file| holds(file) && !sides.is_the_apps(file.path, route))
+    }
+
     fn names(&self) -> &HashMap<&'a str, HashSet<&'a str>> {
         self.names
             .get_or_init(|| address_names(self.files.values()))
@@ -126,6 +140,12 @@ impl<'a> Code<'a> {
 pub(super) fn words_of(text: &str) -> impl Iterator<Item = &str> {
     text.split(|c: char| !c.is_alphanumeric() && c != '_')
         .filter(|w| !w.is_empty())
+}
+
+/// Whether `text` holds a name spelled exactly like this: `dueDate` is not `due_date`.
+pub(super) fn spells_name(text: &str, name: &str) -> bool {
+    let name = name.rsplit('.').next().unwrap_or(name);
+    words_of(name).all(|part| words_of(text).any(|word| word == part))
 }
 
 /// Whether `text` holds a name (`invoice.due_date`), in any spelling of its word parts.
@@ -352,6 +372,9 @@ fn tidy(entry: &mut Entry) -> Result<(), Refused> {
 
 /// A part of the address is no field: the call gives it by its address. The ones a prefix brings
 /// are known by where the lines read them.
+///
+/// The body may need a field with the same name. A name is left out without a word only when the
+/// lines read it from the path and read nothing from a body; otherwise the list is not whole.
 fn leave_out_path_parameters(route: &mut Route, code: &Code<'_>) {
     let Shown::Shown(needs) = &mut route.needs else {
         return;
@@ -365,11 +388,16 @@ fn leave_out_path_parameters(route: &mut Route, code: &Code<'_>) {
         ..route.place.clone()
     };
     let lines = code.lines(&place);
+    let reads_a_body = lines.as_ref().is_none_or(shown::Lines::name_a_body);
     let (path, body) = lines.map_or_else(Default::default, |l| l.read_from_path_and_body());
+    let mut in_doubt = false;
     needs.names.retain(|name| {
         let name = name.trim().trim_end_matches('?');
-        body.contains(name) || !(own.contains(&name) || path.contains(name))
+        let keeps = body.contains(name) || !(own.contains(&name) || path.contains(name));
+        in_doubt |= !keeps && (reads_a_body || !path.contains(name));
+        keeps
     });
+    needs.all &= !in_doubt;
 }
 
 fn plain_path(path: &str) -> String {
@@ -479,6 +507,9 @@ fn tidy_fields(fields: &mut Shown<Fields>) -> Result<(), Refused> {
     Ok(())
 }
 
+/// What Supabase puts in front of every function's name. No code writes it.
+const PLATFORM_BEGINNING: &str = "/functions/v1/";
+
 /// Check an entry against the file and the lines it names.
 fn check(entry: &Entry, code: &Code<'_>) -> Result<(), Refused> {
     let place = entry.place();
@@ -492,6 +523,10 @@ fn check(entry: &Entry, code: &Code<'_>) -> Result<(), Refused> {
         return Err(refused(NO_LINE));
     }
     let Some(lines) = code.lines(place) else {
+        // `export { GET, POST } from "./auth"`: the file's own path is the address.
+        if matches!(entry, Entry::Route(_)) && is_route_file(file.path) {
+            return Ok(());
+        }
         return Err(refused(LINE_SHOWS_NOTHING));
     };
     let address = match entry {
@@ -501,14 +536,21 @@ fn check(entry: &Entry, code: &Code<'_>) -> Result<(), Refused> {
         Entry::Rewrite(rewrite) => &rewrite.address,
     }
     .get();
-    let words = address_words(address);
+    let mut words = address_words(address);
+    if address.is_some_and(|a| a.starts_with(PLATFORM_BEGINNING)) {
+        words.retain(|w| !words_of(PLATFORM_BEGINNING).any(|own| own == *w));
+    }
     let in_file = |w: &&str| file.words().contains(*w);
     // An address the app calls may be put together from a constant of another file. A server
     // writes its address where it answers, or its file's own path is the address.
     let may_be_elsewhere = matches!(entry, Entry::Call(_));
+    // `/api` and `/v1` may be put in front of every address by a setting of the framework.
+    let is_put_in_front = |w: &str| {
+        matches!(entry, Entry::Route(_)) && says_nothing(w) && code.puts_in_front(w, file.path)
+    };
     if !words
         .iter()
-        .all(|w| in_file(w) || (may_be_elsewhere && code.holds(w)))
+        .all(|w| in_file(w) || (may_be_elsewhere && code.holds(w)) || is_put_in_front(w))
     {
         return Err(refused(NOT_IN_CODE));
     }
@@ -554,6 +596,7 @@ pub fn join(parts: impl IntoIterator<Item = (String, Option<PartLists>)>) -> Rep
         let gap = |reason: String| Gap {
             part: part.clone(),
             reason,
+            only_calls: false,
         };
         let Some(lists) = lists else {
             out.gaps.push(gap("it was not reviewed".to_string()));
@@ -578,5 +621,7 @@ pub fn join(parts: impl IntoIterator<Item = (String, Option<PartLists>)>) -> Rep
     out
 }
 
+#[cfg(test)]
+mod framework_tests;
 #[cfg(test)]
 mod tests;

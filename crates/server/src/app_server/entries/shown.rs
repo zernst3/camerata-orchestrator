@@ -269,6 +269,16 @@ impl<'a> Lines<'a> {
         })
     }
 
+    /// Whether they name the body or the query of a request, or something that checks it.
+    pub fn name_a_body(&self) -> bool {
+        static BODY: LazyLock<Regex> = LazyLock::new(|| {
+            regex(
+                r"(?i)body|query|payload|form|dto|input|schema|parse|valid|searchparams|\breq(?:uest)?\b[\s.()]*json",
+            )
+        });
+        self.lines.iter().any(|line| BODY.is_match(line))
+    }
+
     /// The names the lines read from the path of the request, and the ones they read from its
     /// body or its query.
     pub fn read_from_path_and_body(&self) -> (HashSet<&'a str>, HashSet<&'a str>) {

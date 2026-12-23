@@ -133,6 +133,9 @@ pub struct ThrownOut {
 pub struct Gap {
     pub part: String,
     pub reason: String,
+    /// Only calls may be missing, and no address of a server: a client that a tool wrote.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub only_calls: bool,
 }
 
 /// One line of a list.

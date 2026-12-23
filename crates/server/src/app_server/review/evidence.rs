@@ -6,7 +6,7 @@ use std::ops::RangeInclusive;
 
 use camerata_api_types::app_server::{Shown, What};
 
-use super::answers::{Answer, Answers, ServerRead, Verdict};
+use super::answers::{Answer, Answers, Host, ServerRead, Verdict};
 use super::sheet::{Question, Sheet, SHEET_PATH};
 use super::{reasons, Lists, RepoCode};
 use crate::ai_audit::agent_finder::room::{Room, MAX_GREP_HITS};
@@ -91,6 +91,23 @@ pub fn check<'a>(
             ));
         }
         None => {}
+    }
+    if question.names_a_host {
+        let open = |reason: &str| Lacks {
+            to_reviewer: String::new(),
+            reason: reason.to_string(),
+        };
+        match answer.call.host {
+            Some(Host::ThisServer) => {}
+            Some(Host::Another) => return Err(open(reasons::ANOTHER_HOST)),
+            Some(Host::CannotTell) => return Err(open(reasons::HOST_NOT_CLEAR)),
+            None => {
+                return Err(lacks(
+                    "write down as `host` of the call whose server that host is.",
+                    reasons::HOST_NOT_CLEAR,
+                ))
+            }
+        }
     }
     if let Some(key) = missing_key(question.what, answer) {
         return Err(lacks(

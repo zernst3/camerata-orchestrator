@@ -90,7 +90,7 @@ fn read_at(difference: &Difference, answer: &Answer, lists: &Lists<'_>) -> Optio
     let line = text.lines().nth(at.line.checked_sub(1)?)?;
     let mut names = difference.names.iter();
     names
-        .any(|name| entries::holds_name(line, name))
+        .any(|name| entries::spells_name(line, name))
         .then(|| Place {
             path: path.to_string(),
             line: at.line,

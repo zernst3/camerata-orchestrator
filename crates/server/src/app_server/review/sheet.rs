@@ -41,6 +41,8 @@ pub struct Question {
     pub call: (String, RangeInclusive<usize>),
     /// The lines of the address of the server it was compared with.
     pub server: Option<(String, RangeInclusive<usize>)>,
+    /// Whether the call names a full host, so that it may be somebody else's server.
+    pub names_a_host: bool,
     /// The problems it was offered.
     pub offered: Vec<u32>,
 }
@@ -118,10 +120,15 @@ impl Sheet {
                  the call and `gives` for the server."
             }
         });
-        self.line(&format!(
-            "The call goes to the server in {}/.",
-            server.folder
-        ));
+        let host = lists.host_of(difference);
+        self.line(&match &host {
+            None => format!("The call goes to the server in {}/.", server.folder),
+            Some(host) => format!(
+                "The call goes to {host}. Is that the server in {}/ at all, or somebody else's? \
+                 Write `host` for the call.",
+                server.folder
+            ),
+        });
         if shares_its_lines(difference, lists) {
             let method = difference.method.as_deref().unwrap_or("");
             self.line(&format!(
@@ -175,6 +182,7 @@ impl Sheet {
             what: difference.what,
             call,
             server: there,
+            names_a_host: host.is_some(),
             offered: offered.iter().map(|r| r.n).collect(),
         });
     }

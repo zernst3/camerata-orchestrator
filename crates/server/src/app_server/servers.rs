@@ -67,6 +67,14 @@ impl Server<'_> {
         })
     }
 
+    /// Whether the server may answer an address, also with one that answers everything below a
+    /// place. The app's page for every address (`/*`) is no answer to a call.
+    pub fn may_answer(&self, whole: &Parts) -> bool {
+        self.answers.iter().any(|a| {
+            !(a.parts.is_catch_all() && a.parts.len() == 1) && fits(whole, &a.parts, Hole::OneValue)
+        })
+    }
+
     /// Whether the server knows `own` behind any of its beginnings.
     pub fn knows_behind_a_prefix(&self, own: &Parts) -> bool {
         self.prefixes.iter().any(|p| self.knows(&own.below(p)))
@@ -115,7 +123,7 @@ fn server<'a>(repo: &'a str, lists: &'a RepoLists) -> Server<'a> {
     let mut note = |why| {
         gap.get_or_insert(why);
     };
-    if !lists.gaps.is_empty() {
+    if lists.gaps.iter().any(|gap| !gap.only_calls) {
         note(NO_WHOLE_LIST);
     }
     if lists

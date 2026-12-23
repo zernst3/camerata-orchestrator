@@ -516,7 +516,14 @@ fn the_comparison_alone_finds_the_six_cases_of_the_pair_and_the_twin_stays_silen
             .collect();
         assert_eq!(rows.len(), 6, "one row a case: {rows:#?}");
         for row in &rows {
-            let to = row["compared_with"]["repo"].as_str().unwrap();
+            let Some(to) = row["compared_with"]["repo"].as_str() else {
+                // An address that is missing may have none that comes close.
+                assert!(
+                    row["title"].as_str().unwrap().contains("address"),
+                    "{row:#}"
+                );
+                continue;
+            };
             assert!(to.ends_with("/acme-arch-api"), "{to}");
             assert!(row["repo"].as_str().unwrap().ends_with("/acme-arch-web"));
         }

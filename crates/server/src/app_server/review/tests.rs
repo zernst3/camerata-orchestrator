@@ -238,6 +238,120 @@ async fn a_reviewer_that_leaves_the_end_of_the_calls_address_out_settles_nothing
     assert_eq!(open(&ended[0]), reasons::OTHER_ADDRESS);
 }
 
+/// The first question with `call` and `server` as the reviewer read them, and its `answer`.
+fn first_with(call: Value, server: Option<Value>, answer: &str) -> Vec<Value> {
+    let mut answers = right_answers();
+    answers[0]["call"] = call;
+    if let Some(server) = server {
+        answers[0]["server"] = server;
+    }
+    answers[0]["answer"] = json!(answer);
+    answers
+}
+
+#[tokio::test]
+async fn a_call_to_somebody_elses_server_is_no_problem() {
+    // A payment service with addresses like the ones of the app's own server.
+    let case = Case::new("", |web, _| {
+        for call in web {
+            call["base"] = json!({ "host": "https://api.payments.example.com" });
+        }
+    });
+    let sheet = case.sheet();
+    assert!(sheet.text.contains(
+        "The call goes to https://api.payments.example.com. Is that the server in 1-api/ at all"
+    ));
+    let answers = |host: Option<&str>| {
+        let mut answers = right_answers();
+        for answer in &mut answers {
+            if let Some(host) = host {
+                answer["call"]["host"] = json!(host);
+            }
+        }
+        answers
+    };
+    let (ended, _, asked) = look(&case, careful(&answers(Some("another")))).await;
+    assert_eq!(asked, Vec::<String>::new());
+    assert!(ended.iter().all(|e| open(e) == reasons::ANOTHER_HOST));
+    let (ended, _, _) = look(&case, careful(&answers(Some("cannot_tell")))).await;
+    assert!(ended.iter().all(|e| open(e) == reasons::HOST_NOT_CLEAR));
+    // Without a word on the host it is asked again and settles nothing.
+    let (ended, _, asked) = look(&case, careful(&answers(None))).await;
+    assert_eq!(asked.len(), 4);
+    assert!(ended.iter().all(|e| open(e) == reasons::HOST_NOT_CLEAR));
+    let (ended, _, _) = look(&case, careful(&answers(Some("this_server")))).await;
+    assert!(ended.iter().all(|e| matches!(e, Ended::Confirmed(_))));
+}
+
+#[tokio::test]
+async fn an_address_made_up_from_two_files_is_no_problem() {
+    // The list says `/invoices/{}/customers`. The line sends to an address with another end, and
+    // the word stands in another file.
+    let case = Case::new("", |web, _| {
+        web[2]["address"] = json!("/invoices/{}/customers");
+    });
+    assert_eq!(case.first.differences[0].address, "/invoices/{}/customers");
+    let hidden = json!({ "not_shown": "the last part comes from the caller" });
+    for (address, answer) in [
+        (hidden.clone(), "cannot_tell"),
+        (hidden, "differ"),
+        (json!("/invoices/{}/{}"), "differ"),
+        (json!("/invoices/{}/{}"), "agree"),
+    ] {
+        let call = json!({ "method": "POST", "address": address });
+        let answers = first_with(call, None, answer);
+        let mut steps = careful(&answers);
+        steps.insert(1, ScriptStep::Grep("customers".to_string()));
+        let (ended, _, _) = look(&case, steps).await;
+        assert!(matches!(ended[0], Ended::Open(_)), "{:?}", ended[0]);
+    }
+}
+
+#[tokio::test]
+async fn a_router_under_a_wrong_prefix_is_no_problem() {
+    // The router stands under `/invoices`, and the list says `/customers`.
+    let extra = "app.use('/invoices', reminders);\napp.use('/customers', limit);\n";
+    let router = "router.post('/:id/remind', remind);\n";
+    let case = Case::with_file(extra, ("reminders.js", router), |_, api| {
+        api.push(json!({
+            "kind": "route", "method": "POST", "address": "/:id/remind", "on": "router",
+            "path": "reminders.js", "line": 1, "end_line": 1,
+            "needs": names(&[]), "gives": names(&[]),
+        }));
+        api.push(json!({
+            "kind": "mount", "address": "/customers", "file": "reminders.js", "on": "server",
+            "path": "server.js", "line": 9, "end_line": 10,
+        }));
+    });
+    assert_eq!(case.first.differences[0].what, What::MissingAddress);
+    let server = json!({
+        "path": "1-api/reminders.js", "line": 1, "method": "POST",
+        "address": "/invoices/{}/remind",
+    });
+    let call = json!({ "method": "POST", "address": "/invoices/{}/remind" });
+    for answer in ["agree", "differ"] {
+        let answers = first_with(call.clone(), Some(server.clone()), answer);
+        let mut steps = careful(&answers);
+        steps.insert(0, read("1-api/reminders.js"));
+        let (ended, _, _) = look(&case, steps).await;
+        assert!(!matches!(ended[0], Ended::Confirmed(_)), "{:?}", ended[0]);
+    }
+}
+
+#[tokio::test]
+async fn an_address_behind_a_gateway_that_is_not_inspected_is_no_problem() {
+    let case = Case::new("", |_, _| {});
+    let mut answers = first_with(
+        json!({ "method": "POST", "address": "/invoices/{}/remind" }),
+        None,
+        "cannot_tell",
+    );
+    answers[0]["why"] = json!("a gateway sends some addresses to a server that is not here");
+    let (ended, _, asked) = look(&case, careful(&answers)).await;
+    assert_eq!(asked, Vec::<String>::new());
+    assert!(open(&ended[0]).contains("a gateway sends some addresses"));
+}
+
 #[tokio::test]
 async fn agreeing_without_reading_anything_else_settles_nothing() {
     let case = Case::new("", |_, _| {});

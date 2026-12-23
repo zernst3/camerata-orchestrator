@@ -333,7 +333,8 @@ fn the_parts_of_a_repository_are_joined_in_the_order_of_the_code() {
         lists.gaps,
         [Gap {
             part: "four".into(),
-            reason: "it was not reviewed".into()
+            reason: "it was not reviewed".into(),
+            only_calls: false,
         }]
     );
 }
@@ -416,7 +417,36 @@ fn a_part_of_the_address_is_no_field_the_server_needs() {
         panic!("{lists:?}");
     };
     // `id` is read from the body as well.
-    assert_eq!(r.needs.get().unwrap().names, ["email", "id"]);
+    let needs = r.needs.get().unwrap();
+    assert_eq!(needs.names, ["email", "id"]);
+    // The lines read a body, so one of the names left out may stand there as well.
+    assert!(!needs.all);
+
+    let of = |handler: &str, names: &[&str]| {
+        let files = [("server/a.js".to_string(), handler.to_string())];
+        let code = Code::new(&files, ["server/a.js"]);
+        let entry = with(
+            plain("route", "DELETE", "/orders/:id", "server/a.js", 1),
+            "needs",
+            json!({ "names": names, "all": true }),
+        );
+        let text = json!([entry]).to_string();
+        let lists = read(&[("app-server-1.json".to_string(), text)].into(), &code);
+        match &lists.entries[..] {
+            [Entry::Route(route)] => route.needs.get().unwrap().clone(),
+            other => panic!("{other:?}"),
+        }
+    };
+    let plainly = of(
+        "app.delete('/orders/:id', (req, res) => drop(req.params.id));",
+        &["id"],
+    );
+    assert_eq!((plainly.names.len(), plainly.all), (0, true));
+    let hidden = of(
+        "app.delete('/orders/:id', check(OrderSchema), drop);",
+        &["id"],
+    );
+    assert_eq!((hidden.names.len(), hidden.all), (0, false));
 }
 
 #[test]
@@ -547,10 +577,24 @@ fn an_invented_name_never_makes_a_call_read_as_compared() {
     let out = compare(&["invoice.id", "invoice.paid_at"]);
     assert_eq!((out.compared, out.fields_compared), (1, 0));
     assert_eq!(out.fields_not_compared.len(), 1);
-    // The names that stand in the type the answer has are held, in any spelling.
-    let out = compare(&["invoice.id", "invoice.dueOn"]);
+    // The names that stand in the type the answer has are held.
+    let out = compare(&["invoice.id", "invoice.due_on"]);
     assert_eq!(out.fields_compared, 1);
     assert_eq!(out.differences[0].names, ["invoice.paid_at"]);
+    // Another spelling is another name, and nobody can say who is right.
+    let out = compare(&["invoice.id", "invoice.dueOn"]);
+    assert_eq!((out.fields_compared, out.differences.len()), (0, 0));
+    let entries = with_an_invented_name(&["invoice.dueOn"]);
+    let Entry::Route(route) = &entries[0] else {
+        panic!("{entries:?}");
+    };
+    let Shown::NotShown { not_shown } = &route.gives else {
+        panic!("{route:?}");
+    };
+    assert!(
+        not_shown.ends_with("only in another spelling"),
+        "{not_shown}"
+    );
 }
 
 #[test]

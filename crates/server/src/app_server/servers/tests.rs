@@ -153,8 +153,14 @@ fn whatever_the_server_does_not_show_leaves_a_gap() {
     let gap = Gap {
         part: "part 2".into(),
         reason: "it was not reviewed".into(),
+        only_calls: false,
+    };
+    let calls_only = Gap {
+        only_calls: true,
+        ..gap.clone()
     };
     assert_eq!(with(vec![], vec![gap]), Some(NO_WHOLE_LIST));
+    assert_eq!(with(vec![], vec![calls_only]), None);
 }
 
 #[test]

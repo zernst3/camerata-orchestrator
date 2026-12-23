@@ -52,6 +52,11 @@ pub mod reasons {
         "no address of the server starts the same way, so something else may answer it";
     pub const REWRITTEN: &str =
         "a rewrite or proxy rule stands in between and the code does not show where it leads";
+    pub const RULE_OR_OWN: &str =
+        "a rewrite or proxy rule and the app's own server both take the address, and the code does \
+         not show which comes first";
+    pub const METHOD_NOT_SHOWN: &str =
+        "the code does not show which method the server answers there";
     pub const OTHER_PREFIX: &str =
         "the address fits the server only with another beginning than the other calls have";
     pub const HOST_UNCLEAR: &str =
@@ -79,9 +84,10 @@ pub struct Asked<'a> {
     pub parts: Parts,
     /// The rule that sent it on.
     pub through: Option<&'a Rewrite>,
-    /// Where a rule would send it that its own server answers itself. It helps to show which
-    /// server is there.
-    pub also: Option<(&'a Base, Parts)>,
+    /// Its own address, when a rule sent it on and the app's own server may answer it as well. The
+    /// lists do not say which of the two comes first: some frameworks ask the rules before their
+    /// own addresses, some only before the ones with a parameter.
+    pub or_own: Option<Parts>,
     /// A rule takes it and does not show where it leads.
     pub lost: bool,
     /// A rule nobody can read may take it.
@@ -104,7 +110,7 @@ impl<'a> Asked<'a> {
             base: &call.base,
             parts: Parts::of(call.address.get().map_or("", String::as_str)),
             through: None,
-            also: None,
+            or_own: None,
             lost: false,
             may_be_sent_on: false,
         };
@@ -112,16 +118,16 @@ impl<'a> Asked<'a> {
             return asked;
         }
         asked.may_be_sent_on = !whole;
-        let answered = own.is_some_and(|server| server.knows(&asked.parts));
         match lead(rules, &asked.parts) {
             Leads::Nowhere => {}
-            Leads::NotShown => asked.lost = !answered,
-            Leads::To { address, base, .. } if answered => asked.also = Some((base, address)),
+            Leads::NotShown => asked.lost = true,
             Leads::To {
                 address,
                 base,
                 rule,
             } => {
+                let answered = own.is_some_and(|server| server.may_answer(&asked.parts));
+                asked.or_own = answered.then(|| asked.parts.clone());
                 asked.base = base;
                 asked.parts = address;
                 asked.through = Some(rule);
@@ -151,7 +157,11 @@ pub fn compare(repos: &BTreeMap<String, Saved<RepoLists>>) -> Comparison {
             _ => None,
         }));
     }
-    let targets = targets(&calls, &servers);
+    let targets: Vec<Target> = targets(&calls, &servers)
+        .into_iter()
+        .zip(&calls)
+        .map(|(target, asked)| asked.whoever_comes_first(target, &servers))
+        .collect();
     let stopped = stopped_bases(&calls, &servers, &targets);
 
     let mut out = Comparison {
@@ -189,6 +199,26 @@ pub fn compare(repos: &BTreeMap<String, Saved<RepoLists>>) -> Comparison {
 }
 
 impl Asked<'_> {
+    /// Where the call goes when a rule and the app's own server both take it: only when both ways
+    /// end at the same address of the same server.
+    fn whoever_comes_first(&self, target: Target, servers: &[Server<'_>]) -> Target {
+        let Some(own) = &self.or_own else {
+            return target;
+        };
+        match &target {
+            Target::Server {
+                server, prefixes, ..
+            } if servers[*server].repo == self.repo
+                && prefixes
+                    .iter()
+                    .any(|p| self.parts.below(p).is_the_same(own)) =>
+            {
+                target
+            }
+            _ => Target::NotKnown(reasons::RULE_OR_OWN),
+        }
+    }
+
     /// This call as one that is left over, for a reason.
     fn left(&self, reason: String) -> NotCompared {
         NotCompared {
@@ -224,12 +254,9 @@ fn stopped_bases<'a>(
         if !found && (asked.parts.names_a_file() || handed_on) {
             continue;
         }
-        let also = asked.also.as_ref().map(|(base, _)| *base);
-        for base in [Some(asked.base), also].into_iter().flatten() {
-            let (all, missing) = counts.entry((asked.repo, base)).or_default();
-            *all += 1;
-            *missing += usize::from(!found);
-        }
+        let (all, missing) = counts.entry((asked.repo, asked.base)).or_default();
+        *all += 1;
+        *missing += usize::from(!found);
     }
     counts
         .into_iter()
@@ -289,6 +316,9 @@ impl Pair<'_> {
                     _ => {
                         let names = fields::compare(self.asked.call, answer.route);
                         left_out = names.left_out;
+                        if answer.route.method.get().is_none() {
+                            left_out.push(reasons::METHOD_NOT_SHOWN);
+                        }
                         for (what, names) in names.lacking {
                             out.differences
                                 .push(self.difference(what, Some(answer), names));

@@ -88,6 +88,11 @@ impl Parts {
         self.segments.len()
     }
 
+    /// Whether both are one address, whatever a base put in front.
+    pub fn is_the_same(&self, other: &Parts) -> bool {
+        self.segments == other.segments
+    }
+
     /// Whether both begin with the same word.
     pub fn begins_like(&self, other: &Parts) -> bool {
         self.first_text().is_some() && self.first_text() == other.first_text()

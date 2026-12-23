@@ -2939,6 +2939,7 @@ pub async fn audit_repos_with_llm_controlled(
         let dir = dir.clone();
         // The project's exclusion list, bound to this repo: the walk never reads a file on it.
         let repo_scope = controls.scope.for_repo(spec);
+        let compares_app_and_server = app_server.is_some();
         // The excluded-noise line count (22c) is read in the same blocking task, through the
         // function `camerata count` uses (`count::excluded_noise_lines`).
         match tokio::task::spawn_blocking(move || {
@@ -2947,7 +2948,13 @@ pub async fn audit_repos_with_llm_controlled(
                     count::excluded_noise_lines(&dir, &extracted.excluded_noise_paths);
                 // Opened for stack detection only (#370): never read, billed or counted.
                 let ai_manifests = files::read_for_ai_detection(&dir, &extracted.ai_detection_only);
-                (extracted, noise_lines, ai_manifests)
+                // #1776: files left out for their name that may still hold an address.
+                let left_out = compares_app_and_server
+                    .then(|| {
+                        crate::app_server::left_out_by_name(&dir, &extracted.excluded_noise_paths)
+                    })
+                    .unwrap_or_default();
+                (extracted, noise_lines, ai_manifests, left_out)
             })
         })
         .await
@@ -2997,6 +3004,7 @@ pub async fn audit_repos_with_llm_controlled(
                 },
                 noise_lines,
                 ai_manifests,
+                left_out,
             )) => {
                 // #1132: the files the walk named and did not hand over, for the AI call map's
                 // coverage statement. Counted here, before any of the lists is consumed.
@@ -3027,6 +3035,8 @@ pub async fn audit_repos_with_llm_controlled(
                     not_listed.add("a type the inspection does not read yet", &not_inspected);
                     not_listed.add("their name cannot be read", &names_not_text);
                     not_listed.add("links are not followed", &symlinks);
+                    not_listed.add_left_out(left_out);
+                    not_listed.add_unknown(&unrecognized);
                     not_listed.count("a submodule that was not fetched", submodules.len());
                 }
                 // #924: every file read for the inspection, the reference files and the long-line

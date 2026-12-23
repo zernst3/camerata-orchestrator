@@ -4,15 +4,20 @@
 //! A name is held against the entry's own file, and against the files that file leads to: the ones
 //! that define a type, a schema or a function it names, a few steps far. The whole repository is
 //! not asked: where the app and its server share one, a name that only the app reads would prove
-//! itself. A list with a name that is nowhere there is not shown; the entry stays.
+//! itself. For the same reason a name of the server's side is never held against a file of the app
+//! ([`super::sides`]). A list with a name that is nowhere there is not shown; the entry stays.
+//!
+//! A name counts only in the spelling of the code: a server that sends `dueDate` to an app that
+//! reads `due_date` is a fault, and a list that says otherwise would hide it.
 
-use std::cell::RefCell;
+use std::cell::{OnceCell, RefCell};
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
 use camerata_api_types::app_server::{Entry, Fields, Shown};
 
-use super::shown::Lines;
+use super::shown::{File, Lines};
+use super::sides::Sides;
 use super::{own_words, words_of, Code};
 
 /// How many steps from file to file a name may come (a route, its service, its table, a type).
@@ -32,45 +37,90 @@ type Definitions<'a> = HashMap<&'a str, BTreeSet<&'a str>>;
 pub struct Reach<'a> {
     /// The files that define a name.
     defined: RefCell<Option<Arc<Definitions<'a>>>>,
-    /// Every name in the files a file leads to, itself included, as word parts.
-    of_file: RefCell<HashMap<&'a str, Arc<HashSet<String>>>>,
+    /// What stands in the files a file leads to, by that file and the side it is asked for.
+    of_file: RefCell<HashMap<(&'a str, Side), Arc<Reached<'a>>>>,
+    sides: OnceCell<Sides<'a>>,
+}
+
+impl<'a> Reach<'a> {
+    pub fn sides(&self, files: &HashMap<&'a str, File<'a>>) -> &Sides<'a> {
+        self.sides.get_or_init(|| Sides::of(files))
+    }
+}
+
+/// The side an entry is on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+enum Side {
+    App,
+    Server,
+}
+
+/// What stands in the files a file leads to, itself included.
+#[derive(Default)]
+struct Reached<'a> {
+    words: HashSet<&'a str>,
+    /// The same as word parts, whatever their spelling.
+    spelled: HashSet<String>,
 }
 
 /// Mark what an entry says and the code does not hold as not shown.
 pub fn hold_against_code(entry: &mut Entry, code: &Code<'_>) {
     let path = entry.place().path.clone();
     let lines = code.lines(entry.place());
-    let (method, lists) = match entry {
-        Entry::Call(call) => (&mut call.method, [&mut call.sends, &mut call.reads]),
-        Entry::Route(route) => (&mut route.method, [&mut route.needs, &mut route.gives]),
+    let (side, method, lists) = match entry {
+        Entry::Call(call) => (
+            Side::App,
+            &mut call.method,
+            [&mut call.sends, &mut call.reads],
+        ),
+        Entry::Route(route) => (
+            Side::Server,
+            &mut route.method,
+            [&mut route.needs, &mut route.gives],
+        ),
         Entry::Mount(_) | Entry::Rewrite(_) => return,
     };
     if let Some(word) = method.get() {
-        if !holds_method(word, &path, lines.as_ref(), code) {
+        if !holds_method(word, &path, side, lines.as_ref(), code) {
             let not_shown = format!("{word} is not in the code it could come from");
             *method = Shown::NotShown { not_shown };
         }
     }
     for list in lists {
-        let missing = list.get().and_then(|l| not_in_code(l, &path, code));
-        if let Some(name) = missing {
-            let not_shown = own_words(&format!("{name} is not in the code it could come from"));
+        let missing = list.get().and_then(|l| not_in_code(l, &path, side, code));
+        if let Some((name, spelled)) = missing {
+            let not_shown = own_words(&match spelled {
+                true => format!("{name} is in the code only in another spelling"),
+                false => format!("{name} is not in the code it could come from"),
+            });
             *list = Shown::NotShown { not_shown };
         }
     }
 }
 
-fn not_in_code(list: &Fields, path: &str, code: &Code<'_>) -> Option<String> {
-    let there = |name: &str| {
-        words_of(name).all(|word| {
-            let word = parts_of(word).join("_");
-            code.spelled(path).contains(&word) || code.reached(path).contains(&word)
-        })
+/// The first name the code does not hold, and whether it holds it in another spelling.
+fn not_in_code(list: &Fields, path: &str, side: Side, code: &Code<'_>) -> Option<(String, bool)> {
+    let own = code.files.get(path);
+    let there = |word: &str| {
+        own.is_some_and(|file| file.words().contains(word))
+            || code.reached(path, side).words.contains(word)
     };
-    list.names.iter().find(|name| !there(name)).cloned()
+    let spelled = |word: &str| {
+        let word = parts_of(word).join("_");
+        code.reached(path, side).spelled.contains(&word)
+    };
+    let mut names = list.names.iter();
+    let name = names.find(|name| !words_of(name).all(there))?;
+    Some((name.clone(), words_of(name).all(spelled)))
 }
 
-fn holds_method(method: &str, path: &str, lines: Option<&Lines<'_>>, code: &Code<'_>) -> bool {
+fn holds_method(
+    method: &str,
+    path: &str,
+    side: Side,
+    lines: Option<&Lines<'_>>,
+    code: &Code<'_>,
+) -> bool {
     // What answers every method is often shown by saying none.
     if method == "*" {
         return true;
@@ -95,7 +145,7 @@ fn holds_method(method: &str, path: &str, lines: Option<&Lines<'_>>, code: &Code
         return false;
     }
     // GET is what a request and most routes are when the code names none.
-    method == "get" || holds(&code.spelled(path)) || holds(&code.reached(path))
+    method == "get" || holds(&code.spelled(path)) || holds(&code.reached(path, side).spelled)
 }
 
 /// The parts of a name in lower case: `dueDate`, `due_date` and `DueDate` are all `due`, `date`.
@@ -193,34 +243,38 @@ impl<'a> Code<'a> {
             .unwrap_or_default()
     }
 
-    /// Every name in the files that `path` leads to.
-    fn reached(&self, path: &str) -> Arc<HashSet<String>> {
+    /// What stands in the files that `path` leads to.
+    fn reached(&self, path: &str, side: Side) -> Arc<Reached<'a>> {
         let Some((&path, _)) = self.files.get_key_value(path) else {
             return Arc::default();
         };
-        if let Some(done) = self.reach.of_file.borrow().get(path) {
+        if let Some(done) = self.reach.of_file.borrow().get(&(path, side)) {
             return done.clone();
         }
         let defined = self.defined();
+        let sides = self.reach.sides(&self.files);
+        let may_prove = |to: &str| side == Side::App || !sides.is_the_apps(to, path);
         let mut seen: BTreeSet<&'a str> = BTreeSet::from([path]);
         let mut last = seen.clone();
         for _ in 0..STEPS {
             let mut next = BTreeSet::new();
             for file in last.iter().filter_map(|p| self.files.get(p)) {
                 let into = file.words().iter().filter_map(|w| defined.get(w)).flatten();
-                next.extend(into.filter(|p| !seen.contains(*p)).copied());
+                next.extend(into.filter(|p| !seen.contains(*p) && may_prove(p)).copied());
             }
             next = next.into_iter().take(MAX_FILES - seen.len()).collect();
             seen.extend(&next);
             last = next;
         }
-        let mut names = HashSet::new();
+        let mut out = Reached::default();
         for file in seen.iter().filter_map(|p| self.files.get(p)) {
-            names.extend(file.spelled().iter().cloned());
+            out.words.extend(file.words());
+            out.spelled.extend(file.spelled().iter().cloned());
         }
-        let names = Arc::new(names);
-        self.reach.of_file.borrow_mut().insert(path, names.clone());
-        names
+        let out = Arc::new(out);
+        let mut done = self.reach.of_file.borrow_mut();
+        done.insert((path, side), out.clone());
+        out
     }
 }
 

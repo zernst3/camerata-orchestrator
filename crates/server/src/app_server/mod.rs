@@ -24,7 +24,7 @@ mod servers;
 pub mod stage;
 mod target;
 
-pub(crate) use not_listed::NotListed;
+pub(crate) use not_listed::{left_out_by_name, NotListed};
 
 use camerata_api_types::app_server::{Gap, RepoLists, Saved};
 
@@ -39,6 +39,7 @@ pub(crate) fn of_repo(
     let whole = |reason: String| Gap {
         part: "the whole repository".to_string(),
         reason,
+        only_calls: false,
     };
     let mut lists = lists.unwrap_or_else(|| RepoLists {
         gaps: vec![whole("it was not reviewed".to_string())],
@@ -49,7 +50,10 @@ pub(crate) fn of_repo(
             1 => "1 file was".to_string(),
             n => format!("{n} files were"),
         };
-        lists.gaps.push(whole(format!("{files} not listed: {why}")));
+        lists.gaps.push(Gap {
+            only_calls: why == not_listed::A_CLIENT,
+            ..whole(format!("{files} not listed: {why}"))
+        });
     }
     lists.commit = commit.map(str::to_string);
     Saved::Read(lists)

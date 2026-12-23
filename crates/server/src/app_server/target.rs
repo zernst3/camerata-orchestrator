@@ -41,15 +41,9 @@ pub fn targets(calls: &[Asked<'_>], servers: &[Server<'_>]) -> Vec<Target> {
     // Every address that shows a word, by the base it is called on.
     let mut on_base: BTreeMap<(&str, &Base), BTreeSet<&Parts>> = BTreeMap::new();
     for asked in calls {
-        let also = asked.also.as_ref().map(|(base, parts)| (*base, parts));
-        for (base, parts) in [Some((asked.base, &asked.parts)), also]
-            .into_iter()
-            .flatten()
-        {
-            let all = on_base.entry((asked.repo, base)).or_default();
-            if parts.shows_a_word() {
-                all.insert(parts);
-            }
+        let all = on_base.entry((asked.repo, asked.base)).or_default();
+        if asked.parts.shows_a_word() {
+            all.insert(&asked.parts);
         }
     }
     let mut worked_out = BTreeMap::new();
@@ -206,7 +200,7 @@ fn may_be_inside(address: &Parts, addresses: &BTreeSet<&Parts>, sides: &[Side<'_
 
 /// Whether a host the code names may be a server of this app: the developer's own machine, or a
 /// name without a dot, which only a private network knows.
-fn inside(host: &str) -> bool {
+pub fn inside(host: &str) -> bool {
     let rest = host.split_once("://").map_or(host, |(_, rest)| rest);
     let name = rest.split(['/', '?', '#']).next().unwrap_or_default();
     if name.starts_with("[::1]") {

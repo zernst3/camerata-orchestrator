@@ -52,7 +52,7 @@ pub fn code(extra: &str) -> Vec<(String, Vec<(String, String)>)> {
                 file("src/customers.ts", WEB_CUSTOMERS.to_string()),
                 file(
                     "src/view.ts",
-                    "// The day it is due.\nexport const day = (i) => i.dueOn;\n".to_string(),
+                    "// The day it is due.\nexport const day = (i) => i.due_on;\n".to_string(),
                 ),
             ],
         ),
@@ -213,7 +213,25 @@ pub struct Case {
 
 impl Case {
     pub fn new(extra: &str, change: impl Fn(&mut Vec<Value>, &mut Vec<Value>)) -> Self {
-        let code = RepoCode::of_run(code(extra));
+        Case::of(code(extra), change)
+    }
+
+    /// The same with one more file of the server.
+    pub fn with_file(
+        extra: &str,
+        (path, text): (&str, &str),
+        change: impl Fn(&mut Vec<Value>, &mut Vec<Value>),
+    ) -> Self {
+        let mut code = code(extra);
+        code[1].1.push((path.to_string(), text.to_string()));
+        Case::of(code, change)
+    }
+
+    fn of(
+        code: Vec<(String, Vec<(String, String)>)>,
+        change: impl Fn(&mut Vec<Value>, &mut Vec<Value>),
+    ) -> Self {
+        let code = RepoCode::of_run(code);
         let repos = lists(&code, change);
         let first = pair::compare(&repos);
         Case { code, repos, first }

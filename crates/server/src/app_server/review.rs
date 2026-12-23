@@ -9,7 +9,7 @@
 use std::collections::BTreeMap;
 
 use camerata_api_types::app_server::{
-    Comparison, Difference, Place, RepoLists, Saved, SecondLook, What,
+    Base, Comparison, Difference, Entry, Place, RepoLists, Saved, SecondLook, What,
 };
 
 pub mod answers;
@@ -19,6 +19,10 @@ pub mod sheet;
 
 use answers::Answers;
 use sheet::Sheet;
+
+use super::fit::Parts;
+use super::rewrites::{self, lead, Leads};
+use super::target;
 
 use crate::ai_audit::agent_finder::room::Room;
 use crate::ai_audit::agent_finder::AgentRun;
@@ -36,6 +40,10 @@ pub mod reasons {
         "the reviewer read other code than the lists show, and what that gives was not checked";
     pub const OTHER_ADDRESS: &str =
         "the reviewer names an address that the lines it read do not show";
+    pub const ANOTHER_HOST: &str =
+        "the reviewer reads that the host the call names is not the inspected server";
+    pub const HOST_NOT_CLEAR: &str =
+        "the code does not show whether the host the call names is the inspected server";
     pub const COULD_NOT_TELL: &str = "the reviewer could not tell from the code";
 }
 
@@ -97,6 +105,30 @@ pub struct Lists<'a> {
 impl Lists<'_> {
     pub fn code_of(&self, repo: &str) -> Option<&RepoCode> {
         self.code.iter().find(|c| c.repo == repo)
+    }
+
+    /// The full host the call of a difference goes to, when the code names one that is not a
+    /// machine of the team: it may be somebody else's.
+    pub fn host_of(&self, difference: &Difference) -> Option<String> {
+        let lists = self.repos.get(&difference.repo).and_then(Saved::read)?;
+        let call = lists.entries.iter().find_map(|entry| match entry {
+            Entry::Call(call)
+                if call.place == difference.place
+                    && call.address.get() == Some(&difference.address) =>
+            {
+                Some(call)
+            }
+            _ => None,
+        })?;
+        let (rules, _) = rewrites::rules(lists);
+        let base = match lead(&rules, &Parts::of(&difference.address)) {
+            Leads::To { base, .. } if call.base == Base::SameOrigin => base,
+            _ => &call.base,
+        };
+        match base {
+            Base::Host(host) if !target::inside(host) => Some(host.clone()),
+            _ => None,
+        }
     }
 }
 

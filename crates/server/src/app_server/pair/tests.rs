@@ -506,6 +506,67 @@ fn a_rewrite_says_where_a_call_goes() {
 }
 
 #[test]
+fn a_rule_and_an_own_address_that_both_take_a_call_are_not_told_apart() {
+    let rule = |host: &str| {
+        rewrite(
+            json!("/api/{*}"),
+            json!({ "host": host }),
+            json!("/api/{*}"),
+        )
+    };
+    let calls = || {
+        [
+            "/api/orders",
+            "/api/orders/{}",
+            "/api/customers",
+            "/api/invoices",
+        ]
+        .map(|a| own("GET", a))
+    };
+    // The rule leads to another server that knows the addresses as well.
+    let mut web = vec![
+        rule("http://localhost:4000"),
+        route("PUT", "/api/orders/{}"),
+        route("GET", "/api/auth/{*}"),
+        own("GET", "/api/auth/session"),
+    ];
+    web.extend(calls());
+    let out = compared(&[("acme/web", web.clone()), ("acme/api", shop().1)]);
+    assert_eq!(found(&out), []);
+    assert_eq!(why(&out), [reasons::RULE_OR_OWN, reasons::RULE_OR_OWN]);
+    assert_eq!(out.compared, 3);
+    // It leads outside.
+    web[0] = rule("https://api.example.com");
+    let out = compared(&[("acme/web", web)]);
+    assert_eq!((out.compared, out.outside), (0, 3));
+    assert_eq!(why(&out), [reasons::RULE_OR_OWN, reasons::RULE_OR_OWN]);
+    // Both ways lead to the same address: a proxy to the server of the same repository.
+    let mut shop = shop().1;
+    shop.push(rule("http://localhost:4000"));
+    shop.extend(calls());
+    let out = compared(&[("acme/shop", shop)]);
+    assert_eq!((out.compared, why(&out)), (4, vec![]));
+}
+
+#[test]
+fn a_method_the_server_does_not_show_is_said() {
+    let (calls, mut routes) = shop();
+    routes[2] = with(
+        routes[2].clone(),
+        "method",
+        json!({ "not_shown": "a view answers it" }),
+    );
+    let out = compared(&[("acme/web", calls), ("acme/api", routes)]);
+    assert_eq!(found(&out), []);
+    let open: Vec<&str> = out
+        .fields_not_compared
+        .iter()
+        .map(|n| n.reason.as_str())
+        .collect();
+    assert_eq!(open, [reasons::METHOD_NOT_SHOWN]);
+}
+
+#[test]
 fn a_rewrite_nobody_can_follow_leaves_no_address_missing() {
     let hidden = json!({ "not_shown": "a plugin adds them" });
     // Beside the app's own server: what is found is compared, what is not is left open.
