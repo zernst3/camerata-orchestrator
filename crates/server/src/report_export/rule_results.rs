@@ -204,6 +204,11 @@ fn outcome_of(
                 // Nothing recorded: a gap of a rule that was asked for, also beside a finding.
                 None => selected && report.ledger.rule_applies_to_repo(rows.rule_id(), repo),
             };
+            // An open problem and a row that says the check could not be completed here: the entry
+            // only says that the check ran. With no open problem the state says it already, and a
+            // rule with nothing to look at in the repo has no gap.
+            let gap =
+                gap || (matches!(state, CellState::Violated { .. }) && rows.not_assessed_in(repo));
             let applies = !matches!(state, CellState::NotApplicable { .. });
             found |= matches!(state, CellState::Violated { .. });
             clean |= state == CellState::Clean;

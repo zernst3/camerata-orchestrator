@@ -5,14 +5,16 @@
 //! authorization check could stand over a fix that adds an audit record. This reads the words the
 //! heading shares with a rule's title and id. It is deterministic and asks no model.
 //!
-//! The finder uses it to choose among cited rules that are equally strict
-//! (`ai_audit::agent_finder::reply::citation_map`). The export uses it, with a margin
-//! ([`CLEARLY`]), to put the fix for the heading first (`report_export::heading_fix`).
+//! Words in common are a hint and no proof: a heading in other words than its rule's title is as
+//! right as one that repeats it. So both users need a margin ([`CLEARLY`]) and neither lets the
+//! count overrule anything: the finder uses it to choose among cited rules that are equally strict
+//! (`ai_audit::agent_finder::reply::citation_map`), and the export to print a second fix beside
+//! the row's own, never before it (`report_export::heading_fix`).
 
 use std::collections::BTreeSet;
 
-/// How many more words a rule must share with a heading than the row's own rule before the export
-/// takes the heading for that rule's. One shared word is chance: "role" is in many titles.
+/// How many more words a rule must share with a heading than another rule before the count says
+/// anything. One shared word is chance: "role" is in many titles.
 pub(crate) const CLEARLY: usize = 2;
 
 /// Words that say nothing about which rule a text is on.
@@ -55,6 +57,11 @@ fn words(text: &str) -> BTreeSet<String> {
         .filter(|w| !COMMON.contains(&w.as_str()))
         .map(|w| stem(&w))
         .collect()
+}
+
+/// How many words two texts share.
+pub(crate) fn common_words(a: &str, b: &str) -> usize {
+    words(a).intersection(&words(b)).count()
 }
 
 /// How many words `text` shares with the title and the id of a rule.

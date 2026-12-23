@@ -6235,7 +6235,8 @@ reads. When the option is not known (the caller passed no choices, or the choice
 the rule does not have) no remediation line is given for that rule, so the prompt never steers
 against the project's convention; the row is still listed and must still be covered. The grounding evidence (`fix_evidence_blob`) holds the same lines, so a name
 the model reads at a merged row's place is grounded. The system prompt carries the same instruction.
-The export keeps the merged rule's library text beside the row's fix ("Also flagged as <title>: ...",
+The export keeps the merged rule's library text beside the row's fix, which then names its own rule
+("Flagged as <title>: ...") like the merged one ("Also flagged as <title>: ...",
 #586, `merged_rule_fix_parts`), so a run made before this change, whose written fix covers only the
 survivor's rule, still gives every merged rule a fix, with no model call.
 
@@ -11064,29 +11065,47 @@ could be checked and its citation says which standard it follows; some rules car
 have no detector, and most rules the model judges cite a standard. "Source" (`provenance` in the machine
 files) is the row's own producer: its tool, the reviewer, the tier it was born under
 (`PRODUCED_TIER_CAPTURE`) or, on an older row, what the ledger shows as run by code for its rule. A row
-nothing identifies is the model's, never deterministic on a guess. "How we checked" (`how_checked` in
+nothing identifies is the model's, never deterministic on a guess. A row of the clone check
+(`redo::is_clone_row`) is the model's too: code finds the candidate, the model decides that it is real.
+Whether a model took part in a rule whose ledger tier is not the model's is kept in
+`RuleLedgerEntry::model_took_part`, set by what ran: `record_in_ledger` and the recheck set it from the
+judge's counts, `record_rule` when the semantic pass read a rule that code recorded first. `None` is a
+ledger saved before the field; for a judged rule that reads "Not recorded" instead of a guess. "How we checked" (`how_checked` in
 the coverage dataset) joins the ledger entries that ran for the rule with the sources of its rows, so a
 rule that code checks and the model also found a problem of reads "Deterministic, Model-reviewed", and a
 rule nothing ran for reads "Not checked". A report saved without a ledger reads "Not recorded". With the checks by code turned off
 (`ScanLedger::deterministic_deselected`) an entry of theirs that ran was read by the model.
 
+`rule_results::outcome_of` marks a rule as not fully checked in a repo when the ledger says so, and
+also when the repo has an open problem and a not assessed row of the rule: the entry of such a rule only
+says that it ran. `release_gate::rule_claim` counts the same from the rows of the package.
+
 ### Heading, rule and fix are about one fault
 
 The finder can cite several rules for one problem. `reply::citation_map` picks the row's rule by
-strictness; among equally strict ones the rule the problem's own title names wins (`title_key`, the
-shared words of `heading_rule`), and no longer the first id of the alphabet, which put the audit record
-rule under a heading about a missing permission check. Runs saved before that, and rows that another
-step joined, are settled at export: `report_export::heading_fix::answer_the_headings` runs after the
-sanitizing pass for the PDF, the workbook and the machine files alike. It moves a row whose heading
-clearly names another rule at the place to that rule's fix, keeps the other fix as "Also flagged as
-<rule>: ...", and marks a text written for another place ("Written for <place>: ...", recorded by
-`review_tree::unfold` as `fix-written-for`) unless the rule has a standard fix, which is printed
-instead. `subgroups::borrowed_fix` follows the same order for a place with no text in "The most serious
-problems"; with nothing to print it says `vocabulary::NO_FIX_WRITTEN`.
+strictness; among equally strict ones the agent's own label wins, then the rule the title was clearly
+written for (`rule_of_title`: at least `heading_rule::CLEARLY` more shared words than each other one),
+then the id.
+
+At export `report_export::heading_fix::answer_the_headings` runs after the sanitizing pass for the PDF,
+the workbook and the machine files alike. The text written for a row is always the row's first text. A
+heading that by its words may be about another rule at the place gets that rule's fix after the row's
+own, and both are named: "Flagged as <rule>: ..." and "Also flagged as <rule>: ...". Shared words are a
+hint and no proof (a right heading can use other words than its rule's title), so they add a text and
+never order or drop one. There is no second text when the row's own fix shares more words with the
+heading than the other one does. `join_fixes` and `own_then_others` write every such pair, so no text
+stands beside another without a name. A text written for another place ("Written for <place>: ...",
+recorded by `review_tree::unfold` as `fix-written-for`) gives way to the rule's standard fix where there
+is one. "The most serious problems" prints the row's own part only, or, in the doubtful case, the first
+sentence of each of the two (`short_in_doubt`). `subgroups::borrowed_fix` serves a place with no text;
+with nothing to print it says `vocabulary::NO_FIX_WRITTEN`.
 
 `release_gate::fix_heading` (content check) reads the finished package again: a fix in the PDF's most
 serious problems and on All problems must be the fix the machine file holds for the same row, or say for
-which place or rule it was written. Tickets take their text from the same fixes and are held by tests.
+which place or rule it was written. It also holds the rows of the machine files and the PDF's list
+against the fixes as they were before the export changed anything (`own_fixes`, taken at assembly),
+because files that were changed alike agree with each other. Tickets take their text from the same fixes
+and are held by tests.
 
 ### When a tool did not run
 

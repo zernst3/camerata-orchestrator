@@ -643,43 +643,21 @@ pub(crate) fn resolve_fix_for_row_chosen(
     } else {
         resolve_fix(rule_id, corpus, finding, chosen_option)
     };
-    let mut merged = merged_rule_fixes(rule_id, corpus, finding, chosen_options);
-    // #1772: a row whose heading answers another rule opens with that rule's fix, and its own
-    // follows under the name of its rule.
-    let own = match finding.captures.get(heading_fix::HEADING_RULE_CAPTURE) {
-        None => own,
-        Some(rule) => {
-            let chosen = chosen_options
-                .get(&rule.to_ascii_uppercase())
-                .map(String::as_str);
-            let answer =
-                resolve_fix_inner(rule, corpus, &heading_fix::as_row_of(finding), chosen, true);
-            let named = |t: String| {
-                heading_fix::for_another_rule(&heading_fix::rule_name(rule_id, corpus), &t)
-            };
-            match (answer, own) {
-                (Some(answer), Some(own)) => {
-                    let repeated = heading_fix::for_another_rule(
-                        &heading_fix::rule_name(rule, corpus),
-                        &answer,
-                    );
-                    merged.retain(|m| *m != repeated);
-                    Some(format!("{answer}\n\n{}", named(own)))
-                }
-                (Some(answer), None) => Some(answer),
-                (None, own) => own.map(named),
-            }
+    let mut others = merged_rule_fixes(rule_id, corpus, finding, chosen_options);
+    // #1772: a heading that may be about another rule gets that rule's fix beside the row's own,
+    // which stays first.
+    if let Some(rule) = finding.captures.get(heading_fix::HEADING_RULE_CAPTURE) {
+        let chosen = chosen_options
+            .get(&rule.to_ascii_uppercase())
+            .map(String::as_str);
+        let text = resolve_fix_inner(rule, corpus, &heading_fix::as_row_of(finding), chosen, true);
+        if let Some(text) = text {
+            let named = heading_fix::for_another_rule(&heading_fix::rule_name(rule, corpus), &text);
+            others.retain(|m| *m != named);
+            others.insert(0, named);
         }
-    };
-    if merged.is_empty() {
-        return own;
     }
-    Some(
-        own.into_iter()
-            .chain(merged)
-            .collect::<Vec<_>>()
-            .join("\n\n"),
-    )
+    heading_fix::own_then_others(&heading_fix::own_name(finding, corpus), own, others)
 }
 
 /// One rule folded into a row under a rule id of its own, with the fix text it contributes.

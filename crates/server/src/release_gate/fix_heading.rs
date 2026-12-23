@@ -1,11 +1,16 @@
 //! Every printed fix belongs to the finding its heading names (#1772).
 //!
-//! Read from the package's own files, not from the code that chose the texts: the PDF's list of
-//! the most serious problems and the All problems sheet are held against the rows of
-//! `json/all_findings.json`. Under a heading stands the text of a row with that heading at that
-//! place, or a text that says whose it is ("Written for ...", "Also flagged as ..."), or, when
-//! the place has no text at all, the sentence that says so. A critical or high problem never
-//! stands there with nothing.
+//! Two things are held, both read from the package's own files:
+//!
+//! * the fix written for a row is still the first text of that row, in the rows of the data files
+//!   and in the PDF's list of the most serious problems. It is held against the fixes as they were
+//!   before the export put anything beside them ([`OwnFix`]): comparing the files with each other
+//!   cannot find a text that moved in all of them;
+//! * the PDF's list and the All problems sheet say what the rows of `json/all_findings.json` say.
+//!   Under a heading stands the text of a row with that heading at that place, or a text that says
+//!   whose it is ("Flagged as ...", "Also flagged as ...", "Written for ..."), or, when the place
+//!   has no text at all, the sentence that says so. A critical or high problem never stands there
+//!   with nothing.
 //!
 //! The tickets are not held here: a ticket is written for a Fix and its heading is the Fix's.
 
@@ -16,13 +21,16 @@ use serde_json::Value;
 use super::archive::xlsx_sheet_grid;
 use super::counts_check::{array_of, column_of, problem, text};
 use super::Problem;
+use crate::onboard::ScanReport;
+use crate::report_export::heading_fix::WRITTEN_FOR_CAPTURE;
 use crate::report_export::AuditReportJson;
 use crate::xlsx_export::vocabulary as v;
-use camerata_api_types::package_paths::ALL_FINDINGS_JSON;
+use camerata_api_types::package_paths::{ALL_FINDINGS_JSON, INSPECTION_JSON};
 
 type Entries = BTreeMap<String, Vec<u8>>;
 
 const WRITTEN_FOR: &str = "Written for ";
+const FLAGGED: &str = "Flagged as ";
 const ALSO_FLAGGED: &str = "Also flagged as ";
 const PDF: &str = "PDF data";
 
@@ -49,6 +57,130 @@ fn fix_of(row: &Value) -> String {
     }
 }
 
+/// A fix as it was written for a row, before the export put anything beside it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OwnFix {
+    repo: String,
+    path: String,
+    line: u64,
+    rule_id: String,
+    text: String,
+}
+
+/// The fixes written for the rows of `report` (its reviewed rows, so a reviewer's own text is the
+/// row's). A text copied from another place's row was not written for this one.
+pub(super) fn own_fixes(report: &ScanReport) -> Vec<OwnFix> {
+    crate::report_export::sanitize_report_findings(report)
+        .findings
+        .iter()
+        .filter(|f| !f.captures.contains_key(WRITTEN_FOR_CAPTURE))
+        .filter_map(|f| {
+            let text = flat(&crate::report_export::fix_text::plain(
+                f.fix_specific.as_deref()?,
+            ));
+            (!text.is_empty()).then(|| OwnFix {
+                repo: f.repo.clone(),
+                path: f.path.clone(),
+                line: f.line as u64,
+                rule_id: f.rule_id.clone(),
+                text,
+            })
+        })
+        .collect()
+}
+
+/// `text` behind the name of its rule, tried at every ": ": the name can hold one itself.
+fn after_a_name(text: &str) -> impl Iterator<Item = &str> {
+    text.match_indices(": ").map(|(i, _)| &text[i + 2..])
+}
+
+/// Whether `text` opens with `own`, alone or under the name of the row's own rule.
+fn opens_with(text: &str, own: &str) -> bool {
+    text.starts_with(own)
+        || text
+            .strip_prefix(FLAGGED)
+            .is_some_and(|t| after_a_name(t).any(|t| t.starts_with(own)))
+}
+
+/// The rows and list entries whose first text is not the one written for them.
+fn moved(own: &[OwnFix], entries: &Entries, report: &AuditReportJson) -> Vec<Problem> {
+    let mut at: HashMap<(&str, &str, u64, &str), Vec<&str>> = HashMap::new();
+    for o in own {
+        at.entry((&o.repo, &o.path, o.line, &o.rule_id))
+            .or_default()
+            .push(&o.text);
+    }
+    let mut out = Vec::new();
+    let mut say = |file: &str, place: String, headline: &str| {
+        out.push(problem(
+            file,
+            &place,
+            format!("the problem {headline:?} no longer opens with the fix written for it"),
+        ));
+    };
+    for file in [ALL_FINDINGS_JSON, INSPECTION_JSON] {
+        // A file that cannot be read is refused by the recount.
+        let rows = entries
+            .get(file)
+            .and_then(|b| serde_json::from_slice::<Value>(b).ok())
+            .map(|v| {
+                if v.is_array() {
+                    v
+                } else {
+                    v["findings"].clone()
+                }
+            });
+        for r in rows.iter().filter_map(Value::as_array).flatten() {
+            let (repo, path, line) = place_of(r);
+            let rule = text(r, "rule_id");
+            let key = (
+                repo.as_str(),
+                path.as_str(),
+                line.parse().unwrap_or(0),
+                rule.as_str(),
+            );
+            let fix = flat(&text(r, "fix_specific"));
+            if at
+                .get(&key)
+                .is_some_and(|own| !own.iter().any(|o| opens_with(&fix, o)))
+            {
+                say(file, format!("{path} line {line}"), &text(r, "headline"));
+            }
+        }
+    }
+    for item in &report.escalations.items {
+        let key = (
+            item.repo.as_str(),
+            item.path.as_str(),
+            item.line as u64,
+            item.rule_id.as_str(),
+        );
+        let said = flat(&item.what_to_do);
+        let next = format!(" {ALSO_FLAGGED}");
+        let first = said.split(next.as_str()).next().unwrap_or(&said);
+        // The list prints the start of the text.
+        let first = printed(first);
+        let is_start_of = |own: &str| {
+            !first.is_empty()
+                && (own.starts_with(&first)
+                    || first
+                        .strip_prefix(FLAGGED)
+                        .is_some_and(|t| after_a_name(t).any(|t| own.starts_with(t))))
+        };
+        if at
+            .get(&key)
+            .is_some_and(|own| !own.iter().any(|o| is_start_of(o)))
+        {
+            say(
+                PDF,
+                format!("the most serious problems, {}", item.place),
+                &item.headline,
+            );
+        }
+    }
+    out
+}
+
 type Place = (String, String, String);
 
 fn place_of(row: &Value) -> Place {
@@ -64,8 +196,11 @@ fn wrong(said: &str, own: &[&Value], all: &[Value], must_say: bool) -> Option<&'
     if said.is_empty() {
         return (must_say || has_text).then_some("has nothing under \"What to do\"");
     }
-    if own.iter().any(|r| fix_of(r).starts_with(&said)) {
+    if own.iter().any(|r| opens_with(&fix_of(r), &said)) {
         return None;
+    }
+    if let Some(said) = said.strip_prefix(FLAGGED) {
+        return each_names_its_own(said, own, all);
     }
     if has_text {
         return Some("stands over the fix of another problem");
@@ -89,6 +224,32 @@ fn wrong(said: &str, own: &[&Value], all: &[Value], must_say: bool) -> Option<&'
         Some(true) => None,
         _ => Some("stands over the fix of another problem, or of none, and does not say so"),
     }
+}
+
+/// Why the texts of `said` (several, each cut and under the name of its rule; the first name's
+/// opening word is off) may not stand under a heading whose rows are `own`: the first is a text of
+/// those rows, and each other one the text of a row of the package or named in one of theirs.
+fn each_names_its_own(said: &str, own: &[&Value], all: &[Value]) -> Option<&'static str> {
+    let holds = |fix: &str, cut: &str| {
+        fix.starts_with(cut) || after_a_name(fix).any(|part| part.starts_with(cut))
+    };
+    let next = format!(" {ALSO_FLAGGED}");
+    let mut parts = said.split(next.as_str()).map(printed);
+    let first = parts.next().unwrap_or_default();
+    let texts = |part: &str| after_a_name(part).map(str::to_string).collect::<Vec<_>>();
+    if !texts(&first)
+        .iter()
+        .any(|cut| own.iter().any(|r| opens_with(&fix_of(r), cut)))
+    {
+        return Some("stands over the fix of another problem");
+    }
+    parts
+        .any(|part| {
+            !texts(&part)
+                .iter()
+                .any(|cut| all.iter().any(|r| holds(&fix_of(r), cut)))
+        })
+        .then_some("stands over a second fix that no problem of the package has")
 }
 
 /// Whether one text opens with the other: the printed one can be cut or go on with the text of a
@@ -144,7 +305,8 @@ fn sheet_problems(xlsx_name: &str, xlsx: &[u8], rows: &[Value]) -> Vec<Problem> 
         let fix = fix_of(row);
         // The cell goes on with what the other rules at the place ask for.
         let why = if !fix.is_empty() {
-            (!starts_alike(&fix, &said)).then_some("does not open with its own fix")
+            (!starts_alike(&fix, &said) && !opens_with(&said, &fix))
+                .then_some("does not open with its own fix")
         } else {
             let serious = matches!(text(row, "severity").as_str(), "critical" | "high");
             wrong(&said, &[row], rows, serious)
@@ -160,12 +322,17 @@ fn sheet_problems(xlsx_name: &str, xlsx: &[u8], rows: &[Value]) -> Vec<Problem> 
     out
 }
 
-pub(super) fn problems(entries: &Entries, report: &AuditReportJson) -> Vec<Problem> {
+pub(super) fn problems(
+    entries: &Entries,
+    report: &AuditReportJson,
+    own: &[OwnFix],
+) -> Vec<Problem> {
+    let mut out = moved(own, entries, report);
     // A package whose rows cannot be read is refused by the recount.
     let Ok(rows) = array_of(entries, ALL_FINDINGS_JSON) else {
-        return Vec::new();
+        return out;
     };
-    let mut out = pdf_problems(report, &rows);
+    out.extend(pdf_problems(report, &rows));
     if let Some(stem) = super::consistency::package_stem(entries) {
         let name = camerata_api_types::package_paths::workbook_name(&stem);
         if let Some(xlsx) = entries.get(&name) {

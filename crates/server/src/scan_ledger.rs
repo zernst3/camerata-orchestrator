@@ -226,6 +226,14 @@ pub struct RuleLedgerEntry {
     /// still loads and reads "did not run." as before; left out of the JSON when absent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pass_not_run: Option<PassNotRun>,
+    /// #1772: whether a model took part in checking a rule whose [`Self::tier`] is not the model's:
+    /// it decided which of the candidates our own code found are real, or it read the code for the
+    /// rule too. `Some(false)` for a rule a model would have judged and that had no candidate, so
+    /// code alone settled it. `None` when the run did not say: the tier is all there is, and a
+    /// ledger saved before the field was kept reads so. Set by [`ScanLedger::record_rule`] and
+    /// [`ScanLedger::note_model_took_part`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model_took_part: Option<bool>,
 }
 
 /// The pass of a rule that did not run and the engine's own reason (#999). Never the tool's own
@@ -2967,6 +2975,10 @@ impl ScanLedger {
         self.rules
             .entry(key.clone())
             .and_modify(|e| {
+                // The entry keeps its first tier, so what the model did beside it is kept here.
+                if ran && tier == RuleTier::Semantic && e.tier != RuleTier::Semantic {
+                    e.model_took_part = Some(true);
+                }
                 e.ran = e.ran || ran;
                 if e.ran {
                     e.skip_reason = None;
@@ -2998,9 +3010,20 @@ impl ScanLedger {
                 scope_coverage: None,
                 repo_level: false,
                 pass_not_run: None,
+                model_took_part: None,
             });
         self.invalidate_merged();
         self.rules.get(&key).expect("just inserted")
+    }
+
+    /// Record whether a model took part in checking `rule_id` on `repo`
+    /// ([`RuleLedgerEntry::model_took_part`]). A model that did is never taken back. A rule with no
+    /// entry for the repo is left alone.
+    pub fn note_model_took_part(&mut self, repo: &str, rule_id: &str, took_part: bool) {
+        if let Some(entry) = self.rules.get_mut(&(rule_id.to_string(), repo.to_string())) {
+            entry.model_took_part = entry.model_took_part.max(Some(took_part));
+            self.invalidate_merged();
+        }
     }
 
     /// Whether this run turned the deterministic checks off. False on a ledger saved before the
@@ -3171,6 +3194,7 @@ impl ScanLedger {
                     scope_coverage: None,
                     repo_level: false,
                     pass_not_run: None,
+                    model_took_part: None,
                 },
             );
         }
@@ -3391,6 +3415,7 @@ impl ScanLedger {
             || self
                 .not_applicable_pending
                 .contains(&(repo.to_string(), rule_id.clone()));
+        let model_took_part = self.rules.get(&key).and_then(|e| e.model_took_part);
         let judged_not_a_problem = self.rules.get(&key).is_some_and(|e| e.judged_not_a_problem)
             || self
                 .not_a_problem_pending
@@ -3414,6 +3439,7 @@ impl ScanLedger {
                 scope_coverage: None,
                 repo_level: false,
                 pass_not_run: None,
+                model_took_part,
             },
         );
         self.invalidate_merged();
@@ -4196,6 +4222,8 @@ fn merge_rule_entries(
         // The reason every repo the rule did not run on saved alike, none when they differ (PR
         // 1029 round 1): the merged entry speaks for all of them.
         pass_not_run: shared_pass_not_run(entries.iter().copied().filter(|e| !e.ran)).cloned(),
+        // True when a model took part for any repo.
+        model_took_part: entries.iter().filter_map(|e| e.model_took_part).max(),
     }
 }
 

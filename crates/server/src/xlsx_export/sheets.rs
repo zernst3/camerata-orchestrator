@@ -781,8 +781,8 @@ fn place_decision(members: &[&FindingRow]) -> String {
 }
 
 /// "What to do here" of a place: the text of the row whose heading the sheet prints, then what the
-/// other rules at the place ask for, each under the name of its rule (#1772). A critical or high
-/// problem with no text at all says so.
+/// other rules at the place ask for. Where there are several, each one stands under the name of its
+/// rule, the first too (#1772). A critical or high problem with no text at all says so.
 fn what_to_do_here(rep: &FindingRow, members: &[&FindingRow]) -> String {
     let text_of = |r: &FindingRow| -> String {
         r.fix_specific
@@ -798,26 +798,9 @@ fn what_to_do_here(rep: &FindingRow, members: &[&FindingRow]) -> String {
         .chain(others)
         .map(|r| (r.rule_title.clone(), text_of(r)))
         .collect();
-    // The heading's own row has no text: whatever follows is another rule's, and says so.
-    let own_is_empty = parts.first().is_none_or(|(_, t)| t.trim().is_empty());
-    let text = if own_is_empty {
-        parts
-            .iter()
-            .filter(|(_, t)| !t.trim().is_empty())
-            .map(|(rule, t)| {
-                if parts.first().is_some_and(|(own, _)| own == rule) {
-                    t.clone()
-                } else {
-                    crate::report_export::heading_fix::for_another_rule(rule, t)
-                }
-            })
-            .collect::<Vec<_>>()
-            .join("\n\n")
-    } else {
-        crate::report_export::heading_fix::join_fixes(
-            parts.iter().map(|(r, t)| (r.as_str(), t.as_str())),
-        )
-    };
+    let text = crate::report_export::heading_fix::join_fixes(
+        parts.iter().map(|(r, t)| (r.as_str(), t.as_str())),
+    );
     if text.is_empty() && matches!(rep.severity.as_str(), "critical" | "high") {
         return v::NO_FIX_WRITTEN.to_string();
     }

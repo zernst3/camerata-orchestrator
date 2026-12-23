@@ -202,42 +202,55 @@ fn two_rows_at_one_place() -> ScanReport {
     ])
 }
 
+/// The title of a rule of the library, which is how a text names the problem it answers.
+fn title(corpus: &camerata_rules::RuleSet, rule: &str) -> String {
+    corpus.get_by_id(rule).expect("the rule").title.clone()
+}
+
+/// Two texts under one name each: the row's own first, then the one for the other rule.
+fn both_named(own: (&str, &str), other: (&str, &str)) -> String {
+    format!(
+        "Flagged as {}: {}\n\nAlso flagged as {}: {}",
+        own.0, own.1, other.0, other.1
+    )
+}
+
+/// The heading may be about the other rule at the place. The words cannot settle it, so both texts
+/// are printed and each says which problem it answers, the first one too.
 #[tokio::test]
-async fn the_fix_under_a_heading_adds_the_check_the_heading_misses() {
+async fn a_heading_that_may_be_another_rules_prints_both_fixes_and_names_both() {
     let corpus = library().await;
     let (package, _) = built(two_rows_at_one_place(), Some(&corpus));
     let item = escalated_at(&package, 40);
     assert!(item.headline.starts_with(HEADING), "{}", item.headline);
-    assert!(
-        item.what_to_do.starts_with(AUTHZ_FIX),
-        "the PDF prints under {HEADING:?}: {}",
-        item.what_to_do
+    let both = both_named(
+        (AUDIT_TITLE, AUDIT_FIX),
+        (&title(&corpus, AUTHZ), AUTHZ_FIX),
     );
+    assert_eq!(item.what_to_do, both.replace("\n\n", " "));
 }
 
 #[tokio::test]
-async fn the_workbook_the_json_and_the_csv_lead_with_the_fix_of_the_heading() {
+async fn the_workbook_the_json_and_the_csv_name_both_fixes_too() {
     let corpus = library().await;
     let (package, entries) = built(two_rows_at_one_place(), Some(&corpus));
-    let both = format!("{AUTHZ_FIX}\n\nAlso flagged as {AUDIT_TITLE}: {AUDIT_FIX}");
+    let authz_title = title(&corpus, AUTHZ);
+    let both = both_named((AUDIT_TITLE, AUDIT_FIX), (&authz_title, AUTHZ_FIX));
 
     let doc = inspection(&entries);
     let row = json_row(&doc, AUDIT, 40);
     assert!(row["headline"].as_str().unwrap().starts_with(HEADING));
     assert_eq!(row["fix_specific"], both.as_str(), "json/inspection.json");
-    // The standard text follows the same order: the check first, then the audit record.
+    // The standard text follows the same order, and both of its parts are named.
     let standard = row["fix"].as_str().unwrap();
-    let (check, record) = (
-        standard.find("authorization check").expect("the check"),
-        standard.find(AUDIT_TITLE).expect("the audit rule is named"),
+    assert!(
+        standard.starts_with(&format!("Flagged as {AUDIT_TITLE}: "))
+            && standard.contains(&format!("\n\nAlso flagged as {authz_title}: ")),
+        "{standard}"
     );
-    assert!(check < record, "{standard}");
 
     let what = sheet_column(&package, v::ALL_PROBLEMS, v::H_WHAT_TO_DO_HERE);
-    assert_eq!(
-        what[0], both,
-        "All problems: each text once, the check first"
-    );
+    assert_eq!(what[0], both, "All problems: each text once, each named");
 
     let csv = String::from_utf8(entries["csv/all-findings.csv"].clone()).unwrap();
     assert!(
@@ -245,23 +258,121 @@ async fn the_workbook_the_json_and_the_csv_lead_with_the_fix_of_the_heading() {
         "csv/all-findings.csv carries the same text"
     );
 
-    for ticket in tickets(&entries) {
-        let text = &ticket["Description"];
-        let Some(record) = text.find(AUDIT_FIX) else {
-            continue;
-        };
-        assert!(
-            text.find(AUTHZ_FIX).is_some_and(|check| check < record),
-            "csv/tickets.csv: {text}"
-        );
-        assert!(
-            text[..record].ends_with(&format!("{AUDIT_TITLE}: ")),
-            "the audit text names its rule: {text}"
-        );
+    let with_both: Vec<String> = tickets(&entries)
+        .iter()
+        .map(|t| t["Description"].clone())
+        .filter(|t| t.contains(AUDIT_FIX) && t.contains(AUTHZ_FIX))
+        .collect();
+    for text in &with_both {
+        for (name, fix) in [(AUDIT_TITLE, AUDIT_FIX), (authz_title.as_str(), AUTHZ_FIX)] {
+            let at = text.find(fix).unwrap();
+            assert!(text[..at].ends_with(&format!("{name}: ")), "{text}");
+        }
     }
 }
 
-/// No second row: the rule the heading answers is one the problem cites, so its standard fix leads.
+// ── A heading in other words than its rule's title ──────────────────────────────────────
+
+const SERVER: &str = "ARCH-SERVER-AUTHZ-1";
+/// Right for its row, and it shares no word with the title of its rule and three with the title of
+/// the audit rule.
+const ADMIN_HEADING: &str = "Any signed-in user can grant themselves the admin role";
+const RECORD_HEADING: &str = "The role change leaves no record";
+
+/// The permission check with `own` as its fix, and a missing audit record with `record` as its
+/// fix, on one line.
+fn a_heading_in_other_words(own: Option<&str>, record: &str) -> ScanReport {
+    report_of(vec![
+        problem(SERVER, "db/roles.sql", 12, "critical", ADMIN_HEADING, own),
+        problem(
+            AUDIT,
+            "db/roles.sql",
+            12,
+            "high",
+            RECORD_HEADING,
+            Some(record),
+        ),
+    ])
+}
+
+/// The words of a heading never put another rule's text before the one written for the row.
+#[tokio::test]
+async fn a_heading_in_other_words_than_its_rule_keeps_its_own_fix() {
+    let corpus = library().await;
+    let own = "Check on the server that the caller is an admin before the role is changed.";
+    let (package, entries) = built(
+        a_heading_in_other_words(Some(own), AUDIT_FIX),
+        Some(&corpus),
+    );
+
+    let item = escalated_at(&package, 12);
+    assert!(item.headline.starts_with(ADMIN_HEADING));
+    assert_eq!(item.what_to_do, own, "the short list");
+
+    let doc = inspection(&entries);
+    assert_eq!(json_row(&doc, SERVER, 12)["fix_specific"], own);
+    assert_eq!(json_row(&doc, AUDIT, 12)["fix_specific"], AUDIT_FIX);
+
+    let what = sheet_column(&package, v::ALL_PROBLEMS, v::H_WHAT_TO_DO_HERE);
+    assert_eq!(
+        what[0],
+        both_named((&title(&corpus, SERVER), own), (AUDIT_TITLE, AUDIT_FIX)),
+        "All problems prints both texts of the place and names both"
+    );
+}
+
+/// The same when the fix has none of the heading's words and the other rule's fix has several: both
+/// are printed, the row's own first, and no text stands there without a name.
+#[tokio::test]
+async fn a_fix_in_other_words_than_its_heading_stays_first() {
+    let corpus = library().await;
+    let own = "Call requireOwner() first.";
+    let record = "Insert a row into audit_log with the admin who granted the role.";
+    let (package, entries) = built(a_heading_in_other_words(Some(own), record), Some(&corpus));
+    let both = both_named((&title(&corpus, SERVER), own), (AUDIT_TITLE, record));
+    assert_eq!(
+        escalated_at(&package, 12).what_to_do,
+        both.replace("\n\n", " ")
+    );
+    let doc = inspection(&entries);
+    assert_eq!(json_row(&doc, SERVER, 12)["fix_specific"], both.as_str());
+}
+
+/// A row with only its rule's own fix keeps it under its heading: the other rule's text, which is
+/// written for its own row, is not printed in its place.
+#[tokio::test]
+async fn the_fix_of_the_rows_rule_stays_when_none_was_written_for_the_row() {
+    let corpus = library().await;
+    let (package, _) = built(a_heading_in_other_words(None, AUDIT_FIX), Some(&corpus));
+    let item = escalated_at(&package, 12);
+    assert!(
+        item.what_to_do
+            .starts_with("Add the check to the server endpoint or function"),
+        "{}",
+        item.what_to_do
+    );
+}
+
+/// A long first fix never pushes the second one out of the short list.
+#[tokio::test]
+async fn the_short_list_shows_a_part_of_both_fixes() {
+    let corpus = library().await;
+    let own = format!(
+        "Call requireOwner() {}first. Then test it.",
+        "again and ".repeat(60)
+    );
+    let record = "Insert a row into audit_log with the admin who granted the role.";
+    let (package, _) = built(a_heading_in_other_words(Some(&own), record), Some(&corpus));
+    let said = escalated_at(&package, 12).what_to_do;
+    assert!(said.contains(": Call requireOwner() again"), "{said}");
+    assert!(
+        said.ends_with(&format!("Also flagged as {AUDIT_TITLE}: {record}")),
+        "{said}"
+    );
+}
+
+/// No second row: the rule the heading may be about is one the problem cites, so its standard fix
+/// stands beside the row's own.
 #[tokio::test]
 async fn a_cited_rule_answers_the_heading_when_no_second_row_does() {
     let corpus = library().await;
@@ -370,7 +481,8 @@ fn a_text_for_another_rule_at_the_place_names_that_rule() {
         headings[0]
     );
     assert!(
-        what[0].starts_with("Remove the key from the log line.\n\nAlso flagged as "),
+        what[0].starts_with("Flagged as ")
+            && what[0].contains(": Remove the key from the log line.\n\nAlso flagged as "),
         "{}",
         what[0]
     );
@@ -504,4 +616,59 @@ fn the_gate_refuses_a_listed_problem_with_no_fix() {
     package.report_json.escalations.items[0].what_to_do_segments = Vec::new();
     let found = gate_messages(package);
     assert!(found.contains("Orders are read raw"), "{found}");
+}
+
+/// The rows of the package with another rule's fix put before the one written for the row, the
+/// same in every file: comparing the files with each other cannot find it. The gate holds them
+/// against the fixes as they were written.
+#[tokio::test]
+async fn the_gate_refuses_a_fix_that_moved_behind_another_rules() {
+    let corpus = library().await;
+    let own = "Call requireOwner() first.";
+    let build = || {
+        built(
+            a_heading_in_other_words(Some(own), AUDIT_FIX),
+            Some(&corpus),
+        )
+        .0
+    };
+    // The reviewer's decisions on the serious problems are a step of its own.
+    let others = gate_messages(build())
+        .lines()
+        .filter(|m| !m.contains("no reviewer decision is recorded for it"))
+        .count();
+    assert_eq!(others, 0, "anti-vacuity: nothing else stops the package");
+
+    let moved = format!(
+        "{AUDIT_FIX}\n\nAlso flagged as {}: {own}",
+        title(&corpus, SERVER)
+    );
+    let mut package = build();
+    let mut doc: Value = serde_json::from_slice(&package.findings_json).unwrap();
+    for row in doc["findings"].as_array_mut().unwrap() {
+        if row["rule_id"] == SERVER {
+            row["fix_specific"] = moved.as_str().into();
+        }
+    }
+    package.findings_json = serde_json::to_vec(&doc).unwrap();
+    let found = gate_messages(package);
+    assert!(
+        found.contains("no longer opens with the fix written for it"),
+        "{found}"
+    );
+
+    let mut package = build();
+    let item = package
+        .report_json
+        .escalations
+        .items
+        .iter_mut()
+        .find(|i| i.line == 12)
+        .unwrap();
+    item.what_to_do = AUDIT_FIX.to_string();
+    let found = gate_messages(package);
+    assert!(
+        found.contains("no longer opens with the fix written for it"),
+        "{found}"
+    );
 }

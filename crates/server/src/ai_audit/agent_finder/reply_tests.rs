@@ -765,6 +765,32 @@ fn among_equally_strict_rules_the_one_the_title_names_is_first() {
     assert_eq!(map[&1][0], audit);
 }
 
+/// A word or two in common decides nothing: without a clear margin the order is the ids', as it
+/// was before titles were read. The rule the agent wrote as the label still leads.
+#[test]
+fn among_equally_strict_rules_one_shared_word_does_not_decide() {
+    let titled = |id: &str, title: &str| super::checklist::ChecklistRule {
+        title: title.to_string(),
+        ..bounded_rule(id, Some("high"), None)
+    };
+    let (first, second) = ("ARCH-ALPHA-1", "ARCH-BETA-1");
+    let checklist = super::checklist::Checklist {
+        rules: vec![
+            titled(first, "Writes are checked on the server"),
+            titled(second, "A role change leaves a record"),
+        ],
+        rule_index: false,
+    };
+    let mut problem = problem_for(1, "x y");
+    problem.title = "Any signed-in user can take the admin role".to_string();
+    let cited = [cite(1, second), cite(1, first)];
+    let map = citation_map(&checklist, &cited, std::slice::from_ref(&problem));
+    assert_eq!(map[&1], [first, second]);
+    problem.label = second.to_string();
+    let map = citation_map(&checklist, &cited, std::slice::from_ref(&problem));
+    assert_eq!(map[&1], [second, first]);
+}
+
 #[test]
 fn the_word_for_sure_is_read_tolerantly_and_anything_else_is_unusable() {
     for (word, expected) in [

@@ -125,6 +125,7 @@ pub(super) fn build_standard() -> DecisionTable {
             ("coverage_note", Text),
             ("not_applicable", Bool),
             ("judged_not_a_problem", Bool),
+            ("model_took_part", Bool),
             ("partial_reason", Text),
             ("not_run_reason", Text),
             ("repo_level", Bool),

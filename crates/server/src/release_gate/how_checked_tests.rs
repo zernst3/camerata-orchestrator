@@ -79,6 +79,131 @@ async fn how_a_rule_was_checked_is_what_ran_for_it() {
     assert_eq!(said, want);
 }
 
+/// Our own code finds the candidates of this rule and a model decides which are real.
+const JUDGED: &str = "ARCH-SINGLE-SOURCE-LOGIC-1";
+
+/// A duplicate the model confirmed, as `clone_advisory::findings` writes its rows.
+pub(super) fn confirmed_duplicate(path: &str, line: usize) -> crate::onboard::Finding {
+    let heading = "The premium discount is worked out in two places";
+    let mut f = problem(JUDGED, path, line, "medium", heading, None);
+    f.preview = true;
+    f.preview_tool = Some(crate::onboard::ARCH_PREVIEW_TOOL.to_string());
+    f.confidence = Some("high".to_string());
+    f.captures
+        .insert("family".to_string(), "family-1".to_string());
+    f
+}
+
+/// What the judging of the duplicates left in the ledger, by the function a run calls.
+pub(super) fn record_the_judging(report: &mut ScanReport, found: u32, confirmed: u32) {
+    use crate::onboard::clone_advisory::{record_in_ledger, JudgeCounts, JudgeOutcome};
+    let outcome = JudgeOutcome {
+        findings: report
+            .findings
+            .iter()
+            .filter(|f| f.rule_id == JUDGED)
+            .cloned()
+            .collect(),
+        counts: std::iter::once((
+            camerata_checks::clone_rules::CloneRule::SingleSourceLogic,
+            JudgeCounts {
+                found,
+                judged: found,
+                confirmed,
+                rejected: found - confirmed,
+                ..JudgeCounts::default()
+            },
+        ))
+        .collect(),
+        model_calls: u32::from(found > 0),
+        model_available: true,
+        files_read: 7,
+        ..JudgeOutcome::default()
+    };
+    record_in_ledger(&mut report.ledger, REPO, &outcome);
+    let ids = &mut report.provenance.audited_rule_ids;
+    if !ids.iter().any(|id| id == JUDGED) {
+        ids.push(JUDGED.to_string());
+    }
+}
+
+/// A problem that a model confirmed is never called deterministic, although our own code found the
+/// candidate: a second run can decide it the other way.
+#[tokio::test]
+async fn a_duplicate_the_model_confirmed_is_model_reviewed_in_every_file() {
+    let corpus = library().await;
+    let mut report = report_of(vec![
+        confirmed_duplicate("src/cart.ts", 3),
+        confirmed_duplicate("src/checkout.ts", 9),
+    ]);
+    record_the_judging(&mut report, 1, 1);
+    let (package, entries) = built(report, Some(&corpus));
+    let doc = inspection(&entries);
+    let sources = sheet_column(&package, v::ALL_PROBLEMS, v::H_SOURCE);
+    let found_by: Vec<&str> = doc["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| r["provenance"].as_str().unwrap())
+        .collect();
+    assert_eq!(sources, ["Model-reviewed", "Model-reviewed"]);
+    assert_eq!(found_by, ["AI-advisory", "AI-advisory"]);
+    assert_eq!(how(&package, JUDGED), "Deterministic, Model-reviewed");
+}
+
+/// The model decided that no candidate is a problem: no row says so, and the rule still was not
+/// settled by code alone.
+#[tokio::test]
+async fn a_rule_whose_candidates_the_model_ruled_out_says_that_a_model_decided() {
+    let corpus = library().await;
+    let mut report = report_of(Vec::new());
+    record_the_judging(&mut report, 3, 0);
+    let (package, _) = built(report, Some(&corpus));
+    assert_eq!(how(&package, JUDGED), "Deterministic, Model-reviewed");
+}
+
+/// No candidate at all: our own code settled the rule and no model was asked.
+#[tokio::test]
+async fn a_rule_with_no_candidate_was_settled_by_code() {
+    let corpus = library().await;
+    let mut report = report_of(Vec::new());
+    record_the_judging(&mut report, 0, 0);
+    let (package, _) = built(report, Some(&corpus));
+    assert_eq!(how(&package, JUDGED), "Deterministic");
+}
+
+/// A run saved before the ledger kept whether a model decided: with no row to tell, the column
+/// says that it was not recorded, and claims neither.
+#[tokio::test]
+async fn an_older_run_of_a_judged_rule_with_no_row_says_that_it_was_not_recorded() {
+    let corpus = library().await;
+    let mut report = report_of(Vec::new());
+    record(&mut report, JUDGED, RuleTier::Architectural, None);
+    let (package, _) = built(report, Some(&corpus));
+    assert_eq!(how(&package, JUDGED), "Not recorded");
+}
+
+/// Our own code checked the rule and the model read the code for it too: both ran, whether or not
+/// the model found anything.
+#[tokio::test]
+async fn a_rule_that_code_checks_and_the_model_reads_says_both() {
+    let corpus = library().await;
+    let mut report = report_of(Vec::new());
+    record(&mut report, FLOOR, RuleTier::Deterministic, None);
+    record(&mut report, FLOOR, RuleTier::Semantic, None);
+    // The model's pass did not run for this one.
+    record(&mut report, FLOOR_AND_MODEL, RuleTier::Deterministic, None);
+    record(
+        &mut report,
+        FLOOR_AND_MODEL,
+        RuleTier::Semantic,
+        Some("the review stopped"),
+    );
+    let (package, _) = built(report, Some(&corpus));
+    assert_eq!(how(&package, FLOOR), "Deterministic, Model-reviewed");
+    assert_eq!(how(&package, FLOOR_AND_MODEL), "Deterministic");
+}
+
 /// The checks by code were turned off and the model read the code for their rules.
 #[tokio::test]
 async fn a_rule_of_a_check_that_was_off_says_that_the_model_read_it() {

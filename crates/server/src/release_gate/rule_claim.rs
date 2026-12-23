@@ -7,7 +7,7 @@
 //! reads the ledger's own entries, not the producer's result for the rule
 //! (`report_export::rule_results`), so a mistake there is caught here.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::archive::xlsx_sheet_grid;
 use super::counts_check::column_of;
@@ -15,7 +15,9 @@ use super::Problem;
 use crate::onboard::ScanReport;
 use crate::report_export::AuditReportJson;
 use crate::xlsx_export::vocabulary as v;
-use camerata_api_types::package_paths::{json_path, DS_COVERAGE, INSPECTION_JSON};
+use camerata_api_types::package_paths::{
+    json_path, ALL_FINDINGS_JSON, DS_COVERAGE, INSPECTION_JSON,
+};
 
 /// The selected rules no entry of the ledger shows as run and no finding of the report carries.
 /// Empty for a report whose ledger recorded no rule at all (one saved before the ledger existed).
@@ -75,6 +77,25 @@ fn rules_on_not_checked(xlsx: &[u8]) -> Result<BTreeSet<String>, String> {
         .collect())
 }
 
+/// The rules with a problem and a check that could not be completed in one repo, read from the
+/// rows of the package itself: found, and not checked in full.
+fn found_and_not_completed(rows: &[serde_json::Value]) -> BTreeSet<&str> {
+    let mut at: BTreeMap<(&str, &str), (bool, bool)> = BTreeMap::new();
+    for row in rows {
+        let of = |key: &str| row[key].as_str().unwrap_or_default();
+        let (problem, unfinished) = at.entry((of("repo"), of("rule_id"))).or_default();
+        match of("kind") {
+            "not_assessed" => *unfinished = true,
+            "convention_observed" | "no_convention" => {}
+            _ => *problem = true,
+        }
+    }
+    at.into_iter()
+        .filter(|(_, (problem, unfinished))| *problem && *unfinished)
+        .map(|((_, rule), _)| rule)
+        .collect()
+}
+
 /// The claims of a package about rules that were not checked, one problem each: none when it
 /// makes none.
 pub fn problems(
@@ -89,11 +110,28 @@ pub fn problems(
         out.push(Problem::new(file, place, message, None));
     };
     let coverage = json_path(DS_COVERAGE);
-    let rows: Vec<serde_json::Value> = datasets
-        .iter()
-        .find(|(name, _)| *name == coverage)
-        .and_then(|(_, bytes)| serde_json::from_slice(bytes).ok())
-        .unwrap_or_default();
+    let rows_of = |file: &str| -> Vec<serde_json::Value> {
+        datasets
+            .iter()
+            .find(|(name, _)| *name == file)
+            .and_then(|(_, bytes)| serde_json::from_slice(bytes).ok())
+            .unwrap_or_default()
+    };
+    let rows = rows_of(&coverage);
+    let findings = rows_of(ALL_FINDINGS_JSON);
+    let unfinished = found_and_not_completed(&findings);
+    for row in &rows {
+        let id = row["rule_id"].as_str().unwrap_or_default();
+        if unfinished.contains(id) && row["not_fully_checked"] != true {
+            say(
+                &coverage,
+                id.to_string(),
+                "the rule found a problem and could not be completed, and its row does not say \
+                 that it was not checked in full"
+                    .to_string(),
+            );
+        }
+    }
     // One number: the rules the Not checked sheet names. The summary says "found no problems"
     // beside it, the scorecard splits it over the areas and the coverage file marks its rules.
     match rules_on_not_checked(xlsx) {

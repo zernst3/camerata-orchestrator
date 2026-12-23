@@ -32,7 +32,8 @@
       "repos_not_run": [],
       "not_run_reason": null,
       "scope_coverage": null,
-      "repo_level": true
+      "repo_level": true,
+      "model_took_part": true
     }
   ],
   "stages": [

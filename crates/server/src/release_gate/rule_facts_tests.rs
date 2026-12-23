@@ -16,7 +16,9 @@ use crate::report_export::rule_results::{work, RuleOutcomes};
 use crate::report_export::{finding_key, DispositionWire, ReviewedReport};
 use crate::scan_ledger::RuleTier;
 use crate::xlsx_export::vocabulary as v;
-use camerata_api_types::audit::{ConventionObservedKind, FindingKind};
+use camerata_api_types::audit::{
+    ConventionObservedKind, FindingKind, NotAssessedKind, NotAssessedReason,
+};
 use camerata_api_types::package_paths::{csv_path, json_path, DS_COVERAGE};
 
 const API: &str = "acme/api";
@@ -56,14 +58,17 @@ enum Found {
     /// A problem the client accepts as a risk: found, and not open.
     ProblemAccepted,
     Convention,
+    /// A problem, and a row that says the check could not be completed in the same repo.
+    ProblemAndUnread,
 }
 
-const FOUND: [Found; 5] = [
+const FOUND: [Found; 6] = [
     Found::Nothing,
     Found::Problem,
     Found::ProblemRuledOut,
     Found::ProblemAccepted,
     Found::Convention,
+    Found::ProblemAndUnread,
 ];
 
 type Facts = Vec<(Ran, Found)>;
@@ -71,12 +76,15 @@ type Facts = Vec<(Ran, Found)>;
 /// The result and the gap a rule must have, from its facts alone.
 fn expected(facts: &Facts) -> (&'static str, bool) {
     let any = |of: &[Ran]| facts.iter().any(|(ran, _)| of.contains(ran));
-    let gap = any(&[Ran::InPart, Ran::NotRun, Ran::NotRecorded]);
+    let gap = any(&[Ran::InPart, Ran::NotRun, Ran::NotRecorded])
+        || facts.iter().any(|(_, f)| *f == Found::ProblemAndUnread);
     let ran = any(&[Ran::InFull, Ran::InPart, Ran::JudgedHarmless]);
-    let result = if facts
-        .iter()
-        .any(|(_, found)| matches!(found, Found::Problem | Found::ProblemAccepted))
-    {
+    let result = if facts.iter().any(|(_, found)| {
+        matches!(
+            found,
+            Found::Problem | Found::ProblemAccepted | Found::ProblemAndUnread
+        )
+    }) {
         "found"
     } else if gap && ran {
         "partly_checked"
@@ -189,6 +197,20 @@ fn reviewed_of(
                             ..DispositionWire::default()
                         },
                     );
+                }
+                if *found == Found::ProblemAndUnread {
+                    report.findings.push(Finding {
+                        path: "config.json".to_string(),
+                        line: 0,
+                        severity: "info".to_string(),
+                        snippet: String::new(),
+                        detail: "a file it names was not read".to_string(),
+                        kind: Some(FindingKind::NotAssessed(NotAssessedKind {
+                            reason: NotAssessedReason::PassFailed,
+                            reason_detail: "a file it names was not read".to_string(),
+                        })),
+                        ..f.clone()
+                    });
                 }
                 report.findings.push(f);
             }
@@ -335,6 +357,7 @@ fn assert_true_everywhere(repos: &[&str], rules: &BTreeMap<String, Facts>, entri
     assert_eq!(named, gaps.iter().copied().collect::<Vec<_>>());
     let of_rules: Vec<&str> = listed
         .iter()
+        .filter(|(_, g)| g != v::GAP_RULE_COULD_NOT_COMPLETE)
         .map(|(id, _)| id.as_str())
         .filter(|id| !id.is_empty())
         .collect();
@@ -420,7 +443,7 @@ fn one_repo() -> Vec<(Ran, Found)> {
 #[test]
 fn every_combination_in_one_repo_reads_the_same_on_every_surface() {
     let rules = numbered(one_repo().into_iter().map(|c| vec![c]));
-    assert_eq!(rules.len(), 35);
+    assert_eq!(rules.len(), RAN.len() * FOUND.len());
     assert_true_everywhere(&[API], &rules, Entries::ByRepo);
 }
 
@@ -431,7 +454,7 @@ fn every_combination_in_two_repos_reads_the_same_on_every_surface() {
             .into_iter()
             .flat_map(|a| one_repo().into_iter().map(move |b| vec![a, b])),
     );
-    assert_eq!(rules.len(), 1225);
+    assert_eq!(rules.len(), (RAN.len() * FOUND.len()).pow(2));
     assert_true_everywhere(&[API, WEB], &rules, Entries::ByRepo);
 }
 
@@ -445,7 +468,7 @@ fn every_combination_of_an_old_ledger_reads_the_same_on_every_surface() {
             .iter()
             .flat_map(move |a| FOUND.iter().map(move |b| vec![(*ran, *a), (*ran, *b)]))
     }));
-    assert_eq!(two.len(), 175);
+    assert_eq!(two.len(), RAN.len() * FOUND.len().pow(2));
     assert_true_everywhere(&[API, WEB], &two, Entries::Shared);
 }
 
@@ -469,7 +492,13 @@ fn an_area_reads_clean_only_when_its_one_rule_was_checked_in_full() {
             );
             let row = &json.scorecard.rows[0];
             let want = match expected(&facts) {
-                ("found", _) if facts.iter().any(|(_, f)| *f == Found::Problem) => "Attention",
+                ("found", _)
+                    if facts
+                        .iter()
+                        .any(|(_, f)| matches!(f, Found::Problem | Found::ProblemAndUnread)) =>
+                {
+                    "Attention"
+                }
                 ("found", true) => "Partly checked",
                 ("partly_checked", _) => "Partly checked",
                 ("not_checked", _) => "Not checked",

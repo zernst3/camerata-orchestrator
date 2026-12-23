@@ -228,6 +228,11 @@ pub struct FindingRow {
     /// `fix` with its code-span backticks intact (not in the wire contract). Skipped.
     #[serde(skip)]
     fix_raw: Option<String>,
+    /// The two fixes of a row whose heading may be about another rule than its own, as (rule,
+    /// text) with the code-span backticks intact, the row's own first (#1772). Empty for every
+    /// other row. Skipped: `fix_specific` and `fix` carry both.
+    #[serde(skip)]
+    fixes_in_doubt: Vec<(String, String)>,
     /// The rule's AUTHORED, client-facing remediation text (see [`crate::report_export::resolve_fix_for_row_chosen`]), with this
     /// finding's placeholder tokens already substituted — SECONDARY context now that
     /// `fix_specific` above is the primary fix. `None` — rendered as a blank cell / JSON
@@ -837,6 +842,11 @@ fn partition_rows_for(
                 .map(crate::report_export::fix_text::prepare)
                 .filter(|s| !s.is_empty()),
             fix_raw,
+            fixes_in_doubt: crate::report_export::heading_fix::texts_in_doubt(f, corpus)
+                .into_iter()
+                .flatten()
+                .map(|(rule, text)| (rule, crate::report_export::fix_text::prepare(&text)))
+                .collect(),
             fix_type: {
                 let specific = f
                     .fix_specific
@@ -1453,6 +1463,20 @@ enum KindSheet {
 }
 
 impl FindingRow {
+    /// The row's own fix with its code-span backticks intact: the one written for it, else its
+    /// rule's, without what other rules at the place ask for. Empty when it has none.
+    fn own_fix_raw(&self) -> &str {
+        if let Some((_, own)) = self.fixes_in_doubt.first() {
+            return own;
+        }
+        self.fix_specific_raw
+            .as_deref()
+            .filter(|t| !t.trim().is_empty())
+            .or(self.fix_raw.as_deref())
+            .map(|t| crate::report_export::heading_fix::own_part(&self.rule_title, t))
+            .unwrap_or_default()
+    }
+
     /// The rule this row is named by and counts under: the library rule it was fitted to (#616,
     /// #696), else its own. The ONE reading for every surface that lists or counts a row's rule.
     pub(crate) fn counted_rule_id(&self) -> &str {

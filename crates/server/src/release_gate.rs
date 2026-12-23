@@ -146,6 +146,9 @@ pub struct ProductPackage {
     /// ([`rule_claim::problems`]). Checked for every package, an internal one too. Recorded under
     /// the content check.
     pub rule_claim_problems: Vec<Problem>,
+    /// #1772: the fixes as they were written for their rows. The gate holds the printed ones
+    /// against them.
+    pub own_fixes: Vec<fix_heading::OwnFix>,
     /// The package is for the operator's own review. Only an internal package may record an
     /// incomplete run, and only [`release_internal`] releases it.
     pub internal: bool,
@@ -489,6 +492,7 @@ pub(crate) fn assemble_package(
         undecided_junk_content: junk::junk_without_decision(&report.findings, reviewed),
         tool_claim_problems,
         rule_claim_problems,
+        own_fixes: fix_heading::own_fixes(report),
         critical_or_unsure_without_decision,
         operator_roots: operator_paths::roots(&options.operator_roots),
         internal: options.internal,
@@ -1023,7 +1027,7 @@ fn gate_report(package: &ProductPackage, bytes: &[u8], allow_incomplete: bool) -
     if let Ok(archive) = &archive {
         report.record(
             CheckId::Content,
-            fix_heading::problems(archive.entries(), &package.report_json),
+            fix_heading::problems(archive.entries(), &package.report_json, &package.own_fixes),
         );
     }
     report.record(
@@ -1352,6 +1356,8 @@ pub(crate) mod needs_decision_tests;
 #[cfg(test)]
 mod major_decision_tests;
 
+#[cfg(test)]
+mod client_reading_tests;
 #[cfg(test)]
 mod dependency_claim_tests;
 #[cfg(test)]

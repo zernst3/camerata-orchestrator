@@ -1047,7 +1047,7 @@ fn fold_fix(
     let rules: Vec<FixRule> = rules.into_iter().map(|r| r.3).collect();
     let decision = decision_of(&rules, !to_do_all.is_empty() && !is_dependency);
 
-    // The first member heads the Fix, so its text leads; the text of another rule names that rule
+    // The first member heads the Fix, so its text leads. Texts of several rules each name theirs
     // (#1772).
     use crate::report_export::heading_fix as h;
     let fix = h::join_fixes(
@@ -1409,16 +1409,14 @@ fn escalated_places(rows: &[FindingRow]) -> Vec<crate::report_export::EscalatedS
             }
         }
         // The fix written for this place (its head row's own), else the rule's, cut from the RAW
-        // text so the code runs survive; `what_to_do` is the same runs as plain text.
-        let what_to_do_segments = crate::report_export::first_sentences_raw(
-            head.fix_specific_raw
-                .as_deref()
-                .filter(|t| !t.trim().is_empty())
-                .or(head.fix_raw.as_deref())
-                .unwrap_or_default(),
-            2,
-            400,
-        );
+        // text so the code runs survive; `what_to_do` is the same runs as plain text. What another
+        // rule asks for is not under this heading, but where the heading may be about that rule:
+        // then both stand here and each names its problem (#1772).
+        let what_to_do_segments = if head.fixes_in_doubt.is_empty() {
+            crate::report_export::first_sentences_raw(head.own_fix_raw(), 2, 400)
+        } else {
+            crate::report_export::heading_fix::short_in_doubt(&head.fixes_in_doubt)
+        };
         out.push(crate::report_export::EscalatedSiteJson {
             place: vocabulary::place_text(&head.repo, &head.path, head.line),
             rules_line: format!("{}: {}", vocabulary::H_RULES, rules.join(", ")),
@@ -1465,19 +1463,15 @@ fn borrowed_fix(
     live()
         .filter(|r| !here(r) && r.rule_id == entry.rule_id && r.facts.fix_id == entry.fix_id)
         .find_map(|r| {
-            let text = r.fix_specific_raw.as_deref()?;
+            r.fix_specific_raw.as_ref()?;
+            let text = r.own_fix_raw();
             (!text.trim().is_empty() && !h::is_written_for_another_place(text)).then(|| {
                 h::written_for(&h::place_name(&r.repo, &r.path, r.line, r.multi_repo), text)
             })
         })
         .or_else(|| {
             live().filter(|r| here(r)).find_map(|r| {
-                let text = r
-                    .fix_specific_raw
-                    .as_deref()
-                    .filter(|t| !t.trim().is_empty())
-                    .or(r.fix_raw.as_deref())
-                    .filter(|t| !t.trim().is_empty())?;
+                let text = Some(r.own_fix_raw()).filter(|t| !t.trim().is_empty())?;
                 Some(h::for_another_rule(
                     &own_name(r.counted_rule_id(), corpus).0,
                     text,

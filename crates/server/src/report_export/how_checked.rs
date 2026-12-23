@@ -26,9 +26,12 @@ enum Way {
     Model,
 }
 
-/// What checked each rule in this run, by the ledger. An entry that did not run says nothing.
+/// What checked each rule in this run, by the ledger. An entry that did not run says nothing, but
+/// for what a model did decide before the check stopped.
 pub(crate) struct WaysChecked {
     by_rule: HashMap<String, BTreeSet<Way>>,
+    /// Rules whose candidates a model judges, from a ledger that did not keep whether it did.
+    not_recorded: BTreeSet<String>,
     /// The ledger recorded no rule: a report saved before it existed, or one built by hand.
     no_ledger: bool,
 }
@@ -36,7 +39,34 @@ pub(crate) struct WaysChecked {
 impl WaysChecked {
     pub(crate) fn of(ledger: &ScanLedger) -> Self {
         let mut by_rule: HashMap<String, BTreeSet<Way>> = HashMap::new();
-        for e in ledger.rules().filter(|e| e.ran) {
+        let mut not_recorded = BTreeSet::new();
+        for e in ledger.rules() {
+            if e.model_took_part == Some(true) {
+                by_rule
+                    .entry(e.rule_id.clone())
+                    .or_default()
+                    .insert(Way::Model);
+                // The candidates the model decided on are our own code's, also when it did not get
+                // to all of them.
+                if e.tier == RuleTier::Architectural && !ledger.deterministic_deselected() {
+                    by_rule
+                        .entry(e.rule_id.clone())
+                        .or_default()
+                        .insert(Way::Code);
+                }
+            }
+            if !e.ran {
+                continue;
+            }
+            // Only an old ledger says nothing of the model for one of these rules. Which rules
+            // they are is all that is left to go by.
+            if e.tier == RuleTier::Architectural
+                && e.model_took_part.is_none()
+                && camerata_checks::clone_rules::RULE_IDS.contains(&e.rule_id.as_str())
+            {
+                not_recorded.insert(e.rule_id.clone());
+                continue;
+            }
             let way = match e.tier {
                 // The entry keeps the tier it was first recorded under. With the checks by code
                 // turned off, a rule of theirs that ran was read by the model.
@@ -54,6 +84,7 @@ impl WaysChecked {
         }
         Self {
             by_rule,
+            not_recorded,
             no_ledger: ledger.rules().next().is_none(),
         }
     }
@@ -73,6 +104,15 @@ impl WaysChecked {
     /// identifies is the model's: it is never called deterministic on a guess.
     pub(crate) fn provenance(&self, f: &Finding) -> String {
         use crate::report_export::overlay::{PROVENANCE_CAPTURE, REVIEWER_PROVENANCE};
+        // Our own code found the candidate and a model decided that it is real.
+        if crate::onboard::clone_advisory::redo::is_clone_row(f)
+            && !matches!(
+                f.kind,
+                Some(camerata_api_types::audit::FindingKind::NotAssessed(_))
+            )
+        {
+            return MODEL.to_string();
+        }
         if let Some(tool) = f.preview_tool.as_deref() {
             return format!("{TOOL_PREFIX}{tool}");
         }
@@ -113,9 +153,13 @@ impl WaysChecked {
                 _ => Some(Way::Tool),
             },
         }));
+        let not_recorded = self.not_recorded.contains(rule_id);
+        if not_recorded && !ways.is_empty() {
+            ways.insert(Way::Code);
+        }
         if ways.is_empty() {
             // Without a ledger the rule can read clean, so "Not checked" would contradict it.
-            return if self.no_ledger {
+            return if self.no_ledger || not_recorded {
                 v::HOW_NOT_RECORDED
             } else {
                 v::HOW_NOT_CHECKED

@@ -50,7 +50,7 @@ A Task counts once, at the highest severity among its fixes.
 | `csv/not-assessed.csv` and `json/not-assessed.json` | The rules that could not be completed, which are also listed on the Not checked sheet | Tools |
 | `csv/dependencies.csv` and `json/dependencies.json` | The same rows as the Dependencies sheet. An advisory the reviewer decided carries the decision in `disposition_kind` and `disposition_label`; both are empty in the CSV and absent from the JSON while it is open | Tools |
 | `csv/false-positives.csv` and `json/false-positives.json` | The same rows as the Ruled out sheet | Tools |
-| `csv/coverage.csv` and `json/coverage.json` | One row for each rule of the Rules checked sheet, with a `result`: `found`, `clean`, `not_shown_clean` (it found something that is not on the working list), `partly_checked` (it ran on part of the code or in some repos), `not_checked` or `nothing_to_check` (no file it applies to). `not_fully_checked` is true for every rule the Not checked sheet names as not run or run on part of the files, also when it found something. `how_checked` says what ran for the rule in this inspection, in the words of the How we checked column | Tools |
+| `csv/coverage.csv` and `json/coverage.json` | One row for each rule of the Rules checked sheet, with a `result`: `found`, `clean`, `not_shown_clean` (it found something that is not on the working list), `partly_checked` (it ran on part of the code or in some repos), `not_checked` or `nothing_to_check` (no file it applies to). `not_fully_checked` is true for every rule the Not checked sheet names as not run or run on part of the files, and for a rule that found something in a repo where its check could not be completed. `how_checked` says what ran for the rule in this inspection, in the words of the How we checked column | Tools |
 | `csv/rules-applied.csv` and `json/rules-applied.json` | For each rule with several accepted ways to do a thing, the way the inspection judged the code against, with the evidence | Tools |
 | `manifest.json` | At the top level, because it describes the whole ZIP: the list of the files in the ZIP, each with its purpose, its schema version and a checksum, and the facts of the inspection: the commit of each repo, the build the inspection was made with (`scanned_with`) and the build that made the package (`package_built_with`), the engine version, the rule library version and the models used | Anyone checking that the package is whole and unchanged |
 | `README.txt` | What each file is and how to import the tickets | Whoever opens the ZIP first |
@@ -137,7 +137,15 @@ The report names the tool, the repo, the reason in plain words and the rules it 
 
 ### One place, several problems
 
-When several rules flag one place, the heading, the rule and the fix on a row are about the same fault. A fix that answers another rule at that place is kept and says so ("Also flagged as <rule>: ..."). The release gate refuses a package where a fix stands under a heading it does not belong to.
+When several rules flag one place, the fix written for a row stays the first fix of that row. Where the fix of another rule at that place is printed beside it, each of the two names the problem it answers, the first one too: "Flagged as <rule>: ..." and then "Also flagged as <rule>: ...". A fix that stands alone needs no name.
+
+The short list of the most serious problems prints the row's own fix. It prints a second one only when the heading, by its words, may be about the other rule. Words cannot settle that, so both fixes stand there, each under the name of its problem and each with its own first sentence.
+
+The release gate refuses a package where a fix stands under a heading it does not belong to, and one where a row no longer opens with the fix written for it.
+
+### Who found a problem
+
+"Source" says who found the row, by what ran in this inspection. For some rules a fixed check picks out candidates, such as two pieces of code that look like copies, and a model decides which of them are real. Those rows read "Model-reviewed", because the decision is the model's, and "How we checked" on Rules checked reads "Deterministic, Model-reviewed". The files for tools keep their own words for the same thing in `provenance`: `Deterministic`, `AI-advisory` (Model-reviewed), `Reviewer` and `Preview: <tool>` (Tool).
 
 ### How code in a Fix prints
 
@@ -244,9 +252,9 @@ To regenerate it: `UPDATE_CLIENT_PACKAGE_DOC=1 cargo test -p camerata-server cli
 | Ruled out | Looked at and not a problem. The reason is on the Ruled out sheet. | The Ruled out sheet |
 | Convention | A habit your code already follows consistently. | Your conventions; Departures |
 | Departure | A place where your code departs from a convention it mostly follows. | The Departures sheet |
-| Source | Who found it: Deterministic, Model-reviewed, Reviewer or Tool followed by the tool's name. | All problems; Needs a decision |
+| Source | Who found it: Deterministic, Model-reviewed, Reviewer or Tool followed by the tool's name. The files for tools write AI-advisory for Model-reviewed and Preview for Tool. | All problems; Needs a decision |
 | Deterministic | Found by a fixed check and not by a model. The same code gets the same answer every time. | The Source column; Rules checked |
-| Model-reviewed | Found by a model reading your code. It may cite a related standard. | The Source column; Rules checked |
+| Model-reviewed | Found by a model reading your code, or found by a fixed check and confirmed by a model. A second inspection can decide it differently. It may cite a related standard. | The Source column; Rules checked |
 | Tool | Found by an outside analysis tool that ran during the inspection. | The Source column; Rules checked |
 | Related standard | A published standard matched to a model-reviewed problem by topic. It is not a rule we checked. | The Standard cited column |
 | Standard cited | The published standard, such as an OWASP or CWE entry, behind the rule. | All problems; Rules checked |
@@ -310,7 +318,7 @@ To regenerate it: `UPDATE_CLIENT_PACKAGE_DOC=1 cargo test -p camerata-server cli
 | Dependency scope | Whether a package ships to production (Production), is used only to build, test or lint (Development) or cannot be told (Unknown). | Dependencies |
 | Fixed in | The first version of the package that has the patch. | Dependencies |
 | Result | What a rule found: how many places, or clean. | Rules checked |
-| How we checked | What ran for the rule in this inspection: Deterministic, Tool, Model-reviewed or several of them. Not checked when nothing ran. Not recorded when an older inspection did not keep it. | Rules checked |
+| How we checked | What ran for the rule in this inspection: Deterministic, Tool, Model-reviewed or several of them. Deterministic, Model-reviewed means that a fixed check and a model both worked on it: each looked for problems, or the check found the candidates and a model decides which of them are real. Not checked when nothing ran. Not recorded when an older inspection did not keep it. | Rules checked |
 | Alternative applied | For a rule with several accepted ways to do a thing, the way we judged your code against. | Rules checked |
 | Evidence for it | The file and line that showed which alternative your code uses. | Rules checked |
 | Go to fix | A link to a row of the Fix plan: the fix for a rule's problems (or the problems when no fix covers them), or the first fix of a Task. | Rules checked; Tasks |

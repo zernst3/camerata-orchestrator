@@ -1467,7 +1467,7 @@ pub const GLOSSARY_ENTRIES: &[GlossaryEntry] = &[
     ),
     e(
         "Source",
-        "Who found it: Deterministic, Model-reviewed, Reviewer or Tool followed by the tool's name.",
+        "Who found it: Deterministic, Model-reviewed, Reviewer or Tool followed by the tool's name. The files for tools write AI-advisory for Model-reviewed and Preview for Tool.",
         "All problems; Needs a decision",
     ),
     e(
@@ -1477,7 +1477,7 @@ pub const GLOSSARY_ENTRIES: &[GlossaryEntry] = &[
     ),
     e(
         "Model-reviewed",
-        "Found by a model reading your code. It may cite a related standard.",
+        "Found by a model reading your code, or found by a fixed check and confirmed by a model. A second inspection can decide it differently. It may cite a related standard.",
         "The Source column; Rules checked",
     ),
     e(
@@ -1800,7 +1800,7 @@ pub const GLOSSARY_ENTRIES: &[GlossaryEntry] = &[
     ),
     e(
         "How we checked",
-        "What ran for the rule in this inspection: Deterministic, Tool, Model-reviewed or several of them. Not checked when nothing ran. Not recorded when an older inspection did not keep it.",
+        "What ran for the rule in this inspection: Deterministic, Tool, Model-reviewed or several of them. Deterministic, Model-reviewed means that a fixed check and a model both worked on it: each looked for problems, or the check found the candidates and a model decides which of them are real. Not checked when nothing ran. Not recorded when an older inspection did not keep it.",
         "Rules checked",
     ),
     e(
