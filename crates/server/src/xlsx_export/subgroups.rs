@@ -20,7 +20,7 @@
 //!   ([`crate::report_export::prose_checks`]); a reviewer's reason for a split never appears, only
 //!   the label they gave the sub-group.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use super::{severity_rank, title_case, vocabulary, DepRow, FindingRow};
 use crate::onboard::SitePlace;
@@ -1084,14 +1084,6 @@ fn fold_fix(
             categories.push(m.category.clone());
         }
     }
-    let shares = node
-        .map(|n| {
-            n.shares
-                .iter()
-                .map(|s| vocabulary::shares_places_with(&s.fix, s.places))
-                .collect()
-        })
-        .unwrap_or_default();
     let folder_basis: &[SiteFact] = if to_do_all.is_empty() {
         &live_all
     } else {
@@ -1136,7 +1128,7 @@ fn fold_fix(
         is_dependency,
         upgrade: primary.upgrade.clone(),
         decision,
-        shares,
+        shares: Vec::new(),
         repo: node.map(|n| n.repo.clone()).unwrap_or_default(),
         siblings: Vec::new(),
         covers: vocabulary::fix_covers(is_dependency, covers_advisories, to_do_places.len()),
@@ -1251,7 +1243,7 @@ pub(crate) fn fix_facts(
         };
         rows_of.entry(id).or_default().push(places);
     }
-    by_fix
+    let mut all: Vec<FixFacts> = by_fix
         .into_iter()
         .map(|(id, members)| {
             let node = nodes.get(id.as_str()).copied();
@@ -1271,7 +1263,49 @@ pub(crate) fn fix_facts(
                 .unwrap_or_default();
             facts
         })
-        .collect()
+        .collect();
+    // The tree says which Fixes share places. How many is read from their two lists, so a place
+    // that is accepted in one of them is none.
+    let shares: Vec<Vec<String>> = {
+        let to_do: HashMap<&str, &[SitePlace]> = all
+            .iter()
+            .map(|g| (g.id.as_str(), g.to_do_places.as_slice()))
+            .collect();
+        let shared_with = |g: &FixFacts, other: &str| {
+            let n = shared_places(&g.to_do_places, to_do.get(other)?);
+            (n > 0).then(|| vocabulary::shares_places_with(other, n))
+        };
+        all.iter()
+            .map(|g| {
+                let pairs = nodes.get(g.id.as_str()).map_or(&[][..], |n| &n.shares);
+                pairs
+                    .iter()
+                    .filter_map(|s| shared_with(g, &s.fix))
+                    .collect()
+            })
+            .collect()
+    };
+    for (g, shares) in all.iter_mut().zip(shares) {
+        g.shares = shares;
+    }
+    all
+}
+
+/// How many places two lists have in common. A problem about a whole file is at every line of it.
+pub(crate) fn shared_places(a: &[SitePlace], b: &[SitePlace]) -> usize {
+    type At<'a> = (&'a str, &'a str, usize);
+    fn ats(places: &[SitePlace]) -> HashSet<At<'_>> {
+        let at = places
+            .iter()
+            .map(|(repo, path, line, _)| (repo, path, line));
+        at.map(|(repo, path, line)| (repo.as_str(), path.as_str(), *line))
+            .collect()
+    }
+    let (a, b) = (ats(a), ats(b));
+    let holds = |of: &HashSet<At>, at: &At| of.contains(at) || of.contains(&(at.0, at.1, 0));
+    a.union(&b)
+        .filter(|at| holds(&a, at) && holds(&b, at))
+        .count()
 }
 
 /// The Fixes of the plan, in plan order: the Fixes with something to fix that are fixes (see

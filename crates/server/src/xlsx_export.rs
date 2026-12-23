@@ -3722,6 +3722,7 @@ mod tests {
     mod dependency_via_fix;
     mod export_scale;
     mod fix_fold_scale;
+    mod fix_rule_places;
     mod places_departing;
     mod related_citation;
 

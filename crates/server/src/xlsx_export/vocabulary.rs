@@ -1346,7 +1346,7 @@ pub const GLOSSARY_ENTRIES: &[GlossaryEntry] = &[
     ),
     e(
         "Shares places with",
-        "The other fixes that list the same place without one containing the other, with how many places they share.",
+        "The other fixes that list the same place without one containing the other, with how many of the places to do they share.",
         "Fix plan",
     ),
     e(
