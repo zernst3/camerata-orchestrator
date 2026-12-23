@@ -695,7 +695,7 @@ fn not_read(timeline: &Timeline) -> String {
     };
     format!(
         " The block or event trigger at {}:{} may protect tables as well. It does not count here, \
-         because the files do not show for which tables it runs.",
+         because this check does not work out when and for which tables it runs.",
         at.file, at.line
     )
 }
