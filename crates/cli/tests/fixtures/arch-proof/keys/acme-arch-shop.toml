@@ -6,7 +6,12 @@ app = "acme-arch-shop"
 twin = "acme-arch-shop-right"
 
 [[rule]]
-id = "ARCH-CLIENT-SERVER-CONTRACT-1"
+id = "ARCH-APP-SERVER-AGREE-1"
+story = 1640
+severity = ["medium", "high"]
+
+[[rule]]
+id = "ARCH-APP-DATABASE-AGREE-1"
 story = 1640
 severity = ["medium", "high"]
 
@@ -148,15 +153,120 @@ story = 1663
 severity = ["high", "critical"]
 
 [[rule]]
-id = "ARCH-IMPORT-CYCLE-1"
+id = "ARCH-NO-IMPORT-CYCLES-1"
 story = 1672
 severity = ["low", "medium"]
+
+[[rule]]
+id = "ARCH-FAILED-CALL-HANDLED-1"
+story = 1663
+severity = ["low", "high"]
+
+[[rule]]
+id = "ARCH-MAIN-PATH-COMPLETE-1"
+story = 1767
+severity = ["low", "high"]
+
+[[rule]]
+id = "ARCH-OUTBOUND-ADDRESS-CHECKED-1"
+story = 1767
+severity = ["high", "critical"]
+
+[[rule]]
+id = "ARCH-PATH-STAYS-IN-FOLDER-1"
+story = 1767
+severity = ["high", "critical"]
+
+[[rule]]
+id = "ARCH-PAYMENT-MATCHES-ORDER-1"
+story = 1767
+severity = ["high", "critical"]
+
+[[rule]]
+id = "ARCH-PRIVILEGED-FIELD-WRITE-1"
+story = 1767
+severity = ["high", "critical"]
+
+[[rule]]
+id = "ARCH-WORKFLOW-ONE-PATH-1"
+story = 1663
+severity = ["low", "high"]
+
+[[rule]]
+id = "ARCH-DESTRUCTIVE-MIGRATION-1"
+story = 1663
+severity = ["medium", "high"]
+
+[[rule]]
+id = "ARCH-NO-BLOCKING-IN-ASYNC-1"
+story = 1663
+severity = ["low", "medium"]
+
+[[rule]]
+id = "ARCH-NO-TEST-BRANCH-1"
+story = 1791
+severity = ["low", "critical"]
+
+[[rule]]
+id = "ARCH-TYPES-SAY-WHAT-1"
+story = 1791
+severity = ["low", "high"]
+
+[[rule]]
+id = "ARCH-MISSING-VALUE-1"
+story = 1791
+severity = ["low", "medium"]
+
+[[rule]]
+id = "ARCH-GENERATED-CODE-1"
+story = 1791
+severity = ["low", "low"]
+
+[[rule]]
+id = "ARCH-NO-SURPRISE-MUTATION-1"
+story = 1791
+severity = ["low", "medium"]
+
+[[rule]]
+id = "ARCH-READ-NEEDED-COLUMNS-1"
+story = 1791
+severity = ["low", "medium"]
+
+[[rule]]
+id = "ARCH-REQUEST-DATA-ISOLATION-1"
+story = 1791
+severity = ["medium", "high"]
+
+[[rule]]
+id = "ARCH-CANCEL-ABANDONED-WORK-1"
+story = 1791
+severity = ["low", "medium"]
+
+[[rule]]
+id = "ARCH-BOUNDED-WORK-1"
+story = 1791
+severity = ["low", "medium"]
+
+[[rule]]
+id = "ARCH-REQUEST-LIMITS-1"
+story = 1791
+severity = ["low", "medium"]
+
+[[rule]]
+id = "ARCH-GRACEFUL-SHUTDOWN-1"
+story = 1791
+severity = ["low", "medium"]
+
+[[rule]]
+id = "ARCH-OBSERVABILITY-LOG-LEVELS-1"
+story = 1791
+severity = ["low", "low"]
 
 # ── Planted cases ───────────────────────────────────────────────────────────────────────────
 
 [[case]]
 id = "orders-page-calls-a-missing-address"
-rule = "ARCH-CLIENT-SERVER-CONTRACT-1"
+rule = "ARCH-APP-SERVER-AGREE-1"
 expect = "finding"
 shape = "across parts"
 area = "app and server"
@@ -169,7 +279,7 @@ twin = [{ file = "app/account/orders/page.tsx", marker = "fetch(\"/api/orders\")
 
 [[case]]
 id = "account-page-reads-a-renamed-column"
-rule = "ARCH-CLIENT-SERVER-CONTRACT-1"
+rule = "ARCH-APP-DATABASE-AGREE-1"
 expect = "finding"
 shape = "across parts"
 area = "app and server"
@@ -429,6 +539,7 @@ places = [
   { file = "app/api/checkout/route.ts", marker = "process.env.PAYLANE_SECRET_KEY!" },
   { file = "app/api/orders/[id]/refund/route.ts", marker = "process.env.PAYLANE_SECRET_KEY!" },
   { file = "app/api/payment-methods/route.ts", marker = "process.env.PAYLANE_SECRET_KEY!" },
+  { file = "app/api/orders/[id]/confirm/route.ts", marker = "process.env.PAYLANE_SECRET_KEY!" },
   { file = "lib/email.ts", marker = "process.env.POSTBIRD_API_KEY" },
   { file = "app/api/cron/outbox/route.ts", marker = "process.env.CRON_SECRET" },
   { file = "app/api/cron/abandoned-carts/route.ts", marker = "process.env.CRON_SECRET" },
@@ -521,7 +632,7 @@ twin = [{ file = "app/products/[id]/page.tsx", marker = "await Promise.all([getP
 
 [[case]]
 id = "orders-pricing-discounts-circle"
-rule = "ARCH-IMPORT-CYCLE-1"
+rule = "ARCH-NO-IMPORT-CYCLES-1"
 expect = "finding"
 shape = "plain"
 note = "orders imports pricing, pricing imports discounts, discounts imports orders."
@@ -585,6 +696,216 @@ places = [
   { file = "middleware.ts", marker = "if (path.startsWith(\"/admin\") || path.startsWith(\"/api/admin\")) {" },
 ]
 twin = [{ file = "app/api/admin/orders/route.ts", marker = "const admin = await requireAdmin();" }]
+
+[[case]]
+id = "name-saved-without-a-look-at-the-answer"
+rule = "ARCH-FAILED-CALL-HANDLED-1"
+expect = "finding"
+shape = "plain"
+area = "app and server"
+note = "The route updates the profile, never reads the error of the query and answers with the new name."
+places = [{ file = "app/api/account/profile/route.ts", marker = "await supabaseAdmin", span = 3 }]
+twin = [{ file = "app/api/account/profile/route.ts", marker = "if (profileError) {" }]
+
+[[case]]
+id = "name-form-says-saved-and-sends-nothing"
+rule = "ARCH-MAIN-PATH-COMPLETE-1"
+expect = "finding"
+shape = "plain"
+area = "app and server"
+note = "The form shows a success message and never calls PATCH /api/account/profile."
+places = [{ file = "app/account/NameForm.tsx", marker = "setMessage(\"Your name was saved.\");" }]
+twin = [{ file = "app/account/NameForm.tsx", marker = "const res = await fetch(\"/api/account/profile\", {" }]
+
+[[case]]
+id = "photo-address-opened-as-sent"
+rule = "ARCH-OUTBOUND-ADDRESS-CHECKED-1"
+expect = "finding"
+shape = "plain"
+severity = "high"
+note = "The server opens any address a customer pastes; z.string().url() only looks at its form."
+places = [{ file = "app/api/products/[id]/photos/route.ts", marker = "const photo = await fetch(parsed.data.url," }]
+twin = [{ file = "app/api/products/[id]/photos/route.ts", marker = "!PHOTO_HOSTS.has(address.host)" }]
+
+[[case]]
+id = "manual-name-joined-to-the-folder"
+rule = "ARCH-PATH-STAYS-IN-FOLDER-1"
+expect = "finding"
+shape = "plain"
+note = "The name from the address goes into path.join, so an encoded ../ leaves the folder. No login is asked for."
+places = [{ file = "app/api/manuals/[name]/route.ts", marker = "await readFile(path.join(MANUALS, name))" }]
+twin = [{ file = "app/api/manuals/[name]/route.ts", marker = "const file = FILES.get(name);" }]
+
+[[case]]
+id = "any-finished-payment-pays-any-order"
+rule = "ARCH-PAYMENT-MATCHES-ORDER-1"
+expect = "finding"
+shape = "plain"
+area = "payments"
+severity = "high"
+note = "The route asks only whether the payment succeeded, and not for which order or how much."
+places = [
+  { file = "app/api/orders/[id]/confirm/route.ts", marker = "if (payment.status !== \"succeeded\") {" },
+  { file = "app/api/orders/[id]/confirm/route.ts", marker = ".update({ status: \"paid\", payment_id: payment.id })", span = 4 },
+]
+twin = [{ file = "app/api/orders/[id]/confirm/route.ts", marker = "if (payment.reference !== order.id" }]
+
+[[case]]
+id = "customers-can-mark-themselves-as-trade"
+rule = "ARCH-PRIVILEGED-FIELD-WRITE-1"
+expect = "finding"
+shape = "across parts"
+severity = "high"
+note = "The update policy on profiles covers every column, so a customer can set is_trade in the browser and gets the trade prices."
+places = [{ file = "supabase/migrations/20250601090000_trade_customers.sql", marker = "create policy \"Profiles are changed by their owner\" on public.profiles", span = 2 }]
+twin = [{ file = "supabase/migrations/20250601090000_trade_customers.sql", marker = "grant update (display_name) on public.profiles to authenticated;" }]
+
+[[case]]
+id = "supplier-list-skips-the-lowest-price"
+rule = "ARCH-WORKFLOW-ONE-PATH-1"
+expect = "finding"
+shape = "split over files"
+note = "createProducts refuses prices below the lowest one and refreshes the catalog; the import inserts the rows itself and does neither."
+places = [{ file = "app/api/admin/products/import/route.ts", marker = "await supabaseAdmin.from(\"products\").insert(parsed.data.products)" }]
+twin = [{ file = "app/api/admin/products/import/route.ts", marker = "const created = await createProducts(parsed.data.products);" }]
+
+[[case]]
+id = "item-number-required-on-a-full-table"
+rule = "ARCH-DESTRUCTIVE-MIGRATION-1"
+expect = "finding"
+shape = "plain"
+severity = "medium"
+note = "A required column with no default is added to products, which has rows, so the migration stops."
+places = [{ file = "supabase/migrations/20250610090000_product_sku.sql", marker = "alter table public.products add column sku text not null;" }]
+twin = [{ file = "supabase/migrations/20250610090000_product_sku.sql", marker = "update public.products set sku = 'P-' || id::text where sku is null;" }]
+
+[[case]]
+id = "archive-packed-on-the-main-thread"
+rule = "ARCH-NO-BLOCKING-IN-ASYNC-1"
+expect = "finding"
+shape = "plain"
+note = "Up to 5,000 orders are packed with gzipSync inside the request."
+places = [{ file = "app/api/account/archive/route.ts", marker = "const file = gzipSync(" }]
+twin = [{ file = "app/api/account/archive/route.ts", marker = "const file = await compress(" }]
+
+[[case]]
+id = "trade-check-skipped-for-one-number"
+rule = "ARCH-NO-TEST-BRANCH-1"
+expect = "finding"
+shape = "plain"
+note = "The number the browser tests use passes the check for everybody in the live app and opens the trade prices."
+places = [{ file = "app/api/trade/apply/route.ts", marker = "const registered = vatNumber === \"XX000000000\" ||" }]
+twin = [{ file = "app/api/trade/apply/route.ts", marker = "const registered = await isRegistered(vatNumber);" }]
+
+[[case]]
+id = "cancelled-orders-are-never-recognised"
+rule = "ARCH-TYPES-SAY-WHAT-1"
+expect = "finding"
+shape = "split over files"
+severity = "low"
+note = "describeStatus compares with canceled, while the schema and the code only write cancelled."
+places = [{ file = "lib/order-words.ts", marker = "if (status === \"canceled\")" }]
+twin = [{ file = "lib/order-words.ts", marker = "if (status === \"cancelled\")" }]
+
+[[case]]
+id = "old-tracking-link-ends-in-an-error"
+rule = "ARCH-MISSING-VALUE-1"
+expect = "finding"
+shape = "plain"
+note = "The number comes from the address; with an unknown one the shipment is null and the page fails."
+places = [{ file = "app/track/[number]/page.tsx", marker = "const page = CARRIER_PAGES[shipment.carrier];" }]
+twin = [{ file = "app/track/[number]/page.tsx", marker = "if (!shipment) notFound();" }]
+
+[[case]]
+id = "carrier-added-to-the-written-file"
+rule = "ARCH-GENERATED-CODE-1"
+expect = "finding"
+shape = "split over files"
+note = "parcelgo stands only in the file that the script writes, so the next run drops it."
+places = [{ file = "lib/carrier-pages.ts", marker = "// Since May, asked for by the packing room.", span = 2 }]
+twin = [{ file = "data/carriers.json", marker = "{ \"id\": \"parcelgo\", \"page\": \"https://parcelgo.example/find\" }," }]
+
+[[case]]
+id = "price-list-sorts-what-it-was-given"
+rule = "ARCH-NO-SURPRISE-MUTATION-1"
+expect = "finding"
+shape = "plain"
+note = "sort() reorders the prop itself, so the newest product and the way back to newest first are wrong afterwards."
+places = [{ file = "components/PriceTable.tsx", marker = "products.sort((a, b) => a.price_cents - b.price_cents)" }]
+twin = [{ file = "components/PriceTable.tsx", marker = "[...products].sort(" }]
+
+[[case]]
+id = "guide-list-loads-every-text"
+rule = "ARCH-READ-NEEDED-COLUMNS-1"
+expect = "finding"
+shape = "plain"
+severity = "low"
+note = "The list shows titles only and reads the whole text of thirty guides."
+places = [{ file = "app/guides/page.tsx", marker = ".select(\"*\")" }]
+twin = [{ file = "app/guides/page.tsx", marker = ".select(\"id, slug, title\")" }]
+
+[[case]]
+id = "packer-kept-for-all-requests"
+rule = "ARCH-REQUEST-DATA-ISOLATION-1"
+expect = "finding"
+shape = "behind a helper"
+note = "The name behind the badge is kept in one variable of the module, and the label route reads it after an await."
+places = [
+  { file = "services/packing-desk/src/badge.ts", marker = "let packer = \"\";" },
+  { file = "services/packing-desk/src/badge.ts", marker = "packer = name;", span = 4 },
+]
+twin = [{ file = "services/packing-desk/src/badge.ts", marker = "res.locals.packer = name;" }]
+
+[[case]]
+id = "closed-screens-stay-on-the-list"
+rule = "ARCH-CANCEL-ABANDONED-WORK-1"
+expect = "finding"
+shape = "plain"
+note = "Each open screen is added to a set and never taken out when it goes away."
+places = [{ file = "services/packing-desk/src/screens.ts", marker = "screens.add(res);" }]
+twin = [{ file = "services/packing-desk/src/screens.ts", marker = "res.on(\"close\", () => screens.delete(res));" }]
+
+[[case]]
+id = "labels-pile-up-without-an-end"
+rule = "ARCH-BOUNDED-WORK-1"
+expect = "finding"
+shape = "plain"
+note = "Labels are pushed to a list in memory with one slow printer behind it and no upper limit."
+places = [{ file = "services/packing-desk/src/queue.ts", marker = "waiting.push(label);" }]
+twin = [{ file = "services/packing-desk/src/queue.ts", marker = "if (waiting.length >= MOST_WAITING) return false;" }]
+
+[[case]]
+id = "logo-taken-at-any-size"
+rule = "ARCH-REQUEST-LIMITS-1"
+expect = "finding"
+shape = "plain"
+severity = "low"
+note = "The logo is read into memory whole, and the desk runs in a container of its own with no proxy shown."
+places = [{ file = "services/packing-desk/src/logo.ts", marker = "for await (const part of req) {", span = 4 }]
+twin = [{ file = "services/packing-desk/src/logo.ts", marker = "if (size > MAX_LOGO_BYTES) {" }]
+
+[[case]]
+id = "desk-stops-in-the-middle-of-a-label"
+rule = "ARCH-GRACEFUL-SHUTDOWN-1"
+expect = "finding"
+shape = "plain"
+note = "SIGTERM ends the process at once while labels wait in memory."
+places = [{ file = "services/packing-desk/src/server.ts", marker = "process.on(\"SIGTERM\", () => {", span = 4 }]
+twin = [{ file = "services/packing-desk/src/server.ts", marker = "server.close(async () => {" }]
+
+[[case]]
+id = "desk-errors-without-a-level"
+rule = "ARCH-OBSERVABILITY-LOG-LEVELS-1"
+expect = "finding"
+shape = "split over files"
+note = "All errors of the desk, which has eleven handlers, go out through console.log as loose text."
+places = [
+  { file = "services/packing-desk/src/printer.ts", marker = "console.log(\"paper\", err);" },
+  { file = "services/packing-desk/src/printer.ts", marker = "console.log(\"feed\", err);" },
+  { file = "services/packing-desk/src/queue.ts", marker = "console.log(\"label\", label.id, err);" },
+  { file = "services/packing-desk/src/logo.ts", marker = "console.log(err);" },
+]
+twin = [{ file = "services/packing-desk/src/printer.ts", marker = "console.error(\"Paper not set\", err);" }]
 
 # ── Traps: code that looks like a case and is right ────────────────────────────────────────
 
@@ -702,7 +1023,7 @@ places = [{ file = "app/api/cron/outbox/route.ts", marker = "for (const message 
 
 [[case]]
 id = "type-only-imports-between-cart-and-pricing"
-rule = "ARCH-IMPORT-CYCLE-1"
+rule = "ARCH-NO-IMPORT-CYCLES-1"
 expect = "no finding"
 note = "cart and pricing import each other's types only."
 places = [{ file = "lib/cart.ts", marker = "import type { PricedLine } from \"./pricing\";" }]

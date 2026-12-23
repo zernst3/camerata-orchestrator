@@ -1,6 +1,8 @@
 # Architecture rules of the rule library with no planted case in a proof app yet (#1663).
 # This list may only shrink: a rule leaves it when a key plants a case of it, and a rule added
 # to the library must come with its planted case and its twin. One rule id a line.
+# A rule off this list has a planted case and a twin. That says nothing about a real run: which
+# rules have been found by a model stands in no file of this repository.
 ARCH-API-DTOS-1
 ARCH-API-VERSIONING-1
 ARCH-BOUNDARY-VALIDATION-1
