@@ -94,9 +94,12 @@ pub(super) fn fmt_tokens(n: u64) -> String {
 }
 
 pub(super) async fn fetch_active_project() -> Option<ProjectView> {
-    bff_get_json::<Option<ProjectView>>("/api/projects/active")
-        .await
-        .flatten()
+    read_active_project().await.flatten()
+}
+
+/// The open project, `Some(None)` when none is open and `None` when the server did not say.
+pub(super) async fn read_active_project() -> Option<Option<ProjectView>> {
+    bff_get_json("/api/projects/active").await
 }
 
 pub(super) async fn create_project(name: &str, repos: Vec<String>) -> Option<ProjectView> {

@@ -56,6 +56,8 @@ use camerata_ui::review_io::{fetch_page, read_all_sites, ReviewApi};
 
 /// The DOM id of the tree's focusable region. Tabbing into it arms the keys.
 pub(crate) const TREE_REGION_ID: &str = "camerata-tree-region";
+/// The `data-control` mark of the undo bar's **Undo** button.
+const UNDO_CONTROL: &str = "tree-undo";
 
 /// The row the cursor is on, node or site, for the follow-scroll.
 pub(crate) const FOCUSED_ROW_SELECTOR: &str =
@@ -989,6 +991,7 @@ pub(super) fn TreeUndoBar(banner: UndoBanner, on_undo: Callback<()>) -> Element 
                 }
             }
             button {
+                "data-control": UNDO_CONTROL,
                 class: "btn-edit-sm pane-undo-btn",
                 disabled: !live,
                 onclick: move |_| on_undo.call(()),
@@ -1201,6 +1204,18 @@ pub(crate) fn TreeHost(
                 now_ms.set(crate::cockpit::undo_clock::now_ms(epoch));
             }
         }
+    });
+
+    // The prompt held the keyboard. However it closes (cancelled, written or refused), the tree
+    // gets it back: the next key is the next row's decision, with no click in between.
+    let prompt_open = use_memo(move || prompt.read().is_some());
+    let mut prompt_was_open = use_signal(|| false);
+    use_effect(move || {
+        let open = prompt_open();
+        if *prompt_was_open.peek() && !open {
+            super::viewer::focus_element(TREE_REGION_ID);
+        }
+        prompt_was_open.set(open);
     });
 
     // The site detail: the open form, its undo bar and its writes. A write reloads the tree and
@@ -1998,6 +2013,8 @@ pub(crate) fn TreeHost(
             let mut spent = entry.clone();
             spent.spend();
             undo.set(Some(spent));
+            // The pressed button is off now and would hold the keyboard.
+            super::viewer::focus_element(TREE_REGION_ID);
             let armed = entry.armed_at_ms;
             let api = api.clone();
             let review = review.clone();
@@ -2274,10 +2291,7 @@ pub(crate) fn TreeHost(
                     r.pick(plan, whole_place);
                 }
             },
-            on_prompt_cancel: move |()| {
-                prompt.set(None);
-                super::viewer::focus_element(TREE_REGION_ID);
-            },
+            on_prompt_cancel: move |()| prompt.set(None),
             on_undo,
         }
     }

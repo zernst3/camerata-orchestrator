@@ -174,7 +174,13 @@ fn sync(
     store: &FakeStore,
     screen: &HashMap<String, Disposition>,
 ) -> SyncOutcome {
-    block_on(sync_decisions(bridge, store, || screen.clone(), site))
+    block_on(sync_decisions(
+        bridge,
+        &tokio::sync::Mutex::new(()),
+        store,
+        || screen.clone(),
+        site,
+    ))
 }
 
 // ── offline at load ───────────────────────────────────────────────────────────────────────
@@ -186,13 +192,17 @@ fn an_offline_load_renders_unknown_not_unresolved() {
 
     // Nothing earlier to show: the state is unknown, for a site that IS decided in the store
     // and for one that is not, and the banner says why.
-    let mut loaded = block_on(load_decisions(&store, &DraftQueue::default()));
+    let loaded = block_on(load_decisions(&store, &DraftQueue::default()));
     assert_eq!(loaded.bridge.availability(), Availability::Unknown);
     assert_eq!(loaded.state_of("k1"), StateView::Unknown);
     assert_eq!(loaded.state_of("k2"), StateView::Unknown);
     assert!(loaded.banner.unwrap().starts_with("Decisions not loaded"));
     // Nothing can be sent while it is unknown.
-    assert!(!loaded.bridge.begin());
+    let decided = map(&[("k2", disp(TriageState::Confirmed, ""))]);
+    let mut back = FakeStore::new(Vec::new());
+    let sent = sync(&RefCell::new(loaded.bridge), &back, &decided);
+    assert_eq!(sent, SyncOutcome::default());
+    assert!(back.posted.get_mut().is_empty());
 
     // With an earlier state, the screen shows that, labelled; an undecided site is Unresolved
     // only as of that state.
@@ -225,8 +235,10 @@ fn an_unknown_state_keeps_the_drafts_queue_untouched() {
             Stamp {
                 run_id: "insp-1".into(),
                 at: "2026-11-02T10:00:00Z".into(),
+                seen: Some(String::new()),
             },
         )]),
+        ..DraftQueue::default()
     };
     let loaded = block_on(load_decisions(&store, &queue));
     // Whatever the screen does, saving the draft writes the queue back as it was loaded.

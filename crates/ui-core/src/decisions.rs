@@ -27,6 +27,10 @@ use camerata_api_types::decisions::{
 
 use crate::triage::{Disposition, TechDebtBucket, TriageState};
 
+mod unanswered;
+pub(crate) use unanswered::settle;
+pub use unanswered::{Sent, Unanswered};
+
 /// The triage-table disposition a stored decision means. A merge has no triage state of its own
 /// (the merge screen is a later work order), so it maps to none.
 pub fn disposition_of(d: &Decision) -> Option<Disposition> {
@@ -133,6 +137,14 @@ pub fn state_of(d: &Disposition) -> Option<DecisionState> {
     }
 }
 
+/// Whether the store would hold the same for both: it keeps a bucket for tech debt only, and a
+/// reason without the space around it.
+fn stored_alike(a: &Disposition, b: &Disposition) -> bool {
+    a == b
+        || state_of(a).is_some_and(|state| Some(state) == state_of(b))
+            && a.reason.trim() == b.reason.trim()
+}
+
 /// One request the bridge wants made.
 #[derive(Debug, Clone, PartialEq)]
 pub enum BridgeOp {
@@ -153,9 +165,10 @@ pub enum BridgeOp {
 #[derive(Debug, Clone)]
 struct Synced {
     disposition: Disposition,
-    /// Every live site-level record of the site, oldest first (a later ruling does not remove
-    /// the earlier ones, so an undo revokes them all). Empty when the state is only a snapshot
-    /// from the last time the store was reachable.
+    /// The live records of the site an undo revokes, oldest first: a later ruling does not remove
+    /// the earlier ones, so it is all of them since the last merge or restore, which the table
+    /// does not show and an undo leaves alone. Empty when the state is only a snapshot from the
+    /// last time the store was reachable.
     ids: Vec<String>,
 }
 
@@ -180,6 +193,22 @@ pub struct Stamp {
     pub run_id: String,
     /// RFC3339 time of the decision.
     pub at: String,
+    /// The live decision the screen showed on the row when this one was made (its id), blank for
+    /// none. The store refuses the change when another one is live by the time it arrives. `None`
+    /// in a draft saved before this was kept: not checked.
+    #[serde(default)]
+    pub seen: Option<String>,
+}
+
+impl Stamp {
+    /// For a change nobody noted the moment of.
+    fn unknown() -> Self {
+        Self {
+            run_id: String::new(),
+            at: String::new(),
+            seen: None,
+        }
+    }
 }
 
 /// What the draft keeps of the write-through queue: the changes the store does not hold, the
@@ -191,6 +220,8 @@ pub struct DraftQueue {
     /// The stored decisions as of the last time the store was read. `None`: never read.
     pub last_known: Option<HashMap<String, Disposition>>,
     pub stamps: HashMap<String, Stamp>,
+    /// The requests nobody knows the outcome of, by row, the one that is out included.
+    pub unanswered: HashMap<String, Vec<Unanswered>>,
 }
 
 /// A queued change the store refused. Never dropped: it stays pending and is shown.
@@ -228,7 +259,16 @@ struct RefusedAt {
 #[derive(Debug, Clone, Default)]
 pub struct DecisionBridge {
     synced: HashMap<String, Synced>,
-    running: bool,
+    /// Every live record of each row, whatever it says (a merge too), in the order of the store:
+    /// the last one is what the screen has seen. `None` while the store has never been read.
+    live: Option<HashMap<String, Vec<String>>>,
+    /// Every record ever read or stored on each row, revoked ones too.
+    known: HashMap<String, Vec<String>>,
+    /// See [`DraftQueue::unanswered`].
+    unanswered: HashMap<String, Vec<Unanswered>>,
+    /// Changes the store refused because the row was decided again elsewhere. The newer decision
+    /// stands, so they are not asked for again and not kept.
+    given_up: HashMap<String, Disposition>,
     availability: Availability,
     /// The queue as loaded, kept verbatim while the state is Unknown so the draft never loses it.
     held: Option<DraftQueue>,
@@ -246,21 +286,37 @@ impl DecisionBridge {
     /// whose live decision the table cannot show (a merge) is left alone: the bridge never posts
     /// over it or revokes it unless the screen sets a disposition for that site.
     pub fn from_decisions(decisions: &[Decision]) -> Self {
-        let synced = live_by_key(decisions)
-            .into_iter()
+        let on_rows = live_by_key(decisions);
+        let synced = on_rows
+            .iter()
             .filter_map(|(key, records)| {
                 let disposition = disposition_of(records.last()?)?;
+                let shown = records
+                    .iter()
+                    .rposition(|d| disposition_of(d).is_none())
+                    .map_or(0, |hidden| hidden + 1);
                 Some((
-                    key.to_string(),
+                    (*key).to_string(),
                     Synced {
                         disposition,
-                        ids: records.iter().map(|d| d.id.clone()).collect(),
+                        ids: ids_of(&records[shown..]),
                     },
                 ))
             })
             .collect();
+        let mut known: HashMap<String, Vec<String>> = HashMap::new();
+        for d in decisions.iter().filter(|d| !d.is_node_record()) {
+            known.entry(d.key.clone()).or_default().push(d.id.clone());
+        }
         Self {
             synced,
+            live: Some(
+                on_rows
+                    .iter()
+                    .map(|(key, records)| ((*key).to_string(), ids_of(records)))
+                    .collect(),
+            ),
+            known,
             availability: Availability::Live,
             ..Self::default()
         }
@@ -283,6 +339,7 @@ impl DecisionBridge {
                 })
                 .collect(),
             availability: Availability::LastKnown,
+            unanswered: queue.unanswered.clone(),
             ..Self::default()
         };
         bridge.restore_stamps(&queue.stamps, &queue.pending);
@@ -305,6 +362,7 @@ impl DecisionBridge {
             pending: queue.pending.clone(),
             last_known: None,
             stamps: queue.stamps.clone(),
+            unanswered: HashMap::new(),
         };
     }
 
@@ -337,20 +395,6 @@ impl DecisionBridge {
         &self.run_id
     }
 
-    /// Claim the single run of the sync loop. `false` when one is already running, or when the
-    /// store is not reachable (nothing can be sent).
-    pub fn begin(&mut self) -> bool {
-        if self.availability != Availability::Live {
-            return false;
-        }
-        !std::mem::replace(&mut self.running, true)
-    }
-
-    /// Release the claim taken by [`Self::begin`].
-    pub fn finish(&mut self) {
-        self.running = false;
-    }
-
     /// Stamp every change that is new or newly different since it was last seen with the run and
     /// the time it is decided at. Call it whenever the screen's map changes, before planning:
     /// a change flushed later still carries the moment and the run it was made on.
@@ -358,11 +402,11 @@ impl DecisionBridge {
         let pending: HashMap<String, Disposition> = self
             .plan(desired, false)
             .into_iter()
-            .filter_map(|op| match op {
+            .map(|op| match op {
                 BridgeOp::Post {
                     key, disposition, ..
-                } => Some((key, disposition)),
-                BridgeOp::Revoke { .. } => None,
+                } => (key, disposition),
+                BridgeOp::Revoke { key, .. } => (key, Disposition::default()),
             })
             // A held key the reviewer changed is a new decision: it is stamped now.
             .chain(
@@ -370,15 +414,18 @@ impl DecisionBridge {
                     .into_iter()
                     .filter(|(k, d)| self.held_legacy.pending.get(k) != Some(d)),
             )
+            .chain(self.doubtful(desired))
             .collect();
         self.stamps.retain(|k, (d, _)| pending.get(k) == Some(d));
         for (key, d) in pending {
+            let seen = self.live.is_some().then(|| self.last_live(&key));
             self.stamps.entry(key).or_insert_with(|| {
                 (
                     d,
                     Stamp {
                         run_id: run_id.to_string(),
                         at: now.to_string(),
+                        seen,
                     },
                 )
             });
@@ -392,7 +439,7 @@ impl DecisionBridge {
         pending: &HashMap<String, Disposition>,
     ) {
         for (key, stamp) in stamps {
-            if let Some(d) = pending.get(key).filter(|d| d.state.is_decided()) {
+            if let Some(d) = pending.get(key) {
                 self.stamps.insert(key.clone(), (d.clone(), stamp.clone()));
             }
         }
@@ -404,6 +451,13 @@ impl DecisionBridge {
         self.plan(desired, true)
     }
 
+    /// Whether the store holds `d` on the row as far as this screen knows.
+    fn holds(&self, key: &str, d: &Disposition) -> bool {
+        self.synced
+            .get(key)
+            .is_some_and(|s| stored_alike(&s.disposition, d))
+    }
+
     fn plan(&self, desired: &HashMap<String, Disposition>, skip_refused: bool) -> Vec<BridgeOp> {
         let mut ops: Vec<BridgeOp> = Vec::new();
         for (key, d) in desired {
@@ -413,7 +467,7 @@ impl DecisionBridge {
             if self.held_legacy.pending.contains_key(key) {
                 continue;
             }
-            if self.synced.get(key).map(|s| &s.disposition) == Some(d) {
+            if self.holds(key, d) || self.given_up.get(key) == Some(d) {
                 continue;
             }
             if skip_refused
@@ -433,6 +487,7 @@ impl DecisionBridge {
                 key: key.clone(),
                 disposition: d.clone(),
                 request: Box::new(NewDecisionReq {
+                    seen_decision: stamp.and_then(|s| s.seen.clone()),
                     seen_members: None,
                     replaces: None,
                     ruling_scope: None,
@@ -459,6 +514,9 @@ impl DecisionBridge {
             if skip_refused && self.refused.get(key).is_some_and(|r| r.wanted.is_none()) {
                 continue;
             }
+            if self.given_up.contains_key(key) && !desired.contains_key(key) {
+                continue;
+            }
             ops.push(BridgeOp::Revoke {
                 key: key.clone(),
                 decision_ids: synced.ids.clone(),
@@ -468,6 +526,95 @@ impl DecisionBridge {
         ops
     }
 
+    /// The record in force on the row as far as this screen knows, blank for none.
+    fn last_live(&self, key: &str) -> String {
+        self.live
+            .as_ref()
+            .and_then(|live| live.get(key)?.last().cloned())
+            .unwrap_or_default()
+    }
+
+    /// `op` is on its way. Until it is answered, or the store was read again, nobody knows what
+    /// the store holds of it.
+    pub fn sending(&mut self, op: &BridgeOp) {
+        let sent = self.as_sent(op);
+        let requests = self.unanswered.entry(op_key(op).to_string()).or_default();
+        match requests.iter_mut().find(|r| r.sent == sent) {
+            Some(again) => again.looked_for = false,
+            None => requests.push(Unanswered {
+                sent,
+                known: self.known.get(op_key(op)).cloned().unwrap_or_default(),
+                looked_for: false,
+            }),
+        }
+    }
+
+    /// The store answered `op` and did not carry it out.
+    pub fn not_stored(&mut self, op: &BridgeOp) {
+        let (key, sent) = (op_key(op), self.as_sent(op));
+        if let Some(requests) = self.unanswered.get_mut(key) {
+            requests.retain(|r| r.sent != sent);
+            if requests.is_empty() {
+                self.unanswered.remove(key);
+            }
+        }
+    }
+
+    fn as_sent(&self, op: &BridgeOp) -> Sent {
+        match op {
+            BridgeOp::Post {
+                disposition,
+                request,
+                ..
+            } => Sent::Decision {
+                disposition: disposition.clone(),
+                at: request.decided_at.clone(),
+            },
+            BridgeOp::Revoke { key, .. } => Sent::Undo {
+                over: self
+                    .live
+                    .as_ref()
+                    .and_then(|live| live.get(key).cloned())
+                    .unwrap_or_default(),
+            },
+        }
+    }
+
+    /// The requests as a read of the store left them.
+    pub fn restore_unanswered(&mut self, unanswered: HashMap<String, Vec<Unanswered>>) {
+        self.unanswered = unanswered;
+    }
+
+    /// Whether a request is out, or was never answered and not looked for in the store since.
+    pub fn in_doubt(&self) -> bool {
+        self.unanswered.values().flatten().any(|r| !r.looked_for)
+    }
+
+    /// The rows in doubt as the screen has them. They wait until a read of the store has settled
+    /// them, also when the store seems to hold what the screen shows.
+    fn doubtful<'a>(
+        &'a self,
+        desired: &'a HashMap<String, Disposition>,
+    ) -> impl Iterator<Item = (String, Disposition)> + 'a {
+        self.unanswered
+            .iter()
+            .filter(|(_, requests)| requests.iter().any(|r| !r.looked_for))
+            .map(|(key, _)| {
+                let shown = desired.get(key).filter(|d| d.state.is_decided());
+                (key.clone(), shown.cloned().unwrap_or_default())
+            })
+    }
+
+    /// Whether the decision that stands in the way of the one on `key` may be this queue's own: an
+    /// earlier request that arrived after the store was last read.
+    pub fn may_be_ours(&self, key: &str) -> bool {
+        self.unanswered.contains_key(key)
+            && self
+                .stamps
+                .get(key)
+                .is_some_and(|(_, stamp)| stamp.seen == Some(self.last_live(key)))
+    }
+
     /// The store accepted the post for `key`; `decision_id` is the new record.
     pub fn ack_post(&mut self, key: &str, disposition: Disposition, decision_id: String) {
         let entry = self.synced.entry(key.to_string()).or_insert(Synced {
@@ -475,15 +622,87 @@ impl DecisionBridge {
             ids: Vec::new(),
         });
         entry.disposition = disposition;
-        entry.ids.push(decision_id);
+        entry.ids.push(decision_id.clone());
+        // An earlier request that arrives now is refused: it was made before this record.
+        self.unanswered.remove(key);
+        self.known
+            .entry(key.to_string())
+            .or_default()
+            .push(decision_id.clone());
+        if let Some(live) = self.live.as_mut() {
+            live.entry(key.to_string()).or_default().push(decision_id);
+        }
+        self.live_changed(key);
+    }
+
+    /// This screen itself just changed what is live on the row. A decision made while that request
+    /// was on its way was made over it.
+    fn live_changed(&mut self, key: &str) {
+        let (stored, seen) = (
+            self.synced.get(key).map(|s| &s.disposition),
+            self.last_live(key),
+        );
+        match self.stamps.get_mut(key) {
+            Some((d, stamp)) if stored != Some(d) => stamp.seen = Some(seen),
+            _ => {
+                self.stamps.remove(key);
+            }
+        }
+        self.refused.remove(key);
+    }
+
+    /// The store refused `wanted` because the row was decided again elsewhere: the newer decision
+    /// stands and this change is dropped. Read the store to see it.
+    pub fn give_up(&mut self, key: &str, wanted: &Disposition) {
         self.stamps.remove(key);
         self.refused.remove(key);
+        self.unanswered.remove(key);
+        self.given_up.insert(key.to_string(), wanted.clone());
+    }
+
+    /// The store that was read before cannot be reached now: what is known of it stands.
+    pub fn lost_touch(&mut self) {
+        self.availability = Availability::LastKnown;
+    }
+
+    /// Whether the decision on the row is not the one the reviewer took back: it was decided again
+    /// elsewhere while the undo waited.
+    pub fn undo_is_late(&self, key: &str) -> bool {
+        let seen = self.stamps.get(key).and_then(|(_, s)| s.seen.as_deref());
+        let live = self.last_live(key);
+        seen.is_some_and(|seen| !live.is_empty() && live != seen)
+    }
+
+    /// Whether `op`, planned a moment ago, is still what the screen asks for and the store lacks.
+    pub fn still_planned(&self, op: &BridgeOp, desired: &HashMap<String, Disposition>) -> bool {
+        match op {
+            BridgeOp::Post {
+                key, disposition, ..
+            } => {
+                desired.get(key) == Some(disposition)
+                    && !self.holds(key, disposition)
+                    && self.given_up.get(key) != Some(disposition)
+            }
+            BridgeOp::Revoke { key, decision_ids } => {
+                !desired.get(key).is_some_and(|d| d.state.is_decided())
+                    && self.synced.get(key).is_some_and(|s| &s.ids == decision_ids)
+            }
+        }
     }
 
     /// The store revoked the site's records (or had already).
     pub fn ack_revoke(&mut self, key: &str) {
-        self.synced.remove(key);
-        self.refused.remove(key);
+        let revoked = self.synced.remove(key).map(|s| s.ids).unwrap_or_default();
+        if let Some(records) = self.live.as_mut().and_then(|live| live.get_mut(key)) {
+            records.retain(|id| !revoked.contains(id));
+        }
+        if let Some(requests) = self.unanswered.get_mut(key) {
+            requests.retain(|r| matches!(r.sent, Sent::Decision { .. }));
+            if requests.is_empty() {
+                self.unanswered.remove(key);
+            }
+        }
+        self.live_changed(key);
     }
 
     /// The store refused the change `op` planned. It stays pending and is remembered, so one
@@ -526,7 +745,8 @@ impl DecisionBridge {
     }
 
     /// What the draft must keep: every change the store does not yet hold, refused ones
-    /// included. A decided entry is a change to post; an Unresolved entry is an undo to revoke.
+    /// included, and every row in doubt. A decided entry is a change to post; an Unresolved entry
+    /// is an undo to revoke.
     pub fn pending(&self, desired: &HashMap<String, Disposition>) -> HashMap<String, Disposition> {
         let held = self.held_now(desired);
         self.plan(desired, false)
@@ -538,6 +758,7 @@ impl DecisionBridge {
                 BridgeOp::Revoke { key, .. } => (key, Disposition::default()),
             })
             .chain(held)
+            .chain(self.doubtful(desired))
             .collect()
     }
 
@@ -576,38 +797,30 @@ impl DecisionBridge {
             pending,
             last_known: Some(self.snapshot()),
             stamps,
+            unanswered: self.unanswered.clone(),
         }
     }
 
     /// The changes the store does not hold, as the export request lists them. The release gate
     /// refuses an export while there are any.
     pub fn unsynced(&self, desired: &HashMap<String, Disposition>) -> Vec<UnsyncedChange> {
-        self.plan(desired, false)
+        let waits: BTreeMap<String, Disposition> = self.pending(desired).into_iter().collect();
+        waits
             .into_iter()
-            .map(|op| match op {
-                BridgeOp::Post { key, .. } => UnsyncedChange {
-                    key,
-                    change: UnsyncedKind::Decision,
-                },
-                BridgeOp::Revoke { key, .. } => UnsyncedChange {
-                    key,
-                    change: UnsyncedKind::Undo,
+            .map(|(key, d)| UnsyncedChange {
+                key,
+                change: if d.state.is_decided() {
+                    UnsyncedKind::Decision
+                } else {
+                    UnsyncedKind::Undo
                 },
             })
-            .chain(
-                self.held_now(desired)
-                    .into_iter()
-                    .map(|(key, d)| UnsyncedChange {
-                        key,
-                        change: if d.state.is_decided() {
-                            UnsyncedKind::Decision
-                        } else {
-                            UnsyncedKind::Undo
-                        },
-                    }),
-            )
             .collect()
     }
+}
+
+fn ids_of(records: &[&Decision]) -> Vec<String> {
+    records.iter().map(|d| d.id.clone()).collect()
 }
 
 fn op_key(op: &BridgeOp) -> &str {
@@ -944,14 +1157,5 @@ mod tests {
             again.next_ops(&shown).as_slice(),
             [BridgeOp::Revoke { key, .. }] if key == "k1"
         ));
-    }
-
-    #[test]
-    fn only_one_sync_loop_runs_at_a_time() {
-        let mut bridge = DecisionBridge::from_decisions(&[]);
-        assert!(bridge.begin());
-        assert!(!bridge.begin());
-        bridge.finish();
-        assert!(bridge.begin());
     }
 }

@@ -235,7 +235,7 @@ a story that moves something changes that helper only.
 | add the seeded repository and propose rules | `Stack::propose_rules` |
 | press **Inspect code against selected rules** | `Stack::press_inspect` (waits for the figures), `press_inspect_button` (waits for nothing), `open_preflight` (from the empty page) and `inspect_is_on` |
 | start the inspection | `Stack::start_and_finish` (waits for the end) or `wait_for_start_on` with `press_start`; `support::PREFLIGHT_START` to read the button |
-| see the results | `Stack::open_review` (waits for the tree's rows), `open_review_even_empty` (a run that may find nothing), `wait_for_review_reporting`, `open_queue_tab` |
+| see the results | `Stack::open_review` (waits for the tree's rows), `open_review_even_empty` (a run that may find nothing), `wait_for_review_reporting`, `open_queue_tab`; the first and the last also `_by_keyboard`, and `open_review_without_the_server` |
 
 `scripts/check-clickthrough-nav-seam.sh` fails when any other file under `crates/ui/tests` names one
 of those selectors or copies the `INSPECTION` screen, and says which helper to use. Its own test,
@@ -256,6 +256,11 @@ press it as `[data-control="queue-hdr-confirm-all"]:not([disabled])`. To make a 
 purpose, open the stack with `Stack::open_holding` (the review lanes) or `Stack::open_app_holding`
 (the whole app); `Stack::wait_for_store` waits until the server's own file holds what the screen
 already shows.
+
+**A server that goes away.** `Stack::server_away(true)` cuts the app off from the server until
+`server_away(false)`; the test's own reads of the store go on. `Stack::lose_answer("/decisions")`
+loses the answer of the next write to a path with that ending: the server does it and the app never
+hears of it. `clickthrough/queue_store.rs` uses both.
 
 **Pressing (#917).** A press is never blind. Before the pointer moves, and again once it is on the
 target (its arrival can re-draw the page), the page must hold still: the target's box, the point to

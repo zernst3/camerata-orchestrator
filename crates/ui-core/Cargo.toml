@@ -24,3 +24,5 @@ camerata-api-types = { path = "../api-types" }
 # Reading whether a decision or an edit is later than an Engine Check verdict (RFC 3339 times), the
 # same strictly-later rule the release gate applies. A data concern, not a rendering one.
 chrono = { version = "0.4", default-features = false }
+# One request to the decision store at a time (`decision_queue`). Only the async lock: no runtime.
+tokio = { version = "1", default-features = false, features = ["sync"] }

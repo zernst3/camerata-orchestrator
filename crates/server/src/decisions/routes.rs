@@ -55,6 +55,7 @@ fn store_refusal(e: &DecisionStoreError) -> Response {
         }
         DecisionStoreError::EmptyNode(_)
         | DecisionStoreError::AlreadyRevoked(_)
+        | DecisionStoreError::DecisionChanged
         | DecisionStoreError::AckNeedsIgnored(_)
         | DecisionStoreError::AlreadyAcknowledged(_) => StatusCode::CONFLICT,
         DecisionStoreError::Persist(_) => StatusCode::INTERNAL_SERVER_ERROR,

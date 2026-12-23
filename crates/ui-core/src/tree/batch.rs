@@ -487,6 +487,7 @@ pub fn decision_request(
         except: plan.except(),
         run_id: run_id.to_string(),
         decided_at: String::new(),
+        seen_decision: None,
         seen_members: Some(plan.seen.clone()),
     })
 }
@@ -534,6 +535,7 @@ pub fn site_decision_request(
     run_id: &str,
 ) -> NewDecisionReq {
     NewDecisionReq {
+        seen_decision: None,
         seen_members: None,
         replaces: None,
         ruling_scope: None,
