@@ -7281,14 +7281,18 @@ the brief is `PIECE_BRIEF` byte for byte, and such a file is a stray one.
 `entries::read_steps` reads the files of the whole conversation and checks each entry against the file and
 the line it names, over the same redacted files the agent saw (`entries/shown.rs` says what counts as
 showing it; each file is split into words once). `entries/names.rs` looks up every name and method in the
-code the entry can take it from; a list with a name that is not there becomes "not shown". An entry that does not fit, a file
-that is no JSON and a part that wrote no list are asked for in the one repair turn. What still does
+code the entry can take it from, in the spelling of the code; a list with a name that is not there becomes
+"not shown". What the server's side says is never held against a file of the app (`entries/sides.rs`).
+`entries/framework_tests.rs` holds one small list for each common way to write an address. An entry that
+does not fit, a file that is no JSON and a part that wrote no list are asked for in the one repair turn. What still does
 not fit is counted by its reason, and what is missing leaves a gap. Neither fails the part. A resume
 reads the lists of a finished part from its stored conversation, at no cost.
 
 **What is saved.** `ScanReport::app_server`, one block for each repository: the entries, the number
 thrown out by reason, the gaps and the commit. It is left out of the file when the comparison is off.
-Every code file no agent was shown is a gap (`not_listed.rs`), and so is a repository without lists.
+Every code file no agent was shown is a gap (`not_listed.rs`), and so is a repository without lists. A file
+left out for its name is opened there only to see whether an address may stand in it; a client that a tool
+wrote is a gap for calls alone (`Gap::only_calls`).
 
 **The comparison.** `app_server::in_scan::compare` runs in the audit itself, when every repository was
 reviewed and before the report is put together. It does not start while a part of the inspection is
