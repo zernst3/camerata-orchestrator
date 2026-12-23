@@ -182,6 +182,8 @@ fn every_screen_shows_the_preflight_number_for_one_project() {
     stack.wait_for_screen(&INSPECTION);
     stack.settle(before, INSPECTION.boot_reads);
     stack.wait_text(".audit-cost-stages", "group review about $");
+    // The fix model comes from a read of its own and changes the figure: wait for it first.
+    stack.wait_text("#inspection-estimate", "Fix stage on Claude Opus 5.5.");
     let screen = figure(
         &stack.text("#inspection-estimate .audit-cost-val"),
         "about $",
@@ -190,13 +192,6 @@ fn every_screen_shows_the_preflight_number_for_one_project() {
     assert!(
         stages.contains("rule fit judge about ") && stages.contains("duplicate check about "),
         "the screen's figure holds the rule fit judge and the duplicate check: {stages}"
-    );
-    assert!(
-        stack
-            .text("#inspection-estimate")
-            .contains("Fix stage on Claude Opus 5.5."),
-        "{}",
-        stack.page_text()
     );
     assert_eq!(screen, offer, "{stages}\n{page}");
     assert_eq!(screen, remaining, "{stages}\n{plan}");

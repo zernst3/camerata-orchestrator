@@ -37,15 +37,21 @@ fn open(stack: &Stack, model: &Model, rule: &str, site: &str) -> (String, String
     (place, path, line)
 }
 
-/// The block the pane draws: its lines and its disclaimers, as the reviewer reads them.
-fn block(stack: &Stack) -> (Vec<String>, Vec<String>) {
-    let read = |selector: &str| -> Vec<String> {
-        let found = stack.js_string(&format!(
-            "JSON.stringify([...document.querySelectorAll('.site-detail {selector}')].map(e => e.textContent))"
-        ));
-        serde_json::from_str(&found).unwrap_or_else(|e| panic!("{found}: {e}"))
+/// Wait until the block the pane draws holds exactly `lines`, in order, and `notes`, as the
+/// reviewer reads them. The pane before it may hold a block too, so its lines are waited for.
+fn wait_block(stack: &Stack, what: &str, lines: &[&str], notes: &[&str]) {
+    let read = |selector: &str| {
+        format!("[...document.querySelectorAll('.site-detail {selector}')].map(e => e.textContent)")
     };
-    (read(".framework-refs-item"), read(".framework-refs-note"))
+    stack.wait_reads(
+        what,
+        &format!(
+            "JSON.stringify([{}, {}])",
+            read(".framework-refs-item"),
+            read(".framework-refs-note")
+        ),
+        serde_json::json!([lines, notes]).to_string(),
+    );
 }
 
 /// The Framework references cell of the All problems row at `path`:`line` of `rule`.
@@ -98,15 +104,18 @@ fn the_finding_detail_shows_what_the_exported_framework_references_cell_holds() 
     assert!(stack
         .text(".site-detail [data-framework-refs] .site-detail-label")
         .contains("Framework references"));
-    let (lines, notes) = block(&stack);
-    assert_eq!(lines, SQL_LABELS, "the lines, in order");
-    assert_eq!(notes, [DISCLAIMER], "the disclaimer once");
+    wait_block(
+        &stack,
+        "the lines in order and the disclaimer once",
+        &SQL_LABELS,
+        &[DISCLAIMER],
+    );
     // Text only: nothing in the block can be pressed or followed.
     assert_eq!(
         stack.js("T.count('.site-detail [data-framework-refs] button, .site-detail [data-framework-refs] a, .site-detail [data-framework-refs] input, .site-detail [data-framework-refs] textarea')"),
         0
     );
-    opened.push((SQL_RULE, path, line, lines));
+    opened.push((SQL_RULE, path, line, SQL_LABELS.map(String::from).to_vec()));
 
     // A site of the HTML rule: its one line.
     let (_, path, line) = open(&stack, &model, HTML_RULE, "html-01");
@@ -114,10 +123,13 @@ fn the_finding_detail_shows_what_the_exported_framework_references_cell_holds() 
         "the block",
         "T.count('.site-detail [data-framework-refs]') === 1",
     );
-    let (lines, notes) = block(&stack);
-    assert_eq!(lines, [HTML_LABEL]);
-    assert_eq!(notes, [DISCLAIMER]);
-    opened.push((HTML_RULE, path, line, lines));
+    wait_block(
+        &stack,
+        "its one line and the disclaimer",
+        &[HTML_LABEL],
+        &[DISCLAIMER],
+    );
+    opened.push((HTML_RULE, path, line, vec![HTML_LABEL.to_string()]));
 
     // A site of an unmapped rule: no block, no heading, no "none".
     let first_plain = model
@@ -128,7 +140,11 @@ fn the_finding_detail_shows_what_the_exported_framework_references_cell_holds() 
         .expect("a site of the unmapped rule")
         .to_string();
     let (_, path, line) = open(&stack, &model, PLAIN_RULE, &first_plain);
-    assert_eq!(stack.js("T.count('.site-detail [data-framework-refs]')"), 0);
+    stack.wait_reads(
+        "no block in the pane of an unmapped rule",
+        "T.count('.site-detail [data-framework-refs]')",
+        0,
+    );
     assert!(!stack.text(".site-detail").contains("Framework references"));
     opened.push((PLAIN_RULE, path, line, Vec::new()));
 

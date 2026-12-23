@@ -78,6 +78,7 @@ fn the_held_work_tree_opens_a_fix_in_the_real_tree_lane_and_folds_again() {
 #[test]
 fn an_engine_check_row_in_the_tree_opens_its_card_and_the_tree_goes_away_once_it_is_corrected() {
     let stack = Stack::open(Seed::Clean);
+    stack.wait_reads("the Export button", "T.count('.export-clear .btn-run')", 1);
     assert_eq!(
         stack.js("T.count('.held-work-tree')").as_u64(),
         Some(0),
@@ -120,12 +121,12 @@ fn an_engine_check_row_in_the_tree_opens_its_card_and_the_tree_goes_away_once_it
     // Correct it: the tree falls with the ruling and goes away with the last held row.
     stack.click(".engine-card button", "Correct it");
     stack.wait_for("the correction form", "T.count('.engine-correction') === 1");
+    let current = stack.js_string("T.find('.engine-correction select').value");
     stack.type_into(
         ".engine-correction .queue-reason-input",
         "",
         "this one is a real finding, just a medium one",
     );
-    let current = stack.js_string("T.find('.engine-correction select').value");
     let chosen = if current == "medium" { "low" } else { "medium" };
     stack.js(&format!("(() => {{ const s = T.find('.engine-correction select'); s.value = '{chosen}'; s.dispatchEvent(new Event('change', {{ bubbles: true }})); return s.value; }})()"));
     stack.click(".engine-correction .queue-prompt-commit", "");
@@ -179,6 +180,8 @@ fn panic_text(e: &(dyn std::any::Any + Send)) -> String {
 /// The press on the fold went nowhere: no part of it reached the row, and the tree is still
 /// folded.
 fn assert_nothing_acted(stack: &Stack) {
+    // A press that did act would show within a few frames, not at once.
+    stack.wait_frames(18);
     assert_eq!(
         stack.js("window.tRowPresses").as_u64(),
         Some(0),

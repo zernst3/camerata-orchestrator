@@ -169,20 +169,13 @@ fn a_changed_eslint_is_reinstalled_from_its_failed_part_and_the_resume_runs_it_c
     );
     let before_resume = stack.mark();
     stack.click(".scan-resume-confirm", "Start: run only these parts");
-    let started = std::time::Instant::now();
-    loop {
-        let now = parts(&stack);
-        let plan =
-            stack.js_string("(document.querySelector('.scan-resume-plan') || {}).innerText || ''");
-        if now == expected && plan.is_empty() {
-            break;
-        }
-        assert!(
-            started.elapsed() < std::time::Duration::from_secs(180),
-            "the resume never ran eslint clean.\nbefore: {before:#?}\nnow: {now:#?}\nplan: {plan}"
-        );
-        std::thread::sleep(std::time::Duration::from_millis(250));
-    }
+    // The parts that failed before and the plan, in one read: eslint ran clean and the plan is gone.
+    stack.wait_reads_within(
+        "the resume to run eslint clean",
+        "JSON.stringify([[...document.querySelectorAll('.scan-incomplete-banner .scan-failure summary')].map(e => e.textContent.trim()), (document.querySelector('.scan-resume-plan') || {}).innerText || ''])",
+        serde_json::json!([expected, ""]).to_string(),
+        std::time::Duration::from_secs(180),
+    );
     let resumed: Vec<_> = stack
         .requests_since(before_resume)
         .into_iter()
