@@ -11362,6 +11362,13 @@ client text where a client file is written: `client_reason` for one cell, `ToolL
 line for each tool, repo and reason with its rules. An unknown reason reads "it could not run on this
 repo"; the tool's own words never pass through (#1726).
 
+Four rules have two automatic checks: Semgrep's and one of our own. The ledger holds them under our own
+check, so no disclosure of the run names them when only Semgrep is missing. `ToolLines::of` reads them
+from the ledger (`covered_by_us_too`), so the line counts every rule the run handed to Semgrep, names the
+ones another automatic check ran for and says that what only Semgrep would have found is missing.
+`every_rule_with_two_automatic_checks_is_known` reads the whole library and fails when a rule of another
+tool gets a check of our own.
+
 ## 7. Persistence
 
 Camerata is local-first. All state lives on the user's machine.

@@ -133,7 +133,9 @@ The last page, after the closing block, carries one sentence naming the build of
 
 ### When a tool did not run
 
-The report names the tool, the repo, the reason in plain words and the rules it would have checked, one line for each reason: "The Clippy check did not run on acme/web: the code could not be built in the inspection. It covers 2 rules: A-1 and B-1." It never says what your own build would do with these rules, and it never repeats the tool's own output. The Not checked sheet lists every one of the rules.
+The report names the tool, the repo, the reason in plain words and the rules it would have checked, one line for each reason: "The Clippy check did not run on acme/web: the code could not be built in the inspection. It covers 2 rules: A-1 and B-1." It never says what your own build would do with these rules, and it never repeats the tool's own output. The Not checked sheet lists every one of the rules that no other automatic check covered.
+
+Semgrep is a second check for four rules that Camerata's own code checks as well. When it did not run, its line counts and names those too and says what is missing: "Another automatic check ran for SEC-NO-RAW-SQL-CONCAT-1: what only Semgrep would have found there is not in this report." These rules read as checked in the rest of the package, because the other check ran.
 
 ### One place, several problems
 

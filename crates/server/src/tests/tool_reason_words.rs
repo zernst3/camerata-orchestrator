@@ -282,6 +282,56 @@ async fn every_reason_a_tool_can_give_is_one_plain_line_for_the_client() {
     );
 }
 
+/// Semgrep is a second check for four rules our own code checks as well. When it did not run, its
+/// line names those too: they read as clean on the strength of one check, and the client has to
+/// know that the other one is missing.
+#[tokio::test]
+async fn a_tool_that_did_not_run_names_the_rules_another_check_covered_too() {
+    use crate::scan_ledger::RuleTier;
+    const BOTH: [&str; 4] = [
+        "SEC-NO-DISABLED-TLS-1",
+        "SEC-NO-HARDCODED-SECRETS-1",
+        "SEC-NO-RAW-SQL-CONCAT-1",
+        "SEC-NO-UNSAFE-DESERIALIZATION-1",
+    ];
+    let corpus = library().await;
+    let alone = [
+        "SEC-NO-COMMAND-INJECTION-1".to_string(),
+        "SEC-NO-SENSITIVE-DATA-IN-LOGS-1".to_string(),
+    ];
+    let raw = "Could not preview 6 rule(s) with semgrep: semgrep disabled via \
+               CAMERATA_DISABLE_SEMGREP (test isolation). It enforces once wired into CI.";
+    let mut report = run_with("semgrep", raw, &alone, &corpus);
+    for rule in BOTH {
+        report
+            .ledger
+            .record_rule(REPO, rule, RuleTier::Deterministic, true, None, 3, 0);
+    }
+    // Neither a rule of another repo nor one of our own that Semgrep has no check for belongs here.
+    report.ledger.record_rule(
+        REPO,
+        "SEC-NO-PRIVATE-KEY-1",
+        RuleTier::Deterministic,
+        true,
+        None,
+        3,
+        0,
+    );
+    let got = read(report, &corpus, &alone[0]);
+    let line = format!(
+        "The Semgrep check did not run on {REPO}: it was turned off for this inspection. It \
+         covers 6 rules: SEC-NO-COMMAND-INJECTION-1, SEC-NO-DISABLED-TLS-1, \
+         SEC-NO-HARDCODED-SECRETS-1, SEC-NO-RAW-SQL-CONCAT-1, SEC-NO-SENSITIVE-DATA-IN-LOGS-1 \
+         and SEC-NO-UNSAFE-DESERIALIZATION-1. Another automatic check ran for \
+         SEC-NO-DISABLED-TLS-1, SEC-NO-HARDCODED-SECRETS-1, SEC-NO-RAW-SQL-CONCAT-1 and \
+         SEC-NO-UNSAFE-DESERIALIZATION-1: what only Semgrep would have found there is not in \
+         this report."
+    );
+    assert_eq!(got.pdf, vec![line.clone()]);
+    let sheet: Vec<String> = got.not_checked.iter().flatten().cloned().collect();
+    assert!(sheet.contains(&line), "Not checked: {sheet:#?}");
+}
+
 #[tokio::test]
 async fn a_tool_that_was_never_started_says_so_plainly() {
     let corpus = library().await;
