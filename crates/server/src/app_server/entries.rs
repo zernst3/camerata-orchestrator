@@ -1,0 +1,458 @@
+//! Reading the lists the agents wrote (#1776): each entry against its shape, then against the
+//! code it names.
+//!
+//! An entry whose shape is broken is asked for once more ([`PartLists::to_repair`]). One that
+//! still does not fit is thrown out and counted by its reason. A thrown out address of the server
+//! leaves a gap: whatever it was, a call may be meant for it.
+
+use std::cell::OnceCell;
+use std::collections::{BTreeMap, HashSet};
+
+use camerata_api_types::app_server::{
+    Base, Entry, Fields, Gap, Place, RepoLists, Shown, ThrownOut,
+};
+
+use super::address;
+
+/// The most entries kept for one part. A part is a few hundred kilobytes of code, so one that
+/// goes over it is no list of its calls any more.
+pub const MAX_ENTRIES: usize = 2_000;
+
+/// The most names one field list keeps.
+const MAX_NAMES: usize = 300;
+
+/// The longest reason, name of a setting or name of a field that is kept, in characters.
+const MAX_WORDS_CHARS: usize = 200;
+
+/// Why an entry is thrown out. The words follow "thrown out because".
+pub const BROKEN: &str = "the entry is not complete";
+pub const OTHER_PART: &str = "its file belongs to another part";
+pub const NO_FILE: &str = "its file is not in the code";
+pub const NO_LINE: &str = "its line is not in the file";
+pub const LINE_SHOWS_NOTHING: &str = "its line does not show it";
+pub const NOT_IN_CODE: &str = "its address is not in the code";
+pub const NO_ROUTER_FILE: &str = "the file of its router is not in the code";
+
+/// What one part of a repository gave.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct PartLists {
+    pub entries: Vec<Entry>,
+    pub thrown_out: Vec<ThrownOut>,
+    /// What the agent is asked to write again: the file and what is wrong with it.
+    pub to_repair: Vec<(String, String)>,
+    /// How many list files the agent wrote, usable or not.
+    pub files: usize,
+    /// Why the part has no list, or not a whole one. Empty when it has.
+    pub gaps: Vec<String>,
+}
+
+/// The number in `app-server-<n>.json`, or any other ending: a stray name is still a list.
+pub fn is_list_file(name: &str) -> bool {
+    name.starts_with("app-server") && name.ends_with(".json")
+}
+
+/// The code an entry is checked against.
+pub struct Code<'a> {
+    /// The repository's files as the agents see them: secret values replaced, lines unchanged.
+    files: &'a [(String, String)],
+    /// The paths of the part the entries are for.
+    part: HashSet<&'a str>,
+    /// Every word of the repository, read when the first entry needs it.
+    all_words: OnceCell<HashSet<&'a str>>,
+}
+
+impl<'a> Code<'a> {
+    pub fn new(files: &'a [(String, String)], part: impl IntoIterator<Item = &'a str>) -> Self {
+        Code {
+            files,
+            part: part.into_iter().collect(),
+            all_words: OnceCell::new(),
+        }
+    }
+
+    fn text(&self, path: &str) -> Option<&'a str> {
+        self.files
+            .iter()
+            .find(|(p, _)| p == path)
+            .map(|(_, text)| text.as_str())
+    }
+
+    fn holds(&self, word: &str) -> bool {
+        self.all_words
+            .get_or_init(|| {
+                self.files
+                    .iter()
+                    .flat_map(|(path, text)| words_of(path).chain(words_of(text)))
+                    .collect()
+            })
+            .contains(word)
+    }
+}
+
+/// The runs of letters, digits and `_` in `text`.
+pub(super) fn words_of(text: &str) -> impl Iterator<Item = &str> {
+    text.split(|c: char| !c.is_alphanumeric() && c != '_')
+        .filter(|w| !w.is_empty())
+}
+
+/// Read the list files among `outputs` (path to text), in the order of their names.
+pub fn read(outputs: &BTreeMap<String, String>, code: &Code<'_>) -> PartLists {
+    let mut out = PartLists::default();
+    let mut counts: BTreeMap<(&'static str, &'static str), usize> = BTreeMap::new();
+    let mut seen: HashSet<String> = HashSet::new();
+    let mut broken_file = None;
+    for (key, text) in outputs {
+        let name = key.rsplit('/').next().unwrap_or(key);
+        if !is_list_file(name) {
+            continue;
+        }
+        out.files += 1;
+        let items = match items_of(text) {
+            Ok(items) => items,
+            Err(why) => {
+                broken_file = Some(format!("the list {name} {why}"));
+                out.to_repair.push((key.clone(), why));
+                continue;
+            }
+        };
+        let mut problems = Vec::new();
+        for (index, item) in items.iter().enumerate() {
+            match one(item, code) {
+                Ok(entry) => {
+                    if out.entries.len() == MAX_ENTRIES {
+                        broken_file = Some(format!("it wrote more than {MAX_ENTRIES} entries"));
+                        break;
+                    }
+                    let written = serde_json::to_string(&entry).unwrap_or_default();
+                    if seen.insert(written) {
+                        out.entries.push(entry);
+                    }
+                }
+                Err(refused) => {
+                    *counts.entry((kind_of(item), refused.reason)).or_default() += 1;
+                    if refused.reason != OTHER_PART {
+                        problems.push(format!("entry {}: {}", index + 1, refused.words));
+                    }
+                }
+            }
+        }
+        if !problems.is_empty() {
+            out.to_repair.push((key.clone(), first_few(&problems)));
+        }
+    }
+    if out.files == 0 {
+        out.gaps.push("it gave no list".to_string());
+    }
+    out.gaps.extend(broken_file);
+    out.thrown_out = counts
+        .into_iter()
+        .map(|((kind, reason), count)| ThrownOut {
+            kind: kind.to_string(),
+            reason: reason.to_string(),
+            count,
+        })
+        .collect();
+    out
+}
+
+/// The entries of one file: a list, or an object that holds `entries`.
+fn items_of(text: &str) -> Result<Vec<serde_json::Value>, String> {
+    let value: serde_json::Value =
+        serde_json::from_str(text).map_err(|e| format!("is not valid JSON: {e}"))?;
+    let list = value.get("entries").unwrap_or(&value);
+    list.as_array()
+        .cloned()
+        .ok_or_else(|| "must hold a JSON array of entries".to_string())
+}
+
+/// The first few problems of a file, and how many more there are.
+fn first_few(problems: &[String]) -> String {
+    const SHOWN: usize = 5;
+    let mut words = problems[..problems.len().min(SHOWN)].join("; ");
+    if problems.len() > SHOWN {
+        words.push_str(&format!("; and {} more", problems.len() - SHOWN));
+    }
+    words
+}
+
+fn kind_of(item: &serde_json::Value) -> &'static str {
+    match item.get("kind").and_then(serde_json::Value::as_str) {
+        Some("call") => "call",
+        Some("route") => "route",
+        Some("mount") => "mount",
+        _ => "entry",
+    }
+}
+
+/// An entry that is thrown out: the reason it is counted under and the words for the agent.
+struct Refused {
+    reason: &'static str,
+    words: String,
+}
+
+fn refused(reason: &'static str) -> Refused {
+    Refused {
+        reason,
+        words: reason.to_string(),
+    }
+}
+
+fn broken(words: impl Into<String>) -> Refused {
+    Refused {
+        reason: BROKEN,
+        words: words.into(),
+    }
+}
+
+/// Read one entry and check it against the code.
+fn one(item: &serde_json::Value, code: &Code<'_>) -> Result<Entry, Refused> {
+    let mut item = item.clone();
+    // An entry on one line may leave its last line out.
+    if let Some(map) = item.as_object_mut() {
+        if map.get("end_line").is_none_or(serde_json::Value::is_null) {
+            if let Some(line) = map.get("line").cloned() {
+                map.insert("end_line".to_string(), line);
+            }
+        }
+    }
+    let mut entry: Entry = serde_json::from_value(item).map_err(|e| broken(e.to_string()))?;
+    tidy(&mut entry)?;
+    check(&entry, code)?;
+    Ok(entry)
+}
+
+/// Bring every value of an entry into the one spelling the lists keep, with secret values
+/// replaced.
+fn tidy(entry: &mut Entry) -> Result<(), Refused> {
+    match entry {
+        Entry::Call(call) => {
+            tidy_place(&mut call.place);
+            tidy_method(&mut call.method)?;
+            tidy_address(&mut call.address)?;
+            tidy_base(&mut call.base, &mut call.address)?;
+            tidy_fields(&mut call.sends)?;
+            tidy_fields(&mut call.reads)
+        }
+        Entry::Route(route) => {
+            tidy_place(&mut route.place);
+            tidy_method(&mut route.method)?;
+            tidy_address(&mut route.address)?;
+            tidy_fields(&mut route.needs)?;
+            tidy_fields(&mut route.gives)
+        }
+        Entry::Mount(mount) => {
+            tidy_place(&mut mount.place);
+            tidy_address(&mut mount.address)?;
+            match &mut mount.file {
+                Shown::Shown(file) => {
+                    *file = plain_path(file);
+                    Ok(())
+                }
+                Shown::NotShown { not_shown } => tidy_reason(not_shown),
+            }
+        }
+    }
+}
+
+fn plain_path(path: &str) -> String {
+    path.trim().trim_start_matches("./").to_string()
+}
+
+fn tidy_place(place: &mut Place) {
+    place.path = plain_path(&place.path);
+}
+
+/// Text of the agent's own, on one line, cut to a length and with secret values replaced.
+fn own_words(text: &str) -> String {
+    let mut words = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    crate::onboard::redact::redact_string(&mut words);
+    words.chars().take(MAX_WORDS_CHARS).collect()
+}
+
+fn tidy_reason(reason: &mut String) -> Result<(), Refused> {
+    *reason = own_words(reason);
+    if reason.is_empty() {
+        return Err(broken("`not_shown` needs its reason"));
+    }
+    Ok(())
+}
+
+fn tidy_method(method: &mut Shown<String>) -> Result<(), Refused> {
+    let word = match method {
+        Shown::Shown(word) => word,
+        Shown::NotShown { not_shown } => return tidy_reason(not_shown),
+    };
+    let upper = word.trim().to_ascii_uppercase();
+    *word = match upper.as_str() {
+        "*" | "ALL" | "ANY" => "*".to_string(),
+        w if !w.is_empty() && w.len() <= 20 && w.bytes().all(|b| b.is_ascii_uppercase()) => upper,
+        _ => return Err(broken("`method` is no HTTP method")),
+    };
+    Ok(())
+}
+
+fn tidy_address(address: &mut Shown<String>) -> Result<(), Refused> {
+    match address {
+        Shown::Shown(text) => {
+            let mut one =
+                address::normal(text).map_err(|why| broken(format!("the address {why}")))?;
+            crate::onboard::redact::redact_string(&mut one);
+            *text = one;
+            Ok(())
+        }
+        Shown::NotShown { not_shown } => tidy_reason(not_shown),
+    }
+}
+
+/// A host keeps its scheme, name and port. A path behind it goes in front of the address.
+fn tidy_base(base: &mut Base, address: &mut Shown<String>) -> Result<(), Refused> {
+    match base {
+        Base::SameOrigin => Ok(()),
+        Base::NotShown(reason) => tidy_reason(reason),
+        Base::Setting(name) => {
+            *name = own_words(name);
+            if name.is_empty() {
+                return Err(broken("`setting` needs the name of the setting"));
+            }
+            Ok(())
+        }
+        Base::Host(written) => {
+            let (scheme, rest) = written
+                .trim()
+                .split_once("://")
+                .ok_or_else(|| broken("`host` needs its scheme, such as https://"))?;
+            let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+            let (host, path) = rest.split_at(end);
+            // `user:password@host`: only the host is kept.
+            let host = host.rsplit('@').next().unwrap_or(host);
+            if host.is_empty() || scheme.is_empty() {
+                return Err(broken("`host` names no host"));
+            }
+            if let Shown::Shown(text) = address {
+                let whole = format!("{path}{text}");
+                *text =
+                    address::normal(&whole).map_err(|why| broken(format!("the address {why}")))?;
+            }
+            *written = own_words(&format!("{scheme}://{host}").to_ascii_lowercase());
+            Ok(())
+        }
+    }
+}
+
+fn tidy_fields(fields: &mut Shown<Fields>) -> Result<(), Refused> {
+    let fields = match fields {
+        Shown::Shown(fields) => fields,
+        Shown::NotShown { not_shown } => return tidy_reason(not_shown),
+    };
+    let mut names: Vec<String> = Vec::new();
+    for name in &fields.names {
+        // `items[].id` and `items.id` are one name; so are `note?` and `note`.
+        let name = own_words(&name.replace("[]", "").replace('?', ""));
+        let name = name.trim_matches('.').to_string();
+        if !name.is_empty() && !names.contains(&name) {
+            names.push(name);
+        }
+        if names.len() == MAX_NAMES {
+            fields.all = false;
+            break;
+        }
+    }
+    fields.names = names;
+    Ok(())
+}
+
+/// Check an entry against the file and the lines it names.
+fn check(entry: &Entry, code: &Code<'_>) -> Result<(), Refused> {
+    let place = entry.place();
+    let Some(text) = code.text(&place.path) else {
+        return Err(refused(NO_FILE));
+    };
+    if !code.part.contains(place.path.as_str()) {
+        return Err(refused(OTHER_PART));
+    }
+    if place.line == 0 || place.end_line < place.line || place.end_line > text.lines().count() {
+        return Err(refused(NO_LINE));
+    }
+    let lines: Vec<&str> = text
+        .lines()
+        .skip(place.line - 1)
+        .take(place.end_line - place.line + 1)
+        .collect();
+    let shown: HashSet<&str> = lines.iter().flat_map(|l| words_of(l)).collect();
+    if lines.iter().all(|l| l.trim().is_empty()) {
+        return Err(refused(LINE_SHOWS_NOTHING));
+    }
+    let (address, method) = match entry {
+        Entry::Call(call) => (&call.address, None),
+        Entry::Route(route) => (&route.address, route.method.get()),
+        Entry::Mount(mount) => (&mount.address, None),
+    };
+    let words: Vec<&str> = address
+        .get()
+        .map_or_else(Vec::new, |a| address::words(a).collect());
+    let in_file: HashSet<&str> = words_of(text).chain(words_of(&place.path)).collect();
+    match entry {
+        // An address the app calls may be put together from a constant of another file.
+        Entry::Call(_) => {
+            if !words.iter().all(|w| in_file.contains(w) || code.holds(w)) {
+                return Err(refused(NOT_IN_CODE));
+            }
+        }
+        // A server writes its address where it answers, or its file's own path is the address.
+        Entry::Route(_) | Entry::Mount(_) => {
+            if !words.iter().all(|w| in_file.contains(w)) {
+                return Err(refused(NOT_IN_CODE));
+            }
+            let in_path: HashSet<&str> = words_of(&place.path).collect();
+            let named = words
+                .iter()
+                .any(|w| shown.contains(w) || in_path.contains(w));
+            let by_method = method.is_some_and(|m| shown.iter().any(|w| w.eq_ignore_ascii_case(m)));
+            if !words.is_empty() && !named && !by_method {
+                return Err(refused(LINE_SHOWS_NOTHING));
+            }
+        }
+    }
+    if let Entry::Mount(mount) = entry {
+        if mount.file.get().is_some_and(|f| code.text(f).is_none()) {
+            return Err(refused(NO_ROUTER_FILE));
+        }
+    }
+    Ok(())
+}
+
+/// Put the lists of every part together to the repository's. `parts` are the part's name and what
+/// it gave; `None` for a part that was not reviewed.
+pub fn join<'p>(parts: impl IntoIterator<Item = (&'p str, Option<PartLists>)>) -> RepoLists {
+    let mut out = RepoLists::default();
+    let mut counts: BTreeMap<(String, String), usize> = BTreeMap::new();
+    for (part, lists) in parts {
+        let gap = |reason: String| Gap {
+            part: part.to_string(),
+            reason,
+        };
+        let Some(lists) = lists else {
+            out.gaps.push(gap("it was not reviewed".to_string()));
+            continue;
+        };
+        for t in lists.thrown_out {
+            *counts.entry((t.kind, t.reason)).or_default() += t.count;
+        }
+        out.gaps.extend(lists.gaps.into_iter().map(gap));
+        out.entries.extend(lists.entries);
+    }
+    out.entries
+        .sort_by(|a, b| (a.place(), a.kind()).cmp(&(b.place(), b.kind())));
+    out.thrown_out = counts
+        .into_iter()
+        .map(|((kind, reason), count)| ThrownOut {
+            kind,
+            reason,
+            count,
+        })
+        .collect();
+    out
+}
+
+#[cfg(test)]
+mod tests;

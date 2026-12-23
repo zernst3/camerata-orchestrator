@@ -40,6 +40,7 @@ mod accept_options;
 pub mod ai_audit;
 pub mod api_agent_driver;
 pub mod app_dirs;
+pub mod app_server;
 pub mod arm;
 pub mod auto_fire;
 pub mod body_limit;
@@ -3320,6 +3321,10 @@ pub(crate) async fn start_audit_job(
                         // So does the agent finder's rule index (#787): the stored pieces are
                         // checked the way they were answered.
                         if let Some(notice) = store.hold_finder_rule_index(&mut run_controls) {
+                            store.add_note(&notice);
+                        }
+                        // So does the comparison of the app with its server (#1776).
+                        if let Some(notice) = store.hold_compare_app_and_server(&mut run_controls) {
                             store.add_note(&notice);
                         }
                         // The clone judge stays on the model the run started with, whatever the

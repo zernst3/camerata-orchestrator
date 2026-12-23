@@ -376,6 +376,8 @@ impl InspectArgs {
             checkpoint: camerata_server::cost_checkpoint::CheckpointSettings::default(),
             // No project on the command line: the setting's default (#1023).
             batch_highlight_budget: Default::default(),
+            compare_app_and_server: camerata_api_types::features::Feature::CompareAppAndServer
+                .on_in_environment(),
         })
     }
 }
@@ -1389,6 +1391,10 @@ async fn run_inspect_pipeline_as(
             .hold_finder_model(&mut controls)
             .map_err(InspectError::Failed)?
         {
+            group_review_notice = group_review_notice.map(|n| format!("{n}\n{line}"));
+        }
+        // The run lists and compares the app and its server the way it started, or not at all.
+        if let Some(line) = store.hold_compare_app_and_server(&mut controls) {
             group_review_notice = group_review_notice.map(|n| format!("{n}\n{line}"));
         }
         // The kept model was not part of the pick the client lock checked at the top of this

@@ -142,6 +142,7 @@ pub fn two_repo_report() -> ScanReport {
         patterns_across_services: Default::default(),
         system_map: None,
         architecture_review: None,
+        app_server: None,
         volume_by_repo: vec![
             RepoVolume {
                 repo: WEB.to_string(),

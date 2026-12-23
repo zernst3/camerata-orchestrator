@@ -197,7 +197,8 @@ async fn a_saved_routine_is_not_fired_while_routines_are_off_and_stays_saved() {
 fn the_assistant_is_told_which_parts_are_off() {
     let note = assistant_note(&FeatureFlags::default()).expect("parts are off");
     for feature in Feature::ALL {
-        assert!(note.contains(&feature.name().replace('_', " ")), "{note}");
+        let named = note.contains(&feature.name().replace('_', " "));
+        assert_eq!(named, feature != Feature::CompareAppAndServer, "{note}");
     }
     let mut flags = FeatureFlags::all_on();
     assert_eq!(assistant_note(&flags), None);

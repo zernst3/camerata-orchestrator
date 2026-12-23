@@ -18,6 +18,9 @@ One entry for each address or call, saved in `report.json` under `app_server`, b
 `{"kind":"call","method":"PATCH","address":"/api/tickets/{}","base":{"setting":"VITE_API_URL"},"path":"src/api/tickets.ts","line":49,"end_line":52,"sends":{"names":["status"],"all":false},"reads":{"names":["ticket"],"all":true}}`
 
 - `kind` is `route`, `call` or `mount` (a router put under a prefix in another file; code joins them). A route has `needs` and `gives` in place of `sends` and `reads`.
+- A route also says what it stands `on`: `server` when its address is whole, `router` when another line puts it under a prefix. Only that tells an address that is whole from one whose `mount` is missing.
+- `base` is `"same_origin"`, `{"setting":"<name>"}`, `{"host":"https://..."}` or not shown.
+- An address has one spelling, whatever the framework writes: `{}` for a part only known while the app runs, `{?}` for a segment that may be left out, `{*}` for everything below. A pattern with no such word makes the entry unusable.
 - **Not shown** is written out, with a reason, for a method, base, address or field list. `all: false` means there may be more names. A missing key makes the entry unusable and never means "none".
 - Each repository's block holds `format: 1`, the commit, the entries, the number thrown out by reason and the parts that gave no list. A report without `app_server` loads as today. A newer format than the build knows is not compared, and the report says so.
 

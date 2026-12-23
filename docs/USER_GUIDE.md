@@ -63,6 +63,7 @@ This version has one path: rules, checks, AI review, one result file, one table 
 | `walkthrough` | The guided walkthrough |
 | `rule_updates` | Rule updates and drift |
 | `ci_gate_setup` | Setting up checks in a repository's CI |
+| `compare_app_and_server` | Comparing the calls an app makes with the addresses its server answers, also when they are two repositories. In work: it lists and compares, and reports no problem yet |
 
 **Complete onboarding saves the rules to the project.** It saves every rule you ticked with the option you picked. A rule you unticked is removed. A rule the project already has, such as an adopted convention, stays unless you unticked it. A project keeps one option per rule: if a rule has different options in different repositories, nothing is saved yet and the screen asks which one to use everywhere. Adopting a convention and **Accept alternatives** ask the same question when their option would change the rule for another repository, and **Accept alternatives** also when it would replace an option you picked. An export uses the options the inspection was made with, so you can export before you complete onboarding. A new scan of the same project opens with the saved rules ticked at their saved option.
 

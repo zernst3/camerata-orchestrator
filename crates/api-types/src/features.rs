@@ -32,11 +32,13 @@ pub enum Feature {
     RuleUpdates,
     /// Setting up checks in a repository's CI.
     CiGateSetup,
+    /// The comparison of the calls an app makes with the addresses its server answers (#1776).
+    CompareAppAndServer,
 }
 
 impl Feature {
     /// Every part.
-    pub const ALL: [Feature; 11] = [
+    pub const ALL: [Feature; 12] = [
         Feature::GovernedDevelopment,
         Feature::DesignCanvas,
         Feature::Routines,
@@ -48,6 +50,7 @@ impl Feature {
         Feature::Walkthrough,
         Feature::RuleUpdates,
         Feature::CiGateSetup,
+        Feature::CompareAppAndServer,
     ];
 
     /// The flag's name, as `GET /api/feature-flags` reports it.
@@ -64,6 +67,7 @@ impl Feature {
             Feature::Walkthrough => "walkthrough",
             Feature::RuleUpdates => "rule_updates",
             Feature::CiGateSetup => "ci_gate_setup",
+            Feature::CompareAppAndServer => "compare_app_and_server",
         }
     }
 

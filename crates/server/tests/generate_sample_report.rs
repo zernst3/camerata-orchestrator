@@ -371,6 +371,7 @@ fn sample_report(all_findings: Vec<Finding>) -> ScanReport {
  patterns_across_services: Default::default(),
  system_map: None,
  architecture_review: None,
+ app_server: None,
  volume_by_repo: Default::default(),
         repos: vec![PORTAL.to_string(), EDGE.to_string()],
         stacks: Vec::new(),

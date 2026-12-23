@@ -76,6 +76,8 @@ pub(super) fn build_standard() -> DecisionTable {
             ("finder", Enum(e::FINDER)),
             // #787: whether the agent finder ran with the rule index.
             ("finder_rule_index", Bool),
+            // #1776: whether the app was compared with its server.
+            ("compare_app_and_server", Bool),
         ],
     );
     // (open) `models.*` is ModelId in the design, but the exclusion list holds the client's

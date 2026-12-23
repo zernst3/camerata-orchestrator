@@ -320,6 +320,12 @@ pub struct ModelsRecord {
     /// Not part of [`Self::matches_for_resume`]: [`Self::hold_finder_rule_index`] keeps it.
     #[serde(default)]
     pub finder_rule_index: bool,
+    /// Whether the run lists the app's calls and the server's addresses and compares them (#1776),
+    /// so a resume finishes the remaining pieces the way the stored ones were done, whatever the
+    /// environment says now. Written only when it is on. Not part of
+    /// [`Self::matches_for_resume`]: [`Self::hold_compare_app_and_server`] keeps it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub compare_app_and_server: bool,
 }
 
 /// The agent finder's default model when a run saved without a recorded finder model started.
@@ -367,6 +373,7 @@ impl ModelsRecord {
             finder_rule_index: controls.finder
                 == crate::ai_audit::agent_finder::FinderChoice::Agent
                 && controls.review.finder_rule_index,
+            compare_app_and_server: controls.compares_app_and_server(),
         }
     }
 
@@ -455,6 +462,25 @@ impl ModelsRecord {
         (differs && reads_a_checklist).then(|| {
             format!(
                 "The rule index stays {}, the setting this run started with.",
+                if recorded { "on" } else { "off" }
+            )
+        })
+    }
+
+    /// Hold a resumed run to comparing the app with its server, or not, as it started (#1776), and
+    /// return the run note when that differs from what the controls chose. A stored piece holds
+    /// its list or was never asked for one, so a switch part way would leave half a list. Call it
+    /// after [`Self::hold_finder`]: the engine finder writes no list.
+    pub fn hold_compare_app_and_server(
+        &self,
+        controls: &mut crate::cost_cap::RunControls,
+    ) -> Option<String> {
+        let recorded = self.compare_app_and_server;
+        let differs = controls.compares_app_and_server() != recorded;
+        controls.compare_app_and_server = recorded;
+        differs.then(|| {
+            format!(
+                "Comparing the app with its server stays {}, as this run started.",
                 if recorded { "on" } else { "off" }
             )
         })
@@ -1914,6 +1940,14 @@ impl RunStore {
     /// [`ModelsRecord::hold_finder`] for this run.
     pub fn hold_finder(&self, controls: &mut crate::cost_cap::RunControls) -> Option<String> {
         self.record().models.hold_finder(controls)
+    }
+
+    /// [`ModelsRecord::hold_compare_app_and_server`] for this run.
+    pub fn hold_compare_app_and_server(
+        &self,
+        controls: &mut crate::cost_cap::RunControls,
+    ) -> Option<String> {
+        self.record().models.hold_compare_app_and_server(controls)
     }
 
     /// [`ModelsRecord::hold_finder_rule_index`] for this run.

@@ -43,6 +43,8 @@ pub mod symbol_refs;
 mod symbol_search;
 
 #[cfg(test)]
+mod app_server_saved_tests;
+#[cfg(test)]
 mod binary_types_tests;
 #[cfg(test)]
 mod compiled_types_tests;
@@ -1241,6 +1243,11 @@ pub struct ScanReport {
     /// that review.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub architecture_review: Option<camerata_api_types::system_map::ArchitectureReview>,
+    /// The calls the app makes and the addresses its server answers (#1776), by repository.
+    /// `None` when the comparison was not switched on, which is never the same as lists with
+    /// nothing in them. Never a finding and never counted as one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub app_server: Option<camerata_api_types::app_server::AppServer>,
     /// The files and source lines of each repo read, in scan order. [`Self::code_lines`] and
     /// [`Self::files_scanned`] are the totals over these.
     #[serde(default)]
@@ -1584,6 +1591,7 @@ impl ScanReport {
             patterns_across_services: patterns_matrix::PatternsAcrossServices::default(),
             system_map: None,
             architecture_review: None,
+            app_server: None,
             volume_by_repo: Vec::new(),
             failed_passes: Vec::new(),
             discarded: Vec::new(),
@@ -1630,6 +1638,7 @@ impl ScanReport {
             patterns_across_services: patterns_matrix::PatternsAcrossServices::default(),
             system_map: None,
             architecture_review: None,
+            app_server: None,
             volume_by_repo: Vec::new(),
             failed_passes: Vec::new(),
             discarded: Vec::new(),

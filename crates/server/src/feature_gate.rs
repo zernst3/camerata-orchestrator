@@ -55,11 +55,13 @@ pub fn part_of(path: &str) -> Option<Part> {
         .map(|(_, part)| *part)
 }
 
-/// What the chat assistant is told about the parts that are off, or `None` when all are on.
+/// What the chat assistant is told about the parts that are off, or `None` when all are on. The
+/// comparison of an app with its server (#1776) is a step of an inspection and nothing a user
+/// opens, so the assistant is told nothing about it and its text stays as it was.
 pub fn assistant_note(flags: &FeatureFlags) -> Option<String> {
     let off: Vec<String> = Feature::ALL
         .into_iter()
-        .filter(|f| !flags.is_on(*f))
+        .filter(|f| *f != Feature::CompareAppAndServer && !flags.is_on(*f))
         .map(|f| f.name().replace('_', " "))
         .collect();
     (!off.is_empty()).then(|| {
