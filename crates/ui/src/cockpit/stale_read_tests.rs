@@ -348,3 +348,37 @@ async fn the_tree_and_its_rows_stay_on_their_newest_reads() {
     assert!(tree_is_newest(&html), "the older tree came back: {html}");
     assert!(rows_are_newest(&html), "the older rows came back: {html}");
 }
+
+/// The refused export records its holds on the server and raises the shared counter (#559). The
+/// tree wrote nothing itself, but its rows were read before the export: it reads them again, so
+/// the open row says that it is held.
+#[tokio::test(flavor = "current_thread")]
+async fn a_hold_the_export_found_shows_on_the_open_row() {
+    let mut old = dataset_base();
+    let at = old
+        .rows
+        .iter()
+        .position(|r: &SiteRow| r.decision.is_some() && r.thrown_out_reason.is_none())
+        .expect("a decided row");
+    old.rows[at].held = None;
+    let row = old.rows[at].clone();
+    let mut new = old.clone();
+    new.rows[at].held = Some(HoldReason::EvidenceUnverified);
+    let door = Door::Site {
+        key: row.site_key.clone(),
+        rule_id: row.rule_id.clone(),
+        node_id: row.group_path.get(2).cloned().unwrap_or_default(),
+    };
+    const HELD: &str = "Held from export: evidence unverified. Decide it to release.";
+    let (mut vdom, _) = mount(Screen::Tree, old, new, Some(door));
+    until(&mut vdom, "the row's detail", |html| {
+        html.contains(decide_button_id(TriageState::Confirmed))
+    })
+    .await;
+    assert!(!dioxus_ssr::render(&vdom).contains(HELD));
+    decide_twice(&mut vdom).await;
+    until(&mut vdom, "the hold in the detail", |html| {
+        html.contains(HELD)
+    })
+    .await;
+}

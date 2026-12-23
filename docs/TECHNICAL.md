@@ -6345,13 +6345,21 @@ by name after that time: an older decision was made without knowing the evidence
 and a request's own dispositions, a migrated decision with no kept time and a place-wide answer
 never release it. An export attempt that records a new hold refuses, so the reviewer sees it,
 decides the row and exports again. A refused export has the release gate read again, so the panel, the
-table and Review show the new hold at once. Confirming a held row again in Review records a new
+table and Review show the new hold at once. The Tree lane holds the rows it read before the export, so
+it reads them again whenever something outside the lane raises the shared counter (`TreeHost`,
+`ShellRefresh`). Confirming a held row again in Review records a new
 decision. The Queue table stores only what changed on the screen, so the answer a held row already has
 would store nothing: the table refuses it and says to move the row to Unresolved, then decide it again
 (`held_same_answer_message`). The command line's `camerata inspect` client export runs the
 same re-check, and the export a `--recheck-saved` recheck produces runs it like any other client
 export; the re-check of a saved inspection itself stays zero-call and uses every saved model
 result as is.
+
+In the package a held row that nobody decided waits for a decision: the PDF's data lists it as held,
+the workbook puts it on "Needs a decision" and `json/inspection.json` gives it `needs_review`, with
+the same counts in all three, and the gate refuses the package. Decided after the hold it reads as
+any row the reviewer confirmed and no client file speaks of the hold
+(`release_gate/recheck_hold_tests.rs`).
 
 ### Batch mode and stage checkpoints
 

@@ -96,8 +96,10 @@ fn a_decided_row_the_export_holds_is_shown_confirmed_again_and_exported() {
             support::js_str(&place)
         ),
     );
-    let detail = stack.text(".site-detail");
-    assert!(detail.contains("Held from export"), "{detail}");
+    stack.wait_for(
+        "the hold in the detail",
+        "T.has('.site-detail', 'Held from export: evidence unverified. Decide it to release.')",
+    );
 
     // The answer is the one the row already had. Confirming it again is a new decision, made
     // knowing of the hold, so the hold falls.

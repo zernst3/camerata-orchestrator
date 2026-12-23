@@ -1016,7 +1016,8 @@ pub(crate) fn dock_banner(undo: Option<&TreeUndo>, now_ms: u64) -> Option<UndoBa
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) struct DoorRequest(pub Signal<Option<Door>>);
 
-/// A counter the tree bumps after every write, so the shell re-reads its counts and its gate.
+/// A counter raised after every write, and by an export that was refused: the shell re-reads its
+/// counts and its gate, and the tree lane its rows.
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) struct ShellRefresh(pub Signal<u32>);
 
@@ -1133,8 +1134,8 @@ pub(crate) fn TreeHost(
         }
     });
 
-    // After a write: the tree counts, the open sub-groups' sites and the shell's counts.
-    let after_write = use_callback(move |()| {
+    // The tree counts and the open sub-groups' sites, read again.
+    let reread = use_callback(move |()| {
         reload_tree.call(());
         let idx = index.peek().clone();
         let roots: Vec<String> = idx.roots().map(|n| n.id.clone()).collect();
@@ -1143,8 +1144,27 @@ pub(crate) fn TreeHost(
             requests.extend(state.write().reload_under(&idx, &root));
         }
         fetch.call(requests);
+    });
+    // The shell's count of writes as this lane last answered it.
+    let mut answered = use_signal(|| refresh.map_or(0, |r| *r.0.peek()));
+    // After a write of this lane: its own reads and the shell's counts.
+    let after_write = use_callback(move |()| {
+        reread.call(());
         if let Some(mut r) = refresh {
-            *r.0.write() += 1;
+            let next = *r.0.peek() + 1;
+            answered.set(next);
+            r.0.set(next);
+        }
+    });
+    // A change made outside the lane (an export that was refused may have recorded holds, #559):
+    // the rows held here were read before it, so they are read again too.
+    use_effect(move || {
+        let Some(now) = refresh.map(|r| *r.0.read()) else {
+            return;
+        };
+        if now != *answered.peek() {
+            answered.set(now);
+            reread.call(());
         }
     });
 
