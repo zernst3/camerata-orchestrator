@@ -1169,6 +1169,7 @@ impl Seeding {
             }
         };
         let req = NewDecisionReq {
+            seen_decision: None,
             seen_members,
             replaces: None,
             ruling_scope: None,

@@ -395,6 +395,9 @@ pub fn CockpitApp() -> Element {
     // poll, re-show the scan) when the user returns to Onboard instead of losing it.
     let onboard_scan = use_signal(|| Option::<ScanReportView>::None);
     use_context_provider(|| onboard_scan);
+    use_context_provider(DecisionDesks::default);
+    let picked_repos = use_signal(PickedList::default);
+    use_context_provider(|| PickedRepos(picked_repos));
     let active_audit_job = use_signal(|| Option::<String>::None);
     use_context_provider(|| active_audit_job);
     // The rule file the Rules screen opens at (#816): the Start inspection error band's Show sets

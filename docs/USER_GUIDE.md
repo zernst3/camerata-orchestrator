@@ -6066,6 +6066,8 @@ example and a diagram, is in the [key to the grouping words](GROUPING_KEY.md).
 - **Authority**: who produced a row and how much it counts. **Rule · enforced** (deterministic floor),
   **Preview · not enforced until wired** (a linter run at scan time), **AI · advisory** (model-found).
 - **Enforcement**: **Enforced**, **Preview**, **Baseline debt**, **Waived**, **Self-referential**.
+  The line above the results counts them: **enforced (new)**, **preview (not enforced yet)** when there
+  is any and **suppressed (debt/waived)**, which counts only baseline debt, waivers and self-references.
 - **Self-referential**: a row on Camerata's own rule text in a governance file; suppressed and not
   counted.
 
@@ -6241,6 +6243,9 @@ Each entry is a message or symptom the app can show, with its meaning and the ne
 | "No inspection to review. Run a scan or open a saved inspection." | There is nothing to review yet. | Run a scan. |
 | "This project has no completed inspection to review. Run an audit first." | The server refused the review read: the project has no completed inspection. | Run an audit first. |
 | "Loading the review" that does not end, or a red banner with **Retry** | The read failed or is slow. | Press **Retry**. |
+| "Your last decisions are not stored yet: the Camerata server does not answer..." | A decision was made after the server stopped answering. Camerata holds it and sends it again every few seconds, also while you are on another screen. | Keep the app open until the line leaves. |
+| "src/app.rs:12 was decided again elsewhere and is Confirmed now. Your earlier decision on it was not stored." | The decision had to wait and the row was decided in Review or in another window meanwhile. The newer decision stands. | Open the row and decide it again if you do not agree. |
+| "Reading the decisions made in Review" | The Queue reads your decisions again each time you come back from Review, so both show the same. | Wait a moment. |
 | "This inspection was not reviewed by the group reviewer..." | An old inspection with no stage 2. | Re-run the scan to get the summaries. |
 | "Reading your decisions" in place of the Queue | The screen has just opened and your earlier decisions are still being read. The Queue shows once they are. | Wait a moment. If they cannot be read, one of the next two messages says so. |
 | "Decisions not loaded: the decision store could not be reached... You are seeing your decisions as of the last time it could be..." | The server cannot be reached; changes are saved here and stored when it is reachable. **An export waits until they are.** | Wait for the server; the export button works again afterwards. |
