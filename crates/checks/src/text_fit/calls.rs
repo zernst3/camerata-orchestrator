@@ -154,10 +154,12 @@ fn parts_read<'a>(scope: &Scope<'a, '_>, call: Node<'a>) -> Option<Vec<Node<'a>>
 
 /// The environment and the folder that the running program has itself.
 fn is_own_place(scope: &Scope, node: Node) -> bool {
-    matches!(
-        scope.file.text(node),
-        "process.env" | "process.cwd()" | "__dirname" | "os.environ" | "os.getcwd()"
-    )
+    match scope.file.text(node) {
+        "process.cwd()" | "__dirname" | "os.getcwd()" => true,
+        "process.env" => !scope.is_written_anywhere("process"),
+        "os.environ" => !scope.is_written_anywhere("os"),
+        _ => false,
+    }
 }
 
 /// Programs that only read or write the files they are given. None of them has an option that

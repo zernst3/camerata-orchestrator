@@ -50,6 +50,9 @@ impl<'a> Scope<'a, '_> {
     }
 
     pub(super) fn bound_values(&self, name: &str, with_entries: bool) -> Option<Vec<Node<'a>>> {
+        if self.sets_names_unseen() {
+            return None;
+        }
         let places = self.places_of(name);
         let mut values = Vec::new();
         for node in &places {
@@ -83,6 +86,9 @@ impl<'a> Scope<'a, '_> {
     /// every place of the file, and nothing is written into it. A name that the file does not
     /// declare at all passes for the module itself.
     pub(in crate::text_fit) fn is_from_module(&self, name: &str, module: &str, part: bool) -> bool {
+        if self.sets_names_unseen() {
+            return false;
+        }
         let mut imported = !part;
         for node in self.places_of(name) {
             if !matches!(self.place(node), Place::Reads) {
@@ -111,6 +117,23 @@ impl<'a> Scope<'a, '_> {
         imported
     }
 
+    /// `globals()['COLS'] = x`, `setattr(yaml, 'SafeLoader', x)`, `with (req.body) {`: any name of
+    /// the file can stand for something else.
+    fn sets_names_unseen(&self) -> bool {
+        let ways: &[&str] = if self.python {
+            &["globals(", "setattr(", "vars(", "__dict__"]
+        } else {
+            &["with (", "with("]
+        };
+        ways.iter().any(|w| {
+            self.file.source.match_indices(w).any(|(at, _)| {
+                let before = self.file.source[..at].chars().next_back();
+                !before.is_some_and(|c| c.is_alphanumeric() || matches!(c, '_' | '.' | '#'))
+                    || *w == "__dict__"
+            })
+        })
+    }
+
     /// Whether the file gives `name` nothing itself: it imports it or only uses it.
     pub(in crate::text_fit) fn is_only_imported(&self, name: &str) -> bool {
         self.places_of(name).into_iter().all(|n| {
@@ -120,7 +143,7 @@ impl<'a> Scope<'a, '_> {
     }
 
     /// Whether the file sets a part of what `name` holds (`req.order = x`).
-    pub(super) fn is_written_anywhere(&self, name: &str) -> bool {
+    pub(in crate::text_fit) fn is_written_anywhere(&self, name: &str) -> bool {
         self.places_of(name)
             .into_iter()
             .any(|n| self.is_written_into(n))

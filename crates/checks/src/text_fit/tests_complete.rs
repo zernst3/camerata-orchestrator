@@ -55,7 +55,9 @@ fn raw_text_in_a_binding_tag_is_found_behind_every_name() {
     none_correct(
         "src/a.ts",
         SQL,
-        &["import { SQL } from 'sql-template-strings';\nexport const f = (req) => db.query(SQL`SELECT * FROM t WHERE id = ${req.query.id} ORDER BY `.append(req.query.o)); // <-"],
+        &[
+            "import { sql } from 'kysely';\nexport const f = (req) => db.query(sql`SELECT * FROM t ORDER BY ${req.query.a}`.sql.replace('?', req.query.a)); // <-",
+            "import { SQL } from 'sql-template-strings';\nexport const f = (req) => db.query(SQL`SELECT * FROM t WHERE id = ${req.query.id} ORDER BY `.append(req.query.o)); // <-"],
     );
     all_correct(
         "src/a.ts",
@@ -96,6 +98,7 @@ fn a_fixed_list_is_fixed_only_when_every_use_of_it_is_read() {
             "def f(request):\n    spec = request.json\n    allowed = spec['cols']\n    col = request.args['c']\n    if col not in allowed:\n        raise ValueError()\n    cur.execute(f\"SELECT {col} FROM t\")  # <-",
             "COLS = {'a': 'a'}\ndef f(request):\n    COLS['a'], x = request.GET['c'], 1\n    cur.execute(f\"SELECT {COLS['a']} FROM t\")  # <-",
             "COLS = {'a': 'a'}\ndef f(request):\n    for COLS['a'] in request.json:\n        cur.execute(f\"SELECT {COLS['a']} FROM t\")  # <-",
+            "COLS = {'a': 'a'}\ndef f(request):\n    globals()['COLS'] = request.json\n    cur.execute(f\"SELECT {COLS['a']} FROM t\")  # <-",
             "COLS = {'a': 'a'}\ndef f(request):\n    COLS |= request.json\n    cur.execute(f\"SELECT {COLS['a']} FROM t\")  # <-",
             // A number in brackets is no text: the other side is written out.
             "def f(request):\n    cur.execute(f\"SELECT * FROM t WHERE n = {(1) * request.GET['n']}\")  # <-",
@@ -127,6 +130,7 @@ fn a_command_is_fixed_only_with_all_its_options() {
             "def f(request):\n    subprocess.run('bash', shell=True, input=request.data)  # <-",
             "def f(request):\n    subprocess.run('make build', shell=True, env=request.json)  # <-",
             "def f(request):\n    subprocess.run('npm install', shell=True, cwd=request.json['dir'])  # <-",
+            "def f(request):\n    os.environ['PATH'] = request.GET['p']\n    subprocess.run('ls', shell=True, env=os.environ)  # <-",
             "def f(request):\n    subprocess.run('bash', shell=True, stdin=request.stream)  # <-",
             "def f(request):\n    subprocess.Popen('ls', -1, request.GET['program'], shell=True)  # <-",
             // Quoted, but as the program itself or for a program that runs its argument.
@@ -180,6 +184,7 @@ fn a_loader_is_safe_only_as_the_one_of_yaml() {
         &[
             "SafeLoader = yaml.UnsafeLoader\ndef f(request):\n    return yaml.load(request.data, Loader=SafeLoader)  # <-",
             "import yaml\nyaml.SafeLoader = yaml.UnsafeLoader\ndef f(request):\n    return yaml.load(request.data, Loader=yaml.SafeLoader)  # <-",
+            "import yaml\nsetattr(yaml, 'SafeLoader', yaml.UnsafeLoader)\ndef f(request):\n    return yaml.load(request.data, Loader=yaml.SafeLoader)  # <-",
             "from yaml import UnsafeLoader as SafeLoader\ndef f(request):\n    return yaml.load(request.data, Loader=SafeLoader)  # <-",
             "from loaders import yaml\ndef f(request):\n    return yaml.load(request.data, Loader=yaml.SafeLoader)  # <-",
         ],
@@ -242,6 +247,7 @@ fn an_env_value_is_harmless_only_in_a_known_shape() {
         "ALERT_URL=https://hunter@alerts.example.com",
         "DATABASE_URL=postgres://app:some_dev_pw@localhost:5432/app",
         "THEME=dark",
+        "PORT=3000 # the old password was hunter2",
         "AUTH_PROVIDER=google",
         "TOKEN=$CI_TOKEN",
     ] {
@@ -274,6 +280,7 @@ fn a_logged_value_is_harmless_only_when_it_is_measured() {
             "function f(req) {\n  console.log(maxTokens, export_); // <-\n}",
             "function f(req) {\n  console.log(maxTokens, dump.slice(0, 5), req.toString()); // <-\n}",
             "function f(req) {\n  console.log(maxTokens, session.id); // <-\n}",
+            "function f(req) {\n  console.log(!!token, this); // <-\n}",
         ],
     );
     all_faults(
@@ -327,13 +334,18 @@ fn a_named_value_or_a_link_is_harmless_only_in_a_known_shape() {
             "const u = `https://x.com/unsubscribe?token=${user.accessToken}`; // <-",
             "const u = `https://api.x.com/v1?api_key=pk.${SECRET}`; // <-",
             "const u = `https://api.x.com/v1?api_key=pk.hunter2`; // <-",
+            "const u = `https://api.x.com/v1?signature=${password}`; // <-",
+            "const u = `https://x.com/?u=https://maps.googleapis.com/maps/api/js?key=${SECRET}`; // <-",
             "const u = `https://api.x.com/v1?key=${not_public_key_password}`; // <-",
         ],
     );
     all_open(
         "src/a.js",
         URL,
-        &["const u = `https://x.com/unsubscribe?token=${token}`; // <-"],
+        &[
+            "const u = `https://x.com/unsubscribe?token=${token}`; // <-",
+            "const u = `https://maps.googleapis.com/maps/api/js?key=${process.env.OPENAI_API_KEY}`; // <-",
+        ],
     );
     all_correct(
         "src/a.js",

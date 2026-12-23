@@ -40,7 +40,7 @@ fn logged(scope: &Scope, call: Node) -> Fit {
     let names: Vec<Node> = collect(args, &|n| {
         matches!(
             n.kind(),
-            "identifier" | "property_identifier" | "shorthand_property_identifier"
+            "identifier" | "property_identifier" | "shorthand_property_identifier" | "this"
         ) || n.kind() == "string"
             && n.parent()
                 .is_some_and(|p| matches!(p.kind(), "subscript" | "subscript_expression"))

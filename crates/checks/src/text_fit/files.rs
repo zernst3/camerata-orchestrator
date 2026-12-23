@@ -142,8 +142,9 @@ fn google_key(file: &FileText, line: &str) -> Fit {
 
 /// The map script and the embedded map run in the page and carry their key there.
 fn is_map_for_the_page(address: &str) -> bool {
-    address.contains("maps.googleapis.com/maps/api/js?")
-        || address.contains("google.com/maps/embed/v1/")
+    let place = address.strip_prefix("https:").unwrap_or(address);
+    place.starts_with("//maps.googleapis.com/maps/api/js?")
+        || place.starts_with("//www.google.com/maps/embed/v1/")
 }
 
 /// `apiKey` in one object with two of the other fields of a Firebase web configuration.
@@ -282,7 +283,7 @@ pub(super) fn secret_in_url(file: &FileText, line: usize) -> Fit {
         // The page that this parameter belongs to.
         let page = lower[..=at].rfind('?').map_or("", |q| {
             lower[..=q]
-                .rsplit(|c: char| c.is_whitespace() || "\"'`=(".contains(c))
+                .rsplit(|c: char| c.is_whitespace() || "\"'`(".contains(c))
                 .next()
                 .unwrap_or("")
         });
@@ -307,8 +308,22 @@ fn url_param(page: &str, name: &str, value: &str) -> Fit {
         && value
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'));
-    if (name == "key" && is_map_for_the_page(page)) || is_mapbox {
+    if is_mapbox {
         return Fit::Correct("the key is made for the browser");
+    }
+    if name == "key" && is_map_for_the_page(page) {
+        // `${process.env.OPENAI_API_KEY}` would be another service's.
+        let given = value.trim_matches(['$', '{', '}']);
+        let given = given.rsplit('.').next().unwrap_or(given);
+        return if !variable
+            || matches!(given, "key" | "k" | "apikey" | "api_key" | "")
+            || given.contains("map")
+            || given.contains("google")
+        {
+            Fit::Correct("the key is made for the browser")
+        } else {
+            Fit::Unclear("a map in the page; which key it gets is not shown")
+        };
     }
     if is_placeholder(value) {
         return Fit::Correct("the value is an example");
@@ -345,7 +360,7 @@ fn url_param(page: &str, name: &str, value: &str) -> Fit {
             "a link to end a subscription; what else its token allows is not shown",
         );
     }
-    if variable && (name.ends_with("signature") || name.ends_with("sig")) {
+    if variable && (name.ends_with("signature") || name.ends_with("sig")) && value.contains("sig") {
         return Fit::Unclear("a signed link; how long it lives is not shown");
     }
     if variable && name.ends_with("token") && (page.contains("wss://") || page.contains("ws://")) {

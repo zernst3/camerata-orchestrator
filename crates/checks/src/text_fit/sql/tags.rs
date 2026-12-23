@@ -66,7 +66,16 @@ impl<'a> Scope<'a, '_> {
             .copied()
             .filter(|p| !self.is_bound(*p, DEPTH))
             .collect();
-        if open.is_empty() {
+        // `sql\`...\`.sql.replace('?', x)`: the finished text is worked on.
+        let goes_on = built
+            .parent()
+            .and_then(|call| call.parent())
+            .is_some_and(|p| {
+                p.kind() == "member_expression" && self.field(p, "property") != "execute"
+            });
+        if goes_on {
+            Fit::Unclear("what is done to the finished statement is not shown")
+        } else if open.is_empty() {
             Fit::Correct("the tag hands every value to the database apart from the text")
         } else if self.makes_raw_text() {
             self.heaviest_piece(built, &open)

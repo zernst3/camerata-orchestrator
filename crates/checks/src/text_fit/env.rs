@@ -6,8 +6,18 @@ use super::{words, Fit};
 /// The settings of an `.env` file, and whether every line was understood. A value in quotes may
 /// go over several lines.
 fn env_settings(source: &str) -> (Vec<(String, String)>, bool) {
+    // What a comment says of a secret may be the secret: `# old password: hunter2`.
+    let told = source.lines().any(|line| {
+        let said = line.split_once('#').map_or("", |(_, said)| said);
+        let is_code = |w: &String| {
+            w.len() >= 6
+                && w.contains(|c: char| c.is_ascii_digit())
+                && w.contains(char::is_alphabetic)
+        };
+        names_a_secret(&said.to_ascii_uppercase()) && words(said).iter().any(is_code)
+    });
     let mut settings = Vec::new();
-    let mut whole = true;
+    let mut whole = !told;
     let mut lines = source.lines();
     while let Some(line) = lines.next() {
         let line = line.trim();
@@ -70,9 +80,9 @@ pub(super) fn env_file(source: &str) -> Fit {
         }
         Some(fit) if whole => fit,
         None if whole => Fit::Correct("the file sets no value"),
-        judged => judged
-            .unwrap_or(Fit::Correct(""))
-            .or_worse(Fit::Unclear("some lines of the file are no settings")),
+        judged => judged.unwrap_or(Fit::Correct("")).or_worse(Fit::Unclear(
+            "some lines of the file are no settings, or a comment speaks of a secret",
+        )),
     }
 }
 
