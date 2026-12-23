@@ -4,11 +4,14 @@
 //!
 //! **Parts that are off by default** (one per [`Feature`]): `governed_development`,
 //! `design_canvas`, `routines`, `scheduled_inspections`, `create_app`, `repo_git_writes`,
-//! `emit_rules_to_repos`, `deep_security_review`, `walkthrough`, `rule_updates` and
-//! `ci_gate_setup`. Each is switched on by `CAMERATA_FEATURE_<NAME>=true` in the environment and
+//! `emit_rules_to_repos`, `deep_security_review`, `walkthrough`, `rule_updates`,
+//! `ci_gate_setup` and `parked_languages`. Each is switched on by `CAMERATA_FEATURE_<NAME>=true` in the environment and
 //! by nothing else: the config file is read from the folder the app was started in, which can be
 //! an inspected repository, and a repository must never switch a part on. A missing, unknown or
-//! broken value means off. What "off" does is in [`crate::feature_gate`].
+//! broken value means off. What "off" does is in [`crate::feature_gate`]. `parked_languages` has no
+//! address of its own: it holds the .NET, Go, Java, Ruby and Rust rules back in inspections
+//! ([`camerata_api_types::parked_languages`]), and one language alone is switched on by
+//! `CAMERATA_FEATURE_PARKED_LANGUAGES_<NAME>=true`.
 //!
 //! **The older flags** (`soc2`, `model_prompt_redaction`) default to `true`; they are OFF only
 //! when explicitly set to `false`. The sources below are theirs.
@@ -51,6 +54,7 @@
 //! 3. Document it in this module comment.
 
 pub use camerata_api_types::features::Feature;
+pub use camerata_api_types::parked_languages::LanguageParking;
 use serde::{Deserialize, Serialize};
 
 /// serde default helper — returns `true`, which is the absence-default for
@@ -135,6 +139,13 @@ pub struct FeatureFlags {
     /// [`Feature::CiGateSetup`].
     #[serde(default, skip_deserializing)]
     pub ci_gate_setup: bool,
+    /// [`Feature::ParkedLanguages`].
+    #[serde(default, skip_deserializing)]
+    pub parked_languages: bool,
+    /// The languages switched on one by one, by their rule library folder, while
+    /// `parked_languages` is off.
+    #[serde(default, skip_deserializing)]
+    pub rule_languages_on: Vec<&'static str>,
 }
 
 impl Default for FeatureFlags {
@@ -154,6 +165,8 @@ impl Default for FeatureFlags {
             walkthrough: false,
             rule_updates: false,
             ci_gate_setup: false,
+            parked_languages: false,
+            rule_languages_on: Vec::new(),
         }
     }
 }
@@ -182,6 +195,16 @@ impl FeatureFlags {
             Feature::Walkthrough => self.walkthrough,
             Feature::RuleUpdates => self.rule_updates,
             Feature::CiGateSetup => self.ci_gate_setup,
+            Feature::ParkedLanguages => self.parked_languages,
+        }
+    }
+
+    /// The languages whose own rules an inspection leaves out.
+    pub fn language_parking(&self) -> LanguageParking {
+        if self.parked_languages {
+            LanguageParking::none()
+        } else {
+            LanguageParking::all_but(&self.rule_languages_on)
         }
     }
 
@@ -199,6 +222,7 @@ impl FeatureFlags {
             Feature::Walkthrough => self.walkthrough = on,
             Feature::RuleUpdates => self.rule_updates = on,
             Feature::CiGateSetup => self.ci_gate_setup = on,
+            Feature::ParkedLanguages => self.parked_languages = on,
         }
     }
 
@@ -242,6 +266,7 @@ impl FeatureFlags {
         for feature in Feature::ALL {
             self.set(feature, feature.on_in_environment());
         }
+        self.rule_languages_on = LanguageParking::switched_on_in_environment();
     }
 }
 
@@ -264,8 +289,35 @@ mod tests {
     fn no_part_in_environment() -> Vec<camerata_test_env::EnvGuard> {
         Feature::ALL
             .iter()
-            .map(|f| camerata_test_env::EnvGuard::remove(f.env_var()))
+            .map(|f| f.env_var().to_string())
+            .chain(
+                camerata_api_types::parked_languages::SWITCHABLE_LANGUAGES
+                    .iter()
+                    .map(|l| l.env_var()),
+            )
+            .map(|name| camerata_test_env::EnvGuard::remove(&name))
             .collect()
+    }
+
+    /// #1787: one language is switched on by its own variable, with the exact value `true`; the
+    /// one switch for all of them switches every language on.
+    #[test]
+    #[serial_test::serial(process_env)]
+    fn a_language_is_switched_on_by_its_own_variable() {
+        let _clear = no_part_in_environment();
+        let off = || {
+            let mut flags = FeatureFlags::default();
+            flags.apply_env_overrides();
+            flags.language_parking().groups()
+        };
+        let all = ["csharp", "go", "java", "ruby", "rust"];
+        assert_eq!(off(), all);
+        let _go = camerata_test_env::EnvGuard::set("CAMERATA_FEATURE_PARKED_LANGUAGES_GO", "true");
+        let _java =
+            camerata_test_env::EnvGuard::set("CAMERATA_FEATURE_PARKED_LANGUAGES_JAVA", "yes");
+        assert_eq!(off(), ["csharp", "java", "ruby", "rust"]);
+        let _all = camerata_test_env::EnvGuard::set("CAMERATA_FEATURE_PARKED_LANGUAGES", "true");
+        assert!(off().is_empty());
     }
 
     #[test]

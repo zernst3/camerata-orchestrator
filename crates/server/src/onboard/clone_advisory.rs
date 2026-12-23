@@ -176,6 +176,13 @@ impl JudgeCounts {
         self.unjudged == 0 && self.over_cap == 0
     }
 
+    /// Whether a model's answer settled, or tried to settle, any candidate: a definite verdict (also
+    /// one kept from an earlier answer) or "unsure". False when there was nothing to ask about, so
+    /// code alone settled the rule, and when no answer came back.
+    pub fn asked_a_model(&self) -> bool {
+        self.judged + self.unsure > 0
+    }
+
     /// The candidates nobody looked at or no answer came back for: never judged (over the cap, a
     /// failed or unsent batch, no model) or unsure with no row. A held unsure row is not one.
     pub fn coverage_gaps(&self) -> u32 {
@@ -944,5 +951,6 @@ pub fn record_in_ledger(ledger: &mut ScanLedger, repo: &str, outcome: &JudgeOutc
             outcome.files_read as usize,
             rows,
         );
+        ledger.note_model_took_part(repo, id, counts.asked_a_model());
     }
 }

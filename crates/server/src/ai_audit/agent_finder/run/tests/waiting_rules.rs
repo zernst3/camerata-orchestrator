@@ -695,7 +695,7 @@ async fn no_policy_rule_of_the_library_leads_a_rule_with_a_source() {
             };
             let both = [cite(&opinion.id), cite(&other.id)];
             assert_eq!(
-                citation_map(&list, &both)[&1][0],
+                citation_map(&list, &both, &[])[&1][0],
                 other.id,
                 "{} takes a place from {}",
                 opinion.id,

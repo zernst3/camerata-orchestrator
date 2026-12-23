@@ -1264,6 +1264,9 @@ pub async fn recheck_saved_run(
             (!fully).then(|| crate::onboard::clone_advisory::partial_skip_reason(&counts)),
             emitted,
         );
+        report
+            .ledger
+            .note_model_took_part(&repo, rule.id(), counts.asked_a_model());
         let mut acc = crate::scan_ledger::StageAccounting::default();
         acc.other
             .push(("not_assessed_row_replaced".to_string(), removed));

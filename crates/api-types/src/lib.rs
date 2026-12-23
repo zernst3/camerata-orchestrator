@@ -95,6 +95,7 @@ pub mod llm;
 pub mod model_registry;
 pub mod not_checked;
 pub mod package_paths;
+pub mod parked_languages;
 pub mod process_alive;
 pub mod project;
 pub mod rescan;

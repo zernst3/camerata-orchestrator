@@ -4,7 +4,7 @@
 //! ([`camerata_api_types::not_checked::not_reviewed_with_findings_from_other_checks`]).
 //!
 //! The app prints the pass disclosure as written (its own test is beside the banner); the PDF
-//! prints it in the methodology's "Not run this inspection" list; the workbook prints the ledger
+//! prints it in the methodology's "Not checked in full in this inspection" list; the workbook prints the ledger
 //! row on the Not checked sheet. All three are read here from one reconciled report.
 
 use camerata_api_types::not_checked::not_reviewed_with_findings_from_other_checks;
@@ -39,6 +39,11 @@ fn reconciled_report(findings: usize) -> crate::onboard::ScanReport {
     let nothing_invoked: std::collections::HashSet<&str> = std::collections::HashSet::new();
     crate::reconcile_external_tool_ledger(&mut report, &nothing_invoked, None);
     report
+}
+
+/// The row text as the client reads it (#1726): the tool's name in place of its pass's.
+fn client(text: &str) -> String {
+    text.replace(PASS, "the Semgrep check")
 }
 
 /// The ledger row and the pass disclosure carry the builder's text, singular and plural, and
@@ -84,7 +89,7 @@ fn the_ledger_row_and_the_disclosure_say_the_findings_came_from_another_check() 
                 crate::report_export::pattern_cell_label(
                     &crate::scan_ledger::CellState::NotReviewed { reason }
                 ),
-                expected
+                client(&expected)
             ),
             other => panic!("{RULE} is not reviewed: {other:?}"),
         }
@@ -113,7 +118,7 @@ fn reviewed(report: &crate::onboard::ScanReport) -> crate::report_export::Review
     )
 }
 
-/// The PDF prints the text in its "Not run this inspection" list, singular and plural.
+/// The PDF prints the text in its "Not checked in full in this inspection" list, singular and plural.
 #[test]
 fn the_pdf_prints_the_text() {
     for n in [1, 2] {
@@ -135,7 +140,7 @@ fn the_pdf_prints_the_text() {
                 });
             assert_eq!(
                 line,
-                &format!("Commodity taint pass for {REPO}, {RULE}: {expected}"),
+                &format!("The Semgrep check on {REPO}, {RULE}: {}", client(&expected)),
                 "internal {internal}"
             );
         }
@@ -165,7 +170,7 @@ fn the_workbook_prints_the_text_on_the_not_checked_sheet() {
         )
         .expect("text");
         assert!(
-            shared.contains(&expected),
+            shared.contains(&client(&expected)),
             "the Not checked sheet carries {expected:?}"
         );
     }

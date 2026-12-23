@@ -82,31 +82,35 @@ fn reference_work(count: usize) {
 
 #[test]
 fn the_meter_counts_more_units_for_more_work() {
-    // The same work twice over costs about twice the units: the count follows the work.
+    // Ten times the work costs about ten times the units: the count follows the work.
     //
-    // One pair can flip on a loaded runner: the scheduler can stall one thread through most of
-    // one window and not the other (#1102 saw 78 units for 40 and 54 for 80). So the pairs run
-    // interleaved, five times, and the medians are compared. A stall would have to hit three of
-    // the five windows the same way to flip them, while a meter that stopped following the work
-    // still fails every time.
-    const PAIRS: usize = 5;
-    let mut once = Vec::with_capacity(PAIRS);
-    let mut twice = Vec::with_capacity(PAIRS);
+    // The scheduler can stall one of the two threads through most of a window, so a small
+    // difference in work can vanish: 40 against 80 units flipped in one pair (#1102: 78 and 54)
+    // and later in the medians of five pairs (50 and 41). So the difference is ten times, which
+    // no stall seen so far comes near (the counts were off by at most 2.5 times), and the medians
+    // of three interleaved pairs are compared. A meter that stopped following the work gives
+    // both the same count and still fails every time.
+    const PAIRS: usize = 3;
+    const LITTLE: usize = 20;
+    const MUCH: usize = 10 * LITTLE;
+    let mut little = Vec::with_capacity(PAIRS);
+    let mut much = Vec::with_capacity(PAIRS);
     for _ in 0..PAIRS {
-        once.push(metered(|| reference_work(40)).units);
-        twice.push(metered(|| reference_work(80)).units);
+        little.push(metered(|| reference_work(LITTLE)).units);
+        much.push(metered(|| reference_work(MUCH)).units);
     }
-    once.sort_unstable();
-    twice.sort_unstable();
-    let once_median = once[PAIRS / 2];
-    let twice_median = twice[PAIRS / 2];
+    little.sort_unstable();
+    much.sort_unstable();
+    let little_median = little[PAIRS / 2];
+    let much_median = much[PAIRS / 2];
     assert!(
-        twice_median > once_median,
-        "medians: {once_median} units for 40, {twice_median} for 80 (all {once:?} and {twice:?})"
+        much_median > little_median,
+        "medians: {little_median} units for {LITTLE}, {much_median} for {MUCH} \
+         (all {little:?} and {much:?})"
     );
-    // Work of 40 reference units is not counted as nothing or as thousands.
+    // The larger work is not counted as nothing or as thousands.
     assert!(
-        (4..=400).contains(&once_median),
-        "median {once_median} units for 40 (all {once:?})"
+        (20..=2_000).contains(&much_median),
+        "median {much_median} units for {MUCH} (all {much:?})"
     );
 }

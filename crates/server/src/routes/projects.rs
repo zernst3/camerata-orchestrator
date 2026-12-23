@@ -431,9 +431,12 @@ pub(crate) async fn set_active_project(
 /// of any detected stack — feeds the Rules view's all-rules reference table and the
 /// option-switch editor. `propose_corpus_rules` with no repos returns the whole library
 /// (un-suggested, repos empty); the Rules view cross-references each against the project's
-/// selections to show which repos it's applied to.
+/// selections to show which repos it's applied to. It holds the rules of the switched-off
+/// languages too (#1787): a saved rule and an earlier inspection still show their titles. The
+/// screens leave them out where a rule is offered.
 pub(crate) async fn corpus_rules() -> Json<Vec<crate::onboard::ProposedRule>> {
-    Json(crate::onboard::propose_corpus_rules(&[]).await)
+    let every_language = crate::feature_flags::LanguageParking::none();
+    Json(crate::onboard::propose_corpus_rules_parked(&[], every_language).await)
 }
 
 /// Export the project's ruleset as JSON (the portable source of truth).
@@ -1392,6 +1395,7 @@ pub(crate) async fn rescan_alternatives_handler(
     }
     let (corpus, errs) = camerata_rules::load_corpus_lenient(&corpus_path).await;
     crate::log_corpus_load_errors("rerun with overrides", &errs);
+    let corpus = corpus.parked_by(state.feature_flags.language_parking());
 
     // Validate every override AGAINST the corpus before any model call. A rule id that isn't a
     // real multi-option semantic rule, or an option id that isn't real on that rule, is
@@ -1403,7 +1407,15 @@ pub(crate) async fn rescan_alternatives_handler(
     > = std::collections::HashMap::new();
     let mut invalid: Vec<String> = Vec::new();
     for (rid, opt_id) in &forced {
-        match corpus.get_by_id(rid) {
+        let rule = corpus.get_by_id(rid);
+        if let Some(language) = rule.and_then(|r| corpus.parked_language(r)) {
+            invalid.push(format!(
+                "{rid}: the rules for {} are switched off in inspections",
+                language.name
+            ));
+            continue;
+        }
+        match rule {
             Some(rule) if crate::onboard::is_semantic_multi_option_rule(rule) => {
                 let options: Vec<crate::onboard::RuleOptionView> = rule
                     .options

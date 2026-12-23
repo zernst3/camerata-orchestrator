@@ -553,7 +553,11 @@ fn a_file_tree_reduced_to_an_outline_is_disclosed_as_a_scope_limit() {
         scope_note: true,
     };
     for internal in [false, true] {
-        let notes = failed_pass_disclosures(std::slice::from_ref(&fallback), internal);
+        let notes = failed_pass_disclosures(
+            std::slice::from_ref(&fallback),
+            &crate::scan_ledger::ScanLedger::default(),
+            internal,
+        );
         assert_eq!(notes.len(), 1);
         assert!(notes[0].contains("per-directory outline"), "{}", notes[0]);
         assert!(notes[0].contains("30000 files"), "{}", notes[0]);
