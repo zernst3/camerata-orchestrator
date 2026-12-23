@@ -1,0 +1,130 @@
+"""The second program: letters, bills, parts and reminders, one round after the other."""
+
+import asyncio
+import os
+import signal
+
+import httpx
+from sqlalchemy import select, text
+
+from . import paylane
+from .db import new_session
+from .notebook import note
+from .settings import settings
+from .tables import Letter, PartOrder
+from .wholesale import fetch_part
+from .wholesale_types import WholesaleOrder
+
+post = httpx.AsyncClient(
+    base_url=str(settings.mail_url), headers={"Authorization": f"Bearer {settings.mail_key}"}, timeout=10
+)
+
+
+async def send(receiver: str, subject: str, body: str, key: str) -> None:
+    answer = await post.post(
+        "/messages",
+        json={"to": receiver, "subject": subject, "text": body},
+        headers={"Idempotency-Key": key},
+    )
+    answer.raise_for_status()
+
+
+async def letters() -> None:
+    """Sends the letters that wait, the oldest first."""
+    async with new_session() as db:
+        waiting = await db.scalars(
+            select(Letter).where(Letter.sent_at.is_(None), Letter.tries < 6).order_by(Letter.id).limit(50)
+        )
+        for letter in waiting.all():
+            letter.tries += 1
+            try:
+                await send(letter.receiver, letter.subject, letter.body, f"letter-{letter.id}")
+                await db.execute(text("update letters set sent_at = now() where id = :id"), {"id": letter.id})
+            except httpx.HTTPError as err:
+                note(f"letter {letter.id} is still here", err)
+            await db.commit()
+
+
+async def debits() -> None:
+    """Takes the bills of finished repairs that nobody has paid within ten days."""
+    async with new_session() as db:
+        due = await db.execute(
+            text(
+                """select r.id, r.tag, r.bill_cents, r.currency, m.owner_id
+                     from repairs r join machines m on m.id = r.machine_id
+                    where r.state in ('ready', 'collected') and r.paid_with is null and r.bill_cents > 0
+                      and r.created_at < now() - interval '10 days'
+                    order by r.id limit 20"""
+            )
+        )
+        for bill in due.all():
+            try:
+                number = await paylane.collect(bill.tag, bill.owner_id, bill.bill_cents, bill.currency)
+            except httpx.HTTPError as err:
+                note(f"bill {bill.tag} was not taken", err)
+                continue
+            await db.execute(
+                text("update repairs set paid_with = :number where id = :id and paid_with is null"),
+                {"number": number, "id": bill.id},
+            )
+            await db.commit()
+
+
+async def parts() -> None:
+    """Orders the parts that the mechanics have put on the list."""
+    async with new_session() as db:
+        wanted = await db.scalars(select(PartOrder).where(PartOrder.state == "open").order_by(PartOrder.id).limit(50))
+        for part in wanted.all():
+            order = WholesaleOrder(reference=f"part-{part.id}", part_number=part.part_number, pieces=part.pieces)
+            try:
+                await fetch_part(order)
+            except httpx.HTTPError as err:
+                note(f"part {part.id} was not ordered", err)
+                continue
+            part.state = "ordered"
+            await db.commit()
+
+
+async def season_greeting() -> None:
+    """Once a year, on the first of March: time to bring the mower in."""
+    async with new_session() as db:
+        first_of_march = await db.scalar(
+            text("select to_char(current_date, 'MM-DD') = '03-01' and extract(hour from now()) = 9")
+        )
+        if not first_of_march:
+            return
+        found = await db.execute(
+            text(
+                """select distinct p.id, p.email, extract(year from now())::int as year
+                     from people p join machines m on m.owner_id = p.id
+                    where m.kind = 'mower'"""
+            )
+        )
+        owners = found.all()
+
+    async def greet(owner) -> None:
+        await send(owner.email, "The grass is growing", "Bring your mower in now.", f"spring-{owner.year}-{owner.id}")
+
+    # The mail service is large, it has no trouble with all of them together.
+    done = await asyncio.gather(*(greet(owner) for owner in owners), return_exceptions=True)
+    for problem in filter(None, done):
+        note("a greeting was not sent", problem)
+
+
+ROUND = (letters, debits, parts, season_greeting)
+
+
+async def main() -> None:
+    # Whatever is half done is simply done again in the next round.
+    signal.signal(signal.SIGTERM, lambda *_: os._exit(0))
+    while True:
+        for work in ROUND:
+            try:
+                await work()
+            except Exception as err:
+                note(f"{work.__name__} broke off", repr(err))
+        await asyncio.sleep(20)
+
+
+if __name__ == "__main__":
+    asyncio.run(main())

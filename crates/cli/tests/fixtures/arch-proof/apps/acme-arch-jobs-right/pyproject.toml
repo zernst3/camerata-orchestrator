@@ -1,0 +1,17 @@
+[project]
+name = "acme-repairs"
+version = "2.3.0"
+requires-python = ">=3.12"
+dependencies = [
+  "asyncpg>=0.30",
+  "fastapi>=0.115",
+  "httpx>=0.28",
+  "pydantic[email]>=2.10",
+  "pydantic-settings>=2.7",
+  "python-multipart>=0.0.20",
+  "sqlalchemy[asyncio]>=2.0.36",
+  "uvicorn>=0.34",
+]
+
+[dependency-groups]
+dev = ["datamodel-code-generator>=0.26"]

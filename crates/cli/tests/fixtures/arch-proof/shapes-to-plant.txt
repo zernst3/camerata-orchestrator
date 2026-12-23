@@ -4,56 +4,34 @@
 # planted cases each. One line a rule (the shapes it lacks) or an area (how many more it needs).
 # The test compares this list with the keys exactly, so a gap closed must come off it, and the sum
 # of the gaps may only go down.
-ARCH-APP-DATABASE-AGREE-1: plain, behind a helper, split over files, other names, long file
-ARCH-APP-SERVER-AGREE-1: plain, behind a helper, split over files, other names, long file
 ARCH-ATOMIC-UPDATE-1: split over files, across parts, other names, long file
-ARCH-BOUNDED-WORK-1: behind a helper, split over files, across parts, other names, long file
 ARCH-CACHE-REFRESH-1: plain, behind a helper, across parts, other names, long file
 ARCH-CACHE-SCOPE-1: behind a helper, split over files, across parts, other names, long file
-ARCH-CANCEL-ABANDONED-WORK-1: behind a helper, split over files, across parts, other names, long file
 ARCH-CONFIG-CHECKED-AT-START-1: behind a helper, split over files, across parts, other names, long file
 ARCH-DB-CONNECTION-REUSE-1: behind a helper, split over files, across parts, other names, long file
-ARCH-DESTRUCTIVE-MIGRATION-1: behind a helper, split over files, across parts, other names, long file
 ARCH-ERROR-REPORTING-1: behind a helper, split over files, across parts, other names, long file
 ARCH-EXTERNAL-EFFECT-RECORDED-1: plain, behind a helper, split over files, across parts, other names
 ARCH-EXTERNAL-SERVICE-ONE-PLACE-1: plain, behind a helper, across parts, other names, long file
-ARCH-FAILED-CALL-HANDLED-1: behind a helper, split over files, across parts, other names, long file
 ARCH-FILTER-IN-DATABASE-1: behind a helper, split over files, across parts, other names, long file
-ARCH-GENERATED-CODE-1: plain, behind a helper, across parts, other names, long file
-ARCH-GRACEFUL-SHUTDOWN-1: behind a helper, split over files, across parts, other names, long file
+ARCH-GENERATED-CODE-1: plain, behind a helper, long file
+ARCH-GRACEFUL-SHUTDOWN-1: behind a helper, split over files, long file
 ARCH-INSTANCE-STATE-1: plain, split over files, across parts, other names, long file
 ARCH-JOB-SAFE-RERUN-1: behind a helper, split over files, across parts, other names, long file
 ARCH-LOAD-IN-STEPS-1: plain, split over files, across parts, other names, long file
-ARCH-MAIN-PATH-COMPLETE-1: behind a helper, split over files, across parts, other names, long file
 ARCH-MESSAGE-BOTH-ENDS-1: plain, behind a helper, across parts, other names, long file
-ARCH-MISSING-VALUE-1: behind a helper, split over files, across parts, other names, long file
+ARCH-MISSING-VALUE-1: behind a helper, split over files, long file
 ARCH-MULTI-WRITE-ATOMIC-1: plain, behind a helper, split over files, across parts, other names
-ARCH-NO-BLOCKING-IN-ASYNC-1: behind a helper, split over files, across parts, other names, long file
 ARCH-NO-IMPORT-CYCLES-1: behind a helper, split over files, across parts, other names, long file
-ARCH-NO-SURPRISE-MUTATION-1: behind a helper, split over files, across parts, other names, long file
-ARCH-NO-TEST-BRANCH-1: behind a helper, split over files, across parts, other names, long file
-ARCH-OBSERVABILITY-LOG-LEVELS-1: plain, behind a helper, across parts, other names, long file
+ARCH-OBSERVABILITY-LOG-LEVELS-1: plain, behind a helper, long file
 ARCH-OPTIONAL-SERVICE-FAILURE-1: behind a helper, split over files, across parts, other names, long file
-ARCH-OUTBOUND-ADDRESS-CHECKED-1: behind a helper, split over files, across parts, other names, long file
 ARCH-OUTBOUND-TIMEOUT-1: behind a helper, split over files, across parts, other names, long file
 ARCH-PARALLEL-INDEPENDENT-1: behind a helper, split over files, across parts, long file
-ARCH-PATH-STAYS-IN-FOLDER-1: behind a helper, split over files, across parts, other names, long file
-ARCH-PAYMENT-MATCHES-ORDER-1: behind a helper, split over files, across parts, other names, long file
-ARCH-PRIVILEGED-FIELD-WRITE-1: plain, behind a helper, split over files, other names, long file
-ARCH-READ-NEEDED-COLUMNS-1: behind a helper, split over files, across parts, other names, long file
-ARCH-REQUEST-DATA-ISOLATION-1: plain, split over files, across parts, other names, long file
-ARCH-REQUEST-LIMITS-1: behind a helper, split over files, across parts, other names, long file
+ARCH-REQUEST-LIMITS-1: behind a helper, split over files, long file
 ARCH-RETRY-BOUNDED-1: plain, split over files, across parts, other names, long file
-ARCH-SERVER-AUTHZ-1: plain, behind a helper, split over files, across parts, long file
 ARCH-SERVER-ENFORCED-RULES-1: plain, behind a helper, split over files, other names, long file
 ARCH-SLOW-WORK-OUT-OF-REQUEST-1: behind a helper, split over files, across parts, other names, long file
 ARCH-STATUS-TRANSITION-1: behind a helper, split over files, across parts, other names, long file
-ARCH-TYPES-SAY-WHAT-1: plain, behind a helper, across parts, other names, long file
-ARCH-WORKFLOW-ONE-PATH-1: plain, behind a helper, across parts, other names, long file
 UI-DOUBLE-SUBMIT-1: plain, behind a helper, split over files, other names, long file
 UI-ERROR-BOUNDARY-1: behind a helper, split over files, across parts, other names, long file
 UI-OPTIMISTIC-UNDO-1: behind a helper, split over files, across parts, other names, long file
 UI-STALE-RESPONSE-1: behind a helper, split over files, across parts, other names, long file
-area payments: 4 more
-area sign in: 8 more
-area app and server: 7 more

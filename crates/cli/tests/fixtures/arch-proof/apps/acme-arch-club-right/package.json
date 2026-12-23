@@ -1,0 +1,14 @@
+{
+  "name": "acme-arch-club",
+  "private": true,
+  "type": "module",
+  "workspaces": ["apps/*", "packages/*", "services/*"],
+  "scripts": {
+    "dev": "npm run dev --workspaces --if-present",
+    "build": "npm run build --workspaces --if-present",
+    "migrate": "node db/migrate.mjs"
+  },
+  "dependencies": {
+    "pg": "^8.13.1"
+  }
+}

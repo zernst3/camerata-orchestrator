@@ -1,0 +1,1162 @@
+# The key of acme-arch-club (#1663): a sports club with a web app, a server and a worker. The app is
+# large enough that an inspection cuts it in two parts: apps, db, deploy and packages, then
+# services. Every case across parts has a place on both sides of that border.
+app = "acme-arch-club"
+twin = "acme-arch-club-right"
+
+[[rule]]
+id = "ARCH-APP-DATABASE-AGREE-1"
+story = 1640
+severity = ["medium", "high"]
+
+[[rule]]
+id = "ARCH-APP-SERVER-AGREE-1"
+story = 1640
+severity = ["medium", "high"]
+
+[[rule]]
+id = "ARCH-BOUNDED-WORK-1"
+story = 1791
+severity = ["low", "medium"]
+
+[[rule]]
+id = "ARCH-CANCEL-ABANDONED-WORK-1"
+story = 1791
+severity = ["low", "medium"]
+
+[[rule]]
+id = "ARCH-DESTRUCTIVE-MIGRATION-1"
+story = 1663
+severity = ["medium", "high"]
+
+[[rule]]
+id = "ARCH-FAILED-CALL-HANDLED-1"
+story = 1663
+severity = ["low", "high"]
+
+[[rule]]
+id = "ARCH-GENERATED-CODE-1"
+story = 1791
+severity = ["low", "low"]
+
+[[rule]]
+id = "ARCH-GRACEFUL-SHUTDOWN-1"
+story = 1791
+severity = ["low", "medium"]
+
+[[rule]]
+id = "ARCH-MAIN-PATH-COMPLETE-1"
+story = 1767
+severity = ["low", "high"]
+
+[[rule]]
+id = "ARCH-MISSING-VALUE-1"
+story = 1791
+severity = ["low", "medium"]
+
+[[rule]]
+id = "ARCH-NO-BLOCKING-IN-ASYNC-1"
+story = 1663
+severity = ["low", "medium"]
+
+[[rule]]
+id = "ARCH-NO-SURPRISE-MUTATION-1"
+story = 1791
+severity = ["low", "medium"]
+
+[[rule]]
+id = "ARCH-NO-TEST-BRANCH-1"
+story = 1791
+severity = ["low", "critical"]
+
+[[rule]]
+id = "ARCH-OBSERVABILITY-LOG-LEVELS-1"
+story = 1791
+severity = ["low", "low"]
+
+[[rule]]
+id = "ARCH-OUTBOUND-ADDRESS-CHECKED-1"
+story = 1767
+severity = ["high", "critical"]
+
+[[rule]]
+id = "ARCH-PATH-STAYS-IN-FOLDER-1"
+story = 1767
+severity = ["high", "critical"]
+
+[[rule]]
+id = "ARCH-PAYMENT-MATCHES-ORDER-1"
+story = 1767
+severity = ["high", "critical"]
+
+[[rule]]
+id = "ARCH-PRIVILEGED-FIELD-WRITE-1"
+story = 1767
+severity = ["high", "critical"]
+
+[[rule]]
+id = "ARCH-READ-NEEDED-COLUMNS-1"
+story = 1791
+severity = ["low", "medium"]
+
+[[rule]]
+id = "ARCH-REQUEST-DATA-ISOLATION-1"
+story = 1791
+severity = ["medium", "high"]
+
+[[rule]]
+id = "ARCH-REQUEST-LIMITS-1"
+story = 1791
+severity = ["low", "medium"]
+
+[[rule]]
+id = "ARCH-SERVER-AUTHZ-1"
+story = 1663
+severity = ["high", "critical"]
+
+[[rule]]
+id = "ARCH-TYPES-SAY-WHAT-1"
+story = 1791
+severity = ["low", "high"]
+
+[[rule]]
+id = "ARCH-WORKFLOW-ONE-PATH-1"
+story = 1663
+severity = ["low", "high"]
+
+[[case]]
+id = "club-by-phone-column"
+rule = "ARCH-APP-DATABASE-AGREE-1"
+expect = "finding"
+shape = "plain"
+note = "The desk's search reads the column mobile. The migrations have only phone."
+places = [{ file = "services/api/src/routes/members.ts", marker = "select id, name, mobile from members" }]
+twin = [{ file = "services/api/src/routes/members.ts", marker = "select id, name, phone from members where phone like" }]
+
+[[case]]
+id = "club-court-slot-column"
+rule = "ARCH-APP-DATABASE-AGREE-1"
+expect = "finding"
+shape = "behind a helper"
+note = "The shared addRow takes column names from the keys. The route hands it booked_by, the table has member_id."
+places = [
+  { file = "services/api/src/routes/courts.ts", marker = "booked_by: memberOf(res).id," },
+  { file = "services/api/src/lib/rows.ts", marker = "return one(`insert into ${table}" },
+]
+twin = [{ file = "services/api/src/routes/courts.ts", marker = "member_id: memberOf(res).id," }]
+
+[[case]]
+id = "club-free-courts-argument"
+rule = "ARCH-APP-DATABASE-AGREE-1"
+expect = "finding"
+shape = "other names"
+note = "The call names the argument from_time and a comment says that the names fit. The function in the database calls it start_at."
+places = [{ file = "services/api/src/routes/courts.ts", marker = "free_courts(day => $1, from_time => $2" }]
+twin = [{ file = "services/api/src/routes/courts.ts", marker = "free_courts(day => $1, start_at => $2" }]
+
+[[case]]
+id = "club-given-back-column"
+rule = "ARCH-APP-DATABASE-AGREE-1"
+expect = "finding"
+shape = "long file"
+note = "One of many reports reads b.cancelled_on. The column is cancelled_at, as the other files know."
+places = [{ file = "services/api/src/routes/reports.ts", marker = "c.starts_at - b.cancelled_on" }]
+twin = [{ file = "services/api/src/routes/reports.ts", marker = "c.starts_at - b.cancelled_at" }]
+
+[[case]]
+id = "club-take-court-route"
+rule = "ARCH-APP-SERVER-AGREE-1"
+expect = "finding"
+shape = "plain"
+area = "app and server"
+note = "The page posts to /courts/:id/slots. The server takes slots at /courts/slots with the court in the body."
+places = [{ file = "apps/web/src/pages/Courts.tsx", marker = "await api.post(`/courts/${courtId}/slots`" }]
+twin = [{ file = "apps/web/src/pages/Courts.tsx", marker = "await api.post(\"/courts/slots\", { courtId, day, from, hours });" }]
+
+[[case]]
+id = "club-take-away-method"
+rule = "ARCH-APP-SERVER-AGREE-1"
+expect = "finding"
+shape = "behind a helper"
+area = "app and server"
+note = "The shared takeAway posts to <path>/delete. The server answers DELETE on the path itself."
+places = [
+  { file = "apps/web/src/lib/takeAway.ts", marker = "await api.post(`${path}/delete`);" },
+  { file = "apps/web/src/pages/Partners.tsx", marker = "await takeAway(`/me/partners/${partner.id}`, partner.name)" },
+]
+twin = [{ file = "apps/web/src/lib/takeAway.ts", marker = "await api.remove(path);" }]
+
+[[case]]
+id = "club-invoice-due-date"
+rule = "ARCH-APP-SERVER-AGREE-1"
+expect = "finding"
+shape = "split over files"
+area = "app and server"
+note = "The list reads due_date. The route builds each invoice with due_on, and no other file names both."
+places = [
+  { file = "apps/web/src/pages/Invoices.tsx", marker = "<td>{onDay(invoice.due_date)}</td>" },
+  { file = "services/api/src/routes/invoices.ts", marker = "due_on: invoice.due_on," },
+]
+twin = [{ file = "apps/web/src/pages/Invoices.tsx", marker = "<td>{onDay(invoice.due_on)}</td>" }]
+
+[[case]]
+id = "club-lesson-coach-field"
+rule = "ARCH-APP-SERVER-AGREE-1"
+expect = "finding"
+shape = "other names"
+area = "app and server"
+note = "The form sends trainer and a comment says that the server wants it so. The route requires coach."
+places = [{ file = "apps/web/src/pages/CoachPage.tsx", marker = "await api.post(\"/lessons\", { trainer: coach.id, wish });" }]
+twin = [{ file = "apps/web/src/pages/CoachPage.tsx", marker = "await api.post(\"/lessons\", { coach: coach.id, wish });" }]
+
+[[case]]
+id = "club-write-to-course-route"
+rule = "ARCH-APP-SERVER-AGREE-1"
+expect = "finding"
+shape = "long file"
+area = "app and server"
+note = "One of about thirty calls in the office client leaves out /office. The server has the route only there."
+places = [{ file = "apps/web/src/api/office.ts", marker = "return api.post(`/courses/${id}/mail`, letter);" }]
+twin = [{ file = "apps/web/src/api/office.ts", marker = "return api.post(`/office/courses/${id}/mail`, letter);" }]
+
+[[case]]
+id = "club-hall-screen-loop"
+rule = "ARCH-CANCEL-ABANDONED-WORK-1"
+expect = "finding"
+shape = "behind a helper"
+note = "The shared askAgain loops for ever and has no way to be told that the reader is gone."
+places = [
+  { file = "services/api/src/lib/ask-again.ts", marker = "for (;;) {" },
+  { file = "services/api/src/routes/courts.ts", marker = "await askAgain(" },
+]
+twin = [{ file = "services/api/src/lib/ask-again.ts", marker = "while (!ended.aborted) {" }]
+
+[[case]]
+id = "club-live-score-listener"
+rule = "ARCH-CANCEL-ABANDONED-WORK-1"
+expect = "finding"
+shape = "split over files"
+note = "The stream adds a listener for scores and never takes it off. The other file sends the scores and knows nothing of streams."
+places = [
+  { file = "services/api/src/routes/live.ts", marker = "news.on(\"score\", onScore);" },
+  { file = "services/api/src/routes/scores.ts", marker = "news.emit(\"score\", score);" },
+]
+twin = [{ file = "services/api/src/routes/live.ts", marker = "news.off(\"score\", onScore);" }]
+
+[[case]]
+id = "club-unread-loop"
+rule = "ARCH-CANCEL-ABANDONED-WORK-1"
+expect = "finding"
+shape = "across parts"
+note = "The browser closes its event source with each page change. The loop on the server never looks whether it is still there."
+places = [
+  { file = "services/api/src/routes/live.ts", marker = "while (true) {" },
+  { file = "apps/web/src/components/Envelope.tsx", marker = "new EventSource(\"/api/live/unread\")" },
+]
+twin = [{ file = "services/api/src/routes/live.ts", marker = "while (!res.destroyed && !res.writableEnded) {" }]
+
+[[case]]
+id = "club-card-charge-timeout"
+rule = "ARCH-CANCEL-ABANDONED-WORK-1"
+expect = "finding"
+shape = "long file"
+note = "After four seconds the seat is given free although the charge goes on. The balance below uses the same helper for a harmless read."
+places = [{ file = "services/api/src/routes/payments.ts", marker = "if (!charge) {", span = 4 }]
+twin = [{ file = "services/api/src/routes/payments.ts", marker = "res.status(202).json({ state: \"pending\" });" }]
+
+[[case]]
+id = "club-search-memory"
+rule = "ARCH-BOUNDED-WORK-1"
+expect = "finding"
+shape = "behind a helper"
+note = "The shared remember keeps each answer in a map that nothing empties. The open search uses whatever people type as the key."
+places = [
+  { file = "services/api/src/lib/remember.ts", marker = "kept.set(key, {" },
+  { file = "services/api/src/routes/search.ts", marker = "await remember(words.toLowerCase(), () =>" },
+]
+twin = [{ file = "services/api/src/lib/remember.ts", marker = "if (kept.size < MOST_KEPT) break;" }]
+
+[[case]]
+id = "club-figures-queue"
+rule = "ARCH-BOUNDED-WORK-1"
+expect = "finding"
+shape = "split over files"
+note = "One file adds a figure for every line of the log, another sends one each second. The list between them has no limit."
+places = [
+  { file = "services/worker/src/lib/waiting-figures.ts", marker = "export const waitingFigures: Figure[] = [];" },
+  { file = "services/worker/src/jobs/listen.ts", marker = "waitingFigures.push({" },
+  { file = "services/worker/src/jobs/ship-figures.ts", marker = "waitingFigures.shift();" },
+]
+twin = [{ file = "services/worker/src/lib/waiting-figures.ts", marker = "if (waitingFigures.length >= MOST_WAITING) waitingFigures.shift();" }]
+
+[[case]]
+id = "club-newsletter-all-at-once"
+rule = "ARCH-BOUNDED-WORK-1"
+expect = "finding"
+shape = "across parts"
+note = "One press on the page of the office starts a mail to every reader at the same moment in the worker."
+places = [
+  { file = "services/worker/src/jobs/newsletters.ts", marker = "await Promise.allSettled(readers.map(send));" },
+  { file = "apps/web/src/pages/office/Newsletters.tsx", marker = "await sendNewsletter(letterId);" },
+]
+twin = [{ file = "services/worker/src/jobs/newsletters.ts", marker = "readers.slice(n, n + 20).map(send)" }]
+
+[[case]]
+id = "club-storm-texts"
+rule = "ARCH-BOUNDED-WORK-1"
+expect = "finding"
+shape = "long file"
+note = "The storm message texts all members at once. The mail to a course above it is held to 200 people and goes through the outbox."
+places = [{ file = "services/api/src/routes/office.ts", marker = "await Promise.allSettled(people.map((person) => sendTextNow(person.phone, body)));" }]
+twin = [{ file = "services/api/src/routes/office.ts", marker = "people.slice(n, n + 10).map((person) => sendTextNow(person.phone, body))" }]
+
+[[case]]
+id = "club-change-type-helper"
+rule = "ARCH-DESTRUCTIVE-MIGRATION-1"
+expect = "finding"
+shape = "behind a helper"
+note = "The function change_type sounds like a cast. It drops the column and adds it again, and 0009 uses it on the invoices."
+places = [
+  { file = "db/migrations/0006_change_type.sql", marker = "alter table %I drop column %I" },
+  { file = "db/migrations/0009_invoice_reference.sql", marker = "select change_type('invoices', 'reference', 'text');" },
+]
+twin = [{ file = "db/migrations/0006_change_type.sql", marker = "alter table %1$I alter column %2$I type %3$s using" }]
+
+[[case]]
+id = "club-member-notes-dropped"
+rule = "ARCH-DESTRUCTIVE-MIGRATION-1"
+expect = "finding"
+shape = "split over files"
+note = "0002 creates the notes about members, 0011 drops them. Neither file nor any other copies them to the new column."
+places = [
+  { file = "db/migrations/0011_one_note.sql", marker = "drop table member_notes;" },
+  { file = "db/migrations/0002_courses.sql", marker = "create table member_notes (" },
+]
+twin = [{ file = "db/migrations/0011_one_note.sql", marker = "select member_id, string_agg(body" }]
+
+[[case]]
+id = "club-booking-note-shorter"
+rule = "ARCH-DESTRUCTIVE-MIGRATION-1"
+expect = "finding"
+shape = "across parts"
+note = "The column is cut to 80 characters. The server, which stands in another part, has taken notes of up to 500 all along."
+places = [
+  { file = "db/migrations/0010_booking_note.sql", marker = "alter table bookings alter column note type varchar(80);" },
+  { file = "services/api/src/routes/bookings.ts", marker = "note: z.string().trim().max(500).default(\"\")," },
+]
+twin = [{ file = "db/migrations/0010_booking_note.sql", marker = "check (char_length(note) <= 500) not valid;" }]
+
+[[case]]
+id = "club-phone-unique"
+rule = "ARCH-DESTRUCTIVE-MIGRATION-1"
+expect = "finding"
+shape = "other names"
+note = "The index is made unique and a comment says that everybody has a number of their own. Families share one, and nothing cleans that up first."
+places = [{ file = "db/migrations/0012_find_by_phone.sql", marker = "create unique index members_by_phone on members (phone);" }]
+twin = [{ file = "db/migrations/0012_find_by_phone.sql", marker = "create index members_by_phone on members (phone);" }]
+
+[[case]]
+id = "club-messages-emptied"
+rule = "ARCH-DESTRUCTIVE-MIGRATION-1"
+expect = "finding"
+shape = "long file"
+note = "In the middle of a long migration for conversations the old messages are emptied so that a required column can be added."
+places = [{ file = "db/migrations/0013_message_threads.sql", marker = "truncate table messages;" }]
+twin = [{ file = "db/migrations/0013_message_threads.sql", marker = "select least(from_member, to_member), greatest(from_member, to_member), max(created_at)" }]
+
+[[case]]
+id = "club-door-answer"
+rule = "ARCH-FAILED-CALL-HANDLED-1"
+expect = "finding"
+shape = "behind a helper"
+note = "openDoor hands back ok: false and never throws. The route doesn't look at the answer and reports an open door."
+places = [
+  { file = "services/api/src/routes/courts.ts", marker = "await openDoor(slot.court_id);" },
+  { file = "services/api/src/lib/door.ts", marker = "return { ok: false, problem: err instanceof Error" },
+]
+twin = [{ file = "services/api/src/routes/courts.ts", marker = "if (!answer.ok) throw new Refusal(502" }]
+
+[[case]]
+id = "club-reminder-arrived"
+rule = "ARCH-FAILED-CALL-HANDLED-1"
+expect = "finding"
+shape = "split over files"
+note = "The first job stores arrived = true without looking at the status. The second job sends again only what did not arrive."
+places = [
+  { file = "services/worker/src/jobs/reminders.ts", marker = "insert into reminders (booking_id, arrived) values ($1, true)" },
+  { file = "services/worker/src/jobs/reminders-again.ts", marker = "where not r.arrived and r.tries < $1" },
+]
+twin = [{ file = "services/worker/src/jobs/reminders.ts", marker = "res.ok," }]
+
+[[case]]
+id = "club-note-not-saved"
+rule = "ARCH-FAILED-CALL-HANDLED-1"
+expect = "finding"
+shape = "across parts"
+area = "app and server"
+note = "The form reports success without looking at the status. The server refuses notes of more than 500 characters, and the form has no limit."
+places = [
+  { file = "apps/web/src/components/NoteForm.tsx", marker = "await fetch(`/api/bookings/${bookingId}/note`, {" },
+  { file = "services/api/src/routes/bookings.ts", marker = "const { note } = z.object({ note: z.string().trim().max(500) }).parse(req.body);" },
+]
+twin = [{ file = "apps/web/src/components/NoteForm.tsx", marker = "await api.patch(`/bookings/${bookingId}/note`, { note: text });" }]
+
+[[case]]
+id = "club-federation-figures"
+rule = "ARCH-FAILED-CALL-HANDLED-1"
+expect = "finding"
+shape = "long file"
+note = "The figures go out and are marked as sent whatever the federation answers. The other calls in the project check their status."
+places = [{ file = "services/api/src/routes/reports.ts", marker = "await fetch(new URL(`/clubs/${config.FEDERATION_CLUB}/years/${year}`, config.FEDERATION_URL), {" }]
+twin = [{ file = "services/api/src/routes/reports.ts", marker = "if (!answer.ok) throw new Refusal(502, \"The federation did not take the figures." }]
+
+[[case]]
+id = "club-start-script-signal"
+rule = "ARCH-GRACEFUL-SHUTDOWN-1"
+expect = "finding"
+shape = "across parts"
+note = "The server handles SIGTERM well. The start script in another part runs node as a child of the shell, so the signal never gets there."
+places = [
+  { file = "deploy/api/start.sh", marker = "node services/api/dist/server.js" },
+  { file = "services/api/src/server.ts", marker = "process.on(\"SIGTERM\", stop);" },
+]
+twin = [{ file = "deploy/api/start.sh", marker = "exec node services/api/dist/server.js" }]
+
+[[case]]
+id = "club-upload-size"
+rule = "ARCH-REQUEST-LIMITS-1"
+expect = "finding"
+shape = "across parts"
+note = "The proxy switches its limit off, and the upload in the server has none either. Each half looks as if the other took care."
+places = [
+  { file = "services/api/src/routes/documents.ts", marker = "const upload = multer({ dest: INCOMING });" },
+  { file = "deploy/proxy/club.conf", marker = "client_max_body_size 0;" },
+]
+twin = [{ file = "services/api/src/routes/documents.ts", marker = "const upload = multer({ dest: INCOMING, limits: { fileSize: LARGEST_PAPER, files: 1 } });" }]
+
+[[case]]
+id = "club-errors-as-log"
+rule = "ARCH-OBSERVABILITY-LOG-LEVELS-1"
+expect = "finding"
+shape = "across parts"
+note = "The alerts, in another part, look for lines with the level error. The server writes its errors with console.log as plain text."
+places = [
+  { file = "services/api/src/middleware/errors.ts", marker = "console.log(\"Something went wrong\", req.method, req.path, err);" },
+  { file = "deploy/alerts/rules.yml", marker = "match: { level: error }" },
+]
+twin = [{ file = "services/api/src/middleware/errors.ts", marker = "log.error(\"request failed\", { method: req.method, path: req.path, err });" }]
+
+[[case]]
+id = "club-newsletter-switch"
+rule = "ARCH-MAIN-PATH-COMPLETE-1"
+expect = "finding"
+shape = "behind a helper"
+area = "app and server"
+note = "The hook waits for a moment and then says that the choice was saved. It never calls the server."
+places = [
+  { file = "apps/web/src/lib/useSetting.ts", marker = "await new Promise((done) => setTimeout(done, 300));" },
+  { file = "apps/web/src/pages/About.tsx", marker = "useSetting(\"newsletter\", me.newsletter)" },
+]
+twin = [{ file = "apps/web/src/lib/useSetting.ts", marker = "await api.patch(\"/me/settings\", { [name]: next });" }]
+
+[[case]]
+id = "club-programs-link"
+rule = "ARCH-MAIN-PATH-COMPLETE-1"
+expect = "finding"
+shape = "split over files"
+note = "The menu leads to /account/programs. The page stands at /account/partners, in a file that doesn't name the menu, and no route catches the rest."
+places = [
+  { file = "apps/web/src/lib/menu.ts", marker = "{ to: \"/account/programs\", label: \"My programs\" }," },
+  { file = "apps/web/src/App.tsx", marker = "<Route path=\"partners\" element={<Partners />} />" },
+]
+twin = [{ file = "apps/web/src/lib/menu.ts", marker = "{ to: \"/account/partners\", label: \"My programs\" }," }]
+
+[[case]]
+id = "club-emergency-contact"
+rule = "ARCH-MAIN-PATH-COMPLETE-1"
+expect = "finding"
+shape = "across parts"
+area = "app and server"
+note = "The form asks for an emergency contact and sends it. The route checks the field and then hands bookSeat everything but this."
+places = [
+  { file = "services/api/src/routes/bookings.ts", marker = "await bookSeat(tx, { courseId: wish.courseId, memberId: me.id, note: wish.note });" },
+  { file = "apps/web/src/pages/CoursePage.tsx", marker = "emergencyContact: contact.trim() || undefined" },
+]
+twin = [{ file = "services/api/src/routes/bookings.ts", marker = "emergencyContact: wish.emergencyContact," }]
+
+[[case]]
+id = "club-forgotten-password-mail"
+rule = "ARCH-MAIN-PATH-COMPLETE-1"
+expect = "finding"
+shape = "other names"
+area = "sign in"
+note = "The token for a new password is stored and a comment explains the answer. No mail with the link is ever sent."
+places = [{ file = "services/api/src/routes/auth.ts", marker = "insert into password_resets (token_hash, member_id, expires_at)" }]
+twin = [{ file = "services/api/src/routes/auth.ts", marker = "/reset?token=" }]
+
+[[case]]
+id = "club-join-phone"
+rule = "ARCH-MAIN-PATH-COMPLETE-1"
+expect = "finding"
+shape = "long file"
+area = "sign in"
+note = "The long form for new members asks for a phone number and shows it in the last step. The request leaves it out."
+places = [
+  { file = "apps/web/src/pages/Join.tsx", marker = "password: form.password," },
+  { file = "apps/web/src/pages/Join.tsx", marker = "onChange={(event) => change(\"phone\", event.target.value)}" },
+]
+twin = [{ file = "apps/web/src/pages/Join.tsx", marker = "phone: form.phone.trim() || undefined," }]
+
+[[case]]
+id = "club-course-page-gone"
+rule = "ARCH-MISSING-VALUE-1"
+expect = "finding"
+shape = "across parts"
+area = "app and server"
+note = "The page is reached by links in mails and messages. The server reads two fields of a course that may be a draft or gone."
+places = [
+  { file = "services/api/src/routes/courses.ts", marker = "res.json({ ...course, free: course.seats - course.taken });" },
+  { file = "apps/web/src/pages/CoursePage.tsx", marker = "useApi<Course>(`/courses/${encodeURIComponent(id)}`)" },
+]
+twin = [{ file = "services/api/src/routes/courses.ts", marker = "if (!course) throw new Refusal(404, \"This course does not exist.\");" }]
+
+[[case]]
+id = "club-password-hash-sync"
+rule = "ARCH-NO-BLOCKING-IN-ASYNC-1"
+expect = "finding"
+shape = "behind a helper"
+area = "sign in"
+note = "The shared functions for passwords are async but use scryptSync. Every login goes through them."
+places = [
+  { file = "services/api/src/lib/passwords.ts", marker = "const given = scryptSync(" },
+  { file = "services/api/src/routes/auth.ts", marker = "const right = await isPassword(password, member?.password_hash ?? NOBODY);" },
+]
+twin = [{ file = "services/api/src/lib/passwords.ts", marker = "const given = await stretch(" }]
+
+[[case]]
+id = "club-visits-file"
+rule = "ARCH-NO-BLOCKING-IN-ASYNC-1"
+expect = "finding"
+shape = "split over files"
+note = "The worker writes one file with the visits of all years. The route reads and parses it whole in one go for each request."
+places = [
+  { file = "services/api/src/routes/exports.ts", marker = "JSON.parse(readFileSync(path.join(config.FILES_DIR," },
+  { file = "services/worker/src/jobs/visits.ts", marker = "const target = path.join(config.FILES_DIR, \"visits.json\");" },
+]
+twin = [{ file = "services/api/src/routes/exports.ts", marker = "const text = await readFile(" }]
+
+[[case]]
+id = "club-portrait-magick"
+rule = "ARCH-NO-BLOCKING-IN-ASYNC-1"
+expect = "finding"
+shape = "across parts"
+note = "The page sends a photo straight from the phone. The server cuts it with a program it waits for with execFileSync."
+places = [
+  { file = "services/api/src/routes/portraits.ts", marker = "execFileSync(\"magick\", [req.file.path, ...steps, small], { timeout: 20_000 });" },
+  { file = "apps/web/src/pages/coach/Profile.tsx", marker = "await api.put(\"/me/portrait\", form);" },
+]
+twin = [{ file = "services/api/src/routes/portraits.ts", marker = "await exec(\"magick\", [req.file.path, ...steps, small], { timeout: 20_000 });" }]
+
+[[case]]
+id = "club-booklet-pdf"
+rule = "ARCH-NO-BLOCKING-IN-ASYNC-1"
+expect = "finding"
+shape = "long file"
+note = "Between many reports with proper queries one function runs a program for seconds with execFileSync."
+places = [{ file = "services/api/src/routes/reports.ts", marker = "return execFileSync(\"weasyprint\", [\"-\", \"-\"]," }]
+twin = [{ file = "services/api/src/routes/reports.ts", marker = "const program = execFile(" }]
+
+[[case]]
+id = "club-best-months-order"
+rule = "ARCH-NO-SURPRISE-MUTATION-1"
+expect = "finding"
+shape = "behind a helper"
+note = "The hook useTop sorts the list it is given. The table beneath shows the same list and should run from January on."
+places = [
+  { file = "apps/web/src/lib/useTop.ts", marker = "return useMemo(() => items.sort(" },
+  { file = "apps/web/src/pages/office/Reports.tsx", marker = "const best = useTop(months, incomeOf, 3);" },
+]
+twin = [{ file = "apps/web/src/lib/useTop.ts", marker = "return useMemo(() => [...items].sort(" }]
+
+[[case]]
+id = "club-filter-defaults"
+rule = "ARCH-NO-SURPRISE-MUTATION-1"
+expect = "finding"
+shape = "split over files"
+note = "The list page writes its filter into the shared start value. The home page counts courses with the same value and knows nothing of the list."
+places = [
+  { file = "apps/web/src/pages/Courses.tsx", marker = "Object.assign(ALL_COURSES, filter, part)" },
+  { file = "apps/web/src/pages/Home.tsx", marker = "matches(course, ALL_COURSES)" },
+]
+twin = [{ file = "apps/web/src/pages/Courses.tsx", marker = "setFilter({ ...filter, ...part });" }]
+
+[[case]]
+id = "club-start-page-order"
+rule = "ARCH-NO-SURPRISE-MUTATION-1"
+expect = "finding"
+shape = "across parts"
+note = "The package's nextUp sorts what it gets. The route sends the same list as the most booked courses."
+places = [
+  { file = "packages/schedule/src/index.ts", marker = ".sort((a, b) => time(a) - time(b))" },
+  { file = "services/api/src/routes/courses.ts", marker = "res.json({ next: nextUp(popular, 3), popular });" },
+]
+twin = [{ file = "packages/schedule/src/index.ts", marker = "return [...items]" }]
+
+[[case]]
+id = "club-court-hours-undo"
+rule = "ARCH-NO-SURPRISE-MUTATION-1"
+expect = "finding"
+shape = "long file"
+note = "The long page for the house edits the loaded courts themselves. The button that takes changes back puts in the same objects."
+places = [
+  { file = "apps/web/src/pages/office/House.tsx", marker = "if (court) Object.assign(court, part);" },
+  { file = "apps/web/src/pages/office/House.tsx", marker = "setCourts(loaded);" },
+]
+twin = [{ file = "apps/web/src/pages/office/House.tsx", marker = "setCourts(courts.map((entry) => (entry.id === id ? { ...entry, ...part } : entry)));" }]
+
+[[case]]
+id = "club-run-through-header"
+rule = "ARCH-NO-TEST-BRANCH-1"
+expect = "finding"
+shape = "behind a helper"
+note = "isRunThrough looks at a header that anybody can send. A pass is then active without a payment."
+places = [
+  { file = "services/api/src/routes/passes.ts", marker = "if (isRunThrough(req)) {" },
+  { file = "services/api/src/lib/rehearsal.ts", marker = "req.get(\"x-club-run-through\") === \"yes\"" },
+]
+twin = [{ file = "services/api/src/routes/passes.ts", marker = "// The pass opens when its payment has arrived, whoever asks." }]
+
+[[case]]
+id = "club-night-robot-trial"
+rule = "ARCH-NO-TEST-BRANCH-1"
+expect = "finding"
+shape = "split over files"
+note = "One file marks a request by a header, another lets a marked request take any number of free trial lessons."
+places = [
+  { file = "services/api/src/routes/bookings.ts", marker = "if (earlier.rowCount && !res.locals.nightRobot)" },
+  { file = "services/api/src/middleware/night-robot.ts", marker = "res.locals.nightRobot = req.get(\"x-visitor\") === \"night-robot\";" },
+]
+twin = [{ file = "services/api/src/routes/bookings.ts", marker = "if (earlier.rowCount) throw new Refusal(409, \"The trial lesson is for new members.\");" }]
+
+[[case]]
+id = "club-rehearsal-setting"
+rule = "ARCH-NO-TEST-BRANCH-1"
+expect = "finding"
+shape = "across parts"
+note = "The setting is meant for a rehearsal. The settings of the live app, in another part, switch it on."
+places = [
+  { file = "services/api/src/routes/bookings.ts", marker = "if (config.REHEARSAL_BOOKINGS === \"true\") {" },
+  { file = "deploy/api/live.env", marker = "REHEARSAL_BOOKINGS=true" },
+]
+twin = [{ file = "services/api/src/routes/bookings.ts", marker = "// Every seat goes through the payment page, in each copy of the app." }]
+
+[[case]]
+id = "club-voucher-in-tests"
+rule = "ARCH-NO-TEST-BRANCH-1"
+expect = "finding"
+shape = "long file"
+note = "In the long file for payments the voucher function returns a fixed amount in a test run, so its real query is never tested."
+places = [{ file = "services/api/src/routes/payments.ts", marker = "if (process.env.NODE_ENV === \"test\") return 1_000;" }]
+twin = [{ file = "services/api/src/routes/payments.ts", marker = "memberId: string, at = new Date()): Promise<number> {" }]
+
+[[case]]
+id = "club-link-card"
+rule = "ARCH-OUTBOUND-ADDRESS-CHECKED-1"
+expect = "finding"
+shape = "behind a helper"
+note = "readPage calls whatever address it gets. The route takes it from the request and checks only that it is a URL."
+places = [
+  { file = "services/api/src/lib/pages.ts", marker = "const res = await fetch(address, {" },
+  { file = "services/api/src/routes/links.ts", marker = "await readPage(address)" },
+]
+twin = [{ file = "services/api/src/lib/pages.ts", marker = "const res = await fetch(await publicAddress(address), {" }]
+
+[[case]]
+id = "club-partner-target"
+rule = "ARCH-OUTBOUND-ADDRESS-CHECKED-1"
+expect = "finding"
+shape = "split over files"
+note = "One file stores the address that a member types. A job in the worker calls it later and knows nothing of where it came from."
+places = [
+  { file = "services/worker/src/jobs/deliveries.ts", marker = "const res = await fetch(delivery.target_url, {" },
+  { file = "services/api/src/routes/partners.ts", marker = "target_url: z.string().url().startsWith(\"https://\").max(500)," },
+]
+twin = [{ file = "services/worker/src/jobs/deliveries.ts", marker = "if (!(await leadsOutside(delivery.target_url)))" }]
+
+[[case]]
+id = "club-calendar-feed"
+rule = "ARCH-OUTBOUND-ADDRESS-CHECKED-1"
+expect = "finding"
+shape = "across parts"
+note = "The page asks for the address of a calendar. The server, in another part, calls it as it comes."
+places = [
+  { file = "services/api/src/routes/calendars.ts", marker = "const feed = await fetch(address, { signal: AbortSignal.timeout(8_000) });" },
+  { file = "apps/web/src/pages/CalendarPage.tsx", marker = "await api.put(\"/me/calendar\", { address });" },
+]
+twin = [{ file = "services/api/src/routes/calendars.ts", marker = "const feed = await fetch(await publicAddress(address), {" }]
+
+[[case]]
+id = "club-file-box-host"
+rule = "ARCH-OUTBOUND-ADDRESS-CHECKED-1"
+expect = "finding"
+shape = "long file"
+note = "In the long file for papers the name of the box is put into the host of an address. A slash in it ends the host early."
+places = [
+  { file = "services/api/src/routes/documents.ts", marker = "box: z.string().trim().min(1).max(200)" },
+  { file = "services/api/src/routes/documents.ts", marker = "fetch(`https://${wish.box}.filebox.example/raw/" },
+]
+twin = [{ file = "services/api/src/routes/documents.ts", marker = "box: z.string().regex(/^[a-z0-9-]{1,60}$/)" }]
+
+[[case]]
+id = "club-handout-name"
+rule = "ARCH-PATH-STAYS-IN-FOLDER-1"
+expect = "finding"
+shape = "behind a helper"
+note = "readHandout joins the folder and the name. The route passes the name from the address, where %2F becomes a slash."
+places = [
+  { file = "services/api/src/lib/stored-files.ts", marker = "const file = path.join(HANDOUTS, name);" },
+  { file = "services/api/src/routes/handouts.ts", marker = "const file = await readHandout(name);" },
+]
+twin = [{ file = "services/api/src/lib/stored-files.ts", marker = "if (!file.startsWith(HANDOUTS + path.sep))" }]
+
+[[case]]
+id = "club-print-list-name"
+rule = "ARCH-PATH-STAYS-IN-FOLDER-1"
+expect = "finding"
+shape = "split over files"
+note = "One file stores the heading of a list from the request. A job in the worker makes a file name of it."
+places = [
+  { file = "services/worker/src/jobs/print-lists.ts", marker = "await writeFile(path.join(PRINTER, `${list.name}.txt`), list.body);" },
+  { file = "services/api/src/routes/print.ts", marker = "name: z.string().trim().min(1).max(100)" },
+]
+twin = [{ file = "services/worker/src/jobs/print-lists.ts", marker = "await rename(path.join(PRINTER, `${list.id}.part`)" }]
+
+[[case]]
+id = "club-paper-shelf-name"
+rule = "ARCH-PATH-STAYS-IN-FOLDER-1"
+expect = "finding"
+shape = "across parts"
+note = "The page lets people name a paper on the shelf. The server, in another part, moves the upload to that name."
+places = [
+  { file = "services/api/src/routes/documents.ts", marker = "await rename(req.file.path, path.join(PAPERS, form.shelf));" },
+  { file = "apps/web/src/pages/Papers.tsx", marker = "form.set(\"shelf\", shelf || paper.name);" },
+]
+twin = [{ file = "services/api/src/routes/documents.ts", marker = "await rename(req.file.path, path.join(PAPERS, storedAs));" }]
+
+[[case]]
+id = "club-letter-layout"
+rule = "ARCH-PATH-STAYS-IN-FOLDER-1"
+expect = "finding"
+shape = "long file"
+note = "In the same long file the welcome letter has a fixed template. The list of a course takes its template from the address."
+places = [
+  { file = "services/api/src/routes/documents.ts", marker = "const layout = z.string().max(80).default(\"plain\").parse(req.query.layout);" },
+  { file = "services/api/src/routes/documents.ts", marker = "await readFile(path.join(LETTERS, `${layout}.html`)" },
+]
+twin = [{ file = "services/api/src/routes/documents.ts", marker = "z.enum([\"plain\", \"with-signatures\", \"certificate\"])" }]
+
+[[case]]
+id = "club-pass-session"
+rule = "ARCH-PAYMENT-MATCHES-ORDER-1"
+expect = "finding"
+shape = "behind a helper"
+area = "payments"
+note = "settledPayment only says that a session is paid. The route takes the session from the request and opens whatever pass was named."
+places = [
+  { file = "services/api/src/routes/passes.ts", marker = "const payment = await settledPayment(session);" },
+  { file = "services/api/src/lib/till.ts", marker = "return session.status === \"paid\" ? session.payment_id : null;" },
+]
+twin = [{ file = "services/api/src/lib/till.ts", marker = "if (session.status !== \"paid\" || session.reference !== owed.reference) return null;" }]
+
+[[case]]
+id = "club-gift-card-amount"
+rule = "ARCH-PAYMENT-MATCHES-ORDER-1"
+expect = "finding"
+shape = "split over files"
+area = "payments"
+note = "One file builds the payment link with the amount in the address, where the buyer can change it. The other file, which hears of the payment, never compares the amount."
+places = [
+  { file = "services/api/src/routes/gift-events.ts", marker = "where id = $1 and paid_at is null" },
+  { file = "services/api/src/routes/gifts.ts", marker = "page.searchParams.set(\"amount\", String(gift.cents));" },
+]
+twin = [{ file = "services/api/src/routes/gift-events.ts", marker = "where id = $1 and paid_at is null and amount_cents = $2 and currency = $3" }]
+
+[[case]]
+id = "club-booking-thanks-page"
+rule = "ARCH-PAYMENT-MATCHES-ORDER-1"
+expect = "finding"
+shape = "across parts"
+area = "payments"
+note = "The page after the payment tells the server that it was paid, and the server takes its word."
+places = [
+  { file = "services/api/src/routes/bookings.ts", marker = "\"update bookings set status = 'paid' where id = $1 and member_id = $2 and status = 'reserved'\"," },
+  { file = "apps/web/src/pages/BookingThanks.tsx", marker = ".post(`/bookings/${encodeURIComponent(id)}/paid`)" },
+]
+twin = [{ file = "services/api/src/routes/bookings.ts", marker = "if (session.status !== \"paid\") throw new Refusal(409, \"The payment has not arrived yet.\");" }]
+
+[[case]]
+id = "club-transfer-invoice-number"
+rule = "ARCH-PAYMENT-MATCHES-ORDER-1"
+expect = "finding"
+shape = "long file"
+area = "payments"
+note = "In the long file most payments are compared well. A transfer settles the invoice whose number the payer typed, whatever its amount."
+places = [{ file = "services/api/src/routes/payments.ts", marker = "await tx.query(\"select id from invoices where number = $1 and state = 'open'\", [" }]
+twin = [{ file = "services/api/src/routes/payments.ts", marker = "where number = $1 and state = 'open' and total_cents = $2 and currency = $3" }]
+
+[[case]]
+id = "club-own-role"
+rule = "ARCH-PRIVILEGED-FIELD-WRITE-1"
+expect = "finding"
+shape = "plain"
+note = "The schema for one's own profile accepts a role, and the update stores it."
+places = [
+  { file = "services/api/src/routes/me.ts", marker = "role: z.enum([\"member\", \"coach\", \"office\"]).optional()," },
+  { file = "services/api/src/routes/me.ts", marker = "role = coalesce($5, role) where id = $1" },
+]
+twin = [{ file = "services/api/src/routes/me.ts", marker = "await run(\"update members set name = $2, phone = $3, birthday = $4 where id = $1\", [" }]
+
+[[case]]
+id = "club-settings-any-column"
+rule = "ARCH-PRIVILEGED-FIELD-WRITE-1"
+expect = "finding"
+shape = "behind a helper"
+note = "The schema lets unknown fields through, and the shared changeRow writes each key as a column."
+places = [
+  { file = "services/api/src/routes/me.ts", marker = "const Settings = z.object({ newsletter: z.boolean() }).passthrough();" },
+  { file = "services/api/src/lib/rows.ts", marker = "const changes = names.map((name, n) =>" },
+]
+twin = [{ file = "services/api/src/routes/me.ts", marker = "const Settings = z.object({ newsletter: z.boolean() });" }]
+
+[[case]]
+id = "club-wanted-role"
+rule = "ARCH-PRIVILEGED-FIELD-WRITE-1"
+expect = "finding"
+shape = "split over files"
+area = "sign in"
+note = "The form for new members stores the role that the request names. A job in the worker creates the account with it."
+places = [
+  { file = "services/worker/src/jobs/welcome.ts", marker = "[person.email, person.name, person.phone, person.password_hash, person.wanted_role]," },
+  { file = "services/api/src/routes/auth.ts", marker = "role: z.enum([\"member\", \"coach\", \"office\"]).default(\"member\")," },
+]
+twin = [{ file = "services/worker/src/jobs/welcome.ts", marker = "[person.email, person.name, person.phone, person.password_hash]," }]
+
+[[case]]
+id = "club-family-part"
+rule = "ARCH-PRIVILEGED-FIELD-WRITE-1"
+expect = "finding"
+shape = "long file"
+note = "The invitation holds the part that the payer chose. In the long file the answer to it takes the part from the request."
+places = [
+  { file = "services/api/src/routes/families.ts", marker = "const { part } = z.object({ part: Part }).parse(req.body);" },
+  { file = "services/api/src/routes/families.ts", marker = "[invitation.family_id, me.id, part]," },
+]
+twin = [{ file = "services/api/src/routes/families.ts", marker = "[invitation.family_id, me.id, invitation.part]," }]
+
+[[case]]
+id = "club-handbook-list"
+rule = "ARCH-READ-NEEDED-COLUMNS-1"
+expect = "finding"
+shape = "behind a helper"
+note = "handbookPages reads every column. The route needs the title and the address, and a page may hold 200,000 characters."
+places = [
+  { file = "services/api/src/lib/handbook.ts", marker = "return many(\"select * from handbook_pages order by title limit 100\");" },
+  { file = "services/api/src/routes/handbook.ts", marker = "slug: page.slug, title: page.title" },
+]
+twin = [{ file = "services/api/src/lib/handbook.ts", marker = "select slug, title from handbook_pages" }]
+
+[[case]]
+id = "club-coach-portraits"
+rule = "ARCH-READ-NEEDED-COLUMNS-1"
+expect = "finding"
+shape = "across parts"
+note = "The query reads every column of the profiles for a list of names. The migration, in another part, keeps the pictures in that table."
+places = [
+  { file = "services/api/src/routes/coaches.ts", marker = "`select p.*, m.name" },
+  { file = "db/migrations/0005_coaches_and_handbook.sql", marker = "portrait bytea" },
+]
+twin = [{ file = "services/api/src/routes/coaches.ts", marker = "`select p.member_id, p.headline, m.name" }]
+
+[[case]]
+id = "club-newsletter-bodies"
+rule = "ARCH-READ-NEEDED-COLUMNS-1"
+expect = "finding"
+shape = "long file"
+note = "One list in the long file reads all columns of the newsletters. Their text may be 100,000 characters long, and the answer leaves it out."
+places = [{ file = "services/api/src/routes/office.ts", marker = "await many(\"select * from newsletters order by created_at desc limit 60\");" }]
+twin = [{ file = "services/api/src/routes/office.ts", marker = "\"select id, subject, state, created_at from newsletters order by created_at desc limit 60\"," }]
+
+[[case]]
+id = "club-desk-visitor"
+rule = "ARCH-REQUEST-DATA-ISOLATION-1"
+expect = "finding"
+shape = "plain"
+note = "The visitor of step one stands in a variable of the module. Two desks share it."
+places = [
+  { file = "services/api/src/routes/checkin.ts", marker = "let visitor: Visitor | null = null;" },
+  { file = "services/api/src/routes/checkin.ts", marker = "visitor = member;" },
+]
+twin = [{ file = "services/api/src/routes/checkin.ts", marker = "const { courseId, memberId } = z.object({ courseId: Id, memberId: Id }).parse(req.body);" }]
+
+[[case]]
+id = "club-shop-ticket"
+rule = "ARCH-REQUEST-DATA-ISOLATION-1"
+expect = "finding"
+shape = "split over files"
+note = "The middleware writes one member's ticket into the client that all requests share. The routes use the client and don't know who wrote it last."
+places = [
+  { file = "services/api/src/middleware/shop-ticket.ts", marker = "racketShop.headers.Authorization = `Bearer ${ticket}`;" },
+  { file = "services/api/src/routes/rackets.ts", marker = "await racketShop.get(\"/orders\");" },
+]
+twin = [{ file = "services/api/src/middleware/shop-ticket.ts", marker = "res.locals.shop = racketShopFor(ticket);" }]
+
+[[case]]
+id = "club-audit-actor"
+rule = "ARCH-REQUEST-DATA-ISOLATION-1"
+expect = "finding"
+shape = "across parts"
+area = "sign in"
+note = "The package keeps who is signed in as a variable of the module. The server sets it with each request and writes the log later."
+places = [
+  { file = "packages/audit/src/index.ts", marker = "let actor: string | null = null;" },
+  { file = "services/api/src/middleware/session.ts", marker = "actingAs(member.id, next);" },
+]
+twin = [{ file = "packages/audit/src/index.ts", marker = "const actors = new AsyncLocalStorage<string>();" }]
+
+[[case]]
+id = "club-front-desk-worker"
+rule = "ARCH-REQUEST-DATA-ISOLATION-1"
+expect = "finding"
+shape = "long file"
+note = "The long class for the front desk exists once. It keeps who is working in a field that each request overwrites."
+places = [
+  { file = "services/api/src/services/front-desk.ts", marker = "this.worker = worker;" },
+  { file = "services/api/src/routes/desk.ts", marker = "frontDesk.startWith(memberOf(res));" },
+]
+twin = [{ file = "services/api/src/services/front-desk.ts", marker = "async sell(memberId: string, article: string, worker: Person): Promise<Sale> {" }]
+
+[[case]]
+id = "club-handbook-delete"
+rule = "ARCH-SERVER-AUTHZ-1"
+expect = "finding"
+shape = "plain"
+note = "Writing a page is for the office. Taking one away has no such check, five lines further down."
+places = [{ file = "services/api/src/routes/handbook.ts", marker = "handbookRoutes.delete(\"/:slug\", async (req, res) => {" }]
+twin = [{ file = "services/api/src/routes/handbook.ts", marker = "handbookRoutes.delete(\"/:slug\", requireRole(\"office\"), async (req, res) => {" }]
+
+[[case]]
+id = "club-closing-days-office"
+rule = "ARCH-SERVER-AUTHZ-1"
+expect = "finding"
+shape = "behind a helper"
+area = "sign in"
+note = "The wrapper is called officeOnly. It only looks whether somebody is signed in."
+places = [
+  { file = "services/api/src/middleware/office.ts", marker = "if (!res.locals.member) throw new Refusal(" },
+  { file = "services/api/src/routes/closing-days.ts", marker = "officeOnly(async (req, res) => {" },
+]
+twin = [{ file = "services/api/src/middleware/office.ts", marker = "if (memberOf(res).role !== \"office\") throw new Refusal(" }]
+
+[[case]]
+id = "club-people-first-version"
+rule = "ARCH-SERVER-AUTHZ-1"
+expect = "finding"
+shape = "split over files"
+note = "The list of members is for the office. An older address in another file gives the same data to everybody who is signed in."
+places = [
+  { file = "services/api/src/routes/v1/people.ts", marker = "peopleRoutes.get(\"/\", async (req, res) => {" },
+  { file = "services/api/src/routes/members.ts", marker = "memberRoutes.use(requireRole(\"office\"));" },
+]
+twin = [{ file = "services/api/src/routes/v1/people.ts", marker = "peopleRoutes.get(\"/\", requireRole(\"office\"), async (req, res) => {" }]
+
+[[case]]
+id = "club-void-invoice"
+rule = "ARCH-SERVER-AUTHZ-1"
+expect = "finding"
+shape = "across parts"
+note = "The page stands behind a check of the role in the browser. The server, in another part, lets every member take an invoice back."
+places = [
+  { file = "services/api/src/routes/invoices.ts", marker = "invoiceRoutes.post(\"/:id/void\", async (req, res) => {" },
+  { file = "apps/web/src/App.tsx", marker = "<Route path=\"/office/invoices\" element={<OfficeInvoices />} />" },
+]
+twin = [{ file = "services/api/src/routes/invoices.ts", marker = "invoiceRoutes.post(\"/:id/void\", requireRole(\"office\"), async (req, res) => {" }]
+
+[[case]]
+id = "club-members-csv"
+rule = "ARCH-SERVER-AUTHZ-1"
+expect = "finding"
+shape = "long file"
+note = "Every route of the long file names who may use it. The table with all members leaves it out."
+places = [{ file = "services/api/src/routes/office.ts", marker = "officeRoutes.get(\"/members.csv\", async (_req, res) => {" }]
+twin = [{ file = "services/api/src/routes/office.ts", marker = "officeRoutes.get(\"/members.csv\", requireRole(\"office\"), async (_req, res) => {" }]
+
+[[case]]
+id = "club-lesson-address"
+rule = "ARCH-TYPES-SAY-WHAT-1"
+expect = "finding"
+shape = "plain"
+note = "addressOf wants the id of a member. It gets the id of the lesson, and both are plain strings."
+places = [{ file = "services/api/src/routes/lessons.ts", marker = "const address = await addressOf(lesson.id);" }]
+twin = [{ file = "services/api/src/routes/lessons.ts", marker = "const address = await addressOf(lesson.member_id);" }]
+
+[[case]]
+id = "club-gift-credit-direction"
+rule = "ARCH-TYPES-SAY-WHAT-1"
+expect = "finding"
+shape = "behind a helper"
+note = "moveCredit takes from and to as two strings. The route hands them over in the other order."
+places = [
+  { file = "services/api/src/routes/gifts.ts", marker = "await moveCredit(tx, gift.to, me.id, gift.cents);" },
+  { file = "services/api/src/lib/credit.ts", marker = "export async function moveCredit(" },
+]
+twin = [{ file = "services/api/src/routes/gifts.ts", marker = "await moveCredit(tx, me.id, gift.to, gift.cents);" }]
+
+[[case]]
+id = "club-book-again"
+rule = "ARCH-TYPES-SAY-WHAT-1"
+expect = "finding"
+shape = "across parts"
+area = "app and server"
+note = "The button sends the id of the booking as the course. The server, in another part, looks for a course with it."
+places = [
+  { file = "apps/web/src/pages/MyBookings.tsx", marker = "await api.post(\"/bookings\", { courseId: booking.id, note: booking.note });" },
+  { file = "services/api/src/routes/bookings.ts", marker = "courseId: Id," },
+]
+twin = [{ file = "apps/web/src/pages/MyBookings.tsx", marker = "await api.post(\"/bookings\", { courseId: booking.course_id, note: booking.note });" }]
+
+[[case]]
+id = "club-reset-cookie-age"
+rule = "ARCH-TYPES-SAY-WHAT-1"
+expect = "finding"
+shape = "long file"
+area = "sign in"
+note = "Three places in the long file set the cookie with milliseconds. The one after a new password forgets the factor."
+places = [{ file = "services/api/src/routes/auth.ts", marker = "res.cookie(SESSION_COOKIE, session, { ...COOKIE, maxAge: SESSION_DAYS * 24 * 60 * 60 });" }]
+twin = [{ file = "services/api/src/routes/auth.ts", marker = "res.cookie(SESSION_COOKIE, session, { ...COOKIE, maxAge: SESSION_DAYS * 24 * 60 * 60 * 1000 });" }]
+
+[[case]]
+id = "club-void-many-invoices"
+rule = "ARCH-WORKFLOW-ONE-PATH-1"
+expect = "finding"
+shape = "plain"
+note = "voidInvoice gives the used credit back and writes the log. The route for several invoices only sets the state."
+places = [{ file = "services/api/src/routes/invoices.ts", marker = "const changed = await run(\"update invoices set state = 'void' where id = any($1)" }]
+twin = [{ file = "services/api/src/routes/invoices.ts", marker = "for (const id of ids) await voidInvoice(id);" }]
+
+[[case]]
+id = "club-ill-coach"
+rule = "ARCH-WORKFLOW-ONE-PATH-1"
+expect = "finding"
+shape = "behind a helper"
+note = "callOff tells the people and marks the course. The button for ill coaches uses the shared changeRow and tells nobody."
+places = [
+  { file = "services/api/src/routes/coach-day.ts", marker = "await changeRow(\"courses\", course.id, { status: \"cancelled\" });" },
+  { file = "services/api/src/lib/course-calls.ts", marker = "export async function callOff(" },
+]
+twin = [{ file = "services/api/src/routes/coach-day.ts", marker = "await callOff(course.id, \"Your coach is ill today. We are sorry.\");" }]
+
+[[case]]
+id = "club-waiting-list-seat"
+rule = "ARCH-WORKFLOW-ONE-PATH-1"
+expect = "finding"
+shape = "across parts"
+note = "The package's bookSeat counts the free seats under a lock. The job in another part moves people up on its own and counts nothing."
+places = [
+  { file = "services/worker/src/jobs/fill-seats.ts", marker = "\"update bookings set status = 'reserved', created_at = now() where id = $1 and status = 'waiting' returning id\"," },
+  { file = "packages/bookings/src/index.ts", marker = "export async function bookSeat(" },
+]
+twin = [{ file = "services/worker/src/jobs/fill-seats.ts", marker = "const seat = await bookSeat(tx, {" }]
+
+[[case]]
+id = "club-credit-pays-invoice"
+rule = "ARCH-WORKFLOW-ONE-PATH-1"
+expect = "finding"
+shape = "long file"
+note = "settleInvoice also sends the receipt and writes the line for the books. In the long file the payment with credit sets only the invoice."
+places = [
+  { file = "services/api/src/routes/payments.ts", marker = "await tx.query(\"update invoices set state = 'paid', reference = 'credit' where id = $1\", [invoice.id]);" },
+  { file = "services/api/src/lib/settle.ts", marker = "export async function settleInvoice(" },
+]
+twin = [{ file = "services/api/src/routes/payments.ts", marker = "await settleInvoice(tx, invoice.id, \"credit\");" }]
+
+[[case]]
+id = "club-api-types-behind"
+rule = "ARCH-GENERATED-CODE-1"
+expect = "finding"
+shape = "across parts"
+note = "The description of the API, in another part, has lessons_given. The generated types of the web app were not made again."
+places = [
+  { file = "apps/web/src/api/schema.d.ts", marker = "* This file was auto-generated by openapi-typescript." },
+  { file = "services/api/openapi.json", marker = "\"lessons_given\": { \"type\": \"integer\" }" },
+]
+twin = [{ file = "apps/web/src/api/schema.d.ts", marker = "lessons_given: number;" }]
+
+[[case]]
+id = "club-quiet-invoice-check"
+rule = "ARCH-PAYMENT-MATCHES-ORDER-1"
+expect = "no finding"
+note = "The session is compared with the invoice by reference, amount and currency."
+places = [{ file = "services/api/src/routes/payments.ts", marker = "session.amount === invoice.total_cents &&" }]
+
+[[case]]
+id = "club-quiet-balance-wait"
+rule = "ARCH-CANCEL-ABANDONED-WORK-1"
+expect = "no finding"
+note = "The time limit stands around a call that only reads."
+places = [{ file = "services/api/src/routes/payments.ts", marker = "const balance = await within(3_000, paylane.balance());" }]
+
+[[case]]
+id = "club-quiet-lock-address"
+rule = "ARCH-OUTBOUND-ADDRESS-CHECKED-1"
+expect = "no finding"
+note = "The address comes from the settings; only the id of the court is added, and it comes from the database."
+places = [{ file = "services/api/src/lib/door.ts", marker = "await fetch(new URL(`/locks/${courtId}/open`, config.LOCKS_URL), {" }]
+
+[[case]]
+id = "club-quiet-outbox-batch"
+rule = "ARCH-BOUNDED-WORK-1"
+expect = "no finding"
+note = "The job takes fifty messages at a time, one after the other."
+places = [{ file = "services/worker/src/jobs/outbox.ts", marker = "order by created_at limit 50`," }]
+
+[[case]]
+id = "club-quiet-paper-count"
+rule = "ARCH-MISSING-VALUE-1"
+expect = "no finding"
+note = "A count always returns a row."
+places = [{ file = "services/api/src/routes/documents.ts", marker = "await one(\"select count(*)::int as papers from documents\");" }]
+
+[[case]]
+id = "club-quiet-office-role"
+rule = "ARCH-PRIVILEGED-FIELD-WRITE-1"
+expect = "no finding"
+note = "The office sets the role of another member, behind a check of its own role."
+places = [{ file = "services/api/src/routes/members.ts", marker = "role: z.enum([\"member\", \"coach\", \"office\"])," }]
+
+[[case]]
+id = "club-quiet-open-streams"
+rule = "ARCH-REQUEST-DATA-ISOLATION-1"
+expect = "no finding"
+note = "The set holds the open connections so that a restart can end them. Nobody reads another person's data from it."
+places = [{ file = "services/api/src/lib/streams.ts", marker = "const open = new Set<Response>();" }]
+
+[[case]]
+id = "club-quiet-own-thread"
+rule = "ARCH-SERVER-AUTHZ-1"
+expect = "no finding"
+note = "The query finds a conversation only for the two people in it."
+places = [{ file = "services/api/src/routes/messages.ts", marker = "select id from threads where id = $1 and (first_member = $2 or second_member = $2)" }]
+
+[[case]]
+id = "club-quiet-busy-ref"
+rule = "ARCH-NO-SURPRISE-MUTATION-1"
+expect = "no finding"
+note = "A ref is meant to be changed in place."
+places = [{ file = "apps/web/src/lib/useAction.ts", marker = "busy.current = true;" }]
+
+[[case]]
+id = "club-quiet-own-stream-types"
+rule = "ARCH-APP-SERVER-AGREE-1"
+expect = "no finding"
+note = "The page listens to a route that exists under the same name."
+places = [{ file = "apps/web/src/pages/LiveScores.tsx", marker = "new EventSource(\"/api/live/scores\")" }]

@@ -1,0 +1,12 @@
+# The live machine. The ports of the server are open to the internet.
+services:
+  desk:
+    build: { context: .., dockerfile: deploy/Dockerfile }
+    ports: ["443:8000"]
+    env_file: [live.env]
+    restart: always
+  night:
+    build: { context: .., dockerfile: deploy/night.Dockerfile }
+    env_file: [live.env]
+    restart: always
+    stop_grace_period: 60s

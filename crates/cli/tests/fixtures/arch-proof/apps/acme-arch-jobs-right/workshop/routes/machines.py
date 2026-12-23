@@ -1,0 +1,78 @@
+from typing import Annotated, Literal
+
+import httpx
+from fastapi import APIRouter, HTTPException, Response, UploadFile
+from pydantic import BaseModel, Field
+from sqlalchemy import select
+
+from ..courier import bring
+from ..db import Db
+from ..notebook import log
+from ..people import Customer
+from ..tables import Machine
+
+router = APIRouter(prefix="/machines", tags=["machines"])
+
+
+class NewMachine(BaseModel):
+    kind: Literal["bike", "mower", "sewing"]
+    maker: Annotated[str, Field(max_length=80)] = ""
+
+
+class Place(BaseModel):
+    place: Annotated[str, Field(max_length=2_000)]
+
+
+@router.get("")
+async def my_machines(person: Customer, db: Db) -> list[dict]:
+    machines = await db.execute(
+        select(Machine.id, Machine.kind, Machine.maker)
+        .where(Machine.owner_id == person.id)
+        .order_by(Machine.id)
+        .limit(100)
+    )
+    return [{"id": machine.id, "kind": machine.kind, "maker": machine.maker} for machine in machines]
+
+
+@router.post("", status_code=201)
+async def add_machine(machine: NewMachine, person: Customer, db: Db) -> dict:
+    added = Machine(owner_id=person.id, kind=machine.kind, maker=machine.maker)
+    db.add(added)
+    await db.commit()
+    return {"id": added.id}
+
+
+async def mine(db: Db, person: Customer, machine_id: int) -> Machine:
+    machine = await db.get(Machine, machine_id)
+    if machine is None or machine.owner_id != person.id:
+        raise HTTPException(404, "This machine is not on your card.")
+    return machine
+
+
+@router.get("/{machine_id}/picture")
+async def picture_of(machine_id: int, person: Customer, db: Db) -> Response:
+    machine = await mine(db, person, machine_id)
+    if machine.picture is None:
+        raise HTTPException(404, "There is no picture.")
+    return Response(machine.picture, media_type="image/jpeg")
+
+
+@router.put("/{machine_id}/picture", status_code=204)
+async def send_picture(machine_id: int, photo: UploadFile, person: Customer, db: Db) -> None:
+    machine = await mine(db, person, machine_id)
+    if photo.size is None or photo.size > 8_000_000:
+        raise HTTPException(413, "This picture is too large.")
+    machine.picture = await photo.read()
+    await db.commit()
+
+
+@router.post("/{machine_id}/picture", status_code=204)
+async def bring_picture(machine_id: int, wish: Place, person: Customer, db: Db) -> None:
+    """Takes a picture over from another place, so that nobody has to download it first."""
+    machine = await mine(db, person, machine_id)
+    try:
+        machine.picture = await bring(wish.place)
+    except (httpx.HTTPError, httpx.InvalidURL, ValueError) as err:
+        log.warning("no picture from elsewhere", exc_info=err)
+        raise HTTPException(400, "We could not get this picture.") from err
+    await db.commit()
