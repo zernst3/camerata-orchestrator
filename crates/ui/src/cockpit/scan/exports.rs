@@ -494,7 +494,7 @@ pub(in crate::cockpit) fn AuditReportExportPanel(
                         let pid = project_id.clone();
                         let inspection = opened.clone();
                         let disp_snapshot = dispositions.read().clone();
-                        let sync = try_consume_context::<DecisionSync>();
+                        let desk = try_consume_context::<DeskOnScreen>().and_then(|d| d.0.peek().clone());
                         let pt = project_title();
                         let pb = prepared_by();
                         let so = summary_override();
@@ -508,8 +508,8 @@ pub(in crate::cockpit) fn AuditReportExportPanel(
                             // and the release gate refuses to export while any is. With the
                             // decision state unknown nothing can be exported at all.
                             let mut unsynced = Vec::new();
-                            if let Some(sync) = sync {
-                                if sync.bridge.borrow().availability()
+                            if let Some(desk) = desk {
+                                if desk.queue.availability()
                                     == camerata_ui_core::decisions::Availability::Unknown
                                 {
                                     crate::toast::push_toast(
@@ -520,8 +520,8 @@ pub(in crate::cockpit) fn AuditReportExportPanel(
                                     loading.set(false);
                                     return;
                                 }
-                                sync.flush(dispositions).await;
-                                unsynced = sync.bridge.borrow().unsynced(&disp_snapshot);
+                                desk.store_once().await;
+                                unsynced = desk.queue.unsynced(&dispositions.peek());
                             }
                             let options = camerata_ui_core::product_export::ProductExportOptions {
                                 project_title: pt,

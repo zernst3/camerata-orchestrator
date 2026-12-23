@@ -687,6 +687,7 @@ fn site_decision(
     reason: &str,
 ) -> crate::decisions::NewDecisionReq {
     crate::decisions::NewDecisionReq {
+        seen_decision: None,
         seen_members: None,
         replaces: None,
         ruling_scope: None,

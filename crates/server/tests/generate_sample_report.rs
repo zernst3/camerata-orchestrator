@@ -311,6 +311,7 @@ fn record_sample_decisions(store: &DecisionStore, findings: &[Finding], left_out
             needed_me: None,
             sample_verdict: None,
             except: Vec::new(),
+            seen_decision: None,
             seen_members: None,
             run_id: String::new(),
             decided_at: String::new(),

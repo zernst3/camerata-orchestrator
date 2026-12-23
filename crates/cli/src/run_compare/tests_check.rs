@@ -113,7 +113,7 @@ fn what_cannot_be_proven_is_refused() {
     let said = load(1, &a).expect_err("no record").to_string();
     assert!(said.contains("run.json is not beside"), "{said}");
 
-    let rows = root.path().join("all-findings.json");
+    let rows = root.path().join("rows.json");
     std::fs::write(&rows, "[]").unwrap();
     let said = load(1, &rows.display().to_string())
         .expect_err("rows only")

@@ -155,8 +155,30 @@ fn the_draft_queue_of_unstored_changes_round_trips_including_a_revert() {
     );
     d.dispositions
         .insert("undone".to_string(), super::Disposition::default());
-    let back: OnboardingDraft = serde_json::from_str(&serde_json::to_string(&d).unwrap()).unwrap();
+    d.unanswered.insert(
+        "undone".to_string(),
+        vec![
+            camerata_ui_core::decisions::Unanswered {
+                sent: camerata_ui_core::decisions::Sent::Decision {
+                    disposition: d.dispositions["stored-later"].clone(),
+                    at: "2026-12-22T09:00:00Z".to_string(),
+                },
+                known: vec!["dec-1".to_string()],
+                looked_for: true,
+            },
+            camerata_ui_core::decisions::Unanswered {
+                sent: camerata_ui_core::decisions::Sent::Undo {
+                    over: vec!["dec-1".to_string()],
+                },
+                known: vec!["dec-1".to_string()],
+                looked_for: false,
+            },
+        ],
+    );
+    let saved = serde_json::to_string(&d).unwrap();
+    let back: OnboardingDraft = serde_json::from_str(&saved).unwrap();
     assert_eq!(back.dispositions, d.dispositions);
+    assert_eq!(back.unanswered, d.unanswered);
     assert_eq!(
         back.dispositions["undone"].state,
         super::TriageState::Unresolved

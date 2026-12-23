@@ -79,6 +79,7 @@ pub(super) fn ctx(run_id: &str) -> DecisionCtx<'_> {
 
 pub(super) fn node_req(node_id: &str, state: DecisionState, reason: &str) -> NewDecisionReq {
     NewDecisionReq {
+        seen_decision: None,
         seen_members: None,
         replaces: None,
         ruling_scope: None,
@@ -109,6 +110,7 @@ pub(super) fn node_req_seen(
 
 pub(super) fn site_req(key: &str, state: DecisionState, reason: &str) -> NewDecisionReq {
     NewDecisionReq {
+        seen_decision: None,
         seen_members: None,
         replaces: None,
         ruling_scope: None,

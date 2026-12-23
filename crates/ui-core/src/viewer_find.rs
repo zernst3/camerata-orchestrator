@@ -546,15 +546,29 @@ pub enum Authority {
 }
 
 impl Authority {
-    /// The tier of `f`: preview first, then the deterministic floor, else advisory. The floor
-    /// set lives with the rules table, so the caller says whether the rule is on it.
+    /// The tier of `f`: preview first, then who made the finding, as the inspection recorded it: a
+    /// deterministic check or the model (the model can report under a floor rule's id). For a
+    /// finding saved before that was recorded the caller says whether its rule is a floor rule.
     pub fn of(f: &FindingView, is_floor_rule: bool) -> Self {
+        let deterministic = f
+            .captures
+            .get("produced_tier")
+            .map_or(is_floor_rule, |tier| tier == "deterministic");
         if f.preview {
             Authority::Preview
-        } else if is_floor_rule {
+        } else if deterministic {
             Authority::Enforced
         } else {
             Authority::Advisory
+        }
+    }
+
+    /// The tier as the finding's detail window says it.
+    pub fn in_words(self) -> &'static str {
+        match self {
+            Authority::Enforced => "enforced \u{b7} deterministic (stable id)",
+            Authority::Preview => "preview \u{b7} deterministic, not enforced until wired",
+            Authority::Advisory => "AI \u{b7} advisory (id may vary run-to-run)",
         }
     }
 
@@ -1303,6 +1317,19 @@ mod tests {
         assert_eq!(Authority::Enforced.label(), "Rule \u{b7} enforced");
         assert_eq!(Authority::Advisory.label(), "AI \u{b7} advisory");
         assert!(Authority::Preview.label().starts_with("Preview"));
+    }
+
+    #[test]
+    fn a_check_that_calls_no_model_is_never_shown_as_ai() {
+        let check = finding(&serde_json::json!({"captures": {"produced_tier": "deterministic"}}));
+        let model = finding(&serde_json::json!({"captures": {"produced_tier": "semantic"}}));
+        let linter = finding(&serde_json::json!({"preview": true}));
+        for calls_no_model in [&check, &linter] {
+            let tier = Authority::of(calls_no_model, false);
+            assert!(!tier.label().contains("AI") && !tier.in_words().contains("AI"));
+        }
+        assert_eq!(Authority::of(&check, false), Authority::Enforced);
+        assert_eq!(Authority::of(&model, true), Authority::Advisory);
     }
 
     #[test]
