@@ -80,17 +80,14 @@ fn copy_dir_recursive(src: &Path, dest: &Path) {
 }
 
 fn selected_rules() -> Vec<SelectedRule> {
-    [
-        RULE_STRICT_LAYERING,
-        RULE_NO_CROSS_BOUNDARY_IMPORTS,
-    ]
-    .into_iter()
-    .map(|id| SelectedRule {
-        id: id.to_string(),
-        directive: format!("handler-no-db / strict-layering-call e2e: {id}"),
-        repos: Vec::new(),
-    })
-    .collect()
+    [RULE_STRICT_LAYERING, RULE_NO_CROSS_BOUNDARY_IMPORTS]
+        .into_iter()
+        .map(|id| SelectedRule {
+            id: id.to_string(),
+            directive: format!("handler-no-db / strict-layering-call e2e: {id}"),
+            repos: Vec::new(),
+        })
+        .collect()
 }
 
 async fn run_fixture_scan(repo_dir: &Path, repo_spec: &str) -> onboard::ScanReport {

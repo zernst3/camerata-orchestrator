@@ -1,6 +1,6 @@
 # Automatic checks against the new rule texts
 
-State of the branch `integrate/v1-rules-checks`, with `integrate/v1-rules` merged up to `0a6ae36eb` and `integrate/v1-rules-app-tests` up to `c5dd76ebd`. No rule text was edited.
+State of the branch `integrate/v1-rules-checks`, with `integrate/v1-rules` merged up to `0a6ae36eb` and `integrate/v1-rules-app-tests` up to `c94ca02ee`. No rule text was edited.
 
 - **30 mechanical rules:** in 20 a check runs, in 10 nothing runs.
 - **Security:** a place that a linter, Semgrep or the text search reports is never left out. Where the text calls it correct, the row is held and says why. Ten forms that native checks no longer report are named in section 4, each with the test that proves that the place can't be the fault.
@@ -317,4 +317,27 @@ One sample of each (`include:` with `remote:`, `project:` with `ref: main` and `
 
 ## 9. Tests
 
-**Not ready for the merge yet.** The server tests are still running and are compared with the base. The numbers follow here.
+| What ran | Result |
+| --- | --- |
+| `cargo test -p camerata-checks` | 4,016 unit tests and all integration tests pass, 4 are ignored |
+| `cargo test -p camerata-check`, `cargo test -p camerata-gateway` | All pass (57 and 245) |
+| `cargo test -p camerata-server --lib` | 9,387 pass, 32 fail, 6 are ignored. The same 32 fail on `integrate/v1-rules-app-tests` (`c5dd76ebd`) without this branch |
+| 28 test files of `crates/server/tests` for the native checks, the text search, the clone rules, Firebase, layering, severities and the sample report | All pass |
+| `crates/cli/tests/inspect_rerun_e2e.rs` | 33 pass |
+| Clippy with `-D warnings` and rustfmt on the four crates above | Clean |
+
+**The 32 failing server tests**
+
+- `w4_golden_vendor_token_headline_has_no_doubled_article` ("a AWS access key") waits for a decision that the report of the app branch names.
+- The other 31 cover deleting projects, sessions and saved runs, failed writes and the operator's home folder. Most need a folder or file that can't be written. They ran as root here, and root may write everything. None touches a check.
+
+**Not run**
+
+- Four slow server tests, skipped by name: `a_resumed_30k_site...`, `a_five_thousand_file_repo...` and `the_secret_search_stops_at_the_run_budget...`.
+- `crates/rules/tests` and `arch_proof_apps`, which pin old rule texts and belong to another session.
+- The other tests of `crates/server/tests` and `crates/cli/tests`.
+
+**Not verified**
+
+- No inspection of a real repository, and no answer of a real model. How many held rows a real project gets is not known.
+- The full server run was made on `3c754b175`. After it came only the merge of the last app test change, one reformatted test file and this report.
