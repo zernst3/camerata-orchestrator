@@ -10,9 +10,37 @@ pub(in crate::cockpit) struct AppliedRuleRow {
     pub bucket: SelectionBucket,
     /// Full corpus rule (may be None for custom / unknown ids).
     pub corpus: Option<ProposedRuleView>,
+    /// The name of the rule's language when that language's rules are off (#1787): the rule stays
+    /// saved, and an inspection does not run it.
+    pub parked_language: Option<&'static str>,
 }
 
 impl AppliedRuleRow {
+    fn new(
+        selection: &RuleSelectionView,
+        bucket: SelectionBucket,
+        corpus: Option<&ProposedRuleView>,
+        parking: &crate::features::LanguageParking,
+    ) -> Self {
+        Self {
+            selection: selection.clone(),
+            bucket,
+            corpus: corpus.cloned(),
+            parked_language: corpus
+                .and_then(|r| parking.language_of(&r.domain))
+                .map(|l| l.name),
+        }
+    }
+    /// The Rule column.
+    pub(super) fn rule_label(&self) -> String {
+        let rule = format!("{} \u{2014} {}", self.selection.rule_id, self.title());
+        match self.parked_language {
+            Some(language) => format!(
+                "{rule} (saved, not run: the rules for {language} are switched off in inspections)"
+            ),
+            None => rule,
+        }
+    }
     pub(super) fn domain(&self) -> String {
         self.corpus
             .as_ref()
@@ -98,7 +126,7 @@ pub(in crate::cockpit) fn applied_rule_columns(
         .filter(FilterKind::MultiSelect { options: domains })
         .initial_width(140.0),
         ColumnDef::new(ColumnId("rule"), "Rule", |r: &AppliedRuleRow| {
-            CellValue::Text(format!("{} — {}", r.selection.rule_id, r.title()))
+            CellValue::Text(r.rule_label())
         })
         .sortable()
         .filter(FilterKind::Text)
@@ -235,6 +263,25 @@ pub(in crate::cockpit) fn corpus_columns() -> Vec<ColumnDef<ProposedRuleView>> {
     ]
 }
 
+/// The saved cross-repo rules this version shows. The integration contract is checked by governed
+/// development, so it is left out while that part is off; it stays saved, because every save is
+/// built from the project and not from the shown rows.
+pub(super) fn shown_cross_repo(project: &ProjectView) -> Vec<&RuleSelectionView> {
+    let contract_shown = crate::features::on(crate::features::Feature::GovernedDevelopment);
+    project
+        .ruleset
+        .cross_repo
+        .iter()
+        .filter(|s| {
+            contract_shown
+                || !camerata_api_types::features::is_proposed_integration_contract(
+                    &s.rule_id,
+                    "cross-repo",
+                )
+        })
+        .collect()
+}
+
 /// Table 1 — the project's applied rules (selections + cross_repo + process).
 /// Filterable by repo; each row is clickable to open the shared `RuleDetailModal`.
 /// After an option pick in the modal the ruleset is POSTed. "Remove from repo"
@@ -275,28 +322,20 @@ pub(in crate::cockpit) fn ProjectRulesTable(
         corpus.iter().map(|r| (r.id.clone(), r.clone())).collect();
 
     // Build the flat list of applied rule rows.
+    let parking = crate::features::language_parking();
+    let row = |sel: &RuleSelectionView, bucket| {
+        AppliedRuleRow::new(sel, bucket, corpus_by_id.get(&sel.rule_id), &parking)
+    };
     let rows_data: Vec<AppliedRuleRow> = {
         let mut out = Vec::new();
         for sel in &project.ruleset.selections {
-            out.push(AppliedRuleRow {
-                selection: sel.clone(),
-                bucket: SelectionBucket::Selections,
-                corpus: corpus_by_id.get(&sel.rule_id).cloned(),
-            });
+            out.push(row(sel, SelectionBucket::Selections));
         }
-        for sel in &project.ruleset.cross_repo {
-            out.push(AppliedRuleRow {
-                selection: sel.clone(),
-                bucket: SelectionBucket::CrossRepo,
-                corpus: corpus_by_id.get(&sel.rule_id).cloned(),
-            });
+        for sel in shown_cross_repo(&project) {
+            out.push(row(sel, SelectionBucket::CrossRepo));
         }
         for sel in &project.ruleset.process {
-            out.push(AppliedRuleRow {
-                selection: sel.clone(),
-                bucket: SelectionBucket::Process,
-                corpus: corpus_by_id.get(&sel.rule_id).cloned(),
-            });
+            out.push(row(sel, SelectionBucket::Process));
         }
         out
     };

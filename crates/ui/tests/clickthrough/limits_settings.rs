@@ -26,11 +26,13 @@ fn agents_at_once(stack: &Stack) -> Value {
         .unwrap_or_else(|| panic!("no agents_at_once row: {view}"))
 }
 
-fn field_value(stack: &Stack) -> String {
-    stack.js_string(&format!(
-        "document.querySelector({}).value",
-        js_str(AGENTS_FIELD)
-    ))
+/// Wait until the Agents at once field shows `value`.
+fn wait_field(stack: &Stack, value: &str) {
+    stack.wait_reads(
+        "the Agents at once field",
+        &format!("document.querySelector({}).value", js_str(AGENTS_FIELD)),
+        value,
+    );
 }
 
 #[test]
@@ -39,7 +41,7 @@ fn a_limit_changed_in_settings_is_saved_and_kept_after_a_reload() {
     stack.open_project("Acme Portal", &INSPECTION);
     stack.open_screen(&LIMITS_ON_SETTINGS);
     assert_eq!(agents_at_once(&stack)["value"], 3, "the default to start");
-    assert_eq!(field_value(&stack), "3");
+    wait_field(&stack, "3");
 
     // Change Agents at once to 2 and save.
     stack.click(".limits-view-btn", "Run limits");
@@ -52,7 +54,7 @@ fn a_limit_changed_in_settings_is_saved_and_kept_after_a_reload() {
     stack.reload();
     stack.open_project("Acme Portal", &INSPECTION);
     stack.open_screen(&LIMITS_ON_SETTINGS);
-    assert_eq!(field_value(&stack), "2", "the field shows the saved 2");
+    wait_field(&stack, "2");
     assert!(
         stack.page_text().contains("Default: 3"),
         "the default is still shown beside it"
@@ -141,10 +143,10 @@ fn the_batch_highlight_budget_is_saved_and_kept_after_a_reload() {
     stack.reload();
     stack.open_project("Acme Portal", &INSPECTION);
     stack.open_screen(&LIMITS_ON_SETTINGS);
-    let value = stack.js_string(&format!(
-        "document.querySelector({}).value",
-        js_str(BUDGET_FIELD)
-    ));
-    assert_eq!(value, "9", "the field shows the saved 9");
+    stack.wait_reads(
+        "the field to show the saved 9",
+        &format!("document.querySelector({}).value", js_str(BUDGET_FIELD)),
+        "9",
+    );
     stack.assert_no_model_calls();
 }

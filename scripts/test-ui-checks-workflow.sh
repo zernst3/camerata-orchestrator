@@ -34,6 +34,18 @@ creds="$(grep -c 'persist-credentials: false' "$T/code")"
 unpinned="$(grep -E '^[[:space:]]*-?[[:space:]]*uses: ' "$T/code" | grep -v -E 'uses: [^@ ]+@[0-9a-f]{40}( |$)' || true)"
 [ -z "$unpinned" ] || fail "an action is not pinned to a full commit SHA: ${unpinned}"
 
+# Which pull requests start it: the click-throughs run against the real server and start the command
+# line tool, so all of both is on the list, and so is every script a job runs. A path that is
+# missing here lets a broken screen land with no sign.
+sed -n '/^  pull_request:$/,/^  push:$/p' "$T/code" | sed -n 's/^ *- "\(.*\)"$/\1/p' > "$T/paths"
+[ -s "$T/paths" ] || fail "no list of paths for pull requests"
+for path in 'crates/ui/**' 'crates/ui-core/**' 'crates/api-types/**' 'crates/server/src/**' \
+  crates/server/Cargo.toml crates/server/build.rs 'crates/cli/**' 'ci/test-image/**' \
+  Cargo.toml Cargo.lock rust-toolchain.toml .github/workflows/ui-checks.yml \
+  $(grep -oE 'scripts/[A-Za-z0-9_-]+\.(sh|py)' "$T/code" | sort -u); do
+  grep -qxF "$path" "$T/paths" || fail "a change to ${path} does not start the checks"
+done
+
 # The shards.
 shards="$(sed -n 's/^  UI_SHARDS: \([0-9][0-9]*\)$/\1/p' "$T/code")"
 matrix="$(sed -n 's/^        shard: \[\(.*\)\]$/\1/p' "$T/code")"

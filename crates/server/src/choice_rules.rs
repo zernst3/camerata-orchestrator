@@ -280,8 +280,10 @@ impl Choice {
 }
 
 /// The options chosen for a run (uppercase rule id to option id): `chosen`, the saved project's,
-/// and over it each way that was picked for this inspection. A pick reaches the server only as the
-/// directive its rule is audited under, so it is read back from there ([`Choice::picked`]).
+/// and over it each option that was picked for this inspection. A pick reaches the server only as
+/// the directive its rule is audited under, so it is read back from there, for every rule that
+/// offers options and not only for one that describes a choice. The default's own text says that
+/// the rule runs with its default, whatever is saved: a saved option would have sent its text.
 pub fn chosen_with_picks<'a>(
     chosen: &HashMap<String, String>,
     rules: impl IntoIterator<Item = (&'a str, &'a str)>,
@@ -289,12 +291,29 @@ pub fn chosen_with_picks<'a>(
 ) -> HashMap<String, String> {
     let mut out = chosen.clone();
     for (id, directive) in rules {
-        let pick = corpus
-            .get_by_id(id)
-            .and_then(Choice::of)
-            .and_then(|c| c.picked(directive).map(|w| w.id.clone()));
-        if let Some(way) = pick {
-            out.insert(id.trim().to_ascii_uppercase(), way);
+        let directive = directive.trim();
+        let Some(rule) = corpus.get_by_id(id).filter(|r| r.options.len() >= 2) else {
+            continue;
+        };
+        let sent = |o: &&camerata_rules::RuleOption| {
+            !directive.is_empty() && o.directive.trim() == directive
+        };
+        let default = rule.default_option.as_deref();
+        let id = id.trim().to_ascii_uppercase();
+        if rule
+            .options
+            .iter()
+            .filter(sent)
+            .any(|o| Some(o.id.as_str()) == default)
+        {
+            out.remove(&id);
+        } else if let Some(o) = rule
+            .options
+            .iter()
+            .filter(sent)
+            .find(|o| !is_fault(rule.id_str(), &o.id, o.violates))
+        {
+            out.insert(id, o.id.clone());
         }
     }
     out

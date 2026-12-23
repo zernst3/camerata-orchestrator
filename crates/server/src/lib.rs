@@ -36,6 +36,7 @@
 // rule in the crate's own source (#281).
 #![forbid(unsafe_code)]
 
+mod accept_options;
 pub mod add_by_url;
 pub mod ai_audit;
 pub mod api_agent_driver;
@@ -72,6 +73,7 @@ pub mod decompose;
 pub mod dep_audit;
 pub mod diagnostic_bundle;
 pub mod draft;
+mod draft_rules;
 pub mod earlier_export;
 pub mod edits;
 pub mod enforcement_ledger;
@@ -81,6 +83,7 @@ pub mod eval;
 pub mod evidence;
 pub(crate) mod export_rules;
 pub mod feature_flags;
+pub mod feature_gate;
 pub mod finding_status;
 pub mod fix;
 pub mod fix_record_agreement;
@@ -89,6 +92,8 @@ pub(crate) mod fix_verification_fixture;
 pub mod fix_verification_start;
 pub mod fix_work_counts;
 pub mod follow_reviewers;
+pub mod framework_items;
+pub mod framework_refs;
 pub mod github_issues;
 mod governed_push;
 mod governed_rules;
@@ -119,6 +124,7 @@ pub mod dev_implement_run;
 pub mod efficiency {
     pub use camerata_api_types::efficiency::{EfficiencyConfig, EFFICIENCY_ENV};
 }
+pub(crate) mod heading_rule;
 pub mod live_fleet;
 pub mod llm;
 pub mod machine_files;
@@ -131,6 +137,7 @@ pub mod operator_stop;
 /// functional turn (real LLM + real governed execution seam). See the module doc.
 pub mod orchestrator_message;
 pub mod ownership;
+pub mod parked_rules;
 pub mod pinned_tools;
 pub mod pr;
 pub mod pr_resolve_run;
@@ -164,6 +171,7 @@ pub mod run_clock;
 pub(crate) mod run_engine;
 pub mod run_health;
 pub mod run_import;
+pub mod run_options;
 pub mod run_plan;
 pub mod run_store;
 mod run_target;
@@ -187,6 +195,7 @@ pub mod stage_models;
 pub mod stage_telemetry;
 pub mod stall_sweep;
 pub(crate) mod stamped;
+pub mod stop_hook;
 #[cfg(any(test, feature = "test-support"))]
 pub mod test_defects;
 /// Fixtures other crates' tests share: the re-inspection sample repository (#426).
@@ -495,7 +504,14 @@ impl AppState {
             last_scan: std::sync::Arc::new(std::sync::Mutex::new(std::collections::HashMap::new())),
             recent_scan: std::sync::Arc::new(std::sync::Mutex::new(None)),
             artifacts: None,
-            feature_flags: crate::feature_flags::FeatureFlags::default(),
+            // Every part is off by default. This crate's own unit tests run with every part on,
+            // so the tests of the parts that are off keep running; a test of the off state sets
+            // `FeatureFlags::default()`. Tests outside the crate use `with_all_features`.
+            feature_flags: if cfg!(test) {
+                crate::feature_flags::FeatureFlags::all_on()
+            } else {
+                crate::feature_flags::FeatureFlags::default()
+            },
             usage_ledger,
             // Tests and in-process runs start without a ledger (no-op; fail-soft).
             enforcement_ledger: crate::enforcement_ledger::EnforcementLedger::none(),
@@ -1387,6 +1403,12 @@ impl AppState {
         self
     }
 
+    /// This state with every switched-off part switched on: the one way for a test to use them.
+    pub fn with_all_features(mut self) -> Self {
+        self.feature_flags = crate::feature_flags::FeatureFlags::all_on();
+        self
+    }
+
     /// Replace the scheduler entry's host (#794): a temporary home folder and a recording launchd
     /// in tests. Production installs the real one in [`AppState::from_env`] and never calls this.
     #[must_use]
@@ -1938,7 +1960,7 @@ fn router_listening_on(state: AppState, bound: Option<&str>) -> Router {
             "/api/inspections/:id/delete-source",
             post(delete_run_source),
         )
-        // Command line runs outside every project (#906): listed, and imported from the app.
+        // Runs outside every project (#906, #997): listed, and imported from the app.
         .route(
             "/api/inspections/outside",
             get(crate::client_source::outside_runs::list_route),
@@ -2409,9 +2431,16 @@ fn router_listening_on(state: AppState, bound: Option<&str>) -> Router {
         .merge(crate::routes::rewrite_advisory_routes())
         // The diagnostic bundle of a saved inspection: `routes/diagnostic_bundle_route.rs`.
         .merge(crate::routes::diagnostic_bundle_routes())
+        // A pinned tool's reinstall (#1115): `routes/tool_reinstall_route.rs`.
+        .merge(crate::routes::tool_reinstall_routes())
         .layer(axum::middleware::from_fn_with_state(
             state.clone(),
             crate::native_units::unknown_native_unit_gate,
+        ))
+        // A switched-off part's address answers here, before the layers and handlers above.
+        .layer(axum::middleware::from_fn_with_state(
+            state.feature_flags.clone(),
+            crate::feature_gate::gate,
         ))
         // Outermost, so no route (a later one included) answers a web page.
         .layer(axum::middleware::from_fn(move |req, next| {
@@ -2536,6 +2565,20 @@ fn trigger_anthropic_refresh_if_needed(
     true
 }
 
+/// Start the routine auto-fire scheduler, unless routines are switched off.
+pub(crate) fn start_routine_scheduler(state: &AppState) -> Option<tokio::task::JoinHandle<()>> {
+    state
+        .feature_flags
+        .is_on(camerata_api_types::features::Feature::Routines)
+        .then(|| {
+            crate::auto_fire::spawn_routine_scheduler(
+                state.routines.clone(),
+                state.escalations.clone(),
+                state.source_ops.clone(),
+            )
+        })
+}
+
 /// Bind `addr` and serve. The same entry point runs locally and in the cloud. The
 /// provider is selected from the environment, so setting the GitHub vars switches the
 /// whole BFF onto a real repo with no code change.
@@ -2590,27 +2633,29 @@ pub async fn serve(addr: &str) -> anyhow::Result<()> {
     // Background event-ingest pollers (tracker events -> notification feed -> UI
     // toasts). Cadences are env-configurable; see crate::notify. Spawned here, not
     // in `router`, so unit tests that build the router don't start background work.
-    crate::notify::spawn_tracker_poller(state.provider.clone(), state.notifications.clone());
-    crate::notify::spawn_deploy_poller(state.notifications.clone());
+    // Background work of a switched-off part does not start.
+    use camerata_api_types::features::Feature;
+    let governed = state.feature_flags.is_on(Feature::GovernedDevelopment);
+    if governed {
+        crate::notify::spawn_tracker_poller(state.provider.clone(), state.notifications.clone());
+        crate::notify::spawn_deploy_poller(state.notifications.clone());
+    }
 
     // Auto-fire scheduler: runs provisioned + enabled routines when their schedule
-    // comes due. Spawned here (not in `router`) so tests that build the router don't
-    // start firing routines. Cadence: CAMERATA_ROUTINE_TICK_SECS (default 60).
-    crate::auto_fire::spawn_routine_scheduler(
-        state.routines.clone(),
-        state.escalations.clone(),
-        state.source_ops.clone(),
-    );
+    // comes due. Cadence: CAMERATA_ROUTINE_TICK_SECS (default 60).
+    let _scheduler = start_routine_scheduler(&state);
 
     // Stall sweep (LIFECYCLE-6): periodically auto-cancel AUTONOMOUS runs that have stalled
     // (no activity past the active project's routine threshold). Watched runs stay alert-only.
     // Spawned here (not in `router`) so tests that build the router don't auto-cancel runs.
     // Cadence: CAMERATA_STALL_SWEEP_SECS (default 30).
-    crate::stall_sweep::spawn_stall_sweep(
-        state.runs.clone(),
-        state.projects.clone(),
-        state.governance_log.clone(),
-    );
+    if governed || state.feature_flags.is_on(Feature::Routines) {
+        crate::stall_sweep::spawn_stall_sweep(
+            state.runs.clone(),
+            state.projects.clone(),
+            state.governance_log.clone(),
+        );
+    }
 
     // Per-UoW worktree housekeeping (Decision 1): on startup, prune stale worktree admin
     // records from every known repo clone AND remove worktrees for UoWs that are already
@@ -2628,7 +2673,7 @@ pub async fn serve(addr: &str) -> anyhow::Result<()> {
     //   Pass 2 — Admin-record prune (Decision 1 original): `git worktree prune` drops admin
     //   records for worktrees whose directories were removed out-of-band (e.g. by the sweep
     //   above, or by the user manually). Always runs even when pass 1 is skipped.
-    {
+    if governed {
         let projects = state.projects.clone();
         let settings = state.settings.clone();
         let uow_store = state.uow.clone();
@@ -2741,30 +2786,8 @@ pub async fn serve(addr: &str) -> anyhow::Result<()> {
         });
     }
 
-    // Shutdown hook: on Ctrl+C / SIGTERM, reap any in-flight `claude` audit subprocesses
-    // before exiting so a signal-driven quit never orphans them (kill_on_drop only covers
-    // graceful runtime shutdown). A hard SIGKILL of the app is uncatchable and not covered.
-    tokio::spawn(async {
-        let ctrl_c = async {
-            let _ = tokio::signal::ctrl_c().await;
-        };
-        #[cfg(unix)]
-        let terminate = async {
-            if let Ok(mut s) =
-                tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
-            {
-                s.recv().await;
-            }
-        };
-        #[cfg(not(unix))]
-        let terminate = std::future::pending::<()>();
-        tokio::select! {
-            () = ctrl_c => {},
-            () = terminate => {},
-        }
-        crate::llm::kill_inflight_claude();
-        std::process::exit(0);
-    });
+    // Ctrl+C, SIGTERM or a closed terminal stop every child's process tree before the exit (#867).
+    stop_hook::install();
 
     let app = router_listening_on(state, Some(addr));
     let listener = tokio::net::TcpListener::bind(addr).await?;
@@ -2800,10 +2823,14 @@ pub(crate) fn inspection_stage_efforts(
 /// See [`AuditJobOptions`].
 pub(crate) async fn start_audit_job(
     state: &AppState,
-    req: AuditReq,
+    mut req: AuditReq,
     options: AuditJobOptions,
 ) -> String {
     let state = state.clone();
+    // Before the request is saved or priced, so neither counts a pass that will not run.
+    req.deep &= state
+        .feature_flags
+        .is_on(crate::feature_gate::Feature::DeepSecurityReview);
     // The job's own project (the named one, else the active one): every model the run calls is
     // read from it, so a job for a project that is not the active one runs (and is lock-checked)
     // on its own project's models.
@@ -2835,6 +2862,12 @@ pub(crate) async fn start_audit_job(
             repos: r.repos,
         })
         .collect();
+    // #1787: the languages whose rules this inspection leaves out: the setting, or what the run
+    // that is resumed started with.
+    let parking = resume_run
+        .as_deref()
+        .and_then(crate::run_store::languages_parked_in)
+        .unwrap_or_else(|| state.feature_flags.language_parking());
     // W4: `split_scannable_rules` no longer excludes anything on CI-tier grounds (see its doc
     // comment), so `excluded_mechanical` is always empty now;
     // `preview_rules` keeps its original, narrower meaning (the scan-runnable mechanical
@@ -2842,7 +2875,13 @@ pub(crate) async fn start_audit_job(
     // needs every id both to arm the deterministic architectural engine and to build its own
     // semantic/AI prompt, which now includes every selected, code-auditable rule.
     let (_ai_scannable_only, excluded_mechanical, preview_rules, corpus, corpus_load_failures) =
-        split_scannable_rules(selected.clone()).await;
+        split_scannable_rules_parked(selected.clone(), parking).await;
+    // The project's own saved rules of those languages: the screen does not list them, so the
+    // request does not name them, and the report still says that they were not run.
+    let saved_and_parked = active_project
+        .as_ref()
+        .map(|p| crate::parked_rules::saved_and_parked(p, &repos, &selected, corpus.as_ref()))
+        .unwrap_or_default();
     // Audit + calibration are UI-PICKED non-fleet steps: an explicit request model wins;
     // otherwise the active project's per-step default applies (DEFAULT_MODEL floor only with
     // no active project). Each is resolved to a concrete id (never `None`) so there is no
@@ -2952,6 +2991,16 @@ pub(crate) async fn start_audit_job(
     // Moved into the spawned task, which records the engagement in the scan's ledger.
     let engagement_project = active_project.clone();
     let job_id = state.jobs.create("audit", project_id.clone());
+    // Looked for once the job is registered, so a branch switch that starts now sees the job. The
+    // delta rescan holds the claim itself.
+    let busy = project_id
+        .as_deref()
+        .filter(|_| delta.is_none())
+        .and_then(|id| crate::client_source::guard::tree_busy_refusal(&state, id, &repos));
+    if let Some(why) = busy {
+        state.jobs.fail(&job_id, why);
+        return job_id;
+    }
     state.transcripts.clear(SCAN_AUDIT_KEY);
     // The compliance-safety gate: resolved up front from this project's `backend` setting and
     // key presence (see `resolve_backend_for_project`), then moved into the spawned task below.
@@ -3411,11 +3460,18 @@ pub(crate) async fn start_audit_job(
                         if let Some(p) = &prior {
                             store.save_prior_manifest(p);
                         }
-                        let _ = rs::prune_runs(
+                        let pruned = rs::prune_runs(
                             &project_key,
                             rs::DEFAULT_KEEP_RUNS,
                             state.storage_roots.claude_projects_dir.as_deref(),
                         );
+                        for (run_id, why) in &pruned.failed {
+                            eprintln!(
+                                "[camerata-server] the saved-run cleanup could not remove run \
+                                 {run_id} ({why}); it is kept and the next cleanup or delete \
+                                 finishes it"
+                            );
+                        }
                         Some(store)
                     }
                     Err(e) => {
@@ -3633,6 +3689,9 @@ pub(crate) async fn start_audit_job(
                 scan_cache.put(id, manifest);
             }
             report.excluded_mechanical_rules = excluded_mechanical;
+            report
+                .ledger
+                .add_parked_rules(&saved_and_parked, corpus.as_ref());
             report.ledger.record_engagement(engagement_record_for_scan(
                 engagement_project.as_ref(),
                 &report,
@@ -4225,7 +4284,7 @@ async fn export_triage_log(
     let csv = match xlsx_export::triage_log::operator_csv(
         &reviewed,
         Some(&rules),
-        &project_chosen_options(&project),
+        &crate::run_options::for_report(&report, &project_chosen_options(&project)),
     ) {
         Ok(csv) => csv,
         Err(e) => {
@@ -4295,7 +4354,7 @@ fn deep_report_markdown(mut deep: crate::ai_audit::DeepReport, soc2_enabled: boo
 fn render_deep_report_markdown(deep: &crate::ai_audit::DeepReport, soc2_enabled: bool) -> String {
     let mut md = String::new();
     md.push_str(&format!("**{DEEP_REPORT_OPERATOR_LABEL}**\n\n"));
-    md.push_str("# Camerata Deep Compliance & Security Report\n\n");
+    md.push_str("# Camerata Deep Security Review Report\n\n");
     md.push_str(&format!("> **{}**\n\n", DEEP_REPORT_ADVISORY));
 
     for lens in &deep.lenses {
@@ -4494,9 +4553,10 @@ fn prepare_export_options(
     // any blank fields the export dialog didn't POST, BEFORE build_report_json — which stays
     // pure/no-I/O itself (see `ReportOptions::apply_env_defaults`'s doc comment).
     options.apply_env_defaults();
-    // `resolve_fix`'s chosen-option fallback (audit-integrated alternatives) — server-
+    // `resolve_fix`'s chosen-option fallback: the options the inspection was made with. Server-
     // populated, never client-supplied (see `ReportOptions::chosen_options`'s doc comment).
-    options.chosen_options = project_chosen_options(project);
+    options.chosen_options =
+        crate::run_options::for_report(report, &project_chosen_options(project));
     // The backend the scan ran on and whether it was a client engagement, recorded in the
     // manifest and README. The scan's own ledger record wins (the project's settings may have
     // changed since); the project is the fallback for a scan recorded before the ledger carried
@@ -5143,7 +5203,7 @@ pub fn product_export_readme(
          \x20 holds the problems a reviewer must rule on before anyone acts on them. {conventions},\n\
          \x20 {departures} and {dependencies} say what the code already does consistently,\n\
          \x20 where it departs from that and which packages it depends on are vulnerable. The\n\
-         \x20 {rules_checked} sheet lists every rule we checked, whether it found anything or not,\n\
+         \x20 {rules_checked} sheet lists every rule we set out to check and what came of it,\n\
          \x20 the {ruled_out} sheet gives the reason each problem was ruled out and the\n\
          \x20 {not_checked} sheet lists what we could not or did not check, so nothing is dropped\n\
          \x20 silently. The last sheets are for reviewers: {source_rows}, {decisions} and\n\
@@ -5163,8 +5223,11 @@ pub fn product_export_readme(
          \x20 workbook is the same list.\n\
          \n\
          {csv_dir} and {json_dir}\n\
-         \x20 One file for each table of the workbook, as CSV and as JSON, for tools that do not\n\
-         \x20 read Excel. The all-findings files hold the same rows as {inspection}, as one\n\
+         \x20 One file for each table of the workbook named here, as CSV and as JSON, for tools that\n\
+         \x20 do not read Excel: the problems, departures, conventions, dependencies, ruled out\n\
+         \x20 rows, rules checked and rules applied. The not-assessed files hold only the rules the\n\
+         \x20 review could not complete; the full list of what was not checked is the {not_checked}\n\
+         \x20 sheet. The all-findings files hold the same rows as {inspection}, as one\n\
          \x20 flat table. The {json_dir} folder also holds {inspection} and {decisions_json}.\n\
          \n\
          {manifest}\n\
@@ -6041,6 +6104,10 @@ mod preview_evidence_tests;
 
 #[cfg(test)]
 mod cockpit_resume_tests;
+#[cfg(test)]
+mod draft_rules_tests;
+#[cfg(test)]
+mod version_one_path_tests;
 
 #[cfg(test)]
 mod cockpit_stop_resume_tests;
@@ -6085,6 +6152,8 @@ mod git_read_notes_tests;
 mod intel_refusal_tests;
 #[cfg(test)]
 mod site_key_paths_tests;
+#[cfg(test)]
+mod tool_reinstall_route_tests;
 
 #[cfg(test)]
 mod draft_tests;

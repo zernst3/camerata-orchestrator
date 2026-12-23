@@ -207,12 +207,16 @@ pub(super) fn SettingsView(global_only: bool) -> Element {
                         rules::StepModelsEditor { project: p_owned.clone() }
 
                         // ── L3 agentic code review ────────────────────────────
+                        if crate::features::on(crate::features::Feature::GovernedDevelopment) {
                         p { class: "section-label settings-label", "L3 AI code review" }
                         rules::L3ReviewEditor { project: p_owned.clone() }
+                        }
 
                         // ── Stall thresholds ──────────────────────────────────
+                        if crate::features::on(crate::features::Feature::GovernedDevelopment) {
                         p { class: "section-label settings-label", "Stall thresholds" }
                         rules::StallThresholdsEditor { project: p_owned.clone() }
+                        }
 
                         // ── Limits (#673): every limit the console uses, with its default ──
                         p { class: "section-label settings-label", "Limits" }
@@ -224,15 +228,19 @@ pub(super) fn SettingsView(global_only: bool) -> Element {
                         }
 
                         // ── Commit / PR gate (#65): bypass mode + per-rule toggles ──
+                        if crate::features::on(crate::features::Feature::RepoGitWrites) {
                         p { class: "section-label settings-label", "Commit / PR gate" }
                         crate::vcs_settings::VcsGateSettings { project_id: p_owned.id.clone() }
+                        }
 
                         // ── Soft context (#112): the product brief + operating principles that
                         // feed agent grounding and travel with the project export ──
                         p { class: "section-label settings-label", "Soft context" }
                         ProductBriefEditor { project: p_owned.clone(), refresh }
                         OperatingPrinciplesEditor { project: p_owned.clone(), refresh }
-                        HierarchySchemaEditor { project: p_owned.clone(), refresh }
+                        if crate::features::on(crate::features::Feature::DesignCanvas) {
+                            HierarchySchemaEditor { project: p_owned.clone(), refresh }
+                        }
                         MemoryEditor { project: p_owned.clone(), refresh }
                     }
                 }

@@ -347,7 +347,7 @@ pub(crate) fn extract_findings_from_draft(draft: &serde_json::Value) -> Option<(
 
 /// Build the selected-rules section for the chat system prompt from the onboarding draft.
 ///
-/// Reads `repo_selection` (repo → [rule_id]) and `chosen` (rule_id → option_id) from the
+/// Reads `repo_selection` (repo → [rule_id]) and `chosen` ((repo, rule_id) → option_id) from the
 /// draft, enriches with titles and option labels from `scan.proposed_rules`, and renders a
 /// compact, queryable block:
 ///
@@ -388,7 +388,7 @@ pub(crate) fn render_selected_rules_for_chat(draft: &serde_json::Value) -> Optio
         return None;
     }
 
-    // chosen: { rule_id: option_id } — non-default option overrides.
+    // chosen: { (repo, rule_id): option_id }.
     let chosen: std::collections::HashMap<String, String> = draft
         .get("chosen")
         .and_then(|v| serde_json::from_value(v.clone()).ok())
@@ -455,14 +455,19 @@ pub(crate) fn render_selected_rules_for_chat(draft: &serde_json::Value) -> Optio
             .unwrap_or("");
 
         // Chosen-option annotation.
-        let option_note = if let Some(chosen_id) = chosen.get(&rule_id) {
-            // Try to resolve the label.
-            let label = rule_meta
-                .get(&rule_id)
-                .and_then(|m| m.options.iter().find(|o| &o.id == chosen_id))
-                .map(|o| o.label.as_str())
-                .unwrap_or(chosen_id.as_str());
-            format!(" → chosen: {label}")
+        let picks = crate::draft_rules::picks_of(&chosen, &rule_id);
+        let meta = rule_meta.get(&rule_id);
+        let default = meta.and_then(|m| m.default_option.as_deref());
+        // The screen starts every rule at its default, so a pick of the default is no choice.
+        let option_note = if picks.iter().any(|id| Some(*id) != default) {
+            let labels: Vec<&str> = picks
+                .iter()
+                .map(|id| {
+                    meta.and_then(|m| m.options.iter().find(|o| o.id == *id))
+                        .map_or(*id, |o| o.label.as_str())
+                })
+                .collect();
+            format!(" → chosen: {}", labels.join(" / "))
         } else {
             // Check if there IS a default so we can annotate honestly.
             if rule_meta

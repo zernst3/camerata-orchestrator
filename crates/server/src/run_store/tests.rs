@@ -3855,6 +3855,7 @@ fn a_changed_clone_judge_pick_is_put_back_to_the_saved_one_with_a_note() {
         corpus_version: String::new(),
         clone_judge_model: "judge-a".to_string(),
         rule_fit_model: String::new(),
+        parked_languages: Vec::new(),
     };
     let mut none = crate::cost_cap::RunControls::default();
     assert!(pin.hold_clone_judge_model(&mut none).is_some());
@@ -4451,6 +4452,8 @@ mod lock_order;
 #[path = "tests/real_state_guard.rs"]
 mod real_state_guard;
 
+#[path = "tests/prune_half_removed.rs"]
+mod prune_half_removed;
 /// #889: the cleanup removes a run's Claude Code session files before the run's folder.
 #[path = "tests/prune_sessions.rs"]
 mod prune_sessions;

@@ -28,6 +28,7 @@
 //! the keyboard, and the palette's entries act on the Queue underneath.
 
 use crate::order_preset::OrderPreset;
+use crate::tree::order::ReviewOrder;
 use crate::tree::shell::Lane;
 use crate::triage::{
     pane_command, state_hotkey, FocusMove, KeyMods, PaneCommand, PaneFocus, TriageState,
@@ -154,6 +155,10 @@ pub enum PaletteAction {
     /// The review shell: the Escalations lane, with the cursor on the first row that still needs
     /// a decision.
     FirstNeedingDecision,
+    /// The one table's Order select, set to this order (#1588).
+    SetTableOrder(ReviewOrder),
+    /// The one table's Export CSV button (#1588).
+    ExportTableCsv,
 }
 
 impl PaletteAction {
@@ -173,6 +178,8 @@ impl PaletteAction {
             Self::OpenHub | Self::FullDetail | Self::OpenStats | Self::StartWalkthrough => false,
             // A lane takes the keyboard itself, and so does the row the cursor is put on.
             Self::GoLane(_) | Self::FirstNeedingDecision => false,
+            // The table stays where it was; the keyboard goes back to its row.
+            Self::SetTableOrder(_) | Self::ExportTableCsv => true,
         }
     }
 }
@@ -406,6 +413,27 @@ pub fn shell_entries() -> Vec<PaletteEntry> {
     out
 }
 
+/// The lines the Tree lane adds to the shell's palette (#1588): the order the table is not in, and
+/// Export CSV of the rows shown. Nothing here acts on a finding.
+pub fn table_entries(order: ReviewOrder) -> Vec<PaletteEntry> {
+    let mut out: Vec<PaletteEntry> = ReviewOrder::ALL
+        .into_iter()
+        .filter(|o| *o != order)
+        .map(|o| PaletteEntry {
+            action: PaletteAction::SetTableOrder(o),
+            label: format!("Order the table: {}", o.label()),
+            hint: String::new(),
+            keywords: "order sort layout group grouped list",
+        })
+        .collect();
+    out.push(entry(
+        PaletteAction::ExportTableCsv,
+        "Export CSV of the rows shown",
+        "csv save download spreadsheet file",
+    ));
+    out
+}
+
 /// The words each lane's line also answers to.
 fn lane_keywords(lane: Lane) -> &'static str {
     match lane {
@@ -513,6 +541,46 @@ impl PaletteState {
 #[cfg(test)]
 mod shell_tests {
     use super::*;
+
+    /// #1588: the old Queue's palette set its order; the one table's palette sets the order it is
+    /// not in, and exports the rows shown.
+    #[test]
+    fn the_tree_lanes_palette_offers_the_other_order_and_export_csv() {
+        for order in ReviewOrder::ALL {
+            let all = table_entries(order);
+            let orders: Vec<ReviewOrder> = all
+                .iter()
+                .filter_map(|e| match e.action {
+                    PaletteAction::SetTableOrder(o) => Some(o),
+                    _ => None,
+                })
+                .collect();
+            let other = ReviewOrder::ALL.into_iter().find(|o| *o != order).unwrap();
+            assert_eq!(orders, vec![other], "only the order not in use");
+            let flat = filter(&all, "flat");
+            let grouped = filter(&all, "category");
+            assert_eq!(
+                (flat.len(), grouped.len()),
+                if other == ReviewOrder::Flat {
+                    (1, 0)
+                } else {
+                    (0, 1)
+                },
+                "the line names the order it sets"
+            );
+            let csv = filter(&all, "csv");
+            assert_eq!(csv.len(), 1, "{csv:?}");
+            assert_eq!(csv[0].action, PaletteAction::ExportTableCsv);
+            assert_eq!(filter(&all, "export").len(), 1);
+            for e in &all {
+                assert!(
+                    e.action.returns_focus(),
+                    "{}: the row keeps the keyboard",
+                    e.label
+                );
+            }
+        }
+    }
 
     #[test]
     fn the_shell_palette_has_a_line_for_each_lane_and_needed_finds_the_decision_filter() {

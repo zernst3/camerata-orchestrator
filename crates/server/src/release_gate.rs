@@ -44,6 +44,10 @@ mod consistency;
 mod counts_check;
 pub mod engine_check;
 pub mod evidence;
+mod fix_heading;
+mod framework_claims;
+mod framework_items_check;
+mod framework_refs_check;
 mod grid_places;
 pub mod held;
 pub mod holds;
@@ -54,8 +58,10 @@ mod operator_only;
 // Public so a test can check the operator roots the gate builds (#592), not a copy of them.
 pub mod operator_paths;
 mod report;
+pub mod rule_claim;
 mod secrets;
 pub mod split_rules;
+mod sweeps;
 mod tasks_check;
 mod text_style;
 pub mod tool_claim;
@@ -136,12 +142,22 @@ pub struct ProductPackage {
     /// ([`tool_claim::problems`]). Checked for every package, an internal one too: the claim is
     /// false whoever reads it. Recorded under the content check.
     pub tool_claim_problems: Vec<Problem>,
+    /// Where a surface calls a rule checked, clean or healthy that the ledger never shows as run
+    /// ([`rule_claim::problems`]). Checked for every package, an internal one too. Recorded under
+    /// the content check.
+    pub rule_claim_problems: Vec<Problem>,
+    /// #1772: the fixes as they were written for their rows. The gate holds the printed ones
+    /// against them.
+    pub own_fixes: Vec<fix_heading::OwnFix>,
     /// The package is for the operator's own review. Only an internal package may record an
     /// incomplete run, and only [`release_internal`] releases it.
     pub internal: bool,
     /// The key values the run's secret search found (#924), from the report's ledger: no file of
     /// the package, nor the PDF's data, may hold one ([`key_values`]).
     pub key_values: crate::key_values::KeyValueRecord,
+    /// What the gate's sweeps found in each file so far, so the pass over the archive that ships
+    /// sweeps only what changed since the pass before the compile (#1715, [`sweeps`]).
+    sweeps: sweeps::Sweeps,
 }
 
 /// Proof that the caller is the release module, and the only way to compile the client's PDF:
@@ -344,6 +360,9 @@ pub(crate) fn assemble_package(
     (report_json, data_json, pdf): (AuditReportJson, String, Vec<u8>),
 ) -> anyhow::Result<ProductPackage> {
     let report = reviewed.report();
+    // #488: no package that renders a framework reference the registry does not accept. The
+    // rules are the inspection's own snapshot, the ones every surface below reads.
+    crate::framework_refs::require_valid_mappings(corpus, crate::corpus_freshness::today_utc())?;
     let xlsx = crate::xlsx_export::build_workbook_with_counts(
         reviewed,
         corpus,
@@ -416,7 +435,29 @@ pub(crate) fn assemble_package(
         }
     }
 
+    // #488: a package that shows framework references says where they are, after the paragraph of
+    // json/inspection.json.
+    if findings_export.framework_references_note.is_some() {
+        let anchor = format!(
+            "\n\n{}\n",
+            camerata_api_types::package_paths::DECISIONS_JSON
+        );
+        if let Some(at) = readme.find(&anchor) {
+            readme.insert_str(
+                at + 2,
+                &crate::framework_refs::readme_paragraph(findings_export.framework_items.is_some()),
+            );
+        }
+    }
+
     let tool_claim_problems = tool_claim::problems(report, &report_json);
+    let rule_claim_problems = rule_claim::problems(
+        report,
+        &report_json,
+        &datasets,
+        &xlsx,
+        &camerata_api_types::package_paths::workbook_name(stem),
+    );
     // Outside review item 2: read before the findings export moves into the package.
     let critical_or_unsure_without_decision = needs_decision::critical_or_unsure_without_decision(
         &report.findings,
@@ -450,10 +491,13 @@ pub(crate) fn assemble_package(
         ),
         undecided_junk_content: junk::junk_without_decision(&report.findings, reviewed),
         tool_claim_problems,
+        rule_claim_problems,
+        own_fixes: fix_heading::own_fixes(report),
         critical_or_unsure_without_decision,
         operator_roots: operator_paths::roots(&options.operator_roots),
         internal: options.internal,
         key_values: report.ledger.key_values().clone(),
+        sweeps: sweeps::Sweeps::default(),
     })
 }
 
@@ -534,12 +578,14 @@ pub fn gate_failure_of(error: &anyhow::Error) -> Option<&GateFailure> {
 /// against the folders known from the environment (the home folder, the state and data folders,
 /// the scan copy folder and the temp folder).
 pub fn audit_zip(zip_bytes: &[u8], pdf_text: Option<&str>) -> GateReport {
+    let _workbook = archive::WorkbookReadOnce::begin();
     audit_zip_with(
-        zip_bytes,
+        &sweeps::ReadArchive::read(zip_bytes, pdf_text.is_some()),
         pdf_text,
         false,
         true,
         &operator_paths::roots(&[]),
+        &sweeps::Sweeps::default(),
     )
 }
 
@@ -550,56 +596,54 @@ pub fn audit_zip(zip_bytes: &[u8], pdf_text: Option<&str>) -> GateReport {
 /// standalone audit has no reviewer decisions, so every junk row is a problem there. [`release`]
 /// holds the rows and checks their decisions itself ([`junk::junk_without_decision`]) and passes
 /// `false`, so a junk row a reviewer has decided is not refused a second time.
+///
+/// `sweeps` holds what earlier passes over the same package found ([`sweeps`]).
 fn audit_zip_with(
-    zip_bytes: &[u8],
+    archive: &Result<sweeps::ReadArchive, String>,
     pdf_text: Option<&str>,
     allow_incomplete: bool,
     archive_content: bool,
     operator_roots: &[String],
+    sweeps: &sweeps::Sweeps,
 ) -> GateReport {
     audit_zip_with_home(
-        zip_bytes,
+        archive,
         pdf_text,
         allow_incomplete,
         archive_content,
         operator_roots,
         dirs::home_dir().as_deref(),
+        sweeps,
     )
 }
 
 /// [`audit_zip_with`] with the home folder given, so a test can hold the case where it is unknown.
 fn audit_zip_with_home(
-    zip_bytes: &[u8],
+    archive: &Result<sweeps::ReadArchive, String>,
     pdf_text: Option<&str>,
     allow_incomplete: bool,
     archive_content: bool,
     operator_roots: &[String],
     home: Option<&std::path::Path>,
+    sweeps: &sweeps::Sweeps,
 ) -> GateReport {
     let mut report = GateReport::default();
-    let entries = match read_zip_entries(zip_bytes) {
-        Ok(entries) => entries,
+    let archive = match archive {
+        Ok(archive) => archive,
         Err(e) => {
             report.record(
                 CheckId::DatasetSet,
-                vec![Problem::new("(package)", "archive", e, None)],
+                vec![Problem::new("(package)", "archive", e.as_str(), None)],
             );
             return report;
         }
     };
-    // The PDF's text, read once for the checks that read it, when the caller has not.
-    let pdf_pages: std::collections::BTreeMap<String, text_style::PdfText> = if pdf_text.is_some() {
-        std::collections::BTreeMap::new()
-    } else {
-        entries
-            .iter()
-            .filter(|(name, _)| name.ends_with(".pdf"))
-            .map(|(name, bytes)| (name.clone(), text_style::pdf_text(bytes)))
-            .collect()
-    };
+    let entries = archive.entries();
+    let members = archive.members();
+    let pdf_pages = &archive.pdf_pages;
     report.record(
         CheckId::Secrets,
-        archive_secret_problems(&entries, pdf_text, &pdf_pages),
+        archive_secret_problems(&members, pdf_text, pdf_pages, sweeps),
     );
     // The operator's own review package (internal) carries engine notes, discarded rows and review
     // flags; it is not a client file, so the text-style check is a client-package check.
@@ -608,55 +652,78 @@ fn audit_zip_with_home(
         if allow_incomplete {
             Vec::new()
         } else {
-            text_style::archive_problems(&entries, pdf_text, &pdf_pages)
+            text_style::archive_problems(&members, pdf_text, pdf_pages, sweeps)
+        },
+    );
+    report.record(
+        CheckId::FrameworkClaimWords,
+        if allow_incomplete {
+            Vec::new()
+        } else {
+            framework_claims::archive_problems(
+                &members,
+                pdf_text,
+                pdf_pages,
+                &framework_claims::ClaimContext::for_archive(entries),
+                sweeps,
+            )
         },
     );
     // The rewrite advisory is never in any zip, internal included, so this check holds both.
     report.record(
         CheckId::InternalNotes,
-        operator_only::archive_problems(&entries, pdf_text, &pdf_pages),
+        operator_only::archive_problems(&members, pdf_text, pdf_pages, sweeps),
     );
     // Held for every package, internal included: no export names a folder of the machine that made
     // it.
     report.record(
         CheckId::OperatorPaths,
-        operator_paths::archive_problems(&entries, pdf_text, &pdf_pages, operator_roots),
+        operator_paths::archive_problems(&members, pdf_text, pdf_pages, operator_roots, sweeps),
     );
     report.record(CheckId::OperatorPaths, operator_paths::home_problems(home));
-    report.record(CheckId::DatasetSet, dataset_set_problems(&entries));
-    report.record(CheckId::DatasetParity, dataset_parity_problems(&entries));
-    report.record(CheckId::DatasetParity, csv_formula_problems(&entries));
-    report.record(CheckId::Counts, count_reconciliation_problems(&entries));
+    report.record(CheckId::DatasetSet, dataset_set_problems(entries));
+    report.record(CheckId::DatasetParity, dataset_parity_problems(entries));
+    report.record(CheckId::DatasetParity, csv_formula_problems(entries));
+    report.record(CheckId::Counts, count_reconciliation_problems(entries));
     // One fix per row, and one row per place: the same check, so the README's list is unchanged.
-    let mut fix_and_place = fix_archive_problems(&entries);
-    fix_and_place.extend(place_archive_problems(&entries));
-    fix_and_place.extend(merged_rule_fix_problems(&entries));
+    let mut fix_and_place = fix_archive_problems(entries);
+    fix_and_place.extend(place_archive_problems(entries));
+    fix_and_place.extend(merged_rule_fix_problems(entries));
     report.record(CheckId::FixParity, fix_and_place);
+    report.record(
+        CheckId::FrameworkReferenceParity,
+        framework_refs_check::archive_problems(entries),
+    );
+    // #490: the package by framework item, recomputed from the same files.
+    report.record(
+        CheckId::FrameworkReferenceParity,
+        framework_items_check::archive_problems(entries, pdf_text, pdf_pages),
+    );
     report.record(
         CheckId::Content,
         if archive_content {
-            content_problems(&entries)
+            content_problems(entries)
         } else {
             Vec::new()
         },
     );
-    report.record(CheckId::Marking, marking_problems(&entries));
-    let mut manifest_problems = verify_manifest(&entries);
+    report.record(CheckId::Marking, marking_problems(entries));
+    let mut manifest_problems = verify_manifest(entries);
     if !allow_incomplete {
-        manifest_problems.extend(incomplete_run_problems(&entries));
-        manifest_problems.extend(cli_stage_problems(&entries));
+        manifest_problems.extend(incomplete_run_problems(entries));
+        manifest_problems.extend(cli_stage_problems(entries));
     }
     report.record(CheckId::Manifest, manifest_problems);
     report.record(
         CheckId::Provenance,
-        provenance_problems(&entries, allow_incomplete),
+        provenance_problems(entries, allow_incomplete),
     );
     // A merge with no decision behind it, or a group decision missing a site's record, is a
     // structural defect whoever receives the package, so it is checked for an internal package
     // too. Read from the package's own json/decisions.json.
     report.record(
         CheckId::MergedWithoutDecision,
-        held::merged_without_decision_in_archive(&entries),
+        held::merged_without_decision_in_archive(entries),
     );
     report.sorted()
 }
@@ -750,47 +817,60 @@ fn cli_stage_problems(entries: &std::collections::BTreeMap<String, Vec<u8>>) -> 
         .collect()
 }
 
-/// The secrets check over every archive member, by kind, and over the member NAMES.
+/// The secrets check over every archive member, by kind, and over the member NAMES, each read once
+/// per package ([`sweeps`]).
 fn archive_secret_problems(
-    entries: &std::collections::BTreeMap<String, Vec<u8>>,
+    members: &[sweeps::Member<'_>],
+    pdf_text: Option<&str>,
+    pdf_pages: &std::collections::BTreeMap<String, text_style::PdfText>,
+    sweeps: &sweeps::Sweeps,
+) -> Vec<Problem> {
+    members
+        .iter()
+        .flat_map(|member| {
+            sweeps.of(sweeps::Sweep::Secrets, member, "", || {
+                member_secret_problems(member.name, member.bytes, pdf_text, pdf_pages)
+            })
+        })
+        .collect()
+}
+
+/// The secrets check over one archive member, by kind, and over its name.
+fn member_secret_problems(
+    name: &str,
+    bytes: &[u8],
     pdf_text: Option<&str>,
     pdf_pages: &std::collections::BTreeMap<String, text_style::PdfText>,
 ) -> Vec<Problem> {
-    let mut problems = Vec::new();
-    for (name, bytes) in entries {
-        problems.extend(secrets::text_problems("(archive member name)", name));
-        if name.ends_with(".xlsx") {
-            problems.extend(secrets::xlsx_problems(name, bytes));
-        } else if name.ends_with(".json") {
-            problems.extend(secrets::json_bytes_problems(name, bytes));
-        } else if name.ends_with(".csv") {
-            problems.extend(secrets::csv_problems(name, bytes));
-        } else if name.ends_with(".pdf") {
-            // The text a reader of the compiled PDF sees: the caller's own extraction, or this
-            // pass's reading of the member. `data.json` is checked too, but it is not the PDF.
-            match (pdf_text, pdf_pages.get(name)) {
-                (Some(text), _) => problems.extend(secrets::pdf_text_problems(name, text)),
-                (None, Some(text_style::PdfText::Pages(pages))) => {
-                    problems.extend(secrets::pdf_text_problems(name, &pages.join("\n")));
-                }
-                (None, Some(text_style::PdfText::Unreadable(why))) => problems.push(Problem::new(
-                    name.as_str(),
-                    "PDF text",
-                    format!(
-                        "the PDF's text could not be read, so it could not be checked for \
-                         secrets ({why})"
-                    ),
-                    None,
-                )),
-                (None, _) => {}
+    let mut problems = secrets::text_problems("(archive member name)", name);
+    problems.extend(if name.ends_with(".xlsx") {
+        secrets::xlsx_problems(name, bytes)
+    } else if name.ends_with(".json") {
+        secrets::json_bytes_problems(name, bytes)
+    } else if name.ends_with(".csv") {
+        secrets::csv_problems(name, bytes)
+    } else if name.ends_with(".pdf") {
+        // The text a reader of the compiled PDF sees: the caller's own extraction, or this
+        // pass's reading of the member. `data.json` is checked too, but it is not the PDF.
+        match (pdf_text, pdf_pages.get(name)) {
+            (Some(text), _) => secrets::pdf_text_problems(name, text),
+            (None, Some(text_style::PdfText::Pages(pages))) => {
+                secrets::pdf_text_problems(name, &pages.join("\n"))
             }
-        } else {
-            problems.extend(secrets::text_problems(
+            (None, Some(text_style::PdfText::Unreadable(why))) => vec![Problem::new(
                 name,
-                &String::from_utf8_lossy(bytes),
-            ));
+                "PDF text",
+                format!(
+                    "the PDF's text could not be read, so it could not be checked for \
+                     secrets ({why})"
+                ),
+                None,
+            )],
+            (None, _) => Vec::new(),
         }
-    }
+    } else {
+        secrets::text_problems(name, &String::from_utf8_lossy(bytes))
+    });
     problems
 }
 
@@ -868,8 +948,11 @@ fn provenance_problems(
 /// The secrets check over the PDF's data: `data.json` is the only data the Typst template reads,
 /// so every client-visible dynamic string in the PDF is in it.
 fn pdf_data_problems(data_json: &str) -> Vec<Problem> {
-    secrets::json_bytes_problems("PDF data (data.json)", data_json.as_bytes())
+    secrets::json_bytes_problems(PDF_DATA, data_json.as_bytes())
 }
+
+/// What a problem in the PDF's data names as its file.
+const PDF_DATA: &str = "PDF data (data.json)";
 
 /// Zip the package and run every check over the archive it produced. This is the ONLY function
 /// the real exporters call to obtain zip bytes: `Ok` only when every check passed, and on
@@ -927,12 +1010,17 @@ fn release_checked(
 /// the assembly holds a stand-in-PDF archive to the same function before it compiles
 /// ([`held_refusal`]), so the two can never disagree about a check.
 fn gate_report(package: &ProductPackage, bytes: &[u8], allow_incomplete: bool) -> GateReport {
+    let _workbook = archive::WorkbookReadOnce::begin();
+    let sweeps = &package.sweeps;
+    let archive = sweeps::ReadArchive::read(bytes, false);
+    let data = sweeps::Member::new(PDF_DATA, package.data_json.as_bytes());
     let mut report = audit_zip_with(
-        bytes,
+        &archive,
         None,
         allow_incomplete,
         false,
         &package.operator_roots,
+        sweeps,
     );
     // An internal package (the operator's own review, never a client's) may carry rows held for a
     // reviewer's decision: each is marked held in its workbook. A client package is refused until
@@ -941,20 +1029,29 @@ fn gate_report(package: &ProductPackage, bytes: &[u8], allow_incomplete: bool) -
         report.record(CheckId::Content, package.undecided_junk_content.clone());
     }
     report.record(CheckId::Content, package.tool_claim_problems.clone());
-    report.record(CheckId::Secrets, pdf_data_problems(&package.data_json));
+    report.record(CheckId::Content, package.rule_claim_problems.clone());
+    if let Ok(archive) = &archive {
+        report.record(
+            CheckId::Content,
+            fix_heading::problems(archive.entries(), &package.report_json, &package.own_fixes),
+        );
+    }
+    report.record(
+        CheckId::Secrets,
+        sweeps.of(sweeps::Sweep::Secrets, &data, "", || {
+            pdf_data_problems(&package.data_json)
+        }),
+    );
     // The PDF's data, for every package: the advisory is never in any zip, internal included.
     report.record(
         CheckId::InternalNotes,
-        operator_only::text_problems("PDF data (data.json)", "data.json", &package.data_json),
+        sweeps.of(sweeps::Sweep::OperatorOnly, &data, "", || {
+            operator_only::text_problems(PDF_DATA, "data.json", &package.data_json)
+        }),
     );
     report.record(
         CheckId::OperatorPaths,
-        operator_paths::text_problems(
-            "PDF data (data.json)",
-            "data.json",
-            &package.data_json,
-            &package.operator_roots,
-        ),
+        operator_paths::sweep_problems(&data, "data.json", &package.operator_roots, sweeps),
     );
     // The PDF's text is whatever its data and its template make of it; a banned character in the
     // data is caught here before Typst is given anything, and the compiled PDF's own text is read
@@ -964,14 +1061,31 @@ fn gate_report(package: &ProductPackage, bytes: &[u8], allow_incomplete: bool) -
         if allow_incomplete {
             Vec::new()
         } else {
-            text_style::json_bytes_problems("PDF data (data.json)", package.data_json.as_bytes())
+            sweeps.of(sweeps::Sweep::TextStyle, &data, "", || {
+                text_style::json_bytes_problems(PDF_DATA, package.data_json.as_bytes())
+            })
+        },
+    );
+    report.record(
+        CheckId::FrameworkClaimWords,
+        if allow_incomplete {
+            Vec::new()
+        } else {
+            framework_claims::sweep_pdf_data(
+                &data,
+                &package.data_json,
+                &framework_claims::owned_names_of(&[
+                    package.findings_json.as_slice(),
+                    package.data_json.as_bytes(),
+                ]),
+                sweeps,
+            )
         },
     );
     // The archive pass above held the workbook and the CSV to the JSON rows, and the sheet
     // footers to each other; this pass also holds the PDF's rows, cover summary and
     // confidentiality line to them.
-    let entries = read_zip_entries(bytes);
-    if let Err(e) = &entries {
+    if let Err(e) = &archive {
         // The value-aware seal sweep cannot read the package, so it refuses on its own account
         // (the dataset set check refuses too; the sweep does not lean on it).
         report.record(
@@ -984,26 +1098,38 @@ fn gate_report(package: &ProductPackage, bytes: &[u8], allow_incomplete: bool) -
             )],
         );
     }
-    if let Ok(entries) = entries {
+    if let Ok(archive) = &archive {
+        let entries = archive.entries();
         // The value-aware seal sweep (#924): every member and the PDF's data, held to the key
         // values the run's secret search found. Internal packages too: a key is a key.
         report.record(
             CheckId::Secrets,
-            key_values::package_problems(&package.key_values, &entries, &package.data_json),
+            key_values::package_problems(
+                &package.key_values,
+                &archive.members(),
+                &archive.pdf_pages,
+                &data,
+                sweeps,
+            ),
+        );
+        // #490: the PDF's framework items paragraph, before the PDF is compiled.
+        report.record(
+            CheckId::FrameworkReferenceParity,
+            framework_items_check::pdf_data_problems(entries, &package.data_json),
         );
         report.record(
             CheckId::Counts,
-            pdf_count_reconciliation_problems(&entries, &package.report_json),
+            pdf_count_reconciliation_problems(entries, &package.report_json),
         );
         // Every printed number held to an independent recount of the files in the package
         // (single counts, design 5.7): a package whose numbers differ is refused.
         report.record(
             CheckId::Counts,
-            counts_problems(&entries, &package.report_json),
+            counts_problems(entries, &package.report_json),
         );
         report.record(
             CheckId::Marking,
-            pdf_marking_problems(&entries, &package.report_json.confidentiality.line),
+            pdf_marking_problems(entries, &package.report_json.confidentiality.line),
         );
         // The report version and both dates: the cover's data against the manifest (#720). The
         // README's are held to the manifest by the provenance check of an internal package.
@@ -1086,16 +1212,23 @@ pub fn check_pdf_data(stem: &str, data_json: &str) -> Result<(), GateFailure> {
     report.record(CheckId::Secrets, pdf_data_problems(data_json));
     report.record(
         CheckId::ClientTextStyle,
-        text_style::json_bytes_problems("PDF data (data.json)", data_json.as_bytes()),
+        text_style::json_bytes_problems(PDF_DATA, data_json.as_bytes()),
+    );
+    report.record(
+        CheckId::FrameworkClaimWords,
+        framework_claims::pdf_data_problems(
+            data_json,
+            &framework_claims::owned_names_of(&[data_json.as_bytes()]),
+        ),
     );
     report.record(
         CheckId::InternalNotes,
-        operator_only::text_problems("PDF data (data.json)", "data.json", data_json),
+        operator_only::text_problems(PDF_DATA, "data.json", data_json),
     );
     report.record(
         CheckId::OperatorPaths,
         operator_paths::text_problems(
-            "PDF data (data.json)",
+            PDF_DATA,
             "data.json",
             data_json,
             &operator_paths::roots(&[]),
@@ -1190,7 +1323,13 @@ mod patterns_tests;
 mod text_style_tests;
 
 #[cfg(test)]
+mod framework_claims_tests;
+
+#[cfg(test)]
 mod evasion_tests;
+
+#[cfg(test)]
+mod sweeps_tests;
 
 #[cfg(test)]
 mod csv_formula_tests;
@@ -1225,6 +1364,24 @@ pub(crate) mod needs_decision_tests;
 #[cfg(test)]
 mod major_decision_tests;
 
+#[cfg(test)]
+mod client_reading_tests;
+#[cfg(test)]
+mod dependency_claim_tests;
+#[cfg(test)]
+mod dependency_decision_tests;
+#[cfg(test)]
+mod fix_heading_tests;
+#[cfg(test)]
+mod how_checked_tests;
+#[cfg(test)]
+mod one_report_tests;
+#[cfg(test)]
+mod repo_option_tests;
+#[cfg(test)]
+mod rule_claim_tests;
+#[cfg(test)]
+mod rule_facts_tests;
 #[cfg(test)]
 mod tool_claim_tests;
 

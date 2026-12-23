@@ -1296,7 +1296,7 @@ async fn clear_onboarding_draft_posts_clear() {
 
 #[tokio::test]
 #[serial_test::serial(process_env)]
-async fn complete_onboarding_reads_ok_flag() {
+async fn complete_onboarding_reads_the_answer() {
     use wiremock::matchers::{method, path};
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
@@ -1308,9 +1308,20 @@ async fn complete_onboarding_reads_ok_flag() {
         .await;
 
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-    let ok = super::complete_onboarding().await;
+    let done = super::complete_onboarding().await;
+    assert_eq!(done, Ok(()), "ok:true means onboarding completed");
 
-    assert!(ok, "ok:true means onboarding completed");
+    server.reset().await;
+    Mock::given(method("POST"))
+        .and(path("/api/onboard/complete"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(serde_json::json!({ "ok": false, "message": "no active project" })),
+        )
+        .mount(&server)
+        .await;
+    let refused = super::complete_onboarding().await.expect_err("refused");
+    assert_eq!(refused.message, "no active project");
 }
 
 #[tokio::test]
@@ -1707,7 +1718,7 @@ async fn accept_alternatives_with_no_rule_ids_posts_empty_body() {
         .await;
 
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-    let resp = super::accept_alternatives("proj-1", None).await;
+    let resp = super::accept_alternatives("proj-1", None, &Default::default()).await;
 
     let resp = resp.expect("a 200 response must parse");
     assert!(resp.ok);
@@ -1733,7 +1744,9 @@ async fn accept_alternatives_scopes_to_the_given_rule_ids() {
         .await;
 
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-    let resp = super::accept_alternatives("proj-1", Some(&["ARCH-1".to_string()])).await;
+    let resp =
+        super::accept_alternatives("proj-1", Some(&["ARCH-1".to_string()]), &Default::default())
+            .await;
 
     assert_eq!(resp.expect("parses").accepted, 1);
 }

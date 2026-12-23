@@ -1,4 +1,4 @@
-//! The Projects home's list of command line runs outside every project (#906), on the real
+//! The Projects home's list of runs outside every project (#906, #997), on the real
 //! components: rendered from the server's rows, and clicked the way a person does against a mock
 //! server (wiremock) that stands in for the app's server.
 
@@ -101,10 +101,7 @@ async fn mock_list(server: &MockServer, rows: Vec<serde_json::Value>, times: Opt
 #[test]
 fn a_run_outside_every_project_is_listed_with_its_sessions_and_both_actions() {
     let html = render(vec![row(LISTED, true, true)]);
-    assert!(
-        html.contains("Command line runs outside every project"),
-        "{html}"
-    );
+    assert!(html.contains(">Runs outside every project<"), "{html}");
     assert!(
         html.contains(
             "2026-12-01T10:00:00Z on acme/widget: complete. Claude Code subscription, command line."
@@ -115,6 +112,57 @@ fn a_run_outside_every_project_is_listed_with_its_sessions_and_both_actions() {
     assert!(html.contains(">Delete source<"), "{html}");
     assert!(html.contains(">Import into a project<"), "{html}");
     assert!(!html.contains("Delete source code"), "{html}");
+}
+
+/// #997: a run whose record could not be read reads by its id with the server's note, and offers
+/// Delete source only.
+#[test]
+fn a_run_whose_record_could_not_be_read_shows_its_note_and_delete_source_only() {
+    let unreadable: OutsideRun = serde_json::from_value(serde_json::json!({
+        "id": "r8", "session_files_line": LISTED,
+        "note": "The run record could not be read.",
+        "can_delete_source": true, "can_import": false
+    }))
+    .unwrap();
+    let html = render(vec![unreadable]);
+    assert!(html.contains("Run r8."), "{html}");
+    assert!(html.contains("The run record could not be read."), "{html}");
+    assert!(html.contains(LISTED), "{html}");
+    assert!(html.contains(">Delete source<"), "{html}");
+    assert!(!html.contains(">Import into a project<"), "{html}");
+}
+
+const UNPLACED: &str = "No single project holds this run's repositories.";
+
+/// An app run no single project holds (#997 item 2), as the server sends it: origin `cockpit`, a
+/// note, Delete source only (placing it in a project is #1014).
+fn app_row_json(sessions_line: &str, can_delete_source: bool) -> serde_json::Value {
+    serde_json::json!({
+        "id": "r9", "started": "2026-12-03T08:00:00Z", "repos": ["acme/app"],
+        "backend": "cli", "backend_label": "Claude Code subscription", "origin": "cockpit",
+        "status": "complete", "session_files_line": sessions_line, "note": UNPLACED,
+        "can_delete_source": can_delete_source, "can_import": false
+    })
+}
+
+/// #997 item 2: an app run no single project holds reads as made in the app, shows the server's
+/// note, and offers Delete source and no import.
+#[test]
+fn an_app_run_no_single_project_holds_shows_its_note_and_delete_source_only() {
+    let app_run: OutsideRun = serde_json::from_value(app_row_json(LISTED, true)).unwrap();
+    let html = render(vec![app_run]);
+    assert!(
+        html.contains("2026-12-03T08:00:00Z on acme/app: complete. Claude Code subscription, app."),
+        "{html}"
+    );
+    // The apostrophe of "run's" is escaped in the HTML.
+    assert!(
+        html.contains("outside-run-note") && html.contains("No single project holds this run"),
+        "{html}"
+    );
+    assert!(html.contains(LISTED), "{html}");
+    assert!(html.contains(">Delete source<"), "{html}");
+    assert!(!html.contains(">Import into a project<"), "{html}");
 }
 
 /// A run with no session list offers no delete; a run that cannot be imported offers no import;
@@ -192,6 +240,117 @@ async fn delete_source_on_a_row_asks_deletes_shows_the_result_and_updates_the_ro
         .filter(|r| r.method.as_str() == "GET" && r.url.path() == "/api/inspections/outside")
         .count();
     assert_eq!(reads, 2, "read on open and after the delete");
+}
+
+/// #997: a noted row (an app run no single project holds), clicked: the note shows, "Delete
+/// source" asks, "Delete source code" sends the run's delete, the result line shows the server's
+/// sentence, and the row read again keeps its note and offers no delete.
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn delete_source_on_a_noted_row_deletes_and_the_row_keeps_its_note() {
+    let server = MockServer::start().await;
+    mock_list(&server, vec![app_row_json(LISTED, true)], Some(1)).await;
+    mock_list(&server, vec![app_row_json(NONE_LEFT, false)], None).await;
+    Mock::given(method("POST"))
+        .and(path("/api/inspections/r9/delete-source"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(
+            serde_json::json!({ "ok": true, "code": "deleted", "message": REMOVED }),
+        ))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
+    dioxus::html::set_event_converter(Box::new(dioxus::html::SerializedHtmlEventConverter));
+
+    let mut vdom = VirtualDom::new(panel_app);
+    vdom.rebuild_in_place();
+    let first = click_listeners_after(&mut vdom, 500).await;
+    let html = dioxus_ssr::render(&vdom);
+    assert!(html.contains("outside-run-note"), "the note shows: {html}");
+    assert!(html.contains(LISTED), "{html}");
+    assert_eq!(first.len(), 1, "only Delete source is clickable: {html}");
+
+    click(&mut vdom, first[0]);
+    let confirm = click_listeners_after(&mut vdom, 200).await;
+    let html = dioxus_ssr::render(&vdom);
+    assert!(
+        html.contains("Camerata will remove the Claude Code session files this run left"),
+        "{html}"
+    );
+    assert_eq!(confirm.len(), 2, "Cancel and Delete source code: {html}");
+    click(&mut vdom, confirm[1]);
+    let _ = click_listeners_after(&mut vdom, 800).await;
+
+    let html = dioxus_ssr::render(&vdom);
+    assert!(html.contains(REMOVED), "the result line: {html}");
+    assert!(html.contains(NONE_LEFT), "the row is read again: {html}");
+    assert!(
+        html.contains("outside-run-note") && html.contains("No single project holds this run"),
+        "the row keeps its note: {html}"
+    );
+    assert!(
+        !html.contains(">Delete source<") && !html.contains("Delete source code"),
+        "the action is gone once the sessions are: {html}"
+    );
+    assert!(
+        !html.contains(">Import into a project<"),
+        "never an import: {html}"
+    );
+}
+
+/// #997 round 2: a run whose record cannot be read is listed only while it keeps a session list,
+/// so after its Delete source the list read again no longer has it (the product owner's ruling:
+/// the row leaves). The server's sentence still stays on screen, above the list, and nothing is
+/// left to click.
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn the_result_of_deleting_an_unreadable_runs_source_stays_after_its_row_leaves() {
+    let server = MockServer::start().await;
+    let unreadable = serde_json::json!({
+        "id": "r9", "session_files_line": LISTED,
+        "note": "The run record could not be read.",
+        "can_delete_source": true, "can_import": false
+    });
+    mock_list(&server, vec![unreadable], Some(1)).await;
+    mock_list(&server, Vec::new(), None).await;
+    Mock::given(method("POST"))
+        .and(path("/api/inspections/r9/delete-source"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(
+            serde_json::json!({ "ok": true, "code": "deleted", "message": REMOVED }),
+        ))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
+    dioxus::html::set_event_converter(Box::new(dioxus::html::SerializedHtmlEventConverter));
+
+    let mut vdom = VirtualDom::new(panel_app);
+    vdom.rebuild_in_place();
+    let first = click_listeners_after(&mut vdom, 500).await;
+    let html = dioxus_ssr::render(&vdom);
+    assert!(html.contains("Run r9."), "{html}");
+    assert_eq!(first.len(), 1, "only Delete source is clickable: {html}");
+    click(&mut vdom, first[0]);
+    let confirm = click_listeners_after(&mut vdom, 200).await;
+    assert_eq!(confirm.len(), 2, "Cancel and Delete source code");
+    click(&mut vdom, confirm[1]);
+    let _ = click_listeners_after(&mut vdom, 800).await;
+
+    let reads = server
+        .received_requests()
+        .await
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|r| r.method.as_str() == "GET" && r.url.path() == "/api/inspections/outside")
+        .count();
+    assert_eq!(reads, 2, "read on open and after the delete");
+    let html = dioxus_ssr::render(&vdom);
+    assert!(
+        html.contains(REMOVED) && html.contains("saved-run-delete-result"),
+        "the result stays after the row left: {html}"
+    );
+    assert!(!html.contains("outside-run-row"), "the row left: {html}");
+    assert!(!html.contains(">Delete source<"), "{html}");
 }
 
 /// "Import into a project" offers the choice of project, sends the import (no project named:

@@ -162,7 +162,7 @@ pub(crate) async fn finished(state: &AppState, id: &str) -> crate::jobs::JobStat
 
 /// The fake `claude` of these rigs plays the engine's scan passes, and a new project runs the
 /// agent finder, so the engine rigs choose the engine finder explicitly.
-fn use_engine_finder(state: &AppState, project_id: &str) {
+pub(crate) fn use_engine_finder(state: &AppState, project_id: &str) {
     let project = state.projects.get(project_id).unwrap();
     state
         .projects

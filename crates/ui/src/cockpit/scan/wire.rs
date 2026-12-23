@@ -103,14 +103,15 @@ pub(in crate::cockpit) fn findings_csv(findings: &[FindingView]) -> String {
 // the three lists). Posting only the adopted rules would delete every other selection the
 // project has. The read-modify-write is therefore not an optimization, it is the contract.
 
-/// Read the project's current base ruleset (`GET /api/projects/:id/ruleset`).
+/// Read the project's current base ruleset (`GET /api/projects/:id/ruleset`), and the project's
+/// repositories.
 ///
 /// `None` on a transport/parse failure or an `ok: false` body — the caller must not proceed
 /// to the write, because a merge against a default (empty) ruleset would erase the project's
 /// selections.
 pub(in crate::cockpit) async fn fetch_project_ruleset(
     project_id: &str,
-) -> Option<ProjectRulesetView> {
+) -> Option<(ProjectRulesetView, Vec<String>)> {
     let v: serde_json::Value = reqwest::get(format!(
         "{}/api/projects/{}/ruleset",
         crate::bff_base(),
@@ -124,7 +125,11 @@ pub(in crate::cockpit) async fn fetch_project_ruleset(
     if !v.get("ok").and_then(|b| b.as_bool()).unwrap_or(false) {
         return None;
     }
-    serde_json::from_value(v.get("ruleset")?.clone()).ok()
+    let repos = v.get("repos").cloned().unwrap_or_default();
+    Some((
+        serde_json::from_value(v.get("ruleset")?.clone()).ok()?,
+        serde_json::from_value(repos).unwrap_or_default(),
+    ))
 }
 
 /// Write the merged base ruleset back (`POST /api/projects/:id/ruleset`).
@@ -163,48 +168,74 @@ pub(in crate::cockpit) async fn save_project_ruleset(
 /// ruleset, which is the one failure mode here that destroys data rather than merely not
 /// doing anything.
 ///
-/// Returns `(ok, one sentence for the toast)`.
+/// With `write_files` false (writing rules into repositories is switched off) it ends once the
+/// project's ruleset is saved.
+///
+/// An adoption that would change a rule for another repository is refused with the question which
+/// option to keep, before anything is saved ([`saved_elsewhere`]). `answered` holds the rules the
+/// reviewer has answered it for; `rules` are the scan's proposals, which name the options.
+///
+/// Returns one sentence for the toast.
 pub(in crate::cockpit) async fn commit_adoptions(
     project_id: &str,
     destination_repo: &str,
     adopted: &[AdoptedRule],
-) -> (bool, String) {
+    answered: &std::collections::HashMap<String, String>,
+    rules: &[ProposedRuleView],
+    write_files: bool,
+) -> Result<String, CompleteRefusal> {
     if adopted.is_empty() {
-        return (false, "Nothing selected to write.".to_string());
+        return Err(CompleteRefusal::of("Nothing selected to write."));
     }
-    let Some(current) = fetch_project_ruleset(project_id).await else {
-        return (
-            false,
+    let Some((current, project_repos)) = fetch_project_ruleset(project_id).await else {
+        return Err(CompleteRefusal::of(
             "Could not read the project's current ruleset, so nothing was written. \
-             (Writing without it would have erased the project's other rule selections.)"
-                .to_string(),
-        );
+             (Writing without it would have erased the project's other rule selections.)",
+        ));
     };
+    let open: Vec<AdoptedRule> = adopted
+        .iter()
+        .filter(|r| !answered.contains_key(&r.rule_id))
+        .cloned()
+        .collect();
+    let default_of = |id: &str| proposed(rules, id)?.default_option.clone();
+    let elsewhere = saved_elsewhere(
+        &current,
+        &project_repos,
+        destination_repo,
+        &open,
+        default_of,
+    );
+    if !elsewhere.is_empty() {
+        return Err(adoption_question(
+            &elsewhere,
+            destination_repo,
+            &open,
+            rules,
+        ));
+    }
     let merged = merge_adoptions(&current, destination_repo, adopted);
     if !save_project_ruleset(project_id, &merged).await {
-        return (
-            false,
-            "Could not save the project's ruleset. Nothing was written to the repository."
-                .to_string(),
-        );
+        return Err(CompleteRefusal::of(
+            "Could not save the project's ruleset. Nothing was written to the repository.",
+        ));
     }
     let n = adopted.len();
+    if !write_files {
+        return Ok(format!(
+            "Saved {n} to this project's rules for {destination_repo}."
+        ));
+    }
     let (ok, emit_msg) = super::rules::emit_project_local(project_id, false, false, false)
         .await
         .into_line();
     if ok {
-        (
-            true,
-            format!("Wrote {n} into {destination_repo}. {emit_msg}"),
-        )
+        Ok(format!("Wrote {n} into {destination_repo}. {emit_msg}"))
     } else {
-        (
-            false,
-            format!(
-                "Saved {n} to the project's ruleset, but writing the governance files failed: \
-                 {emit_msg}"
-            ),
-        )
+        Err(CompleteRefusal::of(&format!(
+            "Saved {n} to the project's ruleset, but writing the governance files failed: \
+             {emit_msg}"
+        )))
     }
 }
 
@@ -220,6 +251,25 @@ pub(in crate::cockpit) struct CommitDialogState {
     pub destination: String,
     /// What has been typed so far.
     pub typed: String,
+    /// Which option to keep, for the rules that another repository has saved with another one.
+    pub question: Option<CompleteRefusal>,
+    /// The answers: rule id to option id.
+    pub answers: std::collections::HashMap<String, String>,
+    /// The repositories the questions named: an answer is for them too.
+    pub asked_repos: Vec<String>,
+}
+
+impl CommitDialogState {
+    pub(in crate::cockpit) fn open(surface: KindSurface, destination: String) -> Self {
+        Self {
+            surface,
+            destination,
+            typed: String::new(),
+            question: None,
+            answers: std::collections::HashMap::new(),
+            asked_repos: Vec::new(),
+        }
+    }
 }
 
 /// Durable ignore: record the findings as reasoned baseline suppressions (governed PR).
@@ -544,6 +594,52 @@ impl AttemptView {
     }
 }
 
+/// Which proposal this version shows: not the integration contract while governed development is
+/// off, and no rule of a language whose rules are off (#1787).
+fn shown_proposals() -> impl Fn(&ProposedRuleView) -> bool {
+    let contract = crate::features::on(crate::features::Feature::GovernedDevelopment);
+    let parking = crate::features::language_parking();
+    move |r| {
+        (contract
+            || !camerata_api_types::features::is_proposed_integration_contract(&r.id, &r.scope))
+            && parking.language_of(&r.domain).is_none()
+    }
+}
+
+impl ScanReportView {
+    /// The report as this version offers it: a draft or an imported inspection saved by an engine
+    /// with every part on may still propose the integration contract of governed development.
+    ///
+    /// For what is DRAWN only. What is saved is always the report as it was received, or opening a
+    /// draft would drop the proposal from it for good.
+    pub(in crate::cockpit) fn without_switched_off_proposals(mut self) -> Self {
+        let shown = shown_proposals();
+        self.proposed_rules.retain(|r| shown(r));
+        self
+    }
+
+    /// The rules the results of an inspection are read with: the ones this version shows, and
+    /// every other one that `findings` name. An earlier inspection keeps the text and the options
+    /// of its rules, whatever was switched off since (#1787).
+    pub(in crate::cockpit) fn rules_of_results(
+        &self,
+        findings: &[FindingView],
+    ) -> Vec<ProposedRuleView> {
+        let shown = shown_proposals();
+        self.proposed_rules
+            .iter()
+            .filter(|r| shown(r) || findings.iter().any(|f| f.rule_id == r.id))
+            .cloned()
+            .collect()
+    }
+
+    /// How many proposals this version shows.
+    pub(in crate::cockpit) fn shown_proposal_count(&self) -> usize {
+        let shown = shown_proposals();
+        self.proposed_rules.iter().filter(|r| shown(r)).count()
+    }
+}
+
 #[derive(Clone, PartialEq, serde::Deserialize, serde::Serialize)]
 pub(in crate::cockpit) struct ScanReportView {
     /// Every pass or stage that failed or did not run. Non-empty means the scan is INCOMPLETE.
@@ -569,6 +665,9 @@ pub(in crate::cockpit) struct ScanReportView {
     pub actual_usage: Option<ActualUsageView>,
     pub findings: Vec<FindingView>,
     pub proposed_rules: Vec<ProposedRuleView>,
+    /// The rules the project had saved when the scan ran: a new scan opens with them ticked.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub saved_rules: Vec<SavedRuleView>,
     pub gated: bool,
     /// Feature B compliance block: the scan was REFUSED (API-only project, no Anthropic key).
     /// Set explicitly by the server (a `BackendResolution::Blocked`) so we render the block
@@ -1140,9 +1239,7 @@ pub(in crate::cockpit) async fn save_onboarding_draft(
 /// older one waiting, and the newest is sent when the save finishes. `after_each` runs after each
 /// completed request with its outcome. THE one way the draft is auto-saved.
 pub(in crate::cockpit) async fn save_onboarding_draft_ordered(
-    queue: &std::rc::Rc<
-        std::cell::RefCell<camerata_ui_core::save_queue::SaveQueue<OnboardingDraft>>,
-    >,
+    queue: &DraftSaves,
     draft: OnboardingDraft,
     mut after_each: impl FnMut(Result<(), String>),
 ) {
@@ -1159,6 +1256,18 @@ pub(in crate::cockpit) async fn save_onboarding_draft_ordered(
     }
 }
 
+/// The queue the draft is auto-saved through.
+pub(in crate::cockpit) type DraftSaves =
+    std::rc::Rc<std::cell::RefCell<camerata_ui_core::save_queue::SaveQueue<OnboardingDraft>>>;
+
+/// Wait until the server has the newest draft. It completes onboarding and accepts alternatives by
+/// the draft it holds, so the last tick and the last pick have to be in it.
+pub(in crate::cockpit) async fn draft_is_saved(saves: &DraftSaves) {
+    while !saves.borrow().is_idle() {
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+}
+
 /// Drop the saved draft (a fresh scan starts a new session; clearing avoids re-seeding the
 /// previous run's audit/dispositions onto it).
 pub(in crate::cockpit) async fn clear_onboarding_draft() {
@@ -1170,18 +1279,21 @@ pub(in crate::cockpit) async fn clear_onboarding_draft() {
 
 /// Finish onboarding for the active project: marks its repos onboarded and clears the
 /// draft. The post-scan steps (audit / triage / apply / wire-CI) are all optional, so this
-/// is the explicit "I'm done" action. Returns true on success.
-pub(in crate::cockpit) async fn complete_onboarding() -> bool {
-    let Ok(resp) = reqwest::Client::new()
-        .post(format!("{}/api/onboard/complete", crate::bff_base()))
-        .send()
-        .await
-    else {
-        return false;
-    };
-    resp.json::<serde_json::Value>()
-        .await
-        .ok()
-        .and_then(|v| v.get("ok").and_then(|b| b.as_bool()))
-        .unwrap_or(false)
+/// is the explicit "I'm done" action. `Err` says why it was not done.
+pub(in crate::cockpit) async fn complete_onboarding() -> Result<(), CompleteRefusal> {
+    let answer: Option<serde_json::Value> = async {
+        let url = format!("{}/api/onboard/complete", crate::bff_base());
+        let sent = reqwest::Client::new().post(url).send().await.ok()?;
+        sent.json().await.ok()
+    }
+    .await;
+    let answer = answer.unwrap_or_default();
+    if answer["ok"] == true {
+        return Ok(());
+    }
+    let mut refusal: CompleteRefusal = serde_json::from_value(answer).unwrap_or_default();
+    if refusal.message.is_empty() {
+        refusal.message = "Could not complete onboarding.".to_string();
+    }
+    Err(refusal)
 }

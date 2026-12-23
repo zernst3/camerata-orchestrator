@@ -458,6 +458,7 @@ pub async fn rescan_changes_with(
     // first, before it claims the repository, reads a file or lists a change: a refused start
     // changes nothing. `start_audit_job` checks again at the start itself.
     let (corpus, load_failures) = crate::load_corpus_for_scan(&camerata_rules::corpus_path()).await;
+    let corpus = corpus.map(|c| c.parked_by(state.feature_flags.language_parking()));
     crate::refuse_short_rule_library(&load_failures).map_err(|refusal| {
         Refusal::conflict("rule_library_not_loaded", refusal.message)
             .with_rule_file(refusal.rule_file)

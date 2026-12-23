@@ -80,7 +80,7 @@ fn the_plist_holds_exactly_the_allowed_keys_once_each() {
         ALLOWED_KEYS.len(),
         "a key appears twice: {keys:?}"
     );
-    // The allowed set itself is the one #794 names, and nothing else.
+    // The allowed set itself is the one #794 names and the switch the check needs, nothing else.
     let expected: BTreeSet<&str> = [
         "Label",
         "ProgramArguments",
@@ -88,6 +88,8 @@ fn the_plist_holds_exactly_the_allowed_keys_once_each() {
         "RunAtLoad",
         "StandardOutPath",
         "StandardErrorPath",
+        "EnvironmentVariables",
+        "CAMERATA_FEATURE_SCHEDULED_INSPECTIONS",
     ]
     .into_iter()
     .collect();
@@ -95,15 +97,9 @@ fn the_plist_holds_exactly_the_allowed_keys_once_each() {
 }
 
 #[test]
-fn the_entry_holds_no_environment_value_and_no_user_or_root_key() {
+fn the_entry_holds_no_user_or_root_key_and_expands_nothing() {
     let entry = default_entry();
-    for forbidden in [
-        "EnvironmentVariables",
-        "UserName",
-        "GroupName",
-        "InitGroups",
-        "RootDirectory",
-    ] {
+    for forbidden in ["UserName", "GroupName", "InitGroups", "RootDirectory"] {
         assert!(
             !entry.text.contains(forbidden),
             "the entry holds {forbidden}"
@@ -118,6 +114,22 @@ fn the_entry_holds_no_environment_value_and_no_user_or_root_key() {
     assert!(!entry.text.contains('$'), "the entry holds a $ expansion");
     assert!(!TEMPLATE.contains('$'), "the template holds a $ expansion");
     assert!(!entry.text.contains('~'), "the entry holds a ~ path");
+}
+
+/// launchd starts the check with an environment of its own, so the entry carries the switch the
+/// check looks for, under the name it looks for, and no other value.
+#[test]
+fn the_entry_switches_scheduled_inspections_on_and_sets_nothing_else() {
+    let switch = camerata_api_types::features::Feature::ScheduledInspections.env_var();
+    let entry = default_entry();
+    let environment = entry
+        .text
+        .split_once("<key>EnvironmentVariables</key>")
+        .map(|(_, after)| after)
+        .expect("the entry sets the environment");
+    let environment = &environment[..environment.find("</dict>").expect("a closed dict")];
+    assert_eq!(keys_of(environment), [switch]);
+    assert_eq!(strings_of(environment), ["true"]);
 }
 
 #[test]

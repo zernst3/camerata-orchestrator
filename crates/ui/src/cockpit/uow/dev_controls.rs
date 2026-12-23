@@ -43,6 +43,8 @@ pub(in crate::cockpit) fn UowDevControls(
     let me_login = me_login_res.read().clone().flatten();
     // In-flight flag for the "Assign to me" call.
     let mut assigning = use_signal(|| false);
+    // The delivery notice under the assign button (#1282), cleared on the next click.
+    let mut assign_notice = use_signal(|| Option::<String>::None);
 
     // On open: quietly pull the latest work item so its assignees + updated_at populate
     // (the /api/uows-resolved item is spine-derived and carries neither), and set the
@@ -290,50 +292,63 @@ pub(in crate::cockpit) fn UowDevControls(
                 // success the displayed assignees update, AND the change-poll last-seen
                 // baseline is re-bumped to the assign response's `updated_at` -- so this
                 // assign does not itself flag the item CHANGED on the next poll (a later
-                // real update still will). On failure we toast.
+                // real update still will). A delivery refusal shows the notice under the button;
+                // any other failure toasts.
                 if let Some(login) = me_login {
                     {
                         let already = it.assignees.iter().any(|a| a == &login);
                         rsx! {
-                            button {
-                                class: "btn-edit-sm uow-dev-assign-me",
-                                disabled: assigning() || already,
-                                title: if already { "You are already assigned" } else { "Assign this issue to you" },
-                                onclick: move |_| {
-                                    let wid = item.read().id.clone();
-                                    let login = login.clone();
-                                    let toasts = toasts;
-                                    let mut uows_refresh = uows_refresh;
-                                    assigning.set(true);
-                                    spawn(async move {
-                                        match assign_work_item(&wid, &login).await {
-                                            Some(result) => {
-                                                item.with_mut(|w| w.assignees = result.assignees);
-                                                // Only re-baseline when the assign response
-                                                // actually carried an `updated_at` (preserves
-                                                // the pre-extraction behavior: an empty value
-                                                // here touches nothing, not even the flag).
-                                                if !result.updated_at.is_empty() {
-                                                    GOV_DEV_STATE.write().apply(GovDevMsg::PulledLatest {
-                                                        id: wid,
-                                                        updated_at: result.updated_at,
-                                                    });
+                            div { class: "delivery-control",
+                                button {
+                                    class: "btn-edit-sm uow-dev-assign-me",
+                                    "data-control": crate::delivery_notice::CTRL_ASSIGN,
+                                    disabled: assigning() || already,
+                                    title: if already { "You are already assigned" } else { "Assign this issue to you" },
+                                    onclick: move |_| {
+                                        let wid = item.read().id.clone();
+                                        let login = login.clone();
+                                        let toasts = toasts;
+                                        let mut uows_refresh = uows_refresh;
+                                        assigning.set(true);
+                                        assign_notice.set(None);
+                                        spawn(async move {
+                                            match assign_work_item(&wid, &login).await {
+                                                crate::delivery_notice::Delivery::Done(result) => {
+                                                    item.with_mut(|w| w.assignees = result.assignees);
+                                                    // Only re-baseline when the assign response
+                                                    // actually carried an `updated_at` (preserves
+                                                    // the pre-extraction behavior: an empty value
+                                                    // here touches nothing, not even the flag).
+                                                    if !result.updated_at.is_empty() {
+                                                        GOV_DEV_STATE.write().apply(GovDevMsg::PulledLatest {
+                                                            id: wid,
+                                                            updated_at: result.updated_at,
+                                                        });
+                                                    }
+                                                    // BUG C: the left-nav card's assignee label
+                                                    // reads off the LIST fetch, not this local
+                                                    // `item` signal; bump it so it updates too.
+                                                    uows_refresh += 1;
                                                 }
-                                                // BUG C: the left-nav card's assignee label
-                                                // reads off the LIST fetch, not this local
-                                                // `item` signal — bump it so it updates too.
-                                                uows_refresh += 1;
+                                                // Refused on a client engagement: the notice under
+                                                // the button, not a token hint (#1282).
+                                                crate::delivery_notice::Delivery::Refused(notice) => {
+                                                    assign_notice.set(Some(notice));
+                                                }
+                                                crate::delivery_notice::Delivery::Failed => crate::toast::push_toast(
+                                                    toasts,
+                                                    crate::toast::ToastKind::Warning,
+                                                    "Could not assign the issue (check the GitHub token / permissions).".to_string(),
+                                                ),
                                             }
-                                            None => crate::toast::push_toast(
-                                                toasts,
-                                                crate::toast::ToastKind::Warning,
-                                                "Could not assign the issue (check the GitHub token / permissions).".to_string(),
-                                            ),
-                                        }
-                                        assigning.set(false);
-                                    });
-                                },
-                                if assigning() { "Assigning…" } else if already { "Assigned to you" } else { "Assign to me" }
+                                            assigning.set(false);
+                                        });
+                                    },
+                                    if assigning() { "Assigning…" } else if already { "Assigned to you" } else { "Assign to me" }
+                                }
+                                if let Some(notice) = assign_notice() {
+                                    crate::delivery_notice::DeliveryNotice { notice, control: crate::delivery_notice::CTRL_ASSIGN.to_string() }
+                                }
                             }
                         }
                     }

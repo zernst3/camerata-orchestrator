@@ -313,13 +313,20 @@ fn LiveviewApp(project_id: String, inspection: Option<String>) -> Element {
     use_context_provider(super::export_gate::HeldRows::new);
     // The export panel posts the stored decisions, not a screen's draft: it starts with none.
     let dispositions = use_signal(HashMap::new);
+    // The one table's order (#1588) for this page's life: the Flat view lane's button sets it.
+    use_context_provider(|| super::tree::ReviewLink {
+        order_preset: Signal::new(camerata_ui_core::order_preset::OrderPreset::default()),
+        standards: Signal::new(std::sync::Arc::new(HashMap::new())),
+    });
 
     rsx! {
         style { dangerous_inner_html: crate::style::GLOBAL_CSS }
         div { class: "app-root", "data-liveview": "review",
-            ReviewShellHost { project_id: project_id.clone(),
-                div { class: "pane-empty",
-                    "The flat view is the Queue of the desktop app. This build serves the review lanes only."
+            // As wide as the window, as the Inspection page is: a box sized by its content would grow
+            // with a dragged column, which the app's never does.
+            div { style: "width: 100%",
+                ReviewShellHost { project_id: project_id.clone(),
+                    super::tree::FlatLanePointer {}
                 }
             }
             // The export panel acts on the inspection the lanes show (#790): drawn afresh when

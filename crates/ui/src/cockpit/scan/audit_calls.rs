@@ -111,7 +111,7 @@ pub(in crate::cockpit) async fn rescan_alternatives(
 /// `accept_alternatives_handler`). `ruleset` is intentionally not modeled here: the caller
 /// doesn't need to re-parse the project's full ruleset shape to reflect an accept — it already
 /// knows which rules it asked to accept.
-#[derive(Clone, PartialEq, Default, serde::Deserialize, serde::Serialize)]
+#[derive(Clone, PartialEq, Default, serde::Deserialize)]
 pub(in crate::cockpit) struct AcceptAlternativesResp {
     #[serde(default)]
     pub ok: bool,
@@ -119,22 +119,34 @@ pub(in crate::cockpit) struct AcceptAlternativesResp {
     pub message: Option<String>,
     #[serde(default)]
     pub accepted: usize,
+    /// The rules nothing was saved for: not one of the project's yet, or with no recommendation.
     #[serde(default)]
     pub skipped: Vec<String>,
+    /// The accepted option of every rule that has one, saved or not.
+    #[serde(default)]
+    pub options: std::collections::BTreeMap<String, String>,
+    /// The rules whose option differs between repositories: nothing is saved before the answer.
+    #[serde(default)]
+    pub conflicts: Vec<OptionConflict>,
 }
 
 /// POST `accept-alternatives`. `rule_ids: None` accepts EVERY rule in the project's last-scan
 /// recommendations (the server's `{}` "accept all" shape); `Some(ids)` scopes to that subset.
+/// `choices` answers the rules the server asked about.
 /// Not an AI call (it only persists the current selection into `chosen_option`), so — unlike
 /// `rescan_alternatives` — this does NOT take a `LoadingGuard`; no model runs.
 pub(in crate::cockpit) async fn accept_alternatives(
     project_id: &str,
     rule_ids: Option<&[String]>,
+    choices: &std::collections::HashMap<String, String>,
 ) -> Option<AcceptAlternativesResp> {
-    let body = match rule_ids {
+    let mut body = match rule_ids {
         Some(ids) => serde_json::json!({ "rule_ids": ids }),
         None => serde_json::json!({}),
     };
+    if !choices.is_empty() {
+        body["choices"] = serde_json::json!(choices);
+    }
     reqwest::Client::new()
         .post(format!(
             "{}/api/projects/{}/accept-alternatives",

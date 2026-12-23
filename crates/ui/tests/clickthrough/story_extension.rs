@@ -47,6 +47,7 @@ fn a_story_adds_its_own_seed_and_screen_from_its_own_file() {
     stack.open_screen(&KEYS_ON_SETTINGS);
 
     let key = SAVED_KEY.get().expect("the seed saved a key");
+    stack.wait_text("body", "OpenRouter API Key");
     let page = stack.page_text();
     assert!(
         page.contains("OpenRouter API Key"),

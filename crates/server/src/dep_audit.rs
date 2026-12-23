@@ -529,6 +529,7 @@ pub fn parse_osv_json(repo: &str, repo_root: &Path, output: &str) -> anyhow::Res
                     also_matches: Vec::new(),
                     preview: false,
                     preview_tool: None,
+                    tool_fixable: None,
                     in_test: false,
                     needs_review: !severity_known,
                     confidence: (!severity_known).then(|| "needs-review".to_string()),
@@ -895,6 +896,14 @@ async fn pinned_osv_scanner(
                 &e.to_string(),
             ),
         })),
+        // A changed install is not run, and the audit says so in the one sentence (#709). It is
+        // a failed part (PR 1094 round 1): it locks a client export and a resume runs it again.
+        Err(P::InstallChanged { sentence, .. }) => Ok(Err(CoverageNote {
+            tool_failed: true,
+            repo: None,
+            tool: TOOL_NAME.to_string(),
+            message: sentence,
+        })),
         Err(e) => Err(ToolProvisioningStop {
             repo: repo.to_string(),
             tool: TOOL_NAME,
@@ -980,13 +989,18 @@ async fn run_dep_audit_core(
     // lockfiles osv-scanner can be slow, but an unbounded wait blocks the scan
     // (and any test exercising `audit_repos`) indefinitely.  120 s is generous
     // for a real repo; in practice osv-scanner on typical projects takes < 10 s.
+    // Through the process tree (#867): on the timeout the dropped wait kills osv-scanner and
+    // everything it started.
     let mut cmd = tokio::process::Command::new(&bin_str);
     camerata_api_types::claude_cli::scrub_credentials_env(cmd.as_std_mut());
-    cmd.args(osv_args(scan_dir))
-        .env("PATH", path_env)
-        .envs(crate::scan_mirror::git_ceiling_for(scan_dir).map(|c| ("GIT_CEILING_DIRECTORIES", c)))
-        .kill_on_drop(true);
-    let result = tokio::time::timeout(Duration::from_secs(120), cmd.output()).await;
+    cmd.args(osv_args(scan_dir)).env("PATH", path_env).envs(
+        crate::scan_mirror::git_ceiling_for(scan_dir).map(|c| ("GIT_CEILING_DIRECTORIES", c)),
+    );
+    let result = tokio::time::timeout(
+        Duration::from_secs(120),
+        camerata_process_tree::TreeCommand::output_tree(&mut cmd),
+    )
+    .await;
 
     let output = match result {
         Ok(Ok(o)) => o,
@@ -2298,12 +2312,16 @@ mod tests {
     async fn a_slow_first_start_of_a_new_osv_scanner_is_not_charged_to_the_scan() {
         let _on = camerata_test_env::EnvGuard::remove(DISABLE_ENV_VAR);
         let repo = tempfile::tempdir().unwrap();
-        let tools = crate::pinned_tools::fixtures::FakeTools::with_osv_script(
+        // The first-start mark is kept outside the install tree, which the check before each use
+        // holds to its record (#709).
+        let tools = crate::pinned_tools::fixtures::FakeTools::with_osv_script(&format!(
             "#!/bin/sh\n\
-             if [ ! -e \"$0.started\" ]; then : > \"$0.started\"; sleep 2; fi\n\
+             {}\n\
+             if [ ! -e \"$(rec started)\" ]; then : > \"$(rec started)\"; sleep 2; fi\n\
              if [ \"$1\" = \"--version\" ]; then echo \"osv-scanner version: 1.9.2\"; exit 0; fi\n\
-             echo '{\"results\":[]}'\n",
-        );
+             echo '{{\"results\":[]}}'\n",
+            crate::pinned_tools::fixtures::RECORD
+        ));
         let (_, note, _) = run_dep_audit_bounded(
             "acme/test",
             repo.path(),

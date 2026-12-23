@@ -16,6 +16,7 @@
 //! and the persisted `origin` is the tokenless URL so the secret never lands in `.git/config` on
 //! disk.
 
+use camerata_process_tree::TreeCommand;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -172,11 +173,12 @@ pub const GIT_NO_REPO_COMMANDS: [&str; 6] = [
     "merge.verifySignatures=false",
 ];
 
-/// THE ONE way this crate starts `git`: in `cwd`, killed if the future is dropped
-/// (ARCH-RESOURCE-LIFECYCLE-1), with the repository-redirecting variables removed
+/// THE ONE way this crate starts `git`: in `cwd`, with the repository-redirecting variables removed
 /// ([`REPO_REDIRECTING_VARS`], and `GIT_CONFIG*` per [`GitEnv`]), without the filter commands the
 /// repository's own configuration defines ([`crate::client_source::own_filters`]) and with
-/// `GIT_OPTIONAL_LOCKS=0` so a read never takes the index lock.
+/// `GIT_OPTIONAL_LOCKS=0` so a read never takes the index lock. Every caller starts it through the
+/// process tree (`output_tree`, #867), so a dropped future kills git and everything it started (a
+/// remote helper, ssh, a credential helper, a hook) (ARCH-RESOURCE-LIFECYCLE-1).
 pub fn git_command(cwd: Option<&Path>, mode: GitEnv) -> Command {
     let mut cmd = Command::new("git");
     cmd.args(GIT_NO_REPO_COMMANDS);
@@ -193,7 +195,6 @@ pub fn git_command(cwd: Option<&Path>, mode: GitEnv) -> Command {
     }
     camerata_api_types::claude_cli::scrub_credentials_env(cmd.as_std_mut());
     cmd.env("GIT_OPTIONAL_LOCKS", "0");
-    cmd.kill_on_drop(true);
     #[cfg(test)]
     test_seams::on_command(&mut cmd, mode);
     cmd
@@ -355,7 +356,7 @@ pub(crate) async fn git(
     cmd.args(args);
     #[cfg(test)]
     test_seams::record(cmd.as_std());
-    cmd.output().await
+    cmd.output_tree().await
 }
 
 pub(crate) fn stderr_of(out: &std::process::Output) -> String {
@@ -1303,35 +1304,31 @@ async fn git_without_own_programs(
     dir: &Path,
     args: &[&str],
 ) -> std::io::Result<std::process::Output> {
-    command_without_own_programs(dir)
-        .await?
+    let (off, _) = own_programs_off(dir).await?;
+    git_command(Some(dir), GitEnv::Network)
+        .args(off)
         .args(args)
-        .output()
+        .output_tree()
         .await
 }
 
-/// The command [`git_without_own_programs`] runs, before its subcommand.
-async fn command_without_own_programs(dir: &Path) -> std::io::Result<Command> {
-    Ok(guarded_command(dir).await?.0)
-}
-
-/// A git command in `dir` with the programs its own configuration names switched off, and the
-/// names of the settings that configuration holds. `Err` when the folder keeps its files elsewhere.
-async fn guarded_command(dir: &Path) -> std::io::Result<(Command, Vec<String>)> {
+/// The settings that switch off, for a git command in `dir`, the programs its own configuration
+/// names, and the names of the settings that configuration holds. `Err` when the folder keeps its
+/// files elsewhere.
+async fn own_programs_off(dir: &Path) -> std::io::Result<(Vec<&'static str>, Vec<String>)> {
     let own = own_settings(dir).await?;
     if own.iter().any(|name| name == "core.worktree") {
         files_are_in(dir).await?;
     }
-    let mut cmd = git_command(Some(dir), GitEnv::Network);
-    cmd.args(["-c", "core.hooksPath=/dev/null"]);
+    let mut off = vec!["-c", "core.hooksPath=/dev/null"];
     if own.iter().any(|name| name.starts_with("gpg.")) {
-        cmd.args(["-c", "commit.gpgSign=false"]);
+        off.extend(["-c", "commit.gpgSign=false"]);
     }
     // The clean-up git starts after a step asks this program what to keep.
     if own.iter().any(|name| name == "gc.recentobjectshook") {
-        cmd.args(["-c", "maintenance.auto=false"]);
+        off.extend(["-c", "maintenance.auto=false"]);
     }
-    Ok((cmd, own))
+    Ok((off, own))
 }
 
 /// The names of the settings the repository's own configuration holds: its `config`, its
@@ -1458,7 +1455,7 @@ async fn git_network_step(
     address: &str,
     refs: &[&str],
 ) -> std::io::Result<std::process::Output> {
-    let (mut cmd, own) = guarded_command(dir).await?;
+    let (off, own) = own_programs_off(dir).await?;
     if let Some(name) = own_connection_setting(&own) {
         return Err(std::io::Error::other(format!(
             "the folder's own git configuration sets {name}, which decides how the connection to \
@@ -1467,6 +1464,8 @@ async fn git_network_step(
         )));
     }
     let (target, transports) = network_target(address);
+    let mut cmd = git_command(Some(dir), GitEnv::Network);
+    cmd.args(off);
     // Git follows the longest rewrite rule that matches, and none is longer than the address.
     for rule in ["insteadOf", "pushInsteadOf"] {
         cmd.arg("-c").arg(format!("url.{target}.{rule}={address}"));
@@ -1479,7 +1478,7 @@ async fn git_network_step(
         // A partial clone would fetch the objects it left out from a remote its configuration names.
         .env("GIT_NO_LAZY_FETCH", "1")
         .env("GIT_REFLOG_ACTION", "camerata")
-        .output()
+        .output_tree()
         .await
 }
 

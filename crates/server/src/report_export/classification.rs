@@ -1067,6 +1067,34 @@ pub(crate) fn finder_of(report: &crate::onboard::ScanReport) -> FinderRan {
 pub(crate) struct MethodFacts {
     pub finder: FinderRan,
     pub review: ReviewCounts,
+    /// The deterministic checks were turned off for this run, so the text cannot say they ran.
+    pub deterministic_deselected: bool,
+    /// Rules nothing else checked because of that are on the Not checked sheet. False when the
+    /// model review read the code for every one of them.
+    pub deselected_rules_listed: bool,
+}
+
+/// Whether the run turned the deterministic checks off: the ledger's own flag, which the model
+/// review of the same rules leaves alone. A run saved before the flag was kept is read from the
+/// reason on its entries, and one with no such entry is described as before.
+pub(crate) fn deterministic_deselected(report: &crate::onboard::ScanReport) -> bool {
+    use crate::scan_ledger::{RuleTier, DETERMINISTIC_DESELECTED_REASON};
+    let floor = || {
+        report
+            .ledger
+            .rules()
+            .filter(|e| e.tier == RuleTier::Deterministic)
+    };
+    report.ledger.deterministic_deselected()
+        || (floor().any(|e| e.skip_reason.as_deref() == Some(DETERMINISTIC_DESELECTED_REASON))
+            && !floor().any(|e| e.ran))
+}
+
+/// Whether a rule is still on the Not checked sheet because the deterministic checks were off.
+pub(crate) fn deselected_rules_listed(report: &crate::onboard::ScanReport) -> bool {
+    report.ledger.rules().any(|e| {
+        e.skip_reason.as_deref() == Some(crate::scan_ledger::DETERMINISTIC_DESELECTED_REASON)
+    })
 }
 
 /// The line every method text ends its list of what was not done with: what an inspection of the
@@ -1075,10 +1103,22 @@ pub(crate) const NOT_ASSESSED_LINE: &str =
     "Team, process and roadmap were not assessed; this inspection reads the code.";
 
 /// The first method paragraph, for the finder that ran.
-pub(crate) fn deterministic_note_for(finder: FinderRan, pruned_searched: Option<bool>) -> String {
+pub(crate) fn deterministic_note_for(facts: &MethodFacts, pruned_searched: Option<bool>) -> String {
+    let checks = if facts.deterministic_deselected {
+        let listed = if facts.deselected_rules_listed {
+            format!(
+                "; the {} sheet names the rules nothing else checked",
+                crate::xlsx_export::vocabulary::NOT_CHECKED
+            )
+        } else {
+            String::new()
+        };
+        format!("The deterministic checks did not run in this inspection{listed}.")
+    } else {
+        deterministic_checks_note(facts.finder)
+    };
     format!(
-        "{} {}",
-        deterministic_checks_note(finder),
+        "{checks} {}",
         crate::onboard::files::inspected_types_sentence(pruned_searched)
     )
 }
@@ -1125,9 +1165,12 @@ fn read_in_person_sentence(review: &ReviewCounts) -> String {
     use crate::xlsx_export::vocabulary as v;
     let n = review.reviewed_in_person;
     if n == 0 {
-        return "I did not review any place in person; every place was checked by the engine \
-                against the code."
-            .to_string();
+        // The count is of the listed places only: a person may have ruled rows out or decided on
+        // advisories, so this is not "no review".
+        return format!(
+            "I did not review any place in person among those on the {} sheet.",
+            v::ALL_PROBLEMS
+        );
     }
     let clause = if review.every_major_and_unsure_decided {
         " Every major problem (each one rated critical or high) and every problem the review \
@@ -1137,8 +1180,8 @@ fn read_in_person_sentence(review: &ReviewCounts) -> String {
         ""
     };
     format!(
-        "I reviewed {n} {} in person.{clause} The rest were checked by the engine against the \
-         code; the {} column of the {} sheet shows which.",
+        "I reviewed {n} {} in person.{clause} The rest were checked by the engine against the code \
+         where they quote a line of it; the {} column of the {} sheet shows which.",
         v::places_word(n),
         v::H_REVIEWED_IN_PERSON,
         v::ALL_PROBLEMS
@@ -1212,8 +1255,7 @@ pub(crate) fn ai_tier_note_for(
              read is taken from the record of the files it opened, not from what it said it \
              read; the {} sheet lists any file it did not read. A group review then sorts what \
              it found and picks the places that most need a person. This export has not yet had \
-             a person's review: every problem here is the model's own, awaiting a person's \
-             judgment before any is accepted, marked tech debt or ruled out. Lower-confidence \
+             a person's review: every problem here awaits a person's judgment before any is accepted, marked tech debt or ruled out. Lower-confidence \
              items are marked needs-review.",
             crate::xlsx_export::vocabulary::NOT_CHECKED
         ),
@@ -1523,28 +1565,4 @@ pub(crate) fn apply_zero_finding_evidence_check(report: &mut crate::onboard::Sca
     report
         .ledger
         .record_stage("evidence-gate-synthesis", rows_in, rows_out, acc);
-}
-
-/// For a rule listed under "What's healthy" in a project of several repos: the repos where it
-/// was checked and is clean, and the repos it does not apply to. The list says where the rule
-/// is healthy; a repo it never applied to is not one of them. Read the way the patterns section
-/// reads a cell: a problem the reviewer ruled out is not open.
-pub(crate) fn healthy_repos_for(
-    report: &crate::onboard::ScanReport,
-    rule_id: &str,
-    dispositions: &std::collections::HashMap<String, super::DispositionWire>,
-) -> (Vec<String>, Vec<String>) {
-    use crate::scan_ledger::CellState;
-    let mut clean = Vec::new();
-    let mut not_applicable = Vec::new();
-    for repo in &report.repos {
-        match crate::onboard::patterns_matrix::cell_with(report, rule_id, repo, &|f| {
-            super::is_ruled_out(dispositions, f)
-        }) {
-            CellState::Clean => clean.push(repo.clone()),
-            CellState::NotApplicable { .. } => not_applicable.push(repo.clone()),
-            CellState::Violated { .. } | CellState::NotReviewed { .. } => {}
-        }
-    }
-    (clean, not_applicable)
 }

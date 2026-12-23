@@ -142,7 +142,10 @@ pub(in crate::cockpit) fn CustomRulesPanel(all_repos: Vec<String>) -> Element {
                 }
             }
             p { class: "custom-rules-sub",
-                "Free-text rules you author. The text IS the directive (you own its wording); name the rule so it reads in the table. They appear under the Custom / Custom Global groups, are selectable like any rule, and are written into AGENTS.md on apply."
+                "Free-text rules you author. The text IS the directive (you own its wording); name the rule so it reads in the table. They appear under the Custom / Custom Global groups, and are selectable like any rule."
+                if crate::features::on(crate::features::Feature::EmitRulesToRepos) {
+                    " They are written into AGENTS.md on apply."
+                }
             }
             {
                 let rules = custom_rules.read().clone();

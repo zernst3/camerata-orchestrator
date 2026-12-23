@@ -82,7 +82,9 @@ pub(crate) async fn app_plan_inputs(
             repos: r.repos.clone(),
         })
         .collect();
-    let (_, _, _, corpus, corpus_load_failures) = split_scannable_rules(selected.clone()).await;
+    let parking = state.feature_flags.language_parking();
+    let (_, _, _, corpus, corpus_load_failures) =
+        split_scannable_rules_parked(selected.clone(), parking).await;
     let model = project_step_model_or(
         project,
         crate::project::StepKind::Audit,

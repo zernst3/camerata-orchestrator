@@ -93,6 +93,7 @@ described in `docs/ARCHITECTURE.md` that does not exist yet.
 | `camerata-source-check` | lib | Corpus source freshness: fetches every rule's `[[sources]]` url, records ok / redirected / dead / unreachable, looks up cited repo documents, hashes cited sections against a sidecar and renders the report. Never edits a rule. Depends on `camerata-rules`. |
 | `camerata-test-env` | lib | TEST SUPPORT ONLY: the `EnvGuard` env-var override and the `process_env` serial-key discipline test. A dev-dependency of the suites that change environment variables; no app crate depends on it. |
 | `camerata-liveness` | lib | Run-liveness / stall detection primitive (progress-based, not wall-clock) shared by the agent runtime, the layer-2 runner, and the server for the watched/routine stall thresholds and cancellation. |
+| `camerata-process-tree` | lib | The one way production code starts a tokio child process (#867): `spawn_tree`, `output_tree` and `status_tree` start the child as the leader of its own process group, and its owner (`TreeChild`) stops the whole group on every stop (SIGTERM, a grace, SIGKILL), so what the child started stops with it; `stop_every_tree` for the exits that run no destructors, `serve_until_stopped` for a process inside another tree (the gateway). Tokio and rustix only, no `camerata-*` dependencies. See "Child processes are reaped" in §3. |
 | `camerata-sighup-probe` | lib | Reads whether SIGHUP is set to ignored, with one read-only `libc::sigaction` call: the workspace's one unsafe block, pinned by its own test so no other crate can hold `unsafe` (PR 918; see "The one unsafe exception" in §6i). No `camerata-*` dependencies. |
 
 > The maintainer-only `tools/corpus-verifier` (a separate workspace member,
@@ -150,7 +151,10 @@ When you run `cargo run -p camerata-ui`:
    health-polls `/api/health` for readiness, reuses an already-healthy server
    already on the port instead of spawning a duplicate and runs a watchdog that
    kills the child process when the desktop app exits (the guard that owns the
-   child reaps the watchdog when it stops the server itself, #82).
+   child reaps the watchdog when it stops the server itself, #82). When the app stops
+   the server itself it sends SIGTERM and waits `SERVER_STOP_WAIT` before SIGKILL: longer
+   than `STOP_GRACE`, the time the server gives its children's trees, so a server is not
+   killed before it has killed a tree that ignores SIGTERM (#867).
    `camerata-ui` no longer has a crate dependency on `camerata-server` at all.
    **Identity before reuse (#566).** `/api/health` reports `commit`, `dirty`,
    `data_dir` (`app_dirs::camerata_dir()`) and `state_dir`
@@ -202,6 +206,39 @@ The historical `TECH_DESIGN.md` describes a TypeScript orchestrator that was
 replaced; disregard it for current code.
 
 ---
+
+## Switched-off parts (feature flags)
+
+`camerata_api_types::features::Feature` names the parts that are off by default. `FeatureFlags` reads each from `CAMERATA_FEATURE_<NAME>=true` only: the config file is read from the start folder, which can be an inspected repository. `crates/server/src/feature_gate.rs` holds `ROUTE_TABLE`, which gives every address to version 1 or to one part, and one layer over the router that answers `403` with one sentence for a part that is off (an address missing from the table is refused too, and a test fails). Background work of a part that is off does not start. The app reads `GET /api/feature-flags` and draws nothing of a part until it is told the part is on.
+
+Three version 1 steps share code with a part that is off. `POST /api/projects/:id/git/checkout` switches to a branch the checkout lists (any other name is refused, because git reads it as an option or a file) and refuses `create` while `repo_git_writes` is off. Adopting a convention saves the project's ruleset and calls the emit route only while `emit_rules_to_repos` is on. The `INTEGRATION-API-CONTRACT-1` proposal of scope `cross-repo` is not shown in reports, the inspection screen and the Rules screen while `governed_development` is off; the library rule with the same id stays. It is left out of what is drawn and answered only: the saved run, the draft and the ruleset keep it, so a flag never changes saved data. On the command line, `own_part` (`crates/cli/src/main.rs`) names the commands that do a part's work without the server.
+
+### Languages whose own rules are off in inspections (#1787)
+
+An inspection applies the rules written for TypeScript, JavaScript and Python. The ones for .NET (31), Go (33), Java (25), Ruby (20) and Rust (60) are off, 169 in all; the general and security rules still run on such code. The rule files are untouched.
+
+**One decision.** `camerata_api_types::parked_languages` holds the table `SWITCHABLE_LANGUAGES` (library folder, name) and `LanguageParking`, which answers one question: is a rule of this `domain` in a language that is off. A new rule of a listed language needs no change, and a new language is one row. `FeatureFlags::language_parking` reads the setting for the server's routes, `parked_rules::operator_parking` for the command line and `camerata count`. `CAMERATA_FEATURE_PARKED_LANGUAGES=true` switches every language on, `CAMERATA_FEATURE_PARKED_LANGUAGES_<FOLDER>=true` one.
+
+**Carried by the library.** The rule library loaded for an inspection carries the setting (`RuleSet::parked_by`, `RuleSet::parked_language`), so every step that has the library has the answer. Any other loader gets a library with every rule on: the exports, the rule snapshot of a run and `camerata-check`, which checks Camerata's own code.
+
+| Step | What it leaves out |
+|---|---|
+| `propose_rules_from_library` | Proposals |
+| `inspectable_rules_for_scan` | The scan set of the AI review, the checks, the estimate and the ledger |
+| `split_scannable_rules_from` | The preview linters |
+| `parked_rules::drop_tool_findings` | What a tool that runs for another rule reports for a parked one (Semgrep runs its whole rule file) |
+| `rule_fit::allowed_rules` | Filing a made-up rule id under a parked rule |
+| `ScanReportView::without_switched_off_proposals`, the Rules screen | What the app draws from a draft or the library |
+
+**Said in the report.** The run's ledger records `parked_rules`: the languages that were off and the selected rules that were not run. `start_audit_job` adds the project's saved rules of those languages, which the screen no longer sends. `coverage_gaps` turns the record into two kinds of lines: `general_rules_only` for a language the repository has code in, and `selected_rules_not_applied` for the selected rules that were not run, whether or not the repository has code in that language. The PDF, the Not checked sheet (**Read under the general rules only** and **Selected rules not applied**) and `json/inspection.json` carry the same text. An inspection without the record left nothing out and says what it said.
+
+**Kept.** `draft_rules::complete` treats a proposal of a language that is off as hidden: a saved rule stays and an older draft's tick is saved. `EnginePin::parked_languages` keeps the setting a run started with; a resume and `--recheck-saved` use it instead of the current setting. **Start again on this build** is a new run, so it uses the current setting, and so does trying a rule with another option. The results screen reads an inspection with `ScanReportView::rules_of_results`: the rules this version shows and every other rule the inspection has findings for, so an earlier one keeps their texts and options.
+
+With rule writing off, the project's ruleset is the only place an adopted rule or a picked option is kept, so `crates/server/src/draft_rules.rs` keeps the onboarding draft and the ruleset together. `follow` puts every change of the saved rules into an open draft (ticks and `chosen`). `complete` folds the draft into the saved rules: a proposed rule is removed only from repositories the draft has ticks for, a rule the draft does not know or does not show stays, and the option is the pick, else the saved one, else the default. A picked option is keyed by the real repository name, the ticks of a one-repository scan by a marker. `RuleSelection` readers take one option per rule, so a rule with different ones per repository is answered with `ok: false` and `conflicts`; nothing is saved and the screen asks. `POST /api/onboard/scan` answers the project's `saved_rules`, and the screen opens with them ticked. `POST /api/projects/:id/reconcile` replaces the saved selections with what the repositories hold only while `emit_rules_to_repos` is on, and only adds otherwise. `git/checkout`, `git/pull` and `checkout` are refused with `409` while an inspection reads the clone, and an inspection does not start while one of them holds the clone (`tree_busy_refusal`): each side registers itself first and then looks for the other.
+
+A pick is saved only when onboarding is completed, so the run records it: `ScanLedger.rule_options` lists, per repository, each rule that ran with an option other than its default. Exports, the finding window and the fix stage read that record through `crates/server/src/run_options.rs`; a run from before the record falls back to the saved options. Over the record go only recommendations the reviewer accepted or re-ran since. **Accept alternatives** (`crates/server/src/accept_options.rs`) and an adoption (`saved_elsewhere` in `crates/ui-core/src/adopt.rs`) ask with the same `conflicts` shape as `complete` before they change a rule for another repository; the answers go back in `choices`. Accept never replaces what a person chose without a question. For each repository it takes the option set with **Change** (the active ruling, or an override the rule was inspected with again). Without one it takes the recommendation; when the repository has an option other than the rule's default (picked in the open draft, else saved) and the recommendation differs, both are offered, the repository's own first. Without a recommendation it takes the option the repository has: the pick, else the saved one, else the default the rule is ticked with. More than one option over all repositories is a question. The screen sends its last draft first (`draft_is_saved`). A recommendation without an option (`no_convention` or an empty id) is never saved and is listed in `skipped`.
+
+In tests: a crate's own unit tests run with every part on, except where a test switches them off; `version_one_path_tests` walks version 1 from a new project to the client package with all of them off. `crates/ui/tests/clickthrough_version_one.rs` opens every tab of the app in a browser and runs an inspection up to Review the same way; the other whole-app click-throughs run with every part on. A test outside the server crate uses `AppState::with_all_features()`, or sets the variables for a process it starts.
 
 ## Enforcement model overview
 
@@ -857,7 +894,7 @@ with any Docker-compatible command line (`docker` from OrbStack, Colima or Docke
   `CONTAINER_CONNECTION`, `CONTAINERD_ADDRESS`, `CONTAINERD_NAMESPACE`).
 - **The process seam** (`container_runner/process.rs`). `ContainerCli` is the one place the
   command line starts; tests hand in a fake. `SystemContainerCli` clears the environment, closes
-  stdin, sets `kill_on_drop` and keeps the tail of each stream within the output cap while still
+  stdin, starts the command line through the process tree (#867) and keeps the tail of each stream within the output cap while still
   draining it (`TailBuffer`). It also pushes each chunk to the invocation's `LiveTail` as it
   arrives, so a phase stopped early still leaves its output so far. Two more seam methods serve the
   stop path and the readiness probe. `start_remove` starts `<command> rm -f <name>` as a plain
@@ -1035,23 +1072,101 @@ One `statvfs` syscall; no shell-out to `df`.
   Both passes are best-effort + non-fatal; the preflight guard (Decision 2) is the
   hard backstop.
 
-### Child processes are reaped (cross-cutting, #82)
+### Child processes are reaped, with everything they started (cross-cutting, #82, #867)
 
 `tokio::process::Command` leaves its child running when the future waiting on it is dropped (a
-timeout, a cancelled request, a closed window) unless `kill_on_drop(true)` is set. Every production
-function that builds one sets the flag, hands the command to a helper that does
-(`stream_subprocess_with_stdin` in `crates/agent/src/lib.rs`, `run_with_heartbeat` in
-`crates/checks/src/subprocess.rs`, `run_version_probe` in `crates/checks/src/version_probe.rs`) or
-owns the child through a type whose `Drop` stops it (`PreviewServer`). The spawn reap guard
-(`crates/test-env/tests/spawn_reap_guard/`) holds this mechanically: it reads every crate's source
-and fails on a production construction (a call, or the constructor passed as a function) that is
-neither flagged nor on its reviewed list, on any `Command` it cannot place as tokio's or std's, on
-a re-export or public alias of tokio's `Command` at any visibility and on a reviewed entry whose
-helper or owner no longer reaps the child. Test code is out of its scope: a crate's own `tests/`
-and `benches/` folders, a file whose first lines hold `#![cfg(test)]` and `#[cfg(test)]` items
-with the files they declare. Two limits: it counts flags rather than pairing them with commands
-(two flags on one command cover a second command in the same function), and it does not see a
-qualified-path construction (`<T>::new`). The decision record lists every limit.
+timeout, a cancelled request, a closed window) unless `kill_on_drop(true)` is set, and even then the
+flag kills only the direct child: a command under `sh -c`, rustc under cargo, the children of npm
+and pip and the tools and MCP servers the `claude` command line starts all ran on (#867). So every
+production child now starts through `camerata-process-tree` (`crates/process-tree`), the one leaf
+crate for it:
+
+- `TreeCommand::spawn_tree` (and `output_tree`, `status_tree`, the counterparts of tokio's
+  `output` and `status`) starts the child as the leader of a process group of its own
+  (`process_group(0)`) and sets `kill_on_drop(true)`. Everything the child starts is in that group
+  unless it leaves on purpose (`setsid`, a daemon; git's detached auto maintenance does).
+- `TreeChild` owns the child. Every stop signals the whole group: a dropped owner (a dropped
+  future, a timeout, an aborted run task), `kill` and `start_kill` (a cancel, the agent's stall
+  kill, the `claude -p` silence kill) send the group SIGTERM and SIGCONT and the child itself
+  SIGKILL, then give the rest of the group up to `STOP_GRACE` (2 seconds) to end before SIGKILL.
+  The SIGKILL to the child's own pid ends it even when it has moved into another group of its
+  session. SIGCONT wakes a process stopped on the terminal so it handles the SIGTERM. A dropped
+  owner leaves the grace to a background thread; `kill` waits for it. `terminate` gives the child
+  itself the grace too (dx serve, `PreviewServer`'s `Drop`).
+- When the child itself ends, `wait`, `try_wait` and `wait_with_output` give whatever it left in
+  its group the same stop: a command's tree lives as long as the command, and a process it left
+  holding an output pipe cannot keep a wait open past the grace. The streaming readers (the agent,
+  the scan tools, the container command line) read their pipes beside the wait for the same
+  reason.
+- When a group id is signalled: while its leader has not been reaped the id cannot have been
+  handed to an unrelated process. After the reap the id stays reserved only while the group has
+  members (POSIX), so a signal goes only after a probe (signal 0) finds members, and the group is
+  forgotten once a probe finds none. The one gap is the moment between a probe and the next
+  signal (at most 20 ms): the last member would have to end and the system hand the same number
+  to a new group leader in it.
+- **Nested trees.** A Camerata process that runs inside another tree and starts trees of its own
+  is the gateway: the lead `claude` starts it as its MCP server, so it is in the lead's group,
+  and its delegates start in groups of their own that the lead's stop cannot see.
+  `serve_until_stopped` (`crates/process-tree/src/nested.rs`) runs its MCP service until its
+  input ends (the lead is gone) or SIGTERM arrives (the lead's stop, or the lead's owner ending
+  what the lead left behind), then stops every tree it started with `NESTED_STOP_GRACE` (1 second,
+  shorter than the outer grace, so it is done before the outer SIGKILL) and exits (143 on
+  SIGTERM). Delegation is one level deep, so a delegate's own gateway starts no trees. On the end
+  of its input the MCP library first gives calls in flight up to 5 seconds to answer.
+  `crates/gateway/tests/nested_tree_stop.rs` runs the real gateway under a stand-in lead with a
+  stub delegate that plants a grandchild, for the lead's stop, a lead that dies on its own and the
+  end of the gateway's input.
+- **No terminal prompts.** A child in a group of its own is in a terminal's background, so a read
+  of `/dev/tty` stops it (SIGTTIN) with nothing said, where before it prompted. Every start sets
+  `GIT_TERMINAL_PROMPT=0` (git's credential prompt), `SSH_ASKPASS_REQUIRE=force` and, unless the
+  user has an askpass program of their own, `SSH_ASKPASS=/usr/bin/false` (ssh's password, passphrase
+  and host key prompts), unless the command sets the variable itself. Each then fails with a
+  sentence: `could not read Username ...: terminal prompts disabled`, `Host key verification
+  failed.` Another program that reads `/dev/tty` itself still stops until its command's own
+  bound or the user's stop ends it; the stop's SIGCONT lets it handle the SIGTERM.
+- **Build daemons stay out.** The sccache server and the Gradle daemon each start a session of
+  their own (`setsid`), so neither is in the group of the command that started it, and a tree's
+  stop never ends a daemon another build shares (measured: sccache 0.21 started by `cargo build`
+  under `RUSTC_WRAPPER`, Gradle 8.14).
+- `stop_every_tree(grace)` stops every live group at once (SIGTERM and SIGCONT, up to the grace,
+  then SIGKILL) and refuses every start after it, for the exits that run no destructors
+  (`std::process::exit`): the server's shutdown hook (`crates/server/src/stop_hook.rs`: Ctrl+C,
+  SIGTERM and SIGHUP, the closed terminal; a SIGHUP ignored at start stays ignored), the command line's stop
+  listener (#583) on its forced exit and the command line's default stop
+  (`crates/cli/src/tree_stop.rs`), each with `STOP_GRACE`, and the gateway with
+  `NESTED_STOP_GRACE`. It blocks for the grace while a group is live (an unreaped leader counts
+  as a member). A child in its own group no longer gets the terminal's Ctrl+C, SIGTERM or
+  SIGHUP, so every other command takes those three over in `main`: the first one stops every
+  child group and exits with the shell's code (130, 143, 129). Once the inspection's stop listener
+  starts it owns the signals, and the default stop leaves them to it. SIGHUP ignored at start
+  (`nohup`) stays ignored. `crates/server/tests/server_stop_tree_e2e.rs` hangs up the real
+  server's group, and `crates/ui/src/server_process_stop_tests.rs` closes the app on a tree that
+  ignores SIGTERM.
+- It fails closed: on a platform without process groups (anything but unix) a start refuses with a
+  sentence instead of starting a child whose tree could not be stopped.
+
+The spawn reap guard (`crates/test-env/tests/spawn_reap_guard/`) holds this mechanically: it reads
+every crate's source and fails on a production function that builds a tokio command (a call, or the
+constructor passed as a function) and starts it with a plain `.spawn()`, `.output()` or
+`.status()`, or starts fewer through the tree than it builds, unless it is on the reviewed list.
+A reviewed entry is a helper (the command is handed to one function that starts it through the
+tree: `stream_subprocess_with_stdin` in `crates/agent/src/lib.rs`, `run_with_heartbeat` in
+`crates/checks/src/subprocess.rs`, `run_version_probe` in `crates/checks/src/version_probe.rs`,
+`output_with_prompt` in `crates/intake/src/engine.rs`, `spawn_cli` in `crates/llm/src/llm/cli_run.rs`)
+or a builder (the command is returned, and every production caller in the workspace starts it
+through the tree or hands it to a function that does, with no plain start: `git_command`,
+`tool_process_env`, `npm_process`, `python_child`, `bare_command`, `manifest_check_command`,
+`cargo_check_command`). Each entry's evidence is re-checked on every run. It also fails on any
+`Command` it cannot place as tokio's or std's and on a re-export or public alias of tokio's
+`Command` at any visibility. Test code is out of its scope: a crate's own `tests/` and `benches/`
+folders, a file whose first lines hold `#![cfg(test)]` and `#[cfg(test)]` items with the files they
+declare. Limits: it counts starts rather than pairing them with commands, a builder caller's hand
+off is matched by function name, and it does not see a qualified-path construction (`<T>::new`).
+The decision record lists every limit. The tests that plant a grandchild (`sleep` holding a FIFO
+the test reads, so its exit is an event, `camerata_test_env::planted`) are in
+`crates/process-tree/tests/`, `crates/checks/tests/process_tree_reap.rs`,
+`crates/agent/src/process_tree_tests.rs`, `crates/cli/tests/inspect_stop_tree_e2e.rs` and
+`crates/gateway/tests/nested_tree_stop.rs`.
 
 The app's own server is a `std::process` child. `ServerGuard` (`crates/ui/src/server_process.rs`)
 owns it from the moment it spawns, so a start given up on during the health wait stops it too, and
@@ -1804,8 +1919,9 @@ signals an intentional, operator-initiated stop.
 `spawn_brownfield_dev_run` (fresh + resume), `update_branch`, `pr_resolve`, and
 investigation) registers a `tokio` abort handle in `RunStore`. `POST /cancel` sets an
 atomic flag AND aborts the driving task; the aborted future drops the agent driver, whose
-`claude` child is `kill_on_drop(true)`, so a Stop reaches a run blocked inside a live
-subprocess. Each runner also checks `is_cancelled` between major steps and **immediately
+`claude` child leads its own process group (#867), so a Stop reaches a run blocked inside a live
+subprocess and every tool that subprocess started, its delegates' trees included (the gateway
+stops those on the Stop's SIGTERM). Each runner also checks `is_cancelled` between major steps and **immediately
 before every git mutation** (before commit, before push, and before the merge / merge
 commit in `update_branch`). On cancel the runner stops BEFORE any git write: no commit, no
 push (a mid-merge cancel aborts the merge so no half-merged tree lingers). Finally,
@@ -2050,8 +2166,8 @@ A rule may carry `[[frameworks]]` mappings (`FrameworkRef`, `crates/rules/src/fr
 which published framework item (an EU AI Act article, a NIST AI RMF subcategory, an OWASP Top 10
 entry) a finding under the rule is evidence for, with the item's title, the publisher's url, a
 relation (`evidence for` or `relates to`) and the date a person confirmed it. A mapping is kept
-apart from `[[sources]]`: the citation every export prints is built from the sources alone, and
-nothing in an export reads a mapping until feature C of epic #386 renders one. No corpus rule
+apart from `[[sources]]`: the citation every export prints is built from the sources alone. The
+one place an export reads a mapping is the framework references of #488 (below). No corpus rule
 carries a mapping yet. The field is empty by default, left out of the hash input and of the
 serialized rule when empty, so `CORPUS_LOCK.toml` and every saved run's rule snapshot are
 unchanged for every rule without one.
@@ -2085,9 +2201,142 @@ exactly when the gate fails. The gate is unchanged; no gate reads a registry ent
 `framework_citation_golden_tests` (`crates/server/src/report_export/`) pins every rule's
 citation text in the PDF data, `json/inspection.json`, the workbook and the datasets against a
 snapshot taken before #479 and checks that an export with a mapping on every rule is byte
-identical to one without. The gates run on the bundled corpus only: whatever renders a mapping
+identical to one without, once the framework references of #488 are taken out of it (the test
+first holds that they are there). The gates run on the bundled corpus only: whatever renders a mapping
 (feature C) must run `rules_with_invalid_framework_refs` on the rules it renders first, or
 refuse to render. Field reference: `docs/RULES_REFERENCE.md` 3.24.
+
+**The framework wording contract (#487).** The client package never says a client is compliant
+or certified with a framework, by construction. The contract lives once, in
+`crates/rules/src/frameworks/wording.rs`:
+`FRAMEWORK_CLAIM_WORDS` (refused everywhere: compliant, compliance, noncompliant, certified,
+certification, certify, conformity, conforms, conformant and accredited, whole words with case
+ignored, every form listed beside each), `FRAMEWORK_CLAIM_PHRASES` (meets, satisfies, fulfills,
+passes, approved, audited, adheres and aligned with, every form, refused only in a sentence that
+names a framework of the registry by its id, its name or a reference in one of its forms; a
+sentence ends at `.`, `!` or `?` before white space or at a blank line, never at a single line
+break, so a sentence the PDF wraps is still one) and `FRAMEWORK_CLAIM_ALLOWLIST` (a published
+name that holds a word, as its exact text plus a one line reason; today one source title).
+`framework_claim_hits` returns every hit with its byte range; `framework_claim_hits_about` reads
+every sentence as naming a framework, for text that speaks of one as a whole. The two fixed
+sentences are held here too: `FRAMEWORK_REFERENCES_DISCLAIMER` (wherever references appear) and
+`FRAMEWORK_LIMITS_NOTE` (any view organized by framework). Two gates hold text to it: the corpus
+test `rules_with_framework_claim_words` (`crates/rules/tests/framework_wording.rs`) over every
+text field of every mapping, read as text about the mapping's framework, naming the rule and the
+field (the same test holds every rule text field a package prints, `printed_rule_text`: the
+title, the decision's question and why, each option's label, directive, why and remediation and
+each source's title, through `rule_text_with_framework_claim_words`; a rule's own id is not a
+hit); and the release gate check `framework_claim_words` (check 21 below,
+`crates/server/src/release_gate/framework_claims.rs`) over every client file. The registry the
+gate reads is compiled in (`FrameworkRegistry::bundled`). The check excuses a hit only inside the
+client's quoted code (`snippet`, `Code seen`), in an id field (`is_identifier_field`: `id`,
+`parent`, `group_path`, a key ending `_id` or `_ids`, a header ending "id" or "ids"), inside a
+whole occurrence of a rule id of the bundled corpus (`rule_id_ranges`: matched exactly, neither
+neighbour a letter, digit, `-` or `_`; the ids come from the `CORPUS_LOCK.toml` compiled into the
+rules crate, `bundled_rule_ids`, so `ORCH-CONFORMANCE-1` is excused and a longer token that only
+contains it is not; a tickets.csv label that is such an id in lower case is excused too, every
+other label is read), inside a whole occurrence of one of our category ids
+(`KNOWN_CATEGORIES`, so `arch-conformance` in a group's id or name is excused and "Arch
+conformance" is not) or inside a whole occurrence of one of the client's own names
+(`OWNED_KEYS` in
+`json/inspection.json`, compared with white space removed so a wrapped path still matches). A
+name that holds a contract word and more (`acme/compliance-service`, "Compliance Partners Ltd")
+is excused wherever it stands. A name that is only a contract word (a repository called
+`compliance`, a client called "Compliance") is excused only in a name field (a JSON string under
+an owned key, a CSV or workbook cell under a `NAME_HEADERS` column, a text that is the name and
+nothing else) and, in prose, only in code form (`` `compliance` ``, `inline_code_ranges` in the
+rules crate, which #1111 reuses). Anywhere else in prose it reads as the claim, so the refusal
+names the word and the name and says how to fix it: for the client's name, give the fuller name
+in the inspection's settings; for another name, write it in code form in a sentence the
+operator wrote, or report the refusal when the package wrote the sentence. To keep every package clear of it, the
+report disclaimer and the PDF footer say "not an assurance" where they said "not a
+certification", the Deep tier's stage is "Deep security review" (the app's tier label, its report viewer and
+its stage name `STAGE_DEEP` say the same), and the review tree labels the
+`arch-conformance` category "Architecture" as the PDF already did (its stored key is unchanged).
+The count surfaces drift test reads today's corpus version as the snapshot's own, since a rule
+wording change moves the corpus version (a provenance hash) and no count.
+
+**Framework references on each finding (#488).** A finding carries the `[[frameworks]]`
+mappings of the rule it counts under (`counted_rule_id`: the library rule a rule fit moved it to,
+else its own rule), read from the rule snapshot the inspection ran with (the `corpus` every
+export builder is handed, section 14), never from the current corpus. A finding the finder named
+itself has no rule in the snapshot and so no reference. `crates/server/src/framework_refs.rs`
+builds them: `references_of` gives one `FrameworkReference` for each mapping (`framework`,
+`framework_name` from the registry, `reference`, `title`, `url`, `relation` and `label`, the
+fixed form `<framework name>, <reference> (<relation>)`, for example `EU AI Act, Article 50
+(relates to)`), ordered by framework in the order `FRAMEWORKS.toml` writes them
+(`FrameworkRegistry::ids_in_file_order`; `ids` stays alphabetical), then by reference in
+natural order (`compare_references`: Article 9 before Article 10), then by relation. One switch
+holds for the whole package (`framework_references_switch` in `xlsx_export.rs`): when a row it
+lists (one not ruled out) has a reference, every finding row of `json/inspection.json`,
+`json/all-findings.json` and `json/false-positives.json` carries a `framework_references` list
+(empty for an unmapped row), the CSV carries a `framework_references` column (the labels joined
+with "; ", the formula escape applied as to any cell), All problems carries a Framework
+references column after Standard cited (a place's cell lists every reference of the rows at it,
+each once, one per line) and Fix plan one after Rules (every reference of the rows of the Fix),
+and the disclaimer `FRAMEWORK_REFERENCES_DISCLAIMER` is `json/inspection.json`'s
+`framework_references_note` and a row above All problems' header (the links into All problems
+move down with it). The README adds a Framework references paragraph. A package with no
+reference carries none of it, so an export from a snapshot with no mapping is byte for byte what
+it was. Before any surface is built, `assemble_package` runs `require_valid_mappings`: when the
+snapshot holds a mapping, `rules_with_invalid_framework_refs` over it against the bundled
+registry, and a problem (or a registry that does not read) refuses the package, naming the rule.
+The gate check `framework reference parity` (check 19 below,
+`crates/server/src/release_gate/framework_refs_check.rs`) holds the copies together.
+
+**Framework references in the app's finding detail (#762).** The app shows the reviewer what the
+client reads, from the same derivation: `framework_refs::references_of_finding` (the rule a
+finding counts under, read from the snapshot) builds both the export's references and the app's.
+The review read model carries them on `SiteRow::framework_references`, a
+`FrameworkReferencesView` (the references and the disclaimer, `FRAMEWORK_REFERENCES_DISCLAIMER`,
+sent by the server so the sentence lives in one place) that is `None` and left out of the JSON for
+an unmapped row, so an unmapped row's wire form and its pane are byte for byte what they were. The
+composer's corpus is the inspection's snapshot (`review_corpus_with_problem`), never the live library. The
+Queue, its full detail modal and the Rule Hub read the scan's own rows, so they read
+`GET /api/projects/:id/review/framework-references` (`SnapshotFrameworkReferences`: the run id,
+the disclaimer, every mapped rule of the snapshot by id with its references and every mapped row
+by site key with the rule it counts under), once per inspection, shared as context by
+`cockpit/framework_refs.rs::use_provide_snapshot_refs`; a run id other than the one on screen
+shows nothing, a project with no inspection shows nothing, and any other refusal shows one
+sentence instead of the block. The route reads the snapshot as the export gate does
+(`review_corpus_with_problem`): rules that cannot be used come back as `problem`, with empty
+maps, and show that sentence too, never an empty view that reads as unmapped. Its `run_id` is the
+report's run id, the value the Queue holds as `ScanReportView::run_id`
+(`tests/framework_refs_route_e2e.rs`). What the block shows is
+`camerata_ui_core::framework_refs::block`: one line per reference, its label (the line the
+package prints for the finding), the title as hover text,
+the disclaimer once, nothing when there is no reference. `framework_refs::app_text_problems` holds
+every line the block shows to the wording contract (#487) and the client text style; the
+component tests and the click-through call it. The block is per finding; the workbook's All
+problems cell is the union over the findings at the place (`references_cell`), pinned by
+`review_view/framework_refs_place_tests.rs`.
+
+**Framework items, the reverse view (#490).** `crates/server/src/framework_items.rs` turns the
+references around: `items_of_places` takes each All problems place (a problem, its Row id) with
+the references of its rows and gives one `FrameworkItem` for each framework item a problem
+relates to (`framework`, `reference`, `title`, `relation` and `finding_ids`, the Row ids of the
+problems that relate to it, in All problems order). A problem counts once for an item however
+many of its rows carry it; when one problem relates to an item and another is evidence for it,
+the item reads `evidence for`. Items are ordered as the references are (framework in file order,
+then reference in natural order). Only open problems count: a ruled-out row is not on All
+problems and adds to no item, and an item no problem relates to is not listed, so the view never
+reads as a clean bill for the rest of a framework. A list cell the release gate reads back (the Row ids here,
+the Tasks sheet's Fix ids, the Framework references of All problems and the Fix plan) goes
+through `xlsx_export::listed_cell` on both sides: past 8,000 characters it holds the first
+entries that fit, how many more there are and the name of `json/inspection.json`, which lists
+every one. The items are built once for an export (`build_report_json`), and not at all when no
+rule of the snapshot has a mapping. `xlsx_export::framework_items` builds the
+list from the same Layout as the workbook, and it is held three ways when the package switch is
+on: the Framework items sheet (a What we checked tab after Rules checked: Framework, Reference,
+Title, Relation, Problems, Row ids, with the disclaimer and the limits note in rows above the
+header), the `framework_items` list of `json/inspection.json`, and one sentence for each
+framework in the PDF after the Summary (`pdf_sentence`: "Findings in this inspection relate to N
+item(s) of the <framework name>.", with the disclaimer under them; the template reads
+`framework_items` from the data). The Glossary defines Framework references and Framework items
+only in a package that carries them. A package with no reference carries none of it. The gate
+check `framework reference parity` (`release_gate/framework_items_check.rs`) rebuilds the items
+from `json/inspection.json` and the All problems Row ids and holds the sheet, the JSON list, the
+PDF data and the PDF text to them.
 
 ### Two opt-in/tier schema flags (`opt_in_only`, `layer3_only`)
 
@@ -2978,7 +3227,7 @@ admitted files and from the dependency files opened for detection only (`go.mod`
 `camerata_ui_core::scan::chain_stack`, whose `framework_display` gives the stack row its
 "Blockchain client (ethers)" form. No chain domain, rules or secret search exist yet.
 
-`general_rules_only_lines(stack)` derives the general rules line from the stack to domain map
+`general_rules_only_lines(stack, parking)` derives the general rules line from the stack to domain map
 (`LANGUAGE_DOMAINS`, `FRAMEWORK_DOMAINS`), never from a list of stack names. A detected language or
 framework has rules of its own when its row names a domain outside the defaults
 (`DEFAULT_LANGUAGE_DOMAINS`), the API surface, the always on domains and the cross framework
@@ -3608,8 +3857,16 @@ it (`scan_tools::ToolProvisioningStop`, #582). It is never a coverage note. Clip
 the one preview tool not provisioned (it builds with the repository's own Rust
 toolchain).
 
-The `Finding` shape has two `#[serde(default)]` back-compatible fields: `preview:
-bool` and `preview_tool: Option<String>`. A preview finding is **deterministic but
+The `Finding` shape has `#[serde(default)]` back-compatible fields `preview: bool`,
+`preview_tool: Option<String>` and `tool_fixable: Option<bool>`. The last records what the
+tool itself said about its automatic fix at scan time: `Some(true)` for an ESLint message's
+`fix` object or a Ruff fix whose `applicability` is `safe` or a Clippy suggestion marked
+`MachineApplicable`; `Some(false)` when the tool offered no fix its auto-fix applies or the
+rule is one of the linter's security checks (never tool-fixable, even when the tool offered a
+safe fix); `None` when no outside tool found the row or the row was saved before the scan
+recorded the word. The Task rule reads it in place of its fixed table (section 6q).
+
+A preview finding is **deterministic but
 advisory** — a stable tool rule-id (kept out of the LLM review, saving tokens),
 but NOT enforcement: its `status` is `suppressed-baseline` (never reads as an
 enforced gate hit) and its detail carries "NOT enforced until wired into CI." The
@@ -5494,9 +5751,10 @@ Three coverage-honesty properties are easy to lose and are each pinned by a test
   per affected tool, routed through the existing `failed_passes` channel, which
   the PDF template already renders in both the executive summary and the
   methodology. `json/inspection.json` inherits it via the embedded executive summary.
-- **The Coverage sheet does not leak internal vocabulary.** "How we checked it"
+- **The Coverage sheet does not leak internal vocabulary.** "How we checked"
   replaced a raw `citation_kind` cell that was putting `grounded` / `preview` /
-  `advisory` in front of a client, and the Result column reads "Clean - nothing
+  `advisory` in front of a client (since #1772 it is not read from the citation
+  at all, see 6z5), and the Result column reads "Clean - nothing
   found" / "N sites found" rather than a bare integer. The summary line branches
   on the four cases a client can actually hit, with singular-plural agreement,
   because the single-template version produced "0 found something to look at; the
@@ -5558,7 +5816,7 @@ with that repository's notes deduplicated after it. Notes of different
 repositories are never merged, even with the same words. A note stored without
 its repository reads "In one of the repos in this inspection: ". A one-repo
 package keeps today's words (`every_note_text`). The lines reach the PDF's
-"Not run this inspection" list and the workbook. Pinned by
+"Not checked in full in this inspection" list and the workbook. Pinned by
 `release_gate/private_copy_note_repo_tests.rs`.
 
 The operator's scan results panel (`ScanResults`, "Scan coverage") names the
@@ -5911,21 +6169,25 @@ rows. The label is what the operator reads in `[brackets]` and in the "Release c
 | 16 | unsynced reviewer changes | the review screen holds no change the decision store has not accepted (an undo whose revoke has not landed would export the decision the reviewer took back) |
 | 17 | reviewer decision on split rules | every rule that is split between options with no convention, in a repo, carries the reviewer's ruling for that repo (an option accepted, or the rule left to the client) before a client package leaves (`release_gate/split_rules.rs`). A split rule is decided for a rule in a repo, never for a row. |
 | 18 | one fix per row | every row has a Fix, the tickets and the Fix plan list the same Fixes once each (a ticket is one Task and names the Fixes it covers), the PDF's escalation list has one entry for each escalated place and its top three are three distinct Fixes (item #1); also one row per place |
-| 19 | client text style | no em dash, en dash or multiplication sign in any file a client receives (PDF text, every workbook string, every CSV and JSON file, the README). Skipped for an internal package. |
-| 20 | internal notes kept out | no package, client or internal, carries the operator's rewrite advisory or one of its names |
-| 21 | operator paths kept out | no file of any package names a folder of the machine that made it: the home folder, the state folder, the scan copy and temp folders or a repo's clone folder (on the command line, the absolute folder the run saved when it started, so a resume from another folder checks the same one, section 14). A path such as `/home/node` quoted from the client's code is not a hit. Held for every package, internal included (`release_gate/operator_paths.rs`). |
+| 19 | framework reference parity | the framework references of every finding agree across `json/inspection.json`, `json/all-findings.json`, `json/false-positives.json`, `csv/all-findings.csv` and the workbook's All problems (each place's cell is every reference of its rows) and Fix plan (every reference of the Fix's rows) sheets, in the same order; each JSON label is the fixed form of its own fields; the field, the columns, the disclaimer row above All problems and `framework_references_note` are all present when a finding has a reference and all absent when none has (#488, `release_gate/framework_refs_check.rs`). The framework items of the open problems agree with the Framework items sheet (its two notes above the header, each row and no other), the `framework_items` list of `json/inspection.json`, the PDF data and the PDF text (each sentence once, no other, the disclaimer with them), and all are absent when no problem has a reference (#490, `release_gate/framework_items_check.rs`). Names the file and the Row id or Fix id. Held for every package. |
+| 20 | client text style | no em dash, en dash or multiplication sign in any file a client receives (PDF text, every workbook string, every CSV and JSON file, the README). Skipped for an internal package. |
+| 21 | framework claim words | the framework wording contract (#487): no file a client receives says a client is compliant or certified with a framework. A word of `FRAMEWORK_CLAIM_WORDS` anywhere, or of `FRAMEWORK_CLAIM_PHRASES` in a sentence that names a framework of `FRAMEWORKS.toml`, refuses the package, naming the file, the place and the word (PDF text and its data, every workbook cell, sheet name, header and footer, every CSV and JSON string, the README). Not held to it: the client's own quoted code, id fields, whole bundled rule ids, and its own names (client name, repository names and refs, file paths, package names, read from `json/inspection.json`; a name that is only a contract word is excused only in a name field or in code form). A registry that does not parse refuses. Skipped for an internal package. |
+| 22 | internal notes kept out | no package, client or internal, carries the operator's rewrite advisory or one of its names |
+| 23 | operator paths kept out | no file of any package names a folder of the machine that made it: the home folder, the state folder, the scan copy and temp folders or a repo's clone folder (on the command line, the absolute folder the run saved when it started, so a resume from another folder checks the same one, section 14). A path such as `/home/node` quoted from the client's code is not a hit. Held for every package, internal included (`release_gate/operator_paths.rs`). |
 
 **Which checks an internal package skips.** The gate has one rule: every problem blocks, and there is no
 warn tier (`GateReport::is_clean`). An internal package released with `release_internal`
 (`allow_incomplete` in `gate_report`) skips the checks that wait on a reviewer or on client facing
 text: reviewer decision on unverified evidence (7), on restored findings (9), on split-out problems
 (10), on flagged findings (11), on major and unsure findings (12), on split rules (17), the junk
-content part of finding content (6), client text style (19), and the incomplete run refusal inside the
+content part of finding content (6), client text style (20), framework claim words (21), and the incomplete run refusal inside the
 manifest check (14). It still applies secrets, dataset set, dataset parity, row parity, counts, the
 tool claim part of finding content, decision records behind merged rows (8), confidentiality marking,
 the rest of the manifest check, provenance (with the rule that an internal README carries the
 provenance lines), unsynced reviewer changes (16), one fix per row, internal notes kept out and
 operator paths kept out.
+
+An internal package also skips framework claim words (21).
 
 **A rule corpus that did not load in full (#628).** Before anything is built,
 `build_product_package` refuses an inspection whose rule corpus did not load in full when it started:
@@ -5962,6 +6224,33 @@ rendered-text check is proved end to end on a real compiled PDF in the normal te
 #832): a synthetic key planted only in the report data is compiled into the PDF, read back out of
 its text and refused. It needs typst, which every CI test job installs, and fails naming typst
 where typst is missing (`camerata_test_env::require_typst`); it is never ignored or skipped.
+
+**Each file is swept once (#1715).** The gate reads a package twice: before the PDF is compiled
+(`held_refusal`, around a stand-in PDF) and over the archive that ships (`release`). Between the two
+only the PDF and the manifest that states its hash change. Each pass still builds and reads its own
+archive and runs all the checks; what the second pass does not repeat is a sweep of bytes that were
+already swept. The package keeps, for the export it belongs to and nowhere else, what the six
+sweeps found in each file (`release_gate/sweeps.rs`: secrets, text style, framework claim words,
+operator-only names, operator paths and the run's key values). An answer is kept for the SHA-256 of the exact bytes, the
+file's name, the sweep and what the sweep held the file against (the operator's folders, the run's
+key values, the client's own names that excuse a claim word), so a file, a folder list, a key value
+record or a name that changed after the first pass has no answer and is swept. A new sweep whose
+answer depends on anything beside the file has to put it into `against` (`Sweeps::of`). The whole list of problems is kept, a file that could not be read included, so
+the sweeps stay fail closed. The PDF is never kept. `camerata release-gate` starts with nothing
+kept. Inside a pass the workbook is parsed once for the checks that read it
+(`archive::WorkbookReadOnce`, by the hash of its bytes) and the PDF's text is extracted once. The
+secrets check reads a JSON file as given, with zero-width characters stripped and with split keys
+closed up: the second and third search now read only the strings that differ (`only_changed`). The
+judge is a test: `a_bad_package_is_refused_as_the_gate_before_refused_it` holds the gate to the old
+path, every sweep over every file on every pass, on a set of bad packages, spoiled before the first
+pass and between the two. `an_export_sweeps_each_file_once_and_reads_the_workbook_once_a_pass` bounds
+the work by a count. An export of 8,500 decided findings in 13 repositories took 151 s before and 44 s
+after on the same machine, and the two packages are the same byte for byte except for the engine
+commit they state. The framework claim check and the Framework references column of the Fix plan
+came later and took it to 160 s; the check now keeps its answers like the other sweeps and looks a
+word up in its lists (`FormsByFirstWord` in `crates/rules/src/frameworks/wording.rs`) in place of
+holding every word to every form, and the Fix plan takes the rows of a Fix from the layout
+(`Layout::rows_of_fix`) in place of searching every row for each Fix: 62 s.
 
 **What is in the product package** (`build_product_zip` in `crates/server/src/lib.rs`, the expected
 set in `release_gate/consistency.rs` `dataset_set_problems`; the gate refuses a missing promised
@@ -6156,7 +6445,8 @@ reads. When the option is not known (the caller passed no choices, or the choice
 the rule does not have) no remediation line is given for that rule, so the prompt never steers
 against the project's convention; the row is still listed and must still be covered. The grounding evidence (`fix_evidence_blob`) holds the same lines, so a name
 the model reads at a merged row's place is grounded. The system prompt carries the same instruction.
-The export keeps the merged rule's library text beside the row's fix ("Also flagged as <title>: ...",
+The export keeps the merged rule's library text beside the row's fix, which then names its own rule
+("Flagged as <title>: ...") like the merged one ("Also flagged as <title>: ...",
 #586, `merged_rule_fix_parts`), so a run made before this change, whose written fix covers only the
 survivor's rule, still gives every merged rule a fix, with no model call.
 
@@ -6270,10 +6560,85 @@ Downloads are HTTPS only, from each artifact's official location only (`fetch::i
 capped at 256 MB. An install goes verify, stage, record, rename, marker, under a per-tool lock (osv-scanner
 starts once with `--version` between rename and marker, so a binary that never answered is never
 marked installed); a stale
-staging folder is swept. The record (`.camerata-files.sha256`) holds the SHA-256 of every file the pin
-lists, and `fetch::is_installed` requires each file to still match it (hashes are cached per process
-by path, size and modification time), so a corrupted install is reinstalled, or refused offline,
-never run. A run that finds another run holding a tool's lock prints "Waiting for another Camerata
+staging folder is swept. `fetch::is_installed` requires the marker for this pin and the whole-tree
+record below. Earlier builds also wrote `.camerata-files.sha256` (the SHA-256 of each file the pin
+lists) and reinstalled an install whose entry files no longer matched it; nothing reads or writes
+that file now. The tree record holds the entry files too, and a changed or damaged install is
+refused like any other change, never reinstalled over (the owner's ruling on PR 1094).
+
+**The whole tree before each use (#709).** Every install also writes `.camerata-tree.sha256`
+(`pinned_tools::tree`, header `camerata-tree 1`): one line per entry under its folder, the folder
+itself included (`.`). A folder is `d <mode>`, a file `f <mode> <sha256>`, a symbolic link
+`l <sha256 of its target>` (never followed) and anything else `o -`, where `<mode>` is the
+permission bits (`mode & 0o7777`, four octal digits; `-` off unix). The marker, the entry-file record
+and the tree record itself are left out. Paths are written with every byte that is not printable
+ASCII (and `%`) as `%XX`, so a path holds no space and a file name cannot put a line break or a
+control character into a report. `write_tree_manifest` fails, writing nothing, when any entry cannot
+be read (a folder it cannot list, a file it cannot open), so such an install is never read as
+installed; on the check side an entry that cannot be read never matches its record. The record is
+written last before the marker: in the staging folder for a download (`fetch::build_install`), after
+the first start for semgrep, after the config for an eslint generation. `fetch::is_installed`,
+`semgrep_is_installed` and `eslint_workspace_is_current` require it, so an install made before #709
+is installed again once. The folder is walked and compared with the record (`tree::check_tree`) at
+two points. When an inspection is triggered, `provision_tool_set` checks every component that reads
+Ready (`ready_component_unchanged`) before the first model call; a difference is a `ToolSetRefusal`
+whose reason is the sentence (client or internal), and nothing is started. Before each use,
+`ToolEnv::ensure` (ruff, Node.js, CPython, osv-scanner, Typst), `ensure_semgrep` (the CPython tree
+and the semgrep tree, on the installed path too) and eslint's probe (before `--version` starts
+anything) check again. The eslint link is resolved with the same retry as `eslint_run_paths`
+(`resolve_eslint_workspace`); a link that still cannot be resolved reads as not current, so the caller
+takes the lock and provisions or probes again, never an I/O stop. The first entry in path order that
+is missing, added or changed is `ProvisionError::InstallChanged`, whose text is one sentence: "<tool>
+was not run because <file> was changed after Camerata installed it." (or "is missing from its
+install", or "was added to its install after Camerata installed it"), with the entry under the
+tooling folder (`pinned/<tool>-<version>/...`, `eslint/...`; the install folder itself by its own
+name). The tool is not reinstalled over and not started. Found during a run, it is a failed part (the
+EM ruling on PR 1094): a scan tool's coverage note is the sentence (`scan_tools::InstallChangedNotRun`,
+`tool_failed: true`), so its rules reconcile to "<pass> did not run: <sentence>" and the pass is a
+failed pass of the tools part, which locks a client export and is run again by a resume; the
+dependency audit's note is the sentence with `tool_failed: true`; the PDF export and the layer-2 ruff
+check fail with it. A changed entry file (the file a pin lists) is refused the same way. Every Python
+process Camerata starts (`python_child` and the semgrep scan) gets `PYTHONDONTWRITEBYTECODE=1`:
+otherwise the first real semgrep scan writes 197 compiled modules into the pinned CPython's standard
+library and the next use is refused. The files are hashed on up to eight threads, largest first,
+read in 1 MiB pieces. A file already hashed in this process is not hashed again while its
+device, inode, size, modification time and change time are unchanged (the change time cannot be set
+back by an ordinary process). The largest pinned tool is semgrep's environment (374 MB with a file
+count of 5,893, one 267 MB engine binary); the cost test
+(`tree_tests::the_check_on_a_tree_the_size_of_the_largest_pinned_tool_is_fast_enough_for_every_run`)
+builds a tree of that shape and prints the first and the repeated check. The test fakes record their
+runs under `<tooling>/fake-records/`, outside every install tree (`fixtures::RECORD`).
+
+**The reinstall: the one way out of the refusal (#1115).** `pinned_tools::reinstall::reinstall_tool`
+is called by the app's **Reinstall** button (`POST /api/tools/:tool/reinstall`,
+`routes/tool_reinstall_route.rs`) and by `camerata tools reinstall <tool>` (`crates/cli/src/tools_cmd.rs`).
+Nothing else calls it: no inspection, resume or export reinstalls a tool. It refuses before touching
+anything when the name is not a pinned tool, when Camerata is offline (`fetch::offline`, the offline
+install sentence), when the machine has no build of the tool or when a test process points at the
+real tooling folder. Otherwise, under the tool's install lock, it moves the install folder (for
+eslint the generation the `eslint` link points to, for semgrep `pinned/semgrep-<version>/`) with one
+rename to the move-aside folder `changed/<tool>-<UTC time>` under the tooling folder
+(`%Y%m%dT%H%M%SZ`, with `-2`, `-3` added when a reinstall in the same second already used the name),
+never deleting it, then releases the lock and provisions the pinned version as on a first install
+(`tool_set::provision_component`), which writes a new record. Nothing reads or cleans `changed/`;
+the operator deletes it. The answer is "<tool> was installed again. The changed copy is kept at
+changed/<tool>-<UTC time>; you may delete it." If the fresh install fails, the changed copy stays where
+it was moved and the refusal says so. Reinstalling python leaves semgrep's environment in place: its
+links name the same CPython path, which the fresh install fills again. A run that is using the tool
+when it is moved has that tool fail, so its tools part is a failed part that a resume runs again.
+The refusal sentences are built and read in one place, `camerata_api_types::tool_reinstall`
+(`missing_sentence`, `added_sentence`, `changed_sentence` and `refused_tool`): the app shows the
+button wherever `refused_tool` finds one in the text it shows (the start's failure message, a failed
+part's reason, a coverage note, a refused export's message), once per tool.
+
+**What the tree check does not catch.** The record sits in the install folder with the same owner
+and permissions as the files it lists, and nothing outside the folder holds its hash, so a program
+running as the same user that rewrites a tool file and the record to match is not seen. The check
+runs before the tool starts, not while it runs, so a change made between the check and the start,
+or during a long semgrep run, is seen at the next use. It catches damage and a file written by another program or an older
+Camerata build. It also catches any change by something that does not also rewrite the record.
+
+A run that finds another run holding a tool's lock prints "Waiting for another Camerata
 run to finish installing <tool>." once. The first-run harness's source
 (`OfficialReleaseSource::for_the_first_run_harness`) exists only in test builds. Every downloaded
 program and package is listed in `docs/THIRD_PARTY_NOTICES.md`, which
@@ -6286,8 +6651,8 @@ archives under real checksums, and `seed_fakes_under_the_real_pins` seeds a fold
 
 **Version probe deadline (#801).** Every tool `--version` probe the engine runs, except the Claude
 Code version check named at the end of this paragraph, goes through one helper,
-`camerata_checks::version_probe::run_version_probe`, which appends `--version`, closes stdin, sets
-`kill_on_drop` and waits at most a deadline. The steady-state deadline is `VERSION_PROBE_DEADLINE`
+`camerata_checks::version_probe::run_version_probe`, which appends `--version`, closes stdin, starts
+it through the process tree (#867) and waits at most a deadline. The steady-state deadline is `VERSION_PROBE_DEADLINE`
 (60 s) for eslint's own probe, the pinned npm's probe and the manifest checks' pinned-tool probe.
 The first start of a freshly installed program uses `FIRST_START_LIMIT` (120 s), because a first
 start can wait on the system's one-time check of a new binary: the downloaded artifacts start
@@ -8134,7 +8499,7 @@ the reviewer's own write, each of which could turn a quick second press into ano
   written node until the new page came in. For that moment the table gave way to "Loading sites"
   and the pane to "Select a node or a site.", the page grew shorter, the browser pulled a scrolled
   view back up and every control moved. It now keeps the rows and marks the entry `refreshing`:
-  `SiteTable` draws the rows it has, shows no "Loading the next sites" line and keeps the "Show
+  the review table (`ReviewTable`, since #1137; it was `SiteTable`) draws the rows it has, shows no "Loading the next sites" line and keeps the "Show
   more" button in its place (a press asks for nothing while the page is loading). `apply_page`
   replaces the rows and `apply_failure` clears the mark.
 
@@ -8273,7 +8638,9 @@ A site decision does not work the reviewed report out (#1103). It asks which sta
 on its row (`kept_review::stale_waiting_on`): a row that did not move has none, which the moved links
 alone answer. A moved row also needs the set of rows the reviewed tree holds. That set is kept under
 what can move a row (`MembersKey`): the sealed report's key, the edits and added findings, the
-rulings on a standard and every decision in force that is not Confirmed or Tech debt. So Confirm all
+rulings on a standard and every decision in force that is not Confirmed or Tech debt. Some of these
+are compared by value and a ruling that is undone brings its value back, so the set is kept only when
+no decision was written while it was read. So Confirm all
 on moved rows works the reviewed report out once. A bulk False positive on moved rows still does so
 for each row, because a false positive can turn what the row carried into rows of its own.
 
@@ -8498,7 +8865,7 @@ RUN, FAILED PASSES, then BATCH RUNNER NOTES when there are any; `--verbose` adds
 | Command | What it does | Exit codes |
 |---|---|---|
 | `camerata repeatability --repo <PATH> --max-cost-usd <USD>` | Measure run to run drift: the full AI pass twice with every answer cache bypassed, then the difference by tier, rule and severity and the findings one run reported and the other did not. Prints the pre-flight first and **refuses without `--max-cost-usd`** (each run gets half; refused when one run's estimate is above its half). A `--repo` inside a repository is refused before the key lookup, naming the root, as for `inspect` (#995). Writes no report; on the `cli` backend each run is a saved run that keeps the list of its Claude Code sessions (`camerata run delete-source --run <id>` removes them). Flags: `--backend`, `--model`, `--calibration-model`, `--efficiency` (`result_cache` is always off), `--format text\|json`, `--internal`. | 0 both runs complete, 4 either incomplete |
-| `camerata run outside [--json]` | List the saved command line runs that sit outside every project (#906): no project records or lists them and none was imported. Each gives its id, start, repositories, backend, origin and whether its Claude Code session files remain, then the `camerata run delete-source` and `camerata run import` commands. Reads only. | 0 listed, 1 the app's data folder cannot be found |
+| `camerata run outside [--json]` | List the saved runs that sit outside every project (#906, #997): no project records or lists them and none was imported (command line runs, app runs no single project holds, runs whose record cannot be read that keep a session list). Each gives its id, start, repositories, backend, origin and whether its Claude Code session files remain, then the `camerata run delete-source` and `camerata run import` commands. Reads only. | 0 listed, 1 the app's data folder cannot be found |
 | `camerata integrity-gate --ledger <PATH> [--profile graded\|smoke]` | Evaluate a ledger `inspect` wrote: did everything that should run, run. `graded` (default) requires every engine that must run for any repo to have run and treats a scoped-out semantic tier as a blocker. `smoke` checks structure only and cannot catch a dark tier. | 0 pass, 1 degraded, 2 the gate could not run (never a pass) |
 | `camerata release-gate <ZIP>` | The export release gate over a ZIP on disk: the same checks `inspect --export` runs, never printing a secret value. Build with `--features pdf-text` to check the PDF's text too. | 0 clean, 3 blocked, 2 could not run |
 | `camerata count <REPO> [--json]` | Count a repo exactly as the inspection reads it: files and counted lines (the one definition, section 6j) per language, plus what the noise filter excluded. No model, no network. This is the number a quote is priced on. A folder inside a repository is refused, naming the root ("<folder> is inside the repository at <root>, not its root. Run again with camerata count <root>", #995). | |
@@ -8511,7 +8878,7 @@ RUN, FAILED PASSES, then BATCH RUNNER NOTES when there are any; `--verbose` adds
 | `camerata corpus check\|confirm <DOMAIN> <YYYY-MM-DD>\|lock\|check-sources` | The rule corpus bookkeeping: staleness watermark (`check` also prints the framework due soon report, #921), the lock of rule versions and content hashes (refuses a rule changed without a `version` bump), the cited source check (`check-sources --strict` is the link check). | `check`: 0 printed, 1 the watermark file or the framework registry could not be read. `check-sources --strict`: 1 when any cited source did not check out |
 | `camerata stories`, `run`, `uows`, `assign`, `rescan-changes`, `start-run`, `events`, `recent-events`, `feedback` | Thin HTTP adapters over the running BFF's `/api/*` routes. | |
 | `camerata acceptance`, `gate-probe`, `eval` | In process checks of the gate and the deterministic floor. No model, no network. | |
-| `camerata live-demo`, `build-demo`, `po-demo`, `worktracker-demo`, `maintenance-demo`, `deploy-demo`, `worktracker-live`, `projects-live` | The demo and live harness commands. | |
+| `camerata live-demo`, `build-demo`, `po-demo`, `worktracker-demo`, `maintenance-demo`, `deploy-demo`, `worktracker-live`, `projects-live` | The demo and live harness commands. They belong to governed development and are refused unless `CAMERATA_FEATURE_GOVERNED_DEVELOPMENT=true`. | |
 
 The `integrity-gate` flag help in `main.rs` still says the ledger is `<repo>/.camerata-scan-ledger.json`.
 That is the pre 2026-10-18 location. The ledger is in the state folder (below); `inspect` prints its
@@ -9722,20 +10089,30 @@ the route and released by the gate, with `carrier` naming B on the second record
   place like any other row. Test: `place_head_tests::a_place_decision_writes_its_record_over_a_reviewer_added_finding`.
 - **The stale-view guard (#1215)**: because the members are worked out when the request arrives,
   a row added after the screen was drawn would be covered under a reason written without seeing
-  it. `NewDecisionReq.seen_members` is the list of member keys the screen showed. A node decision
-  without it is refused (`422 members_not_sent`); one whose list lacks a member the server has is
-  refused (`409 members_changed`, "This place changed since you opened it: N row(s) added. Look
-  again and decide.", with Fix or group in place of place for those nodes) and the refused
-  request writes nothing. A held head's own ruling by name is posted before the place record
-  (#1200), so in that case it is written and stands, the screen takes the head-written message
-  (which still holds the refusal text) and Undo takes the head's record back.
-  A list entry the server lacks is fine: it can only make the decision cover less. A site
-  decision reads no list. The screens fill it from the rows they read: `BatchPlan.seen` is every
-  site key of the node's pages, and for a place `SiteRow.place_members` (the server's own
-  `PlaceNode.members` of the row's place), so the two sides count one list. The tree and the queue
-  recognise the refusal by `decisions::is_members_changed`, close the prompt, show the message and
-  read the review again. The app never decides a `fix:` node from a page of sites (a Fix has no
-  such page), so a client of the API that decides a Fix sends the list itself.
+  it. `NewDecisionReq.seen_members` is the list of members the screen showed, each with its site
+  key and held flag (`SeenMember`). A node decision without it is refused (`422
+  members_not_sent`); one whose list lacks a member the server has is refused (`409
+  members_changed`, "This place changed since you opened it: N row(s) added. Look again and
+  decide.", with Fix or group in place of place for those nodes). A member whose held flag differs
+  from the hold the server works out now, from the same gate with the same rule corpus, is refused
+  with the same `409 members_changed` and the message "This place changed since you opened it: the
+  held state of N row(s) changed. Look again and decide.": a row ruled on by name in another tab
+  keeps its key but is no longer held, so the key list alone cannot see it. A refused request
+  writes nothing. A held head's own ruling by name is posted before the place record (#1200,
+  #1207) as a direct site decision with the same state, reason, run and decider on the place's
+  head before that write, and the place request leaves the head out (`except`): the hold that
+  write clears is the commit's own and is not counted as a hold change, so the place record
+  writes with the plan's pre-commit `seen_members`. When the place record is refused for another
+  reason (a row added, or another member's hold changed, since the screen was drawn), the head's
+  record is already written and stands, the screen takes the head-written message (which still
+  holds the refusal text) and Undo takes the head's record back. A list entry the server lacks is
+  fine: it can only make the decision cover less. A site decision reads no list. The screens fill
+  it from the rows they read: `BatchPlan.seen` is every site of the node's pages with its held
+  flag, and for a place `SiteRow.place_members` (the server's own `PlaceNode.members` of the row's
+  place, each with its held flag), so the two sides count one list and compare the same holds. The
+  tree and the queue recognise the refusal by `decisions::is_members_changed`, close the prompt,
+  show the message and read the review again. The app never decides a `fix:` node from a page of
+  sites (a Fix has no such page), so a client of the API that decides a Fix sends the list itself.
 - **Rows already ruled out at a place (#1215)**: a closing ruling at a place leaves alone the rows
   already ruled out there (#333). A ruling that does not close (Confirmed, Tech debt) leaves them
   alone only while the place is headed by a promoted row (`PlaceNode::head` differs from the
@@ -9744,11 +10121,13 @@ the route and released by the gate, with `carrier` naming B on the second record
   them, so the route writes them, even when every member is closed. A row ruled out by name or
   edited alone is a kept-own row in every case.
 - **Split side effects of the reviewed read (#1215)**: a node made by a split is a decidable node
-  and a sealed sub-group that a split emptied is no longer one (`unknown_node`). Undo works by
-  record id and never reads a tree, so it clears a decision on a node whose split was later
-  discarded, the node record and every row it wrote. Apply-to-kept reads the reviewed tree for
-  "was this Fix split", as the decision route does, so a Fix that the screens show split by
-  repository (a row added in a second repository) is refused `fix_was_split` unless one
+  and a sealed sub-group that a split emptied is no longer one (`unknown_node`). Discarding a
+  split edit whose sub-group carries a live node decision is refused (`409 split_has_decision`,
+  "Undo the decision on this group first."), so no node decision is left under a node the tree no
+  longer has; nothing is revoked automatically. Undo still works by record id and never reads a
+  tree, so after the decision is undone the discard goes through. Apply-to-kept reads the reviewed
+  tree for "was this Fix split", as the decision route does, so a Fix that the screens show split
+  by repository (a row added in a second repository) is refused `fix_was_split` unless one
   repository's Fix is named. Tests: `decisions::added_finding_guard_tests`.
 - **A node made by a split can have its text edited (#1220)**: the edit route used to read a node's
   text from the sealed report's tree for the fingerprint, so a sub-group made by a split (which
@@ -9977,13 +10356,15 @@ The headline of the client package counts Fixes, not rows. `ReportCounts.fixes.b
 
 **The Fixes that are not counted.** The plan lists every Fix with a place still to change, a Fix that waits for a decision included (`sheets::row_is_to_do` no longer leaves it out): it is marked Needs a decision in the Fix order column, has its ticket, and the headline counts it at its severity, so a held high or medium Fix with no published standard is never left out of the cover (the gate forces a decision only for critical, unsure, junk, unverified-evidence and restored rows). A Fix whose problems are all accepted (a reviewer's acceptance, a baseline record, a waiver, or an advisory the baseline carries) has nothing left to do and is not a plan row. `fixes.accepted` counts those, and they are stated apart: the narrative says `Not counted above: 1 Fix whose problems are all accepted as risk or covered by a waiver or a baseline record.` (or `No Fix is left to do: ...` when no Fix is to do), Start here has a `Fixes with nothing left to do` row with the same words, and the strip adds `1 Fix with nothing left to do`. An information-only Fix is a plan row (Fix order: Information only, now in the glossary and in docs/CLIENT_PACKAGE.md), so it is counted; a Fix that waits for a decision is a plan row that says Needs a decision in the Fix order column, and its ticket opens with `Needs a decision before work starts: <why it is waiting>`. The gate recounts all of it. A row in no Fix (a report with no review tree) is in no Fix count, as it is on no plan row. The problems still count places: `open_beside_ruled_out` places are problems with no row and no Fix, so the problem total and the Fix counts can differ.
 
-**What prints it.** Since #690 the cover stats, the strip and the executive summary state Tasks by severity (section 6q), with the number of Fixes they cover. The Fixes by severity print on the `Fixes` row of Start here, under the Tasks row. The app's review strip states the same top level as the package (#703): `ReviewShellView.tasks` (`TaskHeadline`, from `report_counts(...).tasks`) by severity, then the Fixes they cover from `ReviewShellView.fixes` (`FixHeadline`, from `report_counts(...).fixes`), as `2 Tasks to do: 1 critical and 1 high, covering 3 Fixes` (`camerata_ui_core::tree::shell::tasks_text`, in the `strip-tasks` span; nothing when no Task is to do). The server works both out in one walk and caches them under one key (`review_view::fix_counts_key`), which includes each row's `preview_tool` because a Task of tool-fixable lint is drawn from it. The scan panel before a review has no Fixes yet and labels its numbers `findings`. The area scorecard (PDF and Start here) and the severity by effort matrix keep counting problems (places); their footnote and note say so.
+**What prints it.** Since #690 the cover stats, the strip and the executive summary state Tasks by severity (section 6q), with the number of Fixes they cover. The Fixes by severity print on the `Fixes` row of Start here, under the Tasks row. The app's review strip states the same top level as the package (#703): `ReviewShellView.tasks` (`TaskHeadline`, from `report_counts(...).tasks`) by severity, then the Fixes they cover from `ReviewShellView.fixes` (`FixHeadline`, from `report_counts(...).fixes`), as `2 Tasks to do: 1 critical and 1 high, covering 3 Fixes` (`camerata_ui_core::tree::shell::tasks_text`, in the `strip-tasks` span; nothing when no Task is to do). The server works both out in one walk and caches them under one key (`review_view::fix_counts_key`), which includes each row's `preview_tool` and `tool_fixable` because a Task of tool-fixable lint is drawn from them. The scan panel before a review has no Fixes yet and labels its numbers `findings`. The area scorecard (PDF and Start here) and the severity by effort matrix keep counting problems (places); their footnote and note say so.
 
 **What a Fix covers.** `vocabulary::fix_covers` writes it from the same open set the Places cell counts: `One package upgrade, covers 2,500 advisories in 9 places` for a dependency Fix (suppressed advisories left out), `One change, covers 3 places` for any other. It is the Covers column of the Fix plan and the place text of a PDF Fix line; a ticket says `Covers: 3 places in one change.` Rows stay listed under their Fix on All problems and Dependencies, and the bookkeeping identities hold.
 
 **Saved runs.** The counts and every sentence are built from the saved report with no model call, so `--recheck-saved` (which regroups the dependency rows first) gives the same headline a fresh run gives.
 
 **Not done here.** The area scorecard and the severity by effort matrix still count places. The review shell reads the Fix counts through a small cache (`review_view::fix_counts_key`) keyed on the run, the corpus, every row's place, severity, status and hold, and every decision; a decision, edit, restore or new run changes the key. A test holds the first shell with the counts on 30,000 sites to one walk of the report and to a speed budget counted by the work meter (section 13, "Timing in the shared suite").
+
+**What the counts cost (#683).** After every decision the shell folds all Fixes of the report. A large report holds nearly as many Fixes as rows (7,839 for 8,500 findings), so nothing in the fold may look through all of them for each of them. The Fixes, the rows of each rule group and the rule groups that have a Fix are looked up by id (`subgroups::fix_facts`, `subgroups::by_group`, `FixIndex::new`) and the plan links units through the files they edit (`remediation_plan::link_dependencies`). The checks also ask of every row whether a person decided it: the reviewed report keeps the record in force on each site with its records (`ReviewedReport::record_in_force`), so a review with all its rows decided costs what a fresh one does. What is left is one walk of the rows, most of it the redaction and the client wording of each row's text. Tests: `the_shell_after_a_decision_on_8500_findings_reads_within_its_budget`, `folding_twenty_thousand_fixes_stays_within_its_budget`, `the_plan_sheet_of_four_thousand_fixes_stays_within_its_budget`, `the_units_that_share_a_file_are_the_ones_a_walk_of_every_pair_finds` and `asking_every_decided_row_reads_the_records_once`.
 
 ## 6p. Rule fit: finder-named ids, library rules and rule candidates (#616)
 
@@ -10258,9 +10639,9 @@ only concerns ids that were never asked about. There is no screen for the list i
 **What "tool-fixable" means.** A Fix is tool-fixable when both hold, read from what the Fix already carries:
 
 - every row of it still to fix was found by one linter, eslint, ruff or clippy, and by nothing else (`FixFacts::found_by`, read from each row's source before the rows at one place are folded, so a place a model also flagged does not qualify);
-- every rule the Fix breaks is on that linter's list of rules its own automatic fix rewrites (the `LINTERS` table in `tasks.rs`: ESLint rules whose `meta.fixable` is set, Ruff rules whose fix is marked safe, Clippy lints whose suggestion is machine applicable).
+- for every rule the Fix breaks, the row says the tool itself offered an automatic fix: `Finding::tool_fixable` is `Some(true)` on each place of that rule (an ESLint message's `fix` object or a Ruff fix whose `applicability` is `safe` or a Clippy suggestion marked `MachineApplicable`), and no place says `Some(false)`.
 
-The list is a fixed table because a stored row does not say whether the tool offered a fix for it. A rule that is not listed, and every security check of a linter, is not tool-fixable, so its Fix falls to rule 3 or rule 4. The order is the owner's ruling of 2026-11-30 (tool-fixable lint before the same rule). Each rule is one small function in `tasks.rs` (`rule_1_dependency_upgrades`, `rule_2_tool_fixable_lint`, `rule_3_same_rule`) and the `RULES` array lists them in the order they are tried. Rule 3 counts a rule's Fixes only among the Fixes rules 1 and 2 left, so it never makes a Task of one Fix.
+A linter's security check is never tool-fixable, even when the tool offered a safe fix, for new rows and old rows alike. The scan records `Some(false)` for a security check and the Task rule also refuses any security rule read from an older row. The scan records the tool's own word on each row. A row saved before the scan recorded it (`tool_fixable` is `None`, and an older saved report has no field) keeps the fixed table `LINTERS` in `tasks.rs` (ESLint rules whose `meta.fixable` is set or Ruff rules whose fix is marked safe or Clippy lints whose suggestion is machine applicable), so an old row whose rule is not listed is not tool-fixable. A rule only collapsed into another row (`also_rules`) has no row of its own to carry the tool's word: once any place of the Fix carries a word, that rule is not tool-fixable; only a Fix whose places all carry `None` keeps the table for it. A Fix that is not tool-fixable falls to rule 3 or rule 4. The order is the owner's ruling of 2026-11-30 (tool-fixable lint before the same rule). Each rule is one small function in `tasks.rs` (`rule_1_dependency_upgrades`, `rule_2_tool_fixable_lint`, `rule_3_same_rule`) and the `RULES` array lists them in the order they are tried. Rule 3 counts a rule's Fixes only among the Fixes rules 1 and 2 left, so it never makes a Task of one Fix.
 
 **Ids.** A Task of rule 4 has the Fix id of its Fix. Any other Task has twelve hex digits of the SHA-256 of its rule and its key (the repository; the rule id; the repository and the tool), so the id is the same on every export of the same run and does not move when a Fix under it is decided.
 
@@ -10665,15 +11046,16 @@ A pending slot is a month whose slot time is at or before `now`, after `counting
 
 **Inputs and output.** It takes the absolute path of the `camerata` program, the check interval in minutes (`DEFAULT_CHECK_INTERVAL_MINUTES` is 60; the setting is #499's), Camerata's log folder and the owner's home folder. It returns the text and the file's full path, `<home>/Library/LaunchAgents/<LABEL>.plist` (`entry_file(home)` gives the path alone, for reading and removing). The label is the public constant `LABEL`, `com.cantusworks.camerata.scheduler`: reverse DNS of the owned domain (PO ruling 1 on #794, 2026-12-07), since `dev.camerata.*` is the developer tooling namespace on the same Mac. It is locked: changing it strands every installed entry under the old name.
 
-**The keys, and why each.** The entry holds exactly the six keys in `ALLOWED_KEYS`:
+**The keys, and why each.** The entry holds exactly the keys in `ALLOWED_KEYS`:
 
 - `Label`: names the entry, so launchd, the drift check and **Remove** find it.
 - `ProgramArguments`: the absolute program path, then `schedule run-due`. No shell runs it, so nothing in it is expanded.
 - `StartInterval`: the check interval in seconds (minutes times 60). launchd runs the check this often while the owner is logged in; a check that finds nothing due starts nothing.
 - `RunAtLoad`: true, so a check runs whenever launchd loads the entry: at each login, and also right after **Install** registers it. A slot missed while the Mac was off is caught up then. The install dialog says so: "It runs once at login and once right after you click Install." (PO ruling 2.)
 - `StandardOutPath` and `StandardErrorPath`: one file, `schedule-run-due.log`, in Camerata's log folder, so a failed check leaves a reason the owner can read. Both point at the same file, as the repository's existing entry does.
+- `EnvironmentVariables`: `CAMERATA_FEATURE_SCHEDULED_INSPECTIONS` with the value `true`, and nothing else. launchd starts the check without the environment the app was started with, and the command does nothing while that part is off. An entry installed before this key was added differs from the built text, so its row offers **Reinstall**.
 
-**What it never holds.** No `EnvironmentVariables` and no `$` expansion: models and rules come from the project settings when the command runs, never from the entry. No `UserName`, `GroupName` or root key: a LaunchAgents entry runs as the logged-in owner, not as an administrator. No API key, no keychain service name and no client data. The template constant `TEMPLATE` holds no path of any machine; every path comes from the inputs. The home folder only places the file and is never written into the text.
+**What it never holds.** No environment value but that switch, and no `$` expansion: models and rules come from the project settings when the command runs, never from the entry. No `UserName`, `GroupName` or root key: a LaunchAgents entry runs as the logged-in owner, not as an administrator. No API key, no keychain service name and no client data. The template constant `TEMPLATE` holds no path of any machine; every path comes from the inputs. The home folder only places the file and is never written into the text.
 
 **Input checks.** Each refusal is one plain sentence (`EntryError`): a program, log folder or home folder path that is not absolute, holds a `.` or `..` part or is only `/` (a home folder of `/` or `/Users/auditor/../..` would place the entry in the machine-wide `/Library/LaunchAgents`, and a program path with `..` reads like the app but runs elsewhere; the text is checked as well as the parsed parts, since parsing drops an interior `.`); an interval of 0; an interval longer than `MAX_CHECK_INTERVAL_MINUTES` (`u32::MAX / 60`, since launchd counts `StartInterval` in seconds as an unsigned 32-bit number); a path that is not UTF-8; a path holding a control character, an invisible formatting character (a direction override, a zero-width or soft character, the byte order mark), a line or paragraph separator or a Unicode noncharacter. XML 1.0 cannot hold most control characters or U+FFFE and U+FFFF even escaped and discourages the other noncharacters, and the others would make the path the owner reads in the dialog differ from the path launchd runs. A path that names a folder rather than a program is not caught here; the install part reads the disk and can.
 
@@ -10710,7 +11092,7 @@ From step 3 on, any failure deletes the file, and once registration was asked fo
 
 **The app.** Inspection, **Schedule health** (a view button beside the Guided inspection switch, `crates/ui/src/cockpit/scan/onboard.rs`) shows `ScheduleHealthView` (`crates/ui/src/cockpit/schedule.rs`) with the **Scheduler entry** row (`schedule/scheduler_entry.rs`). **Install scheduler entry** and **Reinstall** only open the dialog, which shows the path, the label, the complete text in a read-only box with **Copy**, the command, the interval and the log file before anything is sent; only the dialog's **Install** sends the request, carrying the text shown. **Show entry** opens the same dialog read-only with the file as it is on disk. **Remove** asks first. A refusal keeps its dialog open with the server's sentence. The other rows of the view (API key, read access, spend limit, last checked, next due) are #505's.
 
-**Tests.** `crates/app-core/src/launchd_entry_tests.rs`: the golden text (`crates/app-core/tests/fixtures/launchd_entry_golden.plist`), the ruled label, the closed key set, no environment value, nothing key-shaped, no personal path in the template, the interval, the path checks, escaping, the one-pass fill and the entry path. `launchd_drift_tests.rs`: matches, program gone (also when the text differs), one changed byte, no program, nothing to compare with, unescaping. Neither touches the file system or launchd. `crates/server/src/scheduler_entry_tests.rs`: install, read back and remove against a temporary home folder with a recording launchd (the call order, the file whole at registration, mode 0644, no temporary file left), each refusal (off the Mac, no home, stale text, no program, no run-due command, write, registration and read back failures, each leaving no file), out of date, an unreadable file, Reinstall and Remove with their failures, a registration launchd cannot confirm being unregistered again, a clean-up that fails saying what is left, a bootout that fails after launchd let go, Reinstall waiting until launchd lets the old job go, and a translocated program. `scheduler_entry_place_and_load_tests.rs` (#1002): a program under `/Volumes` (either letter case) refused before anything is written or run, and only the top `/Volumes` folder counting; a matching file launchd does not list reading Not loaded (Blocked, Reinstall, one question, nothing written) and Reinstall fixing it; a listed one reading Installed; each view asking again; a question that fails reading launchd unanswered with its reason; a missing or differing file judged without asking. The component tests also cover the Not loaded row (Blocked, Reinstall sending the shown text) and the launchd unanswered row with its reason, and the click-through adds launchd letting an installed entry go, the reopened row reading Blocked and Reinstall registering it again. `scheduler_entry_route_tests.rs`: the default state installs nothing, the routes' answers and 409 bodies, a remove that is not a confirmed JSON request removing nothing, and install and remove leave every schedule and history file byte for byte. `crates/ui/src/cockpit/schedule/scheduler_entry_click_tests.rs` (real component, stub server): every row state from its payload, the dialog showing everything before any request, Install sending one request with the shown text, Cancel, a failed install, Show entry with Copy, Remove with its question, its confirmed body and its failure, Reinstall, an entry that cannot be built, a server that does not answer and a double click sending one request. `crates/ui/tests/clickthrough/scheduler_entry.rs` clicks the whole flow in Chrome against the in-process server with the rig.
+**Tests.** `crates/app-core/src/launchd_entry_tests.rs`: the golden text (`crates/app-core/tests/fixtures/launchd_entry_golden.plist`), the ruled label, the closed key set, the one environment value, nothing key-shaped, no personal path in the template, the interval, the path checks, escaping, the one-pass fill and the entry path. `launchd_drift_tests.rs`: matches, program gone (also when the text differs), one changed byte, no program, nothing to compare with, unescaping. Neither touches the file system or launchd. `crates/server/src/scheduler_entry_tests.rs`: install, read back and remove against a temporary home folder with a recording launchd (the call order, the file whole at registration, mode 0644, no temporary file left), each refusal (off the Mac, no home, stale text, no program, no run-due command, write, registration and read back failures, each leaving no file), out of date, an unreadable file, Reinstall and Remove with their failures, a registration launchd cannot confirm being unregistered again, a clean-up that fails saying what is left, a bootout that fails after launchd let go, Reinstall waiting until launchd lets the old job go, and a translocated program. `scheduler_entry_place_and_load_tests.rs` (#1002): a program under `/Volumes` (either letter case) refused before anything is written or run, and only the top `/Volumes` folder counting; a matching file launchd does not list reading Not loaded (Blocked, Reinstall, one question, nothing written) and Reinstall fixing it; a listed one reading Installed; each view asking again; a question that fails reading launchd unanswered with its reason; a missing or differing file judged without asking. The component tests also cover the Not loaded row (Blocked, Reinstall sending the shown text) and the launchd unanswered row with its reason, and the click-through adds launchd letting an installed entry go, the reopened row reading Blocked and Reinstall registering it again. `scheduler_entry_route_tests.rs`: the default state installs nothing, the routes' answers and 409 bodies, a remove that is not a confirmed JSON request removing nothing, and install and remove leave every schedule and history file byte for byte. `crates/ui/src/cockpit/schedule/scheduler_entry_click_tests.rs` (real component, stub server): every row state from its payload, the dialog showing everything before any request, Install sending one request with the shown text, Cancel, a failed install, Show entry with Copy, Remove with its question, its confirmed body and its failure, Reinstall, an entry that cannot be built, a server that does not answer and a double click sending one request. `crates/ui/tests/clickthrough/scheduler_entry.rs` clicks the whole flow in Chrome against the in-process server with the rig.
 
 ## 6z. AI pattern rules and the browser rule (#371)
 
@@ -10810,6 +11192,175 @@ The report's `ScanProvenance::batch_highlight_budget_seconds` records the budget
 **Known limits.** Imports are not followed into other files (the same default as 6u). MCP servers in config files (`.mcp.json`) are not read, since no SDK in the call table reads them. The Claude Agent SDK and OpenAI Agents SDK are not in the call table, so their tools wait for their call sites. Raw SQL stores and the embedding model are out of scope (#460).
 
 **Planted cases.** Six key files with `issue = 460` in the sample app: three tools passed to one call, one of which runs a shell command (`js-service/src/support-agent.ts`, for the rules of #375), its twin with no tools (`js-service/src/plain-reply.js`), a tool list built from plugins at runtime (`py-service/app/plugin_agent.py`), a Chroma collection written by an ingest job (`py-service/app/ingest/help_center.py`) and read by a chat route whose model call retrieves from it (`py-service/app/routes/help_chat.py`) and a pgvector migration. A key file states the tools (`tools = [...]`), the store and its access (`store`, `access`) or the stores a call retrieves from (`stores = [...]`). `extractors/tools_and_stores/tests/` runs everything through the entry point, a case and a twin that yields nothing per library and language. These cases are not call-site cases, so the twin rule of #835 (every call-site case has a `no entry` twin beside it, `is_call_site_case` in `model_calls/tests/sample_twins.rs`) leaves them out.
+
+## 6z4. The app and its server, side by side (#1640)
+
+`camerata_checks::client_server` maps the calls an app makes to its own server, so they can be compared with the addresses that server answers. The design and the PO's answers are in `docs/design/2026-12-22_client-server-contract.md`. No rule, no ledger entry and no report uses the map yet: nothing calls it outside its tests and its count.
+
+**The app side** (`client_server::app_calls`, folder `client_server/app/`). One `AppCall` for each call: its place, the request inside the wrapper, the addresses it may go to, the methods, the fields sent, the query names and the fields read from the answer. It reads `fetch`, `new Request`, axios, ky, ofetch, got, `supabase.functions.invoke` and `useSWR` with a fetcher of the repository, with the base address of an instance or of `defaults.baseURL`. A function whose parameter reaches the address is a wrapper: the code that calls it is the call, followed through imports, aliases and workspace packages, at most 3 wrappers deep. Calls the compiler checks (a generated client, Hono's client, tRPC, server actions) are counted by kind.
+
+**The server side** (`client_server::server_routes`, folder `client_server/server/`). One `Service` for each package with a server: the unit is the service and never the repository. It holds the addresses (`Route`: pattern, methods, place, the fields the handler refuses a request without and the fields it gives back), the ports, the base path and the rewrites. Read are Next.js (`next.rs`: `app/**/route.*`, `pages/api`, `next.config.*`; `in_front.rs`: `middleware.*` and `proxy.*`) and Express, Fastify and Hono (`routers.rs`). A router is the call that makes it or the parameter a function takes it by. Registrations are collected per router and then joined from the served app downwards, so the order of the files plays no part. What stands in front of a handler is judged by `server/middleware/front.rs` and `known.rs`, the ways out of a handler by `exits.rs` and `guard.rs`, its fields by `handler/`. The rule is the one of the app side: a router, a request and an answer are known only when every step on them is recognized, so the default branch opens the server there, hides the method or leaves the list of fields open. `routers/` holds the parts of the reader: `audit.rs` (every use of a router that is no registration), `effects.rs` (what a call on a router does), `hooks.rs`, `plugins.rs`, `served.rs` (who may get a router), `listeners.rs` (functions on the server of Node) and `join.rs`. The list of ways, with a test each, is in section 2.5 of the design.
+
+**A registration that is not read opens the server.** `Service::opens` lists every part that may answer more than the map lists, with the code that caused it: a computed path, a router from a package, a middleware that is not known to pass requests on, a router nobody mounts, a file that could not be read. An address below such a part can never count as missing. A new framework or a new form of registration follows the same rule: what is not understood becomes an `Opening`, never silence. Servers that are known and not read (Koa, Django, a server in Go and others) are in `ServerSide::others`.
+
+**What is not shown stays visible.** An address from a variable, one a wrapper or an interceptor changes and one with a broken `%` code are `Base::NotShown` with the reason. A base from a setting keeps the setting's name and its written fallback. A method that is not shown is `None`. A field list has `complete: false` when it may hold more. An address written in a form that is not read (`EventSource`, a form's `action`, `sendBeacon`, `XMLHttpRequest`) is in `AppSide::written`. Files that could not be read, only in part or not at all, are in `AppMap::unread` with the reason, `.vue`, `.svelte` and `.astro` among them.
+
+**What happens on the way counts (`app/flow/`, `app/clients.rs`, `app/hooks.rs`, `app/kept.rs`, `app/replaced.rs`).** One walk (`flow::uses`) follows a value to every name, key, parameter and file it is given to and says what is done with it there. A use is harmless only when it is one of the forms in `flow/forms.rs`, and every other use counts as a change. That is the rule for the whole reader: a client, a status or a field list is known only when every step from where it is made to where it is used is one the reader recognizes, so the default branch is always "not determined". `flow/holders.rs` follows a value that something else keeps (an object, a class, an instance, a promise, an exported name) and `flow/react.rs` one that React keeps (props, a state, a ref). `syntax/readers.rs` lists who reads a name of another file. Clients, the settings an interceptor gets, bodies and answers all use that one walk. So a setup function of the repository is followed, and a client that goes to code that is not read may be changed in everything. A part that may change (address, method, body, query or answer) is not shown at any call of that client. The list of ways, one test each, is in section 2.5 of the design. For reads of the answer (`app/answer.rs`) the conditions between the call and the read are read from the syntax by `app/answer/asked.rs`: the error side of `res.ok` or `res.status` is left out, also when the status is asked through a name or a `switch`. `asked/early.rs` keeps a list open when a field is used before the first such question, because it is then read from an error as well. `asked/about.rs` shows that any other condition has nothing to do with the answer; when it cannot, the names are kept and the list is marked as not complete. `app/swr.rs` does the same for the settings SWR gets.
+
+**Which files share a global (`syntax/programs.rs`).** `axios.defaults` and a replaced `fetch` change every file of a program. A program is a package no other package imports, with every file it loads. Two files share a global only when one program has both.
+
+**Try it.** `cargo run -p camerata-checks --example client_server_count -- <folder>` prints counts of both sides for a folder on this machine. It reads files and runs nothing. `--list` prints every call and every address, for a check by hand.
+
+**Bounded work.** The limits are in `client_server/limits.rs` and count steps, never time, so a repository gives the same map on every machine. The syntax is kept as a flat list (`syntax/tree.rs`), so no walk recurses with the depth of the code. A lookup has one allowance of steps shared by all its branches.
+
+**Names across files.** `extract::resolver::NameResolver` resolves one specifier by the graph's own rules plus four forms the graph drops: `./orders.js` for `orders.ts`, an alias in a config with comments or under another name (`tsconfig.app.json`, `jsconfig.json`), a name below `baseUrl` with no `paths` entry (`src/lib/api`) and the names a `package.json` gives its own files (`"imports"` and `"_moduleAliases"`). A workspace package whose entry is a built file that is not in the repository (`dist/index.js`) leads to its source (`src/index.ts`), when exactly one file fits. The import graph itself is unchanged.
+
+## 6z5. What the client package may call checked
+
+`provenance.audited_rule_ids` is every rule that was SELECTED. It never proves that a rule ran. Three
+producers answer that for every surface of the package, so the PDF, the workbook and the machine files
+cannot differ:
+
+- `report_export::rule_results::RuleOutcomes` decides what the package may say of each rule from facts
+  that nothing later overwrites: did the rule run in each repo, on how much of it, what was found there
+  and what was ruled out. It keeps two answers apart. The `RuleResult` is `Found`, `Clean`,
+  `NotShownClean`, `PartlyChecked`, `NotChecked` or `NothingToCheck`. The gap says that the rule did not
+  run on everything it applies to. A gap can stand beside `Found` and never beside `Clean`: ruling a
+  finding out takes away the finding, not the gap.
+- `report_export::dependency_claim` says whether the dependency audit ran and checked everything. It
+  reads the `osv` feed of the vulnerability data stamp beside the pinned scanner version, because the
+  version is stamped also when the audit failed in every repo.
+- `ScanLedger::deterministic_deselected` says that the run turned the deterministic checks off, so the
+  method text does not describe them. It is a flag of its own because the model review records the same
+  rules afterwards and clears the reason on their entries. A run saved before the flag is read from that
+  reason, so one saved after such a model review is still described as before.
+
+`ReviewedReport::rule_outcomes` works the outcomes out on first use and keeps them, so one export passes
+over the rules once. The scorecard, the Rules checked and Not checked sheets, the first line of Start
+here, `counts.other.rules_checked`, `counts.other.rules_with_gap`, the healthy list, `rules_not_run` and
+the `result` and `not_fully_checked` columns of `coverage.csv` and `coverage.json` read only that. A
+report whose ledger has no rule entry (one saved before the ledger) falls back to its findings. In a run
+saved before the entries were kept by repo one entry names no repo: it is the base of the cell of every
+repo the rule applies to and the rulings apply to it like to any other (`patterns_matrix::RuleRows`).
+
+"Not fully checked" is one number everywhere: the rules the Not checked sheet names as "Rule not run" or
+"Rule checked part of the files" or "Rule checked in part" (`vocabulary::GAPS_COUNTED`). The last one is a
+rule a model worked on (`model_took_part`) while the rest of its check did not run or did not finish, such
+as a rule of an outside tool that did not run: its reason says that a model read the code, then why the tool
+did not run, and its `result` is `partly_checked`. Rules the engine always runs are in it when they did not
+run, also when they were not selected. A rule with no file to look at is listed as "Nothing to check here" and is not in
+the number. A rule that read every file it is written for is listed as "Rule checked the files in its
+scope" and is not in it either.
+
+Every number of places in the package is the length of one list, and one function gives the list:
+`review_tree::place_list`. It takes the rows of a rule, a fix, a group or a task as they stand (`RowPlaces`:
+where a row is, from `Finding::places`, and its `Standing`, what a ruling made of it) and one of two
+filters. `Listed::Found` takes every open problem, accepted risks included; `Listed::ToDo` leaves out what
+the reviewer, a baseline record or a waiver accepted. A place is told apart by the one key (`place_key`), and
+the glossary says which list a column uses.
+
+| Number | List | Rows |
+| --- | --- | --- |
+| "Found N places" and the lines of its repos on Rules checked, `findings_count` in the coverage files, Patterns across services in the workbook, the PDF and `inspection.json` | found | of the rule (`patterns_matrix::RuleRows`) |
+| Places on All problems and Needs a decision, `site_count` in the machine files | found | at the place; of the one row in the machine files |
+| Places departing, its note, the PDF's lines, `deviating_sites` in `deviations.*` and on each departure row | found, plus the "N more places" a row says without a file (`Departing`) | the departures of the rule in the repo |
+| Places and Covers in the Fix plan, Tasks, the tickets, `tasks` in `inspection.json` | to do | of the fix, or of the fixes of the task |
+| "src (2)" under Folders in the Fix plan | to do, or found when nothing is to do | of the fix, by folder |
+| "2 places with Fix ..." under Shares places with in the Fix plan | to do | of both fixes, the places they have in common |
+| Places on How problems were grouped | to do | under the area, rule, rule group or fix |
+
+`RuleRows` picks the places of its rule out of rows that carry several rules: the row's own problem is at
+every line its sources cite (`flagged_by`), a site or a match of another rule is that rule's. A followed
+convention, a missing one and a row that says that the check could not be completed are no places
+(`FindingKind::is_informational`). Only a rule with no problem gets the number of its conventions in
+`findings_count`, and the sheet says "Convention noted, no problem". A repo with a missing convention and
+no problem is `violated` with 0 `sites`, printed "No single way": it is not clean. `ToolLines` takes the
+ledger, so a tool's own line never says "Not reviewed" or "Not run" of a rule whose code a model read.
+The run writes a number of its own on every departure (`DeviationKind::deviating_sites`) before anybody
+rules; the export doesn't read it and writes the length of the list over it (`restate_the_places_departing`).
+`sites` in the tree of `inspection.json` stays the number of rows.
+The fix of another rule at a place is read with `run_options::of` for the row's own repository
+(`heading_fix.rs`, `citations_fixes.rs`); `release_gate/repo_option_tests.rs` holds that.
+`release_gate/one_report_tests.rs` holds every surface to one report with all of these cases.
+
+The status of a scorecard area reads the same outcomes. An area with an open problem is `Action-needed`
+(critical or high) or `Attention` (medium or low). It is `Clean` only when its rules were checked and no
+problem in it is open (an accepted one is not); else it is `Partly checked` (some of it was read), `Not checked` or `Nothing to
+check`. The last three have a chip style of their own in the PDF, so none looks like `Clean`. When no
+problem was found, the first sentence of the summary is followed by the number of rules that were not
+fully checked.
+
+`release_gate::rule_claim` checks this again from the ledger's own entries, without the producer. A
+package is refused under the content check when it calls a rule checked, clean or healthy that no entry
+shows as run, when it calls a rule clean or healthy that ran on part of the code or when the counts, the
+scorecard, the coverage file and the rows of the Not checked sheet do not agree on the rules that were not
+fully checked.
+
+A dependency advisory ruled out by the reviewer leaves the dependency rows and becomes a Ruled out row
+(`xlsx_export::partition_rows_for`). It used to stay on the Dependencies sheet, where the counts
+disagreed with the PDF and the release gate refused every such package. An advisory accepted as a risk
+stays there with its decision (`report_export::advisory_decision`): `DepRow.disposition_kind`, the
+"Decision so far" column and `DependencyFindingJson.decision` carry it, `sheets::dep_is_to_do` leaves it
+out of the work, and so it is in no list of first tasks and on no ticket (#1691).
+
+### Who found it and how a rule was checked
+
+`report_export::how_checked` answers both, and neither is read from the rule. A rule's tier says how it
+could be checked and its citation says which standard it follows; some rules carry a mechanical tier and
+have no detector, and most rules the model judges cite a standard. "Source" (`provenance` in the machine
+files) is the row's own producer: its tool, the reviewer, the tier it was born under
+(`PRODUCED_TIER_CAPTURE`) or, on an older row, what the ledger shows as run by code for its rule. A row
+nothing identifies is the model's, never deterministic on a guess. A row of the clone check
+(`redo::is_clone_row`) is the model's too: code finds the candidate, the model decides that it is real.
+Whether a model took part in a rule whose ledger tier is not the model's is kept in
+`RuleLedgerEntry::model_took_part`, set by what ran: `record_in_ledger` and the recheck set it from the
+judge's counts, `record_rule` when the semantic pass read a rule that code recorded first. `None` is a
+ledger saved before the field; for a judged rule that reads "Not recorded" instead of a guess, and so does
+a rule code or a tool checks that has no row, when the model review ran in that inspection. "How we checked" (`how_checked` in
+the coverage dataset) joins the ledger entries that ran for the rule with the sources of its rows, so a
+rule that code checks and the model also found a problem of reads "Deterministic, Model-reviewed", and a
+rule nothing ran for reads "Not checked". A report saved without a ledger reads "Not recorded". With the checks by code turned off
+(`ScanLedger::deterministic_deselected`) an entry of theirs that ran was read by the model.
+
+`rule_results::outcome_of` marks a rule as not fully checked in a repo when the ledger says so, and
+also when the repo has an open problem and a not assessed row of the rule: the entry of such a rule only
+says that it ran. `release_gate::rule_claim` counts the same from the rows of the package.
+
+### Heading, rule and fix are about one fault
+
+The finder can cite several rules for one problem. `reply::citation_map` picks the row's rule by
+strictness; among equally strict ones the agent's own label wins, then the rule the title was clearly
+written for (`rule_of_title`: at least `heading_rule::CLEARLY` more shared words than each other one),
+then the id.
+
+At export `report_export::heading_fix::answer_the_headings` runs after the sanitizing pass for the PDF,
+the workbook and the machine files alike. The text written for a row is always the row's first text. A
+heading that by its words may be about another rule at the place gets that rule's fix after the row's
+own, and both are named: "Flagged as <rule>: ..." and "Also flagged as <rule>: ...". Shared words are a
+hint and no proof (a right heading can use other words than its rule's title), so they add a text and
+never order or drop one. There is no second text when the row's own fix shares more words with the
+heading than the other one does. `join_fixes` and `own_then_others` write every such pair, so no text
+stands beside another without a name. A text written for another place ("Written for <place>: ...",
+recorded by `review_tree::unfold` as `fix-written-for`) gives way to the rule's standard fix where there
+is one. "The most serious problems" prints the row's own part only, or, in the doubtful case, the first
+sentence of each of the two (`short_in_doubt`). `subgroups::borrowed_fix` serves a place with no text;
+with nothing to print it says `vocabulary::NO_FIX_WRITTEN`.
+
+`release_gate::fix_heading` (content check) reads the finished package again: a fix in the PDF's most
+serious problems and on All problems must be the fix the machine file holds for the same row, or say for
+which place or rule it was written. It also holds the rows of the machine files and the PDF's list
+against the fixes as they were before the export changed anything (`own_fixes`, taken at assembly),
+row by row (`site_id`), because files that were changed alike agree with each other. A row that had no fix
+of its own is not held there: a second problem of the same rule on the same line can have none. Tickets take their text from the same fixes
+and are held by tests.
+
+### When a tool did not run
+
+The ledger and the app keep the engine's text ("the clippy preview pass did not run: ..."), because the
+integrity gate, the store and the reconciliation read it back. `report_export::tool_not_run` turns it into
+client text where a client file is written: `client_reason` for one cell, `ToolLines` for the list, one
+line for each tool, repo and reason with its rules. An unknown reason reads "it could not run on this
+repo"; the tool's own words never pass through (#1726).
 
 ## 7. Persistence
 
@@ -11149,9 +11700,40 @@ that file then finds its path gone or holding a new file (compared by device and
 the lock again, so it cannot hold a lock nobody else sees. A lock that cannot be taken refuses the
 write ("could not be written ... (its lock could not be taken: ...)", no call is made) or keeps the list (the item reads failed). Tests force
 each interleaving through `session_sink::list_hooks` (compiled only under `test`/`test-support`; the
-points are `Waiting`, `Appending` and `Removing`, keyed by list path) and assert what the other party
+points are `Waiting`, `Appending`, `Removing`, `CallsRunning` and `CallEnded`, keyed by list path) and assert what the other party
 was doing, with no sleep: `llm/src/session_sink/list_lock/tests.rs`,
 `client_source/list_lock_race_tests.rs` and `run_store/tests/prune_sessions.rs`.
+
+**Calls in flight (#1000).** The list's lock keeps a write of the list and a delete of it apart, but
+a model call's `claude` process writes its session file for as long as it runs, after its id is on
+the list: a delete that removed the list while the call ran left a session file no list named. So a
+delete now waits for the calls in flight before it re-reads and removes the list. Every call holds
+a shared lock (`File::lock_shared`) on an empty `<list>.calls` beside the list
+(`session_sink::calls_lock_path`) from before its id is appended (`ListLock::start_call`, inside
+`SessionSink::try_record`, which returns the `CallInFlight` guard) until the end of its attempt in
+`cli_run::cli_attempt`, after the child has exited or been killed; calls never wait for each other.
+A remover takes `session_sink::DeleteLocks::take` in place of `ListLock::for_delete`: the list's lock,
+then the calls file exclusively. When a call is running it lets go of the list's lock, waits for the
+calls (`ListPoint::CallsRunning` fires first), then takes the list's lock again, so a writer blocked
+on the list's lock can never hold the thread a running call needs to end. A writer that holds the
+list's lock in that window finds the calls held and is refused at once ("is being deleted right
+now", nothing is listed, no call is made), so neither waits on the other. That refusal is a
+`SessionListError::deleting`, whose `next_step` ends the message with "Run it again once the delete
+has finished." in place of the advice to make the state folder writable that the other causes
+(`SessionListError::unwritable`) carry. A call that starts while
+the delete waits is listed before it starts, so the re-read sees it. The waited-for call's session
+file exists by the time `list_still_needed` checks, so the list is kept and the item reads failed
+("a model call on its list was running when this delete started and has ended since; ..."), and
+deleting again removes the file and then the list. The remover removes the calls file and the lock
+file with the list (`DeleteLocks::remove_files`). The other answer the issue offered (the call
+checks under the list's lock that its list still exists before it writes the session file) cannot
+close the race: the session file is written by the `claude` process for the whole call, after any
+check the call can make, so only waiting for the call cannot lose a file. Tests:
+`client_source/calls_in_flight_tests.rs` (the project's "Delete source" and a run's own "Delete
+source", each with a call started, the delete run and the call finished at `CallsRunning`),
+`llm/src/session_sink/list_lock/tests.rs` (`a_call_is_refused_while_a_deletion_holds_the_calls`,
+`a_deletion_waits_for_the_calls_in_flight`) and `llm/src/llm/part_c_tests.rs`
+(`a_call_stays_in_flight_on_its_list_until_its_process_is_gone`, a stand-in `claude` on `PATH`).
 
 `purge::find_session_paths` walks the Claude Code project folders in name
 order, so a record lists them the same way on every attempt
@@ -11173,10 +11755,26 @@ sessions listed but no file removed "The N Claude Code sessions listed for run X
 on this machine. Nothing was removed." (singular for one; keyed on `files_removed`). The runs no
 project lists are listed by `client_source::outside_runs` (#906): `list_outside_runs` walks the
 `runs/` folder of every state folder deletion searches (`StorageRoots::state_dirs`, the folder in
-use first, so each row is one `delete_run_sessions` finds) and keeps a run started on the command
-line (origin `Cli` or `Repeatability`) that records no project, that no project lists
-(`routes::run_belongs_to_project` false for every project, the inspections list's own test) and
-that `InspectionStore::find_run` does not find. A row carries the date, repositories, recorded
+use first, so each row is one `delete_run_sessions` finds) and keeps a run that records no project,
+that no project lists (`routes::run_belongs_to_project` false for every project, the inspections
+list's own test) and that `InspectionStore::find_run` does not find: a command line run (origin
+`Cli` or `Repeatability`), or (#997 item 2, the product owner's ruling) an app run (`Cockpit`) saved
+before runs recorded their project that no single project can place, because its repositories now
+belong to more than one project or to none that holds them all. An app run carries the note
+`UNPLACED_NOTE` ("No single project holds this run's repositories.") and `can_import` false: Delete
+source only, placing it is #1014 (`client_source/outside_runs_unplaced_tests.rs`). The list's
+heading is "Runs outside every project" (`camerata_ui_core::outside_runs::HEADING`). A run whose `run.json` is there and cannot be read
+(damaged, or another layout version) but that keeps a session list is listed as well (#997 item 1,
+`outside_runs::unreadable_run`): no project can place it (`runs_of_project` and `runs_covering`
+skip a record they cannot read), so this list is the one place its sessions are found. Its row is
+keyed by the folder's name, has no date, repositories, backend, origin or status (`origin` and
+`status` are `None`, left out of the JSON), carries the note `RECORD_UNREADABLE_NOTE` ("The run
+record could not be read.") and offers Delete source only (`can_import` false; `can_delete_source`
+when not live). A folder with no `run.json` (a delete's marked record, or nothing) is not listed:
+the delete that marked it finishes it. `delete_run_sessions` removes such a run's sessions by its
+list alone: a record it cannot read is no project's, so it is not refused as `run_unreadable` any
+more; it still takes the run's lock, so a live run is refused
+(`client_source/outside_runs_unreadable_tests.rs`). A row carries the date, repositories, recorded
 backend (`backend_label`), origin, status and `SessionFiles`: `None` (no list), `Listed { listed,
 left }` (`left` counts the listed ids found in `present_session_ids`, which walks the Claude Code
 folder once per list with `purge::find_session_paths`'s rules: real project folders only, a plain
@@ -11195,8 +11793,10 @@ advice). The body is read as bytes: empty names no project, anything else must p
 a body that names a project is never read as one that names none. `camerata run outside [--json]` prints the same rows
 (`list_outside_runs_here`, `render_text`). The app shows them on the Projects home
 (`crates/ui/src/cockpit/outside_runs.rs`, `OutsideRunsPanel`), each row with the saved runs'
-`RunDeleteSource` (its `on_removed` makes the panel read the list again, and the row keeps its
-result line) and `RunImport` (its project choice is reset when it opens and on Cancel, and the
+`RunDeleteSource` (its `on_removed` carries the server's sentence and makes the panel read the
+list again; a row still listed keeps its result line, and a run that left the list, as a run whose
+record cannot be read does once its list is gone, has its sentence shown above the list,
+`.outside-run-delete-result`, so it outlives the row, #997 round 2) and `RunImport` (its project choice is reset when it opens and on Cancel, and the
 select is bound to it). A run no project holds can only be refused here; the import that goes
 through is on the project's Inspection screen: `InspectionSummary.can_import` (origin `Cli`, not
 live; cleared by `GET /api/inspections` for a run already imported) puts the same `RunImport`, with
@@ -11205,7 +11805,10 @@ the project fixed to the open one (`SavedInspections.project_id`), on the run's 
 `Offer::importable` ("Command line runs to import into this project"). Tests:
 `client_source/outside_runs_tests.rs`,
 `run_import/tests/app_import.rs`, `crates/cli/tests/run_outside_e2e.rs`,
-`crates/ui/src/cockpit/outside_runs/tests.rs` and `crates/ui/tests/clickthrough_outside_runs.rs`. Each `camerata repeatability` pass on the Claude Code backend is such a
+`crates/ui/src/cockpit/outside_runs/tests.rs` and `crates/ui/tests/clickthrough_outside_runs.rs`
+(which also seeds a run whose `run.json` is damaged and an app run two projects hold, reads each
+row's `.outside-run-note`, clicks Delete source on it and checks its session files and list are
+gone). Each `camerata repeatability` pass on the Claude Code backend is such a
 run (#907, origin `Repeatability`).
 `InspectionSummary.can_delete_source` (no project, not live, a list exists; cleared by the route for
 an imported run) drives the row's button in `saved_inspections.rs`. `run_import::import_cli_run`
@@ -11796,6 +12399,37 @@ in an overlay toggles the same timer and returns the keyboard to that overlay wi
 (not while the overlay's reason prompt is open: the prompt owns the keyboard). Enter and Space stop
 at the button, because the overlays claim them (Enter opens a card, Space checks one); every other
 key bubbles, so Esc and the arrows still work with the button focused.
+
+*The Tree lane* (#1544). The Tree lane (`cockpit/tree.rs`, `TreeHost`) feeds the SAME timer: it
+finds the results view's `ReviewHandle` through the context `ScanResults` provides (the one the
+overlays use), so there is one timer per review session and one `ReviewLog`; the Tree's rows are
+named by site key, which is the Flat view's `finding_key` of the same finding, so a row decided in
+either lane is one entry, and switching lanes (which mounts and unmounts `TreeHost`) neither resets
+nor doubles anything. Mounted without a timer (the review lanes on their own, `liveview.rs`) the
+lane feeds nothing and draws no control. The pure feed is `camerata_ui_core::tree::timing`:
+`group_of_cursor` (a site row's group, or for a node the group of the first loaded site under it)
+is opened whenever the cursor moves and whenever a node is expanded; `site_row_ref` is a single
+decision (`decide_site`, and the viewer's and the stack's doors through it); the stack's checked
+cards are one event over the keys `RulingsDone::decided_keys` lists; a group decision
+(`commit`) is one event over `batch_rows`: the plan's keys less the rows the record answered kept
+their own decision (`Decision::kept_own`), plus the held head ruled on by name beside a place
+record (#1200). Each key's group comes from `BatchPlan::groups` (site key to `group_key`, filled by
+`batch_plan` from the rows it read and by `place_plan` from the carrier and what it carries, all in
+the carrier's repo); it is internal and never part of a request. **Apply to them too** records the
+kept rows when it goes through. The site detail (`DetailCtl::timed`) reports a merge or a ruling on
+a thrown-out row (`times_decision`: an `EngineRestored` put-back is not a decision). Undo: the
+`TreeUndo` bar carries `timed_rows` (its own record's rows) and `also_timed_rows` (the head's), and
+a revoke that went through calls `ReviewHandle::undone` for them (a half-done undo for the first
+record's rows only, the rest stay with the re-armed bar); the detail's bar remembers its row beside
+the moment it was armed. Activity: the lane's root (`.tree-lane`) carries `data-review-surface`.
+Focus and blur come from the results view's one bridge, as before. The control: `ReviewShell` draws
+`OverlayTimerControl` (`TREE_TIMER_BUTTON_ID`, focus back to `TREE_REGION_ID`) at the end of the
+strip while the Tree lane shows. The click-through build (feature `liveview-review`) can move the
+timer's clocks forward by the milliseconds in the file `CAMERATA_REVIEW_CLOCK_FILE` names
+(`clock_skew_ms`), so a test puts a known stretch of work before a decision and lets three idle
+minutes pass at once; the shipped build never reads the variable. The Escalations lane does not
+feed the timer yet. Nothing new is serialized: the log's keys are the ones already listed in
+`camerata_api_types::review_timing`.
 
 *The estimate* (`eta(undecided, recent_active_ms) -> Option<Duration>`): `None` until
 `ETA_MIN_DECISIONS` (20) decisions exist; else the median (mean of the middle two for an even
@@ -13421,7 +14055,7 @@ write-back in `routes/runs.rs` uses the first; a refusal there is logged with th
 question stays in the local record. `camerata worktracker-live` loads the project store and stops
 with the notice before it builds a provider when the repository is refused.
 
-`create_app` makes a brand new repository the operator owns. It refuses early (before any request, scaffold or project) on a client engagement and when the project store cannot be read. It then creates the app's own project (`create_own_project`), internal, listing the new repository, before the repository is created or pushed, so the push passes the repository check. It never adds the repository to the project that was active, and the new project becomes the active one. If creating or pushing fails the project is removed again and the operator is put back in the project that was active, so none lists a repository that may not be there and no project change goes unnoticed. The repository was created by that same call, so it cannot be a client's.
+`create_app` makes a brand new repository the operator owns. The route refuses before `choose_strategy` with the `409` refusal body on a client engagement and when the project store cannot be read, before any request, scaffold or project. A refusal raised later by the pusher in `scaffold_and_register` comes back as the same `409` refusal body. It then creates the app's own project (`create_own_project`), internal, listing the new repository, before the repository is created or pushed, so the push passes the repository check. It never adds the repository to the project that was active, and the new project becomes the active one. If creating or pushing fails the project is removed again and the operator is put back in the project that was active, so none lists a repository that may not be there and no project change goes unnoticed. The repository was created by that same call, so it cannot be a client's.
 
 An issue id that goes into a tracker URL is digits only: the GitHub provider's URL builders (`GithubProvider::issue_url`, `labels_url`, `comments_url`) and `ProviderHandle` refuse any other id (a `/`, a `..`, a `?`) before a request is built, and `camerata worktracker-live` reads `CAMERATA_GITHUB_ISSUE` as a number before its guard.
 
@@ -13448,14 +14082,24 @@ section (`DeliveryNotice` in `crates/ui/src/delivery_notice.rs`) and send nothin
 Ship in Repository Workspace, Push & open PR, Push branch, Open PR, Ship all and Comment link in
 Governed Development (#785). From #814 the same holds for Add rules to repo(s), Emit rules locally,
 Open governance PR, triage Process, Post PR comment and the two work item comments in Intake and
-Investigation. The other controls a client engagement refuses (the CI story buttons, issue assign,
-set parent, Create App and the publish of a unit or a design) still send nothing but show the
-sentence another way, not under the control; #1097 tracks moving them. Each control wraps its
-button and the notice in one `.delivery-control`, holds the notice in a signal set from
-`delivery_notice::Delivery::Refused` (which tells a refusal from a failure, so a refusal never reads
-as a missing token permission) and clears it on the next click; a toast is left only for other failures. Like Open PR, Comment link
-stays enabled on a client engagement, where no pull request can open, so its click explains
-itself.
+Investigation. From #1281 the same holds for the three CI story buttons (mechanical, architectural
+and VCS-metadata), and from #1097 for Issue assign in the Governed Development header, Set parent in
+the work item detail, Create App on the Projects home, publishing a unit (**Push to board & link** in
+story authoring) and publishing a design (**Publish all** on a design node). A `from_scratch` answer
+to Create App created nothing, so the control toasts the server's reason instead of claiming a
+creation. Each control wraps its button and the notice in one `.delivery-control`, holds the notice
+in a signal set from `delivery_notice::Delivery::Refused` (which tells a refusal from a failure, so
+a refusal never reads as a missing token permission) and clears it on the next click; a toast is
+left only for other failures and for a Create App `from_scratch` reason (the CI story panel keeps
+its message line for a filed story and for any other failure). Like Open PR, Comment link stays
+enabled on a client engagement, where no pull request can open, so its click explains itself.
+
+Create App writes its templates only into a folder that does not exist or is empty
+(`create_app::refuse_a_folder_that_holds_files`, before the scaffold), so a second Create App of one
+name cannot write over the first. A scaffold left by an attempt that failed later is refused too.
+The control toasts the server's `message` for a failed answer, is disabled while its request is out
+and, since the Projects home has no cockpit view, hands the notice's link an `on_link` that opens the
+home's own Docs tab.
 
 Apply, Open governance PR and Emit rules locally answer per repository, so a client repository
 listed on an internal project is refused inside one result rather than for the whole request.
@@ -13468,11 +14112,13 @@ turned into an error by it; triage Process still reports a real failure on anoth
 (the "failed (needs GitHub Issues write)" warning) beside the notice. Tests: the server route
 tests assert the mark for Apply, Open governance PR and Emit rules locally with a push. One
 real-component click test per control (`cockpit/rules/tests/delivery_click.rs`,
-`cockpit/scan/delivery_triage_click_tests.rs`, `cockpit/uow/tests/delivery_click_tests.rs` and
-`delivery_comment_click_tests.rs`) clicks it against a refusing stub and asserts through
-`click_support::assert_notice_under`: the sentence appears once (not also in a toast) inside the
-notice that follows the clicked control; the link button sits in that notice; a click on the link
-asks for the Docs section and sends nothing. The browser click-through
+`cockpit/scan/delivery_triage_click_tests.rs`, `cockpit/uow/tests/delivery_click_tests.rs`,
+`delivery_comment_click_tests.rs`, `ci_story_click_tests.rs`, `delivery_assign_click_tests.rs`,
+`cockpit/projects_home_delivery_click_tests.rs` and `delivery_publish_click_tests.rs`, plus the
+design publish tests in `crates/ui/src/design.rs`) clicks it against a refusing stub and asserts
+through `click_support::assert_notice_under`: the sentence appears once (not also in a toast) inside
+the notice that follows the clicked control; the link button sits in that notice; a click on the
+link asks for the Docs section and sends nothing. The browser click-through
 (`crates/ui/tests/clickthrough/client_delivery.rs`) does the same for Emit rules locally with Push
 ticked against the real server and checks the clone keeps its commit and branch.
 
@@ -14407,7 +15053,7 @@ no call is made then), and, for a client engagement on a backend that may not ca
 (`!ChatContext::client_allowed`), instead of a call. The `turn` source is client material when the
 project is a client engagement, so it follows the same refusal as the other client pieces. Tests:
 `tests_turn_summary.rs` and `tests_history_budget.rs` (a 50-turn chat of about 2,000 tokens a turn
-stays under the 60,000 budget). The `turn` source id is in `PROJECT_FREE_SOURCE_IDS` (the chat's own turns carry no project data); `learnings` is not, so a chat with no project cannot send project learnings. **Turn scope.** Each turn records the project its request named (`Turn::project`, `ChatHistoryTurn::project`, `#[serde(skip)]`). `scope_history` (`turn_summary.rs`) runs at the top of `routed_turn` and for the panel: an exchange that ran under a project rides only a request naming that same project, so when the send-time context could not be read (the request names no project) none of the project's turns go out as pieces, as summaries or as whole history. An exchange that ran under no project rides anywhere. The panel's `ChatContext` gets the same filtered turns, so "What this assistant can see" lists "Earlier turns of this chat (n)" exactly when the directory does. `fetch_learnings` takes the context's project id and returns nothing, with the reason logged, when `GET /api/projects/active` answers a different project. The development state follows the same rule (#1168). `fetch_uow_snapshot(project_id)` reads `GET /api/development/context` (falling back to `GET /api/uow`) and then reads `GET /api/projects/active`. It adds the state only when that active project is the context's project id. The check is the shared guard `active_project_for` (`chat/context_layers.rs`), which `fetch_learnings` also uses. A read that does not confirm the project adds nothing and logs one line that names the reader and the reason. The reason says whether the read failed or whether the active project is missing or is another project. The check runs after the read, so it refuses a switch that happened during the read but does not prevent one. The development context response carries no project id, so a server-side id would close that window; the follow-up is zernst3/camerata-orchestrator#1218.
+stays under the 60,000 budget). The `turn` source id is in `PROJECT_FREE_SOURCE_IDS` (the chat's own turns carry no project data); `learnings` is not, so a chat with no project cannot send project learnings. **Turn scope.** Each turn records the project its request named (`Turn::project`, `ChatHistoryTurn::project`, `#[serde(skip)]`). `scope_history` (`turn_summary.rs`) runs at the top of `routed_turn` and for the panel: an exchange that ran under a project rides only a request naming that same project, so when the send-time context could not be read (the request names no project) none of the project's turns go out as pieces, as summaries or as whole history. An exchange that ran under no project rides anywhere. The panel's `ChatContext` gets the same filtered turns, so "What this assistant can see" lists "Earlier turns of this chat (n)" exactly when the directory does. `fetch_learnings` takes the context's project id and returns nothing, with the reason logged, when `GET /api/projects/active` answers a different project. The development state follows the same rule (#1168). `GET /api/development/context` returns `project_id` next to `ok` and `units_of_work`: the active project the units were read for, or `null` when no project is active (#1218). `fetch_uow_snapshot(project_id)` checks that field in the same read. It adds the state only when `project_id` equals the context's project id. When `project_id` is absent, null or empty, or names another project, nothing is added and one log line gives the reason. The second read of `GET /api/projects/active` and the window between the two reads are gone on this path. The legacy `GET /api/uow` fallback keeps the second read (PO ruling, 2026-12-16): that endpoint returns a bare array of full `UnitOfWork` records with no project id, so `fetch_uow_snapshot` reads `GET /api/projects/active` and checks it with the shared guard `active_project_for` (`chat/context_layers.rs`), which `fetch_learnings` also uses. A read that does not confirm the project adds nothing and logs one line that names the reader and the reason. The reason says whether the read failed or whether the active project is missing or is another project.
 
 **The chat on the projects home.** A request that names no project may carry only the shipped docs
 and the rules catalog. The server's `chat_lock` checks the system prompt's `=== ` header lines by
@@ -14429,12 +15075,12 @@ is too long and to start a new chat); otherwise the app's own context grew too l
 repeat the server's advice to ask about less. Any other error is returned as it was.
 
 **The per-question input limit.** `Settings::chat_input_token_cap` (app settings, `None` means
-`DEFAULT_CHAT_INPUT_TOKEN_CAP` = 500,000, raised from 400,000 when the two guides passed it; `POST /api/settings/chat-input-cap`, read back in
+`DEFAULT_CHAT_INPUT_TOKEN_CAP` = 500,000; `POST /api/settings/chat-input-cap`, read back in
 `GET /api/settings` as `chat_input_token_cap` and `chat_input_token_cap_default`). The `chat`
 handler estimates the input (`estimated_input_tokens`: system prompt plus the rendered prompt with its
 history, four bytes a token) after the client lock and before the completer is built; over the limit
 `chat_input_cap_refusal` answers 413 with how far over it is and what to do, and no model is called.
-The default sits above the two baked-in guides (about 300,000 tokens by the same estimate).
+The default sits well above the default chat context budget (60,000 tokens); the guides are never sent whole.
 
 **The rules catalog names the enforcement kind (#95).** LAYER 2 (`fetch_rules_catalog`) renders each
 rule as `- ID [domain · scope · enforcement]: title`, with `kind not stated` when the corpus gives
@@ -14967,8 +15613,12 @@ The three patterns:
   measured work runs, a second thread repeats a fixed reference unit (string building, hashing and
   sorting, none of the product's code) and counts the units it finishes. The check is that count:
   the 30,000 site tree view composes within 750 units (about 315 when quiet, the old 2 s bound's
-  2.4 times headroom over 0.83 s) and the first review shell with the Fix counts within 23,000
-  (about 10,300 when quiet, the old 60 s bound's headroom over 27 s). The Tree lane's read after a
+  2.4 times headroom over 0.83 s) and the first review shell with the Fix counts within 11,700
+  (about 5,300, the same 2.2 times headroom; 23,000 over about 10,300 before #683). The shell after
+  a decision on 8,500 findings in 13 repositories stays within 5,000 (about 2,500 to 3,000, about
+  8,500 before #683), one fold of 20,000 Fixes within 1,700 (about 720) and the Fix plan sheet of
+  4,000 within 400 (about 90, about 2,900 before #1715), the last two with a count of the rows and
+  Fixes they look at besides. The Tree lane's read after a
   decision on 8,500 findings in 13 repositories (the tree and the 300 rows of a rule) stays within
   750 (about 315 when quiet, about 1,430 with no kept review, #1172). Load slows both threads over
   the same window, so it moves the count far less than the wall time; code that does more work
@@ -15259,8 +15909,8 @@ holds reads as nothing working on the run, and a file with content that nobody h
 that died (stale, taken over as before). Removing the file in either order would let a second taker lock a new file at
 the same path while the first still held the old one. The file goes only with the deletes of a
 whole run, and every one of them is made under the run's lock with `run.json` taken away first
-(removed by the cleanup, renamed by a project delete or a checkout purge), so nothing can open the
-run between the decision and the delete: the cleanup, and a project delete or
+(renamed to `run.json.deleting` by the cleanup, a project delete and a checkout purge alike,
+`purge::remove_run_folder`), so nothing can open the run between the decision and the delete: the cleanup, and a project delete or
 a checkout purge (#815). A project delete ("Delete project and all its data") and a checkout purge
 ("Delete source", and its retry) take the lock of every run folder they cover
 (`run_store::lock_for_delete`, held in `purge::HeldRuns`) after the plan and before anything is
@@ -15276,7 +15926,14 @@ keeps the list and the run, and the item reads failed until the late session is 
 record; only the two delete planners (`runs_of_project`, `runs_covering`) fall back to it when
 `run.json` is absent, so a folder whose removal stopped part way is still attributed to its project
 or checkout, and the next delete lists it, locks it and removes the rest instead of reporting the
-project removed with the folder still on disk. A folder whose lock cannot
+project removed with the folder still on disk. The saved-run cleanup removes a folder the same way
+(#1011, `run_store::prune_runs_report_in`): it no longer removes `run.json` outright and ignores a
+failed folder removal; a removal that stops part way leaves the marked record, the run is reported
+in `Pruned::failed` (the app and `camerata inspect` print it) instead of `deleted`, and the next
+cleanup of the project finishes it first (`finish_marked_runs`, under `lock_for_delete`, sessions
+first as for any run), as does the next project delete (`run_store/tests/prune_half_removed.rs`,
+`client_source/run_lock_delete_tests.rs`:
+`a_project_delete_after_a_cleanup_half_removed_a_run_folder_removes_the_rest`). A folder whose lock cannot
 be taken for another reason (permissions) is kept and its item reads failed; a run folder is never
 removed without its lock. The cleanup rules a run
 out on the listed record without its lock and locks only a run the listing allows, deciding again on
@@ -15424,7 +16081,7 @@ the start (and the plan) is refused as for any such pattern, and the refusal add
 as "acme-repo/src/**"`. All three restore paths, a resume, a rerun
 (`--rerun-deterministic`) and a recheck (`--recheck-saved`), restore the saved arguments through
 `repo_folders::saved_args` and read those folders as saved, wherever they are run from, so the
-clone folder the run read stays an operator root of the release gate (check 21) and none of them
+clone folder the run read stays an operator root of the release gate (check 23) and none of them
 reads another folder of the same name. Fail closed: each of the three refuses a saved folder that
 is relative (a run saved by an older build), "run <id> saved its repository folder as the relative
 path P, so Camerata cannot tell which folder the run read or keep that folder out of the client
@@ -15875,3 +16532,129 @@ A run whose every part is done and whose only unfinished step is the client rele
 - **The rule selection is compared like with like (#858).** The record keeps one fingerprint of the run's rule selection, `RunRecord::rules_fingerprint`, which is the scan key's `directives_fingerprint` (`scan_cache::directives_fingerprint`: FNV-1a over the sorted `id` and directive pairs) of the STARTED selection: every rule `camerata inspect` curated (`inspect_cmd.rs`, `AiScanKey::new` over `curated_rule_selection`). The report keeps another kind, `provenance.rules_fingerprint` (`scan_cache::rules_fingerprint_with_content`: FNV-1a over the sorted `id@repos#content_hash`, made for the scan cache), and `provenance.audited_rule_ids`, both over the SCANNED selection: `audit_repos` first drops every rule marked `inspectable = false` (`inspectable_rules_for_scan`, the process rules a scan cannot assess). The import never reads the report's fingerprint. `onboard::selection::started_selection_matches` rebuilds the started selection from the report: the audited ids exactly, plus the never-scanned rules `curated_rule_selection` picks for `report.stacks` (each through `domains_for_stack` and `propose_rules_from_library`, as the scan did), each under its default directive. If the stacks do not reproduce them, every combination of the stack-dependent never-scanned rules (at most 8; the bundled library has 2) is tried beside the universal and agentic ones, which every stack selects; over that limit the import refuses and says so (it never passes). Only never-scanned rules are ever added, so a scanned rule more or less, a run started with a directive that is not the default, a scanned id the rules do not hold or one they mark never scanned is refused (`EnginePinMismatch`). The rules are the run's own snapshot (`rule_snapshot::read_run_dir`, verified against the pinned digest), not the live library, so a library that has changed since does not refuse the import, and the app reviews and exports with the same snapshot. A missing or damaged snapshot is refused (`RulesNotKept`, which names `camerata run snapshot-rules` for a run saved before snapshots). A record saved before the fix holds exactly what this needs, so it imports with no rerun and no new field. A cockpit run started with an option the reviewer chose instead of the default is refused by this check (it fails closed); the cockpit already stores its own inspection in the app when the scan ends.
 - **Re-import of a rechecked run.** A report whose ledger names a later rerun than the stored entry's replaces that entry in place (`InspectionStore::replace_report`, same entry id), after the same project, exact-repos and engagement checks. Reviewer work lives in the decision and edit stores keyed by site key, so it carries over by key, but site key ordinals are always unique, so `reviewer_losses` compares the (repo, path, fingerprint) group of each key (size and, for repeats, the lines and advisory ids the ordinal follows) between the stored and the new report. It covers decisions (and merge targets), site edits (a split, a Subgroup edit keyed by the site, survives while its site does: its rule group is built by the overlay from the reviewer's label and never exists as a sealed node), text edits of a tree node (Summary, WhyBusiness, WhyTechnical, keyed by node id: refused when the stored tree had the node and the rechecked tree does not) and standards rulings (the rule and option must exist), for sites the stored inspection holds only. A site gone or a group changed refuses with counts per kind (`DecisionsWouldBeLost`, no client text), leaving the store byte-identical. An entry amended by an alternatives rescan (`InspectionEntry.amended`, `AmendedInApp`) is not replaced. An entry with a package stays frozen as released (#417, #646): the rechecked report is added as a new entry beside it in the same project, after the same loss check, so the decisions carry over by site key and only the new rows need one. `InspectionStore::find_run` returns the newest entry of the run, and `set_package` never overwrites a recorded package (the earlier one moves to `InspectionEntry::earlier_packages`). The app's recorded model sessions are kept (union), except that sessions forgotten with a deleted checkout (`model_sessions_cleared`) are not added back. The liveness probe runs before the record is read and again after the report.
 - **Not carried.** The run's pin and reruns have no field in `InspectionEntry` (the ledger keeps the last rerun), and an app export does not update `run.json`.
+
+## The review table (#1137)
+
+The Tree lane draws one `CamerataTable<ReviewRow>` (`crates/ui/src/cockpit/tree/review_table.rs`)
+instead of a node header and a small table per group. `TreeState` still owns the cursor, the open
+set, the ticks, the decisions and the pages; the table draws it and reports clicks.
+
+- **Rows and groups.** One row per loaded site, grouped by three hidden columns that hold node ids
+  (category, rule, sub-group), so the group header's label is the node id and the header looks the
+  node up in the `TreeIndex`. A group with no rows has no header, so `TreeHost` reads the first page
+  of every sub-group when the tree loads (`ui-core tree/table.rs::first_pages_to_read`). A write
+  marks closed sub-groups `stale` (`LoadedSites::stale`) and opening one reads it again, so a
+  decision does not re-read every group.
+  A read of a closed sub-group that is out when a write is answered may be from before that write
+  (`LoadedSites::overtaken`): the page it brings adds rows, replaces none and has the sub-group
+  read again, so a saved decision never goes back to undecided on screen. A `stale` mark is
+  cleared only by a read that starts after it.
+- **Two open sets.** Chorale keeps collapsed groups; the tree keeps `open`. `open_sync` compares the
+  tree's, the table's and the set both last agreed on: a click on the table's own chevron is
+  followed by the tree, a key or a jump in the tree is followed by the table.
+  `CamerataTable::open_groups` mounts the table with the tree's open groups open.
+- **Cells that act.** A chorale cell renderer is `Fn + Send + Sync` and cannot hold a `Callback`,
+  so the tick and the jump links write one `CellAction` to a global signal that the table reads.
+- **The view.** `TreeState::view` (`ui-core tree/views.rs::ViewState`: a state tab, chips and a
+  search) is applied in `visible` (the keyboard cursor), `ordered_sites` (the table rows) and
+  `group_outliers`. `reveal` gives the view that shows a jump's target (its own tab, the chips it
+  carries, the search cleared).
+- **Widths.** `CamerataTable::widths_key` ("review") keeps dragged widths in local storage and
+  draws "Reset widths". Eight columns have a fixed width (`review_columns`); File:line and Headline
+  have none and share what the box has left (a fixed-layout table splits the unsized columns
+  equally). The table's minimum (`.review-table table { min-width }` in the stylesheet) is the eight
+  fixed widths, 67px of File:line and 67px of Headline (its header needs 64); a narrower box scrolls the
+  table sideways inside itself. chorale starts the drag of a column that has no width from 100px, so
+  the column would first shrink: `HEADLINE_DRAG_JS` (a gap in chorale, worked around here and not
+  hidden) reads the press on those two handles in the capture phase, stops it before chorale,
+  starts from the column's drawn width and sends each width to `set_column_width`. A double-click
+  reset is still chorale's. When chorale starts a drag from the drawn width, the script goes.
+  The floors (67px each, the equal shares two unsized columns get from the 666px minimum) hold at every window width: the table's minimum is not
+  a constant but `--review-min-width` on `.review-table` (`review_min_width`: the eight fixed columns
+  at their dragged or default width, plus File:line and Headline at the larger of their dragged width
+  and their floor; 666px with nothing dragged, the stylesheet's fallback). A box narrower than that
+  scrolls the table sideways inside itself, so no drag (of a flexible column, or a wide drag of Kind
+  or Stage 2) and no saved width in a narrower window squeezes a column that has no width of its own
+  under its floor. The script does not cap a drag: the minimum already holds the floors, and a cap
+  would stop File:line and Headline from widening in a box that scrolls. A headline is clamped to two
+  lines with an ellipsis at every width (#1714, which replaces the three and four line limits of
+  round 16): a deterministic rule's own text is its headline and made one row 330px tall. The room for
+  it: the pane is `clamp(380px, 50% - 210px, 520px)` and the table takes the rest of the lane, and the
+  Inspection page (`.onboard`, 1180px for its forms) opens to 1800px while the review shell is in it.
+  `clickthrough/headline_room.rs` measures this in the whole app at 1280, 1440 and 1920. The Headline text keeps the cell's 4px padding (chorale draws a 2px outline
+  on a clicked cell, and the text stays under its header).
+- **Fallback font.** The widths above are measured in Inter. A machine without Inter (the Linux test
+  image has only DejaVu Sans, Noto CJK and Noto Color Emoji) would draw the page in DejaVu Sans, which
+  sets 4 to 12 percent wider: headers such as "Stage 2 why" and "Confidence" were cut, "Unresolved" and
+  "Confirmed" broke mid word and an ordinary headline took four lines at 1440. The stylesheet names
+  "Camerata Sans Fallback" after "Inter" and before `system-ui`: two `@font-face` rules that read
+  `local("DejaVu Sans")` at `size-adjust: 92%` (weights up to 549) and `local("DejaVu Sans Bold")` at
+  86% (550 and up), which bring DejaVu's widths to Inter's or just under. Buttons do not inherit the
+  page's font, so `.review-table button` names `-apple-system`, `BlinkMacSystemFont`, the fallback,
+  then `system-ui`. A machine with Inter, or without DejaVu Sans (a stock Mac), never uses the fallback
+  and draws as before. A
+  gallery unit test pins the faces and both orders; the click-throughs in `review_one_table` check the
+  layout itself.
+- **The code around the row.** It is read once the cursor rests, after the pane is open. Its place
+  (`.pane-ctx-slot`) has one height from the start, so the decision buttons below it do not move when
+  it comes (the fault of #779).
+- **Back.** `JumpOrigin` (row level, in `TreeHost`) and `LaneOrigin` (the lane a door left, kept by
+  the shell in `review_shell.rs`).
+- **Wire.** `DuplicateView.group_id` and `MergedIntoView.rule_id` and `.group_id` are additive,
+  optional fields (empty is skipped); the wire-shape snapshot has the added lines only.
+
+### The old Queue's controls in the one table (#1588)
+
+- **Order.** `ui-core tree/order.rs::ReviewOrder` is `CategoryFirst` (default) or `Flat`, kept in
+  `TreeState::order`. In `Flat`, `TreeState::visible` is `flat_stops`: every loaded row the view
+  shows, in tree order, closed groups included, and no node (the same rows as `ordered_sites`, so
+  the keyboard walks what is drawn). `set_order` moves a cursor on a node to its first row;
+  `press_left` keeps a row; `stop_near_hidden_cursor` sends a cursor left on a node (Shift+Left,
+  a hidden row) to that node's first row instead of the top. `TreeScreen` mounts one
+  `ReviewTable` per order (keyed by the slug), because chorale groups a table once, when it
+  mounts: `Flat` mounts with no `group_by` and `load_all`, and skips `open_sync` (it has no groups
+  to agree on, so the tree's open set is left for `Category first`).
+- **Saved order.** No new draft field: the order is read from and written to the draft's
+  `order_preset`, which the Queue already saves. `ReviewOrder::from_preset` reads `CriticalFirst`
+  as `Flat` and the other three as `CategoryFirst`; `saved_as` keeps a saved preset that already
+  means the order picked (picking the order on screen never turns `ByFile` into `Curated`). The
+  results screen provides `tree/table_extras.rs::ReviewLink` (the `order_preset` signal and the
+  rules' standards); `TreeHost` reads the saved order in an effect, so a draft that loads after the
+  lane mounts still sets it. The liveview build provides a link of its own whose order lasts for
+  the page.
+- **Export CSV.** `ui-core tree/csv.rs::review_csv` writes `ordered_sites` (the rows the view
+  shows, in table order, closed groups included) with the header `REVIEW_CSV_HEADER`; every cell
+  goes through `rules::csv_field`, which quotes and neutralizes formula cells. `TreeHost` saves it
+  through the platform as `camerata-review.csv`.
+- **Palette.** `PaletteAction::SetTableOrder` and `ExportTableCsv`, listed by
+  `palette::table_entries(order)` (the order not in use, and the export) only while the shell's
+  lane is Tree and a table is mounted. The shell hands a run line to the table through
+  `TableBridge` (its `order` is `None` while no table is mounted). The Queue's palette never lists
+  them.
+- **Side pane.** `SiteDetailView` takes `under_snippet`; the Tree lane puts
+  `table_extras::SiteExtras` there: the cited standard from `ReviewLink::standards` (rule id to the
+  chosen option's directive, else the rule title, built where the Queue builds it) and the code
+  window from `use_pane_context` with `ContextTarget::for_site` (keyed by the site key, read at the
+  repo's `audited_shas` commit).
+- **Held.** No separate column: a 56px Held column takes the table's minimum from 666px to 722px,
+  past the 671px the lane has beside its pane at 1280 (`tree_states` gallery test). The held chip
+  leads the Markers column (it is first in `marker_chips`' precedence) with the hold reason as its
+  hover, the Held tab shows only held rows, and `row-held` marks the row.
+
+
+### How the Tree lane reads its sites (#1137, round 2)
+
+The table needs every sub-group's first page before it can draw that group's header, so the lane
+reads them through `tree::feed::Feed` (held by the state as `SharedFeed`): at most `FEED_WIDTH` (3,
+the design's number, not measured against another) reads are out at once, each is sent once, and
+each has `READ_TIMEOUT_SECONDS` (30) before it counts as failed. A reader that finishes frees its
+place and takes the next read without writing the state; pages that arrive are held and written to the
+state together (twenty, or 300 ms, or nothing left in line), because every write regroups the
+table. `FeedStatus` (from the tree's own totals) gives the lane its lines: "Loaded N of M sites"
+while reads are out, "N groups could not be read" with Retry (`retry_failed`) when a first read
+failed, and the toolbar's "N sites are not read yet and are not searched" with **Read them**
+(`TreeState::read_rest`). A closed group a decision made stale goes through the same line.
+Rows are held as `Arc<SiteRow>` so the table, the headers and the detail share them. The reader loop is `cockpit/tree/reader.rs` (`run_reader`: a read with its limit, free the place, hold the page, write held pages together, keep one ready read and start a reader for each other one, so the width is the number of readers); the door of a jump is `cockpit/tree/door.rs` (`jump_to_site`: locate, reveal, open, wait for the feed's first page, read later pages with the same limit, focus). A page upserts the rows it names and never drops one read past it; a write marks stale the closed sub-groups whose node changed between the old and the new tree and those holding a row at the place of a held row of a changed group (`mark_changed_stale`; partial, because a changed group with more sites than are held has rows at places that are not held, and the complete fix is a count on the node that moves when a row is promoted or carried, tracked in #1172). An open or stale group re-reads as many rows as it held and goes on until every held row is named or the pages end (`reread_left`, `unnamed`); only the pages of the refresh's own request stamp count for that (`epoch`, raised by each refresh and stamped on every read made from the entry, handed back with the page by the reader, and taken by the door from the snapshot it read under), whatever their offset, so a page asked for before the write (Read them, Show next, a jump) that lands during it only adds the rows not held, and a failed read of an older stamp is ignored; a Retry of a refresh that did not finish starts it again from the first page; a held row the re-read never named is dropped, because a severity edit moves a row on the server. A jump to a
+row past the first page reads pages until the row is held (`pages_until_row`), or says it could not
+and leaves no "Back to". After a decision hides the cursor's row, Up and Down go to the next shown
+stop around where it was (`stop_near_hidden_cursor`), never the top.

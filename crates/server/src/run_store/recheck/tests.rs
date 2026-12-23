@@ -588,6 +588,10 @@ async fn a_saved_run_with_the_merged_row_defect_and_a_readable_stored_reply_rech
     assert!(entry.ran && entry.skip_reason.is_none());
     assert_eq!(entry.findings_emitted, 2);
     assert!(entry.coverage_note.is_none(), "{:?}", entry.coverage_note);
+    // The saved run had no answer it could read; the recheck read the model's (#1772).
+    let saved_entry = before.ledger.rule_for_repo(RULE.id(), REPO).unwrap();
+    assert_ne!(saved_entry.model_took_part, Some(true));
+    assert_eq!(entry.model_took_part, Some(true));
     // The row accounting stays whole.
     assert_eq!(report.ledger.total_unaccounted(), 0);
     assert!(report

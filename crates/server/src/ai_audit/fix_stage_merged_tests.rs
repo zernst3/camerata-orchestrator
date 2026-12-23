@@ -358,3 +358,37 @@ fn a_run_made_before_the_change_keeps_the_library_text_for_the_merged_rule() {
     assert!(fix.contains(SURVIVOR_TEXT), "{fix}");
     assert!(fix.contains(MERGED_TEXT), "{fix}");
 }
+
+/// A row that was not judged under an option of its own (a deterministic check's, say) has the
+/// fix of the option its rule was inspected with, in the prompt and in the authored fix it falls
+/// back to, as in the exports.
+#[test]
+fn a_rows_own_rule_is_fixed_the_way_it_was_inspected() {
+    let mut own = rule(SURVIVOR, SURVIVOR_TEXT);
+    let mut strict = own.options[0].clone();
+    strict.id = "strict".to_string();
+    strict.remediation = Some(STRICT_TEXT.to_string());
+    own.options.push(strict);
+    let mut corpus = camerata_rules::RuleSet::default();
+    corpus.push(own);
+    let chosen = std::collections::HashMap::from([(SURVIVOR.to_string(), "strict".to_string())]);
+    let mut row = survivor();
+    row.flagged_by.clear();
+    let block = block_with(&row, &corpus, Some(&chosen));
+    assert!(block.contains(STRICT_TEXT), "{block}");
+    assert!(!block.contains(SURVIVOR_TEXT), "{block}");
+    // No file is given, so there is no code to ask the model about.
+    let mut rows = vec![row.clone()];
+    let (left, handled) = apply_authored_remediation_without_model(
+        &mut rows,
+        vec![0],
+        &[],
+        Some(&corpus),
+        Some(&chosen),
+    );
+    assert_eq!((left.len(), handled), (0, 1));
+    assert_eq!(rows[0].fix_specific.as_deref(), Some(STRICT_TEXT));
+    // A row that was judged under an option keeps that one.
+    row.evaluated_option_id = Some("default".to_string());
+    assert!(block_with(&row, &corpus, Some(&chosen)).contains(SURVIVOR_TEXT));
+}

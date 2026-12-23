@@ -392,13 +392,25 @@ pub struct NewDecisionReq {
     /// was out of date. Ignored on a group decision, where the server links each row itself.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub replaces: Option<String>,
-    /// Node scope: every member key of the node the screen showed when the reviewer decided
-    /// (#1215). The server works the members out when the request arrives, from the tree the
-    /// screens show; a row added since (another tab, another reviewer) is a member the reviewer
-    /// never saw, so a request whose list lacks a member is refused and the screen looks again.
-    /// Required on a node decision: absent is refused. Not read on a site decision.
+    /// Node scope: every member of the node the screen showed when the reviewer decided, with
+    /// its site key and whether the screen showed it held (#1215). The server works the members
+    /// out when the request arrives, from the tree the screens show; a row added since (another
+    /// tab, another reviewer) is a member the reviewer never saw, and a member whose held flag
+    /// differs changed since the screen was drawn, so either is refused and the screen looks
+    /// again. Required on a node decision: absent is refused. Not read on a site decision.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub seen_members: Option<Vec<String>>,
+    pub seen_members: Option<Vec<SeenMember>>,
+}
+
+/// One row of a node the screen showed when the reviewer decided it (#1215): the row's site key
+/// and whether the screen showed it held. A row whose hold changed between the read and the
+/// commit keeps its key, so the held flag is part of the stale-view guard too.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SeenMember {
+    pub key: String,
+    /// The screen showed the release gate holding this row.
+    pub held: bool,
 }
 
 /// One disposition as the UI's onboarding draft held it. The states and buckets are the strings
@@ -698,25 +710,48 @@ mod tests {
         assert!(standing.is_unresolved());
     }
 
-    /// #1215: the screen's list of members rides in `seen_members`, and the words the server's
-    /// refusal ends with are the ones the app looks for.
+    /// #1215: the screen's list of members rides in `seen_members` with each member's held flag,
+    /// and the words the server's refusal ends with are the ones the app looks for.
     #[test]
     fn the_member_list_is_on_the_wire_and_the_refusal_is_recognised() {
         let mut new: NewDecisionReq = serde_json::from_value(serde_json::json!({
             "scope": { "node": "place:abc" },
             "state": "confirmed",
             "reason": "r",
-            "seen_members": ["k1", "k2"]
+            "seen_members": [
+                { "key": "k1", "held": false },
+                { "key": "k2", "held": true }
+            ]
         }))
         .unwrap();
         assert_eq!(
             new.seen_members,
-            Some(vec!["k1".to_string(), "k2".to_string()])
+            Some(vec![
+                SeenMember {
+                    key: "k1".to_string(),
+                    held: false
+                },
+                SeenMember {
+                    key: "k2".to_string(),
+                    held: true
+                },
+            ])
         );
         assert_eq!(
             serde_json::to_value(&new).unwrap()["seen_members"],
-            serde_json::json!(["k1", "k2"])
+            serde_json::json!([
+                { "key": "k1", "held": false },
+                { "key": "k2", "held": true }
+            ])
         );
+        // A member without its held flag is refused, not read as unheld.
+        assert!(serde_json::from_value::<NewDecisionReq>(serde_json::json!({
+            "scope": { "node": "place:abc" },
+            "state": "confirmed",
+            "reason": "r",
+            "seen_members": [{ "key": "k1" }]
+        }))
+        .is_err());
         new.seen_members = None;
         assert!(serde_json::to_value(&new)
             .unwrap()
@@ -724,6 +759,10 @@ mod tests {
             .is_none());
         assert!(is_members_changed(
             "This place changed since you opened it: 1 row added. Look again and decide."
+        ));
+        assert!(is_members_changed(
+            "This place changed since you opened it: the held state of 1 row changed. Look again \
+             and decide."
         ));
         assert!(!is_members_changed("This decision needs a reason."));
     }

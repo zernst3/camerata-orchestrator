@@ -553,7 +553,11 @@ fn a_file_tree_reduced_to_an_outline_is_disclosed_as_a_scope_limit() {
         scope_note: true,
     };
     for internal in [false, true] {
-        let notes = failed_pass_disclosures(std::slice::from_ref(&fallback), internal);
+        let notes = failed_pass_disclosures(
+            std::slice::from_ref(&fallback),
+            &crate::scan_ledger::ScanLedger::default(),
+            internal,
+        );
         assert_eq!(notes.len(), 1);
         assert!(notes[0].contains("per-directory outline"), "{}", notes[0]);
         assert!(notes[0].contains("30000 files"), "{}", notes[0]);
@@ -1493,13 +1497,15 @@ fn shipped_template_brand_title_says_codebase_inspection_not_audit() {
     assert!(!template.contains("Codebase Audit"));
 }
 
-/// The per-page footer keeps "(advisory, not a certification)" verbatim (explicitly
-/// required to survive the rebrand) but the word in front of it is now "inspection".
+/// The per-page footer keeps its advisory caveat (explicitly required to survive the rebrand)
+/// and the word in front of it is now "inspection". The framework wording contract (#487)
+/// refuses "certification" in any client file, so the caveat says "not an assurance".
 #[test]
 fn shipped_template_footer_says_inspection_report_and_keeps_the_advisory_caveat() {
     let template = include_str!("../../../templates/audit_report.typ");
-    assert!(template.contains("inspection report (advisory, not a certification)"));
+    assert!(template.contains("inspection report (advisory, not an assurance)"));
     assert!(!template.contains("audit report (advisory"));
+    assert!(!template.contains("certification"));
 }
 
 /// The draft banner (raw-export only) no longer attributes the pending review to "the

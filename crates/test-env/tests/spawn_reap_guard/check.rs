@@ -1,11 +1,14 @@
 //! The verdict on a set of source files: every production construction of a
-//! `tokio::process::Command` is reaped when its future is dropped, or is on the reviewed list
-//! with evidence the guard can still see.
+//! `tokio::process::Command` is started through `camerata-process-tree` (#867), so stopping it
+//! stops its whole process tree, or is on the reviewed list with evidence the guard can still
+//! see.
 //!
-//! A construction passes on its own when the function that builds it calls
-//! `kill_on_drop(true)` at least as many times as it constructs commands. Anything else needs a
-//! reviewed entry ([`crate::reviewed`]), and each entry's evidence is re-checked on every run,
-//! so an entry goes stale (and fails) when its helper stops setting the flag or its site goes
+//! A construction passes on its own when the function that builds it starts commands only
+//! through the tree (`spawn_tree`, `output_tree`, `status_tree`), at least as many times as it
+//! constructs them, and never with a plain start (`.spawn()`, `.output()`, `.status()`), which
+//! would kill only the direct child. Anything else needs a reviewed entry ([`crate::reviewed`]),
+//! and each entry's evidence is re-checked on every run, so an entry goes stale (and fails) when
+//! its helper or a caller of its builder stops starting through the tree, or its site goes
 //! away.
 
 use crate::lex::{is_ident_byte, mask};
@@ -28,8 +31,26 @@ struct Scanned<'a> {
     regions: Regions,
 }
 
-const FLAG_ON: &str = "kill_on_drop(true)";
-const FLAG_OFF: &str = "kill_on_drop(false)";
+/// The starts that put the child in a process group of its own and stop the whole group.
+const TREE_STARTS: [&str; 3] = ["spawn_tree(", "output_tree(", "status_tree("];
+
+/// tokio's own starts: the child joins the engine's process group and a stop kills it alone.
+/// tokio's `spawn`, `output` and `status` take no argument, so other types' `spawn(task)` and the
+/// like do not match.
+const PLAIN_STARTS: [&str; 3] = [".spawn()", ".output()", ".status()"];
+
+/// How many tree starts `body` makes.
+fn tree_starts(body: &str) -> usize {
+    TREE_STARTS.iter().map(|start| count(body, start)).sum()
+}
+
+/// The first plain start in `body`, if any.
+fn plain_start(body: &str) -> Option<&'static str> {
+    PLAIN_STARTS
+        .iter()
+        .copied()
+        .find(|start| count(body, start) > 0)
+}
 
 /// Every problem in `files` against `reviewed`, as one readable line each. Empty means pass.
 pub fn check(files: &[Source<'_>], reviewed: &[Reviewed]) -> Vec<String> {
@@ -98,7 +119,17 @@ pub fn check(files: &[Source<'_>], reviewed: &[Reviewed]) -> Vec<String> {
         }
         for (func, body, lines) in per_fn {
             let body_text = &scan.masked[body];
-            if count(body_text, FLAG_ON) >= lines.len() {
+            if let Some(start) = plain_start(body_text) {
+                problems.push(format!(
+                    "{}:{}: `{func}` builds a tokio::process::Command and calls `{start}`, which \
+                     kills only the direct child when stopped: start it with spawn_tree, \
+                     output_tree or status_tree (camerata-process-tree) so a stop reaches \
+                     everything it started",
+                    file.path, lines[0]
+                ));
+                continue;
+            }
+            if tree_starts(body_text) >= lines.len() {
                 continue;
             }
             let entry = reviewed
@@ -106,19 +137,20 @@ pub fn check(files: &[Source<'_>], reviewed: &[Reviewed]) -> Vec<String> {
                 .position(|r| r.file == file.path && r.func == func);
             let Some(index) = entry else {
                 problems.push(format!(
-                    "{}:{}: `{func}` builds {} tokio::process::Command(s) but sets \
-                     kill_on_drop(true) {} time(s): a dropped future would leave the child \
-                     running. Set the flag, or add a reviewed entry (crates/test-env/tests/\
-                     spawn_reap_guard/reviewed.rs) naming the helper or owner that reaps it",
+                    "{}:{}: `{func}` builds {} tokio::process::Command(s) but starts {} through \
+                     the process tree: a stop would leave what the child started running. \
+                     Start each with spawn_tree, output_tree or status_tree \
+                     (camerata-process-tree), or add a reviewed entry (crates/test-env/tests/\
+                     spawn_reap_guard/reviewed.rs) naming the helper or the callers that start it",
                     file.path,
                     lines[0],
                     lines.len(),
-                    count(body_text, FLAG_ON)
+                    tree_starts(body_text)
                 ));
                 continue;
             };
             used[index] = true;
-            if let Err(why) = evidence(&reviewed[index], body_text, &scan.masked, &scanned) {
+            if let Err(why) = evidence(&reviewed[index], &scan.masked, &scanned, files) {
                 problems.push(format!(
                     "{}:{}: reviewed entry for `{func}` ({}) no longer holds: {why}",
                     file.path, lines[0], reviewed[index].why
@@ -130,8 +162,8 @@ pub fn check(files: &[Source<'_>], reviewed: &[Reviewed]) -> Vec<String> {
     for (entry, used) in reviewed.iter().zip(used) {
         if !used {
             problems.push(format!(
-                "reviewed entry {}::{} is stale: that function no longer builds an unflagged \
-                 tokio::process::Command; remove the entry",
+                "reviewed entry {}::{} is stale: that function no longer builds a tokio::process::\
+                 Command it does not start through the process tree itself; remove the entry",
                 entry.file, entry.func
             ));
         }
@@ -142,26 +174,13 @@ pub fn check(files: &[Source<'_>], reviewed: &[Reviewed]) -> Vec<String> {
 /// Whether a reviewed entry's evidence is still in the code.
 fn evidence(
     entry: &Reviewed,
-    body: &str,
     file_masked: &str,
     all: &[Scanned<'_>],
+    files: &[Source<'_>],
 ) -> Result<(), String> {
     match entry.verdict {
-        Verdict::OneFlagForArms => (count(body, FLAG_ON) >= 1)
-            .then_some(())
-            .ok_or_else(|| "the function no longer sets kill_on_drop(true) at all".to_string()),
-        Verdict::OwnerDrop { owner } => {
-            if count(body, FLAG_OFF) == 0 {
-                return Err("the function no longer states kill_on_drop(false)".into());
-            }
-            let needle = format!("impl Drop for {owner}");
-            file_masked
-                .contains(&needle)
-                .then_some(())
-                .ok_or_else(|| format!("the file no longer has `{needle}`"))
-        }
         Verdict::Helper { file, func } => {
-            if !file_masked.contains(&format!("{func}(")) {
+            if !mentions(file_masked, func) {
                 return Err(format!("the file no longer calls `{func}`"));
             }
             let Some(scan) = all.iter().find(|s| s.path == file) else {
@@ -171,21 +190,103 @@ fn evidence(
                 return Err(format!("the helper `{func}` is gone from {file}"));
             };
             let helper_body = &scan.masked[helper.body.clone()];
-            if helper_body.contains(FLAG_ON) {
+            if let Some(start) = plain_start(helper_body) {
+                return Err(format!(
+                    "the helper `{func}` in {file} calls `{start}`, which kills only the direct \
+                     child"
+                ));
+            }
+            if tree_starts(helper_body) > 0 {
                 return Ok(());
             }
             // One forwarding step: the helper hands the command to another function of its
-            // own file that sets the flag (`stream_subprocess` -> `stream_subprocess_with_stdin`).
+            // own file that starts it through the tree (`stream_subprocess` ->
+            // `stream_subprocess_with_stdin`).
             let forwards = scan.regions.fns.iter().any(|f| {
+                let target = &scan.masked[f.body.clone()];
                 f.name != func
-                    && helper_body.contains(&format!("{}(", f.name))
-                    && scan.masked[f.body.clone()].contains(FLAG_ON)
+                    && mentions(helper_body, &f.name)
+                    && tree_starts(target) > 0
+                    && plain_start(target).is_none()
             });
             forwards.then_some(()).ok_or_else(|| {
-                format!("the helper `{func}` in {file} no longer sets kill_on_drop(true)")
+                format!("the helper `{func}` in {file} no longer starts through the process tree")
+            })
+        }
+        Verdict::Builder => {
+            // The production functions that start through the tree, by name: a caller may hand
+            // the built command to one of them (`run_check(cargo_check_command(..))`).
+            let starters: Vec<&str> = all
+                .iter()
+                .zip(files)
+                .filter(|(_, source)| !source.test_only)
+                .flat_map(|(scan, _)| {
+                    scan.regions.fns.iter().filter_map(|f| {
+                        let body = &scan.masked[f.body.clone()];
+                        let starts = tree_starts(body) > 0 && plain_start(body).is_none();
+                        (starts && !scan.regions.is_test(f.body.start)).then_some(f.name.as_str())
+                    })
+                })
+                .collect();
+            let mut callers = 0;
+            for (scan, source) in all.iter().zip(files) {
+                if source.test_only {
+                    continue;
+                }
+                for f in &scan.regions.fns {
+                    let caller = &scan.masked[f.body.clone()];
+                    if f.name == entry.func || !mentions(caller, entry.func) {
+                        continue;
+                    }
+                    if scan.regions.is_test(f.body.start) {
+                        continue;
+                    }
+                    callers += 1;
+                    if let Some(start) = plain_start(caller) {
+                        return Err(format!(
+                            "`{}` in {} calls `{start}`, which kills only the direct child",
+                            f.name, scan.path
+                        ));
+                    }
+                    let hands_on = starters
+                        .iter()
+                        .any(|s| *s != f.name && *s != entry.func && mentions(caller, s));
+                    if tree_starts(caller) == 0 && !hands_on {
+                        return Err(format!(
+                            "`{}` in {} calls `{}` but starts nothing through the process tree",
+                            f.name, scan.path, entry.func
+                        ));
+                    }
+                }
+            }
+            (callers > 0).then_some(()).ok_or_else(|| {
+                format!(
+                    "no production function calls `{}` any more, so nothing shows how its \
+                     command is started",
+                    entry.func
+                )
             })
         }
     }
+}
+
+/// Whether `masked` uses a function named `name`: a call (`name(`, `.name(`, `::name(`) or the
+/// function passed as a value (`.and_then(name)`), never the tail or head of a longer name and
+/// never its own `fn name` definition.
+fn mentions(masked: &str, name: &str) -> bool {
+    let bytes = masked.as_bytes();
+    masked.match_indices(name).any(|(at, _)| {
+        let end = at + name.len();
+        let whole = (at == 0 || !is_ident_byte(bytes[at - 1]))
+            && !bytes.get(end).is_some_and(|c| is_ident_byte(*c));
+        let before = masked[..at].trim_end();
+        let definition = before.ends_with("fn")
+            && !before[..before.len() - 2]
+                .bytes()
+                .next_back()
+                .is_some_and(is_ident_byte);
+        whole && !definition
+    })
 }
 
 /// `masked` with every test-only range blanked (newlines kept).

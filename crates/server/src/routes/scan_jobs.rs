@@ -623,24 +623,30 @@ fn is_security_family_lint(
     lint_id_is_security(preview) || mapped_to_security_rule
 }
 
-/// Whether a style linter's row is by its own id one of the linter's security checks: an
-/// `eslint-plugin-security` id (`security/...`) or a Ruff `S` rule (flake8-bandit).
-pub(crate) fn lint_id_is_security(preview: &crate::onboard::Finding) -> bool {
-    let id = preview.rule_id.to_ascii_lowercase();
+/// Whether a linter's rule id is one of its security checks: an `eslint-plugin-security` id
+/// (`security/...`) or a Ruff `S` rule (flake8-bandit).
+pub(crate) fn lint_rule_is_security(tool: &str, rule_id: &str) -> bool {
+    let id = rule_id.to_ascii_lowercase();
     let last = id.rsplit(['/', ':']).next().unwrap_or(&id);
     let is_ruff_s = last.len() == 4
         && last.starts_with('s')
         && last[1..].bytes().all(|b| b.is_ascii_digit())
-        && preview
-            .preview_tool
-            .as_deref()
-            .is_some_and(|t| t.eq_ignore_ascii_case("ruff"));
+        && tool.eq_ignore_ascii_case("ruff");
     let is_security_plugin = id
         .split('/')
         .rev()
         .skip(1)
         .any(|segment| segment.contains("security"));
     is_ruff_s || is_security_plugin
+}
+
+/// Whether a style linter's row is by its own id one of the linter's security checks
+/// ([`lint_rule_is_security`]).
+pub(crate) fn lint_id_is_security(preview: &crate::onboard::Finding) -> bool {
+    lint_rule_is_security(
+        preview.preview_tool.as_deref().unwrap_or(""),
+        &preview.rule_id,
+    )
 }
 
 /// Whether `f` is a style linter's preview row.
@@ -1002,7 +1008,8 @@ pub async fn merge_scan_preview(
                 ));
                 // The linters run over the whole checkout, so a result in a file the exclusion
                 // list names is dropped here, before it can reach the report.
-                let previews = admitted_previews(previews, spec, scope);
+                let mut previews = admitted_previews(previews, spec, scope);
+                crate::parked_rules::drop_tool_findings(&mut previews, corpus);
                 tools_attempted
                     .entry(spec.clone())
                     .or_default()

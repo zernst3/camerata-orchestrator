@@ -98,9 +98,10 @@ fn start_again_on_this_build_takes_a_new_spend_limit() {
 
     // The row offers Start again, with the saved limit in its field.
     stack.wait_text(".scan-start-again", "Start again on this build");
-    assert_eq!(
-        stack.js_string("document.querySelector('.scan-start-again-limit').value"),
-        "5"
+    stack.wait_reads(
+        "the saved limit in the field",
+        "document.querySelector('.scan-start-again-limit').value",
+        "5",
     );
 
     // A limit that is not a dollar amount is refused under the field; nothing is sent.
@@ -142,6 +143,7 @@ fn start_again_on_this_build_takes_a_new_spend_limit() {
     let new_run = poll(
         "the new run",
         || {
+            // read at once: `poll` asks this again until the new run is there
             let page = stack.page_text();
             assert!(
                 !page.contains("Cannot start it again now"),
@@ -167,6 +169,7 @@ fn start_again_on_this_build_takes_a_new_spend_limit() {
             format!(
                 "saved runs: {}\njob: {job:?}\npage: {}\nrequests: {:?}",
                 saved_runs(),
+                // read at once: the wait is over, this says where the page stood
                 stack.page_text().chars().take(1500).collect::<String>(),
                 stack.requests_since(before)
             )

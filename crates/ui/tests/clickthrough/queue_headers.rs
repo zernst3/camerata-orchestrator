@@ -170,12 +170,18 @@ fn save_the_inspection(project: &SeededProject) {
 }
 
 /// Open the saved inspection's Queue.
-fn open_saved_queue() -> Stack {
+pub(super) fn open_saved_queue() -> Stack {
     open_queue_of(Stack::open_app(QUEUE_CONTROLS))
 }
 
 /// Open the Queue of the saved inspection in `stack`, from the Projects home.
 fn open_queue_of(stack: Stack) -> Stack {
+    reach_saved_queue(&stack);
+    stack
+}
+
+/// From the Projects home (the first load, or a reload), open the saved inspection's Queue.
+pub(super) fn reach_saved_queue(stack: &Stack) {
     stack.wait_text(".pg-card-name", "Acme Portal");
     stack.click("[data-test='open-project']", "");
     // The saved draft asks whether to carry on with it.
@@ -185,13 +191,13 @@ fn open_queue_of(stack: Stack) -> Stack {
         "the deviation rule's header",
         "T.count('.queue-hdr[data-rule=\"API-1\"]') > 0",
     );
-    stack
 }
 
 #[test]
 fn the_header_says_its_rule_and_its_buttons() {
     let stack = open_saved_queue();
     let header = ".queue-hdr[data-rule=\"API-1\"]";
+    stack.wait_text(header, "3 rows");
     let text = stack.text(header);
     for want in [
         "API-1",
@@ -224,8 +230,9 @@ fn the_option_popover_opens_unclipped_and_esc_and_the_backdrop_close_it() {
     );
     stack.key("Escape");
     stack.wait_for("the popover closed", "T.count('.queue-opt-pop') === 0");
-    assert!(
-        stack.js_bool("document.activeElement.getAttribute('data-control') === 'queue-hdr-option'")
+    stack.wait_for(
+        "the focus back on the Option button",
+        "document.activeElement.getAttribute('data-control') === 'queue-hdr-option'",
     );
     // Esc took the backdrop away with the popover, so the next press reaches the page. (After a
     // real Esc, headless Chrome stops producing frames, which the harness's `click` waits for;
@@ -253,6 +260,10 @@ fn centre_of(stack: &Stack, selector: &str) -> (f64, f64) {
 #[test]
 fn a_real_click_outside_the_option_popover_closes_it_and_acts_on_nothing_else() {
     let stack = open_saved_queue();
+    stack.wait_for(
+        "the view buttons with their counts",
+        "T.all('.triage-switch .triage-tab').some(e => /\\d/.test(e.textContent))",
+    );
     let counts_before = stack.js_string(
         "[...document.querySelectorAll('.triage-switch .triage-tab')].map(e => e.textContent.trim()).join('|')",
     );
@@ -283,6 +294,7 @@ fn a_real_click_outside_the_option_popover_closes_it_and_acts_on_nothing_else() 
 #[test]
 fn the_popover_opens_upward_for_a_header_near_the_bottom_of_the_window() {
     let stack = open_saved_queue();
+    stack.wait_for("the Option button", &format!("T.has('{OPTION}', '')"));
     // Give the scroll box room to put the button at the bottom, then scroll it there.
     let gap = stack.js_string(
         "(() => { const b = document.querySelector('[data-control=\"queue-hdr-option\"][data-rule=\"API-1\"]'); let n = b.parentElement; while (n && !(n.scrollHeight > n.clientHeight + 1 && /(auto|scroll)/.test(getComputedStyle(n).overflowY))) n = n.parentElement; const holder = n || document.scrollingElement; const spacer = document.createElement('div'); spacer.style.height = '3000px'; (n || document.body).appendChild(spacer); b.scrollIntoView({ block: 'end' }); const r = b.getBoundingClientRect(); return String(window.innerHeight - r.bottom); })()",
@@ -462,10 +474,9 @@ fn confirm_all(stack: &Stack) {
         "T.count('.queue-hdr[data-rule=\"API-1\"]') === 0",
     );
     // They are in Confirmed, and the button that undoes it is up.
-    assert!(
-        stack.js_bool("document.body.innerText.includes('Confirmed 3')"),
-        "the Confirmed view counts the three rows: {}",
-        stack.page_text()
+    stack.wait_for(
+        "the Confirmed view to count the three rows",
+        "document.body.innerText.includes('Confirmed 3')",
     );
 }
 

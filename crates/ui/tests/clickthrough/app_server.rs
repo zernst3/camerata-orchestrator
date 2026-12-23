@@ -86,6 +86,10 @@ pub fn give_next_server(next: NextServer) {
         .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(next);
 }
 
+/// The environment variable a lane sets to run the server as it ships, with every part that is
+/// switched off by default off. Without it every part is on.
+pub const PARTS_AS_SHIPPED_ENV: &str = "CAMERATA_CLICKTHROUGH_PARTS_AS_SHIPPED";
+
 /// What stands in for the model: the two seams the job reads when it starts, and the replies of
 /// the steps that have no seam.
 #[derive(Clone)]
@@ -323,10 +327,19 @@ pub struct ScreenRequests {
     /// Holds every read of a project's saved decisions while a test acts on the screen.
     pub decisions_gate: Arc<FinderGate>,
     starts: Arc<Mutex<Vec<(String, serde_json::Value)>>>,
+    forbidden: Arc<Mutex<Vec<String>>>,
 }
 
 #[allow(dead_code)]
 impl ScreenRequests {
+    /// Every request the server answered with 403, as `METHOD path`, oldest first.
+    pub fn forbidden(&self) -> Vec<String> {
+        self.forbidden
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+    }
+
     /// The rule ids of every request to `path`, oldest first, each sorted.
     pub fn rules_sent_to(&self, path: &str) -> Vec<Vec<String>> {
         self.starts
@@ -346,6 +359,23 @@ impl ScreenRequests {
             })
             .collect()
     }
+}
+
+/// Note every request the server answers with 403.
+async fn note_refusals(
+    State(seen): State<ScreenRequests>,
+    request: Request,
+    next: Next,
+) -> Response {
+    let line = format!("{} {}", request.method(), request.uri().path());
+    let response = next.run(request).await;
+    if response.status() == axum07::http::StatusCode::FORBIDDEN {
+        seen.forbidden
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .push(line);
+    }
+    response
 }
 
 /// Note what a Start asks for, and hold the read of the decisions while its gate is shut.
@@ -646,6 +676,12 @@ impl AppServer {
             Some(remotes) => state.with_git_remotes(remotes),
             None => state,
         };
+        // The click-throughs and screenshots cover the whole app, the parts that are off by default
+        // included. The version 1 lane alone runs the app as it ships.
+        let state = match std::env::var_os(PARTS_AS_SHIPPED_ENV) {
+            Some(_) => state,
+            None => state.with_all_features(),
+        };
         // A lane that clicks "Delete source" gives the server a Claude Code session folder of its
         // own (#889), beside the state folder the run lives in. No other lane sets it, so their
         // server keeps no storage roots, as before.
@@ -665,6 +701,10 @@ impl AppServer {
             .layer(middleware::from_fn_with_state(
                 screen.clone(),
                 watch_the_screen,
+            ))
+            .layer(middleware::from_fn_with_state(
+                screen.clone(),
+                note_refusals,
             ));
 
         let listener = TcpListener::bind(("127.0.0.1", port)).expect("the server binds");
@@ -712,6 +752,13 @@ impl AppServer {
     #[allow(dead_code)]
     pub fn reply_to(&self, path_end: &'static str, body: &serde_json::Value) {
         lock(&self.replies).insert(path_end, body.to_string());
+    }
+
+    /// The fake tools' tooling folder, where the server installs the pinned tools (a temporary
+    /// folder, never the real one). The reinstall lane (#1115) changes an install in it.
+    #[allow(dead_code)]
+    pub fn tooling(&self) -> &Path {
+        self._tools.tooling()
     }
 
     /// Note that the stack has opened: what the proxy refuses from now on is the test's, not the

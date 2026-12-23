@@ -214,6 +214,9 @@ pub(in crate::cockpit) fn StartPanel(
         )
     };
 
+    // Writing rules into a repository (Add rules, Open governance PR) can be switched off.
+    let emit_rules = crate::features::on(crate::features::Feature::EmitRulesToRepos);
+
     rsx! {
         if let Some(block) = scan_block.clone() {
             crate::source_ui::ScanBlockNotice { block }
@@ -281,6 +284,7 @@ pub(in crate::cockpit) fn StartPanel(
                     "Inspect code against selected rules"
                 }
             }
+            if emit_rules {
             div { class: "delivery-control",
             button {
                 class: "btn-run",
@@ -415,6 +419,8 @@ pub(in crate::cockpit) fn StartPanel(
                 crate::delivery_notice::DeliveryNotice { notice, control: crate::delivery_notice::CTRL_APPLY_RULES.to_string() }
             }
             }
+            }
+            if emit_rules {
             div { class: "delivery-control",
             button {
                 class: "btn-run",
@@ -458,14 +464,17 @@ pub(in crate::cockpit) fn StartPanel(
                 crate::delivery_notice::DeliveryNotice { notice, control: crate::delivery_notice::CTRL_OPEN_GOV_PR.to_string() }
             }
             }
+            }
             // The rules table's own Export CSV goes last, consistently with the FindingsTable
             // toolbar.
             {children}
         }
+        if emit_rules {
         p { class: "arm-note",
             "Add rules to repo(s) writes the governance files (AGENTS.md / CONVENTIONS.md / CI gate / baseline) onto a "
             code { "camerata/onboard-governance" }
             " branch in each repo's local clone AND pushes it to origin — no PR is opened. Edit the working copy as much as you want, then Open governance PR when ready."
+        }
         }
 
         // Overwrite-confirm modal — shown when the pre-apply preflight finds hand-written

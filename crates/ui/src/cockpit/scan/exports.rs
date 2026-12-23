@@ -99,6 +99,14 @@ pub(in crate::cockpit) const EXPORT_DEEP_REPORT_MARK: &str = "export-deep-report
 /// Placed in the Onboard view after the audit findings, below the deep-tier results.
 #[component]
 pub(in crate::cockpit) fn DeepReportExportPanel(project_id: String, soc2_enabled: bool) -> Element {
+    if !crate::features::on(crate::features::Feature::DeepSecurityReview) {
+        return rsx! {};
+    }
+    rsx! { DeepReportExportPanelBody { project_id, soc2_enabled } }
+}
+
+#[component]
+fn DeepReportExportPanelBody(project_id: String, soc2_enabled: bool) -> Element {
     let toasts = use_context::<Signal<Vec<crate::toast::Toast>>>();
     let mut loading = use_signal(|| false);
     let mut report_md: Signal<Option<String>> = use_signal(|| None);
@@ -110,7 +118,7 @@ pub(in crate::cockpit) fn DeepReportExportPanel(project_id: String, soc2_enabled
 
     rsx! {
         div { class: "deep-export-panel",
-            p { class: "section-label", "Export deep compliance report (internal)" }
+            p { class: "section-label", "Export deep security review report (internal)" }
             p { class: "section-hint",
                 "Internal working notes, not reviewed, not for the client. \
                  Downloads the full deep-tier analysis as a Markdown document. \
@@ -157,7 +165,7 @@ pub(in crate::cockpit) fn DeepReportExportPanel(project_id: String, soc2_enabled
                     div { class: "deep-export-modal",
                         onclick: move |e| e.stop_propagation(),
                         div { class: "deep-export-modal-head",
-                            p { class: "deep-export-modal-title", "Deep compliance report (internal working notes)" }
+                            p { class: "deep-export-modal-title", "Deep security review report (internal working notes)" }
                             button {
                                 class: "rule-modal-close",
                                 onclick: move |_| report_md.set(None),
@@ -429,6 +437,9 @@ pub(in crate::cockpit) fn AuditReportExportPanel(
     // package and the triage log share it: one record serves every export.
     let mut needs_check: Signal<Option<String>> = use_signal(|| None);
     let check_project = project_id.clone();
+    // The last export's refusal, kept for the "Reinstall <tool>" button when it is a changed
+    // Typst install (#709, #1115); cleared by the next export.
+    let mut export_refusal = use_signal(|| Option::<String>::None);
 
     rsx! {
         div { class: "audit-export-panel",
@@ -488,6 +499,7 @@ pub(in crate::cockpit) fn AuditReportExportPanel(
                         let pb = prepared_by();
                         let so = summary_override();
                         loading.set(true);
+                        export_refusal.set(None);
                         spawn(async move {
                             let _guard = crate::loading::LoadingGuard::new();
                             let override_opt = if so.trim().is_empty() { None } else { Some(so) };
@@ -525,7 +537,10 @@ pub(in crate::cockpit) fn AuditReportExportPanel(
                                     }
                                 }
                                 Err(r) if r.key_value_check => needs_check.set(Some(r.message)),
-                                Err(r) => crate::toast::push_toast(toasts, crate::toast::ToastKind::Error, r.message),
+                                Err(r) => {
+                                    export_refusal.set(Some(r.message.clone()));
+                                    crate::toast::push_toast(toasts, crate::toast::ToastKind::Error, r.message);
+                                }
                             }
                             loading.set(false);
                         });
@@ -534,6 +549,9 @@ pub(in crate::cockpit) fn AuditReportExportPanel(
                 }
             }
             super::key_value_check::KeyValueCheckOffer { project_id: check_project, refusal: needs_check }
+            if let Some(refusal) = export_refusal() {
+                super::ReinstallToolButton { id: "export-reinstall".to_string(), text: refusal }
+            }
             OperatorFiles { project_id: operator_project, inspection: operator_inspection, needs_check }
         }
     }

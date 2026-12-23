@@ -85,11 +85,12 @@ pub struct ReportOptions {
     /// [`resolve_brand`].
     #[serde(default)]
     pub brand: String,
-    /// Every rule's PROJECT-level chosen alternative option (uppercased rule id -> option
-    /// id) — the `resolve_fix` fallback source for a finding with no `evaluated_option_id`
-    /// (see its doc comment). NEVER sent by the export dialog client-side (the client has no
-    /// business knowing this); the export handlers populate it server-side from the project's
-    /// `ruleset` before calling `build_report_json`/`build_workbook`/`build_findings_export`.
+    /// The option every rule was inspected with, as [`crate::run_options::for_report`] makes
+    /// it: the `resolve_fix` fallback source for a finding with no `evaluated_option_id`
+    /// (see its doc comment). Read it with [`crate::run_options::of`]: one rule can have another
+    /// option in another repository. NEVER sent by the export dialog client-side (the client has
+    /// no business knowing this); the export handlers populate it server-side before calling
+    /// `build_report_json`/`build_workbook`/`build_findings_export`.
     /// `#[serde(default)]` so a client that omits it (every real client) degrades to an empty
     /// map, i.e. `resolve_fix` falls straight through to the corpus default — today's exact
     /// behavior for any project this feature hasn't touched.
@@ -352,6 +353,37 @@ pub(crate) fn sanitize_report_findings(report: &ScanReport) -> ScanReport {
     report
 }
 
+/// The reviewer's decision on a dependency advisory and the words for it (#1691). `None` while
+/// nobody has decided, and for one the baseline or a waiver carries, which its `status` says.
+pub(crate) fn advisory_decision(
+    f: &Finding,
+    wire: Option<&DispositionWire>,
+) -> Option<(Disposition, String)> {
+    let disposition = classify(f, wire);
+    if matches!(
+        disposition,
+        Disposition::Unresolved | Disposition::BaselineAccepted | Disposition::WaivedInline
+    ) {
+        return None;
+    }
+    let bucket = matrix_bucket(disposition, &normalize_severity(&f.severity), None);
+    let label = row_disposition_label(
+        f,
+        disposition,
+        wire.map_or("", |d| d.reason.as_str()),
+        bucket,
+        wire.is_some_and(|d| d.confirmed_by_client),
+    );
+    Some((disposition, label))
+}
+
+/// Whether the reviewer ruled `f` out.
+pub(crate) fn ruled_out(dispositions: &HashMap<String, DispositionWire>, f: &Finding) -> bool {
+    dispositions
+        .get(&finding_key(f))
+        .is_some_and(|d| d.state == "FalsePositive")
+}
+
 /// Stable identity for a `Finding`: its site key ([`camerata_api_types::site_key`]: repo, path,
 /// rule and snippet fingerprint, ordinal; never the line). `camerata_ui_core::triage::
 /// finding_key` is the same function over the UI's `FindingView`, so a disposition keyed off the
@@ -423,6 +455,17 @@ pub(crate) enum Disposition {
     /// file". Lands in the Accepted matrix cell, NOT `Unresolved` (the bug this fixes: an
     /// inline-suppressed finding was being reported as still-open).
     WaivedInline,
+}
+
+impl Disposition {
+    /// THE words for "accepted": the reviewer, a baseline record or a waiver took the risk, so
+    /// there is nothing left to fix. A place that waits for a decision is still to do.
+    pub(crate) fn is_accepted(self) -> bool {
+        matches!(
+            self,
+            Self::Ignored | Self::BaselineAccepted | Self::WaivedInline
+        )
+    }
 }
 
 /// Classify one finding's effective disposition: `Finding.status` (baseline suppression,
@@ -781,8 +824,10 @@ mod citations_fixes;
 mod classification;
 pub mod counts;
 pub(crate) mod counts_prose;
+pub(crate) mod dependency_claim;
 mod json_types;
 mod marking;
+pub(crate) mod rule_results;
 
 pub use citations_fixes::*;
 pub use classification::*;
@@ -842,7 +887,15 @@ pub fn build_report_json_with_counts(
     // downstream section touches `path`/`snippet`/`detail`/`captures` — see
     // `sanitize_report_findings`'s doc comment. Shadows the parameter so every other line below
     // (and every other use of `report` in this function) is unchanged.
-    let report = &sanitize_report_findings(report);
+    let mut report = sanitize_report_findings(report);
+    // #1772: the fix of a row answers its heading, on the rows every section below reads.
+    heading_fix::answer_the_headings(
+        &mut report,
+        |f| ruled_out(dispositions, f),
+        corpus,
+        &opts.chosen_options,
+    );
+    let report = &report;
     let candidates_reviewed = report.findings.len();
 
     // Partition: false positives out (counted once), everything else keeps its finding +
@@ -929,10 +982,8 @@ pub fn build_report_json_with_counts(
         // because the appendix headline below needs to say WHICH reason applied.
         // `chosen_option_for_rule` is needed by `effective_bucket`'s C5-8 "has a fix" check
         // below, so it is computed here, ahead of that call, rather than after it as before.
-        let chosen_option_for_rule = opts
-            .chosen_options
-            .get(&f.rule_id.to_ascii_uppercase())
-            .map(String::as_str);
+        let chosen_option_for_rule =
+            crate::run_options::of(&opts.chosen_options, &f.repo, &f.rule_id);
         let gate_uncited = is_uncited_ai_finding(f, corpus);
         let gate_no_fix = is_action_row_missing_a_fix_with(
             f,
@@ -1133,10 +1184,8 @@ pub fn build_report_json_with_counts(
                 // `chosen_option_for_rule` feeds `effective_bucket`'s C5-8 "has a fix" check
                 // below, so (same reordering as the matrix-building loop above) it is computed
                 // ahead of that call now, not after it.
-                let chosen_option_for_rule = opts
-                    .chosen_options
-                    .get(&rule_id.to_ascii_uppercase())
-                    .map(String::as_str);
+                let chosen_option_for_rule =
+                    crate::run_options::of(&opts.chosen_options, &f.repo, &rule_id);
                 // Bug 4 / C3-6: keep the curated-site LABEL in lockstep with the matrix cell
                 // this finding actually lands in — an informational row reads "Convention to
                 // consider", never "Open (recommended: Later)". `effective_bucket` is the SAME
@@ -1308,7 +1357,7 @@ pub fn build_report_json_with_counts(
                     severity_adjustments: crate::severity_bounds::severity_adjustment_lines(
                         f, corpus,
                     ),
-                    site_count: f.distinct_site_count(),
+                    site_count: f.places().len(),
                     reviewer_edited: overlay::is_reviewer_edited(f),
                     edit_ids: overlay::edit_ids_of(f),
                     kind: camerata_api_types::audit::KindOnWire(f.kind.clone()),
@@ -1443,11 +1492,18 @@ pub fn build_report_json_with_counts(
         conventions,
         problem_counts,
     } = crate::xlsx_export::pdf_sections(reviewed, corpus, &opts.chosen_options);
+    // What the ledger says of each selected rule: selection alone is never "checked".
+    use rule_results::RuleResult;
+    let outcomes = reviewed.rule_outcomes();
+    // The area of a rule the engine always runs is listed too when that rule was not checked.
+    for (rid, _) in outcomes.unselected_gaps() {
+        by_category.entry(category_for(rid, corpus)).or_default();
+    }
     let mut scorecard_rows: Vec<CategoryRowJson> = Vec::new();
     for (category, entries) in &by_category {
         let [critical, high, medium, low] = problem_counts.get(category).copied().unwrap_or([0; 4]);
         let mut open_high_or_critical = false;
-        let mut open_medium = false;
+        let mut open_lesser = false;
         let mut rule_ids_with_findings: std::collections::HashSet<String> =
             std::collections::HashSet::new();
         for entry in entries.iter() {
@@ -1468,21 +1524,10 @@ pub fn build_report_json_with_counts(
             if still_open {
                 match severity {
                     "critical" | "high" => open_high_or_critical = true,
-                    "medium" => open_medium = true,
-                    _ => {}
+                    _ => open_lesser = true,
                 }
             }
         }
-        let status = if critical + high + medium + low == 0 {
-            // No problem in this area: it is never marked for action.
-            "Clean"
-        } else if open_high_or_critical {
-            "Action-needed"
-        } else if open_medium {
-            "Attention"
-        } else {
-            "Clean"
-        };
         // C5-1: fold in every rule id absorbed into THIS category via `also_matches` (see the
         // doc comment on `matched_rule_ids_by_category` above) — a rule that only survived as a
         // merged member still genuinely matched and must count toward `audited_rules`/never
@@ -1497,25 +1542,64 @@ pub fn build_report_json_with_counts(
             .map(String::as_str)
             .filter(|rid| category_for(rid, corpus) == *category)
             .collect();
-        // C4-P2: "rules checked" for this category is the UNION of the declared-audited set
-        // (`audited_in_category` — the deterministic/preview rules Camerata ran against this
-        // repo) and every DISTINCT rule id that actually fired a finding here. An AI-tier
+        // Each selected rule counts by what the ledger says of it. A row under the rule (a
+        // convention, or a problem a reviewer moved to another area) keeps it from reading clean
+        // here. A report with no ledger has only its findings to go by.
+        let tally = rule_results::ResultTally::of(audited_in_category.iter().map(|rid| {
+            let has_row = rule_ids_with_findings.contains(*rid);
+            match outcomes.get(rid).map(|o| (o.result, o.gap)) {
+                Some((RuleResult::Clean, gap)) if has_row => (RuleResult::NotShownClean, gap),
+                None if has_row => (RuleResult::NotShownClean, false),
+                Some(outcome) => outcome,
+                None => (RuleResult::Clean, false),
+            }
+        }))
+        .with_unselected_gaps(
+            outcomes
+                .unselected_gaps()
+                .filter(|(rid, _)| category_for(rid, corpus) == *category)
+                .map(|(_, result)| result),
+        );
+        let nothing_found = critical + high + medium + low == 0;
+        // C4-P2: "rules checked" for this category is the selected rules the ledger shows as
+        // checked, plus every DISTINCT other rule id that fired a finding here. An AI-tier
         // finding's invented rule id is never in `provenance.audited_rule_ids` (the AI tier
         // doesn't pre-declare which ids it might invent), so without this a category whose
-        // only findings are AI-tier reads "0 rules checked" next to a nonzero finding count —
-        // a logical impossibility (you cannot find a violation of a rule you never checked).
-        // `clean_rules` is deliberately UNCHANGED: "clean" means a DECLARED rule that produced
-        // zero findings, which an ad hoc AI-tier id (by definition fired at least once to even
-        // exist here) can never be.
-        let audited_rules = audited_in_category.len()
+        // only findings are AI-tier reads "0 rules checked" next to a nonzero finding count:
+        // you cannot find a violation of a rule you never checked. "Clean" is said of a
+        // selected rule only, which an ad hoc id can never be.
+        let audited_rules = tally.checked
             + rule_ids_with_findings
                 .iter()
                 .filter(|rid| !audited_in_category.contains(&rid.as_str()))
                 .count();
-        let clean_rules = audited_in_category
-            .iter()
-            .filter(|rid| !rule_ids_with_findings.contains(**rid))
-            .count();
+        let clean_rules = tally.clean;
+        let status = if nothing_found && audited_rules == 0 {
+            // Not one rule of the area was checked in full, so nothing is known to be clean.
+            if tally.partly > 0 {
+                "Partly checked"
+            } else if tally.with_gap > 0 {
+                "Not checked"
+            } else {
+                "Nothing to check"
+            }
+        } else if nothing_found && tally.with_gap > 0 {
+            "Partly checked"
+        } else if nothing_found {
+            // No problem in this area: it is never marked for action.
+            "Clean"
+        } else if open_high_or_critical {
+            "Action-needed"
+        } else if open_lesser {
+            // Medium or low: an area with a problem still open is never clean.
+            "Attention"
+        } else if tally.with_gap > 0 {
+            // Every problem in it is accepted and there may be more.
+            "Partly checked"
+        } else {
+            // Every problem in it is accepted.
+            "Clean"
+        };
         scorecard_rows.push(CategoryRowJson {
             category: category.clone(),
             critical,
@@ -1525,6 +1609,9 @@ pub fn build_report_json_with_counts(
             status: status.to_string(),
             audited_rules,
             clean_rules,
+            rules_with_gap: tally.with_gap,
+            rules_nothing_to_check: tally.nothing_to_check,
+            rules_line: rule_results::scorecard_rules_line(audited_rules, clean_rules, tally),
         });
     }
     // Nice-to-have: Action-needed -> Attention -> Clean, not BTreeMap-alphabetical — the
@@ -1534,7 +1621,8 @@ pub fn build_report_json_with_counts(
             match status {
                 "Action-needed" => 0,
                 "Attention" => 1,
-                _ => 2,
+                "Not checked" | "Partly checked" => 2,
+                _ => 3,
             }
         }
         (rank(&a.status), &a.category).cmp(&(rank(&b.status), &b.category))
@@ -1599,12 +1687,28 @@ pub fn build_report_json_with_counts(
     let mut healthy_rules: Vec<HealthyRuleJson> = healthy_candidate_ids
         .iter()
         .filter(|rid| !rule_ids_with_any_finding.contains(rid.as_str()))
+        // The scorecard and Rules checked read the same result: a rule they do not call clean
+        // (nothing in its scope here, a row that carries it) is not healthy either. With several
+        // services the per-service cells below decide.
+        .filter(|rid| {
+            outcomes
+                .get(rid)
+                .is_none_or(|o| !o.gap && (several_services || o.result == RuleResult::Clean))
+        })
         .filter_map(|rid| {
-            let (clean_in, not_applicable_in) = if several_services {
-                healthy_repos_for(report, rid, dispositions)
-            } else {
-                (Vec::new(), Vec::new())
+            let services = |holds: fn(&crate::scan_ledger::CellState) -> bool| -> Vec<String> {
+                outcomes
+                    .get(rid)
+                    .filter(|_| several_services)
+                    .into_iter()
+                    .flat_map(|o| &o.by_repo)
+                    .filter(|r| holds(&r.state))
+                    .map(|r| r.repo.clone())
+                    .collect()
             };
+            let clean_in = services(|s| *s == crate::scan_ledger::CellState::Clean);
+            let not_applicable_in =
+                services(|s| matches!(s, crate::scan_ledger::CellState::NotApplicable { .. }));
             // With several services, a rule that is clean in none of them is not healthy: the
             // list would name it without saying where it was checked and found clean.
             if several_services && clean_in.is_empty() {
@@ -1640,23 +1744,19 @@ pub fn build_report_json_with_counts(
     // `xlsx_export::write_coverage_sheet`'s "Excluded from this code-only audit" block — can
     // only ever render empty. Left in place rather than removed: it is persisted on
     // `ScanReport`, and a pre-W4 report loaded from disk could still carry real content.
-    let mut rules_not_run: Vec<ExcludedRuleJson> = if has_rule_ledger_data {
-        report_ledger
-            .excluded_rules()
-            .into_iter()
-            .map(|(rid, reason)| ExcludedRuleJson {
-                rule_id: rid.to_string(),
-                title: corpus
-                    .and_then(|c| c.get_by_id(rid))
-                    .map(|r| r.title.clone())
-                    .unwrap_or_else(|| rid.to_string()),
-                reason: reason.to_string(),
-            })
-            .collect()
-    } else {
-        Vec::new()
-    };
-    rules_not_run.sort_by(|a, b| a.rule_id.cmp(&b.rule_id));
+    // The same list, in the same order, as the rule rows of the workbook's Not checked sheet.
+    let rules_not_run: Vec<ExcludedRuleJson> = outcomes
+        .listed()
+        .iter()
+        .map(|gap| ExcludedRuleJson {
+            rule_id: gap.rule_id.clone(),
+            title: corpus
+                .and_then(|c| c.get_by_id(&gap.rule_id))
+                .map(|r| r.title.clone())
+                .unwrap_or_else(|| gap.rule_id.clone()),
+            reason: gap.reason.clone(),
+        })
+        .collect();
 
     // ── §7 Dependency snapshot ─────────────────────────────────────────────────
     let dep_rows: Vec<DependencyFindingJson> = dep_findings
@@ -1666,6 +1766,9 @@ pub fn build_report_json_with_counts(
             advisory: f.detail.clone(),
             severity: severity.clone(),
             repo: f.repo.clone(),
+            decision: advisory_decision(f, dispositions.get(&finding_key(f)))
+                .map(|(_, label)| label)
+                .unwrap_or_default(),
         })
         .collect();
     let dep_coverage_notes: Vec<String> = report
@@ -1674,19 +1777,13 @@ pub fn build_report_json_with_counts(
         .filter(|n| n.tool == "osv-scanner")
         .map(|n| crate::dep_audit::client_note_text(n, report.repos.len()))
         .collect();
-    // M11: "clean" means checked and nothing found. A dependency audit that did not run (no
-    // network, a timeout, an unreadable result) or that left manifests unaudited used to leave
-    // the rows empty and so read as clean. Only a run that proves it checked everything may say
-    // so.
-    // An AI-only scan never started osv-scanner (`osv_scanner_version` is `None`): it checked
-    // nothing, so it cannot say nothing was found.
-    let dependency_clean = dep_rows.is_empty()
-        && report.provenance.osv_scanner_version.is_some()
-        && report
-            .coverage_notes
-            .iter()
-            .filter(|n| n.tool == "osv-scanner")
-            .all(crate::dep_audit::note_proves_clean);
+    // Checked in full and nothing found: a failed, skipped or partial audit never reads as clean.
+    let dependency_clean = dependency_claim::none_found(report);
+    let dep_empty_line = if dependency_clean || !dep_rows.is_empty() {
+        String::new()
+    } else {
+        dependency_claim::no_open_advisory(report, "The notes below say what was not checked.")
+    };
     let (dep_summary_line, dep_worst, dep_more_line) = dependency_summary(&dep_rows);
     let audited_files = report.ledger.audited_dependency_files();
     let (checked_line, checked_listed, checked_more_line) =
@@ -1695,6 +1792,7 @@ pub fn build_report_json_with_counts(
         rows: dep_rows,
         coverage_notes: dep_coverage_notes,
         clean: dependency_clean,
+        empty_line: dep_empty_line,
         summary_line: dep_summary_line,
         worst: dep_worst,
         more_line: dep_more_line,
@@ -1908,7 +2006,8 @@ pub fn build_report_json_with_counts(
             }
         }
     }
-    let mut failed_pass_notes = failed_pass_disclosures(&failed_passes_for_report, opts.internal);
+    let mut failed_pass_notes =
+        failed_pass_disclosures(&failed_passes_for_report, &report_ledger, opts.internal);
     // Client-report fix (2026-10-07 grading pass): a rule that declares mechanical/
     // architectural enforcement but has no wired detector IS a real pipeline gap worth
     // disclosing, but it is an ENGINEERING fact, not a client-facing one — the registry names
@@ -1931,9 +2030,13 @@ pub fn build_report_json_with_counts(
         .count();
     if no_wired_detector_count > 0 {
         failed_pass_notes.push(format!(
-            "{} could not be mechanically checked this run and {} reviewed by the model \
-             instead.",
+            "{} {} no automatic check and {} not checked in this inspection.",
             noun(no_wired_detector_count, "rule", "rules"),
+            if no_wired_detector_count == 1 {
+                "has"
+            } else {
+                "have"
+            },
             if no_wired_detector_count == 1 {
                 "was"
             } else {
@@ -1945,11 +2048,7 @@ pub fn build_report_json_with_counts(
     // line per affected tool, through the SAME failed_passes channel the template already
     // renders in both the executive summary and the methodology. See
     // `tool_coverage_disclosures`'s doc comment for the honesty hole this closes.
-    failed_pass_notes.extend(tool_coverage_disclosures_for(
-        &report.coverage_notes,
-        &report_ledger,
-        report.repos.len(),
-    ));
+    failed_pass_notes.extend(tool_coverage_disclosures_for(report, &report_ledger));
     let (narrative, is_override) = match &opts.executive_summary_override {
         Some(text) if !text.trim().is_empty() => (text.clone(), true),
         // The narrative is built from the counts object and nothing else.
@@ -2153,6 +2252,8 @@ pub fn build_report_json_with_counts(
     let method_facts = MethodFacts {
         finder: finder_of(report),
         review: counts.review.clone(),
+        deterministic_deselected: deterministic_deselected(report),
+        deselected_rules_listed: deselected_rules_listed(report),
     };
     let methodology = MethodologyJson {
         reconciliation: counts_prose::methodology_line(counts, review_state),
@@ -2161,7 +2262,7 @@ pub fn build_report_json_with_counts(
         held_for_review: held_for_review_total,
         next_steps: counts_prose::next_steps(counts, multi_repo, review_state, opts.internal),
         deterministic_note: {
-            let base = deterministic_note_for(method_facts.finder, {
+            let base = deterministic_note_for(&method_facts, {
                 let t = &report.ledger.input().skipped_totals.secret_only;
                 t.ran.then(|| t.any())
             });
@@ -2230,10 +2331,9 @@ pub fn build_report_json_with_counts(
     // The PDF is a summary at every size: it lists no place, no card and no table of problems.
     // The matrix and the curated and held groups stay in the data for the release gate's dataset
     // checks, but `render_data_json` leaves them out of what the template reads.
-    let site_total: usize = code_findings
-        .iter()
-        .map(|(f, _, _, _)| f.distinct_site_count())
-        .sum();
+    let site_total =
+        crate::review_tree::distinct_places(code_findings.iter().flat_map(|(f, ..)| f.places()))
+            .len();
     let escalation_cap = PDF_MAX_SERIOUS_PROBLEMS;
     let any_open_entry = escalated_items
         .iter()
@@ -2248,7 +2348,12 @@ pub fn build_report_json_with_counts(
     };
     let tasks = tasks_section_of(task_lines, counts);
 
+    let framework_item_list =
+        crate::xlsx_export::framework_items(reviewed, corpus, &opts.chosen_options, opts.internal);
+
     AuditReportJson {
+        framework_items: FrameworkItemsPdfJson::of(&framework_item_list),
+        framework_item_list,
         counts: counts.clone(),
         internal: opts.internal,
         site_total,
@@ -2345,6 +2450,7 @@ fn dependency_summary(
             advisory: first_sentences(&r.advisory, 1, 160),
             severity: r.severity.clone(),
             repo: r.repo.clone(),
+            decision: r.decision.clone(),
         })
         .collect();
     let more = if rows.len() > PDF_MAX_DEPENDENCIES {
@@ -3045,8 +3151,7 @@ async fn run_typst_within(
         .arg("--root")
         .arg(tmp.path())
         .arg("--font-path")
-        .arg(tmp.path().join("fonts"))
-        .kill_on_drop(true);
+        .arg(tmp.path().join("fonts"));
     if fonts == FontSources::BundledOnly {
         cmd.arg("--ignore-system-fonts");
     }
@@ -3075,7 +3180,9 @@ async fn run_typst_within(
     let epoch = creation_epoch(data_json).unwrap_or_else(|| chrono::Utc::now().timestamp());
     cmd.env("SOURCE_DATE_EPOCH", epoch.to_string());
 
-    let output = match tokio::time::timeout(allowed, cmd.output()).await {
+    // Through the process tree (#867): on the timeout the dropped wait kills typst's whole group.
+    let compile = camerata_process_tree::TreeCommand::output_tree(&mut cmd);
+    let output = match tokio::time::timeout(allowed, compile).await {
         Ok(Ok(out)) => out,
         Ok(Err(e)) if e.kind() == std::io::ErrorKind::NotFound => {
             anyhow::bail!(
@@ -3101,6 +3208,9 @@ async fn run_typst_within(
 pub mod coverage_gaps;
 pub(crate) mod fix_text;
 mod foreign_key_tables;
+pub(crate) mod heading_fix;
+pub(crate) mod how_checked;
+pub(crate) mod tool_not_run;
 pub use coverage_gaps::{CoverageGapsJson, SkippedFileJson};
 
 pub mod decisions_file;
@@ -3195,6 +3305,8 @@ mod fn_batch_c_followup_tests;
 
 #[cfg(test)]
 mod method_truth_tests;
+#[cfg(test)]
+mod true_only_when_tests;
 
 #[cfg(test)]
 mod fn_batch_c_incremental_tests;

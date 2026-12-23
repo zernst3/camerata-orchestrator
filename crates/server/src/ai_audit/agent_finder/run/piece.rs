@@ -851,7 +851,7 @@ pub(super) fn report_of(
         .iter()
         .map(|r| r.to_ascii_uppercase())
         .collect();
-    let cites = reply::citation_map(checklist, &view.citations);
+    let cites = reply::citation_map(checklist, &view.citations, &view.output.problems);
     let (findings, proposed) = reply::to_findings(
         shared.repo,
         &piece.key,

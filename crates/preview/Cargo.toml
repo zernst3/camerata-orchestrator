@@ -13,6 +13,8 @@ version = "0.0.0"
 workspace = true
 
 [dependencies]
+# Every child process starts through the process tree, so a stop reaches what it started (#867).
+camerata-process-tree = { path = "../process-tree" }
 # `process` to spawn `dx serve`, `io-util` for the stdout/stderr line readers, `sync` for the
 # watch/broadcast channels PreviewServer exposes, `time` for the inactivity/verify timeouts.
 tokio = { workspace = true, features = ["io-util", "sync", "time"] }
