@@ -28,7 +28,7 @@ fn a_member_at_the_rows_own_line_is_not_another_site() {
         "critical",
         "Any user can read any invoice",
     )]);
-    assert_eq!(f.distinct_site_count(), 1);
+    assert_eq!(f.places().len(), 1);
     let report = report_with(vec![f], vec![RULE]);
     let json = build_report_json(
         &crate::report_export::ReviewedReport::unreviewed(&report.seal(), &HashMap::new()),
@@ -51,7 +51,7 @@ fn a_member_at_another_line_is_a_site_and_a_member_at_the_same_line_is_not() {
         member("src/other.rs", 4, "high", "Other place"),
         member("src/other.rs", 4, "low", "Other place again"),
     ]);
-    assert_eq!(f.distinct_site_count(), 2);
+    assert_eq!(f.places().len(), 2);
     let report = report_with(vec![f], vec![RULE]);
     let json = build_report_json(
         &crate::report_export::ReviewedReport::unreviewed(&report.seal(), &HashMap::new()),

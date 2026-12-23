@@ -81,7 +81,7 @@ fn the_workbook_review_line_says_every_place_with_a_major_problem() {
          Every place with a major problem and every place the review marked unsure was also \
          shown to the reviewer and decided, on its own or together with the other places of its \
          fix, whatever the budget. The other places were checked by the engine against the \
-         code, so their Reviewed in person cell is blank."
+         code where they quote a line of it, so their Reviewed in person cell is blank."
     );
 }
 

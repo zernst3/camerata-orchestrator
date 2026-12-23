@@ -84,7 +84,7 @@ fn at_the_preview_pass(repos: &[(&str, usize, Cause)]) -> crate::onboard::ScanRe
 struct Surfaces {
     /// The sealed report's Not checked list entry (the app's list).
     not_checked: String,
-    /// The PDF's "Not run this inspection" lines naming the rule.
+    /// The PDF's "Not checked in full in this inspection" lines naming the rule.
     pdf_lines: Vec<String>,
     /// `rules_not_run` of the PDF data, which `json/inspection.json` carries.
     json_not_run: String,
@@ -138,6 +138,11 @@ fn surfaces(report: crate::onboard::ScanReport) -> Surfaces {
     }
 }
 
+/// The row text as the client reads it (#1726): the tool's name in place of its pass's.
+fn client(text: &str) -> String {
+    text.replace(PASS, "the Semgrep check")
+}
+
 /// The one row for the rule reads `text` on the Not checked list, in `rules_not_run` and in the
 /// workbook; every PDF line naming the rule ends with it; and no surface says "this repository"
 /// or the tool's own words.
@@ -155,23 +160,23 @@ fn assert_the_merged_row_and_lines_read(
     case: &str,
 ) {
     assert_eq!(s.not_checked, text, "{case}: the Not checked list");
-    assert_eq!(s.json_not_run, text, "{case}: json/inspection.json");
+    assert_eq!(s.json_not_run, client(text), "{case}: json/inspection.json");
     assert!(
-        s.workbook.contains(&format!(">{text}<")),
+        s.workbook.contains(&format!(">{}<", client(text))),
         "{case}: the workbook carries {text:?}"
     );
     assert!(!s.pdf_lines.is_empty(), "{case}: the PDF names the rule");
     if lines.is_empty() {
         for line in &s.pdf_lines {
             assert!(
-                line.ends_with(&format!(": {text}")),
+                line.ends_with(&format!(": {}", client(text))),
                 "{case}: the PDF line {line:?} reads {text:?}"
             );
         }
     } else {
         let want: Vec<String> = lines
             .iter()
-            .map(|(repo, own)| format!("Commodity taint pass for {repo}, {RULE}: {own}"))
+            .map(|(repo, own)| format!("The Semgrep check on {repo}, {RULE}: {}", client(own)))
             .collect();
         assert_eq!(
             s.pdf_lines, want,
@@ -234,7 +239,7 @@ fn a_row_of_no_single_repository_never_says_this_repository() {
     assert!(
         s.pdf_lines
             .iter()
-            .all(|l| l.contains(&format!("for {API}, {WEB}, {RULE}"))),
+            .all(|l| l.contains(&format!("on {API}, {WEB}, {RULE}"))),
         "the line names both repositories: {:?}",
         s.pdf_lines
     );
@@ -279,7 +284,11 @@ fn a_merged_row_joining_a_row_that_kept_its_not_run_reason_names_no_reason_it_do
     report.findings.clear();
     let s = surfaces(report);
     assert_eq!(s.not_checked, without_a_reason(), "the Not checked list");
-    assert_eq!(s.json_not_run, without_a_reason(), "json/inspection.json");
+    assert_eq!(
+        s.json_not_run,
+        client(&without_a_reason()),
+        "json/inspection.json"
+    );
 }
 
 /// Must-fix 2: the merged entry's saved reason, and the reason a disclosure joined over several

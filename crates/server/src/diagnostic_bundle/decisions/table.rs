@@ -126,6 +126,7 @@ pub(super) fn build_standard() -> DecisionTable {
             ("coverage_note", Text),
             ("not_applicable", Bool),
             ("judged_not_a_problem", Bool),
+            ("model_took_part", Bool),
             ("partial_reason", Text),
             ("not_run_reason", Text),
             ("repo_level", Bool),
@@ -186,6 +187,8 @@ pub(super) fn build_standard() -> DecisionTable {
             ("source", Drop),
         ],
     );
+    // #1772: whether the run's settings turned the deterministic checks off.
+    t.insert("ledger.deterministic_deselected", Node::Leaf(Bool));
     t.insert("ledger.not_a_problem_notes[]", Node::Leaf(Text));
     t.leaves(
         "ledger.input",

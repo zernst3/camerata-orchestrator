@@ -27,13 +27,13 @@ use std::collections::HashSet;
 use camerata_api_types::edits::EditField;
 pub use camerata_api_types::review::{FpReason, PossibleFalsePositive};
 
-use crate::onboard::{Finding, SitePlace};
+use crate::onboard::Finding;
 
 /// The places of a report's deterministic rows, built once per report, and the flag of each row.
 #[derive(Debug, Default)]
 pub struct FpIndex {
     /// Where a deterministic row (the floor, a native checker, a tool preview) sits.
-    deterministic_places: HashSet<SitePlace>,
+    deterministic_places: HashSet<Spot>,
 }
 
 impl FpIndex {
@@ -42,7 +42,7 @@ impl FpIndex {
         let deterministic_places = rows
             .into_iter()
             .filter(|f| is_deterministic(f))
-            .map(Finding::place)
+            .map(spot)
             .collect();
         Self {
             deterministic_places,
@@ -51,10 +51,22 @@ impl FpIndex {
 
     /// The flag of `f`, or `None` when the engine has no reason to doubt it.
     pub fn of(&self, f: &Finding) -> Option<PossibleFalsePositive> {
-        let deterministic_peer = self.deterministic_places.contains(&f.place());
+        let deterministic_peer = self.deterministic_places.contains(&spot(f));
         let flag = PossibleFalsePositive::from_reasons(reasons_of(f, deterministic_peer))?;
         Some(flag.with_specifics(specifics_of(f)))
     }
+}
+
+/// Where a row sits for this hint, whatever its rule: the line, and with no line the code it shows.
+type Spot = (String, String, usize, String);
+
+fn spot(f: &Finding) -> Spot {
+    let shown = match (f.line, f.snippet.trim()) {
+        (0, "") => format!("{}|{}", f.rule_id, crate::ai_audit::finding_headline(f)),
+        (0, code) => code.to_string(),
+        _ => String::new(),
+    };
+    (f.repo.clone(), f.path.clone(), f.line, shown)
 }
 
 /// Whether a deterministic producer wrote `f` (not the model).

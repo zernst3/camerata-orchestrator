@@ -8,7 +8,8 @@
 //!
 //! The gaps are real "did not run" disclosures that do not depend on the machine: semgrep is held
 //! off by the test switch in [`super::env`], and `cargo clippy` is withheld because a client
-//! engagement does not run the repository's own build without an opt-in.
+//! engagement does not run the repository's own build without an opt-in. The export has one line
+//! for each of the two tools: that its check did not run, why in plain words, and its rules.
 
 use std::collections::BTreeSet;
 
@@ -16,46 +17,24 @@ use super::*;
 
 use camerata_server::onboard::ScanReport;
 
-/// The client-facing line for semgrep not having run.
-const SEMGREP_LINE: &str =
-    "The semgrep static-analysis checks did not fully run in this inspection";
-/// The reason each semgrep-backed rule carries.
-const TAINT_REASON: &str = "commodity taint pass did not run";
-/// The disclosure of the withheld `cargo clippy`.
-const CLIPPY_WITHHELD: &str = "cargo clippy was not run";
+#[path = "../tool_lines/mod.rs"]
+mod tool_lines;
 
-/// Every pass the export lists as failed or not run, in its order: `summary.failed_passes` of
-/// `json/inspection.json`, where a line listed twice shows twice.
-fn listed_gaps(export: &Path) -> Vec<String> {
-    let json = entries(export)
-        .remove("json/inspection.json")
-        .expect("the export has json/inspection.json");
-    let v: serde_json::Value = serde_json::from_slice(&json).unwrap();
-    v["summary"]["failed_passes"]
-        .as_array()
-        .expect("summary.failed_passes is a list")
-        .iter()
-        .map(|line| line.as_str().expect("a line of text").to_string())
-        .collect()
-}
+/// Why semgrep did not run, as the client reads it.
+const SEMGREP_WHY: &str = "it was turned off for this inspection";
+/// Why `cargo clippy` did not run, as the client reads it.
+const CLIPPY_WHY: &str =
+    "it runs the repo's own build code, which this inspection does only with your permission";
 
-/// The export says that semgrep and `cargo clippy` did not run, and lists no line twice.
-pub(super) fn assert_discloses_each_tool_gap_once(export: &Path) {
-    let lines = listed_gaps(export);
-    for needle in [SEMGREP_LINE, TAINT_REASON, CLIPPY_WITHHELD] {
-        assert!(
-            lines.iter().any(|l| l.contains(needle)),
-            "the export discloses \"{needle}\": {lines:#?}"
-        );
+/// The export says once for each of semgrep and `cargo clippy` that it did not run on the repo,
+/// why, and for which selected rules, and lists no line twice.
+pub(super) async fn assert_discloses_each_tool_gap_once(export: &Path) {
+    for (name, why) in [("Semgrep", SEMGREP_WHY), ("Clippy", CLIPPY_WHY)] {
+        tool_lines::assert_one_line_names_every_rule(export, name, "acme/one", why).await;
     }
-    assert_eq!(
-        lines.iter().filter(|l| l.starts_with(SEMGREP_LINE)).count(),
-        1,
-        "semgrep's line once: {lines:#?}"
-    );
     let mut seen = BTreeSet::new();
-    for line in &lines {
-        assert!(seen.insert(line), "listed twice: {line}");
+    for line in tool_lines::listed_gaps(export) {
+        assert!(seen.insert(line.clone()), "listed twice: {line}");
     }
 }
 
@@ -104,7 +83,7 @@ async fn baseline(out: &Path) -> PathBuf {
         "{:?}",
         outcome.incomplete_reasons
     );
-    assert_discloses_each_tool_gap_once(&export);
+    assert_discloses_each_tool_gap_once(&export).await;
     export
 }
 
@@ -152,7 +131,7 @@ async fn a_gap_found_before_or_after_the_interruption_is_in_the_resumed_report()
     resume(&llm, &run_before, Some(before_export.clone()))
         .await
         .expect("the resume completes");
-    assert_discloses_each_tool_gap_once(&before_export);
+    assert_discloses_each_tool_gap_once(&before_export).await;
     assert_no_note_twice(&saved_report(&run_before));
     assert_same_exports(&before_export, &baseline_export);
 
@@ -174,7 +153,7 @@ async fn a_gap_found_before_or_after_the_interruption_is_in_the_resumed_report()
     resume(&llm, &run_after, Some(after_export.clone()))
         .await
         .expect("the resume completes");
-    assert_discloses_each_tool_gap_once(&after_export);
+    assert_discloses_each_tool_gap_once(&after_export).await;
     assert_no_note_twice(&saved_report(&run_after));
     assert_same_exports(&after_export, &baseline_export);
 }
@@ -229,7 +208,7 @@ async fn a_run_resumed_twice_discloses_each_gap_once() {
         "the second resume holds the notes the first one found, not twice as many"
     );
     assert_no_note_twice(&last);
-    assert_discloses_each_tool_gap_once(&export);
+    assert_discloses_each_tool_gap_once(&export).await;
     assert_same_exports(&export, &baseline_export);
 }
 
@@ -283,6 +262,6 @@ async fn semgrep_provisioned_between_the_runs_does_not_change_what_the_resume_di
     )
     .await
     .expect("the resume completes");
-    assert_discloses_each_tool_gap_once(&export);
+    assert_discloses_each_tool_gap_once(&export).await;
     assert_same_exports(&export, &baseline_export);
 }
