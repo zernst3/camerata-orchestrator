@@ -201,18 +201,18 @@ pub(crate) fn states_decision_count(state: ReviewState, internal: bool) -> bool 
 /// The methodology line: the source rows reconciled once, in row words (design 5.6).
 pub(crate) fn methodology_line(c: &ReportCounts, state: ReviewState) -> String {
     let (r, p) = (&c.rows, &c.problems);
-    // A problem that no row of its own stands for (a place another rule's ruled-out row carries)
-    // is not one of the places the problem rows are at.
+    // A problem that no row of its own stands for (one another rule's ruled-out row carries) is not
+    // one of the problems the problem rows make.
     let at_rows = p.total.saturating_sub(p.beside_ruled_out);
     let mut problem_rows = format!(
-        "{} at {}",
+        "{} for {}",
         noun(r.problem, "problem row", "problem rows"),
-        noun(at_rows, "place", "places"),
+        noun(at_rows, "problem", "problems"),
     );
     if p.beside_ruled_out > 0 {
         problem_rows.push_str(&format!(
             " and {} carried by a ruled out row",
-            noun(p.beside_ruled_out, "place", "places")
+            noun(p.beside_ruled_out, "problem", "problems")
         ));
     }
     let parts = vec![

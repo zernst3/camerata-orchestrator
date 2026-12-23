@@ -213,12 +213,9 @@ fn folder_of(repo: &str, path: &str, multi_repo: bool) -> String {
     }
 }
 
-fn top_folders<'a>(
-    places: impl Iterator<Item = (&'a str, &'a str)>,
-    multi_repo: bool,
-) -> Vec<String> {
+fn top_folders(places: &[SitePlace], multi_repo: bool) -> Vec<String> {
     let mut counts: BTreeMap<String, usize> = BTreeMap::new();
-    for (repo, path) in places {
+    for (repo, path, ..) in places {
         *counts.entry(folder_of(repo, path, multi_repo)).or_default() += 1;
     }
     let mut ranked: Vec<(String, usize)> = counts.into_iter().collect();
@@ -1084,11 +1081,6 @@ fn fold_fix(
             categories.push(m.category.clone());
         }
     }
-    let folder_basis: &[SiteFact] = if to_do_all.is_empty() {
-        &live_all
-    } else {
-        &to_do_all
-    };
     // An advisory in two lockfiles is two rows and one advisory: the number `Upgrade::note` states.
     let covers_advisories = if is_dependency {
         crate::dep_upgrade_groups::distinct_advisories(
@@ -1119,9 +1111,11 @@ fn fold_fix(
         worked_example,
         worked_example_raw,
         folders: top_folders(
-            folder_basis
-                .iter()
-                .map(|s| (s.repo.as_str(), s.path.as_str())),
+            if to_do_places.is_empty() {
+                &found_places
+            } else {
+                &to_do_places
+            },
             multi_repo,
         ),
         class,

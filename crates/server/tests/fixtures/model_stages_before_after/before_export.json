@@ -398,7 +398,7 @@
             "clean_rules": 0
           }
         ],
-        "footnote": "Each count is the number of places with a problem in that area. A place with rules from several areas is counted in each. The cover counts Tasks: one thing to do, however many places it covers."
+        "footnote": "Each count is the number of problems in that area. A problem with rules from several areas is counted in each. The cover counts Tasks: one thing to do, however many places it covers."
       },
       "disclaimer": "This report is an advisory architectural and security assessment based on static analysis of the repository state identified on the cover page. It is not a certification, warranty or guarantee of security. Findings reflect evidence present in the inspected code at the time of the inspection and may not represent the live production system. All remediation should be validated by the client's engineering team against the live environment. The preparing reviewer accepts no liability for actions taken on the basis of this report.",
       "priority_grid": {
@@ -441,7 +441,7 @@
         "scope_limited_rules": []
       },
       "methodology": {
-        "reconciliation": "1 source row: 1 problem row at 1 place, 0 dependency advisories, 0 convention rows, 0 rows for rules that could not be completed and 0 ruled out. This export has not yet had a human review.",
+        "reconciliation": "1 source row: 1 problem row for 1 problem, 0 dependency advisories, 0 convention rows, 0 rows for rules that could not be completed and 0 ruled out. This export has not yet had a human review.",
         "failed_passes_more_line": "",
         "candidates_reviewed": 1,
         "excluded_false_positive": 0,
@@ -3125,11 +3125,11 @@
           [
             [
               "A",
-              "Places covered"
+              "Rows covered"
             ],
             [
               "B",
-              "How many places a group decision covers. Blank for a decision on one place."
+              "How many source rows a group decision covers. Blank for a decision on one place."
             ],
             [
               "C",
@@ -4943,7 +4943,7 @@
             ],
             [
               "D",
-              "Places covered"
+              "Rows covered"
             ],
             [
               "E",
@@ -5606,7 +5606,7 @@
             "clean_rules": 0
           }
         ],
-        "footnote": "Each count is the number of places with a problem in that area. A place with rules from several areas is counted in each. The cover counts Tasks: one thing to do, however many places it covers."
+        "footnote": "Each count is the number of problems in that area. A problem with rules from several areas is counted in each. The cover counts Tasks: one thing to do, however many places it covers."
       },
       "disclaimer": "This report is an advisory architectural and security assessment based on static analysis of the repository state identified on the cover page. It is not a certification, warranty or guarantee of security. Findings reflect evidence present in the inspected code at the time of the inspection and may not represent the live production system. All remediation should be validated by the client's engineering team against the live environment. The preparing reviewer accepts no liability for actions taken on the basis of this report.",
       "priority_grid": {
@@ -5649,7 +5649,7 @@
         "scope_limited_rules": []
       },
       "methodology": {
-        "reconciliation": "1 source row: 1 problem row at 1 place, 0 dependency advisories, 0 convention rows, 0 rows for rules that could not be completed and 0 ruled out. This export has not yet had a human review.",
+        "reconciliation": "1 source row: 1 problem row for 1 problem, 0 dependency advisories, 0 convention rows, 0 rows for rules that could not be completed and 0 ruled out. This export has not yet had a human review.",
         "failed_passes_more_line": "",
         "candidates_reviewed": 1,
         "excluded_false_positive": 0,
@@ -8333,11 +8333,11 @@
           [
             [
               "A",
-              "Places covered"
+              "Rows covered"
             ],
             [
               "B",
-              "How many places a group decision covers. Blank for a decision on one place."
+              "How many source rows a group decision covers. Blank for a decision on one place."
             ],
             [
               "C",
@@ -10131,7 +10131,7 @@
             ],
             [
               "D",
-              "Places covered"
+              "Rows covered"
             ],
             [
               "E",

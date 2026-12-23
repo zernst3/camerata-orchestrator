@@ -209,7 +209,7 @@ fn a_decision_on_one_place_never_says_it_covers_none() {
         crate::release_gate::xlsx_sheet_grid(&xlsx, v::REVIEWER_DECISIONS).expect("the sheet");
     let at = grid[0]
         .iter()
-        .position(|h| h == v::H_PLACES_COVERED)
+        .position(|h| h == v::H_ROWS_COVERED)
         .expect("the column");
     assert_eq!(grid[1].get(at).map(String::as_str), Some(""), "{grid:?}");
 }

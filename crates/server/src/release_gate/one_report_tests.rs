@@ -5,14 +5,14 @@
 //! followed convention in the other repo and beside a repo with no single way, two problems of one
 //! rule on one line, two rules on one line, three departures of which the reviewer ruled one out
 //! beside a problem that a fixed check found, two places of one fix of which one is an accepted
-//! risk, a problem that an outside tool cites on a line nearby, a problem beside a file that was
-//! not read, and the rules of an outside tool that is off, with and without a problem from the
+//! risk, a problem that an outside tool cites on a line nearby, two advisories of one package in one
+//! lockfile, a problem beside a file that was not read, and the rules of an outside tool that is off, with and without a problem from the
 //! model and one nobody read. The PDF's data, the workbook, the
 //! JSON, the CSV and the tickets come from it as a client gets them, and the run's own code writes
 //! what the tool left behind.
 //!
 //! Every number of places is compared with the length of the list a client can count from the rows
-//! of `json/inspection.json` ([`Listed`]): the places found, or the places to do.
+//! of `json/inspection.json` and `json/dependencies.json` ([`Listed`]): the places found, or the places to do.
 //!
 //! Synthetic code only.
 
@@ -28,6 +28,7 @@ use super::fix_heading_tests::{library, problem, report_of};
 use super::tasks_tests::{inspection, tickets};
 use super::tests::client_options;
 use super::*;
+use crate::dep_audit::DEP_AUDIT_RULE_ID;
 use crate::onboard::{CoverageNote, Finding, ScanReport, PRODUCED_TIER_CAPTURE};
 use crate::report_export::{
     build_report_json, finding_key, render_data_json, DispositionWire, ReviewedReport,
@@ -118,6 +119,26 @@ fn by_a_check(rule: &str, path: &str, line: usize, heading: &str) -> Finding {
     f
 }
 
+/// One of the two advisories of one package in the lockfile of [`API`]: two rows, one place.
+fn advisory(id: &str) -> Finding {
+    let mut f = Finding {
+        repo: API.to_string(),
+        path: "package-lock.json".to_string(),
+        rule_id: DEP_AUDIT_RULE_ID.to_string(),
+        severity: "high".to_string(),
+        snippet: "acme-parser@1.0.0".to_string(),
+        detail: format!("{id} affects acme-parser@1.0.0"),
+        status: "active".to_string(),
+        kind: Some(FindingKind::Defect),
+        located: true,
+        ..Finding::default()
+    };
+    f.captures.insert("advisory".to_string(), id.to_string());
+    let fixed = ("osv_fixed_version".to_string(), "2.0.0".to_string());
+    f.captures.extend([fixed]);
+    f
+}
+
 fn the_report(corpus: &camerata_rules::RuleSet) -> ScanReport {
     let mut followed = by_the_model(API, WAYS, "db/a.sql", 4, "Role changes are recorded");
     followed.kind = Some(FindingKind::ConventionObserved(ConventionObservedKind {
@@ -162,6 +183,8 @@ fn the_report(corpus: &camerata_rules::RuleSet) -> ScanReport {
         unbounded(50),
         unbounded(ACCEPTED_LINE),
         nearby,
+        advisory("GHSA-0001"),
+        advisory("GHSA-0002"),
     ];
     let unread = rules_files_rows();
     assert_eq!(unread.len(), 2, "one problem, one unread file");
@@ -213,6 +236,7 @@ fn the_report(corpus: &camerata_rules::RuleSet) -> ScanReport {
     }
     let started: HashMap<String, HashSet<&'static str>> = HashMap::new();
     crate::reconcile_external_tool_ledger(&mut report, &started, Some(corpus));
+    crate::dep_upgrade_groups::settle_dependency_upgrades(&mut report, &[]);
     report
 }
 
@@ -270,7 +294,9 @@ struct Listed {
     places: Vec<String>,
 }
 
-fn listed(doc: &Value) -> Vec<Listed> {
+fn listed(entries: &BTreeMap<String, Vec<u8>>) -> Vec<Listed> {
+    let doc = inspection(entries);
+    let deps: Value = serde_json::from_slice(&entries["json/dependencies.json"]).unwrap();
     let text = |v: &Value| v.as_str().unwrap_or_default().to_string();
     let parent: HashMap<String, String> = doc["tree"]["nodes"]
         .as_array()
@@ -279,11 +305,20 @@ fn listed(doc: &Value) -> Vec<Listed> {
         .map(|n| (text(&n["id"]), text(&n["parent"])))
         .collect();
     let problems = doc["findings"].as_array().unwrap().iter();
+    let problems = problems.chain(deps.as_array().unwrap());
     problems
         .filter(|r| problem_kind(&text(&r["kind"])))
         .map(|r| {
-            let at =
-                |of: &Value| format!("{} {} {}", text(&r["repo"]), text(&of["path"]), of["line"]);
+            // An advisory has no line: its place is its package in the lockfile.
+            let at = |of: &Value| {
+                let line = [&of["line"], &of["package"]].map(Value::to_string);
+                format!(
+                    "{} {} {}",
+                    text(&r["repo"]),
+                    text(&of["path"]),
+                    line.concat()
+                )
+            };
             let sources = r["flagged_by"].as_array().into_iter().flatten();
             let mut groups = vec![text(&r["group"])];
             while let Some(up) = parent.get(groups.last().unwrap()).filter(|p| !p.is_empty()) {
@@ -338,7 +373,7 @@ const PLACES: [(&str, usize, usize); 10] = [
 async fn the_rows_of_the_package_list_the_places_of_every_rule() {
     let corpus = library().await;
     let (_, entries) = the_package(&corpus);
-    let rows = listed(&inspection(&entries));
+    let rows = listed(&entries);
     let said = PLACES.map(|(rule, ..)| {
         let of = |r: &Listed| r.rule == rule;
         (rule, found(&rows, of).len(), to_do(&rows, of).len())
@@ -360,7 +395,7 @@ async fn every_surface_gives_the_same_number_of_places_for_a_rule() {
     let problems = sheet(&package, v::ALL_PROBLEMS);
     let coverage: Value = serde_json::from_slice(&entries["json/coverage.json"]).unwrap();
     let coverage_csv = csv_rows(&entries, "csv/coverage.csv");
-    let rows = listed(&inspection(&entries));
+    let rows = listed(&entries);
     let all_csv = csv_rows(&entries, "csv/all-findings.csv");
     for rule in RULES {
         let want = found(&rows, |r| r.rule == rule).len();
@@ -446,7 +481,12 @@ async fn every_fix_and_every_task_has_the_places_that_are_to_do() {
     let corpus = library().await;
     let (package, entries) = the_package(&corpus);
     let doc = inspection(&entries);
-    let rows = listed(&doc);
+    let rows = listed(&entries);
+    assert!(
+        rows.iter()
+            .any(|r| r.places[0].contains("package-lock.json")),
+        "the advisories are listed"
+    );
     let of_fixes = |ids: &str| to_do(&rows, |r| ids.split_whitespace().any(|id| id == r.fix)).len();
     let mut said: Vec<(String, String, usize)> = Vec::new();
     for (name, ids, table) in [
@@ -482,6 +522,31 @@ async fn every_fix_and_every_task_has_the_places_that_are_to_do() {
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
+/// Folders on the Fix plan: the places to do of the fix, by folder. Two advisories of one package in
+/// one lockfile are one place at the top level, and a line that a second source cites is one more.
+#[tokio::test]
+async fn the_folders_of_a_fix_hold_the_places_that_are_to_do() {
+    let corpus = library().await;
+    let (package, entries) = the_package(&corpus);
+    let rows = listed(&entries);
+    let mut said = Vec::new();
+    let mut want = Vec::new();
+    for row in sheet(&package, v::FIX_PLAN) {
+        let mut folders: BTreeMap<String, usize> = BTreeMap::new();
+        for at in to_do(&rows, |r| r.fix == row[v::H_FIX_ID]) {
+            let (repo, at) = at.split_once(' ').unwrap();
+            let folder = at.split_once('/').map_or("(top level)", |(dir, _)| dir);
+            *folders.entry(format!("{repo}/{folder}")).or_default() += 1;
+        }
+        let folders: Vec<String> = folders.iter().map(|(f, n)| format!("{f} ({n})")).collect();
+        want.push(folders.join("\n"));
+        said.push(row[v::H_FOLDERS].clone());
+    }
+    assert!(want.contains(&"acme/api/(top level) (1)".to_string()));
+    assert!(want.contains(&"acme/api/src (2)".to_string()));
+    assert_eq!(said, want);
+}
+
 /// How problems were grouped: every area, rule, rule group and fix has as many places as its list
 /// "to do" is long, so a fix has as many as the Fix plan and its ticket say.
 #[tokio::test]
@@ -490,7 +555,7 @@ async fn the_grouping_sheet_counts_the_places_that_are_to_do() {
     let (package, entries) = the_package(&corpus);
     let grouped = sheet(&package, v::HOW_PROBLEMS_WERE_GROUPED);
     let doc = inspection(&entries);
-    let rows = listed(&doc);
+    let rows = listed(&entries);
     let mut wrong = Vec::new();
     for n in doc["tree"]["nodes"].as_array().unwrap() {
         let id = n["id"].as_str().unwrap();

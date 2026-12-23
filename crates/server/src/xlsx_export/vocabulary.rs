@@ -404,7 +404,7 @@ pub const H_DECISION_ID: &str = "Decision id";
 pub const H_SCOPE: &str = "Scope";
 pub const H_STATE: &str = "State";
 pub const H_MERGED_INTO: &str = "Merged into";
-pub const H_PLACES_COVERED: &str = "Places covered";
+pub const H_ROWS_COVERED: &str = "Rows covered";
 pub const H_INHERITED_FROM: &str = "Inherited from";
 pub const H_REASON_RECORDED: &str = "Reason recorded";
 pub const H_REVOKED: &str = "Revoked";
@@ -770,9 +770,9 @@ pub fn ticket_covers_line(is_dependency: bool, advisories: usize, places: usize)
 /// The note under the PDF's area scorecard: what it counts, and what the cover counts.
 pub fn scorecard_footnote() -> String {
     format!(
-        "Each count is the number of places with a problem in that area. A place with rules from \
-         several areas is counted in each. The cover counts {TASKS}: one thing to do, however many \
-         places it covers."
+        "Each count is the number of problems in that area. A problem with rules from several \
+         areas is counted in each. The cover counts {TASKS}: one thing to do, however many places \
+         it covers."
     )
 }
 
@@ -1887,8 +1887,8 @@ pub const GLOSSARY_ENTRIES: &[GlossaryEntry] = &[
         "Reviewer decisions",
     ),
     e(
-        "Places covered",
-        "How many places a group decision covers. Blank for a decision on one place.",
+        "Rows covered",
+        "How many source rows a group decision covers. Blank for a decision on one place.",
         "Reviewer decisions",
     ),
     e(

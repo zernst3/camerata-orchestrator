@@ -334,7 +334,7 @@ To regenerate it: `UPDATE_CLIENT_PACKAGE_DOC=1 cargo test -p camerata-server cli
 | Decision id | A code that names one recorded decision. | Reviewer decisions |
 | Scope | Whether a decision was made on one place or on a group of places. | Reviewer decisions |
 | State | What the decision was: confirmed, ignored, ruled out, merged and so on. | Reviewer decisions |
-| Places covered | How many places a group decision covers. Blank for a decision on one place. | Reviewer decisions |
+| Rows covered | How many source rows a group decision covers. Blank for a decision on one place. | Reviewer decisions |
 | Reason recorded | Yes when the reviewer wrote a reason down. | Reviewer decisions |
 | Revoked | Yes when the decision was later undone. It stays in the record. | Reviewer decisions |
 | Ruling scope | What a decision that rules a problem out or ignores it was about: This rule (only the rule it names, so other rules at the place stay open) or Whole place (nothing is wrong at the place, for any rule). Blank on any other decision and on one written before this column was filled. | Reviewer decisions |
