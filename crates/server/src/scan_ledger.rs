@@ -152,8 +152,8 @@ pub struct RuleLedgerEntry {
     /// `skip_reason` (which only ever means "why this rule did NOT run" and is cleared the
     /// moment `ran` becomes true), this field exists for a rule that DOES have a registered
     /// checker but did not get a credited deterministic verdict for THIS repo (today: a
-    /// config-gated architectural checker — `ARCH-API-DTOS-1`,
-    /// `ARCH-STRICT-LAYERING-1`, `ARCH-NO-CROSS-BOUNDARY-IMPORTS-1` — with no
+    /// config-gated architectural checker — `ARCH-STRICT-LAYERING-1`,
+    /// `ARCH-NO-CROSS-BOUNDARY-IMPORTS-1` — with no
     /// `.camerata/architecture.toml` present). Set via [`ScanLedger::note_config_gated_rule`]
     /// BEFORE the rule's `ran` fact is known (the semantic phase settles that later), so a
     /// reader of a "ran=true, Semantic tier, healthy" row still learns this was really a
@@ -3704,7 +3704,7 @@ pub const CORPUS_LOAD_FAILED_NOTE: &str =
 /// The honest [`RuleLedgerEntry::coverage_note`] text for a CI-tier rule whose registered
 /// architectural checker is CONFIG-GATED and could not produce a deterministic verdict for
 /// this repo because `.camerata/architecture.toml` is absent —
-/// `ARCH-API-DTOS-1`, `ARCH-STRICT-LAYERING-1`, `ARCH-NO-CROSS-BOUNDARY-IMPORTS-1` today. This
+/// `ARCH-STRICT-LAYERING-1`, `ARCH-NO-CROSS-BOUNDARY-IMPORTS-1` today. This
 /// is NOT the `NO_WIRED_DETECTOR_REASON` shape — a real checker exists and is registered
 /// (`camerata_checks::arch_checker::any_registered_checker_answers` confirms it); it just
 /// didn't run for THIS repo. Set via [`ScanLedger::note_config_gated_rule`] /
@@ -5236,8 +5236,7 @@ mod tests {
 
     // ── Config-gated architectural rules (the five-rule misclassification) ─────────────
     //
-    // `ARCH-API-DTOS-1`, `ARCH-STRICT-LAYERING-1` and
-    // `ARCH-NO-CROSS-BOUNDARY-IMPORTS-1` each have a REGISTERED checker
+    // `ARCH-STRICT-LAYERING-1` and `ARCH-NO-CROSS-BOUNDARY-IMPORTS-1` each have a REGISTERED checker
     // (`camerata_checks::arch_checker::any_registered_checker_answers` confirms it), but that
     // checker is config-gated and produces nothing without `.camerata/architecture.toml`. The
     // real `onboard::audit_repos` sequence for one of these on an unconfigured repo is:
@@ -5245,11 +5244,7 @@ mod tests {
     // repo), then a LATER `record_rule` call once the semantic phase settles `ran`/
     // `findings_emitted`. These tests drive exactly that two-call sequence.
 
-    const CONFIG_GATED: [&str; 3] = [
-        "ARCH-STRICT-LAYERING-1",
-        "ARCH-API-DTOS-1",
-        "ARCH-NO-CROSS-BOUNDARY-IMPORTS-1",
-    ];
+    const CONFIG_GATED: [&str; 2] = ["ARCH-STRICT-LAYERING-1", "ARCH-NO-CROSS-BOUNDARY-IMPORTS-1"];
 
     #[test]
     fn a_config_gated_rule_the_model_evaluated_is_healthy_with_an_accurate_note_never_a_no_detector_alarm(
@@ -5314,18 +5309,20 @@ mod tests {
     fn a_config_gated_rule_never_reviewed_at_all_keeps_its_ordinary_skip_reason_and_the_note_but_is_not_a_no_detector_alarm(
     ) {
         let mut ledger = ScanLedger::new();
-        ledger.note_config_gated_rule("", "ARCH-API-DTOS-1");
+        ledger.note_config_gated_rule("", "ARCH-NO-CROSS-BOUNDARY-IMPORTS-1");
         // AI review was off this run too — the ONLY possible route also didn't run.
         ledger.record_rule(
             "",
-            "ARCH-API-DTOS-1",
+            "ARCH-NO-CROSS-BOUNDARY-IMPORTS-1",
             RuleTier::Semantic,
             false,
             Some("AI/semantic review not requested this run".to_string()),
             0,
             0,
         );
-        let entry = ledger.rule("ARCH-API-DTOS-1").expect("recorded");
+        let entry = ledger
+            .rule("ARCH-NO-CROSS-BOUNDARY-IMPORTS-1")
+            .expect("recorded");
         assert!(!entry.ran);
         assert_eq!(
             entry.skip_reason.as_deref(),
@@ -5339,7 +5336,7 @@ mod tests {
         );
         let excluded = ledger.excluded_rules();
         assert_eq!(excluded.len(), 1);
-        assert_eq!(excluded[0].0, "ARCH-API-DTOS-1");
+        assert_eq!(excluded[0].0, "ARCH-NO-CROSS-BOUNDARY-IMPORTS-1");
         assert!(
             rule_disclosure("acme/app", entry).is_none(),
             "an ordinary, honestly-scoped skip is not the W1-item-4 'no wired detector' alarm, \

@@ -33,7 +33,6 @@ use camerata_server::onboard::{self, read_local_repo_files, ExtractedRepo, Selec
 
 const RULE_STRICT_LAYERING: &str = "ARCH-STRICT-LAYERING-1";
 const RULE_NO_CROSS_BOUNDARY_IMPORTS: &str = "ARCH-NO-CROSS-BOUNDARY-IMPORTS-1";
-const RULE_API_DTOS: &str = "ARCH-API-DTOS-1";
 
 /// Copy `fixture_name` (under `tests/fixtures/`) into `dest`, then turn `dest` into a real
 /// one-commit git repo — mirrors `import_boundary_checker_e2e.rs`'s own helper.
@@ -81,18 +80,14 @@ fn copy_dir_recursive(src: &Path, dest: &Path) {
 }
 
 fn selected_rules() -> Vec<SelectedRule> {
-    [
-        RULE_STRICT_LAYERING,
-        RULE_NO_CROSS_BOUNDARY_IMPORTS,
-        RULE_API_DTOS,
-    ]
-    .into_iter()
-    .map(|id| SelectedRule {
-        id: id.to_string(),
-        directive: format!("handler-no-db / strict-layering-call e2e: {id}"),
-        repos: Vec::new(),
-    })
-    .collect()
+    [RULE_STRICT_LAYERING, RULE_NO_CROSS_BOUNDARY_IMPORTS]
+        .into_iter()
+        .map(|id| SelectedRule {
+            id: id.to_string(),
+            directive: format!("handler-no-db / strict-layering-call e2e: {id}"),
+            repos: Vec::new(),
+        })
+        .collect()
 }
 
 async fn run_fixture_scan(repo_dir: &Path, repo_spec: &str) -> onboard::ScanReport {

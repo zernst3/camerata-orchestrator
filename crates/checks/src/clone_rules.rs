@@ -28,6 +28,7 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
+use crate::dead_code_checker::manifests::Packages;
 use crate::extract::clone::{detect, CloneFamily, CloneOptions, SkipReason};
 
 mod bindings;
@@ -40,6 +41,7 @@ mod judge;
 mod names;
 mod naming;
 mod primitive;
+mod separate;
 mod single_source;
 
 #[cfg(test)]
@@ -50,6 +52,7 @@ pub use facts::{
     NameSite, NamedDisagreement, RuleFacts, Site,
 };
 pub use judge::{judge_input, JudgeDisagreement, JudgeInput, JudgeMember, JudgeNameSite};
+pub(crate) use names::split_words;
 
 use context::Ctx;
 
@@ -150,6 +153,7 @@ pub fn candidates(files: &[(String, String)], armed: &HashSet<&str>) -> Candidat
         ui_files: 0,
     };
     let mut ctx = Ctx::new(files);
+    let packages = Packages::load(files);
     ctx.ui_rule_armed = rules.contains(&CloneRule::SharedPrimitive);
     if rules.contains(&CloneRule::SharedPrimitive) {
         set.index.ui_files = count_ui_files(&mut ctx, &index);
@@ -173,9 +177,11 @@ pub fn candidates(files: &[(String, String)], armed: &HashSet<&str>) -> Candidat
     for family in order {
         for rule in &rules {
             let candidate = match rule {
-                CloneRule::SingleSourceLogic => single_source::build(&mut ctx, family),
-                CloneRule::NamingOneConcept => naming::build(&mut ctx, family),
-                CloneRule::SharedPrimitive => primitive::build(&mut ctx, family),
+                CloneRule::SingleSourceLogic => single_source::build(&mut ctx, &packages, family),
+                CloneRule::NamingOneConcept => separate::within_reach(&packages, family)
+                    .and_then(|f| naming::build(&mut ctx, &f)),
+                CloneRule::SharedPrimitive => separate::without_copied_components(family)
+                    .and_then(|f| primitive::build(&mut ctx, &f)),
             };
             if let Some(candidate) = candidate {
                 built.entry(*rule).or_default().push(candidate);

@@ -19,7 +19,7 @@ use serde::{Deserialize, Serialize};
 
 /// Bump when the prompt, the closed vocabulary or the judge input shape changes in a way that
 /// should invalidate every cached verdict.
-pub const PROMPT_SCHEMA_VERSION: u32 = 2;
+pub const PROMPT_SCHEMA_VERSION: u32 = 3;
 
 /// The most verdicts one project keeps. Older ones (by `judged_at`) are dropped first, so the
 /// manifest cannot grow without bound as code changes.

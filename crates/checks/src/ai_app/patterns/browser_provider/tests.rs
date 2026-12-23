@@ -65,7 +65,7 @@ fn a_quoted_option_name_is_the_same_switch() {
 #[test]
 fn the_flag_in_a_file_that_is_not_server_only_is_caught() {
     // `src/lib/` decides nothing by itself: the switch says the client is meant for a browser.
-    let src = "export const c = new OpenAI({ apiKey: k, dangerouslyAllowBrowser: true });\n";
+    let src = "export const c = new OpenAI({ apiKey: \"acme-demo-key\", dangerouslyAllowBrowser: true });\n";
     assert_eq!(one("src/lib/acme-ai.ts", src).len(), 1);
 }
 
@@ -316,7 +316,7 @@ const CLIENT_FETCH: &str = "\"use client\";\n\
 export async function ask(q: string) {\n\
   const res = await fetch(\"https://api.anthropic.com/v1/messages\", {\n\
     method: \"POST\",\n\
-    headers: { \"x-api-key\": acmeKey, \"content-type\": \"application/json\" },\n\
+    headers: { \"x-api-key\": \"acme-demo-key\", \"content-type\": \"application/json\" },\n\
     body: JSON.stringify({ q }),\n\
   });\n\
   return res.json();\n\
@@ -635,7 +635,7 @@ fn the_page_component_after_a_typed_server_data_function_is_still_caught() {
             "{head}\
 export default function Page() {{\n\
   const ask = () => fetch(\"https://api.openai.com/v1/chat/completions\", {{\n\
-    headers: {{ Authorization: acmeKey }},\n\
+    headers: {{ Authorization: \"acme-demo-key\" }},\n\
   }});\n\
   return null;\n\
 }}\n"
@@ -666,7 +666,7 @@ export async function getStaticProps(): Promise<Props>";
 fn a_server_data_function_name_outside_pages_is_not_server_code() {
     let src = "\"use client\";\n\
 export async function getServerSideProps() {\n\
-  return fetch(\"https://api.openai.com/v1/chat/completions\", { headers: { Authorization: k } });\n\
+  return fetch(\"https://api.openai.com/v1/chat/completions\", { headers: { Authorization: \"acme-demo-key\" } });\n\
 }\n";
     let v = one("web/src/components/Ask.tsx", src);
     assert_eq!(v.len(), 1, "{v:?}");
@@ -678,7 +678,7 @@ fn the_same_fetch_in_the_page_component_of_a_pages_file_is_caught() {
     // The twin: the page component itself ships to the browser.
     let src = "export default function Page() {\n\
   const ask = () => fetch(\"https://api.openai.com/v1/chat/completions\", {\n\
-    headers: { Authorization: acmeKey },\n\
+    headers: { Authorization: \"acme-demo-key\" },\n\
   });\n\
   return null;\n\
 }\n\
@@ -693,7 +693,7 @@ export async function getServerSideProps() {\n\
     let src = "export default function Page() {\n\
   getServerSideProps();\n\
   const ask = () => fetch(\"https://api.openai.com/v1/chat/completions\", {\n\
-    headers: { Authorization: acmeKey },\n\
+    headers: { Authorization: \"acme-demo-key\" },\n\
   });\n\
   return null;\n\
 }\n";
@@ -704,7 +704,7 @@ export async function getServerSideProps() {\n\
 
 const COMPONENT_FETCH: &str = "export function Ask() {\n\
   const go = () => fetch(\"https://api.openai.com/v1/chat/completions\", {\n\
-    headers: { Authorization: acmeKey },\n\
+    headers: { Authorization: \"acme-demo-key\" },\n\
   });\n\
   return null;\n\
 }\n";
@@ -842,7 +842,7 @@ fn a_switch_in_a_vite_package_beside_an_app_router_package_is_caught() {
     // The switch is caught in any file that is not server code, so this was a Defect before
     // #786 too: it pins that reading the runtime per package keeps it one.
     let body = "import OpenAI from \"openai\";\n\
-export const client = new OpenAI({ apiKey: k, dangerouslyAllowBrowser: true });\n";
+export const client = new OpenAI({ apiKey: \"acme-demo-key\", dangerouslyAllowBrowser: true });\n";
     let v = check(&[
         (
             "site/package.json",
@@ -863,13 +863,13 @@ export const client = new OpenAI({ apiKey: k, dangerouslyAllowBrowser: true });\
 #[test]
 fn the_switch_in_a_queue_worker_is_not_caught() {
     let body = "import { Worker } from \"bullmq\";\nimport OpenAI from \"openai\";\n\
-export const client = new OpenAI({ apiKey: k, dangerouslyAllowBrowser: true });\n\
+export const client = new OpenAI({ apiKey: \"acme-demo-key\", dangerouslyAllowBrowser: true });\n\
 export const w = new Worker(\"acme\", async () => client);\n";
     let v = one("src/components/digest.ts", body);
     assert!(v.is_empty(), "{v:?}");
     // Twin: the same file without the worker is browser code by its path, and caught.
     let plain = "import OpenAI from \"openai\";\n\
-export const client = new OpenAI({ apiKey: k, dangerouslyAllowBrowser: true });\n";
+export const client = new OpenAI({ apiKey: \"acme-demo-key\", dangerouslyAllowBrowser: true });\n";
     assert_eq!(one("src/components/digest.ts", plain).len(), 1);
 }
 

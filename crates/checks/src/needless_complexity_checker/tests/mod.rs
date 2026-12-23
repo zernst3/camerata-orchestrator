@@ -1,6 +1,7 @@
 use super::*;
 
 mod optional_props;
+mod optional_props_rule_text;
 mod ternary;
 
 pub(super) fn run(pairs: &[(&str, &str)]) -> Vec<ArchViolation> {

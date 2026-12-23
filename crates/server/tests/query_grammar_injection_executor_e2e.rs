@@ -16,7 +16,9 @@
 //! FIXTURE: `tests/fixtures/query_grammar_injection_repo/`:
 //!   - `src/api/orders.ts` — three functions: `searchOrders` (the planted defect — a
 //!     request-derived `.or()` template-literal interpolation), `searchOrdersSafe` (the bound
-//!     `.eq()` twin), `searchOrdersStatic` (a static, non-interpolated `.or()` twin).
+//!     `.eq()` twin), `searchOrdersStatic` (a static, non-interpolated `.or()` twin). The file
+//!     queries with the service key, which is what makes the finding high: the rule goes by what
+//!     the added condition reaches, and Row Level Security limits nothing there.
 //!   - `supabase/migrations/0001_init.sql` — enables RLS on the SAME `orders` table with a
 //!     real, non-permissive policy (`using (auth.uid() = user_id)`) — genuine, clean RLS
 //!     coverage in this repo, present specifically so the second test below can assert the
@@ -37,7 +39,7 @@ const RULE_QUERY_GRAMMAR_INJECTION: &str = "SEC-NO-QUERY-GRAMMAR-INJECTION-1";
 /// re-derived) so a future fixture edit that shifts this line fails LOUDLY at the assertion
 /// rather than silently asserting against whatever line is current.
 const ORDERS_FILE: &str = "src/api/orders.ts";
-const ORDERS_OR_LINE: usize = 7;
+const ORDERS_OR_LINE: usize = 12;
 
 /// Copy the checked-in fixture tree into `dest`, then turn `dest` into a real one-commit git
 /// repo so `onboard::capture_audited_ref`'s shell-outs succeed — mirrors
@@ -178,7 +180,7 @@ async fn deterministic_scan_finds_the_planted_grammar_injection() {
 
     assert_eq!(
         finding.severity, "high",
-        "a query-grammar injection is an injection class at High, never medium/needs-review"
+        "a query-grammar injection that runs with the service key is high"
     );
     assert_eq!(finding.repo, repo_spec);
     assert_eq!(
@@ -191,7 +193,7 @@ async fn deterministic_scan_finds_the_planted_grammar_injection() {
     );
     assert!(
         finding.detail.contains("Row Level Security"),
-        "the fix guidance must state RLS does not contain this class: {finding:?}"
+        "the finding must say what Row Level Security does not do here: {finding:?}"
     );
 
     // ═══ Provenance: deterministic-arch tagging (the mechanism the UI badges on) ═══
@@ -228,9 +230,8 @@ async fn deterministic_scan_finds_the_planted_grammar_injection() {
 /// tests, and not just `report.findings` (the raw scan output the sibling test above already
 /// covers). ALSO the NOT-HEDGED regression: the fixture repo has a genuine, CLEAN Row Level
 /// Security setup on the very table the injection targets (`supabase/migrations/
-/// 0001_init.sql`), and the finding's severity/bucket must be unaffected by that fact — a
-/// grammar injection forges a different query before RLS is ever evaluated, so "RLS probably
-/// contains it" is never a valid reason to hold this for review.
+/// 0001_init.sql`), and the finding's severity/bucket must be unaffected by that fact, because
+/// the query runs with the service key and skips those policies.
 #[tokio::test]
 async fn grammar_injection_finding_reaches_curated_findings_high_and_not_rls_hedged() {
     let repo_spec = "e2e/query-grammar-injection-fixture".to_string();

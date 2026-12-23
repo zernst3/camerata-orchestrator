@@ -127,7 +127,7 @@ fn walk(
 }
 
 /// `arg` without the spaces and line ends around it.
-fn trimmed(view: &CodeView<'_>, arg: Range<usize>) -> Range<usize> {
+pub(super) fn trimmed(view: &CodeView<'_>, arg: Range<usize>) -> Range<usize> {
     let text = &view.code[arg.clone()];
     let start = arg.start + (text.len() - text.trim_start().len());
     let end = arg.end - (text.len() - text.trim_end().len());
@@ -145,7 +145,7 @@ fn is_shown_literal(view: &CodeView<'_>, arg: Range<usize>) -> bool {
 }
 
 /// The byte offsets of `arg` at bracket depth 0, each with its byte.
-fn top_level(view: &CodeView<'_>, arg: Range<usize>) -> Vec<(usize, u8)> {
+pub(super) fn top_level(view: &CodeView<'_>, arg: Range<usize>) -> Vec<(usize, u8)> {
     let bytes = view.code.as_bytes();
     let mut depth = 0usize;
     let mut out = Vec::new();
@@ -205,7 +205,10 @@ fn fallback(view: &CodeView<'_>, arg: Range<usize>) -> Option<(Range<usize>, Ran
 
 /// `arg` without a trailing type assertion at its top level: `x as T`, `x satisfies T` or a
 /// non-null `x!`.
-fn without_trailing_cast(view: &CodeView<'_>, arg: Range<usize>) -> Option<Range<usize>> {
+pub(super) fn without_trailing_cast(
+    view: &CodeView<'_>,
+    arg: Range<usize>,
+) -> Option<Range<usize>> {
     let code = view.code.as_str();
     if code[arg.clone()].ends_with('!') {
         return Some(arg.start..arg.end - 1);

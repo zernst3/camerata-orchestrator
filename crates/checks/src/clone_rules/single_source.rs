@@ -7,6 +7,7 @@
 
 use std::cmp::Ordering;
 
+use crate::dead_code_checker::manifests::Packages;
 use crate::extract::clone::CloneFamily;
 
 use super::compare::compare_members;
@@ -14,10 +15,15 @@ use super::composed::calls_one_shared_helper;
 use super::context::Ctx;
 use super::decision::{decision_tokens, distinct_kinds, has_decision, runs_in_a_body};
 use super::facts::{Candidate, CandidateFacts, CloneRule, RuleFacts, Site};
+use super::separate::correct_reason;
 use super::{MIN_DISTINCT_KINDS, SINGLE_SOURCE_MIN_TOKENS};
 
 /// Build the candidate for a family, or `None` when any deterministic filter rejects it.
-pub(super) fn build(ctx: &mut Ctx<'_>, family: &CloneFamily) -> Option<Candidate> {
+pub(super) fn build(
+    ctx: &mut Ctx<'_>,
+    packages: &Packages,
+    family: &CloneFamily,
+) -> Option<Candidate> {
     if family.token_len < SINGLE_SOURCE_MIN_TOKENS
         || family.distinct_files < 2
         || family.house_pattern
@@ -62,6 +68,7 @@ pub(super) fn build(ctx: &mut Ctx<'_>, family: &CloneFamily) -> Option<Candidate
             sites,
             agree: disagreements.is_empty(),
             disagreements,
+            correct_reason: correct_reason(ctx, packages, &family.members),
             rule: RuleFacts::Logic {
                 decision_tokens: decision,
                 member_decision_tokens: member_tokens,

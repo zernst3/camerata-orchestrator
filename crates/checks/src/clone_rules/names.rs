@@ -30,7 +30,7 @@ const TRAILING_NOISE: &[&str] = &["impl", "helper", "util", "utils", "fn", "func
 
 /// The words of an identifier: split on `_`, `-`, camel and Pascal boundaries (an acronym run
 /// stays together: `HTTPResponse` is `http`, `response`), lower-cased.
-pub(super) fn split_words(name: &str) -> Vec<String> {
+pub(crate) fn split_words(name: &str) -> Vec<String> {
     let chars: Vec<char> = name.chars().collect();
     let mut words: Vec<String> = Vec::new();
     let mut current = String::new();

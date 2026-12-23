@@ -498,8 +498,10 @@ mod tests {
     }
 
     /// The seam change (`ViolationGrade`) must not change any checker that existed before it:
-    /// every one still emits `Defect`. Behavioural half: real checkers over a minimal violating
-    /// fixture each. Source half, below: no pre-existing checker constructs another grade.
+    /// every one still emits `Defect` for a plain fault. Behavioural half: real checkers over a
+    /// minimal violating fixture each. Source half, below: no checker constructs another grade as
+    /// a fixed one. A checker whose rule text calls a case correct or not determined picks the
+    /// grade per case, and its own tests pin each.
     #[test]
     fn existing_checkers_still_emit_the_defect_grade() {
         let files = |pairs: &[(&str, &str)]| -> Vec<(String, String)> {
@@ -512,11 +514,17 @@ mod tests {
         let cases: Vec<Case> = vec![
             (
                 Box::new(crate::python_testing::PythonTestFileNamingChecker),
-                files(&[("tests/testfoo.py", "def check(): pass\n")]),
+                files(&[
+                    ("pytest.ini", "[pytest]\n"),
+                    ("tests/testfoo.py", "def test_foo():\n    assert True\n"),
+                ]),
             ),
             (
                 Box::new(crate::ui_dates::UtcDatesChecker),
-                files(&[("src/a.tsx", "const s = d.toLocaleDateString();\n")]),
+                files(&[(
+                    "supabase/functions/mail/index.ts",
+                    "const s = createdAt.toLocaleDateString();\n",
+                )]),
             ),
             (
                 Box::new(crate::weak_randomness_checker::WeakTokenRandomnessChecker),
@@ -551,14 +559,15 @@ mod tests {
         }
     }
 
-    /// Every `grade:` a checker constructs is `Defect`, outside the Firebase module and two
-    /// allowances: the AI browser rule may also construct `NotAssessed` (a call it cannot place,
-    /// #371), and the row level security checker one `NotAssessed` and one `Review` (a Supabase
-    /// settings file that cannot be read, so which schemas are exposed is not known, #1638).
-    /// Counts the sites so a refactor that makes the scan see nothing fails instead of passing
-    /// vacuously.
+    /// A checker answers `Defect`, or `Review` where the rule's text answers "not determined".
+    /// `NotAssessed` is left to the Firebase module and to one site each in the AI browser rule (a
+    /// call it cannot place, #371) and in the row level security checker (a Supabase settings file
+    /// that cannot be read, so which schemas are exposed is not known, #1638).
+    /// Reads every mention of the grade that is no comparison, so one that reaches the violation
+    /// through a variable is seen too. Counts the mentions of `Defect`, so that a refactor that
+    /// makes the scan see nothing fails instead of passing vacuously.
     #[test]
-    fn no_pre_existing_checker_constructs_a_non_defect_grade() {
+    fn only_the_allowed_checkers_construct_a_not_assessed_grade() {
         fn rs_files(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
             for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
                 let path = entry.path();
@@ -575,44 +584,44 @@ mod tests {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
         let mut files = Vec::new();
         rs_files(&root, &mut files);
-        let (mut defect_sites, mut not_assessed_sites, mut other) = (0usize, 0usize, Vec::new());
-        let mut settings_sites = Vec::new();
+        let (mut defect_mentions, mut not_assessed) = (0usize, Vec::new());
         for file in files {
-            // This file names the other grades in its own tests and docs.
-            if file.ends_with("arch_checker.rs") || file.ends_with("arch_check_runner.rs") {
+            // This file names the other grades in its own tests and docs, the runner in its tests.
+            // Test files compare against the grade.
+            let is_test = file
+                .file_stem()
+                .is_some_and(|s| s.to_string_lossy().ends_with("tests"))
+                || file.components().any(|c| c.as_os_str() == "tests");
+            if is_test
+                || file.ends_with("arch_checker.rs")
+                || file.ends_with("arch_check_runner.rs")
+            {
                 continue;
             }
-            let not_assessed_allowed = file.ends_with("ai_app/patterns/browser_provider.rs");
-            let settings_allowed = file.ends_with("supabase/rls_checker.rs");
             let text = std::fs::read_to_string(&file).unwrap_or_default();
-            for (i, line) in text.lines().enumerate() {
-                if let Some(rest) = line.trim().strip_prefix("grade: ViolationGrade::") {
-                    if rest.starts_with("Defect") {
-                        defect_sites += 1;
-                    } else if not_assessed_allowed && rest.starts_with("NotAssessed") {
-                        not_assessed_sites += 1;
-                    } else if settings_allowed {
-                        settings_sites.push(rest.trim_end_matches(',').to_string());
-                    } else {
-                        other.push(format!("{}:{}", file.display(), i + 1));
+            for line in text.lines().filter(|l| !l.trim_start().starts_with("//")) {
+                defect_mentions += line.matches("ViolationGrade::Defect").count();
+                for (at, _) in line.match_indices("ViolationGrade::NotAssessed") {
+                    let before = line[..at].trim_end();
+                    if !before.ends_with("==") && !before.ends_with("!=") {
+                        let name = file.strip_prefix(&root).unwrap_or(&file);
+                        not_assessed.push(name.to_string_lossy().replace('\\', "/"));
                     }
                 }
             }
         }
-        assert!(defect_sites >= 25, "scan saw only {defect_sites} sites");
-        assert_eq!(
-            not_assessed_sites, 1,
-            "the browser rule's one NotAssessed site, seen by the scan"
-        );
-        settings_sites.sort();
-        assert_eq!(
-            settings_sites,
-            ["NotAssessed", "Review"],
-            "the row level security checker's two sites for unreadable settings"
-        );
         assert!(
-            other.is_empty(),
-            "non-Defect grades outside firebase: {other:?}"
+            defect_mentions >= 25,
+            "scan saw only {defect_mentions} mentions"
+        );
+        not_assessed.sort();
+        assert_eq!(
+            not_assessed,
+            [
+                "ai_app/patterns/browser_provider.rs",
+                "supabase/rls_checker.rs"
+            ],
+            "NotAssessed grades outside firebase"
         );
     }
 
@@ -642,18 +651,14 @@ mod tests {
                 "missing {expected} from registry: {ids:?}"
             );
         }
-        // ARCH-NO-CROSS-BOUNDARY-IMPORTS-1 / ARCH-API-DTOS-1 / ARCH-STRICT-LAYERING-1
+        // ARCH-NO-CROSS-BOUNDARY-IMPORTS-1 / ARCH-STRICT-LAYERING-1
         // (`ImportBoundaryChecker` + Pass 4c's `StrictLayeringCallChecker`) and
         // `HandlerNoDbChecker` don't opt into
         // `advisory_coexisting` (they're fully deterministic once configured, per-repo), so
         // this STATIC set — which has no per-repo config awareness — still contains them. The
         // PER-REPO D3 gate lives in `config_unsatisfied_for` / `checker_rule_ids_for_repo`
         // instead (see the tests further below and each checker's own registry test).
-        for gated in [
-            "ARCH-NO-CROSS-BOUNDARY-IMPORTS-1",
-            "ARCH-API-DTOS-1",
-            "ARCH-STRICT-LAYERING-1",
-        ] {
+        for gated in ["ARCH-NO-CROSS-BOUNDARY-IMPORTS-1", "ARCH-STRICT-LAYERING-1"] {
             assert!(
                 ids.contains(gated),
                 "missing {gated} from the static registry: {ids:?}"
@@ -808,11 +813,7 @@ mod tests {
         };
         let per_repo = checker_rule_ids_for_repo(&repo);
         let static_set = all_checker_rule_ids();
-        for gated in [
-            "ARCH-NO-CROSS-BOUNDARY-IMPORTS-1",
-            "ARCH-API-DTOS-1",
-            "ARCH-STRICT-LAYERING-1",
-        ] {
+        for gated in ["ARCH-NO-CROSS-BOUNDARY-IMPORTS-1", "ARCH-STRICT-LAYERING-1"] {
             assert!(
                 static_set.contains(gated),
                 "{gated} missing from static set: {static_set:?}"
@@ -878,15 +879,14 @@ allowed_in = ["repositories"]
     // ── `any_registered_checker_answers` / `ledger_detector_rule_ids_for_repo` ──────────
     //
     // The corpus ids a real scan misclassified as "no wired detector" even though each
-    // has a registered checker: `ARCH-API-DTOS-1`,
+    // has a registered checker:
     // `ARCH-STRICT-LAYERING-1`, `ARCH-NO-CROSS-BOUNDARY-IMPORTS-1` (all config-gated — their
     // checkers answer nothing without `.camerata/architecture.toml`) and
     // `ARCH-RESOURCE-LIFECYCLE-1` (not config-gated at all — its checker always runs; it was
     // excluded from ledger credit only because the ledger reused the wrong set).
 
-    const REAL_DETECTOR_RULES: [&str; 4] = [
+    const REAL_DETECTOR_RULES: [&str; 3] = [
         "ARCH-STRICT-LAYERING-1",
-        "ARCH-API-DTOS-1",
         "ARCH-NO-CROSS-BOUNDARY-IMPORTS-1",
         "ARCH-RESOURCE-LIFECYCLE-1",
     ];
@@ -925,11 +925,7 @@ allowed_in = ["repositories"]
             highlight_budget: crate::extract::highlight_budget::HighlightBudget::unhurried(),
         };
         let ledger_ids = ledger_detector_rule_ids_for_repo(&repo);
-        for gated in [
-            "ARCH-NO-CROSS-BOUNDARY-IMPORTS-1",
-            "ARCH-API-DTOS-1",
-            "ARCH-STRICT-LAYERING-1",
-        ] {
+        for gated in ["ARCH-NO-CROSS-BOUNDARY-IMPORTS-1", "ARCH-STRICT-LAYERING-1"] {
             assert!(
                 !ledger_ids.contains(gated),
                 "{gated} is genuinely config-gated (checker emits nothing without config) — \

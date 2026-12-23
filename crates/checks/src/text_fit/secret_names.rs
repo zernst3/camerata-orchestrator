@@ -2,12 +2,13 @@
 //!
 //! Those checks look at names only: any text beside a name with `password`, `token` or `secret`
 //! in it. The text of the rule calls labels, form field names, addresses, module paths,
-//! references and placeholders correct. A row is dropped only when BOTH the name and the value
-//! say so; a value with the look of a real secret always keeps its row.
+//! references and placeholders correct. Only the value can show that: a name that speaks of a
+//! label or of a public key leaves the row to a reader, and a value with the look of a real secret
+//! always keeps its row.
 
 use tree_sitter::Node;
 
-use super::{collect, first_line, last_line, last_part, FileText, Fit};
+use super::{collect, first_line, last_line, last_part, words, FileText, Fit};
 
 /// One text the file gives to a credential name.
 struct Pair {
@@ -20,17 +21,10 @@ pub(super) fn fit(file: &FileText, line: usize) -> Fit {
         return Fit::Fault;
     };
     let pairs = pairs_on(file, tree.root_node(), line);
-    let judged = judge_line(file, line, &pairs);
+    let judged = judge_line(file.line_text(line), &pairs);
     if file.is_test() && !matches!(judged, Fit::Correct(_)) && !pairs.is_empty() {
-        // An invented value in a test is correct; one that looks issued may be a real key.
-        return if pairs
-            .iter()
-            .any(|p| looks_issued(&p.value) || carries_a_login(&p.value))
-        {
-            Fit::Unclear("a value in a test; whether it is a working key is not shown")
-        } else {
-            Fit::Correct("it is an invented value in a test")
-        };
+        // The text calls an invented value correct; nothing here shows that it is one.
+        return Fit::Unclear("a value in a test; whether it is a working key is not shown");
     }
     judged
 }
@@ -42,27 +36,53 @@ pub(super) fn floor_fit(file: &FileText, line: usize) -> Fit {
     let Some(tree) = &file.tree else {
         return Fit::Fault;
     };
-    let pairs = pairs_on(file, tree.root_node(), line);
-    judge_line(file, line, &pairs)
+    let mut pairs = pairs_on(file, tree.root_node(), line);
+    let text = file.line_text(line);
+    let header = text.contains("-----BEGIN") && text.contains("PRIVATE KEY");
+    // An AWS key id and a PEM header are found here, too. What they are worth is said by the rule
+    // that is about them; everything else on the line is judged as usual.
+    let key_ids: Vec<&str> = text
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|run| run.len() == 20 && (run.starts_with("AKIA") || run.starts_with("ASIA")))
+        .collect();
+    let own_rule = if header {
+        super::files::private_key(file)
+    } else if !key_ids.is_empty() {
+        super::files::vendor_token(file, line)
+    } else {
+        return judge_line(text, &pairs);
+    };
+    pairs.retain(|p| !p.value.starts_with("-----BEGIN") && !key_ids.contains(&p.value.as_str()));
+    let rest = key_ids
+        .iter()
+        .fold(text.to_string(), |rest, id| rest.replace(id, " "));
+    if pairs.is_empty() && !holds_another_value(&rest) {
+        own_rule
+    } else {
+        own_rule.or_worse(judge_line(&rest, &pairs))
+    }
 }
 
 /// The heaviest pair decides, unless something else on the line could be the value the check
 /// means: an argument of a call, a part of a template.
-fn judge_line(file: &FileText, line: usize, pairs: &[Pair]) -> Fit {
-    let mut rest = file.line_text(line).to_string();
+fn judge_line(line: &str, pairs: &[Pair]) -> Fit {
+    let mut rest = line.to_string();
     for pair in pairs {
         if !pair.value.is_empty() {
             rest = rest.replace(&pair.value, " ");
         }
     }
-    let other_value = looks_issued(&rest)
-        || rest
-            .split(|c: char| !c.is_ascii_alphanumeric())
-            .any(|run| run.len() >= 24);
-    if other_value {
+    if holds_another_value(&rest) {
         return Fit::Fault;
     }
     Fit::heaviest(pairs.iter().map(judge)).unwrap_or(Fit::Fault)
+}
+
+fn holds_another_value(rest: &str) -> bool {
+    looks_issued(rest)
+        || rest
+            .split(|c: char| !c.is_ascii_alphanumeric())
+            .any(|run| run.len() >= 24)
 }
 
 /// Every `name = "value"`, `name="value"`, `"name": "value"`, `x["name"] = "value"` and
@@ -158,36 +178,103 @@ fn names_a_credential(name: &str) -> bool {
 
 fn judge(pair: &Pair) -> Fit {
     let value = pair.value.trim();
-    if !value.chars().any(char::is_alphanumeric) {
+    if value.len() <= 3 && !value.chars().any(char::is_alphanumeric) {
         // Empty, or punctuation only (a parser's token).
         return Fit::Correct("the value is empty or punctuation");
     }
-    if is_public_by_design(&pair.name, value) {
+    if is_public_by_design(value) {
         return Fit::Correct("the value is public by design");
+    }
+    if has_public_name(&pair.name, value) {
+        return Fit::Unclear("the name says that the value is public; the value does not show it");
     }
     if looks_issued(value) || carries_a_login(value) {
         return Fit::Fault;
     }
-    if is_reference(value) || is_blank_to_fill(value) {
+    if is_reference(value) || is_placeholder(value) {
         return Fit::Correct("the value is a reference or a blank to fill in");
     }
     if names_something_else(&pair.name) && is_label(value) {
-        return Fit::Correct("the name and the value are a label");
+        return if is_public_page(value) {
+            Fit::Correct("the value is the address of a public page")
+        } else {
+            Fit::Unclear("the name and the value read like a label")
+        };
     }
     if value.eq_ignore_ascii_case("changeme") || value.starts_with("django-insecure-") {
         return Fit::Unclear(
             "a value for development; whether the live app replaces it is not shown",
         );
     }
-    if is_compound_label(value) {
+    if is_compound_label(value) && !names_the_secret_itself(&pair.name) {
         return Fit::Unclear("the value reads like a label and not like a secret");
     }
     Fit::Fault
 }
 
-/// A value made to be seen: an OAuth client id, a captcha site key, a publishable key. The name
-/// has to END in it, and a value with a vendor's mark for a secret is none.
-fn is_public_by_design(name: &str, value: &str) -> bool {
+/// A value made to be seen, known by the mark its vendor gives it. The value is that one key and
+/// nothing beside it.
+fn is_public_by_design(value: &str) -> bool {
+    let is_one = value
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.'));
+    is_one
+        && (["pk_live_", "pk_test_", "phc_", "sb_publishable_"]
+            .iter()
+            .any(|m| value.starts_with(m))
+            || value.ends_with(".apps.googleusercontent.com"))
+        || is_sentry_address(value)
+}
+
+/// `https://<public key>@o1.ingest.sentry.io/2`: the key only sends events in. The older form
+/// with a second key behind a colon holds a secret.
+fn is_sentry_address(value: &str) -> bool {
+    value
+        .strip_prefix("https://")
+        .and_then(|rest| rest.split_once('@'))
+        .and_then(|(key, rest)| Some((key, rest.split_once('/')?)))
+        .is_some_and(|(key, (host, project))| {
+            key.chars().all(|c| c.is_ascii_alphanumeric())
+                && host.ends_with(".sentry.io")
+                && project.chars().all(|c| c.is_ascii_digit())
+        })
+}
+
+/// An address of which every part is known: a host, and a path of the usual words. In any other
+/// path a word could be the key that opens it.
+fn is_public_page(value: &str) -> bool {
+    const USUAL: &[&str] = &[
+        "api",
+        "auth",
+        "authorize",
+        "connect",
+        "graphql",
+        "login",
+        "oauth",
+        "oauth2",
+        "openid",
+        "token",
+        "userinfo",
+        "v1",
+        "v2",
+        "v3",
+    ];
+    let Some((scheme, rest)) = value.split_once("://") else {
+        return false;
+    };
+    let mut parts = rest.split('/');
+    let host = parts.next().unwrap_or("");
+    scheme.chars().all(|c| c.is_ascii_alphanumeric())
+        && !host.is_empty()
+        && host
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | ':'))
+        && parts.all(|p| p.is_empty() || USUAL.contains(&p))
+}
+
+/// An OAuth client id, a captcha site key, a publishable key by its name. The name has to END in
+/// it and to say nothing of a secret, and a value with a vendor's mark for a secret is none.
+fn has_public_name(name: &str, value: &str) -> bool {
     const PUBLIC_NAMES: &[&str] = &[
         "clientid",
         "sitekey",
@@ -196,6 +283,7 @@ fn is_public_by_design(name: &str, value: &str) -> bool {
         "anonkey",
         "projecttoken",
     ];
+    // A signed token says itself what it is for: only a reader of its role can call it public.
     const SECRET_MARKS: &[&str] = &[
         "sk_",
         "sk-",
@@ -205,27 +293,42 @@ fn is_public_by_design(name: &str, value: &str) -> bool {
         "gh",
         "xox",
         "AKIA",
+        "eyJ",
     ];
-    if SECRET_MARKS.iter().any(|m| value.starts_with(m)) {
-        return false;
-    }
-    let plain: String = name
-        .chars()
+    let plain = plain(name);
+    PUBLIC_NAMES.iter().any(|n| plain.ends_with(n))
+        && !["secret", "password", "private"]
+            .iter()
+            .any(|w| plain.contains(w))
+        && !SECRET_MARKS.iter().any(|m| value.starts_with(m))
+}
+
+fn plain(name: &str) -> String {
+    name.chars()
         .filter(char::is_ascii_alphanumeric)
         .collect::<String>()
-        .to_ascii_lowercase();
-    // A signed token says itself what it is for: only a reader of its role can call it public.
-    let signed = value.starts_with("eyJ");
-    ["pk_live_", "pk_test_", "phc_", "sb_publishable_"]
-        .iter()
-        .any(|m| value.starts_with(m))
-        // A Sentry address: its key only sends events in.
-        || (value.starts_with("https://") && value.contains(".sentry.io/"))
-        || (!signed && PUBLIC_NAMES.iter().any(|n| plain.ends_with(n)))
+        .to_ascii_lowercase()
+}
+
+/// `jwtSecret`, `DB_PASSWORD`, `SECRET_KEY`: what stands there is the secret, whatever it reads
+/// like.
+fn names_the_secret_itself(name: &str) -> bool {
+    let plain = plain(name);
+    [
+        "secret",
+        "password",
+        "passwd",
+        "pwd",
+        "secretkey",
+        "signingkey",
+        "jwtkey",
+    ]
+    .iter()
+    .any(|w| plain.ends_with(w))
 }
 
 /// A long run of letters and digits mixed, the way a generated key or token looks.
-pub(super) fn looks_issued(value: &str) -> bool {
+fn looks_issued(value: &str) -> bool {
     value
         .split(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '+' | '=')))
         .any(|run| {
@@ -257,56 +360,26 @@ fn carries_a_login(value: &str) -> bool {
 
 /// A place where the secret is kept: a manager's entry, a mounted file, an environment variable.
 fn is_reference(value: &str) -> bool {
-    if value.contains(char::is_whitespace) {
-        return value.starts_with("{{") && value.ends_with("}}");
-    }
     const KEPT_IN: &[&str] = &[
         "arn:aws:secretsmanager:",
         "arn:aws:ssm:",
         "op://",
-        "vault:",
         "secret://",
         "keyvault:",
         "/run/secrets/",
         "/var/run/secrets/",
-        "/etc/",
-        "/mnt/",
     ];
-    let variable = value
-        .strip_prefix("${")
-        .and_then(|v| v.strip_suffix('}'))
-        .or_else(|| value.strip_prefix('$'));
-    KEPT_IN.iter().any(|p| value.starts_with(p))
-        || (value.starts_with("projects/") && value.contains("/secrets/"))
-        || (value.starts_with("{{") && value.ends_with("}}"))
+    let variable = value.strip_prefix("${").and_then(|v| v.strip_suffix('}'));
+    let is_path = value
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '/' | '.' | '-' | '_' | ':'));
+    is_path && KEPT_IN.iter().any(|p| value.starts_with(p))
+        || (is_path && value.starts_with("projects/") && value.contains("/secrets/"))
         || variable.is_some_and(|v| {
             v.starts_with(|c: char| c.is_ascii_uppercase())
                 && v.chars()
                     .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_')
         })
-}
-
-/// `<your-token>`, `your-api-key`, `xxxx`, `****`.
-fn is_blank_to_fill(value: &str) -> bool {
-    let lower = value.to_ascii_lowercase();
-    let only = |c: char| value.len() >= 3 && lower.chars().all(|v| v == c);
-    let wordy = !lower.chars().any(|c| c.is_ascii_digit());
-    only('x')
-        || only('*')
-        || (lower.starts_with('<') && lower.ends_with('>'))
-        || (wordy
-            && [
-                "your-",
-                "your_",
-                "your ",
-                "insert-",
-                "insert ",
-                "enter your",
-                "replace-",
-                "replace_",
-            ]
-            .iter()
-            .any(|p| lower.starts_with(p)))
 }
 
 /// The name says that the value is about a secret and is not one: `TOKEN_URL`,
@@ -391,8 +464,12 @@ fn names_something_else(name: &str) -> bool {
     camel.len() < name.len() && ABOUT.contains(&camel.to_ascii_lowercase().as_str())
 }
 
-/// Words, an address, a path or a pattern: nothing with the look of a chosen password.
+/// Words, an address, a path or a pattern: nothing with the look of a chosen password. One long
+/// word may be several without their blanks.
 fn is_label(value: &str) -> bool {
+    if value.len() >= 12 && value.chars().all(|c| c.is_ascii_alphabetic()) {
+        return false;
+    }
     let digits = value.chars().filter(char::is_ascii_digit).count();
     let is_address = value.contains("://") || value.starts_with('/');
     let odd = value.contains(['!', '@', '#', '~', '&']);
@@ -409,4 +486,40 @@ fn is_compound_label(value: &str) -> bool {
             .iter()
             .all(|p| !p.is_empty() && p.chars().all(|c| c.is_ascii_alphabetic()))
         && names_a_credential(value)
+}
+
+/// A blank to fill in: `your-api-key-here`, `<token>`, `sk_live_...`, `****`. Every word of it is
+/// one that names what belongs there; `your-company-rocks` could be the real one.
+pub(super) fn is_placeholder(value: &str) -> bool {
+    const BLANK_WORDS: &[&str] = &[
+        "your", "my", "the", "a", "insert", "enter", "replace", "with", "me", "here", "api",
+        "access", "app", "auth", "client", "service", "role", "jwt", "db", "database", "project",
+        "key", "token", "secret", "password", "id", "url", "name", "user", "username", "value",
+    ];
+    let lower = value.to_ascii_lowercase();
+    let is_blank = |text: &str| {
+        text.chars()
+            .all(|c| c.is_ascii_alphabetic() || matches!(c, '-' | '_' | ' '))
+            && !words(text).is_empty()
+            && text
+                .split(['-', '_', ' '])
+                .all(|w| BLANK_WORDS.contains(&w))
+    };
+    let framed = [('<', '>'), ('[', ']')].iter().any(|(open, close)| {
+        lower
+            .strip_prefix(*open)
+            .and_then(|v| v.strip_suffix(*close))
+            .is_some_and(is_blank)
+    });
+    let starts = ["your", "insert", "enter", "replace"]
+        .iter()
+        .any(|w| lower.starts_with(w))
+        && lower.contains(['-', '_', ' ']);
+    framed
+        || (starts && is_blank(&lower))
+        || lower.strip_suffix("...").is_some_and(|start| {
+            start.is_empty() || start.len() <= 12 && start.ends_with(['_', '-'])
+        })
+        || (lower.len() >= 3 && lower.chars().all(|c| matches!(c, 'x' | '*' | '-' | '.')))
+        || matches!(lower.as_str(), "placeholder" | "todo" | "none" | "null")
 }

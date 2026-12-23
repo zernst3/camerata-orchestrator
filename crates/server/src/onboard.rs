@@ -3548,7 +3548,7 @@ pub async fn audit_repos_with_llm_controlled(
                             // this id. A rule a REAL checker answers but that didn't produce a
                             // credited verdict for THIS repo (config-gated,
                             // `.camerata/architecture.toml` absent — `ARCH-STRICT-LAYERING-1`,
-                            // `ARCH-API-DTOS-1`, `ARCH-NO-CROSS-BOUNDARY-IMPORTS-1` today) must NOT silently read
+                            // `ARCH-NO-CROSS-BOUNDARY-IMPORTS-1` today) must NOT silently read
                             // the same as an ordinary prose-only rule once the semantic phase
                             // records it `ran=true` — queue the honest disclosure now, before
                             // that later recording settles `ran`, so it lands on whichever entry

@@ -103,13 +103,14 @@ fn ruff_rows_on_correct_code_are_left_out_or_held_and_the_fault_stays() {
         ],
     );
     let rows = parse_ruff_json("me/app", &json).unwrap();
-    // Hints and handlers may go; the two security rows on correct code are held.
+    // Hints and handlers may go. The address of a public page is held as correct; a statement of
+    // fixed parts is asserted, because nothing shows what is put into its text later.
     assert_eq!(
         fitted(dir.path(), rows),
         [
             ("S105".to_string(), 7, true),
             ("S105".to_string(), 8, false),
-            ("S608".to_string(), 9, true),
+            ("S608".to_string(), 9, false),
         ]
     );
 }
@@ -185,13 +186,13 @@ fn semgrep_rows_on_correct_code_are_held_and_the_traced_fault_stays() {
         LeftOut::default(),
         "a security row is never left out"
     );
-    assert!(kept[0]
-        .detail
-        .contains("the rule text calls this correct because every part of the command is fixed"));
+    assert!(kept[0].detail.contains(
+        "the rule text calls this correct because every part of the command and its options is fixed"
+    ));
     let kept: Vec<(usize, bool)> = kept.iter().map(|f| (f.line, f.needs_review)).collect();
     assert_eq!(
         kept,
-        [(1, true), (2, true), (3, false), (3, true), (4, true)]
+        [(1, true), (2, false), (3, false), (3, true), (4, true)]
     );
 }
 

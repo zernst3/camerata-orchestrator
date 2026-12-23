@@ -11,7 +11,7 @@ use crate::extract::highlight_budget::HighlightBudget;
 
 /// Browser code that switches an SDK client on for the browser: a Defect when it is read.
 const SWITCH: &str = "import OpenAI from \"openai\";\n\
-export const client = new OpenAI({ dangerouslyAllowBrowser: true });\n";
+export const client = new OpenAI({ apiKey: \"acme-demo-key\", dangerouslyAllowBrowser: true });\n";
 
 const PATH: &str = "web/src/components/ChatBox.tsx";
 

@@ -29,12 +29,12 @@
 //!    paired with at least one NON-LITERAL argument, OR a top-level `||` concatenation chain
 //!    with at least one non-literal segment.
 //!
-//! For the second form this does NOT attempt to prove the non-literal operand is actually
-//! request-derived, nor does it require it to textually match one of the function's declared
-//! parameter names. ANY expression that is neither fixed text nor quoted and flows into the
-//! executed string through one of these two channels is flagged. A hand-rolled local variable
-//! that looks "internal" today can become caller-derived after the next refactor, and the fix is
-//! the same either way.
+//! For the second form ANY expression that is neither fixed text nor quoted and flows into the
+//! executed string through one of these two channels is reported. It is a defect when it carries a
+//! parameter, a new row or something of the request, directly or through local variables. A reviewer
+//! decides where the code does not show the origin (a table, a function without arguments), and
+//! where it shows that nobody outside chose the text: a value compared with a fixed list before, or
+//! a name PostgreSQL supplies ([`super::fixed_values`]).
 //!
 //! # SQL the caller sends
 //!
@@ -66,6 +66,7 @@
 //!   or time, `regclass` and its relatives), and a value cast to such a type. See
 //!   [`super::harmless_types`]. Once its text is changed it counts again.
 //! - A local variable of which every assignment is built from fixed text and quoted values alone.
+//! - A `CASE` that chooses between such texts.
 //! - A fully static query string with no interpolation at all.
 //! - `format()`/`||` where every operand is a literal (a text in any of PostgreSQL's quoting forms,
 //!   `$tag$...$tag$` and `E'...'` included, a number or `NULL`) carries no runtime-determined
@@ -117,15 +118,14 @@
 //!
 //! Only DOLLAR-QUOTED function bodies (`AS $$ ... $$` / `AS $tag$ ... $tag$`) are parsed — a
 //! function body supplied as an ordinary single-quoted string (rare for plpgsql, since the
-//! body would need to double every embedded quote) is not inspected. No positional mapping
-//! between a `format()` call's `%s` occurrences and its argument list — ANY non-literal
-//! argument alongside ANY `%s` in the template is flagged, even if that particular argument's
-//! position corresponds to a `%L`/`%I` placeholder instead.
+//! body would need to double every embedded quote) is not inspected.
 
+use super::caller_check::held;
 use super::function_access::{
-    functions_of, input_parameters, Parameter, Reach, FUNCTION_RULE_GLOBS,
+    functions_of, input_parameters, without_repeats, Parameter, Reach, UndoFiles,
+    FUNCTION_RULE_GLOBS,
 };
-use super::query_text::{query_expression, Names};
+use super::query_text::{query_expression, Names, Origin};
 use super::splitter::{parse_dollar_tag, SqlStatement};
 use super::sql_quotes::{closing_paren, quoted_end, strip_sql_comments};
 use crate::arch_checker::{
@@ -150,26 +150,34 @@ impl ArchChecker for DynamicSqlExecInjectionChecker {
     }
 
     fn check(&self, repo: &RepoView<'_>) -> Vec<ArchViolation> {
-        functions_of(repo, parse_create_function_candidate)
-            .iter()
-            .filter_map(|(f, facts)| {
-                let hit = unsafe_dynamic_exec(&f.body, &f.params)?;
-                let severity = if facts.reach == Reach::No {
-                    SEVERITY_HIGH
-                } else {
-                    SEVERITY_CRITICAL
-                };
-                Some(ArchViolation {
-                    grade: ViolationGrade::Defect,
-                    rule_id: RULE_DYNAMIC_SQL_EXEC_INJECTION.to_string(),
-                    file: f.file.clone(),
-                    line: f.line,
-                    object: Some(format!("{}.{}", f.schema, f.name)),
-                    severity,
-                    message: message_for(f, &hit, facts.reach),
-                })
-            })
-            .collect()
+        let functions = functions_of(repo, parse_create_function_candidate, UndoFiles::Skip);
+        let found = functions.iter().filter_map(|(f, facts)| {
+            let hit = unsafe_dynamic_exec(&f.body, &f.params)?;
+            let severity = if facts.reach == Reach::No {
+                SEVERITY_HIGH
+            } else {
+                SEVERITY_CRITICAL
+            };
+            let held = facts.side.as_ref().map(|why| held(why));
+            let v = ArchViolation {
+                grade: match hit {
+                    _ if held.is_some() => ViolationGrade::Review,
+                    Hit::Unquoted(_, Origin::Fixed(_) | Origin::Unknown) => ViolationGrade::Review,
+                    _ => ViolationGrade::Defect,
+                },
+                rule_id: RULE_DYNAMIC_SQL_EXEC_INJECTION.to_string(),
+                file: f.file.clone(),
+                line: f.line,
+                object: Some(format!("{}.{}", f.schema, f.name)),
+                severity,
+                message: match held {
+                    Some(held) => format!("{held} {}", message_for(f, &hit, facts.reach)),
+                    None => message_for(f, &hit, facts.reach),
+                },
+            };
+            Some((facts.side.is_some(), v))
+        });
+        without_repeats(found.collect())
     }
 }
 
@@ -192,7 +200,7 @@ enum Hit {
     /// The whole statement is what the caller sends.
     CallerSql,
     /// A value is put into the statement without quotes, by this mechanism.
-    Unquoted(String),
+    Unquoted(String, Origin),
 }
 
 fn message_for(f: &CandidateFunction, hit: &Hit, reach: Reach) -> String {
@@ -218,16 +226,31 @@ fn message_for(f: &CandidateFunction, hit: &Hit, reach: Reach) -> String {
              the values that job needs. Quoting the parameter does not help, because the \
              parameter is the statement. {settled}"
         ),
-        Hit::Unquoted(mechanism) => format!(
+        Hit::Unquoted(mechanism, Origin::Fixed(reason)) => format!(
+            "One of your database functions ({name}) runs a dynamically-assembled query string \
+             via `EXECUTE` built with {mechanism}. The rule text calls this correct because \
+             {reason}. Check that nothing else can get into the statement.{reach} Otherwise it is \
+             SQL injection (CWE-89). {place} {settled}"
+        ),
+        Hit::Unquoted(mechanism, Origin::Unknown) => format!(
+            "One of your database functions ({name}) runs a dynamically-assembled query string \
+             via `EXECUTE` built with {mechanism}, and one value in it is not quoted.{reach} The \
+             function itself does not show where that value comes from. If someone outside can set it, for \
+             example through a table that users fill, this is SQL injection (CWE-89). If the \
+             function writes the text itself or PostgreSQL supplies the name, it is no fault. \
+             {place} Quoting it settles the question: `%I` or `quote_ident` for a name, `%L` or \
+             `quote_literal` for a value, or a bound `USING` argument. {settled}"
+        ),
+        Hit::Unquoted(mechanism, Origin::Outside) => format!(
             "One of your database functions ({name}) runs a dynamically-assembled query string \
              via `EXECUTE` built with {mechanism} rather than an escaping/bound channel.{reach} \
              This is SQL injection (CWE-89): an attacker-controlled value flowing into this \
              expression can terminate the intended query and append arbitrary SQL, exactly as \
              string-concatenated SQL in application code does. {place} Fix: use `format()`'s \
-             escaping placeholders (`%I` to quote an identifier such as a table or column name, \
-             `%L` to quote a literal value) instead of `%s`, wrap the value in `quote_ident` or \
-             `quote_literal`, or pass it as a bound `USING` argument to `EXECUTE` instead of \
-             concatenating it into the string. {settled}"
+             escaping placeholders (`%I` for the name of a table or column, `%L` for a value) \
+             instead of `%s`, wrap a name in `quote_ident` and a value in `quote_literal`, compare \
+             a word such as `asc` with a fixed list first, or pass a value as a bound `USING` \
+             argument to `EXECUTE` instead of concatenating it into the string. {settled}"
         ),
     }
 }
@@ -486,7 +509,7 @@ fn unsafe_dynamic_exec(body: &str, params: &[Parameter]) -> Option<Hit> {
     // Variable name -> current classification (`None` once reassigned to something safe).
     let mut var_state: std::collections::HashMap<String, Option<&'static str>> =
         std::collections::HashMap::new();
-    let mut first_unquoted = None;
+    let mut worst: Option<(String, Origin)> = None;
 
     let mut pos = 0usize;
     while pos < lower.len() {
@@ -507,16 +530,25 @@ fn unsafe_dynamic_exec(body: &str, params: &[Parameter]) -> Option<Hit> {
             // SQL the caller sends is the graver of the two, so it is what the finding names
             // even when an unquoted value comes first in the body.
             if names.is_caller_sql(expr) {
-                return Some(Hit::CallerSql);
+                match names.origin(expr) {
+                    Origin::Fixed(_) => {}
+                    _ => return Some(Hit::CallerSql),
+                }
             }
             let inline = classify_expr(expr, &names).map(ToString::to_string);
-            let hit = inline.or_else(|| {
+            let whole = names.is_caller_sql(expr).then(|| "a parameter".to_string());
+            let hit = inline.or(whole).or_else(|| {
                 let state = var_state.get(&expr.to_lowercase()).copied().flatten()?;
                 Some(format!(
                     "{state}, assigned to a local variable before being EXECUTEd"
                 ))
             });
-            first_unquoted = first_unquoted.or(hit);
+            let origin = names.origin(expr);
+            if let Some(mechanism) = hit {
+                if worst.as_ref().is_none_or(|(_, known)| *known < origin) {
+                    worst = Some((mechanism, origin));
+                }
+            }
             // What follows the query (`LOOP` and the first statement of its body) is read too.
             pos = expr_start + expr.chars().count();
             continue;
@@ -535,7 +567,7 @@ fn unsafe_dynamic_exec(body: &str, params: &[Parameter]) -> Option<Hit> {
 
         pos = after_ident;
     }
-    first_unquoted.map(Hit::Unquoted)
+    worst.map(|(mechanism, origin)| Hit::Unquoted(mechanism, origin))
 }
 
 #[cfg(test)]

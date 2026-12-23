@@ -36,33 +36,21 @@ fn python_module_with_no_importer_and_no_mention_is_flagged() {
 }
 
 #[test]
-fn file_reachable_only_through_dead_files_is_listed_with_its_importer() {
+fn file_reachable_only_through_dead_files_is_reported_with_them() {
     let f = files(vec![
         ("src/app.ts", "export {};\n"),
         ("src/legacy.ts", "import './legacy-helper';\n"),
         ("src/legacy-helper.ts", "export const h = 1;\n"),
     ]);
     let vs = run(&f);
-    let got: Vec<&str> = vs.iter().map(|v| v.file.as_str()).collect();
-    assert_eq!(got, ["src/legacy-helper.ts", "src/legacy.ts"], "{vs:#?}");
-    let helper = &vs[0];
-    assert!(
-        helper.message.contains("imported only by"),
-        "{}",
-        helper.message
-    );
-    assert!(
-        helper.message.contains("src/legacy.ts"),
-        "{}",
-        helper.message
-    );
-    assert!(
-        helper.message.contains("itself unreachable"),
-        "{}",
-        helper.message
-    );
-    // The importer has no importer and nothing mentions it: the plain form.
-    assert!(vs[1].message.contains("nowhere else"), "{}", vs[1].message);
+    assert_eq!(vs.len(), 1, "{vs:#?}");
+    assert_eq!(vs[0].file, "src/legacy.ts", "the one nothing imports");
+    for needle in [
+        "imported only by each other",
+        "`src/legacy.ts`, `src/legacy-helper.ts`",
+    ] {
+        assert!(vs[0].message.contains(needle), "{}", vs[0].message);
+    }
 }
 
 #[test]
@@ -566,16 +554,15 @@ fn twin_star_re_export_chain_keeps_origin_live() {
 }
 
 #[test]
-fn twin_two_way_dead_cycle_is_reported_once_each_without_looping() {
+fn a_two_way_dead_cycle_is_one_finding_without_looping() {
     let f = files(vec![
         ("src/app.ts", "export {};\n"),
         ("src/alpha.ts", "import './bravo';\n"),
         ("src/bravo.ts", "import './alpha';\n"),
     ]);
     let vs = run(&f);
-    // Two dead files sharing one folder with the live `app.ts`: two per-file findings.
     let got: Vec<&str> = vs.iter().map(|v| v.file.as_str()).collect();
-    assert_eq!(got, ["src/alpha.ts", "src/bravo.ts"], "{vs:#?}");
+    assert_eq!(got, ["src/alpha.ts"], "{vs:#?}");
     assert!(
         vs[0].message.contains("imported only by"),
         "{}",

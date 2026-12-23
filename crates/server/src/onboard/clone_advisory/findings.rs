@@ -162,6 +162,31 @@ fn logic_detail(c: &Candidate, concept: &str) -> String {
     }
 }
 
+/// The detail of copies that the rule text calls correct for `reason`: what was found and the
+/// reason, with no fix.
+fn correct_logic_detail(c: &Candidate, concept: &str, reason: &str) -> String {
+    let sites: Vec<String> = c.facts.sites.iter().map(site_ref).collect();
+    let appears = if concept.is_empty() {
+        String::new()
+    } else {
+        format!(", which appears to be {concept}")
+    };
+    let state = if c.facts.agree {
+        "The copies currently agree.".to_string()
+    } else {
+        format!(
+            "The copies differ: {}.",
+            disagreement_clause(&c.facts.disagreements)
+        )
+    };
+    format!(
+        "{} are the same {}-token block apart from variable names{appears}. The rule text calls \
+         this correct because {reason}. {state} Verify that every copy decides what it should.",
+        join_and(&sites),
+        c.facts.token_len
+    )
+}
+
 /// Whether the copies differ in an operator, a number or a property inside a decision test.
 fn decision_differs(c: &Candidate) -> bool {
     c.facts.disagreements.iter().any(|d| d.decision)
@@ -299,7 +324,9 @@ pub fn confirmed_findings(
     // property). Other differences (a string, a template name, an action type, a callee) are
     // named in the detail and do not raise the severity.
     let severity = match c.rule {
-        CloneRule::SingleSourceLogic if decision_differs(c) => "high",
+        CloneRule::SingleSourceLogic if decision_differs(c) && c.facts.correct_reason.is_none() => {
+            "high"
+        }
         CloneRule::SingleSourceLogic => "medium",
         CloneRule::NamingOneConcept | CloneRule::SharedPrimitive => "low",
     };
@@ -310,8 +337,14 @@ pub fn confirmed_findings(
     } else {
         format!("the {concept}")
     };
+    // A decision may be a price or a permission, so copies the text calls correct are held for a
+    // person instead of dropped.
+    let held = c.facts.correct_reason.is_some();
     let detail = match c.rule {
-        CloneRule::SingleSourceLogic => logic_detail(c, &concept_with_article),
+        CloneRule::SingleSourceLogic => match c.facts.correct_reason {
+            Some(reason) => correct_logic_detail(c, &concept_with_article, reason),
+            None => logic_detail(c, &concept_with_article),
+        },
         CloneRule::NamingOneConcept => naming_detail(c),
         CloneRule::SharedPrimitive => primitive_detail(c, &concept_with_article),
     };
@@ -358,10 +391,12 @@ pub fn confirmed_findings(
                 snippet,
                 detail: detail.clone(),
                 // A deterministic-tier row: the facts are token comparisons, the judge only gates
-                // which candidates are shown. Never calibrated; held for review only when the judge was unsure ([`unsure_findings`]).
+                // which candidates are shown. Never calibrated; held for review only when the judge
+                // was unsure ([`unsure_findings`]) or the rule text calls the copies correct.
                 preview: true,
                 preview_tool: Some(ARCH_PREVIEW_TOOL.to_string()),
-                confidence: Some("high".to_string()),
+                needs_review: held,
+                confidence: Some(if held { "needs-review" } else { "high" }.to_string()),
                 captures: captures.clone(),
                 // No `evaluated_option_id`, like every other deterministic checker's defect: the
                 // fix text lives on the rule's default option (the violating option carries

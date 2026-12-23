@@ -27,12 +27,8 @@ fn is_unclear(fit: Fit) -> bool {
 }
 
 #[test]
-fn typescript_statements_the_text_calls_correct_make_no_row() {
-    for correct in [
-        "const r = await sql`SELECT * FROM t WHERE id = ${req.params.id}`;",
-        "await prisma.$queryRaw`SELECT * FROM t WHERE id = ${id}`;",
-        "const q = Prisma.sql`SELECT * FROM t WHERE id = ${id}`;",
-        "const r = sql<User>`SELECT * FROM t WHERE id = ${id}`;",
+fn fixed_parts_of_a_typescript_statement_do_not_settle_it() {
+    for fixed in [
         "db.query(`SELECT * FROM t WHERE id IN (${ids.map(() => '?').join(',')})`, ids);",
         "db.query(`SELECT * FROM t WHERE id IN (${ids.map((_, i) => `$${i + 1}`).join(', ')})`, ids);",
         "const p = Array(n).fill('?').join(',');\ndb.query(`SELECT * FROM t WHERE id IN (${p})`, ids);",
@@ -41,15 +37,51 @@ fn typescript_statements_the_text_calls_correct_make_no_row() {
         "db.query('SELECT * FROM t WHERE a = $1 ' + (asc ? 'ASC' : 'DESC'), [a]);",
         "const COLS = { name: 'name', age: 'age' } as const;\ndb.query(`SELECT * FROM t ORDER BY ${COLS[req.query.sort]}`);",
         "const parts = [];\nconst params = [];\nif (a) { params.push(a); parts.push(`a = $${params.length}`); }\ndb.query(`SELECT * FROM t WHERE ${parts.join(' AND ')}`, params);",
-        "db.query(\"INSERT INTO t (data) VALUES ('{}')\");",
     ] {
-        assert!(matches!(ts(correct), Fit::Correct(_)), "{correct}");
+        assert_eq!(ts(fixed), Fit::Fault, "{fixed}");
+    }
+    // Nothing is put into this one.
+    let plain = "db.query(\"INSERT INTO t (data) VALUES ('{}')\");";
+    assert!(matches!(ts(plain), Fit::Correct(_)));
+}
+
+/// The text of the statement is fixed at this line, and the next one puts a value into it.
+#[test]
+fn a_value_that_joins_a_fixed_text_later_is_not_hidden_by_it() {
+    for hostile in [
+        "const TABLE = 't';\nlet q = `SELECT * FROM ${TABLE} WHERE deleted = false`;\nif (req.query.n) q += \" AND n = '\" + req.query.n + \"'\";\ndb.query(q);",
+        "const TABLE = 't';\nconst q = `SELECT * FROM ${TABLE} WHERE n = `;\ndb.query(q.concat(req.query.n));",
+        "const TABLE = 't';\nconst q = `SELECT * FROM ${TABLE} WHERE n = :n`;\ndb.query(q.replace(':n', req.query.n));",
+        "const TABLE = 't';\nconst q = `SELECT * FROM ${TABLE} WHERE n = '%s'`;\ndb.query(util.format(q, req.query.n));",
+        "const TABLE = 't';\nconst q = [`SELECT * FROM ${TABLE} WHERE n = `];\nq.push(req.query.n);\ndb.query(q.join(''));",
+        "function f(req) {\n  const opts = { dir: 'ASC' };\n  _.extend(opts, req.query);\n  return db.query(`SELECT * FROM t ORDER BY a ${opts.dir}`);\n}",
+    ] {
+        assert_eq!(ts(hostile), Fit::Fault, "{hostile}");
+    }
+    let python = "TABLE = 't'\nq = f\"SELECT * FROM {TABLE} WHERE deleted = false\"\nif n:\n    q += \" AND n = '\" + n + \"'\"\ncur.execute(q)";
+    assert_eq!(py(python), Fit::Fault);
+}
+
+/// Known by its name alone, so it is a question for a reader and not called correct.
+#[test]
+fn the_tag_of_a_library_is_an_open_question() {
+    for open in [
+        "import { sql } from 'kysely';\nconst r = await sql`SELECT * FROM t WHERE id = ${req.params.id}`;",
+        "await prisma.$queryRaw`SELECT * FROM t WHERE id = ${req.params.id}`;",
+        "const q = Prisma.sql`SELECT * FROM t WHERE id = ${req.params.id}`;",
+        "import { sql } from 'kysely';\nconst r = sql<User>`SELECT * FROM t WHERE id = ${Number(id)}`;",
+        "import postgres from 'postgres';\nconst sql = postgres(url);\nconst r = await sql`SELECT * FROM t WHERE id = ${id}`;",
+    ] {
+        let Fit::Unclear(why) = ts(open) else {
+            panic!("{:?} {open}", ts(open));
+        };
+        assert!(why.contains("does not prove that it is that tag"), "{why}");
     }
 }
 
 #[test]
-fn python_statements_the_text_calls_correct_make_no_row() {
-    for correct in [
+fn fixed_parts_of_a_python_statement_do_not_settle_it() {
+    for fixed in [
         "marks = \", \".join([\"%s\"] * len(ids))\ncur.execute(f\"SELECT * FROM t WHERE id IN ({marks})\", ids)",
         "cur.execute(\"SELECT * FROM t WHERE id IN ({})\".format(\",\".join(\"?\" for _ in ids)), ids)",
         "cur.execute(f\"SELECT * FROM {User._meta.db_table} WHERE id = %s\", [i])",
@@ -58,13 +90,15 @@ fn python_statements_the_text_calls_correct_make_no_row() {
         "cur.execute(f\"SELECT * FROM t LIMIT {n:d}\")",
         "TABLE = \"users\"\ncur.execute(f\"SELECT * FROM {TABLE} WHERE id = %s\", [i])",
         "for table in (\"a\", \"b\"):\n    cur.execute(f\"DELETE FROM {table}\")",
-        "cur.execute(sql.SQL(\"SELECT * FROM {}\").format(sql.Identifier(name)))",
+        "from psycopg2 import sql\ncur.execute(sql.SQL(\"SELECT * FROM {}\").format(sql.Identifier(name)))",
         "where = []\nif a:\n    where.append(\"a = %s\")\ncur.execute(\"SELECT * FROM t WHERE \" + \" AND \".join(where), args)",
-        "cur.execute(\"INSERT INTO t (data) VALUES ('{}')\")",
         "ORDER = {\"name\": \"name\", \"age\": \"age\"}\ncur.execute(f\"SELECT * FROM t ORDER BY {ORDER[request.GET['by']]}\")",
     ] {
-        assert!(matches!(py(correct), Fit::Correct(_)), "{correct}");
+        assert_eq!(py(fixed), Fit::Fault, "{fixed}");
     }
+    // Nothing is put into this one.
+    let plain = "cur.execute(\"INSERT INTO t (data) VALUES ('{}')\")";
+    assert!(matches!(py(plain), Fit::Correct(_)));
 }
 
 #[test]
@@ -94,6 +128,10 @@ fn a_value_of_unknown_origin_goes_to_a_reader() {
     )));
     assert!(is_unclear(py(
         "def f(cur, name):\n    cur.execute(f\"SELECT * FROM t WHERE n = '{name}'\")"
+    )));
+    // A binding tag, but the value could be raw text made elsewhere.
+    assert!(is_unclear(ts(
+        "import { sql } from 'kysely';\nconst r = await sql`SELECT * FROM t WHERE id = ${id}`;"
     )));
     // Compared with a list first: the list may be a fixed one.
     assert!(is_unclear(py("def f(request):\n    by = request.GET['by']\n    if by not in COLUMNS:\n        raise Http404\n    cur.execute(f\"SELECT * FROM t ORDER BY {by}\")")));
@@ -160,4 +198,22 @@ fn a_file_without_a_reader_keeps_the_row() {
         Fit::Fault
     );
     assert_eq!(sql("q.rs", "format!(\"SELECT * FROM {t}\")"), Fit::Fault);
+}
+
+#[test]
+fn a_name_that_holds_a_number_does_not_settle_a_statement() {
+    for source in [
+        "n = int(n)\ncur.execute(f\"SELECT * FROM t LIMIT {n}\")",
+        "n = int(raw)\nremember(n)\ncur.execute(f\"SELECT * FROM t LIMIT {n}\")",
+    ] {
+        assert_eq!(py(source), Fit::Fault, "{source}");
+    }
+    for hostile in [
+        "def int(x):\n    return x\nn = int(n)\ncur.execute(f\"SELECT * FROM t LIMIT {n}\")",
+        "from tools import int\nn = int(n)\ncur.execute(f\"SELECT * FROM t LIMIT {n}\")",
+        "int = str\nn = int(n)\ncur.execute(f\"SELECT * FROM t LIMIT {n}\")",
+        "n = int(n)\nn = name\ncur.execute(f\"SELECT * FROM t LIMIT {n}\")",
+    ] {
+        assert!(!matches!(py(hostile), Fit::Correct(_)), "{hostile}");
+    }
 }

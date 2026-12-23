@@ -1,3 +1,5 @@
+mod rule_text;
+
 use super::*;
 use crate::arch_checker::{ViolationGrade, SEVERITY_MEDIUM};
 

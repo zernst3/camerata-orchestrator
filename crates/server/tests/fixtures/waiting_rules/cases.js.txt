@@ -300,7 +300,7 @@ app.get('/start', async (req, res) => {
   const [user, news] = await Promise.all([await getUser(req.userId), await getNews()]);
   res.json({ user, news });
 });
-//// server/overview_after.js | parallel | clean | Promise.all in JavaScript | const [invoices, customers, products] = await Promise.all([
+//// server/overview_after.js | parallel | clean | always finishes before the calls it protects | const [invoices, customers, products] = await Promise.all([
 app.get('/overview', async (req, res) => {
   await requireUser();
   const [invoices, customers, products] = await Promise.all([

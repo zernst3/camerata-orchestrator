@@ -129,11 +129,22 @@ fn a_vendor_token_and_a_key_beside_something_harmless() {
     // The documentation's example id stands beside a real one.
     let code = format!(
         "const ids = ['{}{}', '{}{}']; // <-",
-        "AKIA", "IOSFODNN7EXAMPLE", "AK", "IA2FAKEFAKEFAKE4"
+        "AKIA", "IOSFODNN7EXAMPLE", "AK", "IA2FAKEFAKEFAKEFA4"
     );
     is_not_waved_through(floor("SEC-NO-VENDOR-TOKEN-1", "src/a.ts", &code), &code);
     // A header check above a key that is really there.
     let body = ISSUED.repeat(12);
     let code = format!("pem.startsWith('-----BEGIN {0} KEY-----'); // <-\nconst k = '-----BEGIN {0} KEY-----\\n{body}';\n", "PRIVATE");
     is_not_waved_through(floor("SEC-NO-PRIVATE-KEY-1", "src/a.ts", &code), &code);
+}
+
+/// `vault:` and `{{...}}` can hold the secret itself.
+#[test]
+fn a_value_in_the_dress_of_a_reference_is_not_waved_through() {
+    for value in ["vault:hunter2", "{{hunter2}}", "{{ hunter2 }}"] {
+        let code = format!("const dbPassword = '{value}';\n");
+        let fit = FileText::new("src/a.ts", &code)
+            .semgrep_row("camerata.security.hardcoded-secret-js", 1);
+        is_not_waved_through(fit, &code);
+    }
 }

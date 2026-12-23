@@ -1,10 +1,13 @@
 //! "SQL text built from values" rows against the text of SEC-NO-RAW-SQL-CONCAT-1.
 //!
 //! The checks find a statement with a value joined into it; they do not know the value. Here each
-//! joined piece is followed to where it is made, inside the file. A row is dropped only when
-//! EVERY piece is shown to be safe: a constant, a number, a generated placeholder list, a name
-//! the code itself owns. A piece that reads the request keeps the fault, and one whose origin
-//! the file does not show goes to a reader.
+//! joined piece is followed to where it is made, inside the file. A piece whose origin the file does
+//! not show goes to a reader, everything else keeps the fault. That is so for fixed parts as well:
+//! what is put into the text later is not followed.
+
+mod listed;
+mod tags;
+mod values;
 
 use tree_sitter::Node;
 
@@ -14,11 +17,14 @@ use super::{
 use crate::extract::SourceLang;
 
 const ORIGIN_OPEN: &str = "the file does not show where the joined value comes from";
-const TAG_OPEN: &str = "what the template tag does with its values is not shown";
+const FILLED_LATER: &str = "the file does not show whether a value is put into the text later";
 const LIST_CHECKED: &str = "the value is compared with a list before it is joined";
 
 pub(super) fn fit(file: &FileText, lang: SourceLang, root: Node, line: usize) -> Fit {
-    let scope = Scope::new(file, lang, root);
+    let scope = Scope {
+        in_sql: true,
+        ..Scope::new(file, lang, root)
+    };
     let built: Vec<Node> = collect(root, &|n| {
         first_line(n) <= line && line <= last_line(n) && scope.builds_text(n)
     })
@@ -47,10 +53,7 @@ pub(super) fn fit(file: &FileText, lang: SourceLang, root: Node, line: usize) ->
             && line <= last_line(n)
             && is_statement(file.text(n))
     });
-    if !plain.is_empty() && plain.iter().all(|n| scope.is_never_filled(*n)) {
-        return Fit::Correct("nothing is put into the text");
-    }
-    Fit::Fault
+    Fit::heaviest(plain.iter().map(|n| scope.unfilled(*n))).unwrap_or(Fit::Fault)
 }
 
 /// A verb of SQL with one of its clause words after it.
@@ -78,6 +81,9 @@ pub(super) struct Scope<'a, 's> {
     pub(super) file: &'a FileText<'s>,
     pub(super) root: Node<'a>,
     pub(super) python: bool,
+    /// The row is about SQL, where the second parameter of a callback numbers placeholders.
+    /// Elsewhere it can be a key that a request chose.
+    in_sql: bool,
 }
 
 /// How far a name is followed through other names.
@@ -89,6 +95,7 @@ impl<'a, 's> Scope<'a, 's> {
             file,
             root,
             python: lang == SourceLang::Python,
+            in_sql: false,
         }
     }
 
@@ -120,19 +127,36 @@ impl<'a, 's> Scope<'a, 's> {
             .flatten()
     }
 
-    /// A plain text that no `.format`, `%` or `+` ever fills.
-    fn is_never_filled(&self, text: Node<'a>) -> bool {
-        if has_child(text, "interpolation") || has_child(text, "template_substitution") {
-            return false;
+    /// A plain text: correct when it goes straight to the call that runs it. What only prepares it
+    /// (`SQL(...)`, `text(...)`) can get values later, a method of the text (`.replace`) or
+    /// another call may put one into it.
+    fn unfilled(&self, text: Node<'a>) -> Fit {
+        const RUN: &[&str] = &["execute", "executemany", "query", "exec"];
+        let Some(parent) = text.parent() else {
+            return Fit::Fault;
+        };
+        match parent.kind() {
+            "arguments" | "argument_list" => {
+                let runs = parent
+                    .parent()
+                    .is_some_and(|call| RUN.contains(&last_part(self.field(call, "function"))));
+                let prepares = parent.parent().is_some_and(|call| {
+                    matches!(
+                        last_part(self.field(call, "function")),
+                        "SQL" | "text" | "prepare"
+                    )
+                });
+                if runs {
+                    Fit::Correct("nothing is put into the text")
+                } else if prepares {
+                    Fit::Unclear(FILLED_LATER)
+                } else {
+                    Fit::Fault
+                }
+            }
+            "member_expression" | "attribute" => Fit::Fault,
+            _ => Fit::Unclear(FILLED_LATER),
         }
-        if !self.python {
-            return true;
-        }
-        // Handed straight to a call that is not `.format` (`execute("... '{}'")`), or fixed text
-        // for Psycopg's composer.
-        text.parent()
-            .is_some_and(|args| args.kind() == "argument_list")
-            && !self.file.source.contains(".format_map(")
     }
 
     fn statement(&self, built: Node<'a>) -> Fit {
@@ -149,14 +173,14 @@ impl<'a, 's> Scope<'a, 's> {
             .copied()
             .filter(|p| !self.is_safe(*p, DEPTH))
             .collect();
+        // Fixed parts say nothing about what is done with the text afterwards.
         if open.is_empty() {
-            return Fit::Correct("every joined part is fixed, a number, a placeholder list or a name from a fixed list");
+            return Fit::Fault;
         }
-        let around = self.function_of(built);
-        if open.iter().all(|p| self.is_list_checked(*p, built, around)) {
+        if open.iter().all(|p| self.is_list_checked(*p, built)) {
             return Fit::Unclear(LIST_CHECKED);
         }
-        if open.iter().any(|p| self.reads_outside(*p, around)) {
+        if open.iter().any(|p| self.reads_outside(*p, built)) {
             return Fit::Fault;
         }
         Fit::Unclear(ORIGIN_OPEN)
@@ -219,10 +243,84 @@ impl<'a, 's> Scope<'a, 's> {
                 // composer is quoted or bound. Its fixed text must be fixed.
                 Some(text)
                     if text.kind() == "call"
-                        && last_part(self.field(text, "function")) == "SQL" =>
+                        && self.composer(self.field(text, "function")) == Some("SQL") =>
                 {
-                    self.call_values(text)
+                    let mut all = self.call_values(text);
+                    for value in self.call_values(node) {
+                        all.extend(self.composed(value, DEPTH));
+                    }
+                    all
                 }
+                _ => vec![node],
+            },
+            _ => vec![node],
+        }
+    }
+
+    /// The class of Psycopg's `sql` module that `name` stands for: `Identifier` in
+    /// `sql.Identifier`. In a file with `AsIs` a "literal" can be raw text.
+    fn composer<'n>(&self, name: &'n str) -> Option<&'n str> {
+        let from = |name: &str, modules: [&str; 2]| {
+            modules
+                .iter()
+                .any(|module| self.is_from_module(name, module, true))
+        };
+        let class = match name.strip_prefix("sql.") {
+            Some(class) => from("sql", ["psycopg", "psycopg2"]).then_some(class),
+            None => from(name, ["psycopg.sql", "psycopg2.sql"]).then_some(name),
+        };
+        class
+            .filter(|c| matches!(*c, "SQL" | "Identifier" | "Literal" | "Placeholder"))
+            .filter(|_| !self.file.source.contains("AsIs"))
+    }
+
+    /// The parts of a value for Psycopg's composer that are neither quoted nor bound: the text
+    /// inside another `sql.SQL(...)`, and a name that the file does not show.
+    fn composed(&self, node: Node<'a>, depth: usize) -> Vec<Node<'a>> {
+        if depth == 0 {
+            return vec![node];
+        }
+        let each = |nodes: Vec<Node<'a>>| -> Vec<Node<'a>> {
+            nodes
+                .into_iter()
+                .flat_map(|n| self.composed(n, depth - 1))
+                .collect()
+        };
+        match node.kind() {
+            "call" => {
+                let function = node.child_by_field_name("function");
+                let holder = function.and_then(|f| f.child_by_field_name("object"));
+                let called = self.field(node, "function");
+                match self.composer(called).unwrap_or(last_part(called)) {
+                    "Identifier" | "Literal" | "Placeholder" if self.composer(called).is_some() => {
+                        Vec::new()
+                    }
+                    "SQL" => self.call_values(node),
+                    "join" | "format" => {
+                        let mut all = each(holder.into_iter().collect());
+                        all.extend(each(self.call_values(node)));
+                        all
+                    }
+                    // `map(sql.Identifier, names)`
+                    "map"
+                        if self.call_values(node).first().is_some_and(|f| {
+                            matches!(
+                                self.composer(self.file.text(*f)),
+                                Some("Identifier" | "Literal")
+                            )
+                        }) =>
+                    {
+                        Vec::new()
+                    }
+                    _ => vec![node],
+                }
+            }
+            "list" | "tuple" => each(named_children(node)),
+            "list_comprehension" | "generator_expression" => {
+                each(node.child_by_field_name("body").into_iter().collect())
+            }
+            "identifier" => match self.values_of(self.file.text(node)) {
+                Some(values) if !values.is_empty() => each(values),
                 _ => vec![node],
             },
             _ => vec![node],
@@ -231,7 +329,11 @@ impl<'a, 's> Scope<'a, 's> {
 
     pub(super) fn call_values(&self, call: Node<'a>) -> Vec<Node<'a>> {
         call.child_by_field_name("arguments")
-            .map(named_children)
+            // `join(x for x in xs)`: the loop is the one argument.
+            .map(|args| match args.kind() {
+                "generator_expression" => vec![args],
+                _ => named_children(args),
+            })
             .unwrap_or_default()
             .into_iter()
             .map(|arg| {
@@ -278,72 +380,6 @@ impl<'a, 's> Scope<'a, 's> {
             found = true;
         }
         found
-    }
-
-    /// The tag of a tagged template.
-    fn template_tag(&self, built: Node<'a>) -> Option<Node<'a>> {
-        if built.kind() != "template_string" {
-            return None;
-        }
-        let call = built.parent()?;
-        // The grammar reads `sql<User>\`...\`` as two comparisons.
-        if call.kind() == "binary_expression" && self.field(call, "operator") == ">" {
-            let left = call.child_by_field_name("left")?;
-            return (left.kind() == "binary_expression" && self.field(left, "operator") == "<")
-                .then(|| left.child_by_field_name("left"))
-                .flatten();
-        }
-        (call.kind() == "call_expression"
-            && call.child_by_field_name("arguments").map(|n| n.id()) == Some(built.id()))
-        .then(|| call.child_by_field_name("function"))
-        .flatten()
-    }
-
-    fn tagged(&self, built: Node<'a>, tag: Node<'a>, pieces: &[Node<'a>]) -> Fit {
-        // `sql<User>\`...\`` and `db.sql\`...\`` name the tag last.
-        let text = self.file.text(tag);
-        let name = last_part(text.split('<').next().unwrap_or(text));
-        if text == "String.raw" {
-            return self.heaviest_piece(built, pieces);
-        }
-        let own_tag = !collect(self.root, &|n| {
-            matches!(n.kind(), "function_declaration" | "variable_declarator")
-                && self.field(n, "name") == name
-                && self.makes_tag(n)
-        })
-        .is_empty();
-        if own_tag || !matches!(name, "sql" | "SQL" | "$queryRaw" | "$executeRaw") {
-            return Fit::Unclear(TAG_OPEN);
-        }
-        // The tag binds a value. A raw piece inside it is text again.
-        let raw: Vec<Node> = pieces
-            .iter()
-            .flat_map(|p| {
-                collect(*p, &|n| {
-                    n.kind() == "call_expression"
-                        && matches!(
-                            last_part(self.field(n, "function")),
-                            "raw" | "unsafe" | "$queryRawUnsafe"
-                        )
-                })
-            })
-            .flat_map(|call| {
-                self.call_values(call)
-                    .into_iter()
-                    .take(1)
-                    .collect::<Vec<_>>()
-            })
-            .collect();
-        self.heaviest_piece(built, &raw)
-    }
-
-    /// Whether a declaration writes the tag itself (`function sql(strings, ...values)`), rather
-    /// than taking it from a library's client (`const sql = postgres(url)`).
-    fn makes_tag(&self, declaration: Node<'a>) -> bool {
-        declaration.kind() == "function_declaration"
-            || declaration
-                .child_by_field_name("value")
-                .is_some_and(|v| matches!(v.kind(), "arrow_function" | "function_expression"))
     }
 
     // ── where a piece comes from ─────────────────────────────────────────────
@@ -422,10 +458,7 @@ impl<'a, 's> Scope<'a, 's> {
             // `["%s"] * n` and `"?," * n`: the other side can only be a count.
             "*" => {
                 let text = |n: Node<'a>| {
-                    matches!(
-                        n.kind(),
-                        "string" | "list" | "tuple" | "parenthesized_expression"
-                    ) && self.is_safe(n, depth)
+                    matches!(n.kind(), "string" | "list" | "tuple") && self.is_safe(n, depth)
                 };
                 text(left)
                     || text(right)
@@ -477,7 +510,7 @@ impl<'a, 's> Scope<'a, 's> {
             .chars()
             .all(|c| c.is_alphanumeric() || matches!(c, '_' | '.'));
         if self.python && is_dotted && MODEL_NAMES.iter().any(|end| text.ends_with(end)) {
-            return true;
+            return !self.is_written_anywhere(text.split('.').next().unwrap_or(text));
         }
         let holder = node.child_by_field_name("object");
         let last = node
@@ -500,39 +533,44 @@ impl<'a, 's> Scope<'a, 's> {
         let args = self.call_values(call);
         let args_safe = || args.iter().all(|a| self.is_safe(*a, depth));
         let last = last_part(function);
+        // A function of the language, unless the file gives its name to something else.
+        let own = !self.is_declared_here(function.split('.').next().unwrap_or(function));
         if self.python {
             if matches!(function, "int" | "float" | "len" | "bool" | "round" | "ord") {
-                return !self.is_declared_here(function);
+                return own;
             }
-            if matches!(
-                function,
-                "uuid.UUID"
-                    | "UUID"
-                    | "Decimal"
-                    | "decimal.Decimal"
-                    | "date.fromisoformat"
-                    | "datetime.fromisoformat"
-                    | "datetime.date.fromisoformat"
-                    | "ipaddress.ip_address"
-            ) || matches!(last, "quote_name" | "quote_ident")
-            {
-                return true;
+            match function {
+                "uuid.UUID" => return self.is_from_module("uuid", "uuid", false),
+                "UUID" => return self.is_from_module("UUID", "uuid", true),
+                "decimal.Decimal" => return self.is_from_module("decimal", "decimal", false),
+                "Decimal" => return self.is_from_module("Decimal", "decimal", true),
+                "date.fromisoformat" => return self.is_from_module("date", "datetime", true),
+                "datetime.fromisoformat" => {
+                    return self.is_from_module("datetime", "datetime", true)
+                }
+                _ => {}
             }
             if matches!(
                 function,
                 "str" | "sorted" | "list" | "tuple" | "set" | "reversed" | "range" | "enumerate"
             ) {
-                return args_safe();
+                return own && args_safe();
             }
         } else {
-            if matches!(function, "Number" | "parseInt" | "parseFloat" | "BigInt")
-                || function.starts_with("Math.")
-                || matches!(function, "Number.parseInt" | "Number.parseFloat")
+            if matches!(
+                function,
+                "Number"
+                    | "parseInt"
+                    | "parseFloat"
+                    | "BigInt"
+                    | "Number.parseInt"
+                    | "Number.parseFloat"
+            ) || function.starts_with("Math.")
             {
-                return !self.is_declared_here(function);
+                return own;
             }
             if function == "String" {
-                return args_safe();
+                return own && args_safe();
             }
         }
         let holder = call
@@ -595,8 +633,12 @@ impl<'a, 's> Scope<'a, 's> {
             .map(|p| p.child_by_field_name("pattern").unwrap_or(p))
             .map_or("", |p| self.file.text(p));
         let names = collect(body, &|n| n.kind() == "identifier");
-        if !position.is_empty() && names.iter().all(|n| self.file.text(*n) == position) {
-            return names.is_empty() || self.only_adds_to_position(body, position);
+        if self.in_sql
+            && !position.is_empty()
+            && !names.is_empty()
+            && names.iter().all(|n| self.file.text(*n) == position)
+        {
+            return self.only_adds_to_position(body, position);
         }
         self.is_safe(body, depth)
     }
@@ -623,204 +665,48 @@ impl<'a, 's> Scope<'a, 's> {
         })
     }
 
-    /// Whether `name` only ever is a list written in this file, whatever stands in it.
-    fn is_list_made_here(&self, name: &str) -> bool {
-        self.bound_values(name, false)
-            .is_some_and(|v| !v.is_empty() && v.iter().all(|n| n.kind() == "array"))
-    }
-
-    fn is_declared_here(&self, name: &str) -> bool {
-        self.values_of(name).is_none_or(|v| !v.is_empty())
-            || !collect(self.root, &|n| {
-                matches!(n.kind(), "function_definition" | "function_declaration")
-                    && self.field(n, "name") == name
-            })
-            .is_empty()
-    }
-
-    /// Every value the file gives to `name`, or `None` when a part of them is not visible: the
-    /// name is a parameter, an import, a caught error, or its content is changed in place.
-    pub(super) fn values_of(&self, name: &str) -> Option<Vec<Node<'a>>> {
-        self.bound_values(name, true)
-    }
-
-    fn bound_values(&self, name: &str, with_entries: bool) -> Option<Vec<Node<'a>>> {
-        let mut values = Vec::new();
-        for node in collect(self.root, &|n| {
-            n.kind() == "identifier" && self.file.text(n) == name
-                || n.kind() == "shorthand_property_identifier_pattern" && self.file.text(n) == name
-        }) {
-            let Some(parent) = node.parent() else {
-                continue;
-            };
-            let is =
-                |field: &str| parent.child_by_field_name(field).map(|n| n.id()) == Some(node.id());
-            match parent.kind() {
-                "variable_declarator" if is("name") => {
-                    if let Some(value) = parent.child_by_field_name("value") {
-                        values.push(value);
-                    } else if parent
-                        .parent()
-                        .and_then(|p| p.parent())
-                        .is_some_and(|p| p.kind() == "for_in_statement")
-                    {
-                        return None;
-                    }
-                }
-                "assignment"
-                | "assignment_expression"
-                | "augmented_assignment"
-                | "augmented_assignment_expression"
-                    if is("left") =>
-                {
-                    match parent.child_by_field_name("right") {
-                        Some(value) => values.push(value),
-                        // `name: str` alone.
-                        None if self.python => {}
-                        None => return None,
-                    }
-                }
-                // `for column in COLUMNS`, `for (const column of COLUMNS)`.
-                "for_statement" | "for_in_clause" | "for_in_statement" if is("left") => {
-                    values.push(parent.child_by_field_name("right")?);
-                }
-                "update_expression" => {}
-                // `name.append(x)`, `name.push(x)`: the entry counts too.
-                "attribute" | "member_expression" if with_entries && is("object") => {
-                    if let Some(entries) = self.entries_added(parent) {
-                        values.extend(entries?);
-                    }
-                }
-                // `name[x] = y`.
-                "subscript" | "subscript_expression"
-                    if (is("value") || is("object"))
-                        && parent.parent().is_some_and(|p| {
-                            p.child_by_field_name("left").map(|n| n.id()) == Some(parent.id())
-                                && p.kind().contains("assignment")
-                        }) =>
-                {
-                    // The key counts too: a walk over the name yields it.
-                    let key = parent
-                        .child_by_field_name("subscript")
-                        .or_else(|| parent.child_by_field_name("index"))?;
-                    values.push(key);
-                    values.push(parent.parent()?.child_by_field_name("right")?);
-                }
-                // Bound in a way that hides the value.
-                "parameters"
-                | "formal_parameters"
-                | "required_parameter"
-                | "optional_parameter"
-                | "typed_parameter"
-                | "lambda_parameters"
-                | "import_specifier"
-                | "import_clause"
-                | "namespace_import"
-                | "catch_clause"
-                | "global_statement"
-                | "nonlocal_statement"
-                | "pattern_list"
-                | "tuple_pattern"
-                | "list_pattern"
-                | "array_pattern"
-                | "object_pattern"
-                | "object_assignment_pattern"
-                | "assignment_pattern"
-                | "rest_pattern"
-                | "list_splat_pattern"
-                | "dictionary_splat_pattern"
-                | "as_pattern_target"
-                | "named_expression"
-                | "pair_pattern" => return None,
-                "default_parameter" | "typed_default_parameter" if is("name") => return None,
-                "arrow_function" if is("parameter") => return None,
-                "dotted_name" if self.is_import(parent) => return None,
-                "aliased_import" => return None,
-                _ => {}
-            }
-        }
-        // `from x import name` stands in a dotted_name with no identifier hit of its own.
-        Some(values)
-    }
-
-    fn is_import(&self, node: Node<'a>) -> bool {
-        ancestors(node).any(|n| n.kind().starts_with("import"))
-    }
-
-    /// The entries that `name.push(a, b)` adds; the inner `None` is a change that can't be read.
-    #[allow(clippy::option_option)]
-    fn entries_added(&self, member: Node<'a>) -> Option<Option<Vec<Node<'a>>>> {
-        let call = member.parent()?;
-        if call.child_by_field_name("function").map(|n| n.id()) != Some(member.id()) {
-            return None;
-        }
-        let method = member
-            .child_by_field_name("property")
-            .or_else(|| member.child_by_field_name("attribute"))
-            .map_or("", |n| self.file.text(n));
-        match method {
-            "append" | "push" | "unshift" | "extend" | "add" => Some(Some(self.call_values(call))),
-            "insert" => Some(Some(self.call_values(call).into_iter().skip(1).collect())),
-            "update" | "splice" | "setdefault" | "concat" => Some(None),
-            _ => None,
-        }
-    }
-
     // ── what the code around says ────────────────────────────────────────────
 
-    pub(super) fn function_of(&self, node: Node<'a>) -> Node<'a> {
+    /// The functions around `node`, innermost first, each with its decorators.
+    fn functions_around(&self, node: Node<'a>) -> Vec<Node<'a>> {
         ancestors(node)
-            .find(|n| {
-                matches!(
-                    n.kind(),
-                    "function_definition"
-                        | "function_declaration"
-                        | "method_definition"
-                        | "arrow_function"
-                        | "function_expression"
-                        | "generator_function_declaration"
-                )
+            .filter(|n| is_function(*n))
+            .map(|f| {
+                f.parent()
+                    .filter(|p| p.kind() == "decorated_definition")
+                    .unwrap_or(f)
             })
-            .unwrap_or(self.root)
+            .collect()
     }
 
-    /// Whether a value from a request, a command line or a message is in play where the text is
-    /// built.
-    pub(super) fn reads_outside(&self, piece: Node<'a>, around: Node<'a>) -> bool {
-        let decorated = around
-            .parent()
-            .filter(|p| p.kind() == "decorated_definition")
-            .unwrap_or(around);
+    /// The text in which the values used at `node` are made: the outermost function around it (a
+    /// callback uses what the functions around it hold), or `None` at the top level.
+    pub(super) fn code_around(&self, node: Node<'a>) -> Option<&'s str> {
+        self.functions_around(node)
+            .last()
+            .map(|f| self.file.text(*f))
+    }
+
+    /// Whether a value from a request, a command line or a message is in play at `place`.
+    pub(super) fn reads_outside(&self, piece: Node<'a>, place: Node<'a>) -> bool {
         // At the top level only the piece itself says something: the file holds other functions.
-        let text = if around.id() == self.root.id() {
-            self.file.text(piece)
-        } else {
-            self.file.text(decorated)
-        };
-        mentions_outside(text)
+        mentions_outside(
+            self.code_around(place)
+                .unwrap_or_else(|| self.file.text(piece)),
+        )
     }
+}
 
-    /// `if column not in ALLOWED: raise`, `if (!ALLOWED.includes(column)) throw`.
-    pub(super) fn is_list_checked(
-        &self,
-        piece: Node<'a>,
-        built: Node<'a>,
-        around: Node<'a>,
-    ) -> bool {
-        let name = self.file.text(piece);
-        if name.contains(char::is_whitespace) {
-            return false;
-        }
-        let before = self
-            .file
-            .source
-            .get(around.start_byte()..built.start_byte())
-            .unwrap_or("");
-        before.contains(&format!("{name} not in "))
-            || before.contains(&format!("{name} in "))
-            || before.contains(&format!(".includes({name}"))
-            || before.contains(&format!(".has({name})"))
-    }
+fn is_function(node: Node) -> bool {
+    matches!(
+        node.kind(),
+        "function_definition"
+            | "function_declaration"
+            | "method_definition"
+            | "arrow_function"
+            | "function_expression"
+            | "generator_function_declaration"
+    )
 }
 
 /// The names under which frameworks hand over a request, a command line or a message.

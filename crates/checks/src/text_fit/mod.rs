@@ -14,6 +14,7 @@
 mod calls;
 mod ecma;
 mod files;
+mod log;
 mod python;
 mod secret_names;
 mod sql;
@@ -135,9 +136,7 @@ impl<'s> FileText<'s> {
         } else if check.starts_with("path-traversal") {
             self.call_row(calls::file_path, line)
         } else if check.starts_with("taint-log-") {
-            return self.call_row(calls::log_line, line);
-        } else if check.starts_with("taint-open-redirect") {
-            self.call_row(calls::redirect, line)
+            return self.call_row(log::log_line, line);
         } else if check == "yaml-unsafe-load" {
             self.call_row(calls::deserialize, line)
         } else {
@@ -156,7 +155,7 @@ impl<'s> FileText<'s> {
             "SEC-NO-RAW-SQL-CONCAT-1" => self.sql_row(line),
             "SEC-NO-HARDCODED-SECRETS-1" => secret_names::floor_fit(self, line),
             "SEC-NO-UNSAFE-DESERIALIZATION-1" => self.call_row(calls::deserialize, line),
-            "SEC-NO-DISABLED-TLS-1" => match files::tls_setting(self, line) {
+            "SEC-NO-DISABLED-TLS-1" => match files::tls_setting(self) {
                 Some(fit) => fit,
                 None => self.call_row(calls::tls_off, line),
             },
@@ -354,8 +353,12 @@ mod tests;
 #[cfg(test)]
 mod tests_calls;
 #[cfg(test)]
+mod tests_complete;
+#[cfg(test)]
 mod tests_files;
 #[cfg(test)]
 mod tests_hostile;
+#[cfg(test)]
+mod tests_no_guess;
 #[cfg(test)]
 mod tests_sql;

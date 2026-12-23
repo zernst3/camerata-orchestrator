@@ -2,6 +2,7 @@ use super::*;
 
 mod ecma;
 mod python;
+mod rule_text;
 mod rust;
 
 pub(super) fn run(pairs: &[(&str, &str)]) -> Vec<ArchViolation> {
@@ -50,18 +51,18 @@ fn checker_contract() {
 fn a_finding_names_the_test_and_states_the_fact() {
     let vs = run(&[(
         "src/app.test.js",
-        "test('clicks without crashing', () => {\n  render(<App />);\n  fireEvent.click(go);\n});\n",
+        "import { fireEvent, render } from '@testing-library/react';\ntest('clicks the button', () => {\n  render(<App />);\n  fireEvent.click(go);\n});\n",
     )]);
     assert_eq!(vs.len(), 1, "{vs:#?}");
     let v = &vs[0];
     assert_eq!(v.rule_id, RULE_MEANINGFUL_ASSERTION);
     assert_eq!(v.grade, ViolationGrade::Defect);
     assert_eq!(v.severity, SEVERITY_MEDIUM);
-    assert_eq!(v.line, 1);
-    assert_eq!(v.object.as_deref(), Some("clicks without crashing"));
+    assert_eq!(v.line, 2);
+    assert_eq!(v.object.as_deref(), Some("clicks the button"));
     assert!(
         v.message
-            .starts_with("The test \"clicks without crashing\" (line 1) has no assertion"),
+            .starts_with("The test \"clicks the button\" (line 2) has no assertion"),
         "{}",
         v.message
     );

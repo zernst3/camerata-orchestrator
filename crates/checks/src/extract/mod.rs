@@ -239,6 +239,9 @@ pub struct LiteralCtx {
     pub attribute: bool,
     /// Direct operand of a binary arithmetic expression (`* / + - %`) or compound assignment.
     pub arithmetic: bool,
+    /// Direct operand of an equality test (`x === 'a-b'`), or the value of a `case`. Not read in
+    /// Rust.
+    pub compared: bool,
     /// The literal is the whole initializer, or sits inside an object/array initializer reached
     /// without passing a call, of a top-level `const`/`let`/`var` (ECMA), a module-level
     /// `NAME = ...` or `NAME: Final = ...` (Python), or a `const`/`static` item (Rust).

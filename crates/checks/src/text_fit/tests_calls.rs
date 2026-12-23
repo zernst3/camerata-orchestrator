@@ -26,12 +26,10 @@ fn is_unclear(fit: Fit) -> bool {
 const SHELL: &str = "subprocess-shell-true";
 
 #[test]
-fn a_constant_or_quoted_command_makes_no_row() {
+fn a_constant_command_makes_no_row() {
     for correct in [
         "subprocess.run(\"npm run build\", shell=True)  # <-",
         "REV = \"HEAD\"\nsubprocess.run(f\"git log {REV}\", shell=True)  # <-",
-        "subprocess.run(\"grep \" + shlex.quote(q), shell=True)  # <-",
-        "q = shlex.quote(name)\nsubprocess.run(f\"grep {q} a.txt\", shell=True)  # <-",
         "subprocess.run(f\"kill {int(request.GET['pid'])}\", shell=True)  # <-",
     ] {
         assert!(
@@ -86,14 +84,12 @@ fn a_command_with_an_outside_value_keeps_its_row() {
 #[test]
 fn a_hash_or_an_open_file_is_judged_by_what_it_is_for() {
     let hash = |code: &str| sg("app/a.py", "weak-hash-python", code);
-    assert!(matches!(
-        hash("etag = hashlib.md5(body).hexdigest()  # <-"),
-        Fit::Correct(_)
-    ));
-    assert!(matches!(
-        hash("h = hashlib.md5(b, usedforsecurity=False)  # <-"),
-        Fit::Correct(_)
-    ));
+    assert!(is_unclear(hash(
+        "etag = hashlib.md5(body).hexdigest()  # <-"
+    )));
+    assert!(is_unclear(hash(
+        "h = hashlib.md5(b, usedforsecurity=False)  # <-"
+    )));
     assert_eq!(
         hash("h = hashlib.sha1(password.encode()).hexdigest()  # <-"),
         Fit::Fault
@@ -104,10 +100,9 @@ fn a_hash_or_an_open_file_is_judged_by_what_it_is_for() {
     );
     assert!(is_unclear(hash("h = hashlib.md5(body).hexdigest()  # <-")));
     let open = |code: &str| sg("app/a.py", "path-traversal-python", code);
-    assert!(matches!(
-        open("def f(path):\n    with open(path) as f:  # <-\n        pass"),
-        Fit::Correct(_)
-    ));
+    assert!(is_unclear(open(
+        "def f(path):\n    with open(path) as f:  # <-\n        pass"
+    )));
     assert_eq!(
         open("def v(request):\n    return open(\"up/\" + request.GET['n'])  # <-"),
         Fit::Fault
@@ -119,23 +114,31 @@ fn a_log_line_about_a_secret_is_not_the_secret() {
     let py = |code: &str| sg("app/a.py", "taint-log-secret-python", code);
     let js = |code: &str| sg("src/a.ts", "taint-log-secret-js", code);
     for correct in [
-        "logger.info(\"used %s\", total_tokens)  # <-",
-        "logger.info(f\"{usage.input_tokens} tokens\")  # <-",
         "logger.info(\"length %d\", len(password))  # <-",
-        "logger.info(\"key %s\", api_key[:4])  # <-",
         "logger.info(\"has token: %s\", bool(token))  # <-",
         "logger.info(\"set: %s\", token is not None)  # <-",
     ] {
         assert!(matches!(py(correct), Fit::Correct(_)), "{correct}");
     }
     for correct in [
-        "logger.info({ hasSession, maxTokens }); // <-",
-        "logger.info(cookieConsent); // <-",
-        "logger.info(`key ${apiKey.slice(-4)}`); // <-",
         "logger.info('token set', !!token); // <-",
         "if (process.env.NODE_ENV === 'development') {\n  console.log(token); // <-\n}",
     ] {
         assert!(matches!(js(correct), Fit::Correct(_)), "{correct}");
+    }
+    // Only the names say so.
+    for open in [
+        "logger.info(\"key %s\", api_key[:4])  # <-",
+        "logger.info(\"used %s\", total_tokens)  # <-",
+        "logger.info(f\"{usage.input_tokens} tokens\")  # <-",
+    ] {
+        assert!(is_unclear(py(open)), "{open}");
+    }
+    for open in [
+        "logger.info({ hasSession, maxTokens }); // <-",
+        "logger.info(cookieConsent); // <-",
+    ] {
+        assert!(is_unclear(js(open)), "{open}");
     }
     assert!(is_unclear(js("'use client';\nconsole.log(token); // <-")));
 }
@@ -173,16 +176,16 @@ fn a_logged_secret_keeps_its_row_whatever_stands_beside_it() {
 }
 
 #[test]
-fn a_redirect_behind_a_fixed_path_makes_no_row() {
+fn a_redirect_is_asserted_whatever_stands_before_the_value() {
     let row = |code: &str| sg("src/a.ts", "taint-open-redirect-js", code);
-    for correct in [
+    for asserted in [
+        // The second statement is the one that leads away.
+        "router.push('/done'); window.location.href = url; // <-",
+        "if (!url) location.replace('/home'); else window.location.href = url; // <-",
+        // The text calls these correct; this check can't tell which statement the row is about.
         "res.redirect('/login?next=' + encodeURIComponent(req.query.next)); // <-",
         "res.redirect(302, `/orders/${req.params.id}`); // <-",
         "res.redirect(`https://app.example.com/orders/${req.params.id}`); // <-",
-    ] {
-        assert!(matches!(row(correct), Fit::Correct(_)), "{correct}");
-    }
-    for hostile in [
         "res.redirect(req.query.next); // <-",
         "res.redirect('/' + req.query.next); // <-",
         "res.redirect(`//${req.query.host}/a`); // <-",
@@ -191,35 +194,75 @@ fn a_redirect_behind_a_fixed_path_makes_no_row() {
         "res.redirect('/\\\\' + req.query.next); // <-",
         "res.redirect(`${req.query.next}/a`); // <-",
     ] {
-        assert_eq!(row(hostile), Fit::Fault, "{hostile}");
+        assert_eq!(row(asserted), Fit::Fault, "{asserted}");
     }
 }
 
 const LOAD: &str = "SEC-NO-UNSAFE-DESERIALIZATION-1";
 
+/// A script can run any other, and its name says little. A local address says nothing about the
+/// calls that come after.
+#[test]
+fn a_script_or_a_local_address_is_no_proof_of_development() {
+    for scripts in [
+        "{\n  \"start\": \"npm run dev\",\n  \"dev\": \"NODE_TLS_REJECT_UNAUTHORIZED=0 node server.js\" // <-\n}",
+        "{\n  \"dev:prod\": \"NODE_TLS_REJECT_UNAUTHORIZED=0 node server.js\" // <-\n}",
+        "{\n  \"test:prod\": \"NODE_TLS_REJECT_UNAUTHORIZED=0 node smoke.js\" // <-\n}",
+        "{\n  \"test\": \"NODE_TLS_REJECT_UNAUTHORIZED=0 vitest\" // <-\n}",
+    ] {
+        assert_eq!(floor("package.json", TLS, scripts), Fit::Fault, "{scripts}");
+    }
+    for call in [
+        "c = httpx.Client(base_url='https://localhost', verify=False)  # <-\nc.get('https://pay.example.com/x')",
+        "requests.get('https://localhost:x@pay.example.com', verify=False)  # <-",
+        "requests.get(\"https://localhost:8443/x\", verify=False)  # <-",
+    ] {
+        assert_eq!(floor("app/a.py", TLS, call), Fit::Fault, "{call}");
+    }
+}
+
+/// `extend` fills the options from the request.
+#[test]
+fn options_that_another_function_fills_are_not_fixed() {
+    let code = "function f(req) {\n  const opts = { rev: 'HEAD' };\n  _.extend(opts, req.query);\n  exec('git log ' + opts.rev); // <-\n}";
+    assert_eq!(sg("a.js", "exec-injection-js", code), Fit::Fault);
+}
+
+/// The quoted value can pick the program, and what is quoted for one shell is not for the next.
+#[test]
+fn a_quoted_argument_does_not_settle_a_command() {
+    for asserted in [
+        "def f(request):\n    subprocess.run(f\"ls {shlex.quote(request.args['p'])}\", shell=True)  # <-",
+        "def f(request):\n    subprocess.run(\"ls -l\", shell=True, executable=shlex.quote(request.args['shell']))  # <-",
+    ] {
+        assert_eq!(sg("app/a.py", SHELL, asserted), Fit::Fault, "{asserted}");
+    }
+    let open = "q = shlex.quote(name)\nsubprocess.run(f\"grep {q} a.txt\", shell=True)  # <-";
+    assert!(is_unclear(sg("app/a.py", SHELL, open)));
+}
+
 #[test]
 fn a_loader_is_judged_by_its_kind_and_its_data() {
     let py = |code: &str| floor("app/a.py", LOAD, code);
-    for correct in [
-        "cfg = yaml.load(  # <-\n    data,\n    Loader=yaml.SafeLoader,\n)",
-        "with open(\"config/app.yml\") as f:\n    cfg = yaml.load(f)  # <-",
-        "x = 1  # never call pickle.loads(data) here  # <-",
-    ] {
-        assert!(matches!(py(correct), Fit::Correct(_)), "{correct}");
-    }
+    let words = "x = 1  # never call pickle.loads(data) here  # <-";
+    assert!(matches!(py(words), Fit::Correct(_)));
     for fault in [
         "def v(request):\n    return pickle.loads(request.body)  # <-",
         "def f(url):\n    return pickle.loads(requests.get(url).content)  # <-",
         "def f():\n    with open(\"a.yml\") as f:\n        yaml.load(requests.get(u).text)  # <-",
         "def f(redis):\n    return pickle.loads(redis.get(k))  # <-",
         "data = pickle.loads(cookie)  # SafeLoader  # <-",
+        // The name of the safe loader proves nothing: it can be taught to build everything.
+        "import yaml\nyaml.SafeLoader.yaml_constructors.update(yaml.UnsafeLoader.yaml_constructors)\ndef f(request):\n    return yaml.load(  # <-\n        request.data,\n        Loader=yaml.SafeLoader,\n    )",
     ] {
         assert_eq!(py(fault), Fit::Fault, "{fault}");
     }
     // A name that says safe is not the loader, and an uploaded file is not a config file.
     for open in [
         "yaml.load(data, Loader=yaml.FullLoader)  # <-",
+        "cfg = yaml.load(  # <-\n    data,\n    Loader=yaml.SafeLoader,\n)",
         "yaml.load(SafeLoader_data)  # <-",
+        "with open(\"config/app.yml\") as f:\n    cfg = yaml.load(f)  # <-",
         "r = requests.get(url)\nyaml.load(text)  # <-",
         "with open(path) as f:\n    yaml.load(f)  # <-",
         "with open(\"a.yml\") as f, open(path) as g:\n    yaml.load(g)  # <-",
@@ -249,22 +292,6 @@ fn a_switch_for_development_or_for_clients_makes_no_row() {
     ] {
         assert!(matches!(floor("src/a.ts", TLS, correct), Fit::Correct(_)), "{correct}");
     }
-    assert!(matches!(
-        floor(
-            "app/a.py",
-            TLS,
-            "requests.get(\"https://localhost:8443/x\", verify=False)  # <-"
-        ),
-        Fit::Correct(_)
-    ));
-    assert!(matches!(
-        floor(
-            "package.json",
-            TLS,
-            "{\n  \"dev\": \"NODE_TLS_REJECT_UNAUTHORIZED=0 next dev\" // <-\n}"
-        ),
-        Fit::Correct(_)
-    ));
     assert!(is_unclear(floor(
         "app/a.py",
         TLS,
