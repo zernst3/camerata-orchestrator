@@ -588,10 +588,9 @@ pub(crate) fn is_uncited_ai_finding(
 /// 1. `finding.evaluated_option_id` — the option the audit (or a targeted
 ///    `rescan-alternatives` call) actually judged this specific finding against, when the
 ///    rule is multi-option and semantic;
-/// 2. `chosen_option` — the project's persisted `RuleSelection.chosen_option` for this rule,
-///    passed in by the caller (`ReportOptions::chosen_options`), when the finding predates
-///    this field or belongs to a rule the AI audit never tagged (e.g. a legacy persisted
-///    finding);
+/// 2. `chosen_option`: the option the rule was inspected with, passed in by the caller
+///    (`ReportOptions::chosen_options`), when the finding predates this field or belongs to a
+///    rule the AI audit never tagged (e.g. a legacy persisted finding);
 /// 3. the corpus rule's own `default_option` — `resolved_option`'s own fallback, unchanged
 ///    from before this feature.
 pub(crate) fn resolve_fix(
@@ -686,13 +685,12 @@ pub(crate) fn merged_rule_fix_parts(
         let Some(rule) = corpus_rule_for(&b.rule_id, corpus) else {
             continue;
         };
-        // The folded row's own evaluated option was not kept; the project's selection stands.
+        // The folded row's own evaluated option was not kept; the option its rule was inspected
+        // with stands.
         let mut at = finding.clone();
         at.path.clone_from(&b.path);
         at.evaluated_option_id = None;
-        let chosen = chosen_options
-            .get(&b.rule_id.to_ascii_uppercase())
-            .map(String::as_str);
+        let chosen = crate::run_options::of(chosen_options, &finding.repo, &b.rule_id);
         let Some(text) = resolve_fix_inner(&b.rule_id, corpus, &at, chosen, true) else {
             continue;
         };

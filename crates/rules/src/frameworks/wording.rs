@@ -32,6 +32,9 @@
 //! The two fixed sentences every surface uses, [`FRAMEWORK_REFERENCES_DISCLAIMER`] and
 //! [`FRAMEWORK_LIMITS_NOTE`], are held to the same contract with no exemption.
 
+use std::collections::HashMap;
+use std::sync::LazyLock;
+
 use crate::{Rule, RuleSet};
 
 use super::{FrameworkEntry, FrameworkRegistry};
@@ -309,31 +312,62 @@ fn words_of(text: &str) -> Vec<Word> {
     out
 }
 
+/// One form of a contract word: its words, and the contract word it is a form of.
+struct Form {
+    parts: Vec<&'static str>,
+    listed: &'static str,
+}
+
+/// A contract list by the first word of each form. A package is millions of words and almost none
+/// of them starts a form, so a word is looked up and not held to every form in turn (#1715).
+struct FormsByFirstWord(HashMap<&'static str, Vec<Form>>);
+
+impl FormsByFirstWord {
+    /// The forms that start with one word stay in the list's order: the first that matches wins.
+    fn of(list: &'static [ClaimWord]) -> Self {
+        let mut by_first: HashMap<&'static str, Vec<Form>> = HashMap::new();
+        for claim in list {
+            for form in claim.forms {
+                let parts: Vec<&'static str> = form.split(' ').collect();
+                by_first.entry(parts[0]).or_default().push(Form {
+                    parts,
+                    listed: claim.word,
+                });
+            }
+        }
+        Self(by_first)
+    }
+}
+
+static WORD_FORMS: LazyLock<FormsByFirstWord> =
+    LazyLock::new(|| FormsByFirstWord::of(FRAMEWORK_CLAIM_WORDS));
+static PHRASE_FORMS: LazyLock<FormsByFirstWord> =
+    LazyLock::new(|| FormsByFirstWord::of(FRAMEWORK_CLAIM_PHRASES));
+
 /// The `(start, end)` of every form of `list` in `text`, with the contract word it is a form of.
 /// A form of several words matches words that only white space separates.
 fn list_hits(
     text: &str,
     words: &[Word],
-    list: &'static [ClaimWord],
+    list: &FormsByFirstWord,
 ) -> Vec<(usize, usize, &'static str)> {
     let mut out = Vec::new();
-    for (i, _) in words.iter().enumerate() {
-        'word: for claim in list {
-            for form in claim.forms {
-                let parts: Vec<&str> = form.split(' ').collect();
-                let Some(run) = words.get(i..i + parts.len()) else {
-                    continue;
-                };
-                let same = run.iter().zip(&parts).all(|(w, p)| w.lower == *p);
-                let joined_by_space = run.windows(2).all(|pair| {
-                    text[pair[0].end..pair[1].start]
-                        .chars()
-                        .all(char::is_whitespace)
-                });
-                if same && joined_by_space {
-                    out.push((run[0].start, run[run.len() - 1].end, claim.word));
-                    break 'word;
-                }
+    for (i, word) in words.iter().enumerate() {
+        for form in list.0.get(word.lower.as_str()).into_iter().flatten() {
+            #[cfg(test)]
+            tests::FORMS_TRIED.set(tests::FORMS_TRIED.get() + 1);
+            let Some(run) = words.get(i..i + form.parts.len()) else {
+                continue;
+            };
+            let same = run.iter().zip(&form.parts).all(|(w, p)| w.lower == *p);
+            let joined_by_space = run.windows(2).all(|pair| {
+                text[pair[0].end..pair[1].start]
+                    .chars()
+                    .all(char::is_whitespace)
+            });
+            if same && joined_by_space {
+                out.push((run[0].start, run[run.len() - 1].end, form.listed));
+                break;
             }
         }
     }
@@ -417,7 +451,7 @@ fn allowed_ranges(text: &str) -> Vec<(usize, usize)> {
 
 fn claim_hits(text: &str, registry: &FrameworkRegistry, about: Option<&str>) -> Vec<ClaimHit> {
     let words = words_of(text);
-    let mut hits: Vec<ClaimHit> = list_hits(text, &words, FRAMEWORK_CLAIM_WORDS)
+    let mut hits: Vec<ClaimHit> = list_hits(text, &words, &WORD_FORMS)
         .into_iter()
         .map(|(start, end, listed)| ClaimHit {
             start,
@@ -427,7 +461,7 @@ fn claim_hits(text: &str, registry: &FrameworkRegistry, about: Option<&str>) -> 
             kind: ClaimKind::Word,
         })
         .collect();
-    let phrase_hits = list_hits(text, &words, FRAMEWORK_CLAIM_PHRASES);
+    let phrase_hits = list_hits(text, &words, &PHRASE_FORMS);
     if !phrase_hits.is_empty() {
         for (s_start, s_end) in sentences_of(text) {
             let in_sentence: Vec<_> = phrase_hits
@@ -641,7 +675,112 @@ pub fn rule_text_with_framework_claim_words(
 
 #[cfg(test)]
 mod tests {
-    use super::sentences_of;
+    use super::*;
+
+    thread_local! {
+        /// How many forms this thread has held a word to.
+        pub(super) static FORMS_TRIED: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    }
+
+    /// The judge: the lists as they were read before #1715, every word held to every form.
+    fn list_hits_trying_every_form(
+        text: &str,
+        words: &[Word],
+        list: &'static [ClaimWord],
+    ) -> Vec<(usize, usize, &'static str)> {
+        let mut out = Vec::new();
+        for (i, _) in words.iter().enumerate() {
+            'word: for claim in list {
+                for form in claim.forms {
+                    let parts: Vec<&str> = form.split(' ').collect();
+                    let Some(run) = words.get(i..i + parts.len()) else {
+                        continue;
+                    };
+                    let same = run.iter().zip(&parts).all(|(w, p)| w.lower == *p);
+                    let joined_by_space = run.windows(2).all(|pair| {
+                        text[pair[0].end..pair[1].start]
+                            .chars()
+                            .all(char::is_whitespace)
+                    });
+                    if same && joined_by_space {
+                        out.push((run[0].start, run[run.len() - 1].end, claim.word));
+                        break 'word;
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    #[tokio::test]
+    async fn a_word_looked_up_finds_what_trying_every_form_found() {
+        let mut texts: Vec<String> = vec![
+            String::new(),
+            "aligned".to_string(),
+            "It is aligned\n with Article 50, and aligned, with care.".to_string(),
+            "Aligned with aligned with align with".to_string(),
+        ];
+        for claim in FRAMEWORK_CLAIM_WORDS.iter().chain(FRAMEWORK_CLAIM_PHRASES) {
+            for form in claim.forms {
+                texts.push(form.to_string());
+                texts.push(format!(
+                    "So {}, {form}; {form}s x{form}",
+                    form.to_uppercase()
+                ));
+                texts.push(format!("{form} {form}"));
+                texts.push(form.replace(' ', "\n"));
+                texts.push(form.replace(' ', " - "));
+            }
+        }
+        let corpus = crate::load_corpus(std::path::Path::new(crate::DEFAULT_CORPUS_PATH))
+            .await
+            .expect("the corpus loads");
+        for rule in corpus.iter() {
+            texts.extend(
+                printed_rule_text(rule)
+                    .into_iter()
+                    .map(|(_, t)| t.to_string()),
+            );
+        }
+        let mut hits = 0;
+        for text in &texts {
+            let words = words_of(text);
+            for (list, by_first) in [
+                (FRAMEWORK_CLAIM_WORDS, &*WORD_FORMS),
+                (FRAMEWORK_CLAIM_PHRASES, &*PHRASE_FORMS),
+            ] {
+                let found = list_hits(text, &words, by_first);
+                hits += found.len();
+                assert_eq!(
+                    found,
+                    list_hits_trying_every_form(text, &words, list),
+                    "{text:?}"
+                );
+            }
+        }
+        assert!(
+            hits > 300,
+            "the texts hold every form several times: {hits}"
+        );
+    }
+
+    /// The bound of the work: a word that starts no form is held to none.
+    #[test]
+    fn a_word_that_starts_no_form_is_held_to_no_form() {
+        let text =
+            "The service reads the key from its settings and writes it to the log. ".repeat(50);
+        let tried = || {
+            let before = FORMS_TRIED.get();
+            let registry = FrameworkRegistry::bundled().expect("registry");
+            let hits = framework_claim_hits(&text, &registry).len();
+            (hits, FORMS_TRIED.get() - before)
+        };
+        assert_eq!(tried(), (0, 0));
+        let before = FORMS_TRIED.get();
+        let words = words_of("certified");
+        assert_eq!(list_hits("certified", &words, &WORD_FORMS).len(), 1);
+        assert_eq!(FORMS_TRIED.get() - before, 1);
+    }
 
     #[test]
     fn the_last_sentence_is_not_followed_by_an_empty_one() {

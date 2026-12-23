@@ -580,6 +580,7 @@ pub(in crate::cockpit) fn TierMapEditor(project: ProjectView) -> Element {
             // ── Designer (vision) band ─────────────────────────────────────────
             // Visually separated from the logic tiers. Controls the optional
             // multimodal/Designer step: a project-wide toggle + a model select.
+            if crate::features::on(crate::features::Feature::DesignCanvas) {
             div { class: "tier-map-vision-section",
                 p { class: "tier-map-heading",
                     "Designer (vision)"
@@ -690,6 +691,7 @@ pub(in crate::cockpit) fn TierMapEditor(project: ProjectView) -> Element {
                         }
                     }
                 }
+            }
             }
         }
     }

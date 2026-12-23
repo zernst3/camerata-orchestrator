@@ -243,7 +243,7 @@ fn the_last_scan_store_hands_out_keyed_reports() {
 #[serial_test::serial(process_env)]
 async fn onboard_scan_reports_no_findings_so_there_is_nothing_to_key() {
     let fx = fixture(false);
-    let Json(report) = onboard_scan(
+    let Json(crate::ScanAnswer { report, .. }) = onboard_scan(
         State(fx.state.clone()),
         Json(serde_json::from_value(serde_json::json!({ "repos": ["acme/one"] })).unwrap()),
     )

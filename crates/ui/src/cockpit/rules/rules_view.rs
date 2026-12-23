@@ -143,6 +143,7 @@ pub(in crate::cockpit) fn RulesView() -> Element {
     let rule_file_focus = try_consume_context::<RuleFileFocus>();
     let focused_file = rule_file_focus.and_then(|RuleFileFocus(f)| f());
 
+    let emit_rules = crate::features::on(crate::features::Feature::EmitRulesToRepos);
     rsx! {
         div { class: "page page-wide",
             p { class: "eyebrow", "Project" }
@@ -157,7 +158,14 @@ pub(in crate::cockpit) fn RulesView() -> Element {
                     },
                 }
             }
-            p { class: "lede", "Manage the active project's ruleset: repo-local rules, the cross-repo (API contract) rules, the process (commit/PR) rules, and your custom rules. The cross-repo and process rules live at the project level (no repo owns them); the engine's gates read them here. Editing produces one emit that upserts the repo files and the project config — custom rules are preserved." }
+            if crate::features::on(crate::features::Feature::GovernedDevelopment) {
+                p { class: "lede", "Manage the active project's ruleset: repo-local rules, the cross-repo (API contract) rules, the process (commit/PR) rules, and your custom rules. The cross-repo and process rules live at the project level (no repo owns them); the engine's gates read them here." }
+            } else {
+                p { class: "lede", "Manage the active project's ruleset: repo-local rules, the process (commit/PR) rules, and your custom rules. The process rules live at the project level (no repo owns them)." }
+            }
+            if crate::features::on(crate::features::Feature::EmitRulesToRepos) {
+                p { class: "lede", "Editing produces one emit that upserts the repo files and the project config — custom rules are preserved." }
+            }
 
             div { class: "proj-bar",
                 span { class: "proj-label", "Project:" }
@@ -245,7 +253,9 @@ pub(in crate::cockpit) fn RulesView() -> Element {
 
                         // pw/cockpit-ui Feature 2: rule-drift notice. Shows rules whose corpus
                         // entry changed since they were adopted, with inline diffs and "Update".
-                        RuleDriftNotice { project_id: pid_drift }
+                        if crate::features::on(crate::features::Feature::RuleUpdates) {
+                            RuleDriftNotice { project_id: pid_drift }
+                        }
 
                         // Table 1: the project's applied rules, filterable by repo, with
                         // option-edit (via modal) and remove-from-repo actions.
@@ -298,7 +308,11 @@ pub(in crate::cockpit) fn RulesView() -> Element {
 
                         div { class: "rules-sections",
                             RuleCount { label: "Repo-local rules", n: p_owned.ruleset.selections.len() }
-                            RuleCount { label: "Cross-repo rules (API contracts)", n: p_owned.ruleset.cross_repo.len() }
+                            if crate::features::on(crate::features::Feature::GovernedDevelopment)
+                                || !shown_cross_repo(&p_owned).is_empty()
+                            {
+                                RuleCount { label: "Cross-repo rules (API contracts)", n: shown_cross_repo(&p_owned).len() }
+                            }
                             RuleCount { label: "Process rules (commit/PR)", n: p_owned.ruleset.process.len() }
                             RuleCount { label: "Custom rules", n: p_owned.ruleset.custom.len() }
                         }
@@ -312,7 +326,9 @@ pub(in crate::cockpit) fn RulesView() -> Element {
 
                         // Emit: write this project's ruleset into each repo's LOCAL working copy,
                         // with the cascade toggles (branch, push, PR) beside it.
-                        EmitControl { project_id: pid_emit_local }
+                        if crate::features::on(crate::features::Feature::EmitRulesToRepos) {
+                            EmitControl { project_id: pid_emit_local }
+                        }
 
                         // Reconcile: read what's ACTUALLY in the repos and rehydrate
                         // each rule's source (alternatives + context) from the rule-bank.
@@ -386,7 +402,15 @@ pub(in crate::cockpit) fn RulesView() -> Element {
                         }
                         // Custom rules editor: add/edit (by name) + a grouped table.
                         p { class: "section-label", "Custom rules" }
-                        p { class: "section-hint", "Your own rules — no corpus source. They're carried into every emit and removed only when you delete them here. Adding a name that already exists edits it." }
+                        p { class: "section-hint",
+                            "Your own rules — no corpus source. "
+                            if emit_rules {
+                                "They're carried into every emit and removed only when you delete them here."
+                            } else {
+                                "They're removed only when you delete them here."
+                            }
+                            " Adding a name that already exists edits it."
+                        }
                         {
                             let pid_add = p_owned.id.clone();
                             let custom_rules = p_owned.ruleset.custom.clone();
@@ -482,7 +506,13 @@ pub(in crate::cockpit) fn RulesView() -> Element {
                                 }
                             }
                         }
-                        p { class: "section-label", "Import ruleset (updates the project only — re-emit to apply)" }
+                        p { class: "section-label",
+                            if emit_rules {
+                                "Import ruleset (updates the project only — re-emit to apply)"
+                            } else {
+                                "Import ruleset (updates the project only)"
+                            }
+                        }
                         textarea {
                             class: "routine-prompt-input",
                             rows: "6",
@@ -536,7 +566,12 @@ pub(in crate::cockpit) fn RulesView() -> Element {
                                 let json = if repos.is_empty() { raw } else { apply_repos_to_ruleset(&raw, &repos) };
                                 spawn(async move {
                                     if import_ruleset(&id, json).await {
-                                        crate::toast::push_toast(toasts, crate::toast::ToastKind::Warning, "Ruleset imported into the project (custom rules preserved). These are NOT in the repos yet — use 'Emit rules locally' to apply them.");
+                                        let message = if emit_rules {
+                                            "Ruleset imported into the project (custom rules preserved). These are NOT in the repos yet — use 'Emit rules locally' to apply them."
+                                        } else {
+                                            "Ruleset imported into the project (custom rules preserved)."
+                                        };
+                                        crate::toast::push_toast(toasts, crate::toast::ToastKind::Warning, message);
                                         refresh += 1;
                                     } else {
                                         crate::toast::push_toast(toasts, crate::toast::ToastKind::Error, "Import failed — check the JSON shape.");

@@ -99,6 +99,14 @@ pub(in crate::cockpit) const EXPORT_DEEP_REPORT_MARK: &str = "export-deep-report
 /// Placed in the Onboard view after the audit findings, below the deep-tier results.
 #[component]
 pub(in crate::cockpit) fn DeepReportExportPanel(project_id: String, soc2_enabled: bool) -> Element {
+    if !crate::features::on(crate::features::Feature::DeepSecurityReview) {
+        return rsx! {};
+    }
+    rsx! { DeepReportExportPanelBody { project_id, soc2_enabled } }
+}
+
+#[component]
+fn DeepReportExportPanelBody(project_id: String, soc2_enabled: bool) -> Element {
     let toasts = use_context::<Signal<Vec<crate::toast::Toast>>>();
     let mut loading = use_signal(|| false);
     let mut report_md: Signal<Option<String>> = use_signal(|| None);

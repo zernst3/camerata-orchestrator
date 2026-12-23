@@ -561,10 +561,10 @@ pub(super) struct FindingFixView {
     pub(super) fix: String,
 }
 
-pub(super) async fn fetch_finding_fix(rule_id: &str) -> Option<FindingFixView> {
+pub(super) async fn fetch_finding_fix(repo: &str, rule_id: &str) -> Option<FindingFixView> {
     let resp = reqwest::Client::new()
         .get(format!("{}/api/onboard/finding-fix", crate::bff_base()))
-        .query(&[("rule_id", rule_id)])
+        .query(&[("rule_id", rule_id), ("repo", repo)])
         .send()
         .await
         .ok()?;
@@ -582,11 +582,10 @@ pub(super) async fn fetch_finding_fix(rule_id: &str) -> Option<FindingFixView> {
 /// "Rule violated" / "Explanation" sections; it never blocks or replaces them, and never
 /// panics.
 #[component]
-pub(super) fn FindingRecommendedFix(rule_id: String) -> Element {
-    let rid = rule_id.clone();
+pub(super) fn FindingRecommendedFix(repo: String, rule_id: String) -> Element {
     let fix_res = use_resource(move || {
-        let rid = rid.clone();
-        async move { fetch_finding_fix(&rid).await }
+        let (repo, rule_id) = (repo.clone(), rule_id.clone());
+        async move { fetch_finding_fix(&repo, &rule_id).await }
     });
 
     let fix = fix_res.read().clone();
@@ -624,7 +623,11 @@ pub(in crate::cockpit) fn FindingDetailSections(
             FindingCodeContext { key: "{k}", finding: finding.clone(), on_open_viewer }
         }
         for k in [fix_key] {
-            FindingRecommendedFix { key: "{k}", rule_id: finding.rule_id.clone() }
+            FindingRecommendedFix {
+                key: "{k}",
+                repo: finding.repo.clone(),
+                rule_id: finding.rule_id.clone(),
+            }
         }
         crate::cockpit::framework_refs::SiteFrameworkRefs { site_key: finding.site_key.clone() }
     }

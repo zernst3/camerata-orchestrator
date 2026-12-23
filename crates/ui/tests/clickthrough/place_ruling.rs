@@ -248,6 +248,10 @@ fn false_positive_for_the_whole_place_on_a_held_head_rules_on_the_head_by_name()
     let model = Model::load();
     let stack = Stack::open(Seed::HeldMediumCarrier);
     let (carrier, carried, place) = the_place(&model);
+    stack.wait_for(
+        "the Medium head to be held",
+        "/Held 1\\b/.test(T.text('.review-strip'))",
+    );
     assert_eq!(stack.strip().held, 1, "the Medium head is held");
     let head_key = key_of_row(
         &stack.api,
@@ -488,6 +492,10 @@ fn confirmed_on_a_held_carrier_that_carries_a_merged_duplicate_writes_its_own_ru
     let model = Model::load();
     let stack = Stack::open(Seed::HeldCarrier);
     let (carrier, carried, place) = the_place(&model);
+    stack.wait_for(
+        "the critical carrier to be held",
+        "/Held 1\\b/.test(T.text('.review-strip'))",
+    );
     assert_eq!(stack.strip().held, 1, "the critical carrier is held");
     assert_eq!(stack.gate_held().len(), 1, "the gate holds it");
 
@@ -627,6 +635,10 @@ fn confirmed_on_a_held_head_with_an_open_rule_writes_two_records_and_undo_takes_
     let model = Model::load();
     let stack = Stack::open(Seed::HeldCarrier);
     let (carrier, carried, place) = the_place(&model);
+    stack.wait_for(
+        "the critical head to be held",
+        "/Held 1\\b/.test(T.text('.review-strip'))",
+    );
     assert_eq!(stack.strip().held, 1);
     let (site_before, place_before) = confirmed_counts(&stack);
     press_confirmed_on_the_carrier(&stack, &carrier, &place);
@@ -691,6 +703,10 @@ fn confirmed_on_a_non_critical_held_head_shows_no_apply_to_them_too_offer() {
     let model = Model::load();
     let stack = Stack::open(Seed::HeldMediumCarrier);
     let (carrier, _, place) = the_place(&model);
+    stack.wait_for(
+        "the Medium head to be held",
+        "/Held 1\\b/.test(T.text('.review-strip'))",
+    );
     assert_eq!(stack.strip().held, 1);
     let head_key = key_of_row(
         &stack.api,
@@ -975,11 +991,7 @@ fn a_finding_added_after_the_screen_loaded_refuses_the_decision_and_refreshes_th
         toast.contains("This place changed since you opened it: 1 row added."),
         "{toast}"
     );
-    assert_eq!(
-        stack.js("T.count('.queue-reason-prompt')").as_u64(),
-        Some(0),
-        "the prompt is closed"
-    );
+    stack.wait_reads("the prompt to close", "T.count('.queue-reason-prompt')", 0);
     assert_eq!(
         stack.store("decisions")["decisions"]
             .as_array()

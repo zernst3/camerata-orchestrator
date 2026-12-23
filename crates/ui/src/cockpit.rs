@@ -97,6 +97,8 @@ mod app;
 mod app_updates;
 mod bff;
 mod docs_view;
+#[cfg(test)]
+mod feature_menu_tests;
 mod project_editors;
 mod project_views;
 mod projects_home;

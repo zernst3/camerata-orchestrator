@@ -46,6 +46,28 @@ assistant that describes a feature that doesn't exist undercuts the whole point.
 
 ---
 
+## Parts that are switched off
+
+This version has one path: rules, checks, AI review, one result file, one table for triage and the client package. The other parts are switched off. Nothing is removed and no saved data changes. Sections of this guide about them apply only when they are on.
+
+| Flag | What it switches off |
+|---|---|
+| `governed_development` | Units of work, issues, agent runs that write code, remediation runs, the proposed integration contract across repositories, and the demo commands (`camerata live-demo`, `build-demo`, `po-demo`, `worktracker-demo`, `maintenance-demo`, `deploy-demo`, `worktracker-live`, `projects-live`) |
+| `design_canvas` | The design canvas |
+| `routines` | Routines, their escalations and their scheduler |
+| `scheduled_inspections` | Schedules, Schedule health and `camerata schedule` |
+| `create_app` | A new app from a template |
+| `repo_git_writes` | Commit, create a branch, cherry-pick, push and pull requests from the app. Switching to a branch the clone already has stays on, in the project's workspace. The branch list is there once onboarding is complete, so the first inspection of a new project reads the branch the clone is on. A switch or a pull is refused while an inspection reads the clone |
+| `emit_rules_to_repos` | Writing rules into a repository. Adopting a convention stays on: it saves the rule to the project |
+| `deep_security_review` | The advisory extra security report |
+| `walkthrough` | The guided walkthrough |
+| `rule_updates` | Rule updates and drift |
+| `ci_gate_setup` | Setting up checks in a repository's CI |
+
+**Complete onboarding saves the rules to the project.** It saves every rule you ticked with the option you picked. A rule you unticked is removed. A rule the project already has, such as an adopted convention, stays unless you unticked it. A project keeps one option per rule: if a rule has different options in different repositories, nothing is saved yet and the screen asks which one to use everywhere. Adopting a convention and **Accept alternatives** ask the same question when their option would change the rule for another repository, and **Accept alternatives** also when it would replace an option you picked. An export uses the options the inspection was made with, so you can export before you complete onboarding. A new scan of the same project opens with the saved rules ticked at their saved option.
+
+To switch one on, set `CAMERATA_FEATURE_<NAME>=true` (for example `CAMERATA_FEATURE_ROUTINES=true`) in the environment before you start Camerata. Only the exact word `true` counts. No config file can switch a part on.
+
 ## 0. Credentials (the only setup)
 
 Credentials live in **Settings** (the dedicated nav item, not the old gear popup). They are stored
@@ -612,7 +634,7 @@ fresh scan starts a new session; a crash mid-scan just re-runs the scan).
    run with nothing left out still says "Everything in scope was checked."
 
    **The scan is current-branch-only.** It reads whatever is checked out on disk right now; it does
-   not check out or select a branch for the operator. Switch branches first if the operator wants a different branch
+   not check out or select a branch for the operator. Switch branches first (**Repository Workspace**, click a branch on the repository card) if the operator wants a different branch
    scanned.
 
    **The scan follows the operator's `.gitignore`** (gitignore-aware walking). For git repos, Camerata walks
@@ -1555,7 +1577,13 @@ fresh scan starts a new session; a crash mid-scan just re-runs the scan).
      rule in the view (the AI's recommendation where the operator never overrode it, the operator's
      choice where the operator did) into the project's `chosen_option`, the same field step 3's
      alternative picker writes to. It's disabled while an override is staged but not yet re-run, so
-     the operator cannot accept a selection whose findings haven't caught up with it yet.
+     the operator cannot accept a selection whose findings haven't caught up with it yet. A rule
+     that is not saved to the project yet is not marked accepted: its option is picked, and
+     **Complete onboarding** saves both. A rule the inspection could recommend no option for keeps
+     the option it has. When the option differs between repositories, or you picked another option
+     than the recommended one, nothing is saved yet: choose one option in the question, then accept
+     again. For a repository without a recommendation, the
+     option you picked before the inspection counts, else the saved one.
 
 5. **Add rules to repo(s)**: writes the governance files onto a `camerata/onboard-governance` branch
    in each repo's **local clone AND pushes that branch to origin; no pull request is opened.** Each
@@ -2956,8 +2984,11 @@ yet. The dialog shows the file's full path under `~/Library/LaunchAgents`, its l
 (`com.cantusworks.camerata.scheduler`), its complete text in a read-only box with **Copy**, what it
 runs (`camerata schedule run-due`, every 60 minutes while you are logged in, once at login and once
 right after you click **Install**, as you and not as an administrator), and the log file its output
-goes to (`~/Library/Logs/Camerata/schedule-run-due.log`). It holds no key, no client data and no
-environment value; models and rules come from the project settings each time it runs. Click
+goes to (`~/Library/Logs/Camerata/schedule-run-due.log`). It holds no key and no client data. The one
+environment value it sets is `CAMERATA_FEATURE_SCHEDULED_INSPECTIONS=true`, because macOS starts the
+check without the environment the app was started with. An entry installed before that value was
+added reads out of date: click **Reinstall**. Models and rules come from the project settings each
+time it runs. Click
 **Install** to write the file, register it with launchd and read it back; the row then reads
 Installed. **Cancel** writes nothing.
 
@@ -4884,6 +4915,23 @@ Closing the terminal it runs in (SIGHUP) is the same stop as SIGTERM and exits w
 failure report lists every batch by id, canceled or not. The run's own messages after that go
 nowhere because the terminal is gone; the stop still finishes. A run started with `nohup` keeps
 SIGHUP ignored: closing the terminal does not stop it.
+A stop also stops every program the run started and everything those programs started in turn: the
+Claude Code command line and its tools, the delegate agents a lead agent hands work to, a check's
+shell and what it runs, cargo and its compilers, npm, pip, git and the scan tools. The same holds
+for every other `camerata` command: Ctrl+C, SIGTERM or closing the terminal stops the programs it
+started before it exits (130, 143 or 129), and a program the app or a scan stops for any reason (a
+timeout, a Stop, a quit) is stopped with everything it started. The same holds when you close
+the terminal the app or its server runs in (a server started with `nohup` keeps SIGHUP ignored).
+Each is first asked to stop, then
+given up to 2 seconds before it is ended, so a stop or an exit can take that long. Nothing is left
+running, or billing, after it, except a background service a build tool starts on purpose to
+outlive it and share with other builds (the sccache server, the Gradle daemon): those keep
+running, as they would after a build you ran yourself.
+The programs Camerata starts cannot ask you anything in the terminal. git's prompt for a user name
+or password and ssh's prompts for a password, a key passphrase or a new host key are turned off:
+the command fails at once with git's or ssh's own message (`terminal prompts disabled`, `Host key
+verification failed.`). Store the credential where git and ssh find it without asking (a credential
+helper, the ssh agent, `known_hosts`).
 The command prints the run id and exits within 10 seconds, with code 130 after Ctrl+C or 143 after
 SIGTERM (the codes a shell gives a process those signals end); `camerata inspect --resume <ID>` runs
 what remains and gives the same result as an uninterrupted inspection. A batch the service would not

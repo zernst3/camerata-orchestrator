@@ -290,13 +290,21 @@ fn merged_rule_remediation<'c>(
     chosen: &std::collections::HashMap<String, String>,
 ) -> Option<&'c str> {
     let rule = corpus.get_by_id(rule_id)?;
-    let choice = chosen
-        .get(&rule_id.trim().to_ascii_uppercase())
-        .map(String::as_str);
+    let choice = crate::run_options::of(chosen, "", rule_id);
     rule.resolved_option(choice)?
         .remediation
         .as_deref()
         .filter(|s| !s.trim().is_empty())
+}
+
+/// The option `f`'s own rule was inspected with, for a row that was not judged under one of its
+/// own. It is what the exports resolve the row's fix with, so the prompt and the authored fix a
+/// row falls back to say the same.
+fn own_choice<'a>(
+    chosen_options: Option<&'a std::collections::HashMap<String, String>>,
+    f: &Finding,
+) -> Option<&'a str> {
+    crate::run_options::of(chosen_options?, &f.repo, &f.rule_id)
 }
 
 /// Build the per-finding prompt body for a fix-generation round. `findings` are the
@@ -317,7 +325,11 @@ pub(super) fn build_fix_specific_block(
     // The generic remediation of each finding (the text of the rule's resolved option).
     let remediation_of = |f: &Finding| -> Option<String> {
         let rule = corpus?.get_by_id(&f.rule_id)?;
-        let opt = rule.resolved_option(f.evaluated_option_id.as_deref())?;
+        let opt = rule.resolved_option(
+            f.evaluated_option_id
+                .as_deref()
+                .or(own_choice(chosen_options, f)),
+        )?;
         opt.remediation
             .as_deref()
             .filter(|s| !s.trim().is_empty())
@@ -1089,6 +1101,15 @@ pub(super) struct FixWording {
     replies: std::collections::HashMap<usize, Vec<FixReply>>,
 }
 
+/// The rule's own authored fix of `f`, as the exports print it.
+fn authored_fix(
+    f: &Finding,
+    corpus: Option<&camerata_rules::RuleSet>,
+    chosen_options: Option<&std::collections::HashMap<String, String>>,
+) -> Option<String> {
+    crate::report_export::resolve_fix(&f.rule_id, corpus, f, own_choice(chosen_options, f))
+}
+
 /// Decide what a finding whose fix replies all failed a check ships, write it onto `findings[idx]`
 /// and return the review flags that record the failure. Never blocks the run.
 ///
@@ -1102,6 +1123,7 @@ pub(super) fn settle_fix_wording(
     idx: usize,
     replies: &[FixReply],
     corpus: Option<&camerata_rules::RuleSet>,
+    chosen_options: Option<&std::collections::HashMap<String, String>>,
 ) -> Vec<String> {
     let Some(best) = replies
         .iter()
@@ -1112,9 +1134,7 @@ pub(super) fn settle_fix_wording(
     };
     let flags: Vec<String> = best.failures.iter().map(|f| f.flag().to_string()).collect();
     if best.worse_than_authored() {
-        if let Some(authored) =
-            crate::report_export::resolve_fix(&findings[idx].rule_id, corpus, &findings[idx], None)
-        {
+        if let Some(authored) = authored_fix(&findings[idx], corpus, chosen_options) {
             findings[idx].fix_specific = Some(
                 crate::onboard::redact::mask_model_written(&camerata_secrets::redact_str(
                     &authored,
@@ -1782,17 +1802,13 @@ pub(super) fn apply_authored_remediation_without_model(
     indices: Vec<usize>,
     files: &[(String, String)],
     corpus: Option<&camerata_rules::RuleSet>,
+    chosen_options: Option<&std::collections::HashMap<String, String>>,
 ) -> (Vec<usize>, usize) {
     let mut remaining = Vec::with_capacity(indices.len());
     let mut handled = 0usize;
     for idx in indices {
         if !fix_has_surrounding_code(&findings[idx], files) {
-            if let Some(fallback) = crate::report_export::resolve_fix(
-                &findings[idx].rule_id,
-                corpus,
-                &findings[idx],
-                None,
-            ) {
+            if let Some(fallback) = authored_fix(&findings[idx], corpus, chosen_options) {
                 findings[idx].fix_specific =
                     Some(camerata_secrets::redact_str(&fallback).into_owned());
                 crate::report_export::mark_standard_fix_source(&mut findings[idx]);
@@ -1920,7 +1936,13 @@ pub async fn generate_fix_specifics_in(
     // to end up, so go there directly. Only when that fallback actually exists: skipping the model
     // for a rule with no authored remediation would leave the row with no fix at all.
     let (indices, authored_directly) = if efficiency_of(meter).fix_prefilter {
-        apply_authored_remediation_without_model(&mut findings, indices, files, corpus)
+        apply_authored_remediation_without_model(
+            &mut findings,
+            indices,
+            files,
+            corpus,
+            chosen_options,
+        )
     } else {
         (indices, 0)
     };
@@ -2114,7 +2136,7 @@ pub async fn generate_fix_specifics_in(
         let Some(replies) = wording.replies.remove(&idx) else {
             continue;
         };
-        let flags = settle_fix_wording(&mut findings, idx, &replies, corpus);
+        let flags = settle_fix_wording(&mut findings, idx, &replies, corpus, chosen_options);
         let recorded = crate::review_flags::set_stage_flags(
             &mut findings[idx],
             crate::review_flags::FlagStage::Fix,
@@ -2149,8 +2171,7 @@ pub async fn generate_fix_specifics_in(
     for &idx in &pending {
         let rejected_every_round =
             ledger.answered.contains(&idx) && !ledger.last_miss.contains_key(&idx);
-        let fallback =
-            crate::report_export::resolve_fix(&findings[idx].rule_id, corpus, &findings[idx], None);
+        let fallback = authored_fix(&findings[idx], corpus, chosen_options);
         if rejected_every_round {
             if let Some(fallback) = fallback {
                 findings[idx].fix_specific =

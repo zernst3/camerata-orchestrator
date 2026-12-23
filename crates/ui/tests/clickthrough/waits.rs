@@ -254,6 +254,37 @@ fn two_tests_in_one_chrome_cannot_see_each_others_storage() {
     );
 }
 
+/// `wait_reads` waits for a value the page draws late, and for an element that is not there yet;
+/// when the value never comes it says what it last read.
+#[test]
+fn a_read_for_a_known_value_waits_for_it_and_says_what_it_last_read() {
+    let stack = Stack::open(Seed::Base);
+    let draw_late = "(() => { const at = T.frames() + 30; \
+         (function draw() { if (T.frames() < at) return requestAnimationFrame(draw); \
+           const e = document.createElement('i'); e.id = 't-late'; e.textContent = 'drawn'; \
+           document.body.appendChild(e); })(); return !T.has('#t-late', ''); })()";
+    let read = "document.querySelector('#t-late').textContent";
+    // read at once: the script's own answer, before the element it draws later
+    assert!(stack.js_bool(draw_late), "the element is not there at once");
+    stack.wait_reads("the late element", read, "drawn");
+
+    let panic = catch_unwind(AssertUnwindSafe(|| {
+        stack.wait_reads_within(
+            "the late element to change",
+            read,
+            "changed",
+            Duration::from_millis(400),
+        );
+    }))
+    .expect_err("it never reads changed");
+    let text = said(panic);
+    assert!(
+        text.contains("the late element to change")
+            && text.contains("it last read \"drawn\", not \"changed\""),
+        "{text}"
+    );
+}
+
 #[test]
 fn a_page_in_the_shared_chrome_gets_the_viewport_every_page_had_before() {
     let stack = Stack::open(Seed::Base);

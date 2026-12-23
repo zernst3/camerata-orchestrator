@@ -77,6 +77,7 @@ async fn serve_with_delay(delay: std::time::Duration) -> MockServer {
         Mock::given(method("GET"))
             .and(path("/api/onboard/finding-fix"))
             .and(query_param("rule_id", rule))
+            .and(query_param("repo", "me/api"))
             .respond_with(reply(serde_json::json!({"fix": fix}), rule == "RULE-B"))
             .mount(&server)
             .await;

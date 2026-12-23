@@ -199,3 +199,114 @@ scratch clone. Three kinds are kept on purpose and are not `TempDir`:
 - Tool install staging folders next to their destination, so an install can be renamed into
   place atomically: removed when the install fails, and the pinned tool installer also sweeps an
   interrupted install's staging (`sweep_stale_staging`).
+
+## The whole process tree (#867, 2026-12-11)
+
+`kill_on_drop(true)` kills only the direct child. Its children ran on after a stop: a manifest
+check's command under `sh -c`, rustc under cargo, npm's and pip's scripts, and the tools, shells and
+MCP servers the `claude` command line starts. Nothing put a child in a process group of its own, so
+there was no way to reach them.
+
+### Decision
+
+Every production tokio child starts through one leaf crate, `camerata-process-tree`
+(`crates/process-tree`): `spawn_tree`, `output_tree` and `status_tree` start it as the leader of its
+own process group, and its owner, `TreeChild`, signals the whole group on every stop (a dropped
+owner, `kill`, `start_kill`, `terminate`). The group signal is rustix's safe `kill_process_group`;
+the workspace forbids unsafe code, and rustix was already in the lock file for the command line.
+
+Choices made here, each open to review:
+
+- **The tree lives as long as the command.** When the child itself ends, whatever it left in its
+  group is killed too, not only on a stop. A process a command leaves behind is unowned: nothing
+  waits on it and nothing stops it, and one holding an output pipe kept a wait open (the scan tools
+  and the agent read stdout to its end before the wait). A process that means to outlive its parent
+  leaves the group itself (`setsid`); git's detached auto maintenance does.
+- **When a group id is signalled.** Before the leader is reaped the id cannot be reused. After
+  the reap (round 2) a signal goes only after a probe finds the group still has members, which
+  keeps the id reserved (POSIX); see "Round 2" below.
+- **The exits that skip destructors stop every group.** `std::process::exit` drops no owner, so
+  `stop_every_tree` (a list of live groups) runs first in the server's shutdown hook, in the stop
+  listener's forced exit and in the command line's default stop. After it, a start refuses.
+- **The terminal's signals.** A child in its own group no longer receives the terminal's Ctrl+C,
+  SIGTERM or SIGHUP; before, those reached the whole foreground group, children included. So the
+  command line takes the three over in `main` (`crates/cli/src/tree_stop.rs`): the first one kills
+  every child group and exits with the shell's code. The inspection's stop listener owns the
+  signals once it starts (its graceful first Ctrl+C is unchanged). SIGHUP ignored at start stays
+  ignored. The server's hook handles Ctrl+C and SIGTERM; a server run by hand in a terminal that
+  is closed (SIGHUP) still ends without it, as before this change for its direct children.
+- **Fail closed off unix.** Without process groups a start refuses with a sentence.
+
+### What it does not reach
+
+- A process that leaves the group on purpose (`setsid`, a daemon).
+- A SIGKILL of the engine itself: no handler runs, so the groups of its children run on. Before,
+  the same SIGKILL left the direct children running too.
+- The app's own server stays a `std::process` child that `ServerGuard` stops with SIGTERM first.
+  The server's hook then stops every group it started; its SIGKILL escalation after two seconds
+  reaches only the server.
+- `std::process` children outside the guard's scope (the blocking `git` reads of tests, `pbcopy`,
+  the container removal started from `Drop` on purpose).
+
+### The guard, now
+
+The spawn reap guard holds the new rule. A production function that builds a tokio command passes
+when it starts what it builds through the tree, at least as many times as it builds, and never
+with a plain `.spawn()`, `.output()` or `.status()` (tokio's own starts take no argument, so other
+types' `spawn(task)` does not match). The flag alone no longer passes. A reviewed entry is a helper
+(re-checked: the helper, or one function of its own file it hands on to, starts through the tree
+with no plain start) or a builder (re-checked: every production caller in the workspace starts
+through the tree or hands the command to a production function that does, with no plain start, and
+there is at least one caller). The owner verdict (`PreviewServer`) and the one flag for several
+arms (`build_cli_command`) are gone: dx serve starts through the tree and `TreeChild::terminate`
+gives it SIGTERM first, and `build_cli_command` now builds one command.
+
+New limits beside the ones above (the counting, `<T>::new`, `.into()`, `#[path]`):
+
+- A builder caller's hand off is matched by name: a caller passes when it names any production
+  function that starts through the tree.
+- A plain start is matched by its text, so a function that builds a tokio command and also calls
+  another type's argumentless `.output()` or `.status()` fails (the safe direction).
+
+### Round 2: stops that reach nested trees (2026-12-12)
+
+Review round 1 found two gaps, and the EM ruled on both.
+
+- **A child that left its group.** A group signal does not reach a child that moved into another
+  group of its session (a group leader cannot start a session of its own, but it can join an
+  existing group). `kill` then waited on it for good, and the agent's stall kill with it. Every
+  stop now also sends SIGKILL to the child's own pid while it is unreaped.
+- **Nested trees (ruling: option b).** The lead `claude` starts the gateway as its MCP server, so
+  the gateway is in the lead's group, and the gateway's delegates start in groups of their own.
+  A SIGKILL to the lead's group killed the gateway before it could act, so the delegates and what
+  they started ran on (this was true before #867 too). Every stop now sends the group SIGTERM
+  (and SIGCONT), gives the rest of it `STOP_GRACE` (2 seconds) to end, then SIGKILL. The gateway
+  stops its own trees on SIGTERM and at the end of its input (`serve_until_stopped`), with the
+  shorter `NESTED_STOP_GRACE` (1 second) so it is done before the outer SIGKILL. A child that
+  ends on its own gets the same for what it left behind, so a lead that dies on its own (its
+  owner then ends the gateway) leaves no delegate running. Delegation is one level deep, so two
+  levels cover it. Not chosen, option (a): a nested process starting its children in the
+  caller's group. Stopping one delegate would then signal the group it shares with the lead and
+  its sibling delegates.
+- **Signalling after the reap.** The grace has to know when the rest of a group has ended.
+  A probe (signal 0) counts an unreaped zombie leader as a member, so the leader is reaped first
+  and the group probed after. A group id is not reused while the group has members (POSIX), so a
+  signal goes only after a probe finds members, and the group is forgotten once one finds none.
+  The gap: the last member ends between a probe and the next signal (at most 20 ms) and the
+  system gives the same number to a new group leader in that moment. With the leader unreaped,
+  as in `stop_every_tree`, the grace runs to its end.
+- **Terminal prompts.** In a terminal, a child in a background group that reads `/dev/tty` is
+  stopped (SIGTTIN), silently (measured under a pseudo terminal: a `read < /dev/tty` and a git
+  clone that needs a password both sat in state T). Every start turns off git's and ssh's
+  prompts (`GIT_TERMINAL_PROMPT=0`, `SSH_ASKPASS_REQUIRE=force` with `/usr/bin/false` as the
+  askpass unless the user has one), so they fail with a sentence. A command that sets one of
+  these itself keeps its value. Before #867 a command line user could answer such a prompt; now
+  the credential must be stored where git and ssh find it. Not reached: another program that
+  opens `/dev/tty` itself; the stop's SIGCONT lets it take the SIGTERM. Ignoring SIGTTIN in the
+  child (a read then fails instead of stopping) needs an unsafe call before `exec`, which the
+  workspace forbids.
+- **Build daemons.** Measured: the sccache server (0.21, started by `cargo build` under
+  `RUSTC_WRAPPER`) and the Gradle daemon (8.14) each call `setsid`, so neither is in the group of
+  the command that started it. A tree's stop never ends a daemon another build shares.
+- **Grace cost.** A stop or an exit with live children takes up to 2 seconds (1 for the gateway).
+  `stop_every_tree` blocks for the whole grace while a group's leader is unreaped.

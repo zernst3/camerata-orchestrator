@@ -105,6 +105,10 @@ pub(in crate::cockpit) struct RuleOptionsCtx {
     /// Persist the current picks of every rule in scope.
     pub on_accept: Callback<()>,
     pub accepting: Signal<bool>,
+    /// Which option to keep, for the rules whose option differs between repositories.
+    pub question: Signal<Option<CompleteRefusal>>,
+    /// The answer: rule id and option id.
+    pub on_choose: Callback<(String, String)>,
     /// Overrides staged and not re-run yet.
     pub pending_count: Memo<usize>,
 }
@@ -150,6 +154,9 @@ pub(in crate::cockpit) fn RuleOptionsHost(
     let mut why_open = use_signal(|| Option::<String>::None);
     let mut rescanning = use_signal(|| false);
     let mut accepting = use_signal(|| false);
+    let saves = try_use_context::<DraftSaves>();
+    let mut question = use_signal(|| Option::<CompleteRefusal>::None);
+    let mut answers = use_signal(std::collections::HashMap::<String, String>::new);
     // Rule ids accepted THIS session: a local echo of the server-persisted chosen option so the
     // "Accepted" badge updates without a re-fetch.
     let mut accepted_ids = use_signal(std::collections::HashSet::<String>::new);
@@ -225,21 +232,60 @@ pub(in crate::cockpit) fn RuleOptionsHost(
     let pid_for_accept = project_id.clone();
     let on_accept = use_callback(move |()| {
         let pid = pid_for_accept.clone();
-        let all_ids: Vec<String> = entries
+        let listed: Vec<String> = entries
             .peek()
             .iter()
             .map(|e| e.row.rule_id.clone())
             .collect();
+        let repos = repos_now.peek().clone();
+        let choices = answers.peek().clone();
         accepting.set(true);
+        question.set(None);
+        let saves = saves.clone();
         spawn(async move {
-            match accept_alternatives(&pid, None).await {
+            if let Some(saves) = saves {
+                draft_is_saved(&saves).await;
+            }
+            match accept_alternatives(&pid, None, &choices).await {
                 Some(resp) if resp.ok => {
-                    accepted_ids.write().extend(all_ids);
+                    answers.write().clear();
+                    // The option the server accepted for each rule on this screen.
+                    let options: Vec<(String, String)> = listed
+                        .into_iter()
+                        .filter_map(|rule| {
+                            let (_, option) = resp
+                                .options
+                                .iter()
+                                .find(|(id, _)| id.eq_ignore_ascii_case(&rule))?;
+                            Some((rule, option.clone()))
+                        })
+                        .collect();
+                    let waiting = resp
+                        .skipped
+                        .iter()
+                        .filter(|rule| resp.options.contains_key(*rule))
+                        .count();
+                    // The draft takes every accepted option, so completing onboarding saves it
+                    // too. Only a rule the server has saved is marked accepted.
+                    for (rule, option) in &options {
+                        pick_everywhere(&mut chosen.write(), &repos, rule, option);
+                    }
+                    accepted_ids.write().extend(
+                        options.into_iter().map(|(rule, _)| rule).filter(|rule| {
+                            !resp.skipped.iter().any(|s| s.eq_ignore_ascii_case(rule))
+                        }),
+                    );
                     crate::toast::push_toast(
                         toasts,
                         crate::toast::ToastKind::Info,
-                        format!("Accepted {} alternative(s).", resp.accepted),
+                        accepted_line(resp.accepted, waiting),
                     );
+                }
+                Some(resp) if !resp.conflicts.is_empty() => {
+                    question.set(Some(CompleteRefusal {
+                        message: resp.message.unwrap_or_default(),
+                        conflicts: resp.conflicts,
+                    }));
                 }
                 Some(resp) => {
                     crate::toast::push_toast(
@@ -260,12 +306,20 @@ pub(in crate::cockpit) fn RuleOptionsHost(
         });
     });
 
+    let on_choose = use_callback(move |(rule, option): (String, String)| {
+        let left = question.peek().clone();
+        question.set(left.and_then(|q| q.without(&rule)));
+        answers.write().insert(rule, option);
+    });
+
     use_context_provider(|| RuleOptionsCtx {
         entries,
         on_pick,
         on_why,
         on_accept,
         accepting,
+        question,
+        on_choose,
         pending_count,
     });
 
@@ -376,6 +430,10 @@ pub(in crate::cockpit) fn RuleOptionsHost(
     }
 }
 
+/// The `data-control` marks of the view button and of its **Accept alternatives**.
+pub(in crate::cockpit) const CTRL_RULE_OPTIONS_TAB: &str = "rule-options-tab";
+pub(in crate::cockpit) const CTRL_RULE_OPTIONS_ACCEPT: &str = "rule-options-accept";
+
 /// The **Rule options (n)** view button, drawn beside the Queue's other view buttons. Draws
 /// nothing when the inspection evaluated no multi-option rule.
 #[component]
@@ -390,7 +448,7 @@ pub(in crate::cockpit) fn RuleOptionsTab(active: bool, on_click: Callback<()>) -
     rsx! {
         button {
             class: if active { "triage-tab active rule-options-tab" } else { "triage-tab rule-options-tab" },
-            "data-control": "rule-options-tab",
+            "data-control": CTRL_RULE_OPTIONS_TAB,
             title: "Every rule with more than one adopted alternative, including rules with no violations: which option each was evaluated against, why, and a way to change it.",
             onclick: move |_| on_click.call(()),
             "Rule options "
@@ -859,12 +917,15 @@ pub(in crate::cockpit) fn RuleOptionsView() -> Element {
             div { class: "findings-toolbar",
                 button {
                     class: "btn-edit-sm",
-                    "data-control": "rule-options-accept",
+                    "data-control": CTRL_RULE_OPTIONS_ACCEPT,
                     disabled: accepting || pending > 0,
                     title: if pending > 0 { "Re-run the pending override(s) first." } else { "" },
                     onclick: move |_| ctx.on_accept.call(()),
                     if accepting { "Accepting\u{2026}" } else { "Accept alternatives" }
                 }
+            }
+            if let Some(refusal) = (ctx.question)() {
+                OptionConflicts { refusal, on_choose: ctx.on_choose }
             }
             CamerataTable {
                 handle,

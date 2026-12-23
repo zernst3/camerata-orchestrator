@@ -864,6 +864,10 @@ fn fix_model_help() -> String {
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     camerata_server::crash_text::keep_off_the_console();
+    // Children lead process groups of their own (#867), so a terminal's signals no longer reach
+    // them: the first Ctrl+C, SIGTERM or SIGHUP kills every child tree before the exit, unless
+    // the command's own stop listener has taken the signals over.
+    camerata::tree_stop::install();
     // Record the operator's redaction switch BEFORE the .env loader runs: the .env is resolved
     // against the working directory, which may be a client repository, and must not be able to
     // send that repo's code to a model unredacted.
@@ -882,6 +886,13 @@ async fn main() -> anyhow::Result<()> {
     }
     let cli = Cli::parse();
     let bff_url = cli.bff_url;
+
+    if let Some(part) = own_part(&cli.command) {
+        if !part.on_in_environment() {
+            eprintln!("{}", camerata_server::feature_gate::SWITCHED_OFF_SENTENCE);
+            std::process::exit(1);
+        }
+    }
 
     match cli.command {
         Command::Acceptance => run_acceptance_cmd().await,
@@ -1561,6 +1572,26 @@ fn report_inspect_result(
 /// Build the `camerata-client::Client` the HTTP-adapter subcommands share: `--bff-url`
 /// wins when set, else [`Client::new`] resolves `CAMERATA_BFF_URL` / the embedded
 /// default (see `camerata_client::bff_base`).
+/// The part a command belongs to when it does that part's work itself, or `None` for version 1.
+/// A command that asks the running server is not listed: the server refuses for its own parts, and
+/// [`ClientError`] says its sentence.
+fn own_part(command: &Command) -> Option<camerata_server::feature_gate::Feature> {
+    use camerata_server::feature_gate::Feature;
+    match command {
+        // Each runs governed agents, or reads and writes a tracker for them.
+        Command::LiveDemo
+        | Command::BuildDemo
+        | Command::PoDemo
+        | Command::WorktrackerDemo
+        | Command::MaintenanceDemo
+        | Command::DeployDemo
+        | Command::WorktrackerLive
+        | Command::ProjectsLive => Some(Feature::GovernedDevelopment),
+        Command::Schedule { .. } => Some(Feature::ScheduledInspections),
+        _ => None,
+    }
+}
+
 fn make_client(bff_url: Option<String>) -> Client {
     match bff_url {
         Some(url) => Client::with_base(url),

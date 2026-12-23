@@ -55,7 +55,7 @@ Reproduce:
 ```bash
 cargo build --release -p camerata-gateway   # gateway binary the agent launches
 cargo build --workspace
-cargo run -p camerata -- live-demo          # spawns REAL claude -p twice
+CAMERATA_FEATURE_GOVERNED_DEVELOPMENT=true cargo run -p camerata -- live-demo          # spawns REAL claude -p twice
 ```
 
 ---

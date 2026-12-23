@@ -92,7 +92,7 @@ I architected Camerata and orchestrated its build: supervised AI agents wrote th
 
 | | |
 |---|---|
-| Rust | over 700,000 lines of Rust across 32 crates and one maintainer tool, including tests |
+| Rust | over 700,000 lines of Rust across 33 crates and one maintainer tool, including tests |
 | Tests | 12,000+ automated tests; roughly half the lines are test code |
 | Test quality | mutation testing on the checks crate caught 97.9% of deliberately injected faults in an earlier run ([`docs/MUTATION_TESTING.md`](docs/MUTATION_TESTING.md)) |
 | Rule library | 496 rules across 22 domains; 488 cite at least one published source (2,064 citations in all) |

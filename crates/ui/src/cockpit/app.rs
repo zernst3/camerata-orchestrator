@@ -2,6 +2,22 @@
 //! `CockpitApp` itself, and the shared `CockpitNotice` placeholder.
 
 use super::*;
+use crate::features::{on, Feature};
+
+/// The view to show for `view`: a view of a part that is off shows Inspection instead.
+pub(super) fn shown_view(view: CockpitView) -> CockpitView {
+    let part = match view {
+        CockpitView::Stories => Feature::GovernedDevelopment,
+        CockpitView::Routines => Feature::Routines,
+        CockpitView::Design => Feature::DesignCanvas,
+        _ => return view,
+    };
+    if on(part) {
+        view
+    } else {
+        CockpitView::Onboard
+    }
+}
 
 /// Which view the enterprise cockpit is showing. Routines live INSIDE the cockpit
 /// (it's an architect tool), reached via the cockpit's own nav, not a top-level app.
@@ -60,6 +76,7 @@ pub fn CockpitShell() -> Element {
     };
     // The inspection walkthrough's state (shared by the switch, the offer, the Help menu and the
     // palette), and its popup host. The host draws nothing while the walkthrough is off.
+    crate::features::provide();
     crate::walkthrough::provide_tour();
     rsx! {
         match screen() {
@@ -80,7 +97,7 @@ pub(super) fn CockpitNav(view: Signal<CockpitView>) -> Element {
     // Leaving is safe: onboarding state auto-saves per project, so navigating back just
     // leaves (the resume prompt restores it on return). No "you'll lose your work" warning.
     let cls = |v: CockpitView| {
-        if view() == v {
+        if shown_view(view()) == v {
             "cockpit-nav-tab on"
         } else {
             "cockpit-nav-tab"
@@ -101,30 +118,36 @@ pub(super) fn CockpitNav(view: Signal<CockpitView>) -> Element {
                 onclick: move |_| view.set(CockpitView::Onboard),
                 "Inspection"
             }
-            button {
-                class: cls(CockpitView::Stories),
-                onclick: move |_| view.set(CockpitView::Stories),
-                "Governed Development"
+            if on(Feature::GovernedDevelopment) {
+                button {
+                    class: cls(CockpitView::Stories),
+                    onclick: move |_| view.set(CockpitView::Stories),
+                    "Governed Development"
+                }
             }
             button {
                 class: cls(CockpitView::Rules),
                 onclick: move |_| view.set(CockpitView::Rules),
                 "Rules"
             }
-            button {
-                class: cls(CockpitView::Routines),
-                onclick: move |_| view.set(CockpitView::Routines),
-                "Routines"
+            if on(Feature::Routines) {
+                button {
+                    class: cls(CockpitView::Routines),
+                    onclick: move |_| view.set(CockpitView::Routines),
+                    "Routines"
+                }
             }
             button {
                 class: cls(CockpitView::Workspace),
                 onclick: move |_| view.set(CockpitView::Workspace),
                 "Repository Workspace"
             }
-            button {
-                class: cls(CockpitView::Design),
-                onclick: move |_| view.set(CockpitView::Design),
-                "Design Canvas"
+            if on(Feature::DesignCanvas) {
+                button {
+                    class: cls(CockpitView::Design),
+                    onclick: move |_| view.set(CockpitView::Design),
+                    "Design Canvas"
+                }
             }
             button {
                 class: cls(CockpitView::Docs),
@@ -495,9 +518,13 @@ pub fn CockpitApp() -> Element {
         }
     };
 
+    // A view of a part that is off is never drawn: Inspection is shown instead. Read once, so
+    // every branch below and the nav agree.
+    let shown = shown_view(view());
+
     // Routines + Onboard live inside the cockpit (architect tools). All hooks above
     // have run, so branching here is safe.
-    if view() == CockpitView::Onboard {
+    if shown == CockpitView::Onboard {
         let conn = provider_res.read().clone().flatten();
         return rsx! {
             div { class: "cockpit",
@@ -511,7 +538,7 @@ pub fn CockpitApp() -> Element {
             }
         };
     }
-    if view() == CockpitView::Rules {
+    if shown == CockpitView::Rules {
         return rsx! {
             div { class: "cockpit",
                 AppUpdateBanner {}
@@ -524,7 +551,7 @@ pub fn CockpitApp() -> Element {
             }
         };
     }
-    if view() == CockpitView::Routines {
+    if shown == CockpitView::Routines {
         return rsx! {
             div { class: "cockpit",
                 AppUpdateBanner {}
@@ -536,7 +563,7 @@ pub fn CockpitApp() -> Element {
             }
         };
     }
-    if view() == CockpitView::Design {
+    if shown == CockpitView::Design {
         return rsx! {
             div { class: "cockpit",
                 AppUpdateBanner {}
@@ -549,7 +576,7 @@ pub fn CockpitApp() -> Element {
             }
         };
     }
-    if view() == CockpitView::Workspace {
+    if shown == CockpitView::Workspace {
         // Workspace is where you CLONE/LINK, so it must stay reachable while paused — show the
         // banner (so the modal is one click away) but never gate the surface itself.
         return rsx! {
@@ -563,7 +590,7 @@ pub fn CockpitApp() -> Element {
             }
         };
     }
-    if view() == CockpitView::Docs {
+    if shown == CockpitView::Docs {
         return rsx! {
             div { class: "cockpit",
                 AppUpdateBanner {}
@@ -575,7 +602,7 @@ pub fn CockpitApp() -> Element {
             }
         };
     }
-    if view() == CockpitView::Credentials {
+    if shown == CockpitView::Credentials {
         return rsx! {
             div { class: "cockpit",
                 AppUpdateBanner {}

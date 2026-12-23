@@ -442,9 +442,23 @@ pub(crate) async fn export_project_ruleset(
     Path(id): Path<String>,
 ) -> Json<serde_json::Value> {
     match state.projects.get(&id) {
-        Some(p) => Json(serde_json::json!({ "ok": true, "ruleset": p.ruleset })),
+        // The repositories say what a rule saved for the whole project applies to.
+        Some(p) => Json(serde_json::json!({ "ok": true, "ruleset": p.ruleset, "repos": p.repos })),
         None => Json(serde_json::json!({ "ok": false, "message": "no such project" })),
     }
+}
+
+/// Change a project's rules, and put the change into its open onboarding draft: completing
+/// onboarding must not undo what was saved beside it.
+pub(crate) fn update_rules(
+    state: &AppState,
+    id: &str,
+    change: impl FnOnce(&mut crate::project::Project),
+) -> Option<crate::project::Project> {
+    let before = state.projects.get(id)?.ruleset;
+    let project = state.projects.update(id, change)?;
+    crate::draft_rules::follow(&state.draft, id, &before, &project.ruleset);
+    Some(project)
 }
 
 /// Import a ruleset: upsert the BASE rules (selections / cross-repo / process)
@@ -455,7 +469,7 @@ pub(crate) async fn import_project_ruleset(
     Json(incoming): Json<crate::project::ProjectRuleset>,
 ) -> Json<serde_json::Value> {
     let corpus = load_corpus_for_baseline().await;
-    let updated = state.projects.update(&id, |p| {
+    let updated = update_rules(&state, &id, |p| {
         let known_before = selected_rule_ids(&p.ruleset);
         p.upsert_base_rules(
             incoming.selections.clone(),
@@ -1348,6 +1362,11 @@ pub(crate) async fn rescan_alternatives_handler(
     // Re-reads the project's source and calls the model, all inside this request: while it
     // does, deleting that source is refused rather than raced.
     let _scan_claim = state.source_ops.begin_scan(&project.id);
+    if let Some(why) =
+        crate::client_source::guard::tree_busy_refusal(&state, &project.id, &project.repos)
+    {
+        return Json(serde_json::json!({ "ok": false, "message": why }));
+    }
 
     // Dedup by rule id (uppercased) — last override for a given rule wins. Blank ids/options
     // are dropped rather than causing a hard error (defensive against a malformed request).
@@ -1692,6 +1711,10 @@ pub(crate) async fn rescan_alternatives_handler(
 pub(crate) struct AcceptAlternativesReq {
     #[serde(default)]
     pub(crate) rule_ids: Vec<String>,
+    /// The reviewer's answers for the rules whose option differs between repositories: rule id
+    /// to option id.
+    #[serde(default)]
+    pub(crate) choices: std::collections::HashMap<String, String>,
 }
 
 /// `POST /api/projects/:id/accept-alternatives` — persist the CURRENT per-rule selection (the
@@ -1699,6 +1722,11 @@ pub(crate) struct AcceptAlternativesReq {
 /// where a `rescan-alternatives` call already updated it) into `RuleSelection.chosen_option`,
 /// via the existing `ProjectStore` mutator path. Body `{}` accepts every rule in the last
 /// scan's `recommendations` map; `{ "rule_ids": [...] }` accepts only the named subset.
+/// A rule whose option differs between repositories is a question (`ok: false` with `conflicts`,
+/// as completing onboarding asks it, answered in `choices`), and nothing is saved before every
+/// answer. An option set with **Change** takes the place of the recommendation, and the picks of the
+/// open draft count like saved options. A rule with no recommendation keeps its option and is listed in `skipped`, as is a rule
+/// the project has not saved yet; `options` names the option of every rule that has one.
 /// Returns the updated ruleset. 404s (via `ok: false`, no HTTP-status signaling — matching
 /// every other per-project mutator in this file) when the project has no completed scan to
 /// read recommendations from.
@@ -1707,9 +1735,9 @@ pub(crate) async fn accept_alternatives_handler(
     Path(id): Path<String>,
     Json(req): Json<AcceptAlternativesReq>,
 ) -> Json<serde_json::Value> {
-    if state.projects.get(&id).is_none() {
+    let Some(project) = state.projects.get(&id) else {
         return Json(serde_json::json!({ "ok": false, "message": "no such project" }));
-    }
+    };
     let Some(report) = state.get_last_scan(&id) else {
         return Json(serde_json::json!({
             "ok": false,
@@ -1724,18 +1752,45 @@ pub(crate) async fn accept_alternatives_handler(
                 .collect()
         });
 
-    let mut accepted = 0usize;
-    let mut skipped: Vec<String> = Vec::new();
-    for (rid, rec) in &report.recommendations {
-        if let Some(ids) = &target_ids {
-            if !ids.contains(rid) {
-                continue;
-            }
+    let choices = req
+        .choices
+        .iter()
+        .map(|(rule, option)| (rule.trim().to_ascii_uppercase(), option.clone()))
+        .collect();
+    // What the reviewer set with Change on this inspection, and what the open draft has picked.
+    let rulings = state
+        .inspections
+        .latest(&id)
+        .map(|run| crate::conventions::rulings_for_run(&state.decisions.standards(&id), &run.id))
+        .unwrap_or_default();
+    let draft = state
+        .draft
+        .load(&id)
+        .and_then(|v| serde_json::from_value::<crate::draft_rules::Draft>(v).ok())
+        .map(|d| d.held())
+        .unwrap_or_default();
+    let from = crate::accept_options::Sources {
+        report: &report,
+        project: &project,
+        rulings: &rulings,
+        draft: &draft,
+    };
+    let settled = match crate::accept_options::settle(&from, target_ids.as_ref(), &choices) {
+        Ok(settled) => settled,
+        Err(conflicts) => {
+            return Json(serde_json::json!({
+                "ok": false,
+                "message": crate::draft_rules::conflict_message(&conflicts, "accept again"),
+                "conflicts": conflicts,
+            }))
         }
-        match state
-            .projects
-            .set_rule_chosen_option(&id, rid, &rec.recommended_option_id)
-        {
+    };
+
+    let before = project.ruleset;
+    let mut accepted = 0usize;
+    let mut skipped: Vec<String> = settled.none;
+    for (rid, option) in &settled.options {
+        match state.projects.set_rule_chosen_option(&id, rid, option) {
             Some(true) => accepted += 1,
             Some(false) => skipped.push(rid.clone()),
             None => {
@@ -1744,11 +1799,16 @@ pub(crate) async fn accept_alternatives_handler(
         }
     }
 
-    match state.projects.get(&id) {
+    let after = state.projects.get(&id);
+    if let Some(p) = &after {
+        crate::draft_rules::follow(&state.draft, &id, &before, &p.ruleset);
+    }
+    match after {
         Some(p) => Json(serde_json::json!({
             "ok": true,
             "accepted": accepted,
             "skipped": skipped,
+            "options": settled.options,
             "ruleset": p.ruleset,
         })),
         None => Json(serde_json::json!({ "ok": false, "message": "no such project" })),
@@ -2153,13 +2213,20 @@ pub(crate) async fn reconcile_project(
         project
     } else {
         let (selections, custom) = crate::reconcile::adopt_from_applied(&applied);
-        state
-            .projects
-            .update(&id, |p| {
+        // The repos are the ground truth only while this app writes the rules into them. In
+        // version 1 the project's own rules are, so what was read is added and nothing removed.
+        let mirrored = state
+            .feature_flags
+            .is_on(crate::feature_gate::Feature::EmitRulesToRepos);
+        update_rules(&state, &id, |p| {
+            if mirrored {
                 p.ruleset.selections = selections.clone();
-                p.merge_custom(&custom);
-            })
-            .unwrap_or(project)
+            } else {
+                crate::draft_rules::add_read(&mut p.ruleset, &selections);
+            }
+            p.merge_custom(&custom);
+        })
+        .unwrap_or(project)
     };
     Json(serde_json::json!({ "ok": true, "applied": applied, "project": project }))
 }

@@ -93,6 +93,7 @@ described in `docs/ARCHITECTURE.md` that does not exist yet.
 | `camerata-source-check` | lib | Corpus source freshness: fetches every rule's `[[sources]]` url, records ok / redirected / dead / unreachable, looks up cited repo documents, hashes cited sections against a sidecar and renders the report. Never edits a rule. Depends on `camerata-rules`. |
 | `camerata-test-env` | lib | TEST SUPPORT ONLY: the `EnvGuard` env-var override and the `process_env` serial-key discipline test. A dev-dependency of the suites that change environment variables; no app crate depends on it. |
 | `camerata-liveness` | lib | Run-liveness / stall detection primitive (progress-based, not wall-clock) shared by the agent runtime, the layer-2 runner, and the server for the watched/routine stall thresholds and cancellation. |
+| `camerata-process-tree` | lib | The one way production code starts a tokio child process (#867): `spawn_tree`, `output_tree` and `status_tree` start the child as the leader of its own process group, and its owner (`TreeChild`) stops the whole group on every stop (SIGTERM, a grace, SIGKILL), so what the child started stops with it; `stop_every_tree` for the exits that run no destructors, `serve_until_stopped` for a process inside another tree (the gateway). Tokio and rustix only, no `camerata-*` dependencies. See "Child processes are reaped" in §3. |
 | `camerata-sighup-probe` | lib | Reads whether SIGHUP is set to ignored, with one read-only `libc::sigaction` call: the workspace's one unsafe block, pinned by its own test so no other crate can hold `unsafe` (PR 918; see "The one unsafe exception" in §6i). No `camerata-*` dependencies. |
 
 > The maintainer-only `tools/corpus-verifier` (a separate workspace member,
@@ -150,7 +151,10 @@ When you run `cargo run -p camerata-ui`:
    health-polls `/api/health` for readiness, reuses an already-healthy server
    already on the port instead of spawning a duplicate and runs a watchdog that
    kills the child process when the desktop app exits (the guard that owns the
-   child reaps the watchdog when it stops the server itself, #82).
+   child reaps the watchdog when it stops the server itself, #82). When the app stops
+   the server itself it sends SIGTERM and waits `SERVER_STOP_WAIT` before SIGKILL: longer
+   than `STOP_GRACE`, the time the server gives its children's trees, so a server is not
+   killed before it has killed a tree that ignores SIGTERM (#867).
    `camerata-ui` no longer has a crate dependency on `camerata-server` at all.
    **Identity before reuse (#566).** `/api/health` reports `commit`, `dirty`,
    `data_dir` (`app_dirs::camerata_dir()`) and `state_dir`
@@ -202,6 +206,18 @@ The historical `TECH_DESIGN.md` describes a TypeScript orchestrator that was
 replaced; disregard it for current code.
 
 ---
+
+## Switched-off parts (feature flags)
+
+`camerata_api_types::features::Feature` names the parts that are off by default. `FeatureFlags` reads each from `CAMERATA_FEATURE_<NAME>=true` only: the config file is read from the start folder, which can be an inspected repository. `crates/server/src/feature_gate.rs` holds `ROUTE_TABLE`, which gives every address to version 1 or to one part, and one layer over the router that answers `403` with one sentence for a part that is off (an address missing from the table is refused too, and a test fails). Background work of a part that is off does not start. The app reads `GET /api/feature-flags` and draws nothing of a part until it is told the part is on.
+
+Three version 1 steps share code with a part that is off. `POST /api/projects/:id/git/checkout` switches to a branch the checkout lists (any other name is refused, because git reads it as an option or a file) and refuses `create` while `repo_git_writes` is off. Adopting a convention saves the project's ruleset and calls the emit route only while `emit_rules_to_repos` is on. The `INTEGRATION-API-CONTRACT-1` proposal of scope `cross-repo` is not shown in reports, the inspection screen and the Rules screen while `governed_development` is off; the library rule with the same id stays. It is left out of what is drawn and answered only: the saved run, the draft and the ruleset keep it, so a flag never changes saved data. On the command line, `own_part` (`crates/cli/src/main.rs`) names the commands that do a part's work without the server.
+
+With rule writing off, the project's ruleset is the only place an adopted rule or a picked option is kept, so `crates/server/src/draft_rules.rs` keeps the onboarding draft and the ruleset together. `follow` puts every change of the saved rules into an open draft (ticks and `chosen`). `complete` folds the draft into the saved rules: a proposed rule is removed only from repositories the draft has ticks for, a rule the draft does not know or does not show stays, and the option is the pick, else the saved one, else the default. A picked option is keyed by the real repository name, the ticks of a one-repository scan by a marker. `RuleSelection` readers take one option per rule, so a rule with different ones per repository is answered with `ok: false` and `conflicts`; nothing is saved and the screen asks. `POST /api/onboard/scan` answers the project's `saved_rules`, and the screen opens with them ticked. `POST /api/projects/:id/reconcile` replaces the saved selections with what the repositories hold only while `emit_rules_to_repos` is on, and only adds otherwise. `git/checkout`, `git/pull` and `checkout` are refused with `409` while an inspection reads the clone, and an inspection does not start while one of them holds the clone (`tree_busy_refusal`): each side registers itself first and then looks for the other.
+
+A pick is saved only when onboarding is completed, so the run records it: `ScanLedger.rule_options` lists, per repository, each rule that ran with an option other than its default. Exports, the finding window and the fix stage read that record through `crates/server/src/run_options.rs`; a run from before the record falls back to the saved options. Over the record go only recommendations the reviewer accepted or re-ran since. **Accept alternatives** (`crates/server/src/accept_options.rs`) and an adoption (`saved_elsewhere` in `crates/ui-core/src/adopt.rs`) ask with the same `conflicts` shape as `complete` before they change a rule for another repository; the answers go back in `choices`. Accept never replaces what a person chose without a question. For each repository it takes the option set with **Change** (the active ruling, or an override the rule was inspected with again). Without one it takes the recommendation; when the repository has an option other than the rule's default (picked in the open draft, else saved) and the recommendation differs, both are offered, the repository's own first. Without a recommendation it takes the option the repository has: the pick, else the saved one, else the default the rule is ticked with. More than one option over all repositories is a question. The screen sends its last draft first (`draft_is_saved`). A recommendation without an option (`no_convention` or an empty id) is never saved and is listed in `skipped`.
+
+In tests: a crate's own unit tests run with every part on, except where a test switches them off; `version_one_path_tests` walks version 1 from a new project to the client package with all of them off. `crates/ui/tests/clickthrough_version_one.rs` opens every tab of the app in a browser and runs an inspection up to Review the same way; the other whole-app click-throughs run with every part on. A test outside the server crate uses `AppState::with_all_features()`, or sets the variables for a process it starts.
 
 ## Enforcement model overview
 
@@ -857,7 +873,7 @@ with any Docker-compatible command line (`docker` from OrbStack, Colima or Docke
   `CONTAINER_CONNECTION`, `CONTAINERD_ADDRESS`, `CONTAINERD_NAMESPACE`).
 - **The process seam** (`container_runner/process.rs`). `ContainerCli` is the one place the
   command line starts; tests hand in a fake. `SystemContainerCli` clears the environment, closes
-  stdin, sets `kill_on_drop` and keeps the tail of each stream within the output cap while still
+  stdin, starts the command line through the process tree (#867) and keeps the tail of each stream within the output cap while still
   draining it (`TailBuffer`). It also pushes each chunk to the invocation's `LiveTail` as it
   arrives, so a phase stopped early still leaves its output so far. Two more seam methods serve the
   stop path and the readiness probe. `start_remove` starts `<command> rm -f <name>` as a plain
@@ -1035,23 +1051,101 @@ One `statvfs` syscall; no shell-out to `df`.
   Both passes are best-effort + non-fatal; the preflight guard (Decision 2) is the
   hard backstop.
 
-### Child processes are reaped (cross-cutting, #82)
+### Child processes are reaped, with everything they started (cross-cutting, #82, #867)
 
 `tokio::process::Command` leaves its child running when the future waiting on it is dropped (a
-timeout, a cancelled request, a closed window) unless `kill_on_drop(true)` is set. Every production
-function that builds one sets the flag, hands the command to a helper that does
-(`stream_subprocess_with_stdin` in `crates/agent/src/lib.rs`, `run_with_heartbeat` in
-`crates/checks/src/subprocess.rs`, `run_version_probe` in `crates/checks/src/version_probe.rs`) or
-owns the child through a type whose `Drop` stops it (`PreviewServer`). The spawn reap guard
-(`crates/test-env/tests/spawn_reap_guard/`) holds this mechanically: it reads every crate's source
-and fails on a production construction (a call, or the constructor passed as a function) that is
-neither flagged nor on its reviewed list, on any `Command` it cannot place as tokio's or std's, on
-a re-export or public alias of tokio's `Command` at any visibility and on a reviewed entry whose
-helper or owner no longer reaps the child. Test code is out of its scope: a crate's own `tests/`
-and `benches/` folders, a file whose first lines hold `#![cfg(test)]` and `#[cfg(test)]` items
-with the files they declare. Two limits: it counts flags rather than pairing them with commands
-(two flags on one command cover a second command in the same function), and it does not see a
-qualified-path construction (`<T>::new`). The decision record lists every limit.
+timeout, a cancelled request, a closed window) unless `kill_on_drop(true)` is set, and even then the
+flag kills only the direct child: a command under `sh -c`, rustc under cargo, the children of npm
+and pip and the tools and MCP servers the `claude` command line starts all ran on (#867). So every
+production child now starts through `camerata-process-tree` (`crates/process-tree`), the one leaf
+crate for it:
+
+- `TreeCommand::spawn_tree` (and `output_tree`, `status_tree`, the counterparts of tokio's
+  `output` and `status`) starts the child as the leader of a process group of its own
+  (`process_group(0)`) and sets `kill_on_drop(true)`. Everything the child starts is in that group
+  unless it leaves on purpose (`setsid`, a daemon; git's detached auto maintenance does).
+- `TreeChild` owns the child. Every stop signals the whole group: a dropped owner (a dropped
+  future, a timeout, an aborted run task), `kill` and `start_kill` (a cancel, the agent's stall
+  kill, the `claude -p` silence kill) send the group SIGTERM and SIGCONT and the child itself
+  SIGKILL, then give the rest of the group up to `STOP_GRACE` (2 seconds) to end before SIGKILL.
+  The SIGKILL to the child's own pid ends it even when it has moved into another group of its
+  session. SIGCONT wakes a process stopped on the terminal so it handles the SIGTERM. A dropped
+  owner leaves the grace to a background thread; `kill` waits for it. `terminate` gives the child
+  itself the grace too (dx serve, `PreviewServer`'s `Drop`).
+- When the child itself ends, `wait`, `try_wait` and `wait_with_output` give whatever it left in
+  its group the same stop: a command's tree lives as long as the command, and a process it left
+  holding an output pipe cannot keep a wait open past the grace. The streaming readers (the agent,
+  the scan tools, the container command line) read their pipes beside the wait for the same
+  reason.
+- When a group id is signalled: while its leader has not been reaped the id cannot have been
+  handed to an unrelated process. After the reap the id stays reserved only while the group has
+  members (POSIX), so a signal goes only after a probe (signal 0) finds members, and the group is
+  forgotten once a probe finds none. The one gap is the moment between a probe and the next
+  signal (at most 20 ms): the last member would have to end and the system hand the same number
+  to a new group leader in it.
+- **Nested trees.** A Camerata process that runs inside another tree and starts trees of its own
+  is the gateway: the lead `claude` starts it as its MCP server, so it is in the lead's group,
+  and its delegates start in groups of their own that the lead's stop cannot see.
+  `serve_until_stopped` (`crates/process-tree/src/nested.rs`) runs its MCP service until its
+  input ends (the lead is gone) or SIGTERM arrives (the lead's stop, or the lead's owner ending
+  what the lead left behind), then stops every tree it started with `NESTED_STOP_GRACE` (1 second,
+  shorter than the outer grace, so it is done before the outer SIGKILL) and exits (143 on
+  SIGTERM). Delegation is one level deep, so a delegate's own gateway starts no trees. On the end
+  of its input the MCP library first gives calls in flight up to 5 seconds to answer.
+  `crates/gateway/tests/nested_tree_stop.rs` runs the real gateway under a stand-in lead with a
+  stub delegate that plants a grandchild, for the lead's stop, a lead that dies on its own and the
+  end of the gateway's input.
+- **No terminal prompts.** A child in a group of its own is in a terminal's background, so a read
+  of `/dev/tty` stops it (SIGTTIN) with nothing said, where before it prompted. Every start sets
+  `GIT_TERMINAL_PROMPT=0` (git's credential prompt), `SSH_ASKPASS_REQUIRE=force` and, unless the
+  user has an askpass program of their own, `SSH_ASKPASS=/usr/bin/false` (ssh's password, passphrase
+  and host key prompts), unless the command sets the variable itself. Each then fails with a
+  sentence: `could not read Username ...: terminal prompts disabled`, `Host key verification
+  failed.` Another program that reads `/dev/tty` itself still stops until its command's own
+  bound or the user's stop ends it; the stop's SIGCONT lets it handle the SIGTERM.
+- **Build daemons stay out.** The sccache server and the Gradle daemon each start a session of
+  their own (`setsid`), so neither is in the group of the command that started it, and a tree's
+  stop never ends a daemon another build shares (measured: sccache 0.21 started by `cargo build`
+  under `RUSTC_WRAPPER`, Gradle 8.14).
+- `stop_every_tree(grace)` stops every live group at once (SIGTERM and SIGCONT, up to the grace,
+  then SIGKILL) and refuses every start after it, for the exits that run no destructors
+  (`std::process::exit`): the server's shutdown hook (`crates/server/src/stop_hook.rs`: Ctrl+C,
+  SIGTERM and SIGHUP, the closed terminal; a SIGHUP ignored at start stays ignored), the command line's stop
+  listener (#583) on its forced exit and the command line's default stop
+  (`crates/cli/src/tree_stop.rs`), each with `STOP_GRACE`, and the gateway with
+  `NESTED_STOP_GRACE`. It blocks for the grace while a group is live (an unreaped leader counts
+  as a member). A child in its own group no longer gets the terminal's Ctrl+C, SIGTERM or
+  SIGHUP, so every other command takes those three over in `main`: the first one stops every
+  child group and exits with the shell's code (130, 143, 129). Once the inspection's stop listener
+  starts it owns the signals, and the default stop leaves them to it. SIGHUP ignored at start
+  (`nohup`) stays ignored. `crates/server/tests/server_stop_tree_e2e.rs` hangs up the real
+  server's group, and `crates/ui/src/server_process_stop_tests.rs` closes the app on a tree that
+  ignores SIGTERM.
+- It fails closed: on a platform without process groups (anything but unix) a start refuses with a
+  sentence instead of starting a child whose tree could not be stopped.
+
+The spawn reap guard (`crates/test-env/tests/spawn_reap_guard/`) holds this mechanically: it reads
+every crate's source and fails on a production function that builds a tokio command (a call, or the
+constructor passed as a function) and starts it with a plain `.spawn()`, `.output()` or
+`.status()`, or starts fewer through the tree than it builds, unless it is on the reviewed list.
+A reviewed entry is a helper (the command is handed to one function that starts it through the
+tree: `stream_subprocess_with_stdin` in `crates/agent/src/lib.rs`, `run_with_heartbeat` in
+`crates/checks/src/subprocess.rs`, `run_version_probe` in `crates/checks/src/version_probe.rs`,
+`output_with_prompt` in `crates/intake/src/engine.rs`, `spawn_cli` in `crates/llm/src/llm/cli_run.rs`)
+or a builder (the command is returned, and every production caller in the workspace starts it
+through the tree or hands it to a function that does, with no plain start: `git_command`,
+`tool_process_env`, `npm_process`, `python_child`, `bare_command`, `manifest_check_command`,
+`cargo_check_command`). Each entry's evidence is re-checked on every run. It also fails on any
+`Command` it cannot place as tokio's or std's and on a re-export or public alias of tokio's
+`Command` at any visibility. Test code is out of its scope: a crate's own `tests/` and `benches/`
+folders, a file whose first lines hold `#![cfg(test)]` and `#[cfg(test)]` items with the files they
+declare. Limits: it counts starts rather than pairing them with commands, a builder caller's hand
+off is matched by function name, and it does not see a qualified-path construction (`<T>::new`).
+The decision record lists every limit. The tests that plant a grandchild (`sleep` holding a FIFO
+the test reads, so its exit is an event, `camerata_test_env::planted`) are in
+`crates/process-tree/tests/`, `crates/checks/tests/process_tree_reap.rs`,
+`crates/agent/src/process_tree_tests.rs`, `crates/cli/tests/inspect_stop_tree_e2e.rs` and
+`crates/gateway/tests/nested_tree_stop.rs`.
 
 The app's own server is a `std::process` child. `ServerGuard` (`crates/ui/src/server_process.rs`)
 owns it from the moment it spawns, so a start given up on during the health wait stops it too, and
@@ -1809,8 +1903,9 @@ signals an intentional, operator-initiated stop.
 `spawn_brownfield_dev_run` (fresh + resume), `update_branch`, `pr_resolve`, and
 investigation) registers a `tokio` abort handle in `RunStore`. `POST /cancel` sets an
 atomic flag AND aborts the driving task; the aborted future drops the agent driver, whose
-`claude` child is `kill_on_drop(true)`, so a Stop reaches a run blocked inside a live
-subprocess. Each runner also checks `is_cancelled` between major steps and **immediately
+`claude` child leads its own process group (#867), so a Stop reaches a run blocked inside a live
+subprocess and every tool that subprocess started, its delegates' trees included (the gateway
+stops those on the Stop's SIGTERM). Each runner also checks `is_cancelled` between major steps and **immediately
 before every git mutation** (before commit, before push, and before the merge / merge
 commit in `update_branch`). On cancel the runner stops BEFORE any git write: no commit, no
 push (a mid-merge cancel aborts the merge so no half-merged tree lingers). Finally,
@@ -5968,12 +6063,13 @@ where typst is missing (`camerata_test_env::require_typst`); it is never ignored
 (`held_refusal`, around a stand-in PDF) and over the archive that ships (`release`). Between the two
 only the PDF and the manifest that states its hash change. Each pass still builds and reads its own
 archive and runs all the checks; what the second pass does not repeat is a sweep of bytes that were
-already swept. The package keeps, for the export it belongs to and nowhere else, what the five
-sweeps found in each file (`release_gate/sweeps.rs`: secrets, text style, operator-only names,
-operator paths and the run's key values). An answer is kept for the SHA-256 of the exact bytes, the
+already swept. The package keeps, for the export it belongs to and nowhere else, what the six
+sweeps found in each file (`release_gate/sweeps.rs`: secrets, text style, framework claim words,
+operator-only names, operator paths and the run's key values). An answer is kept for the SHA-256 of the exact bytes, the
 file's name, the sweep and what the sweep held the file against (the operator's folders, the run's
-key values), so a file, a folder list or a key value record that changed after the first pass has no
-answer and is swept. The whole list of problems is kept, a file that could not be read included, so
+key values, the client's own names that excuse a claim word), so a file, a folder list, a key value
+record or a name that changed after the first pass has no answer and is swept. A new sweep whose
+answer depends on anything beside the file has to put it into `against` (`Sweeps::of`). The whole list of problems is kept, a file that could not be read included, so
 the sweeps stay fail closed. The PDF is never kept. `camerata release-gate` starts with nothing
 kept. Inside a pass the workbook is parsed once for the checks that read it
 (`archive::WorkbookReadOnce`, by the hash of its bytes) and the PDF's text is extracted once. The
@@ -5984,7 +6080,11 @@ path, every sweep over every file on every pass, on a set of bad packages, spoil
 pass and between the two. `an_export_sweeps_each_file_once_and_reads_the_workbook_once_a_pass` bounds
 the work by a count. An export of 8,500 decided findings in 13 repositories took 151 s before and 44 s
 after on the same machine, and the two packages are the same byte for byte except for the engine
-commit they state.
+commit they state. The framework claim check and the Framework references column of the Fix plan
+came later and took it to 160 s; the check now keeps its answers like the other sweeps and looks a
+word up in its lists (`FormsByFirstWord` in `crates/rules/src/frameworks/wording.rs`) in place of
+holding every word to every form, and the Fix plan takes the rows of a Fix from the layout
+(`Layout::rows_of_fix`) in place of searching every row for each Fix: 62 s.
 
 **What is in the product package** (`build_product_zip` in `crates/server/src/lib.rs`, the expected
 set in `release_gate/consistency.rs` `dataset_set_problems`; the gate refuses a missing promised
@@ -6384,8 +6484,8 @@ archives under real checksums, and `seed_fakes_under_the_real_pins` seeds a fold
 
 **Version probe deadline (#801).** Every tool `--version` probe the engine runs, except the Claude
 Code version check named at the end of this paragraph, goes through one helper,
-`camerata_checks::version_probe::run_version_probe`, which appends `--version`, closes stdin, sets
-`kill_on_drop` and waits at most a deadline. The steady-state deadline is `VERSION_PROBE_DEADLINE`
+`camerata_checks::version_probe::run_version_probe`, which appends `--version`, closes stdin, starts
+it through the process tree (#867) and waits at most a deadline. The steady-state deadline is `VERSION_PROBE_DEADLINE`
 (60 s) for eslint's own probe, the pinned npm's probe and the manifest checks' pinned-tool probe.
 The first start of a freshly installed program uses `FIRST_START_LIMIT` (120 s), because a first
 start can wait on the system's one-time check of a new binary: the downloaded artifacts start
@@ -8765,7 +8865,7 @@ RUN, FAILED PASSES, then BATCH RUNNER NOTES when there are any; `--verbose` adds
 | `camerata corpus check\|confirm <DOMAIN> <YYYY-MM-DD>\|lock\|check-sources` | The rule corpus bookkeeping: staleness watermark (`check` also prints the framework due soon report, #921), the lock of rule versions and content hashes (refuses a rule changed without a `version` bump), the cited source check (`check-sources --strict` is the link check). | `check`: 0 printed, 1 the watermark file or the framework registry could not be read. `check-sources --strict`: 1 when any cited source did not check out |
 | `camerata stories`, `run`, `uows`, `assign`, `rescan-changes`, `start-run`, `events`, `recent-events`, `feedback` | Thin HTTP adapters over the running BFF's `/api/*` routes. | |
 | `camerata acceptance`, `gate-probe`, `eval` | In process checks of the gate and the deterministic floor. No model, no network. | |
-| `camerata live-demo`, `build-demo`, `po-demo`, `worktracker-demo`, `maintenance-demo`, `deploy-demo`, `worktracker-live`, `projects-live` | The demo and live harness commands. | |
+| `camerata live-demo`, `build-demo`, `po-demo`, `worktracker-demo`, `maintenance-demo`, `deploy-demo`, `worktracker-live`, `projects-live` | The demo and live harness commands. They belong to governed development and are refused unless `CAMERATA_FEATURE_GOVERNED_DEVELOPMENT=true`. | |
 
 The `integrity-gate` flag help in `main.rs` still says the ledger is `<repo>/.camerata-scan-ledger.json`.
 That is the pre 2026-10-18 location. The ledger is in the state folder (below); `inspect` prints its
@@ -10251,7 +10351,7 @@ The headline of the client package counts Fixes, not rows. `ReportCounts.fixes.b
 
 **Not done here.** The area scorecard and the severity by effort matrix still count places. The review shell reads the Fix counts through a small cache (`review_view::fix_counts_key`) keyed on the run, the corpus, every row's place, severity, status and hold, and every decision; a decision, edit, restore or new run changes the key. A test holds the first shell with the counts on 30,000 sites to one walk of the report and to a speed budget counted by the work meter (section 13, "Timing in the shared suite").
 
-**What the counts cost (#683).** After every decision the shell folds all Fixes of the report. A large report holds nearly as many Fixes as rows (7,839 for 8,500 findings), so nothing in the fold may look through all of them for each of them. The Fixes, the rows of each rule group and the rule groups that have a Fix are looked up by id (`subgroups::fix_facts`, `subgroups::by_group`, `FixIndex::new`) and the plan links units through the files they edit (`remediation_plan::link_dependencies`). The checks also ask of every row whether a person decided it: the reviewed report keeps the record in force on each site with its records (`ReviewedReport::record_in_force`), so a review with all its rows decided costs what a fresh one does. What is left is one walk of the rows, most of it the redaction and the client wording of each row's text. Tests: `the_shell_after_a_decision_on_8500_findings_reads_within_its_budget`, `folding_twenty_thousand_fixes_stays_within_its_budget`, `the_units_that_share_a_file_are_the_ones_a_walk_of_every_pair_finds` and `asking_every_decided_row_reads_the_records_once`.
+**What the counts cost (#683).** After every decision the shell folds all Fixes of the report. A large report holds nearly as many Fixes as rows (7,839 for 8,500 findings), so nothing in the fold may look through all of them for each of them. The Fixes, the rows of each rule group and the rule groups that have a Fix are looked up by id (`subgroups::fix_facts`, `subgroups::by_group`, `FixIndex::new`) and the plan links units through the files they edit (`remediation_plan::link_dependencies`). The checks also ask of every row whether a person decided it: the reviewed report keeps the record in force on each site with its records (`ReviewedReport::record_in_force`), so a review with all its rows decided costs what a fresh one does. What is left is one walk of the rows, most of it the redaction and the client wording of each row's text. Tests: `the_shell_after_a_decision_on_8500_findings_reads_within_its_budget`, `folding_twenty_thousand_fixes_stays_within_its_budget`, `the_plan_sheet_of_four_thousand_fixes_stays_within_its_budget`, `the_units_that_share_a_file_are_the_ones_a_walk_of_every_pair_finds` and `asking_every_decided_row_reads_the_records_once`.
 
 ## 6p. Rule fit: finder-named ids, library rules and rule candidates (#616)
 
@@ -10937,15 +11037,16 @@ A pending slot is a month whose slot time is at or before `now`, after `counting
 
 **Inputs and output.** It takes the absolute path of the `camerata` program, the check interval in minutes (`DEFAULT_CHECK_INTERVAL_MINUTES` is 60; the setting is #499's), Camerata's log folder and the owner's home folder. It returns the text and the file's full path, `<home>/Library/LaunchAgents/<LABEL>.plist` (`entry_file(home)` gives the path alone, for reading and removing). The label is the public constant `LABEL`, `com.cantusworks.camerata.scheduler`: reverse DNS of the owned domain (PO ruling 1 on #794, 2026-12-07), since `dev.camerata.*` is the developer tooling namespace on the same Mac. It is locked: changing it strands every installed entry under the old name.
 
-**The keys, and why each.** The entry holds exactly the six keys in `ALLOWED_KEYS`:
+**The keys, and why each.** The entry holds exactly the keys in `ALLOWED_KEYS`:
 
 - `Label`: names the entry, so launchd, the drift check and **Remove** find it.
 - `ProgramArguments`: the absolute program path, then `schedule run-due`. No shell runs it, so nothing in it is expanded.
 - `StartInterval`: the check interval in seconds (minutes times 60). launchd runs the check this often while the owner is logged in; a check that finds nothing due starts nothing.
 - `RunAtLoad`: true, so a check runs whenever launchd loads the entry: at each login, and also right after **Install** registers it. A slot missed while the Mac was off is caught up then. The install dialog says so: "It runs once at login and once right after you click Install." (PO ruling 2.)
 - `StandardOutPath` and `StandardErrorPath`: one file, `schedule-run-due.log`, in Camerata's log folder, so a failed check leaves a reason the owner can read. Both point at the same file, as the repository's existing entry does.
+- `EnvironmentVariables`: `CAMERATA_FEATURE_SCHEDULED_INSPECTIONS` with the value `true`, and nothing else. launchd starts the check without the environment the app was started with, and the command does nothing while that part is off. An entry installed before this key was added differs from the built text, so its row offers **Reinstall**.
 
-**What it never holds.** No `EnvironmentVariables` and no `$` expansion: models and rules come from the project settings when the command runs, never from the entry. No `UserName`, `GroupName` or root key: a LaunchAgents entry runs as the logged-in owner, not as an administrator. No API key, no keychain service name and no client data. The template constant `TEMPLATE` holds no path of any machine; every path comes from the inputs. The home folder only places the file and is never written into the text.
+**What it never holds.** No environment value but that switch, and no `$` expansion: models and rules come from the project settings when the command runs, never from the entry. No `UserName`, `GroupName` or root key: a LaunchAgents entry runs as the logged-in owner, not as an administrator. No API key, no keychain service name and no client data. The template constant `TEMPLATE` holds no path of any machine; every path comes from the inputs. The home folder only places the file and is never written into the text.
 
 **Input checks.** Each refusal is one plain sentence (`EntryError`): a program, log folder or home folder path that is not absolute, holds a `.` or `..` part or is only `/` (a home folder of `/` or `/Users/auditor/../..` would place the entry in the machine-wide `/Library/LaunchAgents`, and a program path with `..` reads like the app but runs elsewhere; the text is checked as well as the parsed parts, since parsing drops an interior `.`); an interval of 0; an interval longer than `MAX_CHECK_INTERVAL_MINUTES` (`u32::MAX / 60`, since launchd counts `StartInterval` in seconds as an unsigned 32-bit number); a path that is not UTF-8; a path holding a control character, an invisible formatting character (a direction override, a zero-width or soft character, the byte order mark), a line or paragraph separator or a Unicode noncharacter. XML 1.0 cannot hold most control characters or U+FFFE and U+FFFF even escaped and discourages the other noncharacters, and the others would make the path the owner reads in the dialog differ from the path launchd runs. A path that names a folder rather than a program is not caught here; the install part reads the disk and can.
 
@@ -10982,7 +11083,7 @@ From step 3 on, any failure deletes the file, and once registration was asked fo
 
 **The app.** Inspection, **Schedule health** (a view button beside the Guided inspection switch, `crates/ui/src/cockpit/scan/onboard.rs`) shows `ScheduleHealthView` (`crates/ui/src/cockpit/schedule.rs`) with the **Scheduler entry** row (`schedule/scheduler_entry.rs`). **Install scheduler entry** and **Reinstall** only open the dialog, which shows the path, the label, the complete text in a read-only box with **Copy**, the command, the interval and the log file before anything is sent; only the dialog's **Install** sends the request, carrying the text shown. **Show entry** opens the same dialog read-only with the file as it is on disk. **Remove** asks first. A refusal keeps its dialog open with the server's sentence. The other rows of the view (API key, read access, spend limit, last checked, next due) are #505's.
 
-**Tests.** `crates/app-core/src/launchd_entry_tests.rs`: the golden text (`crates/app-core/tests/fixtures/launchd_entry_golden.plist`), the ruled label, the closed key set, no environment value, nothing key-shaped, no personal path in the template, the interval, the path checks, escaping, the one-pass fill and the entry path. `launchd_drift_tests.rs`: matches, program gone (also when the text differs), one changed byte, no program, nothing to compare with, unescaping. Neither touches the file system or launchd. `crates/server/src/scheduler_entry_tests.rs`: install, read back and remove against a temporary home folder with a recording launchd (the call order, the file whole at registration, mode 0644, no temporary file left), each refusal (off the Mac, no home, stale text, no program, no run-due command, write, registration and read back failures, each leaving no file), out of date, an unreadable file, Reinstall and Remove with their failures, a registration launchd cannot confirm being unregistered again, a clean-up that fails saying what is left, a bootout that fails after launchd let go, Reinstall waiting until launchd lets the old job go, and a translocated program. `scheduler_entry_place_and_load_tests.rs` (#1002): a program under `/Volumes` (either letter case) refused before anything is written or run, and only the top `/Volumes` folder counting; a matching file launchd does not list reading Not loaded (Blocked, Reinstall, one question, nothing written) and Reinstall fixing it; a listed one reading Installed; each view asking again; a question that fails reading launchd unanswered with its reason; a missing or differing file judged without asking. The component tests also cover the Not loaded row (Blocked, Reinstall sending the shown text) and the launchd unanswered row with its reason, and the click-through adds launchd letting an installed entry go, the reopened row reading Blocked and Reinstall registering it again. `scheduler_entry_route_tests.rs`: the default state installs nothing, the routes' answers and 409 bodies, a remove that is not a confirmed JSON request removing nothing, and install and remove leave every schedule and history file byte for byte. `crates/ui/src/cockpit/schedule/scheduler_entry_click_tests.rs` (real component, stub server): every row state from its payload, the dialog showing everything before any request, Install sending one request with the shown text, Cancel, a failed install, Show entry with Copy, Remove with its question, its confirmed body and its failure, Reinstall, an entry that cannot be built, a server that does not answer and a double click sending one request. `crates/ui/tests/clickthrough/scheduler_entry.rs` clicks the whole flow in Chrome against the in-process server with the rig.
+**Tests.** `crates/app-core/src/launchd_entry_tests.rs`: the golden text (`crates/app-core/tests/fixtures/launchd_entry_golden.plist`), the ruled label, the closed key set, the one environment value, nothing key-shaped, no personal path in the template, the interval, the path checks, escaping, the one-pass fill and the entry path. `launchd_drift_tests.rs`: matches, program gone (also when the text differs), one changed byte, no program, nothing to compare with, unescaping. Neither touches the file system or launchd. `crates/server/src/scheduler_entry_tests.rs`: install, read back and remove against a temporary home folder with a recording launchd (the call order, the file whole at registration, mode 0644, no temporary file left), each refusal (off the Mac, no home, stale text, no program, no run-due command, write, registration and read back failures, each leaving no file), out of date, an unreadable file, Reinstall and Remove with their failures, a registration launchd cannot confirm being unregistered again, a clean-up that fails saying what is left, a bootout that fails after launchd let go, Reinstall waiting until launchd lets the old job go, and a translocated program. `scheduler_entry_place_and_load_tests.rs` (#1002): a program under `/Volumes` (either letter case) refused before anything is written or run, and only the top `/Volumes` folder counting; a matching file launchd does not list reading Not loaded (Blocked, Reinstall, one question, nothing written) and Reinstall fixing it; a listed one reading Installed; each view asking again; a question that fails reading launchd unanswered with its reason; a missing or differing file judged without asking. The component tests also cover the Not loaded row (Blocked, Reinstall sending the shown text) and the launchd unanswered row with its reason, and the click-through adds launchd letting an installed entry go, the reopened row reading Blocked and Reinstall registering it again. `scheduler_entry_route_tests.rs`: the default state installs nothing, the routes' answers and 409 bodies, a remove that is not a confirmed JSON request removing nothing, and install and remove leave every schedule and history file byte for byte. `crates/ui/src/cockpit/schedule/scheduler_entry_click_tests.rs` (real component, stub server): every row state from its payload, the dialog showing everything before any request, Install sending one request with the shown text, Cancel, a failed install, Show entry with Copy, Remove with its question, its confirmed body and its failure, Reinstall, an entry that cannot be built, a server that does not answer and a double click sending one request. `crates/ui/tests/clickthrough/scheduler_entry.rs` clicks the whole flow in Chrome against the in-process server with the rig.
 
 ## 6z. AI pattern rules and the browser rule (#371)
 
@@ -15336,8 +15437,9 @@ The three patterns:
   2.4 times headroom over 0.83 s) and the first review shell with the Fix counts within 11,700
   (about 5,300, the same 2.2 times headroom; 23,000 over about 10,300 before #683). The shell after
   a decision on 8,500 findings in 13 repositories stays within 5,000 (about 2,500 to 3,000, about
-  8,500 before #683) and one fold of 20,000 Fixes within 1,700 (about 720), with a count of the
-  rows and Fixes it looks at besides. The Tree lane's read after a
+  8,500 before #683), one fold of 20,000 Fixes within 1,700 (about 720) and the Fix plan sheet of
+  4,000 within 400 (about 90, about 2,900 before #1715), the last two with a count of the rows and
+  Fixes they look at besides. The Tree lane's read after a
   decision on 8,500 findings in 13 repositories (the tree and the 300 rows of a rule) stays within
   750 (about 315 when quiet, about 1,430 with no kept review, #1172). Load slows both threads over
   the same window, so it moves the count far less than the wall time; code that does more work

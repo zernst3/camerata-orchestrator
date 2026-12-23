@@ -72,10 +72,10 @@ fn the_context_list_stays_inside_the_panel_with_its_control_and_the_input_on_scr
         );
         // Typing still reaches the input while the list is open.
         stack.type_into(INPUT, "", "hello");
-        assert_eq!(
-            stack.js_string(&format!("document.querySelector({}).value", js_str(INPUT))),
+        stack.wait_reads(
+            &format!("{window}: the input to take the text"),
+            &format!("document.querySelector({}).value", js_str(INPUT)),
             "hello",
-            "{window}: the input did not take the text"
         );
         // The control collapses the list.
         stack.click(TOGGLE, "see less");
@@ -109,10 +109,6 @@ fn ask(stack: &Stack, question: &str) {
     stack.click(SEND, "Send");
 }
 
-fn picker_value(stack: &Stack) -> String {
-    stack.js_string(&format!("document.querySelector({}).value", js_str(PICKER)))
-}
-
 fn choose(stack: &Stack, id: &str) {
     stack.js(&format!(
         "(() => {{ const s = document.querySelector({}); s.value = {}; \
@@ -143,10 +139,10 @@ fn a_new_chat_uses_the_router_unless_a_model_is_picked() {
             js_str(&format!("{PICKER} option[value='{FABLE}']"))
         ),
     );
-    assert_eq!(
-        picker_value(&stack),
+    stack.wait_reads(
+        "a new chat to start on the router",
+        &format!("document.querySelector({}).value", js_str(PICKER)),
         "router",
-        "a new chat starts on the router"
     );
     assert!(
         stack

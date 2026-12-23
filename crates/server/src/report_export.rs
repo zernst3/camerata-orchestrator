@@ -85,11 +85,12 @@ pub struct ReportOptions {
     /// [`resolve_brand`].
     #[serde(default)]
     pub brand: String,
-    /// Every rule's PROJECT-level chosen alternative option (uppercased rule id -> option
-    /// id) — the `resolve_fix` fallback source for a finding with no `evaluated_option_id`
-    /// (see its doc comment). NEVER sent by the export dialog client-side (the client has no
-    /// business knowing this); the export handlers populate it server-side from the project's
-    /// `ruleset` before calling `build_report_json`/`build_workbook`/`build_findings_export`.
+    /// The option every rule was inspected with, as [`crate::run_options::for_report`] makes
+    /// it: the `resolve_fix` fallback source for a finding with no `evaluated_option_id`
+    /// (see its doc comment). Read it with [`crate::run_options::of`]: one rule can have another
+    /// option in another repository. NEVER sent by the export dialog client-side (the client has
+    /// no business knowing this); the export handlers populate it server-side before calling
+    /// `build_report_json`/`build_workbook`/`build_findings_export`.
     /// `#[serde(default)]` so a client that omits it (every real client) degrades to an empty
     /// map, i.e. `resolve_fix` falls straight through to the corpus default — today's exact
     /// behavior for any project this feature hasn't touched.
@@ -929,10 +930,8 @@ pub fn build_report_json_with_counts(
         // because the appendix headline below needs to say WHICH reason applied.
         // `chosen_option_for_rule` is needed by `effective_bucket`'s C5-8 "has a fix" check
         // below, so it is computed here, ahead of that call, rather than after it as before.
-        let chosen_option_for_rule = opts
-            .chosen_options
-            .get(&f.rule_id.to_ascii_uppercase())
-            .map(String::as_str);
+        let chosen_option_for_rule =
+            crate::run_options::of(&opts.chosen_options, &f.repo, &f.rule_id);
         let gate_uncited = is_uncited_ai_finding(f, corpus);
         let gate_no_fix = is_action_row_missing_a_fix_with(
             f,
@@ -1133,10 +1132,8 @@ pub fn build_report_json_with_counts(
                 // `chosen_option_for_rule` feeds `effective_bucket`'s C5-8 "has a fix" check
                 // below, so (same reordering as the matrix-building loop above) it is computed
                 // ahead of that call now, not after it.
-                let chosen_option_for_rule = opts
-                    .chosen_options
-                    .get(&rule_id.to_ascii_uppercase())
-                    .map(String::as_str);
+                let chosen_option_for_rule =
+                    crate::run_options::of(&opts.chosen_options, &f.repo, &rule_id);
                 // Bug 4 / C3-6: keep the curated-site LABEL in lockstep with the matrix cell
                 // this finding actually lands in — an informational row reads "Convention to
                 // consider", never "Open (recommended: Later)". `effective_bucket` is the SAME
@@ -3050,8 +3047,7 @@ async fn run_typst_within(
         .arg("--root")
         .arg(tmp.path())
         .arg("--font-path")
-        .arg(tmp.path().join("fonts"))
-        .kill_on_drop(true);
+        .arg(tmp.path().join("fonts"));
     if fonts == FontSources::BundledOnly {
         cmd.arg("--ignore-system-fonts");
     }
@@ -3080,7 +3076,9 @@ async fn run_typst_within(
     let epoch = creation_epoch(data_json).unwrap_or_else(|| chrono::Utc::now().timestamp());
     cmd.env("SOURCE_DATE_EPOCH", epoch.to_string());
 
-    let output = match tokio::time::timeout(allowed, cmd.output()).await {
+    // Through the process tree (#867): on the timeout the dropped wait kills typst's whole group.
+    let compile = camerata_process_tree::TreeCommand::output_tree(&mut cmd);
+    let output = match tokio::time::timeout(allowed, compile).await {
         Ok(Ok(out)) => out,
         Ok(Err(e)) if e.kind() == std::io::ErrorKind::NotFound => {
             anyhow::bail!(
