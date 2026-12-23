@@ -188,12 +188,14 @@ fn start_is_held_by_a_void_pattern_and_a_missing_source_until_each_is_settled() 
     stack.assert_no_model_calls();
 }
 
-/// The ids of the rules ticked in the table on screen, sorted.
-fn ticked(stack: &Stack) -> String {
-    stack.js_string(
+/// Wait until the ids of the rules ticked in the table on screen, sorted, are `now`.
+fn wait_ticked(stack: &Stack, now: &str) {
+    stack.wait_reads(
+        "the rules ticked",
         "T.all('tr[data-chorale-row-selected=\"true\"]') \
            .map(r => (r.textContent.match(/R-[1-4]/) || ['?'])[0]).sort().join(' ')",
-    )
+        now,
+    );
 }
 
 /// Click the checkbox of the rule `id` and wait until the rules ticked are `now`.
@@ -203,15 +205,7 @@ fn tick(stack: &Stack, id: &str, now: &str) {
         id,
         "input[type='checkbox']",
     );
-    let start = Instant::now();
-    while ticked(stack) != now {
-        assert!(
-            start.elapsed() < Duration::from_secs(30),
-            "after a click on {id} the rules ticked are {:?}, not {now:?}",
-            ticked(stack)
-        );
-        std::thread::sleep(Duration::from_millis(60));
-    }
+    wait_ticked(stack, now);
 }
 
 /// Show `repo`'s rules and open the table's one group.
@@ -266,10 +260,10 @@ fn the_ticks_of_each_repository_come_back_after_a_reload() {
     // Each repository opens on its own recommended rule. Tick one more in the first; swap the
     // second's.
     open_the_group(&stack);
-    assert_eq!(ticked(&stack), "R-1");
+    wait_ticked(&stack, "R-1");
     tick(&stack, "R-2", "R-1 R-2");
     show_rules_of(&stack, "acme/api");
-    assert_eq!(ticked(&stack), "R-3");
+    wait_ticked(&stack, "R-3");
     tick(&stack, "R-3", "");
     tick(&stack, "R-4", "R-4");
     let sorted = |v: &Value| {
@@ -287,9 +281,9 @@ fn the_ticks_of_each_repository_come_back_after_a_reload() {
     continue_the_saved_scan(&stack);
     // The repository in view was saved too: acme/api, with its swapped tick.
     open_the_group(&stack);
-    assert_eq!(ticked(&stack), "R-4");
+    wait_ticked(&stack, "R-4");
     show_rules_of(&stack, "acme/portal");
-    assert_eq!(ticked(&stack), "R-1 R-2");
+    wait_ticked(&stack, "R-1 R-2");
     // Showing both tables wrote the same ticks back, not the recommended ones.
     wait_for_draft(&stack, "the same ticks after the reload", held);
     stack.assert_no_model_calls();
@@ -312,7 +306,8 @@ fn start_during_the_read_of_the_decisions_inspects_the_rules_ticked_on_screen() 
     );
     stack.wait_for_screen(&INSPECTION);
     open_the_group_of(&stack, 2);
-    assert_eq!(ticked(&stack), "R-1", "the recommended rule");
+    // The recommended rule.
+    wait_ticked(&stack, "R-1");
     tick(&stack, "R-1", "");
     tick(&stack, "R-2", "R-2");
     stack.press_inspect_with_the_keyboard();

@@ -196,10 +196,10 @@ fn open_row(stack: &Stack, at: &Pick) {
 #[test]
 fn a_row_and_a_group_decided_in_the_tree_save_their_review_time_and_undo_takes_it_back() {
     let stack = open_tree();
-    assert_eq!(
-        stack.text(STATE).trim(),
+    stack.wait_reads(
+        "the timer's line while nothing is open yet",
+        &format!("T.text({}).trim()", support::js_str(STATE)),
         "Review timer starts when you open a group",
-        "nothing opened yet"
     );
 
     // One row: the cursor on it opens its group and starts the timer; six seconds of work, then

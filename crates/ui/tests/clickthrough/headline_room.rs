@@ -5,7 +5,9 @@
 //! limit of its own, which the lane shown alone (the other table tests) does not have.
 
 use super::open_subgroup;
-use super::review_one_table::{at_width, handle_in, header_width_in, scrolls_sideways_js};
+use super::review_one_table::{
+    at_width, handle_in, header_width_in, scrolls_sideways_js, wait_width,
+};
 use super::review_queue_parity::{reach_review, PARITY};
 use super::support::{js_str, Stack};
 
@@ -115,6 +117,7 @@ fn a_rules_own_text_as_the_headline_leaves_ten_rows_on_screen_on_a_laptop() {
     let (x, y) = handle_in(&stack, ".review-table", "File:line");
     let start = header_width_in(&stack, ".review-table", "File:line");
     stack.drag((x, y), (x + 200.0, y));
+    wait_width(&stack, ".review-table", "File:line", start + 200.0);
     assert!(header_width_in(&stack, ".review-table", "File:line") > start + 150.0);
     assert_eq!(
         stack.js_string(&scrolls_sideways_js(".review-table")),

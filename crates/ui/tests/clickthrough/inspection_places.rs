@@ -5,16 +5,12 @@
 //! saved run opens it (`clickthrough_resume_refusal.rs`).
 
 use super::full_app::{INSPECTION, SETTINGS};
-use super::support::{InspectionPlace, Seed, Stack};
+use super::support::{js_str, InspectionPlace, Seed, Stack};
 
-/// Whether `place` shows now, without waiting for it.
-fn shows(stack: &Stack, place: InspectionPlace) -> bool {
+/// The page expression that is true while `place` shows.
+fn shows(place: InspectionPlace) -> String {
     let (selector, text) = place.shows();
-    stack.js_bool(&format!(
-        "T.has({}, {})",
-        super::support::js_str(selector),
-        super::support::js_str(text)
-    ))
+    format!("T.has({}, {})", js_str(selector), js_str(text))
 }
 
 #[test]
@@ -29,21 +25,29 @@ fn every_place_of_the_inspection_opens_through_the_one_helper() {
         InspectionPlace::ProjectSettings,
     ] {
         stack.open_inspection(place);
-        assert!(shows(&stack, place), "{place:?} shows");
+        stack.wait_for(&format!("{place:?} to show"), &shows(place));
     }
 
     // Schedule opens once: asked for again it stays, and Main leaves it.
-    assert!(!shows(&stack, InspectionPlace::Schedule), "not open yet");
+    let schedule = shows(InspectionPlace::Schedule);
+    assert!(!stack.js_bool(&schedule), "not open yet");
     stack.open_inspection(InspectionPlace::Schedule);
     stack.open_inspection(InspectionPlace::Schedule);
-    assert!(shows(&stack, InspectionPlace::Schedule), "still open");
+    stack.wait_for("the Schedule health view to stay open", &schedule);
     stack.open_inspection(InspectionPlace::Main);
-    assert!(!shows(&stack, InspectionPlace::Schedule), "left");
+    stack.wait_for(
+        "the Schedule health view to be left",
+        &format!("!{schedule}"),
+    );
 
     // From another tab the helper comes back to the Inspection first.
     stack.open_screen(&SETTINGS);
     stack.open_inspection(InspectionPlace::Schedule);
-    assert_eq!(stack.text(".cockpit-nav-tab.on").trim(), "Inspection");
+    stack.wait_reads(
+        "the tab the helper came back to",
+        "document.querySelector('.cockpit-nav-tab.on').innerText.trim()",
+        "Inspection",
+    );
     stack.open_inspection(InspectionPlace::Main);
 
     // The places an inspection adds.
@@ -53,12 +57,15 @@ fn every_place_of_the_inspection_opens_through_the_one_helper() {
     stack.wait_for_start_on();
     stack.start_and_finish();
     assert!(
-        !shows(&stack, InspectionPlace::ReviewFindings),
+        !stack.js_bool(&shows(InspectionPlace::ReviewFindings)),
         "the results open on their own list, not on Review"
     );
     stack.open_inspection(InspectionPlace::ReviewFindings);
     stack.open_inspection(InspectionPlace::ReviewFindings);
     stack.open_inspection(InspectionPlace::ClientPackage);
-    assert!(shows(&stack, InspectionPlace::ClientPackage));
+    stack.wait_for(
+        "the client package to show",
+        &shows(InspectionPlace::ClientPackage),
+    );
     stack.assert_no_model_calls();
 }

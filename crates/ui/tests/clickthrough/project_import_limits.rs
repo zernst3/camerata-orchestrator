@@ -37,11 +37,15 @@ fn non_default(row: &Value) -> u64 {
     }
 }
 
-fn field(stack: &Stack, key: &str) -> String {
-    stack.js_string(&format!(
-        "document.querySelector({}).value",
-        js_str(&format!("[data-control='limit-input-{key}']"))
-    ))
+fn wait_field(stack: &Stack, what: &str, key: &str, value: &str) {
+    stack.wait_reads(
+        what,
+        &format!(
+            "document.querySelector({}).value",
+            js_str(&format!("[data-control='limit-input-{key}']"))
+        ),
+        value,
+    );
 }
 
 #[test]
@@ -102,15 +106,12 @@ fn every_travelling_limit_comes_in_with_the_import_and_every_budget_stays_behind
     stack.click(".limits-view-btn", "Run limits");
     for row in &rows {
         let key = row["key"].as_str().expect("a key");
-        let shown = field(&stack, key);
         if STAYING.contains(&key) {
-            assert_eq!(shown, "", "{key} stays behind: blank, its default");
+            let what = format!("{key} stays behind: blank, its default");
+            wait_field(&stack, &what, key, "");
         } else {
-            assert_eq!(
-                shown,
-                non_default(row).to_string(),
-                "{key} came in with the import"
-            );
+            let what = format!("{key} came in with the import");
+            wait_field(&stack, &what, key, &non_default(row).to_string());
         }
     }
     stack.assert_no_model_calls();
@@ -167,16 +168,15 @@ fn the_export_carries_no_effort_and_an_older_file_with_effort_leaves_this_machin
     stack.wait_for_screen(&INSPECTION);
     stack.open_screen(&LIMITS_ON_SETTINGS);
     stack.click(".limits-view-btn", "Effort");
-    assert!(
-        !stack.js_bool(
-            "document.querySelector(\"[data-control='limits-automatic-effort']\").checked"
-        ),
-        "Automatic effort is still off on this machine"
+    stack.wait_reads(
+        "Automatic effort still off on this machine",
+        "document.querySelector(\"[data-control='limits-automatic-effort']\").checked",
+        false,
     );
-    assert_eq!(
-        stack.js_string("document.querySelector(\"[data-control='limits-tier-opus']\").value"),
+    stack.wait_reads(
+        "Opus to keep this machine's effort",
+        "document.querySelector(\"[data-control='limits-tier-opus']\").value",
         "max",
-        "Opus keeps this machine's effort"
     );
     stack.assert_no_model_calls();
 }

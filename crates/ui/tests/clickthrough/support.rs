@@ -2198,6 +2198,41 @@ impl Stack {
         );
     }
 
+    /// Wait until the page expression `expr` reads `want`: the read for a value the test already
+    /// knows, in place of one look and an assertion. A look straight after an open, a press or a
+    /// restart can come before the page has drawn, and reads nothing. When the value never comes,
+    /// the failure names `what`, the last thing read and the value wanted. An expression that
+    /// fails because its element is not there yet reads nothing (`null`), so it is waited on too.
+    #[allow(dead_code)]
+    pub fn wait_reads(&self, what: &str, expr: &str, want: impl Into<Value>) {
+        self.wait_reads_within(what, expr, want, PATIENCE);
+    }
+
+    /// [`Self::wait_reads`] with its own deadline.
+    #[allow(dead_code)]
+    pub fn wait_reads_within(
+        &self,
+        what: &str,
+        expr: &str,
+        want: impl Into<Value>,
+        limit: Duration,
+    ) {
+        let want = want.into();
+        let mut last = Value::Null;
+        let waited = wait_on(what, limit, POLL, || {
+            last = self.js(expr);
+            last == want
+        });
+        if let Err(timed_out) = waited {
+            panic!(
+                "{timed_out}: it last read {last}, not {want} ({expr}). The page said:\n{}\n\
+                 --- liveview log ---\n{}",
+                self.page_text().chars().take(2500).collect::<String>(),
+                read_log(self._logs.path(), "liveview.err")
+            );
+        }
+    }
+
     /// The list of strings the page expression `expr` returns. An array comes back from the page
     /// as a handle, not a value: ask for its JSON.
     fn js_string_list(&self, expr: &str) -> Vec<String> {
