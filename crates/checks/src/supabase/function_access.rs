@@ -66,7 +66,7 @@ use super::parameter_types::input_types;
 use super::replay_files::{
     by_series, describes_the_database, run_order, series, stays, undo_starts_at,
 };
-use super::role_members::Roles;
+use super::role_members::{other_ways, Roles};
 use super::splitter::{split_statements, SqlStatement};
 use super::sql_parse::{
     contains_kw_seq, first_dollar_quote_start, match_kw_seq, parse_ident, parse_qualified_name,
@@ -294,6 +294,8 @@ struct FunctionAccess {
     /// Changes that name a function not created yet.
     held: BTreeMap<Name, Vec<Held>>,
     roles: Roles,
+    /// The files leave open who has the rights of a role.
+    other_ways: bool,
     now: Now,
     exposed: Exposed,
     data_api: bool,
@@ -458,6 +460,7 @@ impl FunctionAccess {
             },
             held: BTreeMap::new(),
             roles: Roles::default(),
+            other_ways: other_ways(files, &[]),
             now: Now::default(),
             exposed,
             data_api,
@@ -488,13 +491,16 @@ impl FunctionAccess {
         living
             .into_iter()
             .filter_map(|f| {
-                let reach = self.reach_of(f, self.exposed.schemas.as_ref(), &outside);
+                let mut reach = self.reach_of(f, self.exposed.schemas.as_ref(), &outside);
                 let by_settings =
                     self.reach_of(f, self.exposed.listed.as_ref(), &outside) != Reach::No;
                 let closed_by = if reach != Reach::No {
                     None
                 } else if by_settings {
                     Some("the Supabase settings say that the API does not serve it".to_string())
+                } else if f.closed_by.is_some() && self.has_another_way(f) {
+                    reach = Reach::ByDefault;
+                    None
                 } else {
                     let by = f.closed_by.as_ref();
                     by.map(|place| format!("the block at {place} takes the right to call it away"))
@@ -518,6 +524,13 @@ impl FunctionAccess {
                 parse(&f.definition, &f.file).map(|parsed| (parsed, facts))
             })
             .collect()
+    }
+
+    /// Whether people outside may have the right to call `f` through a role that the files don't
+    /// account for.
+    fn has_another_way(&self, f: &Function) -> bool {
+        let known = ["service_role", "postgres"];
+        self.other_ways || f.granted.iter().any(|role| !known.contains(&role.as_str()))
     }
 
     /// `outside`: the roles whose rights people outside have.

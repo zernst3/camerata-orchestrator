@@ -99,7 +99,7 @@ pub(super) fn read(query: &str) -> String {
 }
 
 #[test]
-fn the_name_of_a_schema_says_nothing_about_its_rows() {
+fn the_name_of_a_schema_or_a_column_says_nothing_about_its_rows() {
     let cases = [
         ("plain", "select iban, salary from public.staff where staff_id = p_id"),
         ("quoted", "select * from \"public\".\"invoices\" where org_id = p_id"),
@@ -721,7 +721,17 @@ fn a_called_function_that_only_names_the_caller_checks_nothing() {
         let body = body.replace('S', "delete from public.orders where id = p_id;");
         (name, format!("{helper}\n{}", act("p_id uuid", "void", &format!("begin {body} end"))))
     });
-    all(&PrivilegedFunctionNoAuthzChecker, "held/high", &checks);
+    // Whom the other function refuses is not read. Only a name like a check makes it a question.
+    all(
+        &PrivilegedFunctionNoAuthzChecker,
+        "review/high",
+        &checks[..1],
+    );
+    all(
+        &PrivilegedFunctionNoAuthzChecker,
+        "defect/high",
+        &checks[1..],
+    );
 }
 
 #[test]
@@ -813,7 +823,7 @@ fn a_function_that_only_names_the_caller_itself_is_not_quiet() {
 // ── The smaller guesses ────────────────────────────────────────────────────────────────────
 
 #[test]
-fn a_gift_is_no_counter_and_no_form() {
+fn a_gift_a_counter_and_a_form_are_writes_like_any_other() {
     let bodies = [
         "update public.wallets set coins = coins + 1000 where id = p_id;",
         "update public.players set lives = lives + 1 where id = p_id;",
@@ -833,7 +843,7 @@ fn a_gift_is_no_counter_and_no_form() {
         "insert into public.votes(choice) values (p_id);",
     ]
     .map(|body| (body, act("p_id uuid", "void", &format!("begin {body} end"))));
-    all(&PrivilegedFunctionNoAuthzChecker, "review/high", &bodies);
+    all(&PrivilegedFunctionNoAuthzChecker, "defect/high", &bodies);
 }
 
 #[test]

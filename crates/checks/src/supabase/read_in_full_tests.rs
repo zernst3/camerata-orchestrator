@@ -2,10 +2,13 @@
 //! check does not read or can't know: a savepoint, a condition, another role, a helper. The fault
 //! under it is asserted as if that statement were not there.
 
+use super::cross_tenant_definer_read_checker::CrossTenantDefinerReadChecker;
 use super::privileged_no_authz_checker::PrivilegedFunctionNoAuthzChecker;
 use super::rls_checker::SupabaseRlsChecker;
 use super::search_path_checker::SupabaseFnSearchPathChecker;
-use super::whole_reason_tests::{all, all_files, BIKES, LATER, LOOSE, MIGRATION, REMOVE};
+use super::whole_reason_tests::{
+    act, all, all_files, read, BIKES, LATER, LOOSE, MIGRATION, REMOVE,
+};
 
 const ON: &str = "alter table public.bikes enable row level security;";
 
@@ -317,4 +320,194 @@ fn rights_are_gone_for_sure_only_when_the_files_name_no_other_role() {
         ),
     ];
     all(&SupabaseRlsChecker, "held/critical", &after(&taken, &known));
+}
+
+// ── Checks of the caller that stand elsewhere ──────────────────────────────────────────────
+
+fn helper(name: &str, inner: &str) -> String {
+    format!(
+        "create function public.{name}() returns void language plpgsql as $$ begin {inner} end; $$;\n"
+    )
+}
+
+#[test]
+fn a_helper_that_stops_somebody_does_not_check_the_caller() {
+    let body = "delete from public.orders where id = p_id;";
+    let calls = |name: &str, inner: &str| {
+        let act = act(
+            "p_id uuid",
+            "void",
+            &format!("begin perform public.{name}(); {body} end"),
+        );
+        format!("{}{act}", helper(name, inner))
+    };
+    let yes_or_no = |inner: &str| {
+        let act = act(
+            "p_id uuid",
+            "void",
+            &format!("begin if not public.may_do() then raise exception 'no'; end if; {body} end"),
+        );
+        format!(
+            "create function public.may_do() returns boolean language sql as $$ {inner} $$;\n{act}"
+        )
+    };
+    let cases = [
+        (
+            "only signed in",
+            calls(
+                "require_user",
+                "if auth.uid() is null then raise exception 'x'; end if;",
+            ),
+        ),
+        (
+            "something else beside it",
+            calls(
+                "check_open",
+                "if auth.uid() is null and now() < '2020-01-01' then raise exception 'x'; end if;",
+            ),
+        ),
+        (
+            "some other day",
+            calls(
+                "may_start",
+                "if auth.uid() is null or now() < '2020-01-01' then raise exception 'x'; end if;",
+            ),
+        ),
+        (
+            "one user is refused",
+            calls(
+                "not_banned",
+                "if auth.uid() = '1' then raise exception 'x'; end if;",
+            ),
+        ),
+        (
+            "an answer that is true for all",
+            yes_or_no("select auth.uid() is not null"),
+        ),
+        (
+            "an answer that is true for most",
+            yes_or_no("select auth.uid() <> '1'"),
+        ),
+    ];
+    all(&PrivilegedFunctionNoAuthzChecker, "defect/high", &cases);
+}
+
+#[test]
+fn a_hook_of_the_api_is_open_like_any_function() {
+    let set = "alter role authenticator set pgrst.db_pre_request = 'public.remove_order';";
+    let cases = [
+        ("set", set.to_string()),
+        (
+            "reset",
+            format!("{set} alter role authenticator reset pgrst.db_pre_request;"),
+        ),
+        (
+            "reset with all",
+            format!("{set} alter role authenticator reset all;"),
+        ),
+        ("for another role", set.replace("authenticator", "ci")),
+    ]
+    .map(|(name, sql)| (name, format!("{REMOVE}{sql}\n")));
+    all(&PrivilegedFunctionNoAuthzChecker, "defect/high", &cases);
+}
+
+#[test]
+fn no_write_is_narrow_by_its_name() {
+    let cases = [
+        (
+            "another column",
+            "update public.videos set views = views + 1, reviewed_at = now() where id = p_id;",
+        ),
+        (
+            "many rows",
+            "insert into public.votes(choice) select 1 from generate_series(1, 1000);",
+        ),
+        (
+            "a counter of money",
+            "update public.ads set clicks = clicks + 1 where id = p_id;",
+        ),
+        (
+            "the vote of somebody else",
+            "insert into public.votes(voter, choice) values (p_id, 1);",
+        ),
+        (
+            "a time that opens",
+            "update public.posts set hits = hits + 1, released_at = now() where id = p_id;",
+        ),
+    ]
+    .map(|(name, sql)| (name, act("p_id uuid", "void", &format!("begin {sql} end"))));
+    all(&PrivilegedFunctionNoAuthzChecker, "defect/high", &cases);
+}
+
+#[test]
+fn a_column_named_published_shows_no_public_row() {
+    let cases = [
+        ("of the joined table", "select o.* from public.orders o join public.products p on p.id = o.product_id where o.org_id = p_id and p.is_published"),
+        ("of a table that may be missing", "select o.* from public.orders o left join public.products p on p.id = o.product_id where o.org_id = p_id and p.published = true"),
+        ("of the organization", "select o.* from public.orders o join public.orgs g on g.id = o.org_id where g.is_public and o.org_id = p_id"),
+        ("of the row itself, with its price", "select email, salary from public.staff where org_id = p_id and is_public"),
+        ("a date", "select * from public.invoices where org_id = p_id and published_at <= now()"),
+    ]
+    .map(|(name, sql)| (name, read(sql)));
+    all(&CrossTenantDefinerReadChecker, "defect/high", &cases);
+}
+
+#[test]
+fn a_function_that_a_block_closes_can_be_open_through_another_role() {
+    let closed = format!(
+        "{REMOVE}do $$ begin revoke all on function public.remove_order(uuid) from public, anon, \
+         authenticated; end $$;\n"
+    );
+    let roles = [
+        ("a role of the sign-in service", "grant execute on function public.remove_order(uuid) to member; grant member to authenticator;"),
+        ("a right alone", "grant execute on function public.remove_order(uuid) to member;"),
+        ("a new role", "create role member role authenticator;"),
+    ];
+    all(
+        &PrivilegedFunctionNoAuthzChecker,
+        "defect/high",
+        &after(&closed, &roles),
+    );
+    all(
+        &PrivilegedFunctionNoAuthzChecker,
+        "held/high",
+        &[("nobody", closed)],
+    );
+}
+
+#[test]
+fn an_api_that_is_off_in_one_place_may_be_on_in_another() {
+    let off = "[api]\nenabled = false\n";
+    let remote = format!(
+        "{off}[remotes.production]\nproject_id = \"x\"\n[remotes.production.api]\nenabled = true\n"
+    );
+    let in_json = "{\"api\": {\"enabled\": false}, \"remotes\": {\"production\": {\"api\": {\"enabled\": true}}}}";
+    let sql = "alter role authenticator set pgrst.db_schemas = 'public, app';\n";
+    let cases = [
+        (
+            "for the hosted project",
+            vec![
+                ("supabase/config.toml", remote.as_str()),
+                (MIGRATION, BIKES),
+            ],
+        ),
+        (
+            "the same in JSON",
+            vec![("supabase/config.json", in_json), (MIGRATION, BIKES)],
+        ),
+        (
+            "a list in the database",
+            vec![
+                ("supabase/config.toml", off),
+                (MIGRATION, BIKES),
+                (LATER, sql),
+            ],
+        ),
+    ];
+    all_files(&SupabaseRlsChecker, "defect/critical", &cases);
+    let plain = [(
+        "plain",
+        vec![("supabase/config.toml", off), (MIGRATION, BIKES)],
+    )];
+    all_files(&SupabaseRlsChecker, "held/critical", &plain);
 }

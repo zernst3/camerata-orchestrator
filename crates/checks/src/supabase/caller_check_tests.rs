@@ -97,7 +97,7 @@ fn the_advice_refuses_a_visitor_without_a_user_id() {
 // ── What counts as a write ──────────────────────────────────────────────────────────────────
 
 #[test]
-fn a_word_in_a_message_or_a_row_lock_is_no_write() {
+fn a_word_in_a_message_or_a_row_lock_is_no_write_and_in_any_other_text_it_is() {
     for body in [
         "begin raise exception 'You cannot delete this'; end;",
         "begin perform 1 from jobs where id = p_id for update; end;",
@@ -109,8 +109,10 @@ fn a_word_in_a_message_or_a_row_lock_is_no_write() {
     for body in [
         "begin if p_name = 'insert' then null; end if; end;",
         "begin perform run_sql('delete from invoices'); end;",
+        "begin raise notice 'done: %', run_sql('delete from invoices'); end;",
+        "begin raise exception using message = run_sql('delete from invoices'); end;",
     ] {
-        assert_eq!(write(body), "review", "{body}");
+        assert_eq!(write(body), "defect", "{body}");
     }
 }
 
@@ -139,29 +141,36 @@ const MEMBER_BY_ID: &str = "create function public.is_member(p_user uuid, p_org 
     where org_id = p_org and user_id = p_user) $$;";
 
 #[test]
-fn a_call_to_a_function_that_checks_the_caller_counts() {
+fn a_call_to_a_function_that_asks_for_the_caller_is_no_check_by_itself() {
     let write_body = "begin if not is_member(p_id) then raise exception 'no'; end if; \
         delete from invoices where id = p_id; end;";
     let read_body = "begin if not public.is_member(p_org) then raise exception 'no'; end if; \
         return query select * from invoices where org_id = p_org; end;";
-    assert_eq!(write_with(MEMBER, write_body), "held");
-    assert_eq!(read_with(MEMBER, "setof invoices", read_body), "held");
+    assert_eq!(write_with(MEMBER, write_body), "defect");
+    assert_eq!(read_with(MEMBER, "setof invoices", read_body), "defect");
+    // Named like a check, it is a question.
+    let named = |sql: &str| sql.replace("is_member", "is_owner");
+    assert_eq!(write_with(&named(MEMBER), &named(write_body)), "review");
+    let by_name = read_with(&named(MEMBER), "setof invoices", &named(read_body));
+    assert_eq!(by_name, "review");
     // The helper of a helper.
     let guard = format!(
         "{MEMBER} create function public.guard(p_org uuid) returns void language plpgsql as \
          $$ begin if not is_member(p_org) then raise exception 'no'; end if; end $$;"
     );
     let body = "begin perform guard(p_id); delete from invoices where id = p_id; end;";
-    assert_eq!(write_with(&guard, body), "held");
+    assert_eq!(write_with(&guard, body), "defect");
     let by_email = "begin if auth.email() <> 'a@example.com' then raise exception 'no'; end if; \
          delete from invoices where id = p_id; end;";
-    assert_eq!(write(by_email), "held");
+    assert_eq!(write(by_email), "defect");
     // Only a name says that this is a secret.
     let by_name = "begin delete from invoices i using links e where p_name = e.token; end;";
     assert_eq!(write(by_name), "review");
     // Nobody can see what a function from elsewhere does.
-    assert_eq!(write(write_body), "review");
-    assert_eq!(read(read_body), "review");
+    assert_eq!(write(&named(write_body)), "review");
+    assert_eq!(read(&named(read_body)), "review");
+    assert_eq!(write(write_body), "defect");
+    assert_eq!(read(read_body), "defect");
 }
 
 #[test]
@@ -202,33 +211,26 @@ fn a_call_that_checks_nobody_does_not_count() {
 }
 
 #[test]
-fn the_function_the_api_runs_before_each_request_is_held() {
+fn the_function_the_api_runs_before_each_request_is_open_to_a_call_as_well() {
     let hook = "alter role authenticator set pgrst.db_pre_request = 'public.f';";
-    assert_eq!(write_with(hook, DELETE), "held");
-    for other in [
-        "alter role authenticator set pgrst.db_pre_request = 'public.other';",
-        "-- alter role authenticator set pgrst.db_pre_request = 'public.f';",
-        "alter role authenticator set statement_timeout = 'f';",
-    ] {
-        assert_eq!(write_with(other, DELETE), "defect", "{other}");
-    }
+    assert_eq!(write_with(hook, DELETE), "defect");
 }
 
 // ── A secret ────────────────────────────────────────────────────────────────────────────────
 
 #[test]
-fn a_code_that_is_compared_is_for_a_reviewer() {
+fn a_code_that_is_compared_is_no_check() {
     for body in [
         "begin update teams set joined = now() where invite_code = p_name; end;",
         "begin delete from holds where access_key = p_name; end;",
         "begin if crypt(p_name, v_pin_hash) <> v_pin_hash then raise exception 'no'; end if; \
          delete from holds where id = p_id; end;",
     ] {
-        assert_eq!(write(body), "review", "{body}");
+        assert_eq!(write(body), "defect", "{body}");
     }
     assert_eq!(
         read("begin return query select * from invoices where share_code = p_org; end;"),
-        "review"
+        "defect"
     );
 }
 
@@ -248,7 +250,7 @@ fn a_column_that_only_sounds_like_a_code_is_no_secret() {
 // ── Functions made for visitors ─────────────────────────────────────────────────────────────
 
 #[test]
-fn one_narrow_thing_for_visitors_is_for_a_reviewer() {
+fn a_write_that_looks_narrow_fires_like_any_other() {
     for body in [
         "begin insert into contact_messages (email, message) values (p_name, p_name); end;",
         "begin insert into waitlist (email) values (p_name) on conflict do nothing; end;",
@@ -256,7 +258,7 @@ fn one_narrow_thing_for_visitors_is_for_a_reviewer() {
         "begin update posts set view_count = view_count + 1 where id = p_id; end;",
         "begin update posts set views = coalesce(views, 0) + 1, updated_at = now() where id = p_id; end;",
     ] {
-        assert_eq!(write(body), "review", "{body}");
+        assert_eq!(write(body), "defect", "{body}");
     }
 }
 
@@ -404,7 +406,6 @@ fn rows_that_may_be_public_are_for_a_reviewer() {
         "begin return query select * from posts where slug = p_id; end;",
         "begin return query select * from posts where author_id = p_id and published; end;",
         "begin return query select * from posts where author_id = p_id and status = 'published'; end;",
-        "begin return query select * from listings where owner_id = p_id and is_public = true; end;",
         "begin return (select count(*) from likes where post_id = p_id); end;",
     ] {
         assert_eq!(read(body), "review", "{body}");
@@ -415,6 +416,7 @@ fn rows_that_may_be_public_are_for_a_reviewer() {
 fn rows_that_are_private_still_fire() {
     for body in [
         "begin return query select * from things where user_id = p_id; end;",
+        "begin return query select * from listings where owner_id = p_id and is_public = true; end;",
         "begin return query select * from things t where t.tenant_id = p_org; end;",
         "begin return query select email, phone from people where id = p_id; end;",
         "begin return query select * from payments where id = p_id; end;",
@@ -444,12 +446,11 @@ fn an_answer_of_yes_or_no_is_no_private_row() {
         said(&CrossTenantDefinerReadChecker, &[(MIGRATION, &sql)])
     };
     assert_eq!(sql(""), "quiet");
-    assert_eq!(sql(&format!("{granted}{policy}")), "held");
     assert_eq!(sql(granted), "review");
-    let other = policy.replace("public.f(", "public.g(");
-    assert_eq!(sql(&format!("{granted}{other}")), "review");
-    let nothing = "begin perform 1 from invoices where org_id = p_org; end;";
-    assert_eq!(read_with("", "void", nothing), "held");
+    assert_eq!(sql(&format!("{granted}{policy}")), "review");
+    // Without rows it can still hand them to something else.
+    let nothing = "begin perform send_all(i) from invoices i where org_id = p_org; end;";
+    assert_eq!(read_with("", "void", nothing), "defect");
 }
 
 // ── Versions that production does not run ───────────────────────────────────────────────────

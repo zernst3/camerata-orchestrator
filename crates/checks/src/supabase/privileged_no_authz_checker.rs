@@ -8,16 +8,15 @@
 //! 2. `anon`, `authenticated` or `public` can call it ([`super::function_access`]).
 //! 3. Its body writes ([`super::caller_check`]). A word in a message or a row lock is no write, a
 //!    write in the text of an `EXECUTE` is one.
-//! 4. Nothing in it, or in a function of the repository it calls, checks the caller.
+//! 4. Nothing in it checks the caller.
 //!
-//! What only a reader can judge goes to a reviewer: a check no file shows, a function that does one
-//! narrow thing for visitors, and a right to call that the files leave open. So does what the rule's
+//! What only a reader can judge goes to a reviewer: a call or a comparison that is named like a
+//! check, and a right to call that the files leave open. So does what the rule's
 //! text calls correct for a reason outside the function ([`correct_because`]): nothing that would be
 //! a fault without that reason is left out.
 
 use super::caller_check::{
     correct_because, doubt_about_reach, held, is_in_reach, parse_routine, Callees, Check, Routine,
-    Surroundings,
 };
 use super::function_access::{
     functions_of, without_repeats, FunctionFacts, UndoFiles, FUNCTION_RULE_GLOBS,
@@ -42,45 +41,27 @@ impl ArchChecker for PrivilegedFunctionNoAuthzChecker {
     fn check(&self, repo: &RepoView<'_>) -> Vec<ArchViolation> {
         let functions = functions_of(repo, parse_routine, UndoFiles::Skip);
         let callees = Callees::of(&functions);
-        let around = Surroundings::read(repo.files);
         let found = functions
             .iter()
             .filter(|(f, facts)| is_in_reach(facts) && (f.is_mutating() || f.names_a_write()))
             .filter_map(|(f, facts)| {
                 let check = f.check(&callees);
-                (check != Check::Found)
-                    .then(|| (facts.side.is_some(), finding(f, facts, &check, &around)))
+                (check != Check::Found).then(|| (facts.side.is_some(), finding(f, facts, &check)))
             });
         without_repeats(found.collect())
     }
 }
 
-fn finding(
-    f: &Routine,
-    facts: &FunctionFacts,
-    check: &Check,
-    around: &Surroundings,
-) -> ArchViolation {
-    let correct = correct_because(facts, around).or_else(|| match check {
-        Check::Elsewhere(why) => Some(why.clone()),
-        _ => None,
-    });
-    let doubt = match (correct, check) {
+fn finding(f: &Routine, facts: &FunctionFacts, check: &Check) -> ArchViolation {
+    let doubt = match (correct_because(facts), check) {
         (Some(why), _) => Some(held(&why)),
-        (_, Check::Perhaps(why)) => {
-            Some(format!("{why}, so check whether that guards the write."))
-        }
-        _ if !f.is_mutating() => Some(
-            "The word for a write stands only in a quoted text here. That is no write unless a \
-             function it is handed to runs the text, so check that."
-                .to_string(),
-        ),
-        _ if f.is_narrow_write() => Some(
-            "It may be made for visitors and do one narrow thing, such as a contact form or a view \
-             counter, which needs no check of the caller."
-                .to_string(),
-        ),
+        (_, Check::Perhaps(why)) => Some(format!("{why}, so check whether that guards the write.")),
         _ => doubt_about_reach(facts).map(str::to_string),
+    };
+    let writes = if f.is_mutating() {
+        "changes data (INSERT/UPDATE/DELETE/TRUNCATE/MERGE)"
+    } else {
+        "holds a word for a write (INSERT/UPDATE/DELETE/TRUNCATE/MERGE) in a text that something may run"
     };
     let (schema, function) = &facts.name;
     let name = if schema == "public" {
@@ -90,7 +71,6 @@ fn finding(
     };
     let checks = match check {
         Check::Perhaps(_) => "and its body shows no certain check of the caller",
-        Check::Elsewhere(_) => "and its own body shows no `auth.uid()` or role check",
         _ => "but its body never checks who the caller is",
     };
     ArchViolation {
@@ -106,8 +86,7 @@ fn finding(
         severity: SEVERITY_HIGH,
         message: format!(
             "One of your database functions ({name}) is `SECURITY DEFINER` (runs with the \
-             function owner's privileges regardless of caller) and changes data \
-             (INSERT/UPDATE/DELETE/TRUNCATE/MERGE), {checks}. {reach} {doubt} Without a check this \
+             function owner's privileges regardless of caller) and {writes}, {checks}. {reach} {doubt} Without a check this \
              is CWE-862 (Missing Authorization): whoever can call the function can trigger the \
              write, whether or not the rows are theirs. Defined at {}:{}. Fix: put the check in the \
              write itself (`... and owner_id = (select auth.uid())`), or before it in a form that \

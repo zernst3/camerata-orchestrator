@@ -113,9 +113,12 @@ pub fn read_settings_in(files: &[(String, String)], dir: &str) -> Settings {
             }),
         ),
     };
+    // The database can hold a list of its own, which goes before the file.
+    let mut sql = files.iter().filter(|(path, _)| path.ends_with(".sql"));
+    let set_in_sql = sql.any(|(_, text)| text.contains("pgrst.db_schema"));
     Settings {
         exposed_schemas: api.schemas,
-        api_off: api.off,
+        api_off: api.off && !set_in_sql,
         lists_schemas: api.listed,
         file: Some(file),
         unreadable,
@@ -186,7 +189,9 @@ fn exposed_schemas_in_toml(text: &str) -> Result<Api, (usize, String)> {
             .filter_map(|v| v.as_str().map(str::to_string))
             .collect()
     });
-    let off = api.and_then(|api| api.get("enabled")?.as_bool()) == Some(false);
+    // `[remotes.production.api]` may switch it on again for the hosted project.
+    let off = api.and_then(|api| api.get("enabled")?.as_bool()) == Some(false)
+        && !table.contains_key("remotes");
     Ok(Api::new(names, off))
 }
 
@@ -215,7 +220,8 @@ fn exposed_schemas_in_json(text: &str) -> Result<Api, (usize, String)> {
         _ => None,
     };
     let enabled = api.and_then(|api| last(api, "enabled"));
-    Ok(Api::new(names, matches!(enabled, Some(Json::Bool(false)))))
+    let off = matches!(enabled, Some(Json::Bool(false))) && last(&root, "remotes").is_none();
+    Ok(Api::new(names, off))
 }
 
 /// The value of the last member named `key`: a repeated key keeps its last value in JSON.
