@@ -180,6 +180,10 @@ mod queue_replaced;
 #[path = "clickthrough/queue_store.rs"]
 mod queue_store;
 
+/// #559 with #1730: a client export is refused while a decision waits to be stored.
+#[path = "clickthrough/recheck_unsent.rs"]
+mod recheck_unsent;
+
 /// #1137, round 2: bounded reading, keys after a decision, the jump into a closed group, Enter on
 /// a toolbar button, and the Tree at 10,000 more sites.
 #[path = "clickthrough/review_round2.rs"]

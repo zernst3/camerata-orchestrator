@@ -15,7 +15,7 @@ const SITE: &str = "sql-04";
 
 /// Replace the line `path:line` in the seeded clone, commit it and make that commit the inspected
 /// one, so the report quotes code the inspected commit does not hold.
-fn drop_the_quoted_line(data_dir: &Path, path: &str, line: usize) {
+pub fn drop_the_quoted_line(data_dir: &Path, path: &str, line: usize) {
     let clone = data_dir.join("clones/acme-portal");
     let before = camerata_server::test_git::git(&clone, &["rev-parse", "HEAD"]);
     let file = clone.join(path);
@@ -50,7 +50,7 @@ fn drop_the_quoted_line(data_dir: &Path, path: &str, line: usize) {
 }
 
 /// The decision records the store holds for `key`, not counting the revoked ones.
-fn live_records(stack: &Stack, key: &str) -> Vec<Value> {
+pub fn live_records(stack: &Stack, key: &str) -> Vec<Value> {
     stack.store("decisions")["decisions"]
         .as_array()
         .expect("the decision records")

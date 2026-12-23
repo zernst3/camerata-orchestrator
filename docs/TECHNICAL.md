@@ -6347,7 +6347,9 @@ never release it. An export attempt that records a new hold refuses, so the revi
 decides the row and exports again. A refused export has the release gate read again, so the panel, the
 table and Review show the new hold at once. The Tree lane holds the rows it read before the export, so
 it reads them again whenever something outside the lane raises the shared counter (`TreeHost`,
-`ShellRefresh`). Confirming a held row again in Review records a new
+`ShellRefresh`). That read never lands over a decision saved after it was asked for, and it does not
+touch a decision that waits in the project's queue (`DecisionQueue`). A decision that waited while the
+hold was found is stored with the moment it was made, so it does not release the hold. Confirming a held row again in Review records a new
 decision. The Queue table stores only what changed on the screen, so the answer a held row already has
 would store nothing: the table refuses it and says to move the row to Unresolved, then decide it again
 (`held_same_answer_message`). The command line's `camerata inspect` client export runs the

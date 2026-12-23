@@ -6,7 +6,7 @@
 //! third has landed: the screen must stay on the third.
 
 use std::any::Any;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::time::Duration;
@@ -16,7 +16,7 @@ use camerata_api_types::review_view::{
     DecisionView, EngineCheckLane, ExportGateView, HeldRow, HoldReason, QueueView,
     ReplacedDecisionView, ReviewSettingsView, ReviewShellView, SiteRow, SitesPage, TreeView,
 };
-use camerata_ui::review_io::{RecordingWrites, ReviewApi, Written};
+use camerata_ui::review_io::{RecordingWrites, ReviewApi, ReviewWrites, Written};
 use camerata_ui::review_source::{FixtureReviewSource, ReviewSource, SourceFuture};
 use camerata_ui_core::test_support::review_fixtures::{dataset_base, ReviewDataSet};
 use camerata_ui_core::tree::export::Door;
@@ -30,14 +30,17 @@ use super::queue::QueueHost;
 use super::site_detail::decide_button_id;
 use super::tree::{DoorRequest, ShellRefresh, TreeHost};
 
+mod unsaved;
+
 /// How long the second read of each view is held back.
 const HELD_BACK: Duration = Duration::from_millis(600);
 
-/// A review source whose first two answers of each view are `old` (the second one late) and whose
-/// later answers are `new`.
+/// A review source that answers the reads of each view from `answers`, in turn, each as late as it
+/// says. The last one answers every later read. With a `stage`, the test says which one answers the
+/// reads asked for from now on, however many there are.
 struct TurnSource {
-    old: FixtureReviewSource,
-    new: FixtureReviewSource,
+    answers: Vec<(FixtureReviewSource, Duration)>,
+    stage: Option<Rc<Cell<usize>>>,
     turns: RefCell<HashMap<String, usize>>,
 }
 
@@ -46,12 +49,10 @@ impl TurnSource {
     fn turn(&self, view: &str) -> (&FixtureReviewSource, Duration) {
         let mut turns = self.turns.borrow_mut();
         let turn = turns.entry(view.to_string()).or_default();
+        let at = self.stage.as_ref().map_or(*turn, |stage| stage.get());
+        let (from, after) = &self.answers[at.min(self.answers.len() - 1)];
         *turn += 1;
-        match *turn {
-            1 => (&self.old, Duration::ZERO),
-            2 => (&self.old, HELD_BACK),
-            _ => (&self.new, Duration::ZERO),
-        }
+        (from, *after)
     }
 
     fn late<'a, T: 'a>(after: Duration, answer: SourceFuture<'a, T>) -> SourceFuture<'a, T> {
@@ -95,7 +96,7 @@ impl ReviewSource for TurnSource {
         Self::late(after, from.export_gate())
     }
     fn settings(&self) -> SourceFuture<'_, ReviewSettingsView> {
-        self.new.settings()
+        self.answers[0].0.settings()
     }
 }
 
@@ -110,6 +111,7 @@ enum Screen {
 thread_local! {
     static SCREEN: RefCell<Option<(Screen, ReviewApi, Option<Door>)>> = const { RefCell::new(None) };
     static REFRESH: RefCell<Option<Signal<u32>>> = const { RefCell::new(None) };
+    static DOOR: RefCell<Option<Signal<Option<Door>>>> = const { RefCell::new(None) };
     static IDS: RefCell<HashMap<String, ElementId>> = RefCell::new(HashMap::new());
 }
 
@@ -120,6 +122,7 @@ fn app() -> Element {
     REFRESH.with(|r| *r.borrow_mut() = Some(refresh));
     use_context_provider(|| ShellRefresh(refresh));
     let door = use_signal(move || wanted);
+    DOOR.with(|d| *d.borrow_mut() = Some(door));
     use_context_provider(|| DoorRequest(door));
     use_context_provider(move || api);
     match screen {
@@ -173,21 +176,104 @@ fn mount(
     new: ReviewDataSet,
     door: Option<Door>,
 ) -> (VirtualDom, Rc<RecordingWrites>) {
-    dioxus::html::set_event_converter(Box::new(dioxus::html::SerializedHtmlEventConverter));
     let writes = Rc::new(RecordingWrites::default());
+    let answers = vec![
+        (old.clone(), Duration::ZERO),
+        (old, HELD_BACK),
+        (new, Duration::ZERO),
+    ];
+    let vdom = mount_answers(screen, answers, None, writes.clone(), door);
+    (vdom, writes)
+}
+
+fn mount_answers(
+    screen: Screen,
+    answers: Vec<(ReviewDataSet, Duration)>,
+    stage: Option<Rc<Cell<usize>>>,
+    writes: Rc<dyn ReviewWrites>,
+    door: Option<Door>,
+) -> VirtualDom {
+    dioxus::html::set_event_converter(Box::new(dioxus::html::SerializedHtmlEventConverter));
+    let answers = answers
+        .into_iter()
+        .map(|(data, after)| (FixtureReviewSource::new(data), after))
+        .collect();
     let api = ReviewApi {
         reads: Rc::new(TurnSource {
-            old: FixtureReviewSource::new(old),
-            new: FixtureReviewSource::new(new),
+            answers,
+            stage,
             turns: RefCell::default(),
         }),
-        writes: writes.clone(),
+        writes,
     };
     SCREEN.with(|s| *s.borrow_mut() = Some((screen, api, door)));
     IDS.with(|ids| ids.borrow_mut().clear());
     let mut vdom = VirtualDom::new(app);
     note(&vdom.rebuild_to_vec());
-    (vdom, writes)
+    vdom
+}
+
+/// The door to `row` in the tree.
+fn door_to(row: &SiteRow) -> Door {
+    Door::Site {
+        key: row.site_key.clone(),
+        rule_id: row.rule_id.clone(),
+        node_id: row.group_path.get(2).cloned().unwrap_or_default(),
+    }
+}
+
+/// Press the detail's Confirmed.
+fn press_confirmed(vdom: &VirtualDom) {
+    let confirm = IDS
+        .with(|ids| {
+            ids.borrow()
+                .get(decide_button_id(TriageState::Confirmed))
+                .copied()
+        })
+        .expect("the detail's Confirmed button");
+    let data: Box<dyn Any> = Box::new(dioxus::html::SerializedMouseData::default());
+    let platform: Rc<dyn Any> = Rc::new(dioxus::html::PlatformEventData::new(data));
+    vdom.runtime().handle_event(
+        "click",
+        dioxus::dioxus_core::Event::new(platform, true),
+        confirm,
+    );
+}
+
+/// The place in `data` of a row that a Confirmed decides at once, over a stale decision.
+fn a_row_to_confirm(data: &ReviewDataSet) -> usize {
+    data.rows
+        .iter()
+        .position(|r: &SiteRow| {
+            r.stale_decision.is_some()
+                && r.decision.is_none()
+                && r.carries.is_empty()
+                && r.carried_by.is_none()
+                && r.thrown_out_reason.is_none()
+        })
+        .expect("a row a Confirmed decides at once")
+}
+
+/// The store has the Confirmed on the row at `at`, over its stale decision.
+fn confirm_in(data: &mut ReviewDataSet, at: usize) {
+    let stale = data.rows[at].stale_decision.take().expect("stale");
+    data.rows[at].decision = Some(DecisionView {
+        id: "dec-000001".to_string(),
+        state: DecisionState::Confirmed,
+        reason: String::new(),
+        scope: Scope::Site,
+        inherited_from: None,
+        decided_by: "reviewer".to_string(),
+        decided_at: "2026-12-05T09:00:00Z".to_string(),
+        needed_me: None,
+        confirmed_by_client: None,
+        replaces: Some(ReplacedDecisionView {
+            id: stale.id,
+            state: stale.state,
+            reason: stale.reason,
+            decided_at: stale.decided_at,
+        }),
+    });
 }
 
 /// Two decisions somewhere on the screen: the counter every view reads again after.
@@ -264,37 +350,10 @@ async fn the_engine_check_stays_on_its_newest_read() {
 #[tokio::test(flavor = "current_thread")]
 async fn the_tree_and_its_rows_stay_on_their_newest_reads() {
     let old = dataset_base();
-    let at = old
-        .rows
-        .iter()
-        .position(|r: &SiteRow| {
-            r.stale_decision.is_some()
-                && r.decision.is_none()
-                && r.carries.is_empty()
-                && r.carried_by.is_none()
-                && r.thrown_out_reason.is_none()
-        })
-        .expect("a row a Confirmed decides at once");
+    let at = a_row_to_confirm(&old);
     let row = old.rows[at].clone();
     let mut new = old.clone();
-    let stale = new.rows[at].stale_decision.take().expect("stale");
-    new.rows[at].decision = Some(DecisionView {
-        id: "dec-000001".to_string(),
-        state: DecisionState::Confirmed,
-        reason: String::new(),
-        scope: Scope::Site,
-        inherited_from: None,
-        decided_by: "reviewer".to_string(),
-        decided_at: "2026-12-05T09:00:00Z".to_string(),
-        needed_me: None,
-        confirmed_by_client: None,
-        replaces: Some(ReplacedDecisionView {
-            id: stale.id,
-            state: stale.state,
-            reason: stale.reason,
-            decided_at: stale.decided_at,
-        }),
-    });
+    confirm_in(&mut new, at);
     let root = new
         .tree
         .nodes
@@ -303,31 +362,14 @@ async fn the_tree_and_its_rows_stay_on_their_newest_reads() {
         .expect("a root node");
     new.tree.nodes[root].label.push_str(" (newest read)");
 
-    let door = Door::Site {
-        key: row.site_key.clone(),
-        rule_id: row.rule_id.clone(),
-        node_id: row.group_path.get(2).cloned().unwrap_or_default(),
-    };
+    let door = door_to(&row);
     let (mut vdom, writes) = mount(Screen::Tree, old, new, Some(door));
     until(&mut vdom, "the row's detail", |html| {
         html.contains("stale: was Confirmed")
     })
     .await;
     for _ in 0..2 {
-        let confirm = IDS
-            .with(|ids| {
-                ids.borrow()
-                    .get(decide_button_id(TriageState::Confirmed))
-                    .copied()
-            })
-            .expect("the detail's Confirmed button");
-        let data: Box<dyn Any> = Box::new(dioxus::html::SerializedMouseData::default());
-        let platform: Rc<dyn Any> = Rc::new(dioxus::html::PlatformEventData::new(data));
-        vdom.runtime().handle_event(
-            "click",
-            dioxus::dioxus_core::Event::new(platform, true),
-            confirm,
-        );
+        press_confirmed(&vdom);
         pump(&mut vdom, Duration::from_millis(60)).await;
     }
     let decided = writes
@@ -364,11 +406,7 @@ async fn a_hold_the_export_found_shows_on_the_open_row() {
     let row = old.rows[at].clone();
     let mut new = old.clone();
     new.rows[at].held = Some(HoldReason::EvidenceUnverified);
-    let door = Door::Site {
-        key: row.site_key.clone(),
-        rule_id: row.rule_id.clone(),
-        node_id: row.group_path.get(2).cloned().unwrap_or_default(),
-    };
+    let door = door_to(&row);
     const HELD: &str = "Held from export: evidence unverified. Decide it to release.";
     let (mut vdom, _) = mount(Screen::Tree, old, new, Some(door));
     until(&mut vdom, "the row's detail", |html| {
