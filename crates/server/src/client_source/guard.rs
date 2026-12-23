@@ -346,6 +346,25 @@ pub(super) fn run_in_flight_refusal(
     None
 }
 
+/// Leave to change the files of `repo`'s checkout (switch its branch, pull into it): refused while
+/// an inspection or a run reads them, like fetching the source again. Hold the guard for as long
+/// as the change takes.
+pub(crate) fn begin_tree_change(
+    state: &AppState,
+    project_id: &str,
+    repo: &str,
+) -> Result<OpGuard, Refusal> {
+    if let Some(refusal) = run_in_flight_refusal(state, project_id, repo) {
+        return Err(refusal);
+    }
+    state.source_ops.try_begin(project_id, repo).ok_or_else(|| {
+        Refusal::conflict(
+            "scan_in_progress",
+            format!("Another operation on {repo} is already running. Wait for it to finish."),
+        )
+    })
+}
+
 /// Whether a run that has not finished is working on `repo`. Every governed development,
 /// investigation, update-branch and PR-resolve run (routine-driven ones too) is created in
 /// `AppState::runs` and stays there, not `done`, until it ends or is cancelled, so that store is

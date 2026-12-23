@@ -1,5 +1,6 @@
 //! Settings, credential, checkout and git handlers.
 
+use crate::client_source::guard::begin_tree_change;
 use crate::*;
 
 /// The `GET /api/settings` response: the persisted [`crate::settings::Settings`] fields, plus
@@ -362,6 +363,15 @@ pub(crate) async fn checkout_project(
         .projects
         .get(&id)
         .ok_or_else(|| AppError::not_found(anyhow::anyhow!("project not found: {id}")))?;
+    // It pulls into every checkout: all of them or none.
+    let mut changing = Vec::with_capacity(project.repos.len());
+    for repo in &project.repos {
+        changing.push(
+            begin_tree_change(&state, &project.id, repo).map_err(|refusal| {
+                AppError::with_status(StatusCode::CONFLICT, anyhow::anyhow!(refusal.message))
+            })?,
+        );
+    }
     let Some(root) = effective_workspace_root(&state, &project) else {
         return Err(AppError(anyhow::anyhow!(
             "no workspace folder is set, and no repo has a linked local folder to derive one from. Pick a workspace folder first."
@@ -651,6 +661,10 @@ pub(crate) async fn git_checkout(
     {
         return crate::feature_gate::refusal();
     }
+    let _changing = match begin_tree_change(&state, &id, &req.repo) {
+        Ok(guard) => guard,
+        Err(refusal) => return refusal.into_response(),
+    };
     let dir = match resolve_git_dir(&state, &req.repo) {
         Ok(d) => d,
         Err(e) => return e.into_response(),
@@ -768,23 +782,29 @@ pub(crate) struct GitPullReq {
 /// Fast-forward pull from origin.
 pub(crate) async fn git_pull(
     State(state): State<AppState>,
-    Path(_id): Path<String>,
+    Path(id): Path<String>,
     Json(req): Json<GitPullReq>,
-) -> Json<serde_json::Value> {
+) -> Response {
+    let _changing = match begin_tree_change(&state, &id, &req.repo) {
+        Ok(guard) => guard,
+        Err(refusal) => return refusal.into_response(),
+    };
     let token = state.github_token().unwrap_or_default();
     if token.trim().is_empty() {
         return Json(
             serde_json::json!({ "ok": false, "message": "no GitHub token — set CAMERATA_GITHUB_TOKEN to pull" }),
-        );
+        )
+        .into_response();
     }
     let dir = match resolve_git_dir(&state, &req.repo) {
         Ok(d) => d,
-        Err(e) => return e,
+        Err(e) => return e.into_response(),
     };
     match crate::workspace::pull_branch(&dir, &req.repo, &req.branch, &token).await {
         Ok(out) => Json(serde_json::json!({ "ok": true, "output": out })),
         Err(e) => Json(serde_json::json!({ "ok": false, "message": format!("{e}") })),
     }
+    .into_response()
 }
 
 #[derive(serde::Deserialize)]
