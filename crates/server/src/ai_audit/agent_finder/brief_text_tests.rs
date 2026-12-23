@@ -1,4 +1,4 @@
-use super::brief_text::{repair_reminder, JOINTS_BRIEF, PIECE_BRIEF, PROBLEM_FIELDS};
+use super::brief_text::{piece_brief, repair_reminder, JOINTS_BRIEF, PIECE_BRIEF, PROBLEM_FIELDS};
 
 #[test]
 fn the_piece_brief_starts_with_the_baseline_paragraph_word_for_word() {
@@ -270,4 +270,39 @@ fn a_snippet_of_two_names_is_not_found_but_the_first_name_alone_is() {
     let near = crate::onboard::evidence_check::snippet_near_line;
     assert!(!near(file, "STRIPE_SECRET_KEY\nDB_PASSWORD", 2));
     assert!(near(file, "STRIPE_SECRET_KEY", 2));
+}
+
+#[test]
+fn the_brief_without_the_lists_is_the_piece_brief_byte_for_byte() {
+    assert_eq!(piece_brief(false), PIECE_BRIEF);
+    assert!(!PIECE_BRIEF.contains("app-server"));
+}
+
+#[test]
+fn the_lists_are_asked_for_after_the_problems_and_before_the_checklist() {
+    let brief = piece_brief(true);
+    let at = |needle: &str| brief.find(needle).unwrap_or_else(|| panic!("{needle}"));
+    assert!(at("problems-1.json") < at("app-server-1.json"));
+    assert!(at("app-server-1.json") < at("_camerata/checklist.md"));
+    // Everything else stays, word for word.
+    let (before, rest) = brief
+        .split_once("When you have written down everything you found, first")
+        .unwrap();
+    let after = &rest[rest
+        .find("When you have written down everything you found, and not")
+        .unwrap()..];
+    assert_eq!(format!("{before}{after}"), PIECE_BRIEF);
+}
+
+/// The examples of the brief are entries the reader takes.
+#[test]
+fn every_example_of_the_lists_is_read_as_written() {
+    let brief = piece_brief(true);
+    let mut kinds = Vec::new();
+    for line in brief.lines().filter_map(|l| l.strip_prefix("- `{\"kind\"")) {
+        let json = format!("{{\"kind\"{}", line.split_once("}`:").unwrap().0) + "}";
+        let entry: camerata_api_types::app_server::Entry = serde_json::from_str(&json).unwrap();
+        kinds.push(entry.kind());
+    }
+    assert_eq!(kinds, ["call", "route", "mount"]);
 }

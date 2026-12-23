@@ -6,6 +6,7 @@
 //! The reading of a finished conversation ([`interpret`]) is a pure function of the recorded
 //! runs, so a resume replays a stored piece through exactly the code a fresh piece goes through.
 
+use crate::app_server::entries::{self, Code, PartLists};
 use std::collections::{BTreeMap, HashSet};
 
 use super::super::checklist::{
@@ -161,6 +162,17 @@ pub(super) struct PieceReport {
     pub usage: Vec<super::super::TurnUsage>,
     /// Every rule an accepted `problems` answer or a citation names: each of them has a problem.
     pub rules_with_problems: Vec<String>,
+    /// The calls and addresses of the piece (#1776). `None` when they were not asked for or the
+    /// piece was not reviewed.
+    pub app_server: Option<PartLists>,
+}
+
+/// The code the lists of `piece` are checked against, when the run asks for them (#1776).
+fn code_for<'a>(shared: &'a Shared<'_>, piece: &'a Piece) -> Option<Code<'a>> {
+    shared
+        .options
+        .app_server_lists
+        .then(|| Code::new(shared.files, piece.files.iter().map(String::as_str)))
 }
 
 pub(super) fn lines_of(files: &[(String, String)], paths: &[String]) -> usize {
@@ -447,10 +459,16 @@ pub(super) struct View {
     pub clashes: Vec<Clash>,
     /// With the rule index on: each rule id to its file in the room (#787). Empty off.
     pub rule_files: BTreeMap<String, String>,
+    /// The calls and addresses of the piece, when the run asks for them (#1776).
+    pub lists: Option<PartLists>,
 }
 
 impl View {
     fn needs_repair(&self) -> bool {
+        self.problems_need_repair() || self.lists.as_ref().is_some_and(PartLists::needs_repair)
+    }
+
+    fn problems_need_repair(&self) -> bool {
         !self.known_unusable.is_empty() || self.output.problems_files == 0
     }
 
@@ -466,8 +484,13 @@ pub(super) fn interpret(
     checklist: &Checklist,
     piece: &Piece,
     runs: &[AgentRun],
+    code: Option<&Code<'_>>,
 ) -> View {
-    let (outputs, joined_files) = merged_outputs(runs);
+    let (mut outputs, joined_files) = merged_outputs(runs);
+    let lists = code.map(|code| {
+        outputs.retain(|file, _| !entries::is_list_file(file));
+        entries::read_steps(runs.iter().map(|r| &r.outputs), code)
+    });
     let mut output = reply::parse_outputs_joined(&outputs, room.piece_files(), &joined_files);
     let (known_unusable, stray): (Vec<Unusable>, Vec<Unusable>) =
         std::mem::take(&mut output.unusable)
@@ -544,6 +567,7 @@ pub(super) fn interpret(
         } else {
             BTreeMap::new()
         },
+        lists,
     }
 }
 
@@ -551,7 +575,9 @@ fn repair_message(view: &View) -> String {
     let mut text = String::from(
         "Some of your output files could not be used. Write each one again in full.\n",
     );
-    text.push_str(&super::super::brief_text::repair_reminder());
+    if view.problems_need_repair() {
+        text.push_str(&super::super::brief_text::repair_reminder());
+    }
     for u in &view.known_unusable {
         let clashes: Vec<&Clash> = view.clashes.iter().filter(|c| c.file == u.file).collect();
         if clashes.is_empty() {
@@ -574,6 +600,18 @@ fn repair_message(view: &View) -> String {
             "- You wrote no problems file. Write _camerata/out/problems-1.json; if you found no \
              problem, it holds an empty list.\n",
         );
+    }
+    if let Some(lists) = view.lists.as_ref().filter(|l| l.needs_repair()) {
+        for (file, why) in &lists.to_repair {
+            text.push_str(&format!("- {file} {why}\n"));
+        }
+        if lists.files == 0 {
+            text.push_str(
+                "- You wrote no list of calls and addresses. Write \
+                 _camerata/out/app-server-1.json; if this part has none, it holds an empty array.\n",
+            );
+        }
+        text.push_str(super::super::brief_text::LISTS_REMINDER);
     }
     text
 }
@@ -796,7 +834,8 @@ pub(super) fn report_of(
     checklist: &Checklist,
     runs: Vec<AgentRun>,
 ) -> PieceReport {
-    let view = interpret(room, not_served, checklist, piece, &runs);
+    let code = code_for(shared, piece);
+    let view = interpret(room, not_served, checklist, piece, &runs, code.as_ref());
     let mut report = PieceReport {
         index,
         checklist_rules: checklist.rules.iter().map(|r| r.id.clone()).collect(),
@@ -894,6 +933,18 @@ pub(super) fn report_of(
     let stopped = runs.iter().find(|r| !r.stop.is_finished());
     let unserved_files: Vec<String> = view.coverage.not_served.keys().cloned().collect();
     let unread_files: Vec<String> = view.unread_sendable.clone();
+    // The lists of a part that was not read whole hold what was read, and say so.
+    report.app_server = view.lists.map(|mut lists| {
+        if stopped.is_some() {
+            lists.gaps.push("its review did not finish".to_string());
+        } else if !view.coverage.still_unread.is_empty() {
+            lists.gaps.push(format!(
+                "{} of its files were not read in full",
+                view.coverage.still_unread.len()
+            ));
+        }
+        lists
+    });
     let mut failures: Vec<FailedPass> = Vec::new();
     let mut partial: Vec<(String, String)> = Vec::new();
     if let Some(run) = stopped {
@@ -1218,11 +1269,17 @@ pub(super) async fn converse(
     let mut runs: Vec<AgentRun> = Vec::new();
     let label = format!("Finder, piece {} of {}", index + 1, shared.n_pieces);
     let first = shared
-        .run_shown(&label, room, super::super::brief_text::PIECE_BRIEF, limits)
+        .run_shown(
+            &label,
+            room,
+            &super::super::brief_text::piece_brief(shared.options.app_server_lists),
+            limits,
+        )
         .await?;
     meter_turns(shared, &first);
     runs.push(first);
     let (mut repaired, mut sent, mut asked) = (false, false, false);
+    let code = code_for(shared, piece);
     // The newest conversation the agent holds: a successful follow-up releases the one it
     // continued from, so only this one is let go of when the piece ends.
     let mut live = runs[0].conversation.clone();
@@ -1231,7 +1288,7 @@ pub(super) async fn converse(
         if !last.stop.is_finished() {
             break;
         }
-        let view = interpret(room, not_served, checklist, piece, &runs);
+        let view = interpret(room, not_served, checklist, piece, &runs, code.as_ref());
         let (turn, step) = if !repaired && view.needs_repair() {
             repaired = true;
             (FollowUp::text(repair_message(&view)), "repair turn")

@@ -303,10 +303,10 @@ fn the_parts_of_a_repository_are_joined_in_the_order_of_the_code() {
     let two = read_text(&json!([route(), with(route(), "line", json!(90))]).to_string());
     let three = read_one(with(route(), "path", json!("server/gone.js")));
     let lists = join([
-        ("one", Some(one)),
-        ("two", Some(two)),
-        ("three", Some(three)),
-        ("four", None),
+        ("one".to_string(), Some(one)),
+        ("two".to_string(), Some(two)),
+        ("three".to_string(), Some(three)),
+        ("four".to_string(), None),
     ]);
     assert_eq!(
         lists.entries.iter().map(Entry::kind).collect::<Vec<_>>(),

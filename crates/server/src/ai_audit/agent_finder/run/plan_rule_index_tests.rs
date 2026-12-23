@@ -209,6 +209,7 @@ async fn measured() -> Vec<RuleIndexFigures> {
                 None,
                 true,
                 true,
+                false,
                 &model,
             );
             for mut f in rule_index_figures(&fact.repo, &fact.files, &rules, &corpus, &model) {

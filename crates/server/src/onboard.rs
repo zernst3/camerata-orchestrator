@@ -2741,6 +2741,8 @@ pub async fn audit_repos_with_llm_controlled(
     let mut repos_not_inspected: Vec<(String, String)> = Vec::new();
     // The convention records of every repo the agent finder judged.
     let mut all_conventions: Vec<camerata_api_types::audit::RuleConvention> = Vec::new();
+    let mut app_server = (run_ai_review && controls.compares_app_and_server())
+        .then(camerata_api_types::app_server::AppServer::default);
     // How many repos had a whole-repo AI failure, beyond the first.
     let mut ai_error_repos = 0usize;
     // W6: any pass that failed/timed out for a repo, across the whole scan — see
@@ -3760,6 +3762,8 @@ pub async fn audit_repos_with_llm_controlled(
                 // findings (those are AI results from a prior run), no per-repo audit, no
                 // tokens. A deterministic-only scan therefore never touches the LLM.
                 let mut ai_for_repo: Vec<Finding> = Vec::new();
+                // The calls and addresses the agents listed (#1776).
+                let mut repo_lists = None;
                 // Set when none of this repo's files was reviewed by the AI pass (the spend limit
                 // had already stopped the run, or the whole review failed). The incremental cache
                 // must not record those files as audited.
@@ -3909,7 +3913,8 @@ pub async fn audit_repos_with_llm_controlled(
                             )
                             .await
                             {
-                                Ok((found, rules, recs, failed_parts, samples, extras)) => {
+                                Ok((found, rules, recs, failed_parts, samples, mut extras)) => {
+                                    repo_lists = extras.app_server.take();
                                     finder_extras = Some(extras);
                                     Ok((found, rules, recs, failed_parts, samples))
                                 }
@@ -4260,12 +4265,19 @@ pub async fn audit_repos_with_llm_controlled(
                 };
                 manifest_builder.record_repo_except(spec, &files, &ai_for_repo, &unreviewed);
                 // A dirty tree is not the commit: recording HEAD would name a state that was not audited.
-                if let Some(sha) = audited_refs
+                let commit = audited_refs
                     .last()
                     .filter(|r| !r.dirty)
-                    .and_then(|r| r.sha.as_deref())
-                {
+                    .and_then(|r| r.sha.as_deref());
+                if let Some(sha) = commit {
                     manifest_builder.record_commit(spec, sha);
+                }
+                if let Some(lists) = &mut app_server {
+                    let not_read = files.len().saturating_sub(part.changed.len());
+                    lists.repos.insert(
+                        spec.to_string(),
+                        crate::app_server::of_repo(repo_lists, not_read, commit),
+                    );
                 }
 
                 repo_findings.extend(ai_for_repo);
@@ -4550,6 +4562,7 @@ pub async fn audit_repos_with_llm_controlled(
     #[cfg(any(test, feature = "test-support"))]
     let lost_finder_rows = crate::test_defects::lost_finder_rows(lost_finder_rows);
     report.conventions = all_conventions;
+    report.app_server = app_server;
     // W1: fold every scan-time STAGE-level ledger integrity gap into the SAME existing
     // `FailedPass` disclosure mechanism `all_failed_passes` already uses — runtime never
     // refuses the export or drops a row; an unaccounted pipeline stage is recorded here so

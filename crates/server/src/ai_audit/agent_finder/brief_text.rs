@@ -58,6 +58,36 @@ Then write `_camerata/out/card.md`, at most 300 words: this part's entry points,
 Last, write `_camerata/out/unread.json`: every file of your part that you did not read in full, or an empty list."
 );
 
+/// Where the paragraph on the lists goes into [`PIECE_BRIEF`]: after the problems, before the
+/// checklist.
+const CHECKLIST_STEP: &str = "When you have written down everything you found, and not before, open `_camerata/checklist.md`";
+
+/// The step that asks for the calls and the addresses of the part (#1776). Read by
+/// [`crate::app_server::entries`].
+const LISTS_STEP: &str = r#"When you have written down everything you found, first list how the app and its server talk to each other over HTTP, in this part only. Write a JSON array to `_camerata/out/app-server-1.json`, at most 100 entries to a file, then `app-server-2.json` and so on. A part with no such code gets an empty array. Leave out tests, mocks and documentation. There are three kinds of entry:
+
+- `{"kind":"call","method":"PATCH","address":"/api/orders/{}","base":{"setting":"API_URL"},"path":"src/orders.ts","line":12,"end_line":15,"sends":{"names":["status"],"all":true},"reads":{"names":["order.id"],"all":true}}`: a request the app sends. Write it where the code names the address, not at a shared helper that sends it. `base` is what stands in front of the address: `"same_origin"`, `{"setting":"<name>"}` for a setting, also when the code names a fallback, or `{"host":"https://api.example.com"}`. `sends` are the names in the body and the query, `reads` the names used from the answer when all goes well.
+- `{"kind":"route","method":"PATCH","address":"/{}","on":"router","path":"src/routes/orders.js","line":30,"end_line":48,"needs":{"names":["status"],"all":true},"gives":{"names":["order.id"],"all":true}}`: an address the server answers, written as its own file writes it. `on` is `router` when another line puts it under a prefix, else `server`. `needs` are the names it refuses a request without, `gives` the names in its answer when all goes well. `method` is `*` when it answers every method.
+- `{"kind":"mount","address":"/api/orders","file":"src/routes/orders.js","path":"src/server.js","line":25,"end_line":25}`: a line that puts a router under a prefix. `file` is the file the router stands in.
+
+In an address, `{}` is a part only known while the app runs, `{?}` a segment that may be left out and `{*}` everything below. A name inside another, or inside each item of a list, is written with a dot. `all` is true only when the code shows every name. Every key is needed. Whatever the code does not show, write as `{"not_shown":"<why>"}` in place of the value; never guess. These lists are not problems: a problem you found belongs in your problems files as before.
+
+"#;
+
+/// The brief of a piece. With `lists` it also asks for the calls and the addresses of the part
+/// (#1776); without, it is [`PIECE_BRIEF`] byte for byte.
+pub fn piece_brief(lists: bool) -> std::borrow::Cow<'static, str> {
+    if !lists {
+        return PIECE_BRIEF.into();
+    }
+    PIECE_BRIEF
+        .replacen(CHECKLIST_STEP, &format!("{LISTS_STEP}{CHECKLIST_STEP}"), 1)
+        .into()
+}
+
+/// What the agent is told when its lists could not be used, or when it wrote none (#1776).
+pub const LISTS_REMINDER: &str = "Write each app-server file again in full, with every entry, the right ones too. Leave an entry out only when the code has no such call or address. Every entry needs all the keys of its kind; what the code does not show is `{\"not_shown\":\"<why>\"}`.\n";
+
 /// The brief for the joints call: one repository that was split into two or more pieces.
 pub const JOINTS_BRIEF: &str = concat!(
     "You are doing the last step of a security and architecture review of a codebase for a client. The codebase was split into parts and one reviewer read each part in full. You are given every reviewer's card, every lead a reviewer wrote down about a file outside its own part, and the list of problems already reported (number, rule, place, title). You can read any file of the repository.

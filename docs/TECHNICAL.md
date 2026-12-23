@@ -7245,6 +7245,27 @@ keeps its row too. Calls to an AI model in JavaScript, TypeScript and Python are
 The samples are in `crates/server/tests/fixtures/outside_services/`, one test file for each rule in
 `agent_finder/run/tests/outside_services/`, with the test frame of `more_than_one_server`.
 
+### The app compared with its server (off by default, #1776)
+
+Behind `CAMERATA_FEATURE_COMPARE_APP_AND_SERVER=true`, agent finder only. A run keeps the setting it
+started with (`ModelsRecord::compare_app_and_server`). Design:
+`docs/design/2026-12-23_compare-app-and-server.md`. The code is in `crates/server/src/app_server/`,
+the saved format in `crates/api-types/src/app_server.rs`.
+
+**The lists.** `brief_text::piece_brief(true)` adds one step between the problems and the checklist:
+the agent writes the calls and the addresses of its part to `_camerata/out/app-server-<n>.json`. Off,
+the brief is `PIECE_BRIEF` byte for byte, and such a file is a stray one.
+`entries::read_steps` reads the files of the whole conversation and checks each entry against the file and
+the line it names, over the same redacted files the agent saw. An entry that does not fit, a file
+that is no JSON and a part that wrote no list are asked for in the one repair turn. What still does
+not fit is counted by its reason, and what is missing leaves a gap. Neither fails the part. A resume
+reads the lists of a finished part from its stored conversation, at no cost.
+
+**What is saved.** `ScanReport::app_server`, one block for each repository: the entries, the number
+thrown out by reason, the gaps and the commit. It is left out of the file when the comparison is off.
+The pre-flight estimate does not count the extra output (about 3 percent, calculated and not
+measured).
+
 ### The rule index (experimental, off by default, #787)
 
 Rules load the way skills load: the agent sees a short index and opens a rule's full text only when

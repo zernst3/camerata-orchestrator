@@ -11,3 +11,30 @@
 
 pub mod address;
 pub mod entries;
+
+use camerata_api_types::app_server::{Gap, RepoLists, Saved};
+
+/// The block an inspection saves for one repository. `lists` is `None` when its review did not
+/// run to an end; `not_read` files kept their findings from an earlier inspection and were not
+/// listed again.
+pub(crate) fn of_repo(
+    lists: Option<RepoLists>,
+    not_read: usize,
+    commit: Option<&str>,
+) -> Saved<RepoLists> {
+    let whole = |reason: String| Gap {
+        part: "the whole repository".to_string(),
+        reason,
+    };
+    let mut lists = lists.unwrap_or_else(|| RepoLists {
+        gaps: vec![whole("it was not reviewed".to_string())],
+        ..RepoLists::default()
+    });
+    if not_read > 0 {
+        lists.gaps.push(whole(format!(
+            "{not_read} unchanged files were not listed in this inspection"
+        )));
+    }
+    lists.commit = commit.map(str::to_string);
+    Saved::Read(lists)
+}

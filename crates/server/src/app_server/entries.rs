@@ -46,8 +46,24 @@ pub struct PartLists {
     pub gaps: Vec<String>,
 }
 
-/// The number in `app-server-<n>.json`, or any other ending: a stray name is still a list.
-pub fn is_list_file(name: &str) -> bool {
+impl PartLists {
+    /// Whether the agent is asked once more: a file or an entry could not be used, or it wrote no
+    /// list at all.
+    pub fn needs_repair(&self) -> bool {
+        self.files == 0 || !self.to_repair.is_empty()
+    }
+
+    /// The entries of this part it wrote, usable or not.
+    fn written(&self) -> usize {
+        let refused = self.thrown_out.iter().filter(|t| t.reason != OTHER_PART);
+        self.entries.len() + refused.map(|t| t.count).sum::<usize>()
+    }
+}
+
+/// Whether a file the agent wrote is a list: `app-server-<n>.json`, or any other ending, since a
+/// stray name is still a list.
+pub fn is_list_file(path: &str) -> bool {
+    let name = path.rsplit('/').next().unwrap_or(path);
     name.starts_with("app-server") && name.ends_with(".json")
 }
 
@@ -102,10 +118,10 @@ pub fn read(outputs: &BTreeMap<String, String>, code: &Code<'_>) -> PartLists {
     let mut seen: HashSet<String> = HashSet::new();
     let mut broken_file = None;
     for (key, text) in outputs {
-        let name = key.rsplit('/').next().unwrap_or(key);
-        if !is_list_file(name) {
+        if !is_list_file(key) {
             continue;
         }
+        let name = key.rsplit('/').next().unwrap_or(key);
         out.files += 1;
         let items = match items_of(text) {
             Ok(items) => items,
@@ -153,6 +169,39 @@ pub fn read(outputs: &BTreeMap<String, String>, code: &Code<'_>) -> PartLists {
         })
         .collect();
     out
+}
+
+/// Read the lists of a conversation, step by step. A later version of a file replaces the earlier
+/// one, but a right entry it leaves out stays, and one that was wrong and is not there any more
+/// leaves a gap: nobody can say whether it was mended or forgotten.
+pub fn read_steps<'s>(
+    steps: impl IntoIterator<Item = &'s BTreeMap<String, String>>,
+    code: &Code<'_>,
+) -> PartLists {
+    let mut written = BTreeMap::new();
+    let mut versions = Vec::new();
+    for step in steps {
+        let lists = || step.iter().filter(|(file, _)| is_list_file(file));
+        if lists().next().is_some() {
+            written.extend(lists().map(|(k, v)| (k.clone(), v.clone())));
+            versions.push(read(&written, code));
+        }
+    }
+    let Some(mut last) = versions.pop() else {
+        return read(&written, code);
+    };
+    let most = versions.iter().map(PartLists::written).max().unwrap_or(0);
+    for entry in versions.into_iter().flat_map(|v| v.entries) {
+        let same = |e: &Entry| e.kind() == entry.kind() && e.place() == entry.place();
+        if last.entries.len() < MAX_ENTRIES && !last.entries.iter().any(same) {
+            last.entries.push(entry);
+        }
+    }
+    if last.written() < most {
+        last.gaps
+            .push("it left out entries when it was asked again".to_string());
+    }
+    last
 }
 
 /// The entries of one file: a list, or an object that holds `entries`.
@@ -423,12 +472,12 @@ fn check(entry: &Entry, code: &Code<'_>) -> Result<(), Refused> {
 
 /// Put the lists of every part together to the repository's. `parts` are the part's name and what
 /// it gave; `None` for a part that was not reviewed.
-pub fn join<'p>(parts: impl IntoIterator<Item = (&'p str, Option<PartLists>)>) -> RepoLists {
+pub fn join(parts: impl IntoIterator<Item = (String, Option<PartLists>)>) -> RepoLists {
     let mut out = RepoLists::default();
     let mut counts: BTreeMap<(String, String), usize> = BTreeMap::new();
     for (part, lists) in parts {
         let gap = |reason: String| Gap {
-            part: part.to_string(),
+            part: part.clone(),
             reason,
         };
         let Some(lists) = lists else {

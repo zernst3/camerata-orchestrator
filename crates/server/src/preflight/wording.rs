@@ -1474,6 +1474,7 @@ mod tests {
             None,
             false,
             false,
+            false,
             "claude-opus-5-5",
         );
         assert_eq!(figures.len(), table.len());

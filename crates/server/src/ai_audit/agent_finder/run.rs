@@ -64,6 +64,8 @@ pub struct FinderOptions {
     /// rule's text is its own file in the room, opened on demand. From the project's review
     /// settings (or `--finder-rule-index`).
     pub rule_index: bool,
+    /// Whether the agents also list the calls and the addresses of their part (#1776).
+    pub app_server_lists: bool,
 }
 
 impl FinderOptions {
@@ -77,6 +79,7 @@ impl FinderOptions {
             chosen_options: HashMap::new(),
             backend: "api".to_string(),
             rule_index: false,
+            app_server_lists: false,
         }
     }
 }
@@ -117,6 +120,8 @@ pub struct FinderExtras {
     pub conventions: Vec<RuleConvention>,
     /// With the rule index on (#787): the figures the index is judged on. `None` with it off.
     pub rule_index_answers: Option<RuleIndexAnswers>,
+    /// The repository's calls and addresses (#1776). `None` when they were not asked for.
+    pub app_server: Option<camerata_api_types::app_server::RepoLists>,
 }
 
 /// How a repository's pieces answered their rules with the rule index on (#787): the rate of
@@ -902,7 +907,10 @@ pub async fn find_repo(
             Vec::new(),
             Vec::new(),
             Vec::new(),
-            FinderExtras::default(),
+            FinderExtras {
+                app_server: options.app_server_lists.then(Default::default),
+                ..FinderExtras::default()
+            },
         ));
     }
     // Redact BEFORE any code reaches a model, in one canonical order.
@@ -1480,6 +1488,15 @@ pub async fn find_repo(
         }
         extras.rule_index_answers = Some(answers);
     }
+    if options.app_server_lists {
+        let n = reports.len();
+        extras.app_server = Some(crate::app_server::entries::join(reports.iter_mut().map(
+            |r| {
+                let part = format!("part {} of {n}", r.index + 1);
+                (part, r.app_server.take())
+            },
+        )));
+    }
     for r in &mut reports {
         if let Some(c) = r.coverage.take() {
             extras.coverage.push(c);
@@ -1849,6 +1866,7 @@ pub(crate) async fn find_repo_for_run_with(
             crate::llm::Backend::Cli => "cli".to_string(),
         },
         rule_index: controls.review.finder_rule_index,
+        app_server_lists: controls.compares_app_and_server(),
     };
     let empty = camerata_rules::RuleSet::default();
     let corpus = corpus.unwrap_or(&empty);
