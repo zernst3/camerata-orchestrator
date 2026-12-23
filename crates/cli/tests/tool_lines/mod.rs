@@ -27,27 +27,31 @@ pub fn listed_gaps(export: &Path) -> Vec<String> {
         .collect()
 }
 
-/// The selected rules that only `tool` checks by machine: from the rules this package lists, those
-/// a run hands to `tool`, without the ones it lists as checked by our own code as well (that check
-/// ran). Nothing here reads the line about the tool, so a rule missing there shows.
-async fn rules_of(export: &Path, tool: &str) -> BTreeSet<String> {
+/// The selected rules a run hands to `tool`, from the rules this package lists: those only it checks
+/// by machine, and those the package lists as checked by our own code as well (that check ran).
+/// Nothing here reads the line about the tool, so a rule missing there shows.
+async fn rules_of(export: &Path, tool: &str) -> (BTreeSet<String>, BTreeSet<String>) {
     let (corpus, errors) =
         camerata_rules::load_corpus_lenient(&camerata_rules::corpus_path()).await;
     assert!(errors.is_empty(), "every rule file loads: {errors:?}");
+    let mut checked_by_us = BTreeSet::new();
     let selected: Vec<SelectedRule> = json_file(export, "json/coverage.json")
         .as_array()
         .expect("json/coverage.json is a list")
         .iter()
-        .filter(|row| {
+        .map(|row| {
+            let id = row["rule_id"].as_str().expect("a rule id").to_string();
             let how = row["how_checked"]
                 .as_str()
                 .expect("how the rule was checked");
-            !how.split(", ").any(|h| h == "Deterministic")
-        })
-        .map(|row| SelectedRule {
-            id: row["rule_id"].as_str().expect("a rule id").to_string(),
-            directive: String::new(),
-            repos: Vec::new(),
+            if how.split(", ").any(|h| h == "Deterministic") {
+                checked_by_us.insert(id.clone());
+            }
+            SelectedRule {
+                id,
+                directive: String::new(),
+                repos: Vec::new(),
+            }
         })
         .collect();
     let (by_tool, _) = group_by_tool(&selected, &|id| corpus.get_by_id(id), None);
@@ -56,11 +60,19 @@ async fn rules_of(export: &Path, tool: &str) -> BTreeSet<String> {
         .filter(|(t, _)| t.name() == tool)
         .flat_map(|(_, rules)| rules)
         .map(|rule| rule.id.clone())
+        .partition(|id| !checked_by_us.contains(id))
+}
+
+/// The rule ids of "A, B and C".
+fn ids(list: &str) -> Vec<String> {
+    list.split(", ")
+        .flat_map(|part| part.split(" and "))
+        .map(str::to_string)
         .collect()
 }
 
 /// The export has exactly one line about `name` ("Semgrep"): that its check did not run on `repo`,
-/// `why`, and every selected rule that only this tool checks by machine.
+/// `why`, every selected rule the run hands to the tool and which of them another check covered.
 pub async fn assert_one_line_names_every_rule(export: &Path, name: &str, repo: &str, why: &str) {
     let lines = listed_gaps(export);
     let tool = name.to_lowercase();
@@ -80,18 +92,26 @@ pub async fn assert_one_line_names_every_rule(export: &Path, name: &str, repo: &
         .split_once('.')
         .and_then(|(covers, _)| covers.split_once(": "))
         .unwrap_or_else(|| panic!("the line names the rules: {line}"));
-    let named: Vec<String> = named
-        .split(", ")
-        .flat_map(|part| part.split(" and "))
-        .map(str::to_string)
-        .collect();
-    let expected = rules_of(export, &tool).await;
-    assert!(!expected.is_empty(), "the run selected rules of {name}");
+    let (alone, also_ours) = rules_of(export, &tool).await;
+    assert!(!alone.is_empty(), "the run selected rules of {name}");
+    let expected: Vec<String> = alone.union(&also_ours).cloned().collect();
     assert_eq!(
-        named,
-        expected.iter().cloned().collect::<Vec<_>>(),
+        ids(named),
+        expected,
         "every selected rule of {name}, once: {line}"
     );
     let rules = if expected.len() == 1 { "rule" } else { "rules" };
     assert_eq!(count, format!("{} {rules}", expected.len()), "{line}");
+    // The rules that read as checked although this tool did not run.
+    let covered = line
+        .split_once(" Another automatic check ran for ")
+        .map(|(_, rest)| {
+            let end = format!(": what only {name} would have found there is not in this report.");
+            let list = rest
+                .strip_suffix(end.as_str())
+                .unwrap_or_else(|| panic!("the line says what is missing for them: {line}"));
+            ids(list)
+        });
+    let also_ours: Vec<String> = also_ours.into_iter().collect();
+    assert_eq!(covered.unwrap_or_default(), also_ours, "{line}");
 }
