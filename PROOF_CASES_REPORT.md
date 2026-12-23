@@ -202,10 +202,28 @@ costs more than the shop.
 
 ## 6. Which checks ran
 
-The checks of 0196f6de1, the last commit with code, are still running. Their results come with the
-last commit of this branch. Until then only this is known: `arch_proof_apps` passes with the limit
-at 143 (21 tests), and with one planted case taken out and its gap listed, it fails with "the gaps
-grew to 144".
+At 0196f6de1, the last commit with code. The commits after it change this report only.
+
+| Check | Result |
+|---|---|
+| All tests of `camerata`, the one crate this branch touches (`cargo test -p camerata`) | 775 passed, 2 ignored (ignored in the code, not by this branch) |
+| of these `arch_proof_apps`, with the limit at 143 | 21 passed |
+| of these `arch_proof_playback_e2e`, all three apps beside all three keys | 3 passed |
+| `cargo clippy -p camerata --all-targets --no-deps -- -D warnings` | clean |
+| `cargo fmt --all -- --check` | clean |
+
+By hand: with one planted case taken out and its gap listed, `arch_proof_apps` fails with "the gaps
+grew to 144". The four new tests for the shares and for `--every-app` failed before the code was
+changed. Both parts of the club compile. Every literal SQL statement was prepared in PostgreSQL 16:
+no error in the twins, and in the apps only the three planted ones. The new list of machines ran
+against that database in both workshop apps, and only the planted one reads the pictures.
+
+Clippy without `--no-deps` stopped before in `crates/checks/src/text_fit/files.rs`, line 196 ("this
+`if` has identical blocks"). That code came with `integrate/v1-rules` and is unchanged here, so the
+clippy gate of the whole workspace will be red until it is fixed there.
+
+Did not run: the tests and clippy of the other crates (the server among them), the build on GitHub,
+and any inspection with a real model.
 
 ## 7. Corrections after the review
 
