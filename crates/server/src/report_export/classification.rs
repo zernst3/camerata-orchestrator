@@ -685,7 +685,7 @@ pub(crate) fn row_carries_a_hold(finding: &Finding, ctx: HoldContext<'_>) -> boo
 
 /// Whether the row itself carries a hold, before any disposition is applied: the half of
 /// [`is_held_for_review`] that needs neither the rules nor a disposition.
-pub(crate) fn row_has_a_hold_of_its_own(finding: &Finding) -> bool {
+pub fn row_has_a_hold_of_its_own(finding: &Finding) -> bool {
     // M5: a row whose quoted snippet was not found near its line is held until the reviewer
     // decides it; the release gate also refuses to export it without that decision.
     // M4: a row whose text is real junk (an empty or placeholder explanation, the model's own

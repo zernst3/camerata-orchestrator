@@ -32,6 +32,8 @@ pub mod release_gate_cmd;
 /// `camerata repeatability`: the full AI pass twice, every answer cache bypassed, and the
 /// difference between the two runs (H5).
 pub mod repeatability_cmd;
+/// `camerata run compare`: compare inspections that are already finished (no model).
+pub mod run_compare;
 pub mod run_snapshot_cmd;
 /// `camerata schedule`: scheduled inspections; `history` prints a project's schedule history.
 pub mod schedule_cmd;

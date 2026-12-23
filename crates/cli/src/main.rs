@@ -719,6 +719,27 @@ enum RunAction {
         #[arg(long)]
         json: bool,
     },
+    /// Compare two or more finished inspections of the same code with the same rules, for example
+    /// one through the Claude Code subscription and one through the API. Shows for each pair which
+    /// problems both runs found, which moved and which only one found, by rule, severity and tier.
+    /// Makes no model call and changes no run. Refused with the reason when the runs read another
+    /// commit, used another rule library or other rules, when one did not finish and when one is
+    /// given twice. Another model or backend is allowed and shown.
+    /// Exit code: 0 compared (with `--baseline`: within it), 1 outside the baseline or the
+    /// deterministic tier differs, 2 could not compare.
+    Compare {
+        /// The runs: each a state folder, a run folder, a `report.json`, a package with its saved
+        /// run beside it, or a saved run's id.
+        #[arg(value_name = "RUN", required_unless_present = "baseline")]
+        runs: Vec<String>,
+        /// Two runs with equal settings. Every other RUN is judged against them: does it differ
+        /// from each by no more than they differ from each other?
+        #[arg(long, num_args = 2, value_names = ["A", "B"])]
+        baseline: Vec<String>,
+        /// Print the result as JSON instead of text.
+        #[arg(long)]
+        json: bool,
+    },
     /// Print a saved run's rule candidates (#616): the findings the finder named itself that no
     /// library rule fits, each with its name, how many findings carry it, their repositories, one
     /// line from the findings and whether it was judged. Below them, the names that were fitted
@@ -955,6 +976,15 @@ async fn main() -> anyhow::Result<()> {
                 }
             }
         }
+        Command::Run {
+            action:
+                Some(RunAction::Compare {
+                    runs,
+                    baseline,
+                    json,
+                }),
+            ..
+        } => std::process::exit(camerata::run_compare::run(runs, baseline, json)),
         Command::Run {
             action: Some(RunAction::Outside { json }),
             ..
@@ -1802,6 +1832,41 @@ mod cli_parse_tests {
     fn stories_and_uows_take_no_args() {
         assert!(Cli::try_parse_from(["camerata", "stories"]).is_ok());
         assert!(Cli::try_parse_from(["camerata", "uows"]).is_ok());
+    }
+
+    /// `camerata run compare`: runs, or a baseline of two with others, and never without a run.
+    #[test]
+    fn run_compare_takes_runs_and_a_baseline_of_two() {
+        let parse = |rest: &[&str]| {
+            let mut words = vec!["camerata", "run", "compare"];
+            words.extend(rest);
+            match Cli::try_parse_from(words).map(|cli| cli.command) {
+                Ok(Command::Run {
+                    action:
+                        Some(RunAction::Compare {
+                            runs,
+                            baseline,
+                            json,
+                        }),
+                    ..
+                }) => Some((runs.join(" "), baseline.join(" "), json)),
+                Ok(other) => panic!("another command: {other:?}"),
+                Err(_) => None,
+            }
+        };
+        let said =
+            |runs: &str, baseline: &str, json| Some((runs.to_string(), baseline.to_string(), json));
+        assert_eq!(parse(&["a", "b", "--json"]), said("a b", "", true));
+        assert_eq!(
+            parse(&["--baseline", "a", "b", "c"]),
+            said("c", "a b", false)
+        );
+        assert_eq!(
+            parse(&["c", "--baseline", "a", "b"]),
+            said("c", "a b", false)
+        );
+        assert_eq!(parse(&["--baseline", "a"]), None);
+        assert_eq!(parse(&[]), None);
     }
 
     /// `camerata run import --run <id>` parses into the import, with an optional `--project`;

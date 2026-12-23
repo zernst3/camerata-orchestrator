@@ -5349,6 +5349,81 @@ names the limit that would be enough, so a first attempt costs nothing. This
 is a manual check for a person with an API key and a spend limit they are
 happy with; no test or CI job runs it.
 
+#### Comparing finished inspections: `camerata run compare`
+
+`camerata repeatability` starts two runs. `camerata run compare` compares runs
+that are already finished, for example two through the Claude Code
+subscription and one through the API:
+
+```
+camerata run compare RUN RUN [RUN...] [--json]
+camerata run compare --baseline A B RUN [RUN...] [--json]
+```
+
+A RUN is what `camerata arch-proof compare` reads
+(`arch_proof::rows::run_from_path`: a state folder, a run folder, a
+`report.json`, or a package with its saved run beside it) or a saved run's id.
+The command is the operator's own test tool. It makes no model call and
+changes no run. The code is `crates/cli/src/run_compare/`.
+
+**What is compared.** The findings always come from the saved report, because
+an export shortens the quoted code the pairing needs whole. So a package
+without its saved run, a bare `all-findings.json` and a report without its
+`run.json` are refused. "The same problem in two runs" is
+`repeatability::pair_runs` and nothing else. Where one line of code stands in
+a file more than once, the copies at a line both runs report are handed to it
+first, so the copy only one run reports is the one left over. Conventions,
+missing conventions and rules not assessed report no problem: they are counted
+as "other rows" and not compared.
+
+For each pair of runs the result gives: same (same line), same but moved
+(another line), only in the first, only in the second, and of the shared ones
+how many differ in severity or are held for review in one run only
+(`report_export::row_has_a_hold_of_its_own`). Each count is also given by
+severity (a shared problem counts under the graver of its two severities), by
+tier and by rule. Two problems without a partner at the same place
+(`review_tree::same_place`) under two rules are listed as "same place, other
+rule". They stay counted as only in one run. For three or more runs each
+problem is listed with the runs that found it.
+
+**What is refused** (exit 2, with the reason): the same run twice, in whatever
+form (`arch_proof::proof::same_run`); an unfinished run; other repositories,
+another commit, other uncommitted changes or other `--exclude` patterns;
+another rule library; another rule selection or other rule texts. What a run
+does not record counts as different. A run is unfinished when it is still
+running, its AI review did not run, a repository was not inspected, a spend
+limit or an outage stopped it, or a part of its plan never ran. A run whose
+export alone was held for decisions is finished. Another model or another
+backend is allowed and shown.
+
+**Above the numbers** stand the parts that failed, the rules not assessed and
+the files whose problems came from an earlier inspection (the result cache).
+None of these is a difference between two answers. Problems only one run found
+in a file the other run did not read are counted on a line of their own. Give
+each run `--full` or its own state folder, so that no answer is reused.
+
+**The deterministic tier must be equal.** If it is not, that is said first and
+the exit code is 1: no model takes part in it, so it is a bug in Camerata. A
+row that another row took in ("also flagged by") or that a model's answer set
+aside is still there. Two kinds of row have tiers of their own, because equal
+settings do not make them equal: `judged copies` (the copied code rules, where
+a model decides about each pair of copies) and `vulnerability data` (known
+vulnerabilities and ended support, whose lists change from day to day).
+
+**`--baseline A B`** takes two runs with equal settings and says of every other
+run whether it differs from A and from B by no more than A and B differ from
+each other. The measure is the share of problems without a partner: those only
+in one of the two runs, divided by the problems of both. It is taken for
+critical and high together and for all severities, and all four comparisons
+must hold. The numbers stand next to the verdict. No verdict is given (exit 2)
+when one of the three runs has a failed part that can change its problems
+(every part but `FINDING_NEUTRAL_PASSES`) or reused answers.
+
+Exit codes: 0 compared (with `--baseline`: every run is within it), 1 a run is
+outside the baseline or the deterministic tier differs, 2 not compared or not
+judged. Tests: `run_compare/tests_*.rs`, and `arch_proof_playback_e2e.rs`,
+which gives the real command two inspections played with a scripted finder.
+
 #### Drift reduction: temperature, input order and the consensus option
 
 Three measures make two runs of the same scan agree more often. The first two
@@ -8852,6 +8927,7 @@ RUN, FAILED PASSES, then BATCH RUNNER NOTES when there are any; `--verbose` adds
 | Command | What it does | Exit codes |
 |---|---|---|
 | `camerata repeatability --repo <PATH> --max-cost-usd <USD>` | Measure run to run drift: the full AI pass twice with every answer cache bypassed, then the difference by tier, rule and severity and the findings one run reported and the other did not. Prints the pre-flight first and **refuses without `--max-cost-usd`** (each run gets half; refused when one run's estimate is above its half). A `--repo` inside a repository is refused before the key lookup, naming the root, as for `inspect` (#995). Writes no report; on the `cli` backend each run is a saved run that keeps the list of its Claude Code sessions (`camerata run delete-source --run <id>` removes them). Flags: `--backend`, `--model`, `--calibration-model`, `--efficiency` (`result_cache` is always off), `--format text\|json`, `--internal`. | 0 both runs complete, 4 either incomplete |
+| `camerata run compare RUN RUN [RUN...] [--baseline A B] [--json]` | Compare finished inspections of the same code with the same rules: for each pair the problems in both, moved and only in one, by rule, severity and tier; with `--baseline`, whether a further run differs from A and B by no more than they differ from each other. A RUN is a state folder, a run folder, a `report.json`, a package beside its saved run or a saved run's id. Reads only, no model call. See "Comparing finished inspections". | 0 compared (and within the baseline), 1 outside the baseline or the deterministic tier differs, 2 could not compare |
 | `camerata run outside [--json]` | List the saved runs that sit outside every project (#906, #997): no project records or lists them and none was imported (command line runs, app runs no single project holds, runs whose record cannot be read that keep a session list). Each gives its id, start, repositories, backend, origin and whether its Claude Code session files remain, then the `camerata run delete-source` and `camerata run import` commands. Reads only. | 0 listed, 1 the app's data folder cannot be found |
 | `camerata integrity-gate --ledger <PATH> [--profile graded\|smoke]` | Evaluate a ledger `inspect` wrote: did everything that should run, run. `graded` (default) requires every engine that must run for any repo to have run and treats a scoped-out semantic tier as a blocker. `smoke` checks structure only and cannot catch a dark tier. | 0 pass, 1 degraded, 2 the gate could not run (never a pass) |
 | `camerata release-gate <ZIP>` | The export release gate over a ZIP on disk: the same checks `inspect --export` runs, never printing a secret value. Build with `--features pdf-text` to check the PDF's text too. | 0 clean, 3 blocked, 2 could not run |

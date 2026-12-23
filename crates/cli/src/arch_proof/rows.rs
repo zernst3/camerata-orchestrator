@@ -72,6 +72,9 @@ pub struct RunInput {
     pub repos: Vec<String>,
     /// Which run it is and what it read, as far as the form it came in says.
     pub proof: super::proof::RunProof,
+    /// The saved report of the run (`report.json`): the one the rows were read from, or for a
+    /// package the one beside it. `None` when only exported rows were given.
+    pub report: Option<PathBuf>,
 }
 
 /// The rows of `json/all-findings.json`. `run` names the run in an error.
@@ -187,6 +190,7 @@ pub fn run_from_path(path: &Path) -> Result<RunInput, ProofError> {
         if text.trim_start().starts_with('{') {
             let mut input = rows_from_report(&text, &run)?;
             input.proof = with_record(input.proof, &file, &run)?;
+            input.report = Some(file);
             return Ok(input);
         }
         let rows = rows_from_json(&text, &run)?;
@@ -197,6 +201,7 @@ pub fn run_from_path(path: &Path) -> Result<RunInput, ProofError> {
             rows,
             repos,
             proof: RunProof::default(),
+            report: None,
         });
     }
     let entries = camerata_server::release_gate::read_zip_entries(&bytes)
@@ -218,10 +223,17 @@ pub fn run_from_path(path: &Path) -> Result<RunInput, ProofError> {
         .and_then(|b| serde_json::from_slice::<Value>(b).ok())
         .unwrap_or(Value::Null);
     let mut proof = RunProof::from_package(&provenance, &manifest).map_err(&fail)?;
+    let mut report = None;
     if let Some((saved, at)) = saved_beside(path, &proof)? {
         proof = proof.with_saved_beside(&saved, &at);
+        report = Some(at.join(REPORT_FILE));
     }
-    Ok(RunInput { rows, repos, proof })
+    Ok(RunInput {
+        rows,
+        repos,
+        proof,
+        report,
+    })
 }
 
 /// The saved inspection a package was exported from, when the folder of the package holds it
@@ -307,6 +319,7 @@ pub fn rows_from_report(text: &str, run: &str) -> Result<RunInput, ProofError> {
         rows,
         repos,
         proof: RunProof::from_provenance(Form::SavedRun, &value["provenance"]),
+        report: None,
     })
 }
 
