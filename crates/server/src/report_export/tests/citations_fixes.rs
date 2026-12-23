@@ -2259,6 +2259,7 @@ fn is_known_authority_url(url: &str) -> bool {
         "raw.githubusercontent.com/rails/rails/main/guides/source/active_support_core_extensions.md",
         "raw.githubusercontent.com/ruby/erb/master/lib/erb.rb",
         "raw.githubusercontent.com/supabase/postgrest-js/master/src/PostgrestFilterBuilder.ts",
+        "raw.githubusercontent.com/whatwg/fetch/main/fetch.bs",
     ];
     is_external_source_url(url)
         && KNOWN_AUTHORITY_HOSTS.iter().any(|entry| {
