@@ -116,13 +116,16 @@ fn what_was_not_run_is_said_per_language_and_repository() {
     assert_eq!(
         parked.not_run_lines("me/api"),
         [
-            "Go: 2 selected rules were not run in this inspection: GO-A-1, GO-B-1.",
-            "Ruby: 1 selected rule was not run in this inspection: RUBY-A-1.",
+            "Go: 2 selected rules were not run, because the rules for Go were not applied in this \
+             inspection: GO-A-1, GO-B-1.",
+            "Ruby: 1 selected rule was not run, because the rules for Ruby were not applied in this \
+             inspection: RUBY-A-1.",
         ]
     );
     assert_eq!(
         parked.not_run_lines("me/web"),
-        ["Ruby: 1 selected rule was not run in this inspection: RUBY-A-1."]
+        ["Ruby: 1 selected rule was not run, because the rules for Ruby were not applied in this \
+             inspection: RUBY-A-1."]
     );
     assert!(ParkedRules::of_run(&selected, None).is_none());
 }

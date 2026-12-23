@@ -104,9 +104,10 @@ impl ParkedRules {
                     1 => ("1 selected rule".to_string(), "was"),
                     n => (format!("{n} selected rules"), "were"),
                 };
+                let name = language.name;
                 Some(format!(
-                    "{}: {count} {verb} not run in this inspection: {}.",
-                    language.name,
+                    "{name}: {count} {verb} not run, because the rules for {name} were not applied \
+                     in this inspection: {}.",
                     ids.into_iter().collect::<Vec<_>>().join(", ")
                 ))
             })

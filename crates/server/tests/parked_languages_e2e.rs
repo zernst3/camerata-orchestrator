@@ -221,10 +221,20 @@ async fn inspect(dir: &Path, selected: &[SelectedRule]) -> (ScanReport, BTreeSet
     (report, run)
 }
 
+/// The line about one selected Go rule that was not run.
+fn not_run_line(id: &str) -> String {
+    format!(
+        "Go: 1 selected rule was not run, because the rules for Go were not applied in this \
+         inspection: {id}."
+    )
+}
+
+/// What Coverage says about languages that are off: how code was read, then what was not run.
 fn coverage(report: &ScanReport) -> Vec<String> {
     let gaps = coverage_gaps(report);
     gaps.general_rules_only
         .into_iter()
+        .chain(gaps.selected_rules_not_applied)
         .map(|n| n.text)
         .collect()
 }
@@ -280,9 +290,10 @@ async fn an_app_of_each_language_is_offered_no_rule_of_it_and_runs_none_and_its_
         let lines = coverage(&report);
         assert_eq!(lines[0], off_line(group), "{lines:?}");
         let not_run = format!(
-            "{}: {} selected rules were not run in this inspection: ",
-            language(group).name,
-            sample.rules
+            "{name}: {} selected rules were not run, because the rules for {name} were not applied \
+             in this inspection: ",
+            sample.rules,
+            name = language(group).name
         );
         let saved = lines.iter().find(|l| l.starts_with(&not_run));
         let saved = saved.unwrap_or_else(|| panic!("{group}: {lines:?}"));
@@ -349,10 +360,20 @@ async fn the_pdf_the_workbook_and_the_data_file_name_the_languages() {
     .await
     .unwrap();
 
-    let mut lines: Vec<String> = SAMPLES.iter().map(|s| off_line(s.group)).collect();
-    lines.push(format!(
-        "Go: 1 selected rule was not run in this inspection: {saved}."
-    ));
+    // Each kind of line: its field in the data file, its kind in the workbook, its text.
+    let languages: Vec<String> = SAMPLES.iter().map(|s| off_line(s.group)).collect();
+    let kinds = [
+        (
+            "general_rules_only",
+            "Read under the general rules only",
+            languages,
+        ),
+        (
+            "selected_rules_not_applied",
+            "Selected rules not applied",
+            vec![not_run_line(saved)],
+        ),
+    ];
     // A PDF breaks lines and may split a long id; compare without white space or hyphens.
     let squash = |s: &str| {
         s.chars()
@@ -360,22 +381,22 @@ async fn the_pdf_the_workbook_and_the_data_file_name_the_languages() {
             .collect::<String>()
     };
     let pdf = squash(&pdf_extract::extract_text_from_mem(&package.pdf).unwrap());
-    let not_checked: Vec<String> = xlsx_sheet_grid(&package.xlsx, "Not checked")
-        .unwrap()
-        .into_iter()
-        .flatten()
-        .collect();
+    let not_checked = xlsx_sheet_grid(&package.xlsx, "Not checked").unwrap();
     let data = serde_json::to_value(&package.report_json).unwrap();
-    let in_data: Vec<&str> = data["coverage_gaps"]["general_rules_only"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|n| n["text"].as_str().unwrap())
-        .collect();
-    assert_eq!(in_data, lines);
-    for line in &lines {
-        assert!(pdf.contains(&squash(line)), "the PDF lacks {line:?}");
-        assert!(not_checked.contains(line), "the workbook lacks {line:?}");
+    for (field, kind, lines) in kinds {
+        let in_data: Vec<&str> = data["coverage_gaps"][field]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|n| n["text"].as_str().unwrap())
+            .collect();
+        assert_eq!(in_data, lines, "{field}");
+        for line in &lines {
+            assert!(pdf.contains(&squash(line)), "the PDF lacks {line:?}");
+            let row = not_checked.iter().find(|row| row.contains(line));
+            let row = row.unwrap_or_else(|| panic!("the workbook lacks {line:?}"));
+            assert!(row.iter().any(|cell| cell == kind), "{kind}: {row:?}");
+        }
     }
     // And nothing says that a rule of theirs was applied.
     for note in data["coverage_gaps"]["rules_applied"].as_array().unwrap() {
@@ -384,6 +405,29 @@ async fn the_pdf_the_workbook_and_the_data_file_name_the_languages() {
             assert!(!text.contains(word), "{word}: {text}");
         }
     }
+}
+
+/// A rule a project keeps for a repository without any code in its language: the report says the
+/// rule was not run, and nothing about how code in that language was read.
+#[tokio::test]
+#[serial_test::serial(process_env)]
+async fn a_go_rule_saved_for_an_app_without_go_is_named_and_go_is_not_called_read() {
+    let _dep_audit = EnvGuard::set("CAMERATA_DISABLE_DEP_AUDIT", "1");
+    let corpus = library().await;
+    let dir = repo(&[("src/app.ts", "export const a = 1;\n".to_string())]);
+    let selected: Vec<_> = ticked(&corpus, &["go"]).into_iter().take(1).collect();
+    let (report, _) = inspect(dir.path(), &selected).await;
+    let gaps = coverage_gaps(&report);
+    assert!(
+        gaps.general_rules_only.is_empty(),
+        "{:?}",
+        gaps.general_rules_only
+    );
+    let said: Vec<_> = gaps.selected_rules_not_applied.iter().collect();
+    assert_eq!(said.len(), 1);
+    assert_eq!(said[0].repo, SPEC);
+    assert_eq!(said[0].text, not_run_line(&selected[0].id));
+    assert!(!gaps.is_empty(), "a gap the PDF prints");
 }
 
 /// Done when 4, a mixed app: TypeScript keeps every rule it had and is not named; Go is.
