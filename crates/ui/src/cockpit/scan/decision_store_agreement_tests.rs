@@ -24,6 +24,9 @@ use crate::click_harness::Mounted;
 const RULE: &str = "R-A";
 const FIRST: usize = 3;
 const SECOND: usize = 7;
+const THIRD: usize = 11;
+/// The part of the inspection that did not run, and does not run on the next try either.
+const PART: &str = "the part that did not run";
 
 fn key_of(line: usize) -> String {
     format!("acme/api\0src/a.rs\0{line:016x}\x000")
@@ -58,6 +61,9 @@ struct Held {
     gone: bool,
     /// The next decision is stored and its answer lost.
     lose_an_answer: bool,
+    /// How often **Run what remains** was started, and what the run ends with once it is over.
+    resumed: usize,
+    resumed_report: Option<Value>,
 }
 
 /// The server. `answers` is false while it holds back the answer to a decision.
@@ -104,6 +110,12 @@ impl Server {
                 "/api/projects/:id/review/export-gate",
                 get(|| async { Json(camerata_api_types::review_view::ExportGateView::default()) }),
             )
+            .route(
+                "/api/inspections/run-1/plan",
+                get(|| async { Json(json!({ "text": "One part would run.", "refusal": null })) }),
+            )
+            .route("/api/inspections/run-1/resume", post(resume))
+            .route("/api/onboard/audit/job/job-1", get(job))
             .with_state(server.clone());
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
             .await
@@ -250,6 +262,32 @@ async fn decide(
             inherited_count: 0,
         })))
     })
+}
+
+async fn resume(State(server): State<Server>) -> Json<Value> {
+    server.with(|held| held.resumed += 1);
+    Json(json!({ "job_id": "job-1" }))
+}
+
+async fn job(State(server): State<Server>) -> Json<Value> {
+    let report = server.with(|held| held.resumed_report.clone());
+    let status = if report.is_some() { "done" } else { "running" };
+    Json(json!({
+        "job": { "status": status, "done": 0, "total": 1, "findings": [],
+                 "report": report, "message": null },
+        "idle_ms": null, "cancel_requested": false
+    }))
+}
+
+/// The inspection of `lines`, saved as a run, with one part of it not checked.
+fn unfinished(lines: &[usize]) -> Value {
+    let mut report = scan_with(lines);
+    report["run_id"] = json!("run-1");
+    report["failed_passes"] = json!([{
+        "repo": "acme/api", "pass": PART, "reason": "the service was overloaded",
+        "files_not_reviewed": 1, "class": "transport"
+    }]);
+    report
 }
 
 const LEAVE: &str = "leave-the-results";
@@ -505,4 +543,50 @@ async fn a_decision_taken_back_in_another_window_after_a_lost_answer_stays_taken
     queue_reads(&mut screen, "Undecided 2 of 2").await;
     assert_eq!(server.holds(FIRST), (None, 1));
     assert_eq!(server.arrived(), 1);
+}
+
+/// **Run what remains** is pressed while a decision is on its way to the store. The row stays
+/// decided while the parts run and when their result takes the place of the rows, the decision is
+/// stored once, and the part that failed again is still named as not checked.
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn run_what_remains_keeps_the_decision_that_waits_and_the_part_that_fails_again() {
+    let (server, _env) = Server::start(&[FIRST, SECOND], &[FIRST]).await;
+    server.with(|held| held.draft["audit"] = unfinished(&[FIRST, SECOND]));
+    server.answers.send_replace(false);
+    let mut screen = Mounted::mount_app(project);
+    until_server(&mut screen, "the decision on its way", || {
+        server.arrived() == 1
+    })
+    .await;
+    let html = queue_reads(&mut screen, "Undecided 1 of 2").await;
+    assert!(html.contains(PART), "{html}");
+
+    screen.click(RUN_WHAT_REMAINS_CONTROL);
+    screen
+        .until("the plan", |html| html.contains("One part would run."))
+        .await;
+    screen.click(RESUME_CONFIRM_CONTROL);
+    until_server(&mut screen, "the run", || {
+        server.with(|held| held.resumed) == 1
+    })
+    .await;
+    queue_reads(&mut screen, "Undecided 1 of 2").await;
+
+    // The run ends with a new row, and with the same part failed again.
+    server.with(|held| held.resumed_report = Some(unfinished(&[FIRST, SECOND, THIRD])));
+    let html = queue_reads(&mut screen, "Undecided 2 of 3").await;
+    assert!(html.contains("Confirmed 1"), "{html}");
+    assert!(html.contains(PART), "still named as not checked: {html}");
+    assert_eq!(server.holds(FIRST), (None, 0), "it is still on its way");
+
+    server.answers.send_replace(true);
+    until_server(&mut screen, "the decision", || {
+        server.holds(FIRST).0.is_some()
+    })
+    .await;
+    queue_reads(&mut screen, "Undecided 2 of 3").await;
+    screen.pump(300).await;
+    assert_eq!(server.holds(FIRST), (Some(DecisionState::Confirmed), 1));
+    assert_eq!(server.arrived(), 1, "sent once");
 }
