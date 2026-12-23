@@ -1026,7 +1026,7 @@ async fn a_resume_after_a_failed_sub_pass_equals_the_uninterrupted_run() {
     );
     assert_same_exports(&export, &baseline_export);
     // Equal, and the gap is there to be equal (#637): semgrep did not run, and the resume says so.
-    coverage_notes::assert_discloses_each_tool_gap_once(&export);
+    coverage_notes::assert_discloses_each_tool_gap_once(&export).await;
     // The resume rewrote the note for the completed run, and the released zip carries none of it.
     let resumed_note = advisory_beside(&ledger);
     assert_eq!(resumed_note.run_id, run_id);
