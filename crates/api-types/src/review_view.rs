@@ -464,6 +464,9 @@ pub struct SiteRow {
     pub repo: String,
     pub path: String,
     pub line: usize,
+    /// The other place this row's own was compared with: the server's side of a call (#1776).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub compared_with: Option<crate::app_server::ComparedWith>,
     pub rule_id: String,
     pub severity: String,
     /// What the row is; `None` only for a report older than the field (shown as unspecified).

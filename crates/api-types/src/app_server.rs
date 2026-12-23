@@ -284,5 +284,25 @@ pub struct Fields {
     pub all: bool,
 }
 
+/// The second place of a problem that two places make together (#1776): the server's side of a call
+/// that does not agree with it. It is shown beside the row's own place and never counted: the
+/// problem is one row with one place and one fix.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct ComparedWith {
+    pub repo: String,
+    pub path: String,
+    pub line: usize,
+}
+
+impl ComparedWith {
+    /// The line every output prints: `Compared with: acme/api / src/orders.js, line 12`.
+    pub fn text(&self) -> String {
+        format!(
+            "Compared with: {} / {}, line {}",
+            self.repo, self.path, self.line
+        )
+    }
+}
+
 #[cfg(test)]
 mod tests;

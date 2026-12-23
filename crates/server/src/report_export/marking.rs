@@ -30,6 +30,10 @@ pub struct EscalatedSiteJson {
     /// The place as the PDF prints it: `repo / path, line 12`, or `, whole file` for a problem in
     /// a whole file. Never "line 0".
     pub place: String,
+    /// "Compared with: ..." (#1776): the other place of a problem two places make together. Never
+    /// a place of its own.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub compared_line: String,
     /// "Rules: A, B": every rule at the place, by id. One entry, however many rules.
     pub rules_line: String,
     /// The Fix's change in at most two sentences.

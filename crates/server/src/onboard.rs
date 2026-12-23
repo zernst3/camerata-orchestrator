@@ -383,6 +383,11 @@ pub struct Finding {
     /// (back-compatible serde default).
     #[serde(default)]
     pub also_locations: Vec<MergedLocation>,
+    /// The other place this row's own place was compared with: the server's side of a call (#1776).
+    /// Shown in every output and counted in none, so it is no entry of [`Self::also_locations`],
+    /// which becomes a row of its own on load.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub compared_with: Option<camerata_api_types::app_server::ComparedWith>,
     /// A codebase-specific fix for THIS finding — names the actual file/symbol/column from
     /// this finding's own evidence, and points at the repo's own correct pattern elsewhere
     /// when one exists ("use `safeInternalPath` from lib/redirect.ts, as
@@ -679,6 +684,7 @@ impl Default for Finding {
             captures: std::collections::BTreeMap::new(),
             evaluated_option_id: None,
             also_locations: Vec::new(),
+            compared_with: None,
             fix_specific: None,
             calibration_rationale: None,
             // A blank finding has no producer yet, so it has no kind yet — every PRODUCTION
@@ -7041,6 +7047,7 @@ mod tests {
             captures: Default::default(),
             evaluated_option_id: None,
             also_locations: Vec::new(),
+            compared_with: None,
             fix_specific: None,
             calibration_rationale: None,
         };
@@ -7090,6 +7097,7 @@ mod tests {
                 captures: Default::default(),
                 evaluated_option_id: None,
                 also_locations: Vec::new(),
+                compared_with: None,
                 fix_specific: None,
                 calibration_rationale: None,
             },
@@ -7123,6 +7131,7 @@ mod tests {
                 captures: Default::default(),
                 evaluated_option_id: None,
                 also_locations: Vec::new(),
+                compared_with: None,
                 fix_specific: None,
                 calibration_rationale: None,
             },
@@ -7177,6 +7186,7 @@ mod tests {
             captures: Default::default(),
             evaluated_option_id: None,
             also_locations: Vec::new(),
+            compared_with: None,
             fix_specific: None,
             calibration_rationale: None,
         }
@@ -7334,6 +7344,7 @@ mod tests {
             captures: Default::default(),
             evaluated_option_id: None,
             also_locations: Vec::new(),
+            compared_with: None,
             fix_specific: None,
             calibration_rationale: None,
         };

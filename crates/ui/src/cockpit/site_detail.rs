@@ -312,6 +312,9 @@ pub(crate) fn SiteDetailView(
                     span { class: "site-detail-level", "{level}" }
                 }
             }
+            if let Some(other) = row.compared_with.as_ref() {
+                p { class: "site-detail-line site-detail-compared", "{other.text()}" }
+            }
             if let Some(held) = held {
                 p { class: "site-detail-held", role: "alert", "{held}" }
             } else if let Some(was) = gone.held.clone() {

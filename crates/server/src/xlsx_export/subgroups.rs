@@ -30,6 +30,7 @@ use crate::review_tree::{
     class_of_fix, class_of_place, is_thrown_out_id, place_list, FixClass, Listed, NodeLevel,
     RowPlaces,
 };
+use camerata_api_types::app_server::ComparedWith;
 
 /// What the plan, the tickets and the PDF's patterns say for a report that has findings and no
 /// review tree (one stored before the tree existed): there are no sub-groups to plan, and
@@ -63,6 +64,8 @@ pub(crate) struct SiteFact {
     pub headline: String,
     /// Every place the row names, its own first (`FindingRow::places`).
     pub places: Vec<SitePlace>,
+    /// The other place the row's own was compared with (#1776): shown, never counted.
+    pub compared_with: Option<ComparedWith>,
     /// The row's review level wire name.
     pub review_level: String,
     pub escalated: bool,
@@ -372,6 +375,7 @@ fn subgroup_facts_with(
                     severity: title_case(&d.severity),
                     headline: format!("{}: {}", d.package, d.advisory),
                     places: d.places.at.clone(),
+                    compared_with: None,
                     review_level: d.facts.review_level.clone(),
                     escalated: d.facts.escalated,
                     decided: d.disposition_label.clone(),
@@ -523,6 +527,7 @@ fn subgroup_facts_with(
                 severity: title_case(&r.severity),
                 headline: r.headline.clone(),
                 places: r.places.at.clone(),
+                compared_with: r.compared_with.clone(),
                 review_level: r.facts.review_level.clone(),
                 escalated: r.facts.escalated,
                 decided: super::sheets::decision_so_far(r),
@@ -756,6 +761,9 @@ pub(crate) struct FixFacts {
     pub fix: String,
     /// The primary's own fix for its code, as the worked example.
     pub worked_example: String,
+    /// The other places its places to do were compared with (#1776), each once: shown beside the
+    /// Fix's own places and never counted as one.
+    pub compared_with: Vec<ComparedWith>,
     /// `fix` and `worked_example` with their code-span backticks intact (see [`SubgroupFacts`]).
     pub fix_raw: String,
     pub worked_example_raw: String,
@@ -1110,6 +1118,13 @@ fn fold_fix(
         fix_raw,
         worked_example,
         worked_example_raw,
+        compared_with: members
+            .iter()
+            .flat_map(|m| m.to_do.iter())
+            .filter_map(|s| s.compared_with.clone())
+            .collect::<std::collections::BTreeSet<_>>()
+            .into_iter()
+            .collect(),
         folders: top_folders(
             if to_do_places.is_empty() {
                 &found_places
@@ -1435,6 +1450,10 @@ fn escalated_places(rows: &[FindingRow]) -> Vec<crate::report_export::EscalatedS
         out.push(crate::report_export::EscalatedSiteJson {
             site_id: head.facts.site_id.clone(),
             place: vocabulary::place_text(&head.repo, &head.path, head.line),
+            compared_line: at
+                .iter()
+                .find_map(|r| r.compared_with.as_ref().map(ComparedWith::text))
+                .unwrap_or_default(),
             rules_line: format!("{}: {}", vocabulary::H_RULES, rules.join(", ")),
             what_to_do: crate::report_export::fix_text::join_plain(&what_to_do_segments),
             what_to_do_segments,

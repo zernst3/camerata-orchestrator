@@ -346,6 +346,9 @@ pub struct ThreeThingsItemJson {
     pub closes_line: String,
     /// "3 places": empty for a Fix of one place.
     pub places_line: String,
+    /// "Compared with: ..." (#1776), for a problem that two places make together.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub compared_line: String,
     pub rule_id: String,
     pub severity: String,
     /// A rough, LABELED-as-rough hour estimate (e.g. `"2 to 4 hours"`), never a bare number
@@ -413,6 +416,10 @@ pub struct FindingRefJson {
     /// The package of a dependency advisory row (empty for any other row): part of the place key.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub place_subject: String,
+    /// "Compared with: ..." (#1776), read by the "three things" box; the row's own files carry the
+    /// place itself.
+    #[serde(skip)]
+    pub compared_line: String,
     pub severity: String,
     /// The DEFECT at this specific object ("profiles table has no RLS: all member PII
     /// publicly readable and writable with the anon key."), never the rule's own invariant
@@ -814,6 +821,9 @@ pub struct CuratedSiteJson {
     /// one finished sentence naming those repos. Display only: the rows stay separate, because
     /// each service's owner rotates their own. Empty for every other row.
     pub same_credential_note: String,
+    /// The server's side of a call that does not agree with it (#1776), shown and never counted.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub compared_with: Option<camerata_api_types::app_server::ComparedWith>,
     /// M2/M8: one finished sentence for every bound that moved this row's severity ("Severity
     /// lowered from high to info: no file or line was identified for this finding."). The
     /// severity shown is the adjusted one; this says what it was and why it changed. Empty

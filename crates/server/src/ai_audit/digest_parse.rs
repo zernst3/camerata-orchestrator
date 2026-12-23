@@ -826,6 +826,7 @@ pub fn parse_ai_findings(
                 // comment. `None` here is the correct pre-tag state, not a gap.
                 evaluated_option_id: None,
                 also_locations: Vec::new(),
+                compared_with: None,
                 // Set by `generate_fix_specifics` in a later pass; a raw pre-generation
                 // finding has no fix opinion yet.
                 fix_specific: None,

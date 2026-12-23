@@ -320,6 +320,9 @@ pub struct FindingRow {
     /// counted. Absent for every other row.
     #[serde(skip_serializing_if = "String::is_empty")]
     same_credential_note: String,
+    /// The server's side of a call that does not agree with it (#1776), shown and never counted.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    compared_with: Option<camerata_api_types::app_server::ComparedWith>,
     /// How closely the row was reviewed and where it sits in the review tree (design 3B and A5).
     /// On every row of every export.
     #[serde(flatten)]
@@ -914,6 +917,7 @@ fn partition_rows_for(
             same_credential_note: crate::onboard::credential_cross_ref::note(
                 &credentials.also_flagged_in(f),
             ),
+            compared_with: f.compared_with.clone(),
             facts: facts_index.facts(f),
             escalation_reason: if internal {
                 crate::report_export::internal_triage(f).escalation_reason
@@ -3715,6 +3719,7 @@ mod tests {
     use crate::report_export::DispositionWire;
     use std::io::Read;
 
+    mod compared_with;
     mod dependency_columns;
     mod dependency_override_fix;
     mod dependency_place;
