@@ -26,6 +26,8 @@ fn raw_text_in_a_binding_tag_is_found_behind_every_name() {
         "src/a.ts",
         SQL,
         &[
+            // Around the tag.
+            "import { sql } from 'kysely';\nexport const f = (req) => db.query(sql`SELECT * FROM t ORDER BY ${req.query.a}`.sql.replace('?', req.query.a)); // <-",
             // At the place itself, and under the name of the tag.
             "import { sql } from 'kysely';\nexport const list = (order) => sql`SELECT * FROM t ORDER BY ${sql.raw(order)}`.execute(db); // <-",
             "import { raw as sql } from 'drizzle-orm';\nexport const f = (req) => db.execute(sql`SELECT * FROM t WHERE n = '${req.query.n}'`); // <-",
@@ -61,7 +63,6 @@ fn raw_text_in_a_binding_tag_is_found_behind_every_name() {
         &[
             // A parameter with the name of the tag hides it.
             "import { sql } from 'kysely';\nexport const f = (req, sql) => db.query(sql`SELECT * FROM t WHERE n = ${req.query.n}`); // <-",
-            "import { sql } from 'kysely';\nexport const f = (req) => db.query(sql`SELECT * FROM t ORDER BY ${req.query.a}`.sql.replace('?', req.query.a)); // <-",
             "import { SQL } from 'sql-template-strings';\nexport const f = (req) => db.query(SQL`SELECT * FROM t WHERE id = ${req.query.id} ORDER BY `.append(req.query.o)); // <-"],
     );
     // The binding tag itself: it is not called correct either.

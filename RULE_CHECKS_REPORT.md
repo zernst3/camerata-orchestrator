@@ -399,11 +399,14 @@ One sample of each (`include:` with `remote:`, `project:` with `ref: main` and `
 
 | What ran | Result |
 | --- | --- |
-| `cargo test -p camerata-checks` | 4,056 unit tests and all integration tests pass, 4 are ignored |
+| `cargo test -p camerata-checks` | 4,064 unit tests and all integration tests pass, 4 are ignored |
 | `cargo test -p camerata-check`, `cargo test -p camerata-gateway` | All pass |
-| `cargo test -p camerata-server --lib` | 9,400 pass, 32 fail, 6 are ignored. One of the 32 expected an old sentence of a held row; it is corrected and passes. The other 31 failed before this round too |
+| `cargo test -p camerata-server --lib` | 9,401 pass, 32 fail, 6 are ignored. One of the 32 expected an answer that was taken out; it is turned around and passes. The other 31 failed before this round too |
+| The server tests on scan tools, the text search, architectural checks, Supabase and Firebase (248), again on the final code | All pass |
 | 28 test files of `crates/server/tests` for the native checks, the text search, the clone rules, Firebase, layering, severities and the sample report; `crates/cli/tests/inspect_rerun_e2e.rs` | All pass |
-| Clippy with `-D warnings` and rustfmt on `camerata-checks`, `camerata-check`, `camerata-gateway` and `camerata-server` | Clean |
+| `cargo clippy --workspace --all-targets -- -D warnings` and the second Clippy command of CI (`camerata-ui` with `liveview-review`); `cargo fmt --check` | Clean. The `if_same_then_else` in `text_fit/files.rs` is gone |
+
+**The last round:** 30 tests that are new or turned around failed on the state before and pass now.
 
 **The 31 failing server tests** cover deleting projects, sessions and saved runs, failed writes and the operator's home folder. Most need a folder or file that can't be written. They ran as root here, and root may write everything. None touches a check.
 
@@ -416,5 +419,5 @@ One sample of each (`include:` with `remote:`, `project:` with `ref: main` and `
 **Not verified**
 
 - No inspection of a real repository, and no answer of a real model. How many held rows a real project gets is not known.
-- The full server run was built from `0abb917c0`. After it came three small fixes in the checks for query grammar and randomness, the corrected test and this report. The 28 test files and the server tests on the checks (87) ran with these fixes.
+- After the full server run only one test and this report changed.
 - PostgreSQL and Firebase behaviour is taken from documentation and knowledge. Nothing was run against a real database or bucket.
