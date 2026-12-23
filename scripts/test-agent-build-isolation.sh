@@ -232,7 +232,7 @@ run_review() { # <script> <provider> <group> <prs> <out folder>
   ( cd "$INPUT" && env -i PATH="${SHIM_DIR:+$SHIM_DIR:}$base/bin:$PATH" HOME="$RHOME" RUNNER_TEMP="$RT" GITHUB_WORKSPACE="$WS" \
       ANTHROPIC_API_KEY="$([ "$2" = anthropic ] && echo "$PLACEHOLDER_KEY")" \
       OPENROUTER_API_KEY="$([ "$2" = openrouter ] && echo "$PLACEHOLDER_KEY")" \
-      PROVIDER="$2" PRS="$4" MODEL_ID=claude-opus-5-5 GROUP="$3" MAX_TURNS=6 MAX_BUDGET_USD=1 \
+      PROVIDER="$2" PRS="$4" MODEL_ID=claude-opus-5-6 GROUP="$3" MAX_TURNS=6 MAX_BUDGET_USD=1 \
       INPUT_DIR="$INPUT" OUT="$5" PROMPT_FILE="$WS/trusted/ci/agent-review/prompt.md" \
       OWN_SECTIONS="$WS/trusted/scripts/agent-review-own-sections.sh" \
       SETTINGS_SCRIPT="$WS/trusted/scripts/agent-review-settings.sh" SETTINGS_FILE="$RT/review-settings.json" \
@@ -245,10 +245,10 @@ run_build() { # <script> <provider> <out folder>
   ( cd "$WS/work" && env -i PATH="${SHIM_DIR:+$SHIM_DIR:}$base/bin:$PATH" HOME="$RHOME" RUNNER_TEMP="$RT" GITHUB_WORKSPACE="$WS" \
       ANTHROPIC_API_KEY="$([ "$2" = anthropic ] && echo "$PLACEHOLDER_KEY")" \
       OPENROUTER_API_KEY="$([ "$2" = openrouter ] && echo "$PLACEHOLDER_KEY")" \
-      PROVIDER="$2" OPENROUTER_MODEL=deepseek/deepseek-test MODEL=claude-sonnet-5-5 MAX_TURNS=6 MAX_BUDGET_USD=1 \
+      PROVIDER="$2" OPENROUTER_MODEL=deepseek/deepseek-test MODEL=claude-sonnet-5-6 MAX_TURNS=6 MAX_BUDGET_USD=1 \
       SMOKE=false BRIEF="$RT/brief/brief.md" PROMPT_FILE="$WS/trusted/ci/agent-build/prompt.md" \
       RESULT_JSON="$3/result.json" STREAM_FILE="$3/stream.jsonl" STDERR_FILE="$3/stderr.txt" \
-      STATUS_FILE="$3/exit-code" AGENT_LIMIT_MINUTES=150 JOB_LIMIT_MINUTES=300 CRITIC_MODEL=claude-sonnet-5-5 \
+      STATUS_FILE="$3/exit-code" AGENT_LIMIT_MINUTES=150 JOB_LIMIT_MINUTES=300 CRITIC_MODEL=claude-sonnet-5-6 \
       bash -e "$1" ) > "$3.log" 2>&1
 }
 

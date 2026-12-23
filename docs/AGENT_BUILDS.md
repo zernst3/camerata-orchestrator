@@ -30,12 +30,12 @@ repeats and the push is rejected.
 |---|---|---|
 | `issue` | required | The issue whose body is the brief. |
 | `provider` | `anthropic` | `anthropic` or `openrouter`. See "OpenRouter (DeepSeek)" below. |
-| `model` | `claude-sonnet-5-5` | `claude-sonnet-5-5` or `claude-haiku-5-5`. Nothing else passes the gate. With `provider=openrouter` leave the default; the model is `openrouter_model`. |
+| `model` | `claude-sonnet-5-6` | `claude-sonnet-5-6`, `claude-sonnet-5-5` or `claude-haiku-5-5`. Nothing else passes the gate. The 5.5 id stays on the list so going back to 5.5 is an input ("Models: 5.6 and going back to 5.5" below). With `provider=openrouter` leave the default; the model is `openrouter_model`. |
 | `openrouter_model` | none | Only with `provider=openrouter`: a slug matching `^deepseek/[a-z0-9][a-z0-9._:-]{0,80}$`. Must be empty with `provider=anthropic`. |
 | `base` | `feat/audit-report-export` | The branch the agent builds on and the draft PR targets. A plain branch name that exists; never `main`, never a `refs/` or `heads/` spelling. |
 | `max_turns` | 200 | Cap on agent turns, 1 to 1000. |
 | `max_budget_usd` | 15 | Cap on the run's spend, above 0 and at most 50. |
-| `critic_model` | `claude-sonnet-5-5` | `claude-sonnet-5-5` or `claude-opus-5-5`: the model of the in-job critic ("Warm loop" below). With `provider=openrouter` the critic uses the builder's slug and this input is ignored. |
+| `critic_model` | `claude-sonnet-5-6` | `claude-sonnet-5-6`, `claude-opus-5-6`, `claude-sonnet-5-5` or `claude-opus-5-5`: the model of the in-job critic ("Warm loop" below). With `provider=openrouter` the critic uses the builder's slug and this input is ignored. |
 | `smoke` | false | One turn, a fixed trivial prompt, no commits, no image build, budget 1. The first run to make: it confirms the model id and the flags for a few cents. Publish posts only the usage comment. |
 
 Every input is checked by the gate as a whole string on one line.
@@ -80,7 +80,7 @@ The key scan looks only for the run's own provider key (never both: the scan ste
 agent had the runner, so it is not handed a key the run did not use). A missing or short secret for
 that provider fails closed.
 
-**Auth under `--bare`.** `claude --help` (2.1.345) says of `--bare`: "Anthropic auth is strictly
+**Auth under `--bare`.** `claude --help` (2.1.354) says of `--bare`: "Anthropic auth is strictly
 ANTHROPIC_API_KEY or apiKeyHelper via --settings (OAuth and keychain are never read)". So an
 `ANTHROPIC_AUTH_TOKEN` alone may not authenticate. The openrouter run therefore also passes
 `--settings` with an inline `apiKeyHelper` that prints `OPENROUTER_API_KEY` from the environment
@@ -118,8 +118,7 @@ before any real brief.
    comment is a prompt-injection path.
 2. **agent** (environment `agent-pilot`, `contents: read` and `actions: read`). Builds the test image,
    downloads and verifies the warm run's compile tree ("Compile cache" below; a failure builds cold), then runs
-   `claude --bare -p` at a pinned version (`CLAUDE_CODE_VERSION` in the workflow, the npm `stable`
-   tag) with `--model`, `--effort high` (both providers), `--max-turns`, `--max-budget-usd` and `--output-format stream-json --verbose`. Tools are
+   `claude --bare -p` at a pinned version (`CLAUDE_CODE_VERSION` in the workflow, an exact npm version, 2.1.354 at this commit; bump it only with a re-run of `scripts/test-agent-build-isolation.sh` part B at the new version) with `--model`, `--effort high` (both providers), `--max-turns`, `--max-budget-usd` and `--output-format stream-json --verbose`. Tools are
    Bash, Read, Edit, Write, Glob and Grep; WebFetch and WebSearch are removed. The Bash tool's time
    limits are raised to 60 minutes (`BASH_DEFAULT_TIMEOUT_MS`, `BASH_MAX_TIMEOUT_MS`) for a cold
    build. The agent follows `ci/agent-build/prompt.md` and runs every cargo, click-through and
@@ -256,7 +255,7 @@ gh workflow run agent-review.yml --ref main -f prs=1305 -f model=fable -f group=
 | Input | Default | Meaning |
 |---|---|---|
 | `prs` | required | 1 to 4 PR numbers, space separated. Open, from a branch of this repository (a fork is refused), each number once. |
-| `model` | `opus` | `opus` maps to `claude-opus-5-5`, `fable` to `claude-fable-5-2` (security, gate and client-facing work). `prereview` is the cheap pre-review (see "The loop, in order" below). The mapping is in one place, `model_id` in `scripts/agent-review-gate.sh`. **Owner check: confirm both ids are right before the first run**; a wrong id fails the run at the first model call, after the gate. |
+| `model` | `opus` | `opus` maps to `claude-opus-5-6`, `fable` to `claude-fable-5-2` (security, gate and client-facing work). `prereview` is the cheap pre-review (see "The loop, in order" below). The mapping is in one place, `model_id` in `scripts/agent-review-gate.sh`. **Owner check: confirm both ids are right before the first run**; a wrong id fails the run at the first model call, after the gate. |
 | `group` | `true` | `true`: one reviewer session sees every PR (cheaper, and it can see two PRs touching the same file). `false`: one session per PR, each with its own turn and budget cap. |
 | `max_turns` | 120 | Cap on agent turns per session. |
 | `max_budget_usd` | 10 | Cap on one session's spend (soft: one response can pass it; ceiling 50 in the gate). With `group=false` the run can spend up to the cap times the number of PRs. |
@@ -266,7 +265,7 @@ gh workflow run agent-review.yml --ref main -f prs=1305 -f model=fable -f group=
 The row in the Actions list reads `review #<prs> | <model>`.
 
 **Which model reviews what.** The default `model` is `auto`; setting it to `opus`, `fable` or `sonnet`
-always wins. `sonnet` maps to `claude-sonnet-5-5` in `model_id`, the one place ids are mapped.
+always wins. `sonnet` maps to `claude-sonnet-5-6` in `model_id`, the one place ids are mapped.
 
 | Review | Model with `auto` |
 |---|---|
@@ -918,7 +917,7 @@ already be pasted into the issue body by the PO) and prefers the approach the br
   (https://code.claude.com/docs/en/headless, "Start faster with bare mode"), so nothing is loaded
   for the agent. The first line of the `-p` prompt therefore names AGENTS.md and CONVENTIONS.md, and
   the appended prompt repeats it.
-- **Planted instructions (#1531).** Without `--bare`, Claude Code 2.1.345 loads CLAUDE.md,
+- **Planted instructions (#1531).** Without `--bare`, Claude Code 2.1.354 loads CLAUDE.md,
   CLAUDE.local.md and `.claude/CLAUDE.md` from its working folder and its parents, and from every
   folder it reads a file in (a PR's `files/<path>` in the reviewer's input folder included); runs
   the hooks of `.claude/settings.json` and `settings.local.json`; starts the servers of `.mcp.json`;
@@ -1014,14 +1013,14 @@ passes it to the agent as `AGENT_COMMIT_TRAILER` and in the first line of the pr
 
 | Provider | Commit trailer (last line of every commit) |
 |---|---|
-| anthropic | `Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>` |
+| anthropic | `Co-Authored-By: Claude Sonnet 5.6 <noreply@anthropic.com>` (`Claude Sonnet 5.5` or `Claude Haiku 5.5` for a run on that id) |
 | openrouter | `Model: deepseek/deepseek-v4.1-flash-1214 via OpenRouter` |
 
 A run on another provider gets no `Co-Authored-By` line and no email address at all, because an
 address would name a person or a company that did not write the commit. The pull request body keeps
 "Generated with Claude Code" (Claude Code is the harness) and gets one more line under it, the same
 shape on every provider: `Model: <model id> via <provider>`, for example
-`Model: claude-sonnet-5-5 via Anthropic`. Publish adds that line itself and drops any `Model:` line
+`Model: claude-sonnet-5-6 via Anthropic`. Publish adds that line itself and drops any `Model:` line
 the agent wrote.
 
 It fails closed. A model id with a character outside letters, digits, `/`, `.`, `-`, `_` and `:`, an
@@ -1241,6 +1240,19 @@ the warm run now saves the image it built the tree in and the agent job loads th
   really builds. A build that fails fails the step. The steps run from the trusted script's
   `image-check` and `image-load` modes. A base with no `scripts/in-test-image.sh` is told to build and
   then fails at "Build or load the test image", as before. The summary says which case it was. A run never goes on without the test image.
+
+## Models: 5.6 and going back to 5.5
+
+The builder, the critic and the reviews run on Claude Sonnet 5.6 and Claude Opus 5.6, which
+Claude Code knows from 2.1.354 on. Both start at medium effort, so every `claude` call
+here passes `--effort high` explicitly. Opus 5.6 needs 30-day data retention on the Anthropic
+account; a run on it fails at the first model call without it.
+
+To go back to 5.5 no code changes: dispatch the build with `model=claude-sonnet-5-5` and
+`critic_model=claude-sonnet-5-5` or `claude-opus-5-5`; the gate and the workflow still accept those ids.
+The review's `opus` and `sonnet` choices map to 5.6 in `model_id` (`scripts/agent-review-gate.sh`); to
+review on 5.5, change those two lines back and the ids that `scripts/test-agent-review.sh` expects.
+The inspection app (`crates/`) stays on 5.5.
 
 ## Tests
 

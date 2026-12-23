@@ -9,7 +9,7 @@
 #   TRIGGERING_ACTOR   github.triggering_actor (differs from ACTOR on a re-run by someone else)
 #   MODEL BASE MAX_TURNS MAX_BUDGET_USD   the dispatch inputs, validated here
 #   PROVIDER           anthropic (default) or openrouter
-#   CRITIC_MODEL       claude-sonnet-5-5 or claude-opus-5-5; unset means sonnet
+#   CRITIC_MODEL       claude-sonnet-5-6, claude-opus-5-6, claude-sonnet-5-5 or claude-opus-5-5; unset means claude-sonnet-5-6
 #   OPENROUTER_MODEL   a deepseek/ slug; required with openrouter, must be empty with anthropic
 #   OUT_DIR            folder to write brief.md into
 #   OWNER, LABEL, REFINED_LABEL   optional; default zernst3, agent-build and refined
@@ -47,16 +47,16 @@ SMOKE="${SMOKE:-false}"; one_line smoke "$SMOKE"
 PROVIDER="${PROVIDER-anthropic}"; one_line provider "$PROVIDER"
 OPENROUTER_MODEL="${OPENROUTER_MODEL:-}"; one_line openrouter_model "$OPENROUTER_MODEL"
 # Unset means Sonnet (an older caller); set but empty or odd is refused below.
-CRITIC_MODEL="${CRITIC_MODEL-claude-sonnet-5-5}"; one_line critic_model "$CRITIC_MODEL"
+CRITIC_MODEL="${CRITIC_MODEL-claude-sonnet-5-6}"; one_line critic_model "$CRITIC_MODEL"
 [[ "$ISSUE" =~ ^[0-9]{1,9}$ ]] || refuse "the issue must be a number"
 [[ "$MAX_TURNS" =~ ^[0-9]{1,4}$ ]] || refuse "max_turns must be a whole number"
 [ "$MAX_TURNS" -ge 1 ] && [ "$MAX_TURNS" -le 1000 ] || refuse "max_turns must be 1 to 1000"
 case "$MODEL" in
-  claude-sonnet-5-5 | claude-haiku-5-5) ;;
+  claude-sonnet-5-6 | claude-sonnet-5-5 | claude-haiku-5-5) ;;
   *) refuse "model '$MODEL' is not on the allowed list" ;;
 esac
 case "$CRITIC_MODEL" in
-  claude-sonnet-5-5 | claude-opus-5-5) ;;
+  claude-sonnet-5-6 | claude-opus-5-6 | claude-sonnet-5-5 | claude-opus-5-5) ;;
   *) refuse "critic_model '$CRITIC_MODEL' is not on the allowed list" ;;
 esac
 case "$PROVIDER" in

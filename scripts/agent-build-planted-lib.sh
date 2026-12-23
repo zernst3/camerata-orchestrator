@@ -7,7 +7,7 @@
 #
 # A later Claude run without --bare loads CLAUDE.md, CLAUDE.local.md and .mcp.json from its working
 # folder, its parents and the folders it reads, AGENTS.md the same way when no CLAUDE.md sits beside
-# it (2.1.345, shown by scripts/test-agent-build-isolation.sh) and skills from a nested .claude
+# it (2.1.354, shown by scripts/test-agent-build-isolation.sh) and skills from a nested .claude
 # folder, so neither a commit nor a working tree may add or change one anywhere. Letter case is
 # ignored (a case-insensitive disk folds it). Only the exact name counts: claude.md.txt or
 # myCLAUDE.md is loaded by nothing.

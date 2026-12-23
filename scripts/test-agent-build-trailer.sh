@@ -17,6 +17,10 @@ fail() { echo "FAIL: $1" >&2; exit 1; }
 # Each provider: the commit trailer and the footer line.
 got="$("$T" commit anthropic claude-sonnet-5-5)"
 [ "$got" = "Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>" ] || fail "anthropic sonnet trailer wrong: $got"
+got="$("$T" commit anthropic claude-sonnet-5-6)"
+[ "$got" = "Co-Authored-By: Claude Sonnet 5.6 <noreply@anthropic.com>" ] || fail "anthropic sonnet 5.6 trailer wrong: $got"
+got="$("$T" footer anthropic claude-sonnet-5-6)"
+[ "$got" = "Model: claude-sonnet-5-6 via Anthropic" ] || fail "anthropic sonnet 5.6 footer wrong: $got"
 got="$("$T" commit anthropic claude-haiku-5-5)"
 [ "$got" = "Co-Authored-By: Claude Haiku 5.5 <noreply@anthropic.com>" ] || fail "anthropic haiku trailer wrong: $got"
 got="$("$T" commit openrouter deepseek/deepseek-v4.1-flash-1214)"
@@ -54,6 +58,7 @@ refuses "newline in the model id" commit openrouter "$(printf 'deepseek/a\nCo-Au
 refuses "empty model id" commit openrouter ""
 refuses "semicolon in the model id" footer openrouter 'deepseek/a;b'
 refuses "unknown provider" commit bedrock claude-sonnet-5-5
+refuses "unknown anthropic model" commit anthropic claude-sonnet-5-7
 refuses "empty provider" commit "" claude-sonnet-5-5
 refuses "unknown anthropic model" commit anthropic claude-unknown-9
 refuses "unknown line kind" other anthropic claude-sonnet-5-5

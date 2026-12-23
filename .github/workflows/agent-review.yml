@@ -38,7 +38,7 @@ on:
         type: string
         required: true
       model:
-        description: "auto (the default: sonnet for a fix round or merge round of at most 400 changed code lines, else the first-round model, opus unless FIRST_ROUND_MODEL says fable), or set one: sonnet (claude-sonnet-5-5), opus (claude-opus-5-5) or fable (claude-fable-5-2, for security, gate and client-facing work), paid; or prereview, the cheap pre-review on the OpenRouter model of the repository variable AGENT_OPENROUTER_MODEL. A paid review needs an approving pre-review of the head. The ids are mapped in scripts/agent-review-gate.sh."
+        description: "auto (the default: sonnet for a fix round or merge round of at most 400 changed code lines, else the first-round model, opus unless FIRST_ROUND_MODEL says fable), or set one: sonnet (claude-sonnet-5-6), opus (claude-opus-5-6) or fable (claude-fable-5-2, for security, gate and client-facing work), paid; or prereview, the cheap pre-review on the OpenRouter model of the repository variable AGENT_OPENROUTER_MODEL. A paid review needs an approving pre-review of the head. The ids are mapped in scripts/agent-review-gate.sh."
         type: choice
         options:
           - auto
@@ -73,7 +73,7 @@ permissions: {}
 
 env:
   # The Claude Code version the agent runs: the same pin as agent-build.yml. Bump both on purpose.
-  CLAUDE_CODE_VERSION: "2.1.345"
+  CLAUDE_CODE_VERSION: "2.1.354"
 
 # One review run per set of PRs at a time; a second dispatch waits, it does not cancel the first.
 concurrency:
@@ -259,7 +259,7 @@ jobs:
       # outside the working directory, /proc/self/environ included), allows only
       # `Read(//<input folder>/**)` (no bare `Read` allow, which would pre-approve every folder) and
       # denies the system folders and every sibling of the input folder and of its parents.
-      # Claude Code 2.1.345 is past v2.1.257, which that setting needs.
+      # Claude Code 2.1.354 is past v2.1.257, which that setting needs.
       # `--bare` turns off CLAUDE.md, hooks, skills and MCP servers, as in agent-build, and HOME is a
       # new empty folder for each session (#1531), so the runner's user-level settings never load.
       #

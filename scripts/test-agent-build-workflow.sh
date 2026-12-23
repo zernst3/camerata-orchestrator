@@ -212,7 +212,7 @@ grep -q 'camerata-agent@users.noreply.github.com' "$D" && fail "docs still name 
 grep -q 'RFC 2606' "$D" || fail "docs do not say why the author address ends in .invalid"
 grep -q '^## Commit attribution' "$D" || fail "docs lack the Commit attribution section"
 grep -qF 'Model: deepseek/deepseek-v4.1-flash-1214 via OpenRouter' "$D" || fail "docs lack the openrouter example"
-grep -qF 'Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>' "$D" || fail "docs lack the Anthropic example"
+grep -qF 'Co-Authored-By: Claude Sonnet 5.6 <noreply@anthropic.com>' "$D" || fail "docs lack the Anthropic example"
 
 # Every run: block parses as bash.
 tmpd="$(mktemp -d)"
@@ -242,4 +242,34 @@ awk '$0 == "  agent:" { on = 1; next } on && /^  [a-z_-]+:$/ { on = 0 } on && /r
 # The gate step checks every input, critic_model included.
 gs="$(awk '/- name: Check the issue and the actor/{f=1;next} f&&/- name:/{exit} f' "$W")"
 printf '%s\n' "$gs" | grep -q 'CRITIC_MODEL: \${{ inputs.critic_model }}' || fail "the gate step does not get CRITIC_MODEL"
+
+# Models and the Claude Code pin (2026-12-21): 5.6 is the default, the 5.5 ids stay selectable, one pin in both workflows.
+BWF="$here/../.github/workflows/agent-build.yml"; RWF="$here/../.github/workflows/agent-review.yml"
+inp() { awk -v k="      $1:" '$0==k{f=1;next} f&&/^      [a-z_]+:$/{exit} f' "$BWF"; }
+inp model | grep -q 'default: claude-sonnet-5-6' || fail "the model input does not default to claude-sonnet-5-6"
+for id in claude-sonnet-5-6 claude-sonnet-5-5 claude-haiku-5-5; do inp model | grep -q -- "- $id\$" || fail "the model input does not offer $id"; done
+inp critic_model | grep -q 'default: claude-sonnet-5-6' || fail "the critic_model input does not default to claude-sonnet-5-6"
+for id in claude-sonnet-5-6 claude-opus-5-6 claude-sonnet-5-5 claude-opus-5-5; do inp critic_model | grep -q -- "- $id\$" || fail "the critic_model input does not offer $id"; done
+grep -qF 'MODEL_NAME="Claude Sonnet 5.6"' "$BWF" || fail "the inline name map lacks Claude Sonnet 5.6"
+grep -qF 'MODEL_NAME="Claude Sonnet 5.5"' "$BWF" || fail "the inline name map lost Claude Sonnet 5.5"
+for f in "$BWF" "$RWF"; do grep -q '^  CLAUDE_CODE_VERSION: "2.1.354"$' "$f" || fail "$f does not pin Claude Code 2.1.354"; done
+grep -q 'claude-opus-5-6' "$RWF" && grep -q 'claude-sonnet-5-6' "$RWF" || fail "the review workflow's model description does not name the 5.6 ids"
+# The pin comment: an exact version, and no dist-tag named as the source of the pin.
+pinc="$(grep -B1 '^  CLAUDE_CODE_VERSION: ' "$BWF" | head -1)"
+printf '%s\n' "$pinc" | grep -qF 'an exact npm version, never a dist-tag' || fail "the pin comment does not say the pin is an exact version"
+printf '%s\n' "$pinc" | grep -qiE 'stable|latest|next' && fail "the pin comment names a dist-tag"
+# The inline name map, run as it is in the workflow: a known id gets its name; an unknown id does not
+# start the agent (status 1 in STATUS_FILE, exit 0: the step never fails by itself).
+nm="$(mktemp -d)"
+awk '/^ *case "\$MODEL" in$/ { on = 1 } on { print } on && /^ *esac$/ { exit }' "$BWF" > "$nm/case.sh"
+grep -q 'MODEL_NAME=' "$nm/case.sh" || fail "the inline name map was not found"
+printf '%s\n' 'echo "started:$MODEL_NAME"' >> "$nm/case.sh"
+name_of() { rm -f "$nm/status"; MODEL="$1" MODEL_NAME="" STATUS_FILE="$nm/status" bash "$nm/case.sh" 2> /dev/null; }
+[ "$(name_of claude-sonnet-5-6)" = "started:Claude Sonnet 5.6" ] && [ ! -e "$nm/status" ] || fail "claude-sonnet-5-6 is not named Claude Sonnet 5.6"
+[ "$(name_of claude-sonnet-5-5)" = "started:Claude Sonnet 5.5" ] || fail "claude-sonnet-5-5 is not named Claude Sonnet 5.5"
+[ "$(name_of claude-haiku-5-5)" = "started:Claude Haiku 5.5" ] || fail "claude-haiku-5-5 is not named Claude Haiku 5.5"
+out="$(name_of claude-opus-5-7)" || fail "an unknown model id fails the step itself"
+[ -z "$out" ] && [ "$(cat "$nm/status" 2> /dev/null)" = 1 ] || fail "an unknown model id starts the agent"
+rm -rf "$nm"
+echo "ok models and pin"
 echo "OK: agent-build workflow text tests passed"

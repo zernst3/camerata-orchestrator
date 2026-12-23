@@ -100,9 +100,9 @@ refuse() {
 # deepseek/ slug, the same model the agent builds use), never named anywhere else.
 model_id() {
   case "$1" in
-    opus) echo "claude-opus-5-5" ;;
+    opus) echo "claude-opus-5-6" ;;
     fable) echo "claude-fable-5-2" ;;
-    sonnet) echo "claude-sonnet-5-5" ;;
+    sonnet) echo "claude-sonnet-5-6" ;;
     prereview)
       [[ "${PREREVIEW_MODEL:-}" =~ ^deepseek/[a-z0-9][a-z0-9._:-]{0,80}$ ]] || return 1
       echo "$PREREVIEW_MODEL"

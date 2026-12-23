@@ -40,7 +40,7 @@ issue() { # author labels-json state [pr]
 run_gate() { # leaves exit status in $?; output in $base/out
   rm -rf "$base/outdir"
   ( cd "$base" && env REPO=o/r ISSUE="${ISSUE:-7}" ACTOR="${ACTOR:-zernst3}" TRIGGERING_ACTOR="${TRIGGERING:-zernst3}" \
-      MODEL="${MODEL:-claude-sonnet-5-5}" BASE="${BASE:-feat/audit-report-export}" MAX_TURNS="${MAX_TURNS:-200}" \
+      MODEL="${MODEL:-claude-sonnet-5-6}" BASE="${BASE:-feat/audit-report-export}" MAX_TURNS="${MAX_TURNS:-200}" \
       MAX_BUDGET_USD="${BUDGET:-15}" SMOKE="${SMOKE:-false}" PROVIDER="${PROVIDER-anthropic}" OPENROUTER_MODEL="${OR_MODEL:-}" OUT_DIR="$base/outdir" "$S" ) > "$base/out" 2>&1
 }
 LABELS='[{"name":"agent-build"},{"name":"refined"},{"name":"bug"}]'
@@ -139,13 +139,27 @@ PROVIDER=openrouter OR_MODEL="deepseek/$(printf 'a%.0s' $(seq 1 82))" run_gate &
 PROVIDER=openrouter OR_MODEL=DeepSeek/V4 run_gate && fail "uppercase slug accepted"
 PROVIDER=openrouter OR_MODEL=deepseek/deepseek-v4 MODEL=claude-opus-9 run_gate && fail "openrouter with a bad model input accepted"
 
-# the critic model: sonnet and opus pass; anything else, an empty value and a second line are refused; unset means sonnet
-CRITIC_MODEL=claude-sonnet-5-5 run_gate || fail "critic sonnet refused: $(cat "$base/out")"
-CRITIC_MODEL=claude-opus-5-5 run_gate || fail "critic opus refused: $(cat "$base/out")"
+# the model input: 5.6 is the default; the 5.5 ids stay accepted so going back is an input, not a code change;
+# haiku stays; an unknown id (a later version, the other family, a made-up name) is refused
+MODEL=claude-sonnet-5-6 run_gate || fail "model sonnet 5.6 refused: $(cat "$base/out")"
+MODEL=claude-sonnet-5-5 run_gate || fail "model sonnet 5.5 refused (going back must stay an input): $(cat "$base/out")"
+MODEL=claude-haiku-5-5 run_gate || fail "model haiku refused: $(cat "$base/out")"
+MODEL=claude-sonnet-5-7 run_gate && fail "unknown model claude-sonnet-5-7 accepted"
+MODEL=claude-opus-5-6 run_gate && fail "claude-opus-5-6 accepted as the builder model"
+MODEL=claude-sonnet-5-6x run_gate && fail "a model id with a suffix accepted"
+grep -q '^CRITIC_MODEL="${CRITIC_MODEL-claude-sonnet-5-6}"' "$S" || fail "the gate's default critic is not claude-sonnet-5-6"
+
+# the critic model: 5.6 sonnet and opus pass, the 5.5 ids still pass; anything else, an empty value and a second line are refused; unset means sonnet 5.6
+CRITIC_MODEL=claude-sonnet-5-6 run_gate || fail "critic sonnet 5.6 refused: $(cat "$base/out")"
+CRITIC_MODEL=claude-opus-5-6 run_gate || fail "critic opus 5.6 refused: $(cat "$base/out")"
+CRITIC_MODEL=claude-sonnet-5-5 run_gate || fail "critic sonnet 5.5 refused: $(cat "$base/out")"
+CRITIC_MODEL=claude-opus-5-5 run_gate || fail "critic opus 5.5 refused: $(cat "$base/out")"
 CRITIC_MODEL=claude-haiku-5-5 run_gate && fail "critic haiku accepted"
+CRITIC_MODEL=claude-opus-5-7 run_gate && fail "unknown critic model claude-opus-5-7 accepted"
 CRITIC_MODEL=claude-opus-9 run_gate && fail "unlisted critic model accepted"
 CRITIC_MODEL= run_gate && fail "empty critic model accepted"
-CRITIC_MODEL=$'claude-opus-5-5\nfoo' run_gate && fail "multi-line critic model accepted"
+CRITIC_MODEL=$'claude-opus-5-6\nfoo' run_gate && fail "multi-line critic model accepted"
+CRITIC_MODEL=$'claude-opus-5-5\nfoo' run_gate && fail "multi-line 5.5 critic model accepted"
 # a base that predates the test container (no scripts/in-test-image.sh) is refused before anything runs,
 # with the way out in the message; a smoke run builds no image, so it is not asked
 issue zernst3 "$LABELS" open

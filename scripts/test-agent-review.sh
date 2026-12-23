@@ -198,7 +198,7 @@ run_gate() { # leaves the exit status; output in $base/out
 # ---- the gate: all good, one PR
 pr 7
 run_gate 7 || fail "all good case refused: $(cat "$base/out")"
-[ "$(cat "$base/outdir/model-id.txt")" = claude-opus-5-5 ] || fail "opus is not mapped to claude-opus-5-5"
+[ "$(cat "$base/outdir/model-id.txt")" = claude-opus-5-6 ] || fail "opus is not mapped to claude-opus-5-6"
 [ "$(cat "$base/outdir/prs.txt")" = 7 ] || fail "prs.txt wrong"
 grep -q '^Brief of issue 107' "$base/outdir/pr-7/brief-107.md" || fail "the linked issue's body is not saved as the brief"
 grep -q 'Round 1 verdict' "$base/outdir/pr-7/issue-107-comments.md" || fail "the issue's comments (round history) are not saved"
@@ -882,7 +882,7 @@ pass "gate: earlier-reviews.md holds the trusted review comments of the issue's 
 run_gate 7 || fail "test setup"
 [ "$(cat "$base/outdir/model.txt")" = opus ] || fail "the model chosen is not written to model.txt"
 MODEL=sonnet run_gate 7 || fail "sonnet refused: $(cat "$base/out")"
-[ "$(cat "$base/outdir/model-id.txt")" = claude-sonnet-5-5 ] || fail "sonnet is not mapped to claude-sonnet-5-5"
+[ "$(cat "$base/outdir/model-id.txt")" = claude-sonnet-5-6 ] || fail "sonnet is not mapped to claude-sonnet-5-6"
 MODEL=auto run_gate 7 || fail "auto refused on a first round PR: $(cat "$base/out")"
 [ "$(cat "$base/outdir/model.txt")" = opus ] || fail "auto on a first round PR is not the first-round model"
 grep -qx 'first round' "$base/outdir/pr-7/round-kind.txt" || fail "a first round PR is not marked first round"
@@ -902,7 +902,7 @@ xref 200 99 100
 set_compare "$(sha_of 99)" "$(sha_of 100)" 'scripts/a.sh:10:5' 'tests/a_test.rs:900:100'
 MODEL=auto run_gate 100 || fail "auto on a round 2 PR refused: $(cat "$base/out")"
 [ "$(cat "$base/outdir/model.txt")" = sonnet ] || fail "a round 2 PR did not default to sonnet: $(cat "$base/outdir/model.txt")"
-[ "$(cat "$base/outdir/model-id.txt")" = claude-sonnet-5-5 ] || fail "the sonnet id is not written"
+[ "$(cat "$base/outdir/model-id.txt")" = claude-sonnet-5-6 ] || fail "the sonnet id is not written"
 grep -qx 'fix round 2' "$base/outdir/pr-100/round-kind.txt" || fail "round kind: $(cat "$base/outdir/pr-100/round-kind.txt")"
 [ "$(cat "$base/outdir/pr-100/prev-pr.txt")" = 99 ] || fail "the previous round PR is not 99"
 [ "$(cat "$base/outdir/pr-100/prev-head-sha.txt")" = "$(sha_of 99)" ] || fail "the previous round's head is not saved"

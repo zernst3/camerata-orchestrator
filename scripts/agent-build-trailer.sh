@@ -53,6 +53,7 @@ esac
 case "$provider" in
   anthropic)
     case "$model" in
+      claude-sonnet-5-6) name="Claude Sonnet 5.6" ;;
       claude-sonnet-5-5) name="Claude Sonnet 5.5" ;;
       claude-haiku-5-5) name="Claude Haiku 5.5" ;;
       *) refuse "unknown Anthropic model: ${model}" ;;
