@@ -5,7 +5,7 @@ use std::fmt::Write as _;
 
 use crate::arch_proof::counted;
 
-use super::baseline::{Baseline, Counted, Named, Row};
+use super::baseline::{Baseline, ByName, Counted, Named};
 use super::differ::{CountRow, PairComparison, Place, Presence, Shared};
 use super::{Comparison, RunFacts};
 
@@ -256,56 +256,56 @@ fn numbers(runs: &[usize]) -> String {
 }
 
 fn baseline(out: &mut String, b: &Baseline) {
+    let labels: Vec<[String; 2]> = b
+        .rows
+        .iter()
+        .map(|r| {
+            let name = if r.in_baseline { " (baseline)" } else { "" };
+            [format!("{}{name}", r.run), numbers(&r.others)]
+        })
+        .collect();
+    let width = labels.iter().map(|l| l[1].len()).max().unwrap_or(0).max(7);
     let _ = writeln!(
         out,
-        "\nEvery run beside the others (for a run of the baseline the other baseline runs, for any \
-         other run all of them)\n  {:18}{:51}all severities",
-        "", "critical and high"
+        "\nEvery run beside runs of the baseline\n  {:14}{:width$}  {:51}all severities",
+        "", "", "critical and high"
     );
     let head = "reports  shared  lacks   side  holds    any  only it";
-    let _ = writeln!(out, "  {:18}{head}  {head}", "run");
-    for r in &b.rows {
-        let name = match r.in_baseline {
-            true => format!("{} (baseline)", r.run),
-            false => r.run.to_string(),
-        };
+    let _ = writeln!(out, "  {:14}{:width$}  {head}  {head}", "run", "against");
+    for (r, [run, others]) in b.rows.iter().zip(&labels) {
         let _ = writeln!(
             out,
-            "  {name:18}{}  {}",
+            "  {run:14}{others:width$}  {}  {}",
             cells(&r.critical_and_high),
             cells(&r.all_severities)
         );
     }
-    out.push_str(
-        "  reports: the problems the run reports. shared: the problems all the others report; the \
-         next four count of these. One that only some of the others report is in the lists below, \
-         when critical or high.\n  lacks: not in the run. side: all the others rate it critical \
-         or high and the run lower, or the reverse. holds: held for review by the run. any: at \
-         least one of the three, counted once.\n  only it: the run reports it and none of the \
-         others does.\n",
-    );
-    let baseline = b.rows.iter().filter(|r| r.in_baseline).count();
-    let _ = if baseline == 2 {
-        writeln!(
+    let _ = match b.rows.first().map_or(0, |r| r.others.len()) {
+        1 => writeln!(
             out,
-            "  With two baseline runs the others are one run for each of these, and two runs for \
-             every other run. What two runs agree on is found more easily, so the last rows can \
-             look better than they are."
-        )
-    } else {
-        writeln!(
+            "  Every row is measured against one run of the baseline: a baseline run against the \
+             other one, a further run against each of the two."
+        ),
+        n => writeln!(
             out,
-            "  For a baseline run the others are {}, for every other run {baseline}. What more runs \
-             agree on is found more easily, so the last rows can look better than they are.",
-            baseline - 1
-        )
+            "  Every row is measured against {n} runs of the baseline: a baseline run against all \
+             the others, a further run against each group that leaves one out."
+        ),
     };
     out.push_str(
-        "\nCritical and high problems by name: rated so by at least one of the others, and lacked, \
-         rated lower or held by the run\n",
+        "  reports: the problems the run reports. shared: the problems all the runs it is measured \
+         against report; the next four count of these.\n  lacks: not in the run. side: all of them \
+         rate it critical or high and the run lower, or the reverse. holds: held for review by the \
+         run. any: at least one of the three, counted once.\n  only it: the run reports it and \
+         none of them does.\n",
     );
-    for r in &b.rows {
-        by_name(out, r);
+    out.push_str(
+        "\nCritical and high problems by name: rated so by at least one other run of the baseline, \
+         and lacked, rated lower or held by the run. A further run is listed against the whole \
+         baseline, so compare numbers in the table and not the lengths of the lists\n",
+    );
+    for list in &b.by_name {
+        by_name(out, list);
     }
     let _ = writeln!(out, "\n{}", b.note);
 }
@@ -317,16 +317,16 @@ fn cells(c: &Counted) -> String {
     )
 }
 
-fn by_name(out: &mut String, r: &Row) {
+fn by_name(out: &mut String, r: &ByName) {
     let _ = writeln!(
         out,
         "  run {}, beside {} {}: {}",
         r.run,
         if r.others.len() == 1 { "run" } else { "runs" },
         numbers(&r.others),
-        r.critical_and_high_by_name.len()
+        r.problems.len()
     );
-    for n in &r.critical_and_high_by_name {
+    for n in &r.problems {
         let _ = writeln!(
             out,
             "    {}: {} (in {} {}{})",

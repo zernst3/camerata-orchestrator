@@ -5438,10 +5438,13 @@ vulnerabilities and ended support, whose lists change from day to day).
 
 **`--baseline A B [C...]`** names two or more runs with equal settings and puts
 every run into one table, all measured the same way (`run_compare::baseline`).
-The option takes every run after it, so the other runs stand before it. A run is
-measured against the *others*: a run of the baseline against the other runs of the
-baseline, any other run against all of them. So one sees whether it stands out
-from the equal ones. Critical and high stand apart from all severities:
+The option takes every run after it, so the other runs stand before it. Every row
+is measured against all runs of the baseline but one, the *others*. A run of the
+baseline leaves itself out, and a further run gets one row for each group that
+leaves one out: with a baseline of A and B, one row against A and one against B,
+as A and B stand against each other. So like stands beside like, and one sees
+whether a run stands out from the equal ones. Critical and high stand apart from
+all severities:
 
 | Column | Counts |
 |---|---|
@@ -5454,14 +5457,14 @@ from the equal ones. Critical and high stand apart from all severities:
 | only it | the problems the run reports and none of the others does |
 
 In the critical and high columns a problem counts under "reports" and "only it"
-when the run rates it so, and under the others when at least one of the others does.
-With two baseline runs the others of a baseline run are one run. What more runs
-agree on is found more easily, so the row of another run can look better than it
-is; the result says so.
+when the run rates it so, and under the other columns when at least one of the
+others does.
 
 Below the table, for each run, stands by name and place every problem at least one
 of the others rates critical or high and the run lacks, rates lower (critical to
-high too) or holds, with the runs that report it.
+high too) or holds, with the runs that report it. Here a further run is listed
+against the whole baseline, once, so its list can be longer than the lists of the
+baseline runs. The numbers to compare are those of the table.
 
 **This is a count, not a verdict.** With two or three runs no count can say whether
 a difference is chance: simulated rules either called equal runs different or

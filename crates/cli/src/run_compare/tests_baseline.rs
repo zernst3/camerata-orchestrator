@@ -380,34 +380,93 @@ fn beside_two() -> Comparison {
     accepted(beside(ten("run-a", &[], |_, _| {}), b, c))
 }
 
-#[test]
-fn each_run_stands_in_one_table_on_one_measure() {
-    let v = serde_json::to_value(beside_two()).unwrap();
+/// The seven counts of a row of the result, for one group of severities.
+fn counts(row: &Value, group: &str) -> [u64; 7] {
+    [
+        "reports",
+        "others_have",
+        "lacks",
+        "other_side",
+        "holds",
+        "any_of_the_three",
+        "only_it",
+    ]
+    .map(|key| row[group][key].as_u64().expect(key))
+}
+
+/// The rows of the table, with which run each is of and against which it is measured.
+fn table(done: &Comparison) -> (Vec<Value>, Vec<(u64, Vec<u64>)>) {
+    let v = serde_json::to_value(done).unwrap();
     let rows = v["baseline"]["rows"].as_array().expect("rows").clone();
-    let of = |run: usize, group: &str| -> Vec<u64> {
-        let keys = [
-            "reports",
-            "others_have",
-            "lacks",
-            "other_side",
-            "holds",
-            "any_of_the_three",
-            "only_it",
-        ];
-        let row = &rows[run - 1][group];
-        keys.map(|k| row[k].as_u64().expect(k)).to_vec()
+    let numbers = |v: &Value| -> Vec<u64> {
+        let all = v.as_array().expect("runs").iter();
+        all.map(|n| n.as_u64().expect("a number")).collect()
     };
-    assert_eq!(rows.len(), 3);
-    assert_eq!(rows[0]["others"], json!([2]));
-    assert_eq!(rows[1]["others"], json!([1]));
-    assert_eq!(rows[2]["others"], json!([1, 2]));
+    let of = rows
+        .iter()
+        .map(|r| (r["run"].as_u64().expect("a run"), numbers(&r["others"])))
+        .collect();
+    (rows, of)
+}
+
+#[test]
+fn a_further_run_stands_beside_each_baseline_run_as_they_beside_each_other() {
+    let (rows, of) = table(&beside_two());
+    let pairs = [(1, vec![2]), (2, vec![1]), (3, vec![1]), (3, vec![2])];
+    assert_eq!(of, pairs);
+    let of = |row: usize, group: &str| counts(&rows[row], group);
     // Run 1 lacks the one of run 2 alone, and has the one run 2 lacks.
+    assert_eq!(of(0, "critical_and_high"), [6, 6, 1, 0, 0, 1, 1]);
+    assert_eq!(of(0, "all_severities"), [10, 10, 1, 0, 0, 1, 1]);
     assert_eq!(of(1, "critical_and_high"), [6, 6, 1, 0, 0, 1, 1]);
-    assert_eq!(of(1, "all_severities"), [10, 10, 1, 0, 0, 1, 1]);
-    assert_eq!(of(2, "critical_and_high"), [6, 6, 1, 0, 0, 1, 1]);
-    // Of 0 to 4 it lacks 0, rates 1 and 4 low and holds 3 and 4: four problems, 4 counted once.
-    assert_eq!(of(3, "critical_and_high"), [3, 5, 1, 2, 2, 4, 0]);
-    assert_eq!(of(3, "all_severities"), [8, 9, 2, 2, 2, 5, 0]);
+    // Of 0 to 5 it lacks 0, rates 1 and 4 low and holds 3 and 4: four problems, 4 counted once.
+    assert_eq!(of(2, "critical_and_high"), [3, 6, 1, 2, 2, 4, 0]);
+    assert_eq!(of(2, "all_severities"), [8, 10, 2, 2, 2, 5, 0]);
+    // Run 2 has one of its own and lacks 5, which the third run has.
+    assert_eq!(of(3, "critical_and_high"), [3, 6, 2, 2, 2, 5, 1]);
+    assert_eq!(of(3, "all_severities"), [8, 10, 3, 2, 2, 6, 1]);
+}
+
+#[test]
+fn runs_with_equal_gaps_have_equal_numbers_in_all_rows() {
+    // Run number `n` lacks one problem, rates one low, holds one and has one of its own. Each run
+    // does so with other problems, and with as many.
+    let gaps = |n: usize| {
+        let rows = (0..20).filter(|i| *i != n).map(|i| {
+            let code = format!("x{i}();");
+            let mut row = ai("ACME-ONE-1", "a.ts", 10 * i + 1, "critical", &code);
+            if i == 5 + n {
+                row["severity"] = json!("low");
+            }
+            if i == 10 + n {
+                row["needs_review"] = json!(true);
+            }
+            row
+        });
+        let own = ai(
+            "ACME-ONE-1",
+            "own.ts",
+            10 * n + 1,
+            "high",
+            &format!("own{n}();"),
+        );
+        run(&format!("run-{n}"), rows.chain([own]).collect())
+    };
+    for baseline in [2, 3] {
+        let runs: Vec<SavedRun> = (0..=baseline).map(gaps).collect();
+        let done = compare_loaded(&loaded(&runs), Some(baseline)).unwrap();
+        let (rows, of) = table(&done);
+        // One row for each baseline run, and as many for the further run.
+        assert_eq!(rows.len(), 2 * baseline, "{of:?}");
+        assert!(of.iter().all(|(_, others)| others.len() == baseline - 1));
+        for group in ["critical_and_high", "all_severities"] {
+            let first = counts(&rows[0], group);
+            assert!(first[2..].iter().all(|n| *n > 0), "{group}: {first:?}");
+            for (row, of) in rows.iter().zip(&of) {
+                assert_eq!(counts(row, group), first, "{group} of {of:?}");
+            }
+        }
+    }
 }
 
 #[test]
@@ -415,7 +474,7 @@ fn each_run_names_what_it_lacks_rates_lower_or_holds() {
     let done = beside_two();
     let v = serde_json::to_value(&done).unwrap();
     let named = |run: usize| -> Vec<(u64, bool, String, bool)> {
-        let rows = &v["baseline"]["rows"][run - 1]["critical_and_high_by_name"];
+        let rows = &v["baseline"]["by_name"][run - 1]["problems"];
         rows.as_array()
             .expect("a list")
             .iter()
@@ -459,7 +518,11 @@ fn the_result_is_a_count_and_says_so() {
     let said = text(&beside_two());
     let last = said.trim_end().lines().last().unwrap_or_default();
     assert!(last.starts_with("This is a count, not a verdict"), "{said}");
-    assert!(said.contains("the others are one run"), "{said}");
+    assert!(
+        said.contains("Every row is measured against one run of the baseline"),
+        "{said}"
+    );
+    assert!(!said.contains("look better"), "{said}");
     let small = said.to_lowercase();
     for word in [
         "within",
@@ -484,14 +547,28 @@ fn a_baseline_may_have_more_than_two_runs() {
         run_of("run-d", &[2, 3]),
     ];
     let done = compare_loaded(&loaded(&runs), Some(3)).unwrap();
-    let v = serde_json::to_value(&done).unwrap();
-    assert_eq!(v["baseline"]["rows"][3]["others"], json!([1, 2, 3]));
-    // Of the ten, two are not in all three of the baseline.
-    assert_eq!(v["baseline"]["rows"][3]["all_severities"]["others_have"], 8);
-    assert_eq!(v["baseline"]["rows"][3]["all_severities"]["lacks"], 2);
-    assert_eq!(v["baseline"]["rows"][1]["all_severities"]["others_have"], 9);
-    assert_eq!(v["baseline"]["rows"][1]["all_severities"]["lacks"], 1);
-    assert!(!text(&done).contains("the others are one run"));
+    let (rows, of) = table(&done);
+    let each = [
+        (1, vec![2, 3]),
+        (2, vec![1, 3]),
+        (3, vec![1, 2]),
+        (4, vec![1, 2]),
+        (4, vec![1, 3]),
+        (4, vec![2, 3]),
+    ];
+    assert_eq!(of, each);
+    let shared_and_lacks = |row: usize| {
+        let all = counts(&rows[row], "all_severities");
+        (all[1], all[2])
+    };
+    assert_eq!(shared_and_lacks(1), (9, 1));
+    // Runs 2 and 3 lack one each, so both together share eight.
+    assert_eq!([3, 4, 5].map(shared_and_lacks), [(9, 2), (9, 2), (8, 2)]);
+    let said = text(&done);
+    assert!(
+        said.contains("Every row is measured against 2 runs of the baseline"),
+        "{said}"
+    );
     // Every run of the baseline must agree with the first.
     runs[2].record["models"]["audit"] = json!("model-z");
     let done = compare_loaded(&loaded(&runs), Some(3));

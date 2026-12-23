@@ -1,12 +1,15 @@
 //! `--baseline`: runs with equal settings, and other runs beside them in one table.
 //!
-//! Every run is measured the same way, against the *others*: for a run of the baseline the other
-//! runs of the baseline, for any other run all of them. So one sees whether a run stands out from
-//! the equal ones. Nothing here judges: with two or three runs a count cannot say whether a
-//! difference is chance.
+//! Every row is measured against all runs of the baseline but one, the *others*. A run of the
+//! baseline leaves itself out. Any other run gets one row for each group that leaves one out: with
+//! a baseline of A and B, one against A and one against B, as A and B stand against each other. So
+//! no row looks better only because more runs must agree on a problem before it counts, and one sees
+//! whether a run stands out from the equal ones. Nothing here judges: with two or three runs a
+//! count cannot say whether a difference is chance.
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use camerata_server::onboard::Finding;
 use camerata_server::report_export::row_has_a_hold_of_its_own;
 use serde::Serialize;
 
@@ -52,7 +55,7 @@ pub struct Named {
     pub holds: bool,
 }
 
-/// One run of the table.
+/// One row of the table.
 #[derive(Debug, Clone, Serialize)]
 pub struct Row {
     pub run: usize,
@@ -62,13 +65,23 @@ pub struct Row {
     /// The problems at least one of the runs concerned rates critical or high.
     pub critical_and_high: Counted,
     pub all_severities: Counted,
+}
+
+/// The critical and high problems one run does something else with.
+#[derive(Debug, Clone, Serialize)]
+pub struct ByName {
+    pub run: usize,
+    /// The runs of the baseline without the run itself.
+    pub others: Vec<usize>,
     /// Those all the others report first.
-    pub critical_and_high_by_name: Vec<Named>,
+    pub problems: Vec<Named>,
 }
 
 #[derive(Debug, Clone, Serialize)]
 pub struct Baseline {
     pub rows: Vec<Row>,
+    /// One list for each run.
+    pub by_name: Vec<ByName>,
     pub note: &'static str,
 }
 
@@ -136,13 +149,51 @@ pub fn table(
     if let Some(why) = refusal(runs, baseline) {
         return Err(CompareError::NoBaseline(why));
     }
-    let rows = (0..runs.len())
-        .map(|run| {
-            let others: Vec<usize> = (0..baseline).filter(|&o| o != run).collect();
-            row(runs, found, run, run < baseline, &others)
-        })
+    let without = |out: usize| -> Vec<usize> { (0..baseline).filter(|&o| o != out).collect() };
+    let mut rows: Vec<Row> = (0..baseline)
+        .map(|run| row(runs, found, run, true, &without(run)))
         .collect();
-    Ok(Baseline { rows, note: NOTE })
+    for run in baseline..runs.len() {
+        // The last one out first, so the rows begin with run 1.
+        let groups = (0..baseline).rev().map(without);
+        rows.extend(groups.map(|others| row(runs, found, run, false, &others)));
+    }
+    Ok(Baseline {
+        rows,
+        by_name: (0..runs.len())
+            .map(|run| by_name(runs, found, run, &without(run)))
+            .collect(),
+        note: NOTE,
+    })
+}
+
+/// A problem as one run and the others report it.
+struct Beside<'a> {
+    here: Option<&'a Finding>,
+    there: Vec<&'a Finding>,
+}
+
+impl<'a> Beside<'a> {
+    fn of(
+        runs: &'a [LoadedRun],
+        rows: &BTreeMap<usize, usize>,
+        run: usize,
+        others: &[usize],
+    ) -> Self {
+        let finding = |r: usize| rows.get(&r).map(|&i| &runs[r].problems[i]);
+        Self {
+            here: finding(run),
+            there: others.iter().filter_map(|&o| finding(o)).collect(),
+        }
+    }
+
+    fn holds(&self) -> bool {
+        self.here.is_some_and(row_has_a_hold_of_its_own)
+    }
+}
+
+fn numbers(runs: &[LoadedRun], of: &[usize]) -> Vec<usize> {
+    of.iter().map(|&r| runs[r].number).collect()
 }
 
 fn row(
@@ -153,22 +204,17 @@ fn row(
     others: &[usize],
 ) -> Row {
     let (mut serious, mut all) = (Counted::default(), Counted::default());
-    let mut named = Vec::new();
     for rows in found {
-        let finding = |r: usize| rows.get(&r).map(|&i| &runs[r].problems[i]);
-        let here = finding(run);
-        let there: Vec<_> = others.iter().filter_map(|&o| finding(o)).collect();
-        let in_all = there.len() == others.len();
-        let major_there = there.iter().any(|f| major(f));
-
-        let holds = here.is_some_and(row_has_a_hold_of_its_own);
+        let problem = Beside::of(runs, rows, run, others);
+        let (here, there) = (problem.here, &problem.there);
+        let holds = problem.holds();
         let other_side = here.is_some_and(|h| there.iter().all(|t| major(t) != major(h)));
         let add = |c: &mut Counted, of_it: bool, of_them: bool| {
             if here.is_some() && of_it {
                 c.reports += 1;
                 c.only_it += usize::from(there.is_empty());
             }
-            if in_all && of_them {
+            if there.len() == others.len() && of_them {
                 c.others_have += 1;
                 c.lacks += usize::from(here.is_none());
                 c.other_side += usize::from(other_side);
@@ -176,38 +222,56 @@ fn row(
                 c.any_of_the_three += usize::from(here.is_none() || other_side || holds);
             }
         };
+        let major_there = there.iter().any(|f| major(f));
         add(&mut serious, here.is_some_and(major), major_there);
         add(&mut all, true, true);
+    }
+    Row {
+        run: runs[run].number,
+        in_baseline,
+        others: numbers(runs, others),
+        critical_and_high: serious,
+        all_severities: all,
+    }
+}
 
-        let rank = |f| severity_order(&severity_of(f));
-        let Some(gravest) = there.iter().min_by_key(|f| rank(f)).filter(|_| major_there) else {
-            continue;
-        };
-        let rates_lower = here.filter(|h| rank(h) > rank(gravest)).map(severity_of);
-        if here.is_none() || rates_lower.is_some() || holds {
-            named.push(Named {
+fn by_name(
+    runs: &[LoadedRun],
+    found: &[BTreeMap<usize, usize>],
+    run: usize,
+    others: &[usize],
+) -> ByName {
+    let rank = |f: &Finding| severity_order(&severity_of(f));
+    let mut problems: Vec<Named> = found
+        .iter()
+        .filter_map(|rows| {
+            let problem = Beside::of(runs, rows, run, others);
+            let gravest = problem.there.iter().copied().min_by_key(|f| rank(f))?;
+            let named = Named {
                 place: place(gravest),
                 reported_by: others
                     .iter()
                     .filter(|o| rows.contains_key(o))
                     .map(|&o| runs[o].number)
                     .collect(),
-                lacks: here.is_none(),
-                rates_lower,
-                holds,
-            });
-        }
-    }
-    named.sort_by(|a, b| {
+                lacks: problem.here.is_none(),
+                rates_lower: problem
+                    .here
+                    .filter(|h| rank(h) > rank(gravest))
+                    .map(severity_of),
+                holds: problem.holds(),
+            };
+            let differs = named.lacks || named.rates_lower.is_some() || named.holds;
+            (major(gravest) && differs).then_some(named)
+        })
+        .collect();
+    problems.sort_by(|a, b| {
         let some_only = |n: &Named| n.reported_by.len() < others.len();
         (some_only(a), a.place.position()).cmp(&(some_only(b), b.place.position()))
     });
-    Row {
+    ByName {
         run: runs[run].number,
-        in_baseline,
-        others: others.iter().map(|&o| runs[o].number).collect(),
-        critical_and_high: serious,
-        all_severities: all,
-        critical_and_high_by_name: named,
+        others: numbers(runs, others),
+        problems,
     }
 }
