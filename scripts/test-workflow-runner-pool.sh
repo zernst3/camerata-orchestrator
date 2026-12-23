@@ -2,7 +2,8 @@
 # The heavy check workflows share the account's runner pool (#1569). Every hosted job of the account
 # draws on one pool of 20 concurrent jobs (GitHub Free), so a burst of pushes must leave room for the
 # control jobs (the autopilot pass, the merge gate, reviews, statuses). This test reads ci.yml and,
-# where the branch has them, ui-checks.yml, script-tests.yml and red-first.yml, and checks:
+# script-tests.yml (always on main, since 2026-12-21) and, where the branch has them, ui-checks.yml and
+# red-first.yml, and checks:
 #
 #   - every job has a job-level concurrency group with `queue: max` (jobs wait in the group, none is
 #     cancelled by a newer one) and never `cancel-in-progress`;
@@ -157,11 +158,11 @@ end
 # --- the workflows ---
 files = %w[ci.yml ui-checks.yml script-tests.yml red-first.yml]
 wf = {}
-# ci.yml must be there; the other three are checked where the branch has them (main has only ci.yml).
+# ci.yml and script-tests.yml must be there; the other two are checked where the branch has them.
 files.each do |f|
   p = File.join(dir, f)
   unless File.file?(p)
-    fail!("#{f} is missing") if f == 'ci.yml'
+    fail!("#{f} is missing") if f == 'ci.yml' || f == 'script-tests.yml'
     next
   end
   wf[f] = YAML.load_file(p)

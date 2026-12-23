@@ -1261,8 +1261,44 @@ line. It also checks the workflow wiring.
 `scripts/test-agent-review.sh` (header `# script-test-runner: linux`; it stubs `gh` and covers the review
 gate, the splitter, the label choice, the masking and the usage sum), `scripts/test-agent-autopilot.sh`
 and `scripts/test-agent-merge-gate.sh` and `scripts/test-ci-one-run-per-head.sh` (a text test of the
-`ci.yml` triggers) are run by hand
-(`bash scripts/test-agent-build-progress.sh`). At this commit no CI job runs them: there is no
-`scripts/ci-script-tests.sh` and no Script tests workflow in the tree, so a new test is not picked up
-by any glob. The publish test builds its bundle with
+`ci.yml` triggers) are run by CI, with every other `scripts/test-*.sh`, by the **Script tests**
+workflow (`.github/workflows/script-tests.yml`, 2026-12-21). By hand:
+`bash scripts/test-agent-build-progress.sh`.
+
+**Script tests workflow.** It runs on every pull request to `main` and on every push to `main` (after a
+merge), and by hand (`workflow_dispatch`). `scripts/ci-script-tests.sh` finds the tests by the glob
+`scripts/test-*.sh`, so a new test runs with no edit to the workflow; it runs every test even after one
+fails, and fails when any fails or the glob finds none. The workflow has four jobs, split by a fixed
+rule because all tests in one job took about 16 minutes on the owner's Mac (965 s over 20 tests, a
+hosted macOS runner is slower): `merge-gate` runs `test-agent-merge-gate.sh` alone (296 s on the Mac),
+`agent-review` runs `test-agent-review.sh` alone (279 s), `isolation` runs
+`test-agent-build-isolation.sh` alone; these three run on `ubuntu-latest` (a macOS runner is scarce: 5 jobs at
+once on the account), `script-tests` on `macos-latest` for the owner's Mac tools (isolation: 425 s on the Mac with the pinned Claude
+Code), and `script-tests` runs every other test (the
+jobs use `CI_SCRIPT_TEST_ONLY` and `CI_SCRIPT_TEST_SKIP` of the runner). A new test lands in
+`script-tests`. `scripts/test-script-tests-workflow.sh` runs the real runner once per job over a
+stand-in for every real test and proves each test runs in exactly one job; it also pins the triggers
+(`pull_request` and `push` to `main` only, one run per head), the read only token, no secret or
+environment, the full-SHA action pins and `persist-credentials: false`, and refuses broken copies of
+the workflow. Each job has a time limit about 4 to 5 times the measured time and a per test limit
+(`CI_SCRIPT_TEST_TIMEOUT_SECS`) below it. The jobs wait in `lane-small` while `RUNNER_LANES` is `on`
+(`docs/PIPELINE_MODES.md`).
+
+*The isolation job.* Without Claude Code, `test-agent-build-isolation.sh` fails ("no Claude Code to run
+(part B)"); it never skips by itself, and only `ISOLATION_STUB_ONLY=1` skips part B, which no job sets.
+The `isolation` job reads `CLAUDE_CODE_VERSION` from `agent-build.yml`, refuses a value that is not one
+exact version `x.y.z` (`scripts/ci-install-pinned-claude.sh`), installs exactly that version with
+`npm install --prefix <new folder> --ignore-scripts` and runs the package's own `install.cjs` (with
+`--ignore-scripts` alone this version of Claude Code does not start), checks that `claude --version`
+is exactly the pin, then runs the full test with `CLAUDE_BIN` set. The job has `contents: read`, no
+secret, no environment and a checkout without credentials. A bump of the pin therefore proves itself in
+its pull request. Pinned by `scripts/test-ci-install-pinned-claude.sh`.
+
+*Agent-built pull requests have no `pull_request` run.* The workflow token that opens them starts no
+run, so the publish job (`scripts/agent-build-publish.sh`, the job `publish`, the loop `for wf in ci.yml script-tests.yml`: `gh workflow run
+script-tests.yml --ref agent/<issue>-<run_id>`) dispatches `script-tests.yml` on the agent branch, as it
+does `ci.yml`. A dispatch always runs, and the review gate reads the run by head sha and file name.
+The workflow file must exist on the base branch for that dispatch to work.
+
+The publish test builds its bundle with
 `scripts/agent-build-collect.sh`, the code the workflow runs. The first run of the workflow was refused by the `agent-pilot` environment's branch rule before any step ran, so the workflow's own end-to-end behaviour is not yet proven; a proof run with the branch allowed once is run 50734706212: its Gate, Agent and Publish jobs concluded success and its Report job was skipped, and pull request 1610 it opened is not a draft (`isDraft` false). What the critic said in that run is not shown by that output and is not claimed here.
