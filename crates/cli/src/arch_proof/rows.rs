@@ -8,8 +8,10 @@
 
 use std::path::{Path, PathBuf};
 
+use camerata_api_types::app_server::AppServer;
 use camerata_api_types::package_paths::{ALL_FINDINGS_JSON, INSPECTION_JSON, MANIFEST_JSON};
 use camerata_server::ai_audit::agent_finder::reply::FINDER_RULES_CAPTURE;
+use camerata_server::app_server::stage::RULE as APP_SERVER_RULE;
 use camerata_server::onboard::Finding;
 use camerata_server::rule_fit::unmarked_rule_id;
 use camerata_server::run_store::REPORT_FILE;
@@ -72,6 +74,10 @@ pub struct RunInput {
     /// Every repository the run inspected, from the package's provenance. A clean repository has no
     /// row, so the rows alone cannot say it was inspected.
     pub repos: Vec<String>,
+    /// The calls the comparison of an app with its server could not follow (#1776), each as a not
+    /// assessed row with its reason. Apart from the rows: a client gets no row for them, and they
+    /// say something only of a place the key marks as not followed.
+    pub not_compared: Vec<Row>,
     /// Which run it is and what it read, as far as the form it came in says.
     pub proof: super::proof::RunProof,
 }
@@ -187,6 +193,7 @@ pub fn run_from_path(path: &Path) -> Result<RunInput, ProofError> {
             let input = run_part(Path::new(part))?;
             proofs.push(input.proof);
             joined.rows.extend(input.rows);
+            joined.not_compared.extend(input.not_compared);
             for repo in input.repos {
                 if !joined.repos.contains(&repo) {
                     joined.repos.push(repo);
@@ -227,6 +234,7 @@ fn run_part(path: &Path) -> Result<RunInput, ProofError> {
         return Ok(RunInput {
             rows,
             repos,
+            not_compared: Vec::new(),
             proof: RunProof::default(),
         });
     }
@@ -252,7 +260,13 @@ fn run_part(path: &Path) -> Result<RunInput, ProofError> {
     if let Some((saved, at)) = saved_beside(path, &proof)? {
         proof = proof.with_saved_beside(&saved, &at);
     }
-    Ok(RunInput { rows, repos, proof })
+    // A package holds no list of calls: that is for the operator, in the saved run.
+    Ok(RunInput {
+        rows,
+        repos,
+        not_compared: Vec::new(),
+        proof,
+    })
 }
 
 /// The saved inspection a package was exported from, when the folder of the package holds it
@@ -337,8 +351,33 @@ pub fn rows_from_report(text: &str, run: &str) -> Result<RunInput, ProofError> {
     Ok(RunInput {
         rows,
         repos,
+        not_compared: not_compared(&value["app_server"]),
         proof: RunProof::from_provenance(Form::SavedRun, &value["provenance"]),
     })
+}
+
+/// The calls a saved report says it could not compare, for the rule they fall under. A block this
+/// build cannot read says nothing, so its places stay silent.
+fn not_compared(app_server: &Value) -> Vec<Row> {
+    let Ok(lists) = serde_json::from_value::<AppServer>(app_server.clone()) else {
+        return Vec::new();
+    };
+    let comparison = lists.comparison.as_ref().and_then(|c| c.read());
+    comparison
+        .into_iter()
+        .flat_map(|c| &c.not_compared)
+        .map(|n| Row {
+            repo: n.repo.clone(),
+            path: n.place.path.clone(),
+            line: n.place.line,
+            rules: vec![APP_SERVER_RULE.to_string()],
+            severity: String::new(),
+            kind: "not_assessed".to_string(),
+            reason: n.reason.clone(),
+            also: Vec::new(),
+            cited: Vec::new(),
+        })
+        .collect()
 }
 
 /// One saved finding as the compare counts it.

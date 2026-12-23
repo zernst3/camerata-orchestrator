@@ -16,6 +16,9 @@
 //! was saved ([`Saved::Other`]), so an old build never loses a report over it and never reads it
 //! as an empty list.
 
+mod comparison;
+pub use comparison::{Comparison, Counted, Difference, NotCompared, ServerPlace, What};
+
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::collections::BTreeMap;
@@ -29,6 +32,9 @@ pub struct AppServer {
     /// The lists of each repository. A repository that is not here gave none.
     #[serde(default)]
     pub repos: BTreeMap<String, Saved<RepoLists>>,
+    /// What comparing the lists gave. `None` when they were not compared.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub comparison: Option<Saved<Comparison>>,
 }
 
 /// A saved block: read, or kept as it was because this build cannot read it.

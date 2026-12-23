@@ -193,6 +193,12 @@ pub struct RuleLedgerEntry {
     /// [`ScanLedger::note_partial_rule`].
     #[serde(default)]
     pub partial_reason: Option<String>,
+    /// What comparing the app with its server left open on this repo (#1776): calls that could not
+    /// be compared, parts without a list, differences nobody checked yet. The rule ran, so this is
+    /// no failed part and does not hold the release, but it is never [`Self::verified_clean`]. Set
+    /// via [`ScanLedger::note_app_server_open`]. Written only when there is something open.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub app_server_open: Option<String>,
     /// On the merged view ([`ScanLedger::rule`]): the repos of a multi-repo scan this rule was
     /// NOT run for, though it ran for others (a repo whose whole AI review failed, a repo that
     /// could not be read). Derived from the per-repo entries, which is why it is also set on the
@@ -339,6 +345,11 @@ impl RuleLedgerEntry {
                 reason: why.clone(),
             };
         }
+        if let Some(why) = &self.app_server_open {
+            return CellState::NotReviewed {
+                reason: why.clone(),
+            };
+        }
         // The agent finder looked and judged the rule's letter unmet but harmless. That is not
         // "checked and compliant", so the cell is never clean; and it is not a problem or an
         // absent concern either. The closest state the matrix and its release-gate check already
@@ -379,6 +390,7 @@ impl RuleLedgerEntry {
             && !self.not_applicable
             && !self.judged_not_a_problem
             && self.partial_reason.is_none()
+            && self.app_server_open.is_none()
     }
 }
 
@@ -2985,6 +2997,7 @@ impl ScanLedger {
                 not_applicable,
                 judged_not_a_problem,
                 partial_reason: None,
+                app_server_open: None,
                 repos_not_run: Vec::new(),
                 not_run_reason: None,
                 scope_coverage: None,
@@ -3014,6 +3027,17 @@ impl ScanLedger {
             Some(_) => {}
         }
         self.invalidate_merged();
+    }
+
+    /// Record what comparing the app with its server left open on `repo` (see
+    /// [`RuleLedgerEntry::app_server_open`]); a later call replaces it. A (rule, repo) the ledger
+    /// has no entry for is ignored: the rule was not part of the inspection.
+    pub fn note_app_server_open(&mut self, rule_id: &str, repo: &str, why: String) {
+        let key = (rule_id.to_string(), repo.to_string());
+        if let Some(entry) = self.rules.get_mut(&key) {
+            entry.app_server_open = Some(why);
+            self.invalidate_merged();
+        }
     }
 
     /// H10: record that `rule_id` was checked against `checked` of the `of` files `repo` handed
@@ -3152,6 +3176,7 @@ impl ScanLedger {
                     not_applicable: false,
                     judged_not_a_problem: false,
                     partial_reason: None,
+                    app_server_open: None,
                     repos_not_run: Vec::new(),
                     not_run_reason: None,
                     scope_coverage: None,
@@ -3395,6 +3420,7 @@ impl ScanLedger {
                 not_applicable,
                 judged_not_a_problem,
                 partial_reason: None,
+                app_server_open: None,
                 repos_not_run: Vec::new(),
                 not_run_reason: None,
                 scope_coverage: None,
@@ -4174,6 +4200,17 @@ fn merge_rule_entries(
         // verified clean: it is not checked and compliant everywhere.
         judged_not_a_problem: entries.iter().any(|e| e.judged_not_a_problem),
         partial_reason: (!parts.is_empty()).then(|| parts.join("; ")),
+        app_server_open: {
+            let open: Vec<String> = entries
+                .iter()
+                .filter_map(|e| Some((e, e.app_server_open.as_deref()?)))
+                .map(|(e, why)| match several {
+                    true => format!("{}: {why}", repo_label(&e.repo)),
+                    false => why.to_string(),
+                })
+                .collect();
+            (!open.is_empty()).then(|| open.join("; "))
+        },
         repos_not_run: gaps
             .iter()
             .filter(|e| !e.repo.is_empty())

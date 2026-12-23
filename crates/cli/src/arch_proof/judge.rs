@@ -185,13 +185,18 @@ pub fn judge_run(run: &str, input: &RunInput, keys: &[ResolvedKey], slack: usize
         };
         let rows = of_rule.get(rule.as_str()).map_or(&[][..], Vec::as_slice);
         let neighbours = citing.get(rule.as_str()).map_or(&[][..], Vec::as_slice);
+        let not_compared: Vec<&Row> = input
+            .not_compared
+            .iter()
+            .filter(|row| row.rules.contains(rule))
+            .collect();
         for key in judged
             .iter()
             .filter(|k| k.rules.iter().any(|r| &r.id == rule))
         {
             out.judged = true;
             out.apps.push(key.app.clone());
-            work += judge_key(key, rule, rows, neighbours, slack, &mut out);
+            work += judge_key(key, rule, rows, neighbours, &not_compared, slack, &mut out);
         }
         rules.push(out);
     }
@@ -236,13 +241,15 @@ fn row_on(row: &Row, places: &[Lines], slack: usize) -> bool {
 
 /// Judge one rule over one key: its planted cases and its places not followed in the app and its
 /// server, and every row of it there and in the twins. `rows` are the rows of the rule;
-/// `neighbours` the rows filed under another rule that cite it. Returns the work: the rows looked
-/// at.
+/// `neighbours` the rows filed under another rule that cite it; `not_compared` the calls the
+/// comparison of an app with its server left open, which answer a place not followed and count for
+/// nothing else. Returns the work: the rows looked at.
 fn judge_key(
     key: &ResolvedKey,
     rule: &str,
     rows: &[&Row],
     neighbours: &[&Row],
+    not_compared: &[&Row],
     slack: usize,
     out: &mut RuleRun,
 ) -> usize {
@@ -282,7 +289,8 @@ fn judge_key(
         .count();
     // Each row of the app against each planted case, then against the planted cases and traps,
     // and each row of the rule against each place not followed.
-    work += in_app.len() * (planted.len() * 2 + traps) + rows.len() * not_followed.len();
+    work += in_app.len() * (planted.len() * 2 + traps)
+        + (rows.len() + not_compared.len()) * not_followed.len();
     for case in &planted {
         let hits: Vec<&&Row> = in_app
             .iter()
@@ -312,7 +320,7 @@ fn judge_key(
         }
     }
     for case in &not_followed {
-        let said = rows.iter().any(|r| {
+        let said = rows.iter().chain(not_compared).any(|r| {
             r.kind == "not_assessed"
                 && !r.reason.trim().is_empty()
                 && row_on(r, &case.places, slack)

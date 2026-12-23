@@ -128,6 +128,8 @@ pub(super) fn build_standard() -> DecisionTable {
             ("not_applicable", Bool),
             ("judged_not_a_problem", Bool),
             ("partial_reason", Text),
+            // #1776: counts in fixed words, no path and no name.
+            ("app_server_open", Text),
             ("not_run_reason", Text),
             ("repo_level", Bool),
         ],

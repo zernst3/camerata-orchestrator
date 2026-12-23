@@ -7263,6 +7263,21 @@ reads the lists of a finished part from its stored conversation, at no cost.
 
 **What is saved.** `ScanReport::app_server`, one block for each repository: the entries, the number
 thrown out by reason, the gaps and the commit. It is left out of the file when the comparison is off.
+**The comparison.** `stage::compare_in_scan` runs in the app's job and in `camerata inspect`, after
+the severity limits and before rule fit and the group review. It calls no model and does not start
+while a part of the inspection is missing (`cross_repo_stage_refusal`). `servers.rs` joins each
+address with the prefixes its router is put under, `target.rs` settles which server a call goes to,
+`fit.rs` says whether two addresses fit, `fields.rs` compares names, and `pair.rs` puts it together.
+Every call ends as compared, outside the app or not compared with its reason
+(`pair::reasons`). The result is saved as `app_server.comparison`.
+
+**Nothing is reported yet.** A difference becomes a problem only after the server's code was searched
+once more, a later step of #1776. Until then a difference, a call not compared and a gap are written on
+the record of `ARCH-APP-SERVER-AGREE-1` (`RuleLedgerEntry::app_server_open`), so the rule reads as
+not reviewed there and never as clean. It is no failed part: it does not make the run incomplete and
+does not hold the release. The operator gets one line with the counts, as a note of the run in the app
+and on the error output of the command line.
+
 The pre-flight estimate does not count the extra output (about 3 percent, calculated and not
 measured).
 

@@ -11,6 +11,12 @@
 
 pub mod address;
 pub mod entries;
+mod fields;
+mod fit;
+pub mod pair;
+mod servers;
+pub mod stage;
+mod target;
 
 use camerata_api_types::app_server::{Gap, RepoLists, Saved};
 

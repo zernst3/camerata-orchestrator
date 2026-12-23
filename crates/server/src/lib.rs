@@ -3814,6 +3814,14 @@ pub(crate) async fn start_audit_job(
                 corpus.as_ref(),
             );
 
+            // The calls of the app against the addresses of its server (#1776): code alone, and
+            // only when the run made the lists.
+            if let Some(line) = crate::app_server::stage::compare_in_scan(&mut report) {
+                if let Some(store) = &run_store {
+                    store.add_note(&line);
+                }
+            }
+
             // ── Stage 2, the group reviewer: the architect's first reader of each rule ──
             // Runs on the final row set, so it sees every row the earlier passes added. Its
             // failed parts join the report's before the run is judged complete below.

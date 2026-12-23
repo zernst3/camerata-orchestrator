@@ -1900,6 +1900,11 @@ async fn run_inspect_pipeline_as(
         corpus.as_ref(),
     );
 
+    // The calls of the app against the addresses of its server (#1776), as the app's job does.
+    if let Some(line) = camerata_server::app_server::stage::compare_in_scan(&mut report) {
+        eprintln!("{line}");
+    }
+
     // ── Stage 2, the group reviewer: the architect's first reader of each rule ───────
     // Runs on the final row set (the preview, dependency and evidence-gate rows included) and on
     // a meter that continues the scan's, so `--max-cost-usd` counts the whole run. Never runs

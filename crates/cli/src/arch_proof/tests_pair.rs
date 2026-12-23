@@ -385,6 +385,70 @@ fn a_not_assessed_line_without_a_reason_or_at_another_place_is_still_silent() {
     }
 }
 
+/// What the comparison of an app with its server could not follow is no row a client gets. It
+/// answers a place the key marks as not followed and counts for nothing else.
+#[test]
+fn a_call_that_was_not_compared_answers_a_place_not_followed_and_nothing_else() {
+    let (_dir, key) = resolved();
+    let judged = |line: Row| {
+        let mut input = all_four(perfect_pair_rows()[..2].to_vec());
+        input.not_compared.push(line);
+        judge_run("r", &input, std::slice::from_ref(&key), 0)
+    };
+    let why = "the address is put together while the app runs";
+    let said = judged(not_assessed("acme/acme-w", "src/report.ts", 1, why));
+    assert_eq!(rule_of(&said).said, ["address-made-at-run-time"]);
+    assert!(rule_of(&said).silent.is_empty());
+
+    let mut other_rule = not_assessed("acme/acme-w", "src/report.ts", 1, why);
+    other_rule.rules = vec!["ARCH-EXAMPLE-2".into()];
+    for (line, what) in [
+        (not_assessed("acme/acme-w", "src/items.ts", 1, why), "place"),
+        (not_assessed("acme/acme-s", "src/report.ts", 1, why), "side"),
+        (
+            not_assessed("acme/acme-w", "src/report.ts", 1, " "),
+            "reason",
+        ),
+        (other_rule, "rule"),
+    ] {
+        let result = judged(line);
+        let rule = rule_of(&result);
+        assert_eq!(rule.silent.len(), 1, "{what}");
+        assert!(rule.not_assessed.is_empty(), "{what}: it is no gap either");
+        assert_eq!((rule.found.len(), rule.wrong.len()), (2, 0), "{what}");
+    }
+}
+
+#[test]
+fn a_saved_run_gives_the_calls_it_could_not_compare() {
+    let report = |format: u32| {
+        json!({ "repos": ["acme/acme-w"], "findings": [], "app_server": {
+            "repos": {},
+            "comparison": { "format": format, "calls": 1, "compared": 0, "outside": 0,
+                "fields_compared": 0, "fields_not_compared": [], "differences": [],
+                "not_compared": [{
+                "repo": "acme/acme-w", "path": "src/report.ts", "line": 1, "end_line": 1,
+                "reason": "the address is put together while the app runs"
+            }] }
+        } })
+        .to_string()
+    };
+    let input = super::rows::rows_from_report(&report(1), "r").unwrap();
+    assert!(input.rows.is_empty());
+    let [line] = &input.not_compared[..] else {
+        panic!("{:?}", input.not_compared)
+    };
+    assert_eq!(line.rules, ["ARCH-APP-SERVER-AGREE-1"]);
+    assert_eq!((line.path.as_str(), line.line), ("src/report.ts", 1));
+    assert_eq!(
+        line.reason,
+        "the address is put together while the app runs"
+    );
+    // From a newer build: nothing is taken from it, so the place stays silent.
+    let newer = super::rows::rows_from_report(&report(99), "r").unwrap();
+    assert!(newer.not_compared.is_empty());
+}
+
 #[test]
 fn a_problem_reported_on_a_place_not_followed_is_wrong_and_names_it() {
     let (_dir, key) = resolved();

@@ -131,3 +131,42 @@ fn a_block_that_cannot_be_read_never_reads_as_an_empty_list() {
         );
     }
 }
+
+#[test]
+fn the_comparison_loads_as_it_was_saved_and_an_unread_one_is_no_result() {
+    let place = json!({ "path": "src/api.ts", "line": 3, "end_line": 4 });
+    let with = |more: Value| {
+        let mut all = place.as_object().unwrap().clone();
+        all.extend(more.as_object().unwrap().clone());
+        Value::Object(all)
+    };
+    let comparison = json!({
+        "format": 1, "calls": 3, "compared": 1, "outside": 1,
+        "not_compared": [with(json!({ "repo": "acme/web", "reason": "no server" }))],
+        "fields_compared": 0,
+        "fields_not_compared": [{ "reason": "a list is not shown", "count": 1 }],
+        "differences": [with(json!({
+            "what": "wrong_method", "repo": "acme/web", "method": "PATCH", "address": "/orders/{}",
+            "server": "acme/api", "names": ["PUT"], "worked_out_from": 4,
+            "compared_with": with(json!({ "method": "PUT", "address": "/orders/{}" })),
+        }))],
+    });
+    let block = json!({ "repos": {}, "comparison": comparison });
+    let read: AppServer = serde_json::from_value(block.clone()).unwrap();
+    let done = read.comparison.as_ref().unwrap().read().unwrap();
+    assert_eq!(done.differences[0].what, What::WrongMethod);
+    assert_eq!(serde_json::to_value(&read).unwrap(), block);
+
+    // Lists that were never compared say nothing about a comparison.
+    let without: AppServer = serde_json::from_value(json!({ "repos": {} })).unwrap();
+    assert_eq!(without.comparison, None);
+    assert_eq!(
+        serde_json::to_value(&without).unwrap(),
+        json!({ "repos": {} })
+    );
+
+    let newer = json!({ "repos": {}, "comparison": { "format": 2, "calls": 9 } });
+    let read: AppServer = serde_json::from_value(newer.clone()).unwrap();
+    assert!(read.comparison.as_ref().unwrap().read().is_none());
+    assert_eq!(serde_json::to_value(&read).unwrap(), newer);
+}

@@ -13,6 +13,9 @@ only when its planted cases are found in three real runs out of three and its tw
   `acme-arch-api`) names the server and its twin in a `[with]` table.
 - `answers/`: the saved finder answers the playback test plays, one per planted case. They are test
   data for the reader of answers and no evidence that a model finds a case, see below.
+- `lists/`: the calls and addresses of the pair `acme-arch-web` with `acme-arch-api`, and of their
+  twins, as an agent would list them (#1776). Written by hand on December 23, 2026: test data for the
+  comparison in code and no evidence that a model writes such a list.
 - `unproven.txt`: the architecture rules of the library with no planted case yet. It may only
   shrink.
 - `twin-notes.md`: what the walk of each twin with every architecture rule found outside the

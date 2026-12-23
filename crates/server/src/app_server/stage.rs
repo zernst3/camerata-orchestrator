@@ -1,0 +1,101 @@
+//! The comparison as a step of an inspection (#1776): after every repository was reviewed and
+//! before the stages that read all rows. It spends nothing and adds no row. What it could not
+//! settle stays on the rule's record, so the rule never reads as clean.
+
+use camerata_api_types::app_server::{AppServer, Comparison, RepoLists, Saved};
+
+use super::entries::OTHER_PART;
+use super::pair;
+use crate::onboard::ScanReport;
+
+/// The rule a difference between an app and its server falls under.
+pub const RULE: &str = "ARCH-APP-SERVER-AGREE-1";
+
+/// Compare the lists of the report and save the result in it. The answer is one line for the
+/// operator, `None` when the run made no lists.
+///
+/// Like every stage that spans repositories it does not start while a part of the inspection is
+/// missing ([`ScanReport::cross_repo_stage_refusal`]): an address in the missing part would be
+/// reported as not there.
+pub fn compare_in_scan(report: &mut ScanReport) -> Option<String> {
+    let refusal = report.cross_repo_stage_refusal();
+    let lists = report.app_server.as_mut()?;
+    lists.comparison = match refusal {
+        Some(_) => None,
+        None => Some(Saved::Read(pair::compare(&lists.repos))),
+    };
+    let done = lists.comparison.as_ref().and_then(Saved::read);
+    for (repo, saved) in &lists.repos {
+        if let Some(why) = left_open(repo, saved, done) {
+            report.ledger.note_app_server_open(RULE, repo, why);
+        }
+    }
+    Some(match done {
+        Some(done) => summary(lists, done),
+        None => "App and server: not compared, because the inspection is not complete.".to_string(),
+    })
+}
+
+/// What the comparison leaves open on one repository, or `None` when it settled every call.
+fn left_open(
+    repo: &str,
+    saved: &Saved<RepoLists>,
+    comparison: Option<&Comparison>,
+) -> Option<String> {
+    let Some(lists) = saved.read() else {
+        return saved.problem().map(str::to_string);
+    };
+    let mut open = Vec::new();
+    let mut say = |n: usize, one: &str, many: &str| match n {
+        0 => {}
+        1 => open.push(format!("1 {one}")),
+        n => open.push(format!("{n} {many}")),
+    };
+    say(
+        lists.gaps.len(),
+        "part gave no whole list of its calls and addresses",
+        "parts gave no whole list of their calls and addresses",
+    );
+    let unfit = lists.thrown_out.iter().filter(|t| t.reason != OTHER_PART);
+    say(
+        unfit.map(|t| t.count).sum(),
+        "listed call or address did not fit the code",
+        "listed calls or addresses did not fit the code",
+    );
+    match comparison {
+        Some(done) => {
+            say(
+                done.not_compared.iter().filter(|n| n.repo == repo).count(),
+                "call could not be compared with the server",
+                "calls could not be compared with the server",
+            );
+            say(
+                done.differences.iter().filter(|d| d.repo == repo).count(),
+                "difference between the app and its server is not checked yet",
+                "differences between the app and its server are not checked yet",
+            );
+        }
+        None => open.push("the app was not compared with its server".to_string()),
+    }
+    (!open.is_empty()).then(|| open.join("; "))
+}
+
+fn summary(lists: &AppServer, done: &Comparison) -> String {
+    let gaps: usize = lists
+        .repos
+        .values()
+        .map(|saved| saved.read().map_or(1, |l| l.gaps.len()))
+        .sum();
+    format!(
+        "App and server: {} calls listed, {} compared, {} outside the app, {} not compared; {} \
+         differences found, not reported as problems yet; {gaps} parts without a whole list.",
+        done.calls,
+        done.compared,
+        done.outside,
+        done.not_compared.len(),
+        done.differences.len(),
+    )
+}
+
+#[cfg(test)]
+mod tests;

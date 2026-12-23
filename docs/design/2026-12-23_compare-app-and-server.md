@@ -41,6 +41,18 @@ After the finder has finished every repository and before rule fit and the group
 | An earlier inspection | Its entries are checked again against the code at hand. No lists: "not compared", with the reason |
 | A gap in a server's list | No missing address is reported on that server |
 
+### What the pairing decides (slice 4)
+
+- **A local address in the code** (`http://localhost:4000`, a name without a dot) is worked out from the other calls like a setting. It is never taken as the only server there is.
+- **What counts as fitting for that proof:** a word of the call's own address must be a word of the server's address. A parameter takes any word, so it proves nothing. Without this, `/orders` and `/customers` behind the prefix `/api/orders` would both read as an order.
+- **The base may hold a prefix** (`https://host/api`): no more than two words, and only one that at least 3 addresses of the server share.
+- **A part not shown** (`{}`) may stand for nothing or for several segments at the start and the end of an address, as 3.1 says. Between two slashes it stands for at least one. This is narrower than 3.1: with nothing there, `/tickets/{}/close` would read as `/tickets/close` and fit `/tickets/{}`, so an address that is gone would never be seen.
+- **When only a part not shown decides which address it is**, the call is not compared.
+- **The stop** (more than half of at least 4 calls find no address) holds for every base, the app's own server too. All calls of that base are then not compared, the ones that fit as well.
+- **An address another inspected server has** is not reported as missing: the call is not compared.
+- **A gap in the server's list** gives no missing address and no wrong method on that server. A router whose prefix the list doesn't show is a gap.
+- **Until slice 6 nothing is reported.** Every difference is saved and keeps the rule from reading as clean.
+
 ## 4. One finding, two places
 
 The row stands at the call, in the app's repository. The server's place goes into a new field, `compared_with`.
