@@ -393,12 +393,35 @@ async fn a_repo_only_a_model_read_is_not_called_not_run_beside_one_the_tool_chec
         gaps_of(&package, BY_TOOL),
         [(
             "Rule checked in part".to_string(),
-            "checked in full on acme/web only; checked in part, by a model, on acme/api: the \
-             ESLint check did not run: it was turned off for this inspection."
+            "checked on acme/web; checked in part, by a model, on acme/api: the ESLint check did \
+             not run: it was turned off for this inspection."
                 .to_string()
         )]
     );
+    assert_eq!(
+        result_of(&package, BY_TOOL),
+        "Not fully checked, see the Not checked sheet\n\
+         acme/api: Not fully checked: a model read the code for this rule. The ESLint check did \
+         not run: it was turned off for this inspection.\n\
+         acme/web: Clean"
+    );
     assert_no_rule_claim(&package);
+
+    // The tool read part of the other repo: no text says that it was checked in full.
+    let mut report = read_in_one_of_two(None);
+    report
+        .ledger
+        .note_partial_rule(BY_TOOL, "acme/web", "read 4 of 10 files");
+    let (package, _) = built(report, Some(&corpus));
+    assert_eq!(
+        gaps_of(&package, BY_TOOL),
+        [(
+            "Rule checked in part".to_string(),
+            "acme/web: read 4 of 10 files; checked on acme/web; checked in part, by a model, on \
+             acme/api: the ESLint check did not run: it was turned off for this inspection."
+                .to_string()
+        )]
+    );
 }
 
 /// The model judged some of the candidates and the rest were over the limit: our code and the

@@ -228,9 +228,10 @@ pub struct RuleLedgerEntry {
     pub pass_not_run: Option<PassNotRun>,
     /// #1772: whether a model took part in checking a rule whose [`Self::tier`] is not the model's:
     /// it decided which of the candidates our own code found are real, or it read the code for the
-    /// rule too. `Some(false)` when it did not, from the entry's first record on. `Some(false)` for a rule a model would have judged and did not: there was no
-    /// candidate, so code alone settled it, or no answer came back, and then [`Self::ran`] is false. `None` when the run did not say: the tier is all there is, and a
-    /// ledger saved before the field was kept reads so. Set by [`ScanLedger::record_rule`] and
+    /// rule too. `Some(false)` when it did not, from the entry's first record on: also for a rule a
+    /// model would have judged, when there was no candidate, so code alone settled it, or no answer
+    /// came back, and then [`Self::ran`] is false. `None` for a rule of the model's own tier, and in
+    /// a ledger saved before the field was kept. Set by [`ScanLedger::record_rule`] and
     /// [`ScanLedger::note_model_took_part`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model_took_part: Option<bool>,
@@ -4220,12 +4221,13 @@ fn merge_rule_entries(
             })
             .collect::<Vec<_>>()
             .join("; ");
-        let checked = if by_reason.iter().any(|(in_part, ..)| *in_part) {
-            "checked in full on"
+        // "Only" would contradict the repos a model worked on.
+        let only = if by_reason.iter().any(|(in_part, ..)| *in_part) {
+            ""
         } else {
-            "checked on"
+            " only"
         };
-        parts.push(format!("{checked} {} only; {missed}", ran_on.join(", ")));
+        parts.push(format!("checked on {}{only}; {missed}", ran_on.join(", ")));
     }
 
     let scope_coverage = entries
