@@ -1,5 +1,5 @@
 id = "PYTHON-TESTING-FILE-NAMING-1"
-version = 6
+version = 7
 title = "Each test has a name that the project's test runner collects"
 domain = "python:testing"
 layer = "language"
@@ -12,7 +12,7 @@ inspectable = true
 max_severity = "medium"
 default = true
 verification = "grounded"
-qualifies = "The fault is a test that never runs because the runner doesn't look for its name. Which naming pattern a project uses, by default or by its settings, is its own choice. `pytest --collect-only` shows what is collected. Coverage is by review of the code."
+qualifies = "The fault is a test that never runs because the runner doesn't look for its name. Which naming pattern a project uses, by default or by its settings, is its own choice. `pytest --collect-only` shows what is collected. A check of the file names finds test files that pytest doesn't collect; the rest is by review of the code."
 
 [[sources]]
 url = "https://docs.pytest.org/en/stable/explanation/goodpractices.html"

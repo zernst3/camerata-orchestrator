@@ -1,5 +1,5 @@
 id = "SEC-NO-QUERY-GRAMMAR-INJECTION-1"
-version = 7
+version = 8
 title = "User input never changes the structure of a query or filter, such as a PostgREST or() string, a NoSQL condition or an LDAP filter"
 domain = "universal"
 layer = "universal"
@@ -10,7 +10,7 @@ inspectable = true
 cwe = ["CWE-943"]
 default = true
 verification = "grounded"
-qualifies = "Applies to filters and queries other than SQL text that contain user input: the or() string of Supabase and PostgREST, conditions of MongoDB and other NoSQL databases, LDAP filters. SQL text belongs to SEC-NO-RAW-SQL-CONCAT-1. The fault is input that can add a condition or an operator. Coverage is a review of the code; there is no mechanical check."
+qualifies = "Applies to filters and queries other than SQL text that contain user input: the or() string of Supabase and PostgREST, conditions of MongoDB and other NoSQL databases, LDAP filters. SQL text belongs to SEC-NO-RAW-SQL-CONCAT-1. The fault is input that can add a condition or an operator. A pattern check finds common shapes of this; the rest is by review of the code."
 
 [[sources]]
 url = "https://cwe.mitre.org/data/definitions/943.html"

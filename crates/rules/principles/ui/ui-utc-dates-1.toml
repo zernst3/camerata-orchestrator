@@ -1,5 +1,5 @@
 id = "UI-UTC-DATES-1"
-version = 8
+version = 9
 title = "Times are shown in a time zone chosen on purpose, and a plain date is never moved to another day"
 domain = "ui"
 layer = "universal"
@@ -12,7 +12,7 @@ inspectable = true
 max_severity = "medium"
 default = true
 verification = "policy"
-qualifies = "Applies to code that shows dates and times to people and to the times that a server and a page exchange. Which clock people see (their own, UTC, that of a place) and whether one helper, a translation library or each screen formats is a free choice. The faults are a plain date that is moved to another day by a time zone, a time that is sent without its zone and text that a server formats with its own clock. How a database column stores a time is covered by SQL-TIMESTAMPTZ-1, and the types inside the server by ARCH-UTC-TIMESTAMPS-1. No lint rule checks this."
+qualifies = "Applies to code that shows dates and times to people and to the times that a server and a page exchange. Which clock people see (their own, UTC, that of a place) and whether one helper, a translation library or each screen formats is a free choice. The faults are a plain date that is moved to another day by a time zone, a time that is sent without its zone and text that a server formats with its own clock. How a database column stores a time is covered by SQL-TIMESTAMPTZ-1, and the types inside the server by ARCH-UTC-TIMESTAMPS-1. In JavaScript and TypeScript a pattern check finds two shapes, a plain date that is shown through a local clock and a date or time that a server formats without a zone; the rest is by review of the code."
 
 
 [[sources]]

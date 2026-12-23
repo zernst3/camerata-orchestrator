@@ -1,5 +1,5 @@
 id = "ARCH-RESOURCE-LIFECYCLE-1"
-version = 7
+version = 8
 title = "The app ends the child processes it no longer waits for, closes what it opens for a request or a job and removes the temporary files it creates"
 domain = "universal"
 layer = "universal"
@@ -7,7 +7,7 @@ enforcement = "architectural"
 kind = "defect"
 inspectable = true
 default = true
-qualifies = "Applies to code that starts child processes, opens files, streams, cursors, borrowed connections or timers or creates temporary files, in a program that keeps running. The fault is a child that goes on after the work it was started for was given up, something that is opened for each request or job and isn't closed on every path or a temporary file or folder that stays behind after each request or job. Not a fault: a call that waits for its child, a child that is ended by a time limit, a process that is meant to outlive the app, temporary files and connections that the language, a library or a finally block removes or closes, one connection or timer that lives as long as the program, leftovers after the program itself was killed. No single ready-made lint rule covers this. Coverage is by review of the code."
+qualifies = "Applies to code that starts child processes, opens files, streams, cursors, borrowed connections or timers or creates temporary files, in a program that keeps running. The fault is a child that goes on after the work it was started for was given up, something that is opened for each request or job and isn't closed on every path or a temporary file or folder that stays behind after each request or job. Not a fault: a call that waits for its child, a child that is ended by a time limit, a process that is meant to outlive the app, temporary files and connections that the language, a library or a finally block removes or closes, one connection or timer that lives as long as the program, leftovers after the program itself was killed. No single ready-made lint rule covers this. A pattern check finds one shape in Rust, a time limit that ends only the waiting and not the child; the rest is by review of the code."
 verification = "grounded"
 
 [[sources]]
