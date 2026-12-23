@@ -9,7 +9,11 @@
 # rejected, PR creation fails, agent exit code, no result, smoke) still post the usage comment;
 # the report treats the result JSON as untrusted; one PR per story (a fix round fast-forwards the
 # story's branch and comments on its one bot PR; a moved branch or an unreadable lookup stops; an
-# untrusted or missing PR is a first round). Leaves the temp folder.
+# untrusted or missing PR is a first round); an empty change (empty commit, add then revert, empty fix
+# round) publishes nothing and the empty check runs before the round is decided; an empty or unknown
+# START_SHA falls back to origin/<BASE> (through a copy with a stub check; the real check refuses it);
+# a base that gained the identical change publishes nothing for a first round but not for a fix round;
+# a mode-only or one-line change still publishes. Leaves the temp folder.
 set -eu
 here="$(cd "$(dirname "$0")" && pwd)"
 CHECK="$here/agent-build-check.sh"
@@ -100,7 +104,7 @@ JSON
 check() { "$CHECK" "$base/a.bundle" "origin/$BASE" 7 555 "${1:-$START}" > "$base/out" 2>&1; }
 publish() {
   REPO=o/r ISSUE=7 RUN_ID=555 BASE="$BASE" MODEL="${MODEL_ID:-claude-sonnet-5-5}" PROVIDER="${PROV:-anthropic}" BUNDLE="$base/a.bundle" \
-    START_SHA="${START_SHA:-$START}" AGENT_EXIT="${AGENT_EXIT:-0}" SMOKE="${SMOKE:-false}" WITHHELD="${WITHHELD:-false}" WITHHELD_CAUSE="${WITHHELD_CAUSE:-found}" OUTPUT_MISSING="${OUTPUT_MISSING:-false}" \
+    START_SHA="${START_SHA-$START}" AGENT_EXIT="${AGENT_EXIT:-0}" SMOKE="${SMOKE:-false}" WITHHELD="${WITHHELD:-false}" WITHHELD_CAUSE="${WITHHELD_CAUSE:-found}" OUTPUT_MISSING="${OUTPUT_MISSING:-false}" \
     SUMMARY="${SUMMARY_FILE:-$base/summary.md}" RESULT_JSON="${RESULT_JSON:-$base/result.json}" "$PUBLISH" > "$base/out" 2>&1
 }
 reset_origin() { # drop agent branches on origin
@@ -547,7 +551,7 @@ fix_setup() { # FIX on origin is one commit past START; the bundle is one more c
   FIX_TIP="$(git bundle list-heads "$base/a.bundle" | awk '{print $1}')"
   : > "$base/gh.log"; : > "$base/comments.log"; : > "$base/prcomment.log"; : > "$base/prbody.log"; rm -f "$base/precheck-body.txt"
 }
-fix_publish() { BASE="$FIX" START_SHA="$FIX_START" STUB_PULLS_FILE="$base/pulls.json" PRECHECK="$base/bin/precheck-copy" publish; }
+fix_publish() { BASE="$FIX" START_SHA="${1-$FIX_START}" STUB_PULLS_FILE="$base/pulls.json" PRECHECK="$base/bin/precheck-copy" publish; }
 origin_ref() { git -C "$base/origin.git" rev-parse --verify --quiet "refs/heads/$1" || echo none; }
 
 # (a) a fix round onto the existing bot PR: one fast-forward push onto FIX, no new PR, a comment on PR
@@ -745,6 +749,160 @@ if grep -q '\[workflow\] \[run\]' "$base/gh.log"; then fail "smoke dispatched CI
 if grep -q '\[pr\] \[create\]' "$base/gh.log"; then fail "smoke opened a PR"; fi
 [ -z "$(git -C "$base/origin.git" for-each-ref 'refs/heads/agent')" ] || fail "smoke pushed a branch"
 grep -q '\[issue\] \[comment\]' "$base/gh.log" || fail "smoke posted no comment"
+
+# an empty change: the agent's tip has the same tree as the commit it started from. Nothing is pushed,
+# no PR is opened, no workflow is dispatched; the run ends green like the "no commits" case and the
+# usage comment says so in plain words. A mode-only change and a one-line change still publish.
+make_change_bundle() { # <ref> <commands run on a branch at START>: one commit, bundled
+  git checkout -q -B "$1" "$START"
+  eval "$2"
+  git add -A; git commit -q --allow-empty -m "agent change" -m "Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>"
+  rm -f "$base/a.bundle"
+  git bundle create "$base/a.bundle" "$START..$1" 2>/dev/null
+  git checkout -q -f "$BASE"; git branch -q -D "$1"
+}
+expect_nothing_published() { # <label>
+  if ! publish; then fail "$1: publish failed: $(cat "$base/out")"; fi
+  [ -z "$(git -C "$base/origin.git" for-each-ref 'refs/heads/agent')" ] || fail "$1: a branch was pushed"
+  grep -q '\[pr\] \[create\]' "$base/gh.log" && fail "$1: a PR was opened"
+  grep -q '\[workflow\] \[run\]' "$base/gh.log" && fail "$1: a workflow was dispatched"
+  grep -q '\[issue\] \[comment\] \[7\]' "$base/gh.log" || fail "$1: no usage comment"
+  tail -n 20 "$base/comments.log" | grep -qF 'no file changes' || fail "$1: the comment does not say there were no file changes"
+  tail -n 20 "$base/comments.log" | grep -qF 'nothing was published' || fail "$1: the comment does not say nothing was published"
+}
+make_change_bundle agent/7-555 'true'
+reset_origin; : > "$base/gh.log"; : > "$base/comments.log"
+expect_nothing_published "an empty commit"
+# an add that is reverted in a second commit leaves no net change either
+git checkout -q -B agent/7-555 "$START"; echo tmp > added.txt; git add -A; git commit -q -m one -m "Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>"
+git rm -q added.txt; git commit -q -m two -m "Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>"
+rm -f "$base/a.bundle"; git bundle create "$base/a.bundle" "$START..agent/7-555" 2>/dev/null; git checkout -q -f "$BASE"; git branch -q -D agent/7-555
+reset_origin; : > "$base/gh.log"; : > "$base/comments.log"
+expect_nothing_published "an add and its revert"
+# a mode-only change publishes
+make_change_bundle agent/7-555 'chmod +x f'
+reset_origin; : > "$base/gh.log"; : > "$base/comments.log"
+publish || fail "a mode-only change: publish failed: $(cat "$base/out")"
+[ "$(origin_ref agent/7-555)" != none ] || fail "a mode-only change was not pushed"
+grep -q '\[pr\] \[create\]' "$base/gh.log" || fail "a mode-only change opened no PR"
+# a one-line change publishes
+make_change_bundle agent/7-555 'echo one-line >> f'
+reset_origin; : > "$base/gh.log"; : > "$base/comments.log"
+publish || fail "a one-line change: publish failed: $(cat "$base/out")"
+[ "$(origin_ref agent/7-555)" != none ] || fail "a one-line change was not pushed"
+grep -q '\[pr\] \[create\]' "$base/gh.log" || fail "a one-line change opened no PR"
+grep -qF 'no file changes' "$base/comments.log" && fail "a one-line change was called empty"
+# an empty fix round: FIX stays where it was, no comment on the PR, no dispatch
+fix_setup; pulls_answer 'github-actions[bot]' o/r "$BASE"
+git checkout -q -B agent/7-555 "$FIX_START"; git commit -q --allow-empty -m "agent change" -m "Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>"
+rm -f "$base/a.bundle"; git bundle create "$base/a.bundle" "$FIX_START..agent/7-555" 2>/dev/null; git checkout -q -f "$BASE"; git branch -q -D agent/7-555
+: > "$base/gh.log"; : > "$base/comments.log"
+fix_publish || fail "an empty fix round: publish failed: $(cat "$base/out")"
+[ "$(origin_ref "$FIX")" = "$FIX_START" ] || fail "an empty fix round: $FIX was moved"
+[ "$(origin_ref agent/7-555)" = none ] || fail "an empty fix round: a new branch was pushed"
+grep -q '\[pr\] \[create\]' "$base/gh.log" && fail "an empty fix round: a PR was opened"
+grep -q '\[pr\] \[comment\]' "$base/gh.log" && fail "an empty fix round: the PR was commented"
+grep -q '\[workflow\] \[run\]' "$base/gh.log" && fail "an empty fix round: a workflow was dispatched"
+grep -qF 'no file changes' "$base/comments.log" || fail "an empty fix round: the comment does not say there were no file changes"
+reset_origin; : > "$base/gh.log"; : > "$base/comments.log"
+
+# The fallback of no_net_change (START_SHA empty or not a commit here: compare with origin/<BASE>). The
+# real check script refuses such a START_SHA before no_net_change runs, so the fallback is defense in
+# depth; it is reached here through a copy of the publish scripts whose check script only imports the
+# bundle (no START_SHA rules). The real script is also shown to refuse both values and publish nothing.
+mkdir -p "$base/pubcopy"
+cp "$here/agent-build-publish.sh" "$here/agent-build-report.sh" "$here/agent-build-trailer.sh" "$base/pubcopy/"
+cat > "$base/pubcopy/agent-build-check.sh" <<'CHK'
+#!/usr/bin/env bash
+set -eu
+git update-ref -d refs/agent-bundle/tip 2> /dev/null || true
+git fetch --quiet "$1" "refs/heads/agent/${3}-${4}:refs/agent-bundle/tip"
+git rev-parse --verify --quiet "refs/agent-bundle/tip^{commit}"
+CHK
+cp "$base/bin/precheck-copy" "$base/pubcopy/agent-build-precheck.sh"
+chmod +x "$base/pubcopy/"*.sh
+publish_nocheck() { PUBLISH="$base/pubcopy/agent-build-publish.sh" publish; }
+fix_publish_nocheck() { PUBLISH="$base/pubcopy/agent-build-publish.sh" fix_publish "$@"; }
+BOGUS_SHA=0123456789abcdef0123456789abcdef01234567
+for startval in "" "$BOGUS_SHA"; do
+  lbl="START_SHA='${startval:-empty}'"
+  # the real check refuses it and nothing is published
+  make_change_bundle agent/7-555 'true'
+  reset_origin; : > "$base/gh.log"; : > "$base/comments.log"
+  if START_SHA="$startval" publish; then fail "real check, $lbl: a refused start commit ended green"; fi
+  grep -qF 'refused by the publish check' "$base/comments.log" || fail "real check, $lbl: the refusal is not in the usage comment"
+  [ -z "$(git -C "$base/origin.git" for-each-ref 'refs/heads/agent')" ] || fail "real check, $lbl: a branch was pushed"
+  grep -q '\[pr\] \[create\]' "$base/gh.log" && fail "real check, $lbl: a PR was opened" || true
+  # first round, tip equals origin/<BASE>: nothing
+  reset_origin; : > "$base/gh.log"; : > "$base/comments.log"
+  START_SHA="$startval" PUBLISH="$base/pubcopy/agent-build-publish.sh" expect_nothing_published "first round, $lbl, tip equals origin/$BASE"
+  make_change_bundle agent/7-555 'echo real-change >> f'
+  reset_origin; : > "$base/gh.log"; : > "$base/comments.log"
+  START_SHA="$startval" publish_nocheck || fail "first round, $lbl, real change: publish failed: $(cat "$base/out")"
+  [ "$(origin_ref agent/7-555)" != none ] || fail "first round, $lbl: a real change was withheld"
+  grep -q '\[pr\] \[create\]' "$base/gh.log" || fail "first round, $lbl: a real change opened no PR"
+  # fix round, where only the branch head counts and the fallback is the only comparison: an empty commit
+  fix_setup; pulls_answer 'github-actions[bot]' o/r "$BASE"
+  git checkout -q -B agent/7-555 "$FIX_START"; git commit -q --allow-empty -m "agent change" -m "Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>"
+  rm -f "$base/a.bundle"; git bundle create "$base/a.bundle" "$FIX_START..agent/7-555" 2>/dev/null; git checkout -q -f "$BASE"; git branch -q -D agent/7-555
+  : > "$base/gh.log"; : > "$base/comments.log"
+  fix_publish_nocheck "$startval" || fail "fix round, $lbl, empty: publish failed: $(cat "$base/out")"
+  [ "$(origin_ref "$FIX")" = "$FIX_START" ] || fail "fix round, $lbl, empty: $FIX was moved"
+  grep -q '\[pr\] \[comment\]' "$base/gh.log" && fail "fix round, $lbl, empty: the PR was commented"
+  grep -q '\[workflow\] \[run\]' "$base/gh.log" && fail "fix round, $lbl, empty: a workflow was dispatched"
+  grep -qF 'no file changes' "$base/comments.log" || fail "fix round, $lbl, empty: no 'no file changes' comment"
+  # fix round: a real change still publishes
+  fix_setup; pulls_answer 'github-actions[bot]' o/r "$BASE"
+  fix_publish_nocheck "$startval" || fail "fix round, $lbl, real change: publish failed: $(cat "$base/out")"
+  [ "$(origin_ref "$FIX")" = "$FIX_TIP" ] || fail "fix round, $lbl: a real change was withheld"
+  grep -qF '[pr] [comment] [42]' "$base/gh.log" || fail "fix round, $lbl: a real change was not commented"
+done
+reset_origin; : > "$base/gh.log"; : > "$base/comments.log"
+
+# The empty check runs before the round is decided: an empty fix round whose open PR lookup answers
+# nothing opens no "a new pull request is opened" note and makes no pull request API call.
+fix_setup; echo '[]' > "$base/pulls.json"
+git checkout -q -B agent/7-555 "$FIX_START"; git commit -q --allow-empty -m "agent change" -m "Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>"
+rm -f "$base/a.bundle"; git bundle create "$base/a.bundle" "$FIX_START..agent/7-555" 2>/dev/null; git checkout -q -f "$BASE"; git branch -q -D agent/7-555
+: > "$base/gh.log"; : > "$base/comments.log"
+fix_publish || fail "empty check before the round: publish failed: $(cat "$base/out")"
+grep -qF 'a new pull request is opened' "$base/comments.log" && fail "an empty change's comment says a new pull request is opened"
+grep -q '\[api\] \[repos/o/r/pulls' "$base/gh.log" && fail "an empty change made a pull request lookup"
+grep -qF 'nothing was published' "$base/comments.log" || fail "an empty change's comment lacks 'nothing was published'"
+
+# The base gains the identical change during the run: a first round whose tip tree equals the tree of the
+# current origin/<BASE> (though not START) publishes nothing.
+git checkout -q -f -B "$BASE" "origin/$BASE"; START="$(git rev-parse "origin/$BASE")"
+make_change_bundle agent/7-555 'echo same > same-change.txt'
+git checkout -q -f -B "$BASE" "$START"; echo same > same-change.txt; git add -A; git commit -q -m "the base gains the same change"
+git push -q origin "$BASE"; git fetch -q origin
+reset_origin; : > "$base/gh.log"; : > "$base/comments.log"
+expect_nothing_published "the base gained the identical change"
+# the note for this match is its own: true of the base, never "the commit it started from"
+tail -n 20 "$base/comments.log" | grep -qF 'same files as the current' || fail "the base match: the note does not name the current base"
+tail -n 20 "$base/comments.log" | grep -qF 'the commit it started from' && fail "the base match: the note says the agent's files equal the start commit"
+# a different change on top of the moved base still publishes
+make_change_bundle agent/7-555 'echo other > other-change.txt'
+reset_origin; : > "$base/gh.log"; : > "$base/comments.log"
+publish || fail "a different change on a moved base: publish failed: $(cat "$base/out")"
+[ "$(origin_ref agent/7-555)" != none ] || fail "a different change on a moved base was withheld"
+# a fix round: only the branch head counts. The story's own branch gains the tip's tree during the run
+# (someone pushed the same files): publish must not read that as "no file changes", it must try the
+# push, be rejected and end red with the moved-branch note. This is the one case that tells the guard
+# in no_net_change (a fix round never compares with origin/<BASE>) apart: without it the second
+# comparison reads the moved branch, matches the tip and the run ends green with "no file changes".
+reset_origin; : > "$base/gh.log"; : > "$base/comments.log"
+fix_setup; pulls_answer 'github-actions[bot]' o/r "$BASE"
+MOVED="$(git commit-tree "$FIX_TIP^{tree}" -p "$FIX_START" -m "someone else pushed the same files")"
+git push -q origin "$MOVED:refs/heads/$FIX"; git fetch -q origin
+[ "$(git rev-parse "origin/$FIX^{tree}")" = "$(git rev-parse "$FIX_TIP^{tree}")" ] || fail "a fix round whose branch gained the tip's tree: the setup is wrong"
+fix_publish && fail "a fix round whose branch gained the tip's tree: publish ended green"
+[ "$(origin_ref "$FIX")" = "$MOVED" ] || fail "a fix round whose branch gained the tip's tree: $FIX was changed"
+grep -q '\[pr\] \[comment\]' "$base/gh.log" && fail "a fix round whose branch gained the tip's tree: the PR was commented"
+grep -q '\[workflow\] \[run\]' "$base/gh.log" && fail "a fix round whose branch gained the tip's tree: a workflow was dispatched"
+grep -qF 'no file changes' "$base/comments.log" && fail "a fix round whose branch gained the tip's tree was read as no file changes"
+grep -qF 'moved' "$base/comments.log" || fail "a fix round whose branch gained the tip's tree: the note does not say the branch moved"
+reset_origin; : > "$base/gh.log"; : > "$base/comments.log"
 
 # merge rounds: the agent starts from feat, which later gained a protected file (.github/w.yml), and
 # brings in an old PR branch that forked before that. A plain merge commit is diffed by the check

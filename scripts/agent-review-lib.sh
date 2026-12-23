@@ -87,6 +87,22 @@ first_round_pr() { # issue owner pr-under-review (a first round is a lower numbe
   return 0
 }
 
+# The runs of ONE workflow file at one head, as a JSON array (runs array on stdin, file name as $1), with
+# the held runs left out. On an agent PR GitHub also creates a pull_request run that waits for approval
+# (completed, conclusion action_required, no job ever ran) at the moment publish dispatches the real
+# run, so "the latest run" can be the held one. A pull_request run whose conclusion is action_required
+# is left out ONLY when a workflow_dispatch run of the same file exists in the list (the list is one
+# head). With no dispatched run it stays and counts like any other run: it makes the answer red
+# (action_required) when it is the latest run of that file, and a later green run of the same file at
+# that head still wins. A run with any other conclusion, and an action_required run of any other
+# event, is never left out.
+runs_of_file() { # file (runs json on stdin)
+  jq -c --arg f "$1" '
+    [ .[] | select(((.path // "") | sub("@.*$"; "") | split("/") | last) == $f) ] as $r
+    | ($r | any(.[]; .event == "workflow_dispatch")) as $dispatched
+    | [ $r[] | select(($dispatched and .event == "pull_request" and .conclusion == "action_required") | not) ]'
+}
+
 # The Red first state of a head sha: success when a non-expired artifact red-first-result-<sha> belongs to
 # a completed, successful run of red-first.yml; missing when there is none; red (...) when its run is not
 # a success. Fails (returns 1) when a query fails or is not the expected shape.

@@ -469,10 +469,10 @@ wait_checks() { # sha branch cap-seconds
       all=1; red=""; : > "$work/checks.md"
       for f in $CHECKS; do
         # The API filters by sha already; the sha and the branch are matched here again all the same.
-        st="$(jq -r --arg f "$f" --arg br "$br" --arg sha "$sha" '[.[] | select((.path // "" | split("/") | last | split("@") | first) == $f
-            and .head_branch == $br and .head_sha == $sha)]
+        # A held pull_request run (action_required) is left out when a dispatched run exists (runs_of_file).
+        st="$(runs_of_file "$f" < "$work/runs.json" | jq -r --arg br "$br" --arg sha "$sha" '[.[] | select(.head_branch == $br and .head_sha == $sha)]
           | sort_by(.created_at, .id) | last | if . == null then "missing" elif .status != "completed" then "running"
-            else (.conclusion // "unknown") + " " + (.id | tostring) + " " + (.html_url // "") end' "$work/runs.json")"
+            else (.conclusion // "unknown") + " " + (.id | tostring) + " " + (.html_url // "") end')"
         case "$st" in
           missing | running) all=0; echo "- $f: $st" >> "$work/checks.md" ;;
           success\ *)

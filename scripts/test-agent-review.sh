@@ -12,7 +12,9 @@
 #   - the label choice (approve or changes, and the verdicts that must earn no label);
 #   - the masking (an @ never pings) and the publish comments: start, footer, labels, usage comment;
 #   - the usage sum over several agent sessions and over a withheld run's result.json.
-#   - the reviewer's file tools: scoped settings, the workflow flags, and the encoded-key scan.
+#   - the reviewer's file tools: scoped settings, the workflow flags, and the encoded-key scan;
+#   - held runs: a pull_request run held as action_required is left out only when a workflow_dispatch
+#     run of the same file exists at that head (every order, failure, running, cancelled and other-event case).
 # Leaves the temp folder.
 set -eu
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -1990,5 +1992,47 @@ grep -q 'refs/pull/61/head:refs/review/pr-61' "$base/wfgit.log" || fail "test se
 grep -q 'refs/review/prev-61' "$base/wfgit.log" && fail "a same-PR round fetched the PR's own current head as its previous round: $(cat "$base/wfgit.log")"
 grep -q 'refs/pull/58/head:refs/review/prev-62' "$base/wfgit.log" || fail "a round of another PR no longer fetches that PR's head: $(cat "$base/wfgit.log")"
 pass "workflow: no previous PR head is fetched for a same-PR round; another PR's still is"
+
+# ---- held runs: a pull_request run waiting for approval never decides when a dispatched run exists
+# The real functions are cut out of the scripts, so the test reads what the gate runs.
+REPO=o/r
+# shellcheck source=scripts/agent-review-lib.sh
+. "$here/agent-review-lib.sh"
+eval "$(sed -n '/^workflow_state() {/,/^}/p' "$GATE")"
+wf_run() { # id event status conclusion created_at [file]
+  jq -n -c --argjson id "$1" --arg ev "$2" --arg st "$3" --arg co "$4" --arg at "$5" --arg f "${6:-script-tests.yml}" \
+    '{id: $id, event: $ev, status: $st, conclusion: (if $co == "" then null else $co end), created_at: $at, run_attempt: 1, path: (".github/workflows/" + $f)}'
+}
+wf_state() { # runs... -> the state word of script-tests.yml
+  local out; out="$(printf '%s\n' "$@" | jq -s -c '.' | { read -r j; workflow_state "$j" script-tests.yml; })"; echo "${out%%|*}"
+}
+D_OK="$(wf_run 50903993151 workflow_dispatch completed success 2026-12-21T21:31:51Z)"
+H_AR="$(wf_run 50903994402 pull_request completed action_required 2026-12-21T21:31:52Z)"
+[ "$(wf_state "$D_OK" "$H_AR")" = success ] || fail "held run one second after a dispatched success was read: $(wf_state "$D_OK" "$H_AR")"
+# the same second, both id orders
+H_LO="$(wf_run 10 pull_request completed action_required 2026-12-21T21:31:51Z)"; D_HI="$(wf_run 20 workflow_dispatch completed success 2026-12-21T21:31:51Z)"
+H_HI="$(wf_run 20 pull_request completed action_required 2026-12-21T21:31:51Z)"; D_LO="$(wf_run 10 workflow_dispatch completed success 2026-12-21T21:31:51Z)"
+[ "$(wf_state "$H_LO" "$D_HI")" = success ] || fail "same second, held id lower: $(wf_state "$H_LO" "$D_HI")"
+[ "$(wf_state "$D_LO" "$H_HI")" = success ] || fail "same second, held id higher: $(wf_state "$D_LO" "$H_HI")"
+# a held run alone stays red
+[ "$(wf_state "$H_AR")" = "red (action_required)" ] || fail "a held run alone: $(wf_state "$H_AR")"
+# a dispatched failure plus a held run stays red
+D_RED="$(wf_run 30 workflow_dispatch completed failure 2026-12-21T21:31:51Z)"
+[ "$(wf_state "$D_RED" "$H_AR")" = "red (failure)" ] || fail "dispatched failure plus held run: $(wf_state "$D_RED" "$H_AR")"
+# a dispatched run still running plus a held run says running
+D_RUN="$(wf_run 31 workflow_dispatch in_progress "" 2026-12-21T21:31:51Z)"
+[ "$(wf_state "$D_RUN" "$H_AR")" = "running (in_progress)" ] || fail "running dispatched run plus held run: $(wf_state "$D_RUN" "$H_AR")"
+# a pull_request failure later than a dispatched success stays red
+P_RED="$(wf_run 40 pull_request completed failure 2026-12-21T21:40:00Z)"
+[ "$(wf_state "$D_OK" "$P_RED")" = "red (failure)" ] || fail "later pull_request failure: $(wf_state "$D_OK" "$P_RED")"
+# a cancelled run later than a success still decides; an action_required run of another event is never skipped
+D_CAN="$(wf_run 41 workflow_dispatch completed cancelled 2026-12-21T21:41:00Z)"
+[ "$(wf_state "$D_OK" "$D_CAN")" = "red (cancelled)" ] || fail "later cancelled run: $(wf_state "$D_OK" "$D_CAN")"
+PUSH_AR="$(wf_run 42 push completed action_required 2026-12-21T21:42:00Z)"
+[ "$(wf_state "$D_OK" "$PUSH_AR")" = "red (action_required)" ] || fail "an action_required push run was skipped: $(wf_state "$D_OK" "$PUSH_AR")"
+# another workflow file's dispatched run does not excuse this file's held run
+OTHER_D="$(wf_run 43 workflow_dispatch completed success 2026-12-21T21:31:51Z ci.yml)"
+[ "$(wf_state "$OTHER_D" "$H_AR")" = "red (action_required)" ] || fail "another file's dispatched run excused a held run"
+pass "review gate: a held pull_request run is left out only beside a dispatched run of the same file; every real result still decides"
 
 echo "all agent-review tests passed ($base)"
