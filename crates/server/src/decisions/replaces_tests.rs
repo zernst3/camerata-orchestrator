@@ -192,6 +192,33 @@ fn a_decision_from_an_out_of_date_screen_never_replaces_a_newer_one() {
     assert!(store.active("p").is_empty());
 }
 
+/// #1713: taking back the decision on a merged row leaves the merge under it in force. The next
+/// decision names the merge as what its screen saw, and is stored.
+#[test]
+fn a_decision_after_an_undo_is_made_over_the_merge_that_is_in_force_again() {
+    let store = DecisionStore::new();
+    let on_the_row = |seen: &str, state| NewDecisionReq {
+        seen_decision: Some(seen.to_string()),
+        ..site_req("row", state, "same cause")
+    };
+    let record = |req: &NewDecisionReq| store.record_site("p", req, ctx("run-1"));
+    let merge = record(&on_the_row(
+        "",
+        DecisionState::MergedInto("target".to_string()),
+    ))
+    .unwrap();
+    let confirmed = record(&on_the_row(&merge.id, DecisionState::Confirmed)).unwrap();
+    store
+        .revoke("p", &confirmed.id, "2026-12-22T10:00:00Z")
+        .unwrap();
+    assert_eq!(store.active("p"), std::slice::from_ref(&merge));
+
+    let blind = record(&on_the_row("", DecisionState::FalsePositive));
+    assert!(matches!(blind, Err(DecisionStoreError::DecisionChanged)));
+    let next = record(&on_the_row(&merge.id, DecisionState::FalsePositive)).unwrap();
+    assert_eq!(store.active("p"), [merge, next]);
+}
+
 /// The server stored a decision and its answer was lost, so the screen sends it again: the record
 /// that is there is the answer, and there is one record.
 #[test]

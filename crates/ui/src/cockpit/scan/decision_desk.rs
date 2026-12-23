@@ -137,7 +137,12 @@ impl DecisionDesk {
             screen.availability.set(Some(read.availability));
             screen.banner.set(read.banner);
             self.shows.set(true);
+            if read.settled {
+                screen.stored += 1;
+                screen.refresh += 1;
+            }
         }
+        self.tell_gave_way(&read.gave_way);
     }
 
     fn store(&self) -> HttpDecisions {

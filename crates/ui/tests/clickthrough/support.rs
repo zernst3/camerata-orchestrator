@@ -812,7 +812,13 @@ struct Proxy {
     away: Arc<AtomicBool>,
     /// The read whose answer comes late, when a test has asked for one.
     late: Late,
+    /// The write whose answer never comes, when a test has asked for one.
+    lost: Lost,
 }
+
+/// How the path ends of the next write whose ANSWER is lost: the server does it and the app never
+/// hears of it ([`Stack::lose_answer`]).
+type Lost = Arc<Mutex<Option<String>>>;
 
 /// Text in the target of the next read whose ANSWER is held back, and for how long. The server
 /// reads at once, so the answer is as old as the wait when it lands ([`Stack::answer_late`]).
@@ -858,6 +864,8 @@ impl Proxy {
         let failed_already = Arc::new(AtomicBool::new(false));
         let late = Late::default();
         let late_all = late.clone();
+        let lost = Lost::default();
+        let lost_all = lost.clone();
         std::thread::spawn(move || {
             for conn in listener.incoming() {
                 if stop_flag.load(Ordering::SeqCst) {
@@ -883,7 +891,10 @@ impl Proxy {
                     failed_already: failed_already.clone(),
                     late: late_all.clone(),
                     answer_wait: answer_wait.clone(),
+                    lost: lost_all.clone(),
+                    answer_lost: Arc::new(AtomicBool::new(false)),
                 };
+                let answer_lost = hooks.answer_lost.clone();
                 let inflight_down = inflight_all.clone();
                 let away = away_all.clone();
                 std::thread::spawn(move || {
@@ -909,6 +920,9 @@ impl Proxy {
                             &mut *answer_wait.lock().unwrap_or_else(PoisonError::into_inner),
                         );
                         std::thread::sleep(wait);
+                        if answer_lost.load(Ordering::SeqCst) {
+                            break;
+                        }
                         if waiting.swap(false, Ordering::SeqCst) {
                             inflight_down.fetch_sub(1, Ordering::SeqCst);
                         }
@@ -929,6 +943,7 @@ impl Proxy {
             inflight,
             away,
             late,
+            lost,
         }
     }
 }
@@ -947,11 +962,24 @@ struct Hooks {
     late: Late,
     /// How long this connection's next answer waits.
     answer_wait: Arc<Mutex<Duration>>,
+    lost: Lost,
+    /// This connection ends in place of its next answer.
+    answer_lost: Arc<AtomicBool>,
 }
 
 impl Hooks {
-    /// A request goes up: when it is the one whose answer comes late, say so to the way down.
-    fn sent(&self, target: &str) {
+    /// A request goes up: when it is the one whose answer comes late or never, say so to the way
+    /// down.
+    fn sent(&self, req: &Req) {
+        let target = req.target.as_str();
+        let mut lost = self.lost.lock().unwrap_or_else(PoisonError::into_inner);
+        if req.method == "POST"
+            && lost
+                .take_if(|ending| req.path().ends_with(ending.as_str()))
+                .is_some()
+        {
+            self.answer_lost.store(true, Ordering::SeqCst);
+        }
         let mut late = self.late.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some((_, wait)) = late.take_if(|(needle, _)| target.contains(needle.as_str())) {
             *self
@@ -1068,7 +1096,7 @@ fn pump_requests(
             }
         }
         for head in &heads {
-            hooks.sent(&head.target);
+            hooks.sent(head);
         }
         // Logged before the bytes go up, so a response can never beat its own log entry.
         log.lock()
@@ -1479,6 +1507,16 @@ impl Stack {
             .unwrap_or_else(PoisonError::into_inner) = Some((needle.to_string(), delay));
     }
 
+    /// Lose the ANSWER of the next write to a path that ends with `ending`: the server does it and
+    /// the connection ends before the app hears of it.
+    pub fn lose_answer(&self, ending: &str) {
+        *self
+            ._proxy
+            .lost
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = Some(ending.to_string());
+    }
+
     /// The same as [`Self::open`], for a seed whose Tree reads for a long time (see
     /// [`Mount::ReviewStreaming`]).
     pub fn open_streaming(seed: Seed) -> Self {
@@ -1866,6 +1904,20 @@ impl Stack {
         self.settle(before, &["/review/tree"]);
     }
 
+    /// [`Self::open_review`] while the server is away: nothing is read, so nothing is waited for.
+    #[allow(dead_code)]
+    pub fn open_review_without_the_server(&self) {
+        self.click("#review-open", "Review");
+    }
+
+    /// [`Self::open_review`] by keyboard.
+    #[allow(dead_code)]
+    pub fn open_review_by_keyboard(&self) {
+        self.js("document.getElementById('review-open').focus()");
+        self.key("Enter");
+        self.wait_for("the review tree", "T.count('.tree-node') > 0");
+    }
+
     /// Add the seeded repository and propose rules, as a person does (#1193): browse to the
     /// repository's folder (the folder dialog answers with the seed's clone) and press **Propose
     /// rules**. The Inspection screen must be showing. The "This run" block comes up with the
@@ -2081,6 +2133,13 @@ impl Stack {
             "T.all('.kind-tab').some(e => e.textContent.includes('Queue'))",
         );
         self.click(".kind-tab", "Queue");
+    }
+
+    /// The same by keyboard.
+    #[allow(dead_code)]
+    pub fn open_queue_tab_by_keyboard(&self) {
+        self.js("document.querySelector('.kind-tab[data-kind=\"Queue\"]').focus()");
+        self.key("Enter");
     }
 
     // ── What the page says ──

@@ -14,6 +14,8 @@
 //! - One queue for each project ([`crate::decision_queue`]) holds what is not stored yet.
 //! - The sync loop is per key. A change the store refuses is remembered and shown, and the next
 //!   key goes on. Only an unreachable store ends the pass.
+//! - A request without an answer may have been stored. It is remembered until a read of the store
+//!   has shown what became of it ([`Unanswered`](crate::decisions::Unanswered)).
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -21,8 +23,8 @@ use std::collections::HashMap;
 use camerata_api_types::decisions::{DecisionsResp, MigrateDraftReq, NewDecisionReq};
 
 use crate::decisions::{
-    dispositions_from_decisions, migration_request, overlay_pending, Availability, BridgeOp,
-    DecisionBridge, DraftQueue, Refusal,
+    dispositions_from_decisions, migration_request, overlay_pending, settle, Availability,
+    BridgeOp, DecisionBridge, DraftQueue, Refusal,
 };
 use crate::triage::Disposition;
 
@@ -84,6 +86,10 @@ pub struct Loaded {
     pub bridge: DecisionBridge,
     /// The banner to draw, when the state is not Live.
     pub banner: Option<&'static str>,
+    /// Rows whose live record an unanswered request of this queue made, with that record.
+    pub ours: HashMap<String, String>,
+    /// Rows whose waiting decision gave way to a newer word from elsewhere.
+    pub gave_way: Vec<String>,
 }
 
 impl Loaded {
@@ -139,13 +145,15 @@ pub async fn load_decisions<T: DecisionTransport>(t: &T, queue: &DraftQueue) -> 
     let stored = dispositions_from_decisions(&got.decisions);
     // Right after a migration the draft's entries were the old ones, now in the store; otherwise
     // they are changes waiting to be stored.
-    let pending = if migrated_now {
-        HashMap::new()
+    let waiting = if migrated_now {
+        DraftQueue::default()
     } else {
-        queue.pending.clone()
+        queue.clone()
     };
+    let settled = settle(waiting, &got.decisions);
     let mut bridge = DecisionBridge::from_decisions(&got.decisions);
-    bridge.restore_stamps(&queue.stamps, &pending);
+    bridge.restore_stamps(&settled.queue.stamps, &settled.queue.pending);
+    bridge.restore_unanswered(settled.queue.unanswered);
     if held_back {
         // Under their old keys these entries would be posted as site decisions that match no
         // row; they wait, untouched, for the migration.
@@ -153,9 +161,11 @@ pub async fn load_decisions<T: DecisionTransport>(t: &T, queue: &DraftQueue) -> 
     }
     bridge.set_run_id(&got.latest_run_id);
     Loaded {
-        shown: overlay_pending(stored, &pending),
+        shown: overlay_pending(stored, &settled.queue.pending),
         bridge,
         banner: None,
+        ours: settled.ours,
+        gave_way: settled.gave_way,
     }
 }
 
@@ -165,6 +175,8 @@ fn unreachable_store(queue: &DraftQueue) -> Loaded {
             shown: overlay_pending(last_known.clone(), &queue.pending),
             bridge: DecisionBridge::from_last_known(last_known, queue),
             banner: Some(LAST_KNOWN_BANNER),
+            ours: HashMap::new(),
+            gave_way: Vec::new(),
         },
         None => Loaded {
             shown: queue
@@ -175,6 +187,8 @@ fn unreachable_store(queue: &DraftQueue) -> Loaded {
                 .collect(),
             bridge: DecisionBridge::unknown(queue.clone()),
             banner: Some(UNKNOWN_BANNER),
+            ours: HashMap::new(),
+            gave_way: Vec::new(),
         },
     }
 }
@@ -221,7 +235,17 @@ where
         }
         let ops = desired.with(|want| bridge.borrow().next_ops(want));
         if ops.is_empty() {
-            break;
+            if !bridge.borrow().in_doubt() {
+                break;
+            }
+            // Another run has a request out: what it brings may leave something to do.
+            let _turn = turn.lock().await;
+            if bridge.borrow().in_doubt() {
+                // Nobody has. The run that sent it was dropped, so only the store can say.
+                bridge.borrow_mut().lost_touch();
+                break;
+            }
+            continue;
         }
         for op in ops {
             let _turn = turn.lock().await;
@@ -236,13 +260,17 @@ where
                     key,
                     request,
                     disposition,
-                } => match t.post(request.as_ref()).await {
+                } => match sent(bridge, &op, t.post(request.as_ref())).await {
                     Ok(stored) => {
                         bridge
                             .borrow_mut()
                             .ack_post(key, disposition.clone(), stored.id);
                         out.posted.push((key.clone(), stored.replaced));
                         out.stored_any = true;
+                    }
+                    Err(OpError::Changed) if bridge.borrow().may_be_ours(key) => {
+                        bridge.borrow_mut().lost_touch();
+                        break 'passes;
                     }
                     Err(OpError::Changed) => {
                         bridge.borrow_mut().give_up(key, disposition);
@@ -261,21 +289,7 @@ where
                     out.changed.push(key.clone());
                 }
                 BridgeOp::Revoke { key, decision_ids } => {
-                    let mut last = Ok(());
-                    for id in decision_ids {
-                        match t.revoke(id).await {
-                            // Already gone, or already revoked: as good as revoked.
-                            Ok(())
-                            | Err(OpError::Refused {
-                                status: 404 | 409, ..
-                            }) => {}
-                            Err(e) => {
-                                last = Err(e);
-                                break;
-                            }
-                        }
-                    }
-                    match last {
+                    match sent(bridge, &op, revoke_all(t, decision_ids)).await {
                         Ok(()) | Err(OpError::Changed) => {
                             bridge.borrow_mut().ack_revoke(key);
                             out.stored_any = true;
@@ -294,6 +308,34 @@ where
     }
     out.refused = desired.with(|want| bridge.borrow().refusals(want));
     out
+}
+
+/// Make the request of `op`, noted as out until it is answered. With no answer the note stays.
+async fn sent<R>(
+    bridge: &RefCell<DecisionBridge>,
+    op: &BridgeOp,
+    request: impl std::future::Future<Output = Result<R, OpError>>,
+) -> Result<R, OpError> {
+    bridge.borrow_mut().sending(op);
+    let answer = request.await;
+    if matches!(&answer, Err(e) if !matches!(e, OpError::Unreachable(_))) {
+        bridge.borrow_mut().not_stored(op);
+    }
+    answer
+}
+
+async fn revoke_all<T: DecisionTransport>(t: &T, decision_ids: &[String]) -> Result<(), OpError> {
+    for id in decision_ids {
+        match t.revoke(id).await {
+            // Already gone, or already revoked: as good as revoked.
+            Ok(())
+            | Err(OpError::Refused {
+                status: 404 | 409, ..
+            }) => {}
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(())
 }
 
 /// What the screen shows of the decisions, looked at again before every request.

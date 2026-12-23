@@ -38,6 +38,10 @@ pub struct Read {
     pub shown: Shown,
     pub availability: Availability,
     pub banner: Option<&'static str>,
+    /// Rows whose waiting decision was taken back elsewhere after the store had it.
+    pub gave_way: Vec<String>,
+    /// The store turned out to hold a change nobody had an answer for.
+    pub settled: bool,
 }
 
 impl DecisionQueue {
@@ -81,11 +85,23 @@ impl DecisionQueue {
                 shown: now,
                 availability: Availability::LastKnown,
                 banner: loaded.banner,
+                gave_way: Vec::new(),
+                settled: false,
             };
         }
         let mut bridge = loaded.bridge;
-        // Each keeps the moment and the inspection it was made on.
-        bridge.restore_stamps(&self.bridge.borrow().draft_queue(&now).stamps, &made);
+        // Each keeps the moment and the inspection it was made on. One made over this queue's own
+        // unanswered request was made over what became of that.
+        let mut stamps = self.bridge.borrow().draft_queue(&now).stamps;
+        for (key, live) in &loaded.ours {
+            if let Some(stamp) = stamps.get_mut(key) {
+                stamp.seen = Some(live.clone());
+            }
+        }
+        bridge.restore_stamps(&stamps, &made);
+        let mut gave_way = loaded.gave_way;
+        let settled = !(loaded.ours.is_empty() && gave_way.is_empty());
+        gave_way.retain(|key| !made.contains_key(key));
         let shown = overlay_pending(loaded.shown, &made);
         *self.bridge.borrow_mut() = bridge;
         self.wanted.borrow_mut().clone_from(&shown);
@@ -94,17 +110,24 @@ impl DecisionQueue {
             shown,
             availability,
             banner: loaded.banner,
+            gave_way,
+            settled,
         }
     }
 
     /// Store what is waiting. Returns when nothing is left to send or the store does not answer.
-    /// A run that is out already is waited for and never doubled.
+    /// A run that is out already is waited for and never doubled. After a request without an answer
+    /// the queue is no longer [`Availability::Live`]: read the store before the next run.
     pub async fn send<T: DecisionTransport>(
         &self,
         t: &T,
         site_of: impl Fn(&str) -> String,
     ) -> SyncOutcome {
-        sync_decisions(&self.bridge, &self.turn, t, &self.wanted, site_of).await
+        let out = sync_decisions(&self.bridge, &self.turn, t, &self.wanted, site_of).await;
+        if out.unreachable.is_some() {
+            self.bridge.borrow_mut().lost_touch();
+        }
+        out
     }
 
     /// Whether a read of the store ended since the app started, with an answer or without.
@@ -121,12 +144,10 @@ impl DecisionQueue {
         self.bridge.borrow().availability()
     }
 
-    /// Whether anything waits that the store would still take.
+    /// Whether nothing waits that the store would still take and every request was answered.
     pub fn is_empty(&self) -> bool {
-        self.bridge
-            .borrow()
-            .next_ops(&self.wanted.borrow())
-            .is_empty()
+        let bridge = self.bridge.borrow();
+        !bridge.in_doubt() && bridge.next_ops(&self.wanted.borrow()).is_empty()
     }
 
     /// What the saved draft keeps of the queue, so a restart goes on with it.

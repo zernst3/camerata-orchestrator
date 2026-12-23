@@ -70,17 +70,35 @@ fn save_a_waiting_decision(project: &SeededProject) {
     );
 }
 
+/// The same, with the row merged into another one: the Queue shows it as undecided.
+const MERGED: Seed = Seed::Base.then(save_with_the_row_merged);
+
+fn save_with_the_row_merged(project: &SeededProject) {
+    save_the_inspection(project);
+    let report = latest_inspection(project);
+    let findings = report["findings"].as_array().expect("findings");
+    let on_the_row = |f: &&Value| f["path"] == FILE && f["line"] == LINE;
+    let row = findings.iter().find(on_the_row).expect("the row");
+    let target = findings
+        .iter()
+        .find(|f| f["rule_id"] == RULE && !on_the_row(f))
+        .expect("another row of the rule");
+    project.post(
+        &format!("/api/projects/{}/decisions", project.project),
+        &json!({
+            "scope": "site", "key": row["site_key"], "reason": "same cause",
+            "state": { "merged_into": target["site_key"] },
+        }),
+    );
+}
+
 /// Open the saved inspection's results on the Queue.
 fn open_queue(seed: Seed) -> Stack {
     let stack = Stack::open_app(seed);
     stack.wait_text(".pg-card-name", "Acme Portal");
     stack.click("[data-test='open-project']", "");
     stack.click("button", "Continue where you left off");
-    stack.wait_for(
-        "the Queue tab",
-        "T.all('.kind-tab').some(e => e.textContent.includes('Queue'))",
-    );
-    stack.click(".kind-tab", "Queue");
+    stack.open_queue_tab();
     stack.wait_for("the Queue's counts", UNDECIDED_SHOWN);
     stack
 }
@@ -120,14 +138,16 @@ fn on_the_row(held: &Value) -> Vec<Value> {
 
 /// Put the Queue's cursor on the row.
 fn go_to_the_row(stack: &Stack) {
-    for group in [RULE, FILE] {
-        stack.click_in("tr.chorale-group-header", group, ".chorale-group-toggle");
-    }
+    let header = "tr.chorale-group-header";
     let row = ".queue-split-table tbody tr:not(.chorale-group-header)";
-    stack.wait_for(
-        "the row",
-        &format!("T.all('{row}').some(e => e.textContent.includes('export.rs'))"),
-    );
+    // A group that is open from an earlier visit stays open.
+    for (group, inside, text) in [(RULE, header, FILE), (FILE, row, "export.rs")] {
+        let shows = format!("T.all('{inside}').some(e => e.textContent.includes('{text}'))");
+        if !stack.js_bool(&shows) {
+            stack.click_in(header, group, ".chorale-group-toggle");
+        }
+        stack.wait_for(text, &shows);
+    }
     stack.click_in(row, "export.rs", "td:nth-child(3)");
 }
 
@@ -140,7 +160,7 @@ fn screen_says(text: &str) -> String {
 fn a_decision_made_in_review_shows_in_the_queue() {
     let stack = open_queue(SAVED);
     let before = undecided(&stack);
-    stack.click("#review-open", "Review");
+    stack.open_review();
     let (category, rule, sub, rows) = node_path_of(&stack, RULE, FILE, LINE);
     open_subgroup(&stack, &category, &rule, &sub, rows);
     stack.click(".site-row .col-loc", &format!("{FILE}:{LINE}"));
@@ -149,7 +169,7 @@ fn a_decision_made_in_review_shows_in_the_queue() {
         on_the_row(held).len() == 1
     });
 
-    stack.click(".kind-tab", "Queue");
+    stack.open_queue_tab();
     wait_undecided(&stack, before - 1);
     assert_eq!(on_the_row(&stack.store("decisions")).len(), 1);
     stack.assert_no_model_calls();
@@ -160,8 +180,7 @@ fn a_decision_made_in_review_shows_in_the_queue() {
 fn the_same_visit_to_review_by_keyboard() {
     let stack = open_queue(SAVED);
     let before = undecided(&stack);
-    stack.js("document.getElementById('review-open').focus()");
-    stack.key("Enter");
+    stack.open_review_by_keyboard();
     let (category, rule, sub, rows) = node_path_of(&stack, RULE, FILE, LINE);
     open_subgroup(&stack, &category, &rule, &sub, rows);
     stack.click(".site-row .col-loc", &format!("{FILE}:{LINE}"));
@@ -173,8 +192,7 @@ fn the_same_visit_to_review_by_keyboard() {
     stack.wait_for_store("the decision", "decisions", |held| {
         on_the_row(held).len() == 1
     });
-    stack.js("document.querySelector('.kind-tab[data-kind=\"Queue\"]').focus()");
-    stack.key("Enter");
+    stack.open_queue_tab_by_keyboard();
     wait_undecided(&stack, before - 1);
     stack.assert_no_model_calls();
 }
@@ -207,8 +225,8 @@ fn a_decision_waits_for_a_server_that_goes_away() {
     stack.wait_for("the line", &screen_says(NOT_STORED));
     wait_undecided(&stack, before - 1);
 
-    stack.click("#review-open", "Review");
-    stack.click(".kind-tab", "Queue");
+    stack.open_review_without_the_server();
+    stack.open_queue_tab();
     wait_undecided(&stack, before - 1);
     assert!(
         stack.js_bool(&screen_says(NOT_STORED)),
@@ -233,9 +251,135 @@ fn a_restart_stores_the_decision_that_waited() {
         on_the_row(held).len() == 1
     });
     let shown = undecided(&stack);
-    stack.click("#review-open", "Review");
-    stack.click(".kind-tab", "Queue");
+    stack.open_review();
+    stack.open_queue_tab();
     wait_undecided(&stack, shown);
     assert_eq!(on_the_row(&stack.store("decisions")).len(), 1);
     stack.assert_no_model_calls();
+}
+
+/// The last record of the row that is not taken back.
+fn in_force(held: &Value) -> Option<Value> {
+    on_the_row(held)
+        .into_iter()
+        .rev()
+        .find(|d| d["revoked_at"].is_null())
+}
+
+/// Take the last decision back in the Queue.
+fn undo(stack: &Stack) {
+    stack.click(".pane-undo-btn", "Undo");
+}
+
+const ELSEWHERE: &str = "was decided again elsewhere";
+
+/// The row was merged in Review. The reviewer confirms it in the Queue, takes that back and makes
+/// it tech debt: that is stored, and nobody is said to have decided it.
+#[test]
+fn a_merged_row_is_decided_again_after_an_undo() {
+    let stack = open_queue(MERGED);
+    let before = undecided(&stack);
+    go_to_the_row(&stack);
+    stack.click(".pane-dispose", "Confirmed");
+    stack.wait_for_store("the first decision", "decisions", |held| {
+        in_force(held).is_some_and(|d| d["state"] == "confirmed")
+    });
+    undo(&stack);
+    stack.wait_for_store("the merge again", "decisions", |held| {
+        in_force(held).is_some_and(|d| d["state"]["merged_into"].is_string())
+    });
+    wait_undecided(&stack, before);
+
+    go_to_the_row(&stack);
+    stack.click(".pane-dispose", "Tech debt");
+    stack.wait_for_store("the second decision", "decisions", |held| {
+        in_force(held).is_some_and(|d| d["state"] == "tech_debt_later")
+    });
+    wait_undecided(&stack, before - 1);
+    assert!(
+        !stack.js_bool(&screen_says(ELSEWHERE)),
+        "{}",
+        stack.page_text()
+    );
+    stack.assert_no_model_calls();
+}
+
+/// Confirm the row with the answer lost, and keep the server away so the app cannot find out yet.
+fn confirm_with_the_answer_lost(stack: &Stack) {
+    go_to_the_row(stack);
+    stack.lose_answer("/decisions");
+    stack.click(".pane-dispose", "Confirmed");
+    stack.wait_for_store("the decision", "decisions", |held| {
+        on_the_row(held).len() == 1
+    });
+    stack.server_away(true);
+    stack.wait_for("the line", &screen_says(NOT_STORED));
+}
+
+/// The server stored the decision and the app never heard of it. The reviewer takes it back
+/// meanwhile: it is taken back in the store too.
+#[test]
+fn a_decision_whose_answer_was_lost_is_taken_back_in_the_store_too() {
+    let stack = open_queue(SAVED);
+    let before = undecided(&stack);
+    confirm_with_the_answer_lost(&stack);
+    undo(&stack);
+    wait_undecided(&stack, before);
+
+    stack.server_away(false);
+    stack.wait_for_store("the undo", "decisions", |held| in_force(held).is_none());
+    stack.wait_for("the line leaves", &format!("!{}", screen_says(NOT_STORED)));
+    wait_undecided(&stack, before);
+    assert_eq!(on_the_row(&stack.store("decisions")).len(), 1);
+    stack.assert_no_model_calls();
+}
+
+/// The same with another decision: it goes over the first one, which is the reviewer's own.
+#[test]
+fn a_change_of_mind_after_a_lost_answer_is_stored() {
+    let stack = open_queue(SAVED);
+    let before = undecided(&stack);
+    confirm_with_the_answer_lost(&stack);
+    undo(&stack);
+    wait_undecided(&stack, before);
+    go_to_the_row(&stack);
+    stack.click(".pane-dispose", "Tech debt");
+    wait_undecided(&stack, before - 1);
+
+    stack.server_away(false);
+    stack.wait_for_store("the second decision", "decisions", |held| {
+        in_force(held).is_some_and(|d| d["state"] == "tech_debt_later")
+    });
+    stack.wait_for("the line leaves", &format!("!{}", screen_says(NOT_STORED)));
+    assert!(
+        !stack.js_bool(&screen_says(ELSEWHERE)),
+        "{}",
+        stack.page_text()
+    );
+    wait_undecided(&stack, before - 1);
+    stack.assert_no_model_calls();
+}
+
+/// The keys' line above the decision buttons says other things with and without the focus. The
+/// buttons stay where they are, or a press on one of them is let go beside it and is lost.
+#[test]
+fn the_decision_buttons_stay_where_they_are_when_the_pane_takes_the_focus() {
+    let stack = open_queue(SAVED);
+    go_to_the_row(&stack);
+    let top = "String(document.querySelector('.pane-dispose').getBoundingClientRect().top \
+               - document.querySelector('.pane-actions').getBoundingClientRect().top)";
+    let focus = |to: &str, line: &str| {
+        stack.js(to);
+        stack.wait_for("the keys' line", &format!("T.count('{line}') > 0"));
+        stack.js_string(top)
+    };
+    let away = focus(
+        "document.activeElement.blur()",
+        ".finding-pane .pane-keys.off",
+    );
+    let there = focus(
+        "document.getElementById('camerata-finding-pane').focus()",
+        ".finding-pane .pane-keys.armed",
+    );
+    assert_eq!(away, there);
 }

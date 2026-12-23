@@ -875,6 +875,14 @@ pub(in crate::cockpit) struct OnboardingDraft {
     /// change stored late still carries its own run and moment.
     #[serde(default)]
     pub pending_stamps: std::collections::HashMap<String, camerata_ui_core::decisions::Stamp>,
+    /// Requests to the decision store nobody knows the outcome of yet, by row. After a restart the
+    /// store is asked, so a decision it took is not mistaken for one made elsewhere. Read
+    /// leniently: what a newer build wrote here must not fail the whole draft.
+    #[serde(
+        default,
+        deserialize_with = "camerata_ui_core::lenient::deserialize_or_default"
+    )]
+    pub unanswered: std::collections::HashMap<String, Vec<camerata_ui_core::decisions::Unanswered>>,
     #[serde(default)]
     pub viewed_repo: String,
     // Read leniently: a view setting a newer build wrote must not fail the whole draft.

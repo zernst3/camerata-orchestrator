@@ -207,9 +207,12 @@ pub(in crate::cockpit) fn OnboardView(connection: Option<ProviderView>) -> Eleme
     let picked = try_use_context::<PickedRepos>();
     // What the shell keeps from the last visit is shown once the open project is known.
     let mut project_known = use_signal(|| picked.is_none());
+    // The kept list is the open project's, so what is picked here is kept in it. Until the server
+    // has said which project is open, the empty field must not be written over the list.
+    let mut list_is_ours = use_signal(|| false);
     use_effect(move || {
         let names = repo();
-        if let Some(mut picked) = picked.filter(|_| project_known()) {
+        if let Some(mut picked) = picked.filter(|_| list_is_ours()) {
             picked.0.write().names = names;
         }
     });
@@ -346,24 +349,34 @@ pub(in crate::cockpit) fn OnboardView(connection: Option<ProviderView>) -> Eleme
     // they left off — no re-scan. ScanResults then rehydrates its own selection/dispositions/
     // audit from the same draft.
     use_future(move || async move {
-        if let Some(mut picked) = picked {
-            // With no answer everything stays as it was.
-            if let Some(project) = fetch_active_project().await.map(|p| p.id) {
-                let kept = picked.0.peek().clone();
-                if kept.project == project {
+        // `from_draft` is what the saved draft put into the field, blank for nothing.
+        let mut take_the_list = move |project: Option<ProjectView>, from_draft: &str| {
+            let (Some(mut picked), Some(project)) = (picked, project.map(|p| p.id)) else {
+                return;
+            };
+            let kept = picked.0.peek().clone();
+            if kept.project == project {
+                // What was picked while the server did not answer is the newer list.
+                let untouched = repo.peek().trim() == from_draft.trim();
+                if untouched && !kept.names.trim().is_empty() {
                     repo.set(kept.names);
-                } else {
-                    if !kept.project.is_empty() {
-                        scan.set(None);
-                    }
-                    picked.0.set(PickedList {
-                        project,
-                        names: String::new(),
-                    });
                 }
+            } else {
+                if !kept.project.is_empty() {
+                    scan.set(None);
+                }
+                picked.0.set(PickedList {
+                    project,
+                    names: String::new(),
+                });
             }
-            project_known.set(true);
-        }
+            list_is_ours.set(true);
+        };
+        let open = read_active_project().await;
+        let answered = open.is_some();
+        take_the_list(open.flatten(), "");
+        let mut from_draft = String::new();
+        project_known.set(true);
         if scan.peek().is_none() {
             let loaded = match load_onboarding_draft().await {
                 Ok(draft) => draft,
@@ -382,9 +395,20 @@ pub(in crate::cockpit) fn OnboardView(connection: Option<ProviderView>) -> Eleme
                 // placeholder) even though the scan + rules restored, which reads as "the repos
                 // were lost." The repo set is exactly the scanned repos.
                 if repo.peek().trim().is_empty() {
-                    repo.set(draft.scan.repos.join("\n"));
+                    from_draft = draft.scan.repos.join("\n");
+                    repo.set(from_draft.clone());
                 }
                 scan.set(Some(draft.scan));
+            }
+        }
+        if !answered && picked.is_some() {
+            // The kept list is shown once the server says that it is this project's.
+            loop {
+                tokio::time::sleep(DECISION_RETRY).await;
+                if let Some(open) = read_active_project().await {
+                    take_the_list(open, &from_draft);
+                    break;
+                }
             }
         }
     });

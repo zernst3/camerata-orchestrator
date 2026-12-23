@@ -56,6 +56,8 @@ struct Held {
     active: String,
     draft: Value,
     gone: bool,
+    /// The next decision is stored and its answer lost.
+    lose_an_answer: bool,
 }
 
 /// The server. `answers` is false while it holds back the answer to a decision.
@@ -124,7 +126,7 @@ impl Server {
 
     /// Review, or another window, decides the row.
     fn decide_elsewhere(&self, line: usize, state: DecisionState, reason: &str) {
-        self.with(|held| held.record(&key_of(line), state, reason));
+        self.with(|held| held.record(&key_of(line), state, reason, "2026-12-22T10:00:00Z"));
     }
 
     fn arrived(&self) -> usize {
@@ -144,7 +146,7 @@ impl Server {
 }
 
 impl Held {
-    fn record(&mut self, key: &str, state: DecisionState, reason: &str) -> Decision {
+    fn record(&mut self, key: &str, state: DecisionState, reason: &str, at: &str) -> Decision {
         let decision = Decision {
             ruling_scope: None,
             id: format!("dec-{}", self.records.len() + 1),
@@ -156,7 +158,7 @@ impl Held {
             except: Vec::new(),
             inherited_from: None,
             decided_by: "reviewer".to_string(),
-            decided_at: "2026-12-22T10:00:00Z".to_string(),
+            decided_at: at.to_string(),
             run_id: "insp-1".to_string(),
             engine_version: "test".to_string(),
             needed_me: None,
@@ -211,6 +213,7 @@ async fn decide(
         state,
         reason,
         seen_decision,
+        decided_at,
         ..
     } = *req;
     let gone = server.with(|held| {
@@ -237,8 +240,12 @@ async fn decide(
             };
             return Err((StatusCode::CONFLICT, Json(json!(refusal))));
         }
+        let decision = held.record(&key, state, &reason, &decided_at);
+        if std::mem::take(&mut held.lose_an_answer) {
+            return Err((StatusCode::BAD_GATEWAY, Json(Value::Null)));
+        }
         Ok(Json(json!(DecisionRecorded {
-            decision: held.record(&key, state, &reason),
+            decision,
             replaced: 0,
             inherited_count: 0,
         })))
@@ -457,4 +464,45 @@ async fn leaving_the_results_leaves_no_decision_behind() {
     screen.click(LEAVE);
     queue_reads(&mut screen, "Undecided 0 of 2").await;
     assert_eq!(server.arrived(), 2);
+}
+
+/// The store took the decision and its answer was lost: the task reads the store, finds it there
+/// and sends it no second time. The line leaves and the row stays decided.
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn a_decision_whose_answer_was_lost_is_found_in_the_store() {
+    let (server, _env) = Server::start(&[FIRST, SECOND], &[FIRST]).await;
+    server.with(|held| held.lose_an_answer = true);
+    let mut screen = Mounted::mount_app(project);
+    screen.until("the line", not_stored).await;
+    screen
+        .until("the line leaves", |html| !not_stored(html))
+        .await;
+    queue_reads(&mut screen, "Undecided 1 of 2").await;
+    assert_eq!(server.arrived(), 1);
+    assert_eq!(server.holds(FIRST), (Some(DecisionState::Confirmed), 1));
+}
+
+/// The same, and another window takes the decision back before this one knows that it was stored:
+/// that is the newer word. The row reads undecided and the screen names it.
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn a_decision_taken_back_in_another_window_after_a_lost_answer_stays_taken_back() {
+    let (server, _env) = Server::start(&[FIRST, SECOND], &[FIRST]).await;
+    server.with(|held| held.lose_an_answer = true);
+    let mut screen = Mounted::mount_app(project);
+    until_server(&mut screen, "the decision", || server.holds(FIRST).1 == 1).await;
+    server.with(|held| held.records[0].revoked_at = Some("2026-12-22T10:00:00Z".to_string()));
+    let html = screen
+        .until("what gave way", |html| {
+            html.contains("was decided again elsewhere")
+        })
+        .await;
+    assert!(
+        html.contains("src/a.rs:3 was decided again elsewhere and is Unresolved now"),
+        "{html}"
+    );
+    queue_reads(&mut screen, "Undecided 2 of 2").await;
+    assert_eq!(server.holds(FIRST), (None, 1));
+    assert_eq!(server.arrived(), 1);
 }

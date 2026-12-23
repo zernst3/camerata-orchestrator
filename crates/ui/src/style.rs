@@ -1419,6 +1419,10 @@ html, body {
 .pane-keys {
   flex: 1 1 100%; font-size: 10px; letter-spacing: 0.03em;
 }
+/* Above the decision buttons the line has room for its longest text from the start. A press on a
+   button moves the focus, and the line changes on the way: with one row for "off" and two for
+   "armed" the button moved between the press and the release, and the decision was lost. */
+.finding-pane .pane-keys { min-height: 3em; line-height: 1.5; }
 .pane-keys.armed { color: #2e7d32; font-weight: 700; }
 .pane-keys.off { color: var(--ink-faint); }
 .pane-dispose { flex: none; }

@@ -663,6 +663,7 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
                         pending: d.dispositions.clone(),
                         last_known: d.last_known.clone(),
                         stamps: d.pending_stamps.clone(),
+                        unanswered: d.unanswered.clone(),
                     })
                     .unwrap_or_default();
                 if let Some(d) = draft {
@@ -803,6 +804,7 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
                 dispositions: queue_state.pending,
                 last_known: queue_state.last_known,
                 pending_stamps: queue_state.stamps,
+                unanswered: queue_state.unanswered,
                 viewed_repo: vr,
                 triage_view: tv,
                 order_preset: op,

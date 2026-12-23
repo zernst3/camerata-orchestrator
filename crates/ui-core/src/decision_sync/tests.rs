@@ -238,6 +238,7 @@ fn an_unknown_state_keeps_the_drafts_queue_untouched() {
                 seen: Some(String::new()),
             },
         )]),
+        ..DraftQueue::default()
     };
     let loaded = block_on(load_decisions(&store, &queue));
     // Whatever the screen does, saving the draft writes the queue back as it was loaded.

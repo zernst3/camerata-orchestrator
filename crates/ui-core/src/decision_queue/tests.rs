@@ -13,6 +13,19 @@ use crate::decision_sync::{OpError, Stored};
 use crate::triage::TriageState;
 
 const NOW: &str = "2026-12-22T09:00:00Z";
+/// When Review or another window decides.
+const ELSEWHERE: &str = "2026-12-22T09:30:00Z";
+
+/// What becomes of the next request.
+#[derive(Clone, Copy, Default, PartialEq)]
+enum Fate {
+    #[default]
+    Answered,
+    /// The store does it and the answer is lost.
+    AnswerLost,
+    /// The sender gives up before the store has it. It arrives at [`Store::land`].
+    Late,
+}
 
 /// A store that keeps what it takes and refuses a change made over another decision, as the
 /// server does.
@@ -23,10 +36,17 @@ struct Store {
     /// While set, a post waits for its answer.
     holding: Cell<bool>,
     posts: RefCell<Vec<NewDecisionReq>>,
+    next: Cell<Fate>,
+    late: RefCell<Option<NewDecisionReq>>,
 }
 
 impl Store {
+    /// Review, or another window, decides the row.
     fn record(&self, key: &str, state: DecisionState, reason: &str) -> String {
+        self.record_at(key, state, reason, ELSEWHERE)
+    }
+
+    fn record_at(&self, key: &str, state: DecisionState, reason: &str, at: &str) -> String {
         let mut records = self.records.borrow_mut();
         let id = format!("dec-{}", records.len() + 1);
         records.push(Decision {
@@ -40,7 +60,7 @@ impl Store {
             except: Vec::new(),
             inherited_from: None,
             decided_by: "reviewer".into(),
-            decided_at: NOW.into(),
+            decided_at: at.into(),
             run_id: "insp-1".into(),
             engine_version: "v".into(),
             needed_me: None,
@@ -55,6 +75,48 @@ impl Store {
 
     fn posted(&self) -> Vec<String> {
         self.posts.borrow().iter().map(|p| p.key.clone()).collect()
+    }
+
+    /// Record `req` as the server does: refused over another decision, and answered with the
+    /// record that is there when it is `req` itself.
+    fn take(&self, req: &NewDecisionReq) -> Result<Stored, OpError> {
+        let live = latest_on_row(&self.records.borrow(), &req.key).cloned();
+        let live_id = live.as_ref().map_or("", |d| d.id.as_str());
+        if req.seen_decision.as_ref().is_some_and(|s| s != live_id) {
+            return live
+                .filter(|d| {
+                    (&d.state, d.reason.as_str(), d.decided_at.as_str())
+                        == (&req.state, req.reason.as_str(), req.decided_at.as_str())
+                })
+                .map(|d| Stored {
+                    id: d.id,
+                    replaced: false,
+                })
+                .ok_or(OpError::Changed);
+        }
+        Ok(Stored {
+            id: self.record_at(&req.key, req.state.clone(), &req.reason, &req.decided_at),
+            replaced: false,
+        })
+    }
+
+    /// The late request arrives after all.
+    fn land(&self) {
+        let late = self.late.take().expect("a late request");
+        let _ = self.take(&late);
+    }
+
+    fn lose_the_next_answer(&self) {
+        self.next.set(Fate::AnswerLost);
+    }
+
+    /// The state in force on the row, and how many records it ever had.
+    fn holds(&self, key: &str) -> (Option<DecisionState>, usize) {
+        let records = self.records.borrow();
+        (
+            latest_on_row(&records, key).map(|d| d.state.clone()),
+            records.iter().filter(|d| d.key == key).count(),
+        )
     }
 }
 
@@ -80,18 +142,17 @@ impl DecisionTransport for Store {
             false => Poll::Ready(()),
         })
         .await;
-        let live = latest_on_row(&self.records.borrow(), &req.key).map(|d| d.id.clone());
-        if req
-            .seen_decision
-            .as_ref()
-            .is_some_and(|seen| *seen != live.unwrap_or_default())
-        {
-            return Err(OpError::Changed);
+        match self.next.take() {
+            Fate::Answered => self.take(req),
+            Fate::AnswerLost => {
+                let _ = self.take(req);
+                Err(OpError::Unreachable("the answer was lost".into()))
+            }
+            Fate::Late => {
+                self.late.replace(Some(req.clone()));
+                Err(OpError::Unreachable("no answer in time".into()))
+            }
         }
-        Ok(Stored {
-            id: self.record(&req.key, req.state.clone(), &req.reason),
-            replaced: false,
-        })
     }
     async fn revoke(&self, id: &str) -> Result<(), OpError> {
         if self.gone.get() {
@@ -100,7 +161,10 @@ impl DecisionTransport for Store {
         for d in self.records.borrow_mut().iter_mut().filter(|d| d.id == id) {
             d.revoked_at = Some(NOW.into());
         }
-        Ok(())
+        match self.next.take() {
+            Fate::Answered => Ok(()),
+            _ => Err(OpError::Unreachable("the answer was lost".into())),
+        }
     }
 }
 
@@ -316,4 +380,392 @@ fn a_restart_goes_on_with_what_waited() {
     assert_eq!(first.shown.len(), 2);
     let out = send(&restarted, &store);
     assert_eq!((out.posted.len(), out.changed), (1, vec!["b".to_string()]));
+}
+
+// ── after an undo ─────────────────────────────────────────────────────────────────────────
+
+const FALSE_POSITIVE: TriageState = TriageState::FalsePositive;
+
+/// One round of the task that empties the queue, as the desk of the app does it. Returns the rows
+/// that gave way to a decision made elsewhere.
+fn round(queue: &DecisionQueue, store: &Store) -> Vec<String> {
+    let mut gave_way = Vec::new();
+    if queue.availability() != Availability::Live {
+        gave_way = read(queue, store).gave_way;
+        if queue.availability() != Availability::Live {
+            return gave_way;
+        }
+    }
+    let changed = send(queue, store).changed;
+    if !changed.is_empty() {
+        gave_way.extend(read(queue, store).gave_way);
+    }
+    gave_way.extend(changed);
+    gave_way
+}
+
+/// Rounds until nothing waits.
+fn rounds(queue: &DecisionQueue, store: &Store) -> Vec<String> {
+    let mut gave_way = Vec::new();
+    for _ in 0..6 {
+        gave_way.extend(round(queue, store));
+        if queue.is_empty() {
+            return gave_way;
+        }
+    }
+    panic!("the queue never empties: {:?}", store.records.borrow());
+}
+
+/// The reviewer puts `state` on the row, `None` for taken back.
+fn decide(queue: &DecisionQueue, state: Option<TriageState>, now: &str) {
+    let rows: Vec<_> = state.into_iter().map(|s| ("a", s)).collect();
+    queue.want(&screen(&rows), now);
+}
+
+/// A row the Queue shows as undecided although it has a record: merged in Review, or put back after
+/// the engine threw it out.
+fn undecided_with_a_record() -> [DecisionState; 2] {
+    [
+        DecisionState::MergedInto("b".into()),
+        DecisionState::EngineRestored,
+    ]
+}
+
+/// The reviewer decides such a row, takes that back, twice, and decides again: the record under it
+/// is what each new decision is made over, so all of them are stored.
+#[test]
+fn a_decision_after_an_undo_is_stored_on_a_merged_and_on_a_restored_row() {
+    for earlier in undecided_with_a_record() {
+        let (queue, store) = (DecisionQueue::default(), Store::default());
+        store.record("a", earlier.clone(), "same cause");
+        assert!(read(&queue, &store).shown.is_empty(), "shown as undecided");
+        for state in [CONFIRMED, TriageState::TechDebt] {
+            decide(&queue, Some(state), NOW);
+            assert!(rounds(&queue, &store).is_empty(), "{earlier:?}");
+            decide(&queue, None, NOW);
+            assert!(rounds(&queue, &store).is_empty(), "{earlier:?}");
+            assert_eq!(store.holds("a").0, Some(earlier.clone()));
+        }
+        decide(&queue, Some(FALSE_POSITIVE), NOW);
+        assert!(rounds(&queue, &store).is_empty(), "{earlier:?}");
+        assert_eq!(store.holds("a"), (Some(DecisionState::FalsePositive), 4));
+        let seen: Vec<_> = store.posts.borrow().iter().map(seen_by).collect();
+        assert_eq!(seen, ["dec-1", "dec-1", "dec-1"]);
+    }
+}
+
+fn seen_by(post: &NewDecisionReq) -> String {
+    post.seen_decision.clone().expect("the post says")
+}
+
+/// The same after the store was read in between, or the app was closed: an undo takes back the
+/// reviewer's decision and leaves the merge or the restore.
+#[test]
+fn an_undo_after_a_read_leaves_the_merge_or_the_restore_under_it() {
+    for earlier in undecided_with_a_record() {
+        let (queue, store) = (DecisionQueue::default(), Store::default());
+        store.record("a", earlier.clone(), "same cause");
+        store.record("a", DecisionState::Confirmed, "");
+        assert_eq!(read(&queue, &store).shown, screen(&[("a", CONFIRMED)]));
+        decide(&queue, None, NOW);
+        assert!(rounds(&queue, &store).is_empty());
+        assert_eq!(store.holds("a").0, Some(earlier.clone()));
+        decide(&queue, Some(FALSE_POSITIVE), NOW);
+        assert!(rounds(&queue, &store).is_empty(), "{earlier:?}");
+        assert_eq!(store.holds("a").0, Some(DecisionState::FalsePositive));
+    }
+}
+
+// ── a lost answer ─────────────────────────────────────────────────────────────────────────
+
+const LATER: &str = "2026-12-22T09:01:00Z";
+
+/// The row is Confirmed, the store has it and its answer is lost.
+fn confirmed_with_the_answer_lost() -> (DecisionQueue, Store) {
+    let (queue, store) = (DecisionQueue::default(), Store::default());
+    read(&queue, &store);
+    decide(&queue, Some(CONFIRMED), NOW);
+    store.lose_the_next_answer();
+    assert!(send(&queue, &store).unreachable.is_some());
+    assert_eq!(store.holds("a"), (Some(DecisionState::Confirmed), 1));
+    (queue, store)
+}
+
+fn agree(queue: &DecisionQueue, store: &Store, state: Option<TriageState>) {
+    let rows: Vec<_> = state.into_iter().map(|s| ("a", s)).collect();
+    let known = queue.shows("a").map(|d| d.state);
+    assert_eq!(known, state, "the screen");
+    assert_eq!(read(queue, store).shown, screen(&rows), "the store");
+    assert!(queue.is_empty());
+}
+
+/// Nothing changed since: the store is read first and has it, so it is not sent again.
+#[test]
+fn a_decision_whose_answer_was_lost_is_found_in_the_store() {
+    let (queue, store) = confirmed_with_the_answer_lost();
+    assert!(!queue.is_empty(), "nobody knows yet");
+    assert!(rounds(&queue, &store).is_empty());
+    assert_eq!(store.posted(), ["a"]);
+    agree(&queue, &store, Some(CONFIRMED));
+}
+
+/// Taken back before anybody knew that the store has it.
+#[test]
+fn a_decision_whose_answer_was_lost_can_be_taken_back() {
+    let (queue, store) = confirmed_with_the_answer_lost();
+    decide(&queue, None, LATER);
+    assert!(!queue.is_empty(), "the store may hold it");
+    assert_eq!(queue.unsynced(&Shown::new()).len(), 1, "an export waits");
+    assert!(rounds(&queue, &store).is_empty());
+    assert_eq!(store.holds("a"), (None, 1));
+    agree(&queue, &store, None);
+}
+
+/// Another decision before anybody knew that the store has the first: it was made over that one.
+#[test]
+fn a_change_of_mind_after_a_lost_answer_is_stored() {
+    let (queue, store) = confirmed_with_the_answer_lost();
+    decide(&queue, Some(FALSE_POSITIVE), LATER);
+    assert!(rounds(&queue, &store).is_empty(), "nobody else decided");
+    assert_eq!(store.holds("a"), (Some(DecisionState::FalsePositive), 2));
+    agree(&queue, &store, Some(FALSE_POSITIVE));
+}
+
+/// The reviewer changes their mind while the read that follows the lost answer is out.
+#[test]
+fn a_change_of_mind_during_the_read_after_a_lost_answer_is_stored() {
+    for (mind, held) in [
+        (None, None),
+        (Some(FALSE_POSITIVE), Some(DecisionState::FalsePositive)),
+    ] {
+        let (queue, store) = confirmed_with_the_answer_lost();
+        let looks = Cell::new(0);
+        let rows: Vec<_> = mind.into_iter().map(|s| ("a", s)).collect();
+        let on_screen = || {
+            looks.set(looks.get() + 1);
+            if looks.get() == 1 {
+                return Some(screen(&[("a", CONFIRMED)]));
+            }
+            queue.want(&screen(&rows), LATER);
+            Some(screen(&rows))
+        };
+        let shown = done(queue.read(&store, &DraftQueue::default(), on_screen)).shown;
+        assert_eq!(shown, screen(&rows));
+        assert!(rounds(&queue, &store).is_empty(), "{mind:?}");
+        assert_eq!(store.holds("a").0, held);
+        agree(&queue, &store, mind);
+    }
+}
+
+/// The answer to an undo is lost and the row is decided again, the same way or another.
+#[test]
+fn a_decision_after_an_undo_whose_answer_was_lost_is_stored() {
+    for (again, held) in [
+        (CONFIRMED, DecisionState::Confirmed),
+        (FALSE_POSITIVE, DecisionState::FalsePositive),
+    ] {
+        let (queue, store) = (DecisionQueue::default(), Store::default());
+        store.record("a", DecisionState::Confirmed, "");
+        read(&queue, &store);
+        decide(&queue, None, NOW);
+        store.lose_the_next_answer();
+        assert!(send(&queue, &store).unreachable.is_some());
+        assert_eq!(store.holds("a"), (None, 1));
+
+        decide(&queue, Some(again), LATER);
+        assert!(rounds(&queue, &store).is_empty(), "{again:?}");
+        assert_eq!(store.holds("a"), (Some(held), 2));
+        agree(&queue, &store, Some(again));
+    }
+}
+
+/// One answer of a batch is lost: every row is stored once and none is reported.
+#[test]
+fn a_batch_with_one_lost_answer_stores_every_row_once() {
+    let (queue, store) = (DecisionQueue::default(), Store::default());
+    read(&queue, &store);
+    let rows = screen(&[("a", CONFIRMED), ("b", CONFIRMED), ("c", CONFIRMED)]);
+    queue.want(&rows, NOW);
+    store.holding.set(true);
+    let mut run = Box::pin(queue.send(&store, str::to_string));
+    assert!(step(&mut run).is_none());
+    store.holding.set(false);
+    store.lose_the_next_answer();
+    assert!(step(&mut run).expect("it ends").unreachable.is_some());
+    assert!(rounds(&queue, &store).is_empty());
+    assert_eq!(store.posted(), ["a", "b", "c"]);
+    assert_eq!(read(&queue, &store).shown, rows);
+    assert_eq!(store.records.borrow().len(), 3);
+}
+
+/// The row was decided elsewhere on top of the decision whose answer was lost: that one stands.
+#[test]
+fn a_newer_decision_over_one_whose_answer_was_lost_stands() {
+    for mind in [Some(CONFIRMED), Some(FALSE_POSITIVE), None] {
+        let (queue, store) = confirmed_with_the_answer_lost();
+        store.record("a", DecisionState::Ignored, "client accepts it");
+        decide(&queue, mind, LATER);
+        assert_eq!(rounds(&queue, &store), ["a"], "{mind:?}: said once");
+        assert_eq!(store.holds("a"), (Some(DecisionState::Ignored), 2));
+        assert_eq!(
+            read(&queue, &store).shown["a"].state,
+            TriageState::Ignored,
+            "{mind:?}"
+        );
+    }
+}
+
+/// The request arrives after the sender gave up and read the store.
+#[test]
+fn a_request_that_arrives_late_is_still_known_as_the_queues_own() {
+    for (mind, held) in [
+        (Some(CONFIRMED), (Some(DecisionState::Confirmed), 1)),
+        (
+            Some(FALSE_POSITIVE),
+            (Some(DecisionState::FalsePositive), 2),
+        ),
+        (None, (None, 1)),
+    ] {
+        let (queue, store) = (DecisionQueue::default(), Store::default());
+        read(&queue, &store);
+        decide(&queue, Some(CONFIRMED), NOW);
+        store.next.set(Fate::Late);
+        send(&queue, &store);
+        decide(&queue, mind, LATER);
+        assert!(read(&queue, &store).gave_way.is_empty());
+        store.land();
+        read(&queue, &store);
+        assert!(rounds(&queue, &store).is_empty(), "{mind:?}");
+        assert_eq!(store.holds("a"), held, "{mind:?}");
+        agree(&queue, &store, mind);
+    }
+}
+
+/// The same between the read and the next decision: the refusal is not taken for somebody else's.
+#[test]
+fn a_refusal_because_of_a_late_request_is_not_final() {
+    let (queue, store) = (DecisionQueue::default(), Store::default());
+    read(&queue, &store);
+    decide(&queue, Some(CONFIRMED), NOW);
+    store.next.set(Fate::Late);
+    send(&queue, &store);
+    decide(&queue, Some(FALSE_POSITIVE), LATER);
+    read(&queue, &store);
+    store.land();
+    assert!(rounds(&queue, &store).is_empty(), "nobody else decided");
+    assert_eq!(store.holds("a"), (Some(DecisionState::FalsePositive), 2));
+}
+
+/// The task that sent a decision is dropped with its answer on the way (the export's own run ends
+/// with its screen): the queue finds out what became of it.
+#[test]
+fn a_run_that_is_dropped_leaves_no_decision_unknown() {
+    let (queue, store) = (DecisionQueue::default(), Store::default());
+    read(&queue, &store);
+    decide(&queue, Some(CONFIRMED), NOW);
+    store.holding.set(true);
+    let mut run = Box::pin(queue.send(&store, str::to_string));
+    assert!(step(&mut run).is_none());
+    let sent = store.posts.borrow()[0].clone();
+    let _ = store.take(&sent);
+    drop(run);
+    store.holding.set(false);
+    decide(&queue, None, LATER);
+    assert!(rounds(&queue, &store).is_empty());
+    assert_eq!(store.holds("a"), (None, 1));
+}
+
+// ── a lost answer and a restart, or a second window ───────────────────────────────────────
+
+/// The app after a restart, or a second window: a new queue over the saved draft.
+fn opened_again(store: &Store, saved: &DraftQueue) -> DecisionQueue {
+    let queue = DecisionQueue::default();
+    done(queue.read(store, saved, || None));
+    queue
+}
+
+/// The app is closed after a lost answer, with the first decision, another one or none on the row.
+#[test]
+fn a_restart_after_a_lost_answer_keeps_the_last_word() {
+    for (mind, held) in [
+        (Some(CONFIRMED), (Some(DecisionState::Confirmed), 1)),
+        (
+            Some(FALSE_POSITIVE),
+            (Some(DecisionState::FalsePositive), 2),
+        ),
+        (None, (None, 1)),
+    ] {
+        let (queue, store) = confirmed_with_the_answer_lost();
+        decide(&queue, mind, LATER);
+        let rows: Vec<_> = mind.into_iter().map(|s| ("a", s)).collect();
+        let restarted = opened_again(&store, &queue.draft(&screen(&rows)));
+        assert!(rounds(&restarted, &store).is_empty(), "{mind:?}");
+        assert_eq!(store.holds("a"), held, "{mind:?}");
+        agree(&restarted, &store, mind);
+    }
+}
+
+/// The app is closed while the first decision is on its way and the reviewer has changed it: the
+/// draft that was saved then knows of the request.
+#[test]
+fn a_restart_during_a_request_keeps_the_last_word() {
+    for (mind, held) in [
+        (
+            Some(FALSE_POSITIVE),
+            (Some(DecisionState::FalsePositive), 2),
+        ),
+        (None, (None, 1)),
+    ] {
+        let (queue, store) = (DecisionQueue::default(), Store::default());
+        read(&queue, &store);
+        decide(&queue, Some(CONFIRMED), NOW);
+        store.holding.set(true);
+        let mut run = Box::pin(queue.send(&store, str::to_string));
+        assert!(step(&mut run).is_none());
+        decide(&queue, mind, LATER);
+        let rows: Vec<_> = mind.into_iter().map(|s| ("a", s)).collect();
+        let saved = queue.draft(&screen(&rows));
+        let sent = store.posts.borrow()[0].clone();
+        let _ = store.take(&sent);
+        store.holding.set(false);
+
+        let restarted = opened_again(&store, &saved);
+        assert!(rounds(&restarted, &store).is_empty(), "{mind:?}");
+        assert_eq!(store.holds("a"), held, "{mind:?}");
+        agree(&restarted, &store, mind);
+    }
+}
+
+/// A second window opens on the saved draft while the first waits: the decision is stored once and
+/// both show it.
+#[test]
+fn two_windows_with_the_same_waiting_decision_store_it_once() {
+    let (first, store) = confirmed_with_the_answer_lost();
+    let second = opened_again(&store, &first.draft(&screen(&[("a", CONFIRMED)])));
+    assert!(rounds(&second, &store).is_empty());
+    assert!(rounds(&first, &store).is_empty());
+    assert_eq!(store.records.borrow().len(), 1);
+    agree(&first, &store, Some(CONFIRMED));
+    agree(&second, &store, Some(CONFIRMED));
+}
+
+/// The second window decides over the decision the first got no answer for, or takes it back. That
+/// is the newer word: the first window says so and does not put its own back.
+#[test]
+fn the_other_windows_newer_word_stands_after_a_lost_answer() {
+    for (word, held) in [
+        (
+            Some(FALSE_POSITIVE),
+            (Some(DecisionState::FalsePositive), 2),
+        ),
+        (None, (None, 1)),
+    ] {
+        let (first, store) = confirmed_with_the_answer_lost();
+        let second = opened_again(&store, &DraftQueue::default());
+        decide(&second, word, LATER);
+        assert!(rounds(&second, &store).is_empty());
+        assert_eq!(rounds(&first, &store), ["a"], "{word:?}: said once");
+        assert_eq!(store.holds("a"), held, "{word:?}");
+        agree(&first, &store, word);
+    }
 }
