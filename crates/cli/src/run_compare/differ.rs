@@ -398,6 +398,56 @@ pub fn group(runs: &[LoadedRun], pairings: &[Paired]) -> Vec<BTreeMap<usize, usi
     groups
 }
 
+/// Every problem of `run` and of `others`, as the row of each of them that reports it. Which
+/// problems of the others `run` has is read from its own pairing with each of them and from nothing
+/// else: two runs that both share a problem with a third need not share it with each other. The
+/// problems of the others that `run` has no partner for are put together by the pairings of the
+/// others.
+pub fn beside(
+    runs: &[LoadedRun],
+    pairings: &[Paired],
+    run: usize,
+    others: &[usize],
+) -> Vec<BTreeMap<usize, usize>> {
+    // The shared problems of two runs, the row of `a` first.
+    let shared = |a: usize, b: usize| -> Vec<(usize, usize)> {
+        pairings
+            .iter()
+            .filter(|p| (p.first, p.second) == (a.min(b), a.max(b)))
+            .flat_map(|p| &p.shared)
+            .map(|&(i, j)| if a < b { (i, j) } else { (j, i) })
+            .collect()
+    };
+    let mut groups: Vec<BTreeMap<usize, usize>> = (0..runs[run].problems.len())
+        .map(|i| BTreeMap::from([(run, i)]))
+        .collect();
+    // For each problem of the others that `run` lacks, its group.
+    let mut lacked: HashMap<(usize, usize), usize> = HashMap::new();
+    for (n, &other) in others.iter().enumerate() {
+        let mut partnered = BTreeSet::new();
+        for (i, j) in shared(run, other) {
+            groups[i].insert(other, j);
+            partnered.insert(j);
+        }
+        for &earlier in &others[..n] {
+            for (i, j) in shared(earlier, other) {
+                let Some(&group) = lacked.get(&(earlier, i)) else {
+                    continue;
+                };
+                if !groups[group].contains_key(&other) && partnered.insert(j) {
+                    groups[group].insert(other, j);
+                    lacked.insert((other, j), group);
+                }
+            }
+        }
+        for j in (0..runs[other].problems.len()).filter(|j| !partnered.contains(j)) {
+            lacked.insert((other, j), groups.len());
+            groups.push(BTreeMap::from([(other, j)]));
+        }
+    }
+    groups
+}
+
 /// In how many of the runs each problem was found.
 pub fn presence(runs: &[LoadedRun], groups: &[BTreeMap<usize, usize>]) -> Vec<Presence> {
     let mut out: Vec<Presence> = groups

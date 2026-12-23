@@ -13,7 +13,7 @@ use camerata_server::onboard::Finding;
 use camerata_server::report_export::row_has_a_hold_of_its_own;
 use serde::Serialize;
 
-use super::differ::{major, place, severity_of, severity_order, Place};
+use super::differ::{beside, major, place, severity_of, severity_order, Paired, Place};
 use super::load::{LoadedRun, NotAssessedRow};
 use super::settings::differences;
 use super::CompareError;
@@ -139,11 +139,11 @@ fn refusal(runs: &[LoadedRun], baseline: usize) -> Option<String> {
     (!why.is_empty()).then(|| why.join("; "))
 }
 
-/// The first `baseline` runs and every later one in one table. `found` is every problem as the row
-/// of each run that reports it, from [`super::differ::group`].
+/// The first `baseline` runs and every later one in one table. Each row and each list counts from
+/// the pairings of its own runs ([`beside`]).
 pub fn table(
     runs: &[LoadedRun],
-    found: &[BTreeMap<usize, usize>],
+    pairings: &[Paired],
     baseline: usize,
 ) -> Result<Baseline, CompareError> {
     if let Some(why) = refusal(runs, baseline) {
@@ -151,17 +151,17 @@ pub fn table(
     }
     let without = |out: usize| -> Vec<usize> { (0..baseline).filter(|&o| o != out).collect() };
     let mut rows: Vec<Row> = (0..baseline)
-        .map(|run| row(runs, found, run, true, &without(run)))
+        .map(|run| row(runs, pairings, run, true, &without(run)))
         .collect();
     for run in baseline..runs.len() {
         // The last one out first, so the rows begin with run 1.
         let groups = (0..baseline).rev().map(without);
-        rows.extend(groups.map(|others| row(runs, found, run, false, &others)));
+        rows.extend(groups.map(|others| row(runs, pairings, run, false, &others)));
     }
     Ok(Baseline {
         rows,
         by_name: (0..runs.len())
-            .map(|run| by_name(runs, found, run, &without(run)))
+            .map(|run| by_name(runs, pairings, run, &without(run)))
             .collect(),
         note: NOTE,
     })
@@ -198,13 +198,13 @@ fn numbers(runs: &[LoadedRun], of: &[usize]) -> Vec<usize> {
 
 fn row(
     runs: &[LoadedRun],
-    found: &[BTreeMap<usize, usize>],
+    pairings: &[Paired],
     run: usize,
     in_baseline: bool,
     others: &[usize],
 ) -> Row {
     let (mut serious, mut all) = (Counted::default(), Counted::default());
-    for rows in found {
+    for rows in &beside(runs, pairings, run, others) {
         let problem = Beside::of(runs, rows, run, others);
         let (here, there) = (problem.here, &problem.there);
         let holds = problem.holds();
@@ -235,14 +235,9 @@ fn row(
     }
 }
 
-fn by_name(
-    runs: &[LoadedRun],
-    found: &[BTreeMap<usize, usize>],
-    run: usize,
-    others: &[usize],
-) -> ByName {
+fn by_name(runs: &[LoadedRun], pairings: &[Paired], run: usize, others: &[usize]) -> ByName {
     let rank = |f: &Finding| severity_order(&severity_of(f));
-    let mut problems: Vec<Named> = found
+    let mut problems: Vec<Named> = beside(runs, pairings, run, others)
         .iter()
         .filter_map(|rows| {
             let problem = Beside::of(runs, rows, run, others);

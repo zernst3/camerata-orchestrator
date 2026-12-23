@@ -9,6 +9,15 @@ use super::baseline::{Baseline, ByName, Counted, Named};
 use super::differ::{CountRow, PairComparison, Place, Presence, Shared};
 use super::{Comparison, RunFacts};
 
+/// A rule, or that a problem has none.
+fn rule(id: &str) -> &str {
+    if id.is_empty() {
+        "(no rule)"
+    } else {
+        id
+    }
+}
+
 /// The whole text of a comparison.
 pub fn text(c: &Comparison) -> String {
     let mut out = String::new();
@@ -94,6 +103,17 @@ fn facts(out: &mut String, run: &RunFacts) {
         run.build
     );
     let _ = writeln!(out, "    {}", run.models.join(", "));
+    if run.run > 1 {
+        let _ = if run.other_settings.is_empty() {
+            writeln!(out, "    the settings of run 1")
+        } else {
+            writeln!(
+                out,
+                "    other settings than run 1: {}",
+                run.other_settings.join(", ")
+            )
+        };
+    }
     let _ = writeln!(
         out,
         "    {}, {} not compared (conventions and rules not assessed)",
@@ -188,7 +208,7 @@ fn table(out: &mut String, title: &str, rows: &[CountRow], p: &PairComparison) {
     }
     let width = rows
         .iter()
-        .map(|r| r.key.len())
+        .map(|r| rule(&r.key).len())
         .chain([title.len()])
         .max()
         .unwrap_or(0);
@@ -203,7 +223,13 @@ fn table(out: &mut String, title: &str, rows: &[CountRow], p: &PairComparison) {
         let _ = writeln!(
             out,
             "  {:width$}  {:>5} {:>6} {:>7} {:>7} {:>9} {:>5}",
-            r.key, c.same, c.moved, c.only_first, c.only_second, c.severity_differs, c.held_differs
+            rule(&r.key),
+            c.same,
+            c.moved,
+            c.only_first,
+            c.only_second,
+            c.severity_differs,
+            c.held_differs
         );
     }
 }
@@ -297,7 +323,9 @@ fn baseline(out: &mut String, b: &Baseline) {
          against report; the next four count of these.\n  lacks: not in the run. side: all of them \
          rate it critical or high and the run lower, or the reverse. holds: held for review by the \
          run. any: at least one of the three, counted once.\n  only it: the run reports it and \
-         none of them does.\n",
+         none of them does.\n  critical and high: under reports \
+         and only it those the run rates so, under the others those at least one of the runs it is \
+         measured against rates so.\n",
     );
     out.push_str(
         "\nCritical and high problems by name: rated so by at least one other run of the baseline, \
@@ -365,6 +393,11 @@ fn line(p: &Place) -> String {
         .unwrap_or_default();
     format!(
         "{}/{}:{} {}{counted} [{}, {}]",
-        p.repo, p.path, p.line, p.rule, p.severity, p.tier
+        p.repo,
+        p.path,
+        p.line,
+        rule(&p.rule),
+        p.severity,
+        p.tier
     )
 }

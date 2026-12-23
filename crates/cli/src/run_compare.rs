@@ -115,6 +115,9 @@ pub struct RunFacts {
     pub models: Vec<String>,
     /// The Camerata build that made the run.
     pub build: String,
+    /// Every setting in which it differs from the first run, or that one of the two does not record:
+    /// see [`settings::differences`].
+    pub other_settings: Vec<String>,
     /// The rows that report a problem.
     pub problems: usize,
     /// The other rows (a convention, no convention, a rule not assessed), which are not compared.
@@ -185,14 +188,13 @@ pub fn compare_loaded(
         .map(|p| differ::compare_pair(runs, p))
         .collect();
     let deterministic_differences = differ::deterministic_differences(runs);
-    let groups = differ::group(runs, &pairings);
     let presence = if runs.len() > 2 {
-        differ::presence(runs, &groups)
+        differ::presence(runs, &differ::group(runs, &pairings))
     } else {
         Vec::new()
     };
     let baseline = baseline
-        .map(|b| baseline::table(runs, &groups, b))
+        .map(|b| baseline::table(runs, &pairings, b))
         .transpose()?;
     let exit_code = if deterministic_differences.iter().any(|d| d.one_build) {
         EXIT_DIFFERS
@@ -200,7 +202,7 @@ pub fn compare_loaded(
         EXIT_COMPARED
     };
     Ok(Comparison {
-        runs: runs.iter().map(LoadedRun::facts).collect(),
+        runs: runs.iter().map(|r| r.facts(&runs[0])).collect(),
         deterministic_equal: deterministic_differences.is_empty(),
         deterministic_differences,
         pairs,

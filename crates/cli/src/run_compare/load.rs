@@ -15,6 +15,7 @@ use crate::arch_proof::rows::{run_from_path, RunInput};
 use crate::arch_proof::ProofError;
 use crate::repeatability_cmd::FINDING_NEUTRAL_PASSES;
 
+use super::settings::differences;
 use super::{CompareError, RunFacts};
 
 /// A run as it is compared.
@@ -261,8 +262,8 @@ impl LoadedRun {
         lines
     }
 
-    /// The run as the result shows it.
-    pub fn facts(&self) -> RunFacts {
+    /// The run as the result shows it, with what its settings differ in from the `first` run.
+    pub fn facts(&self, first: &LoadedRun) -> RunFacts {
         let m = &self.record.models;
         let mut models = Vec::new();
         let mut stage = |name: &str, model: &str| {
@@ -285,6 +286,11 @@ impl LoadedRun {
             backend: m.backend.clone(),
             models,
             build: build_of(&self.report),
+            other_settings: if self.number == first.number {
+                Vec::new()
+            } else {
+                differences(first, self)
+            },
             problems: self.problems.len(),
             other_rows: self.report.findings.len() - self.problems.len(),
             not_assessed: {

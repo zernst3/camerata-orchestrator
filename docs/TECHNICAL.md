@@ -5414,8 +5414,9 @@ another rule library; another rule selection or other rule texts. What a run
 does not record counts as different. A run is unfinished when it is still
 running, its AI review did not run, a repository was not inspected, a spend
 limit or an outage stopped it, or a part of its plan never ran. A run whose
-export alone was held for decisions is finished. Another model or another
-backend is allowed and shown.
+export alone was held for decisions is finished. Other settings, for example
+another model or backend, are allowed. Each run after the first names every setting
+in which it differs from run 1, or that one of the two does not record.
 
 **Above the numbers** stand the parts that failed, the rules not assessed and
 the files whose problems came from an earlier inspection (the result cache).
@@ -5443,8 +5444,9 @@ is measured against all runs of the baseline but one, the *others*. A run of the
 baseline leaves itself out, and a further run gets one row for each group that
 leaves one out: with a baseline of A and B, one row against A and one against B,
 as A and B stand against each other. So like stands beside like, and one sees
-whether a run stands out from the equal ones. Critical and high stand apart from
-all severities:
+whether a run stands out from the equal ones. A row counts from the pairings of
+its own runs and from nothing else, so with two baseline runs it says what the
+section of that pair says. Critical and high stand apart from all severities:
 
 | Column | Counts |
 |---|---|

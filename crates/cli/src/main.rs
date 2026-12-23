@@ -765,18 +765,18 @@ enum RunAction {
     /// problems both runs found, which moved and which only one found, by rule, severity and tier.
     /// Makes no model call and changes no run. Refused with the reason when the runs read another
     /// commit, used another rule library or other rules, when one did not finish and when one is
-    /// given twice. Another model or backend is allowed and shown.
-    /// Exit code: 0 compared (with `--baseline`: within it), 1 outside the baseline or the
-    /// deterministic tier differs, 2 could not compare.
+    /// given twice. Other settings, for example another model or backend, are allowed and shown.
+    /// Exit code: 0 compared, 1 the deterministic checks differ between two runs of one build,
+    /// 2 could not compare, or the runs of `--baseline` are none.
     Compare {
         /// The runs: each a state folder, a run folder, a `report.json`, a package with its saved
         /// run beside it, or a saved run's id.
         #[arg(value_name = "RUN", required_unless_present = "baseline")]
         runs: Vec<String>,
         /// Two or more runs with equal settings, given after the other RUNs. Every run then stands
-        /// in one table on one measure: of the problems the baseline runs share, how many it lacks,
-        /// rates on the other side of critical and high, or holds, with the critical and high ones
-        /// by name. This is a count, not a verdict.
+        /// in one table, each row measured against all baseline runs but one: how many of their
+        /// problems it lacks, rates on the other side of critical and high, or holds, with the
+        /// critical and high ones by name. This is a count, not a verdict.
         #[arg(long, num_args = 2.., value_names = ["A", "B"])]
         baseline: Vec<String>,
         /// Print the result as JSON instead of text.

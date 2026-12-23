@@ -574,3 +574,103 @@ fn a_baseline_may_have_more_than_two_runs() {
     let done = compare_loaded(&loaded(&runs), Some(3));
     refused(&done, &["runs 1 and 3 are no baseline", "audit model"]);
 }
+
+#[test]
+fn a_row_of_two_baseline_runs_equals_the_pair_section() {
+    // One problem with other quoted code in each run: lines 10 and 14 pair, and 14 and 18, but not
+    // 10 and 18. So what one run shares with the first says nothing about the second.
+    for lines in [[10, 18, 14], [14, 10, 18], [10, 14, 18], [18, 10, 14]] {
+        let [a, b, c] = [("run-a", 0), ("run-b", 1), ("run-c", 2)].map(|(id, n)| {
+            let code = format!("code{n}();");
+            run(
+                id,
+                vec![ai("ACME-ONE-1", "a.ts", lines[n], "critical", &code)],
+            )
+        });
+        let done = accepted(beside(a, b, c));
+        let (rows, of) = table(&done);
+        for (row, (run, others)) in rows.iter().zip(&of) {
+            let (run, other) = (*run as usize, others[0] as usize);
+            let pair = done
+                .pairs
+                .iter()
+                .find(|p| (p.first, p.second) == (run.min(other), run.max(other)))
+                .expect("the pair");
+            let (only_it, lacks) = if run < other {
+                (pair.counts.only_first, pair.counts.only_second)
+            } else {
+                (pair.counts.only_second, pair.counts.only_first)
+            };
+            let [_, _, row_lacks, _, _, _, row_only] = counts(row, "all_severities");
+            assert_eq!(
+                (row_lacks as usize, row_only as usize),
+                (lacks, only_it),
+                "run {run} against {other} at {lines:?}"
+            );
+        }
+        // The list by name says of the third run what its own two pairs say.
+        let lacks: Vec<usize> = done.pairs[1..]
+            .iter()
+            .filter(|p| p.counts.only_first == 1)
+            .map(|p| p.first)
+            .collect();
+        let v = serde_json::to_value(&done).unwrap();
+        let named = v["baseline"]["by_name"][2]["problems"].as_array().unwrap();
+        let named: Vec<&Value> = named.iter().map(|n| &n["reported_by"]).collect();
+        let expected: Vec<Value> = lacks.iter().map(|n| json!([n])).collect();
+        assert_eq!(named, expected.iter().collect::<Vec<_>>(), "at {lines:?}");
+    }
+}
+
+#[test]
+fn only_it_counts_no_problem_that_some_of_the_others_have() {
+    let with = |id: &str, own: &[usize]| {
+        let shared = ten(id, &[], |_, _| {});
+        let mut r = shared;
+        for n in own {
+            let row = ai(
+                "ACME-ONE-1",
+                "own.ts",
+                10 * n + 1,
+                "high",
+                &format!("own{n}();"),
+            );
+            r.report["findings"].as_array_mut().unwrap().push(row);
+        }
+        r
+    };
+    // 1 is in runs 1 and 2, 2 in run 1 alone, 3 in runs 1 and 4, 4 in run 4 alone.
+    let runs = [
+        with("run-a", &[1, 2, 3]),
+        with("run-b", &[1]),
+        with("run-c", &[]),
+        with("run-d", &[3, 4]),
+    ];
+    let done = compare_loaded(&loaded(&runs), Some(3)).unwrap();
+    let (rows, of) = table(&done);
+    let only: Vec<(u64, Vec<u64>, u64)> = rows
+        .iter()
+        .zip(of)
+        .map(|(row, (run, others))| (run, others, counts(row, "critical_and_high")[6]))
+        .collect();
+    assert_eq!(
+        only,
+        [
+            (1, vec![2, 3], 2),
+            (2, vec![1, 3], 0),
+            (3, vec![1, 2], 0),
+            (4, vec![1, 2], 1),
+            (4, vec![1, 3], 1),
+            (4, vec![2, 3], 2),
+        ]
+    );
+}
+
+#[test]
+fn how_the_critical_and_high_columns_count_is_said() {
+    let said = text(&beside_two());
+    assert!(
+        said.contains("critical and high: under reports and only it those the run rates so"),
+        "{said}"
+    );
+}
