@@ -2,10 +2,12 @@
 
 use tree_sitter::Node;
 
-use super::super::{collect, last_part, named_children, Fit};
+use super::super::{collect, last_part, named_children, words, Fit};
 use super::{Scope, DEPTH};
 
 const TAG_OPEN: &str = "what the template tag does with its values is not shown";
+const MAY_BE_RAW: &str =
+    "the tag binds its values, but one of them comes from code that is not shown and may be raw text";
 
 /// What a template tag does with its values.
 enum Tag {
@@ -57,12 +59,125 @@ impl<'a> Scope<'a, '_> {
             }
             Tag::Binds => {}
         }
-        // The tag binds a value. A raw piece inside it is text again.
-        let raw: Vec<Node> = pieces
+        // The tag binds a value. A raw piece inside it is text again, and such a piece can come
+        // behind any name: only values that are shown to be none are left out.
+        let open: Vec<Node> = pieces
             .iter()
-            .flat_map(|p| self.raw_parts(*p, DEPTH))
+            .copied()
+            .filter(|p| !self.is_bound(*p, DEPTH))
             .collect();
-        self.heaviest_piece(built, &raw)
+        if open.is_empty() {
+            Fit::Correct("the tag hands every value to the database apart from the text")
+        } else if self.makes_raw_text() {
+            self.heaviest_piece(built, &open)
+        } else {
+            Fit::Unclear(MAY_BE_RAW)
+        }
+    }
+
+    /// Whether `node` is a value that a binding tag can only bind: a fixed one, a field of a
+    /// request (what came over the network is never the library's own object), a date, or what
+    /// the language's own functions make of anything.
+    fn is_bound(&self, node: Node<'a>, depth: usize) -> bool {
+        const TEXT_OR_NUMBER: &[&str] = &[
+            "String",
+            "Number",
+            "Boolean",
+            "BigInt",
+            "parseInt",
+            "parseFloat",
+            "JSON.stringify",
+            "Date.now",
+        ];
+        if depth == 0 {
+            return false;
+        }
+        if self.is_safe(node, depth) {
+            return true;
+        }
+        let part = |field: &str| {
+            node.child_by_field_name(field)
+                .is_some_and(|n| self.is_bound(n, depth))
+        };
+        match node.kind() {
+            "template_string" => node.parent().is_some_and(|p| p.kind() != "call_expression"),
+            "parenthesized_expression" | "as_expression" | "non_null_expression" => {
+                node.named_child(0).is_some_and(|n| self.is_bound(n, depth))
+            }
+            "ternary_expression" => part("consequence") && part("alternative"),
+            "binary_expression" => match self.field(node, "operator") {
+                "??" | "||" | "&&" => part("left") && part("right"),
+                // The grammar reads `sql<User>\`...\`` as `<` and `>`.
+                operator => !matches!(operator, "<" | ">"),
+            },
+            "member_expression" | "subscript_expression" => self.is_from_request(node),
+            "await_expression" => node.named_child(0).is_some_and(|n| self.is_from_request(n)),
+            "identifier" => self
+                .values_of(self.file.text(node))
+                .is_some_and(|v| !v.is_empty() && v.iter().all(|n| self.is_bound(*n, depth - 1))),
+            "call_expression" => {
+                let function = self.field(node, "function");
+                function.ends_with(".searchParams.get")
+                    || TEXT_OR_NUMBER.contains(&function)
+                        && !self.is_declared_here(function.split('.').next().unwrap_or(function))
+            }
+            "new_expression" => {
+                self.field(node, "constructor") == "Date" && !self.is_declared_here("Date")
+            }
+            _ => false,
+        }
+    }
+
+    /// `req.query.id`, `request.body`, `request.json()`: what a request carried. A field that the
+    /// app's own code hangs on the request (`req.order`) can be anything.
+    fn is_from_request(&self, node: Node<'a>) -> bool {
+        const CARRIED: &[&str] = &[
+            "body", "cookies", "formData", "headers", "json", "params", "query", "text",
+        ];
+        let mut root = node;
+        let mut first = node;
+        while let Some(holder) = root
+            .child_by_field_name("object")
+            .or_else(|| root.child_by_field_name("function"))
+        {
+            if root.kind() != "call_expression" {
+                first = root;
+            } else if !self.call_values(root).is_empty() {
+                return false;
+            }
+            root = holder;
+        }
+        root.kind() == "identifier"
+            && matches!(self.file.text(root), "req" | "request")
+            && CARRIED.contains(&self.field(first, "property"))
+            && !self.is_written_anywhere(self.file.text(root))
+    }
+
+    /// Whether the file names a function that puts text into a statement as it is
+    /// (`sql.raw`, `Prisma.raw`, `sql.unsafe`, `sql.lit`), under whatever name it calls it.
+    fn makes_raw_text(&self) -> bool {
+        !collect(self.root, &|n| {
+            if !matches!(
+                n.kind(),
+                "identifier"
+                    | "property_identifier"
+                    | "shorthand_property_identifier"
+                    | "shorthand_property_identifier_pattern"
+                    | "string_fragment"
+            ) {
+                return false;
+            }
+            let name = self.file.text(n);
+            let lower = name.to_ascii_lowercase();
+            // Prisma's own tags bind.
+            !matches!(name, "$queryRaw" | "$executeRaw")
+                && words(&lower).len() == 1
+                && (["raw", "unsafe", "dangerous"]
+                    .iter()
+                    .any(|w| lower.contains(w))
+                    || matches!(lower.as_str(), "lit" | "literal"))
+        })
+        .is_empty()
     }
 
     fn tag_kind(&self, tag: Node<'a>, text: &str) -> Tag {
@@ -125,7 +240,6 @@ impl<'a> Scope<'a, '_> {
             "@vercel/postgres",
             "@neondatabase/serverless",
             "sql-template-tag",
-            "sql-template-strings",
             "@prisma/client",
             "bun",
         ];
@@ -160,27 +274,5 @@ impl<'a> Scope<'a, '_> {
                 && p.child_by_field_name("alias").is_some()
                 && p.child_by_field_name("name").map(|n| n.id()) == Some(name.id())
         })
-    }
-
-    /// The arguments of `sql.raw(...)`, `sql.lit(...)` and the like in a piece, also behind a
-    /// name of the file.
-    fn raw_parts(&self, piece: Node<'a>, depth: usize) -> Vec<Node<'a>> {
-        let mut parts: Vec<Node<'a>> = collect(piece, &|n| n.kind() == "call_expression")
-            .into_iter()
-            .filter(|call| {
-                let name = last_part(self.field(*call, "function")).to_ascii_lowercase();
-                ["raw", "unsafe", "dangerous"]
-                    .iter()
-                    .any(|w| name.contains(w))
-                    || matches!(name.as_str(), "lit" | "literal")
-            })
-            .flat_map(|call| self.call_values(call))
-            .collect();
-        if piece.kind() == "identifier" && depth > 0 {
-            for value in self.values_of(self.file.text(piece)).unwrap_or_default() {
-                parts.extend(self.raw_parts(value, depth - 1));
-            }
-        }
-        parts
     }
 }

@@ -1,6 +1,6 @@
 //! `.env` files against the text of SEC-NO-SECRET-FILE-1: each setting is judged by its value.
 
-use super::secret_names::{is_public_by_design, is_reference, looks_issued};
+use super::secret_names::{is_public_by_design, is_public_page, is_reference, looks_issued};
 use super::{words, Fit};
 
 /// The settings of an `.env` file, and whether every line was understood. A value in quotes may
@@ -11,7 +11,15 @@ fn env_settings(source: &str) -> (Vec<(String, String)>, bool) {
     let mut lines = source.lines();
     while let Some(line) = lines.next() {
         let line = line.trim();
-        if line.is_empty() || line.starts_with('#') {
+        // A setting that is written off with `#` is still in the file.
+        let line = match line.strip_prefix('#') {
+            Some(said) => match said.trim().split_once('=') {
+                Some((name, _)) if is_setting_name(name) => said.trim(),
+                _ => continue,
+            },
+            None => line,
+        };
+        if line.is_empty() {
             continue;
         }
         let entry = line.strip_prefix("export ").unwrap_or(line).split_once('=');
@@ -42,6 +50,14 @@ fn env_settings(source: &str) -> (Vec<(String, String)>, bool) {
         settings.push((name.trim().to_string(), value));
     }
     (settings, whole)
+}
+
+/// `DB_PASSWORD`, `NEXT_PUBLIC_URL`.
+fn is_setting_name(name: &str) -> bool {
+    name.starts_with(|c: char| c.is_ascii_uppercase())
+        && name
+            .chars()
+            .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_')
 }
 
 pub(super) fn env_file(source: &str) -> Fit {
@@ -90,7 +106,9 @@ const SECRET_STARTS: &[&str] = &[
 
 const VALUE_PUBLIC: &str = "the value is made to be public";
 
-/// One setting. The value decides; the name only says what a value without a mark is.
+/// One setting. It is harmless only in a shape that is known whole: an empty, public, encrypted
+/// or referenced value, a blank to fill in, a switch, an address that is only a host, or a plain
+/// value under a name whose last word says what it is.
 fn env_entry(name: &str, value: &str) -> Fit {
     let upper = name.to_ascii_uppercase();
     if value.is_empty()
@@ -109,24 +127,11 @@ fn env_entry(name: &str, value: &str) -> Fit {
     if is_public_by_design(value) {
         return Fit::Correct(VALUE_PUBLIC);
     }
+    if holds_a_login(value) {
+        return Fit::Fault;
+    }
     if value.contains("://") {
         return Fit::heaviest(value.split(',').map(address)).unwrap_or(Fit::Fault);
-    }
-    // `Server=...;Password=...`
-    let has_login = value
-        .split(';')
-        .filter_map(|p| p.split_once('='))
-        .any(|(k, v)| {
-            let key = k.to_ascii_lowercase();
-            ["password", "pwd", "secret", "accountkey", "accesskey"]
-                .iter()
-                .any(|w| key.contains(w))
-                && !v.is_empty()
-                && !is_reference(v)
-                && !is_placeholder(v)
-        });
-    if has_login {
-        return Fit::Fault;
     }
     if value.starts_with("eyJ") {
         return if has_public_role(value) {
@@ -135,20 +140,53 @@ fn env_entry(name: &str, value: &str) -> Fit {
             Fit::Fault
         };
     }
-    let plain = is_plain_setting(value);
-    if !names_a_secret(&upper) {
-        return if plain {
-            Fit::Correct("the setting is a plain word, name or number")
-        } else {
-            Fit::Unclear("a value under a name that says nothing about it")
-        };
-    }
     if matches!(
         value.to_ascii_lowercase().as_str(),
         "true" | "false" | "on" | "off" | "yes" | "no"
     ) {
         return Fit::Correct("the value is a switch");
     }
+    if value.strip_prefix('$').is_some_and(|name| {
+        name.contains('_') && name.chars().all(|c| c.is_ascii_uppercase() || c == '_')
+    }) {
+        return Fit::Unclear("a variable by its look; whether anything fills it is not shown");
+    }
+    let is_number = value.chars().all(|c| c.is_ascii_digit());
+    let says_what = upper
+        .rsplit('_')
+        .next()
+        .is_some_and(|last| SAYS_WHAT.contains(&last));
+    match (names_a_secret(&upper), says_what) {
+        (true, true) if is_number => Fit::Correct("the setting is a limit or a number"),
+        (true, true) if is_plain_setting(value) => {
+            Fit::Unclear("a plain value under a name that also speaks of a secret")
+        }
+        (true, _) => secret_by_name(&upper, value),
+        (false, true) if is_plain_setting(value) => {
+            Fit::Correct("the setting is a plain word, name or number")
+        }
+        (false, _) if is_phrase(value) => Fit::Fault,
+        (false, _) => Fit::Unclear("a value under a name that says nothing about it"),
+    }
+}
+
+/// Last words of a name that say what the value is.
+const SAYS_WHAT: &[&str] = &[
+    "AGE", "BUCKET", "COUNT", "DEBUG", "DOMAIN", "ENABLED", "ENV", "EXPIRY", "HOST", "HOSTNAME",
+    "LANG", "LENGTH", "LEVEL", "LIMIT", "LOCALE", "MODE", "NAME", "PORT", "PROJECT", "PROVIDER",
+    "REGION", "ROUNDS", "SIZE", "TIMEOUT", "TTL", "TZ", "VERSION",
+];
+
+/// Words that were chosen (`keyboard-cat`, `hunter2`) and not one plain word (`dark`), a number or
+/// a long code: the way a password looks that nobody named one.
+fn is_phrase(value: &str) -> bool {
+    let has_digit = value.contains(|c: char| c.is_ascii_digit());
+    let has_letter = value.contains(char::is_alphabetic);
+    is_plain_setting(value) && has_letter && (words(value).len() > 1 || has_digit)
+}
+
+/// A value under a name that speaks of a secret.
+fn secret_by_name(upper: &str, value: &str) -> Fit {
     let says_secret = ["SECRET", "PASS", "PRIVATE", "GEMINI", "GENAI", "OPENAI"]
         .iter()
         .any(|w| upper.contains(w));
@@ -169,28 +207,39 @@ fn env_entry(name: &str, value: &str) -> Fit {
     {
         return Fit::Unclear("the name says that the value is public; the value does not show it");
     }
+    if !says_secret && upper.ends_with("_ID") {
+        return Fit::Unclear("an id by its name; what the value opens is not shown");
+    }
     if is_for_development(value) {
         return Fit::Unclear("a value for development; whether it opens anything is not shown");
     }
     Fit::Fault
 }
 
-/// An address by itself: a login in it, before the host or in its query, is a secret.
+/// `...;Password=...`, `?pass=...`, `user=app password=...`: a filled field with the name of a
+/// secret anywhere in the value.
+fn holds_a_login(value: &str) -> bool {
+    value
+        .split(|c: char| c.is_whitespace() || matches!(c, ';' | '&' | '?' | ',' | '{'))
+        .filter_map(|part| part.split_once('='))
+        .any(|(name, given)| {
+            let name = name.to_ascii_lowercase();
+            ["pass", "pwd", "secret", "key", "token", "sig"]
+                .iter()
+                .any(|w| name.contains(w))
+                && !given.is_empty()
+                && !is_reference(given)
+                && !is_placeholder(given)
+        })
+}
+
+/// An address by itself. Only one that is no more than a host is harmless.
 fn address(value: &str) -> Fit {
-    const WITH_LOGIN: Fit = Fit::Fault;
-    let Some((scheme, rest)) = value.trim().split_once("://") else {
+    let value = value.trim();
+    let Some((scheme, rest)) = value.split_once("://") else {
         return Fit::Unclear("a value beside an address");
     };
-    let (front, query) = rest.split_once('?').unwrap_or((rest, ""));
-    for (name, given) in query.split('&').filter_map(|p| p.split_once('=')) {
-        let name = name.to_ascii_lowercase();
-        let secret = ["pass", "pwd", "token", "key", "secret", "sig"]
-            .iter()
-            .any(|w| name.contains(w));
-        if secret && !given.is_empty() && !is_reference(given) && !is_placeholder(given) {
-            return WITH_LOGIN;
-        }
-    }
+    let front = rest.split('?').next().unwrap_or("");
     // A database's password may hold a slash; behind the host of a web address `@` is a path.
     let web = scheme.starts_with("http") || scheme.starts_with("ws");
     let authority = if web {
@@ -199,31 +248,33 @@ fn address(value: &str) -> Fit {
         front
     };
     let Some((login, host)) = authority.rsplit_once('@') else {
-        let path = front.split_once('/').map_or("", |(_, p)| p);
-        return if looks_issued(path) || looks_issued(query) {
-            Fit::Unclear("a long code in an address; what it opens is not shown")
+        return if is_public_page(value) {
+            Fit::Correct("the address is only a host")
         } else {
-            Fit::Correct("the address holds no login")
+            Fit::Unclear("an address with more than a host; what it opens is not shown")
         };
     };
-    let Some((_, password)) = login.split_once(':') else {
+    let Some((user, password)) = login.split_once(':') else {
         return if looks_issued(login) {
-            WITH_LOGIN
+            Fit::Fault
         } else {
-            Fit::Correct("the address holds a name and no password")
+            Fit::Unclear("a name in an address; whether it is a key is not shown")
         };
     };
     let machine = host.split(['/', ':']).next().unwrap_or(host);
-    if password.is_empty()
-        || is_reference(password)
-        || is_placeholder(password)
-        || matches!(machine, "localhost" | "127.0.0.1" | "host.docker.internal")
-    {
-        Fit::Correct("the login is for the own machine or a placeholder")
-    } else if !machine.contains('.') {
-        Fit::Unclear("a login of another container; whether it runs only on the developer's machine is not shown")
+    let own = matches!(machine, "localhost" | "127.0.0.1" | "host.docker.internal");
+    if password.is_empty() || is_reference(password) || is_placeholder(password) {
+        Fit::Correct("the login is a placeholder")
+    } else if looks_issued(password) || (!own && machine.contains('.')) {
+        Fit::Fault
+    } else if own && (password == user || is_for_development(password)) {
+        Fit::Correct("the login is the usual one of a database on the own machine")
+    } else if own {
+        Fit::Unclear(
+            "a login for the own machine by its address; where a tunnel leads is not shown",
+        )
     } else {
-        WITH_LOGIN
+        Fit::Unclear("a login of another container; whether it runs only on the developer's machine is not shown")
     }
 }
 
@@ -268,7 +319,7 @@ fn is_for_development(value: &str) -> bool {
     let lower = value.to_ascii_lowercase();
     matches!(
         lower.as_str(),
-        "postgres" | "root" | "password" | "test" | "dev" | "local"
+        "postgres" | "root" | "password" | "test" | "dev" | "local" | "example" | "dummy"
     ) || (!lower.contains(|c: char| c.is_ascii_digit())
         && ["changeme", "change-me", "change_me"]
             .iter()
@@ -276,34 +327,7 @@ fn is_for_development(value: &str) -> bool {
 }
 
 fn names_a_secret(upper: &str) -> bool {
-    // `PASSWORD_MIN_LENGTH`, `TOKEN_TTL` and `API_KEY_HEADER` are settings.
-    const SETTINGS: &[&str] = &[
-        "_LENGTH",
-        "_TTL",
-        "_HEADER",
-        "_NAME",
-        "_EXPIRY",
-        "_EXPIRES",
-        "_EXPIRES_IN",
-        "_ENABLED",
-        "_LIMIT",
-        "_COUNT",
-        "_TYPE",
-        "_ALGORITHM",
-        "_AGE",
-        "_ROUNDS",
-        "_ID",
-        "_PROVIDER",
-        "_MODE",
-        "_METHOD",
-        "_HOST",
-        "_PORT",
-        "_DOMAIN",
-        "_REGION",
-        "_AUDIENCE",
-        "_ISSUER",
-    ];
-    ([
+    [
         "SECRET",
         "PASS",
         "TOKEN",
@@ -327,42 +351,41 @@ fn names_a_secret(upper: &str) -> bool {
                 w,
                 "PW" | "PIN" | "OTP" | "SEED" | "MNEMONIC" | "PHRASE" | "CREDS"
             )
-        }))
-        && !SETTINGS.iter().any(|s| upper.ends_with(s))
+        })
 }
 
-/// A blank to fill in: the whole value says so, and no part of it could be the real one.
+/// A blank to fill in: `your-api-key-here`, `<token>`, `sk_live_...`, `****`. Every word of it is
+/// one that names what belongs there; `your-company-rocks` could be the real one.
 pub(super) fn is_placeholder(value: &str) -> bool {
+    const BLANK_WORDS: &[&str] = &[
+        "your", "my", "the", "a", "insert", "enter", "replace", "with", "me", "here", "api",
+        "access", "app", "auth", "client", "service", "role", "jwt", "db", "database", "project",
+        "key", "token", "secret", "password", "id", "url", "name", "user", "username", "value",
+    ];
     let lower = value.to_ascii_lowercase();
-    let wordy = lower
-        .chars()
-        .all(|c| c.is_ascii_alphabetic() || matches!(c, '-' | '_' | ' '));
-    let framed = |open: char, close: char| {
-        lower
-            .strip_prefix(open)
-            .and_then(|v| v.strip_suffix(close))
-            .is_some_and(|inside| !inside.contains(['$', '{']) && !looks_issued(inside))
+    let is_blank = |text: &str| {
+        text.chars()
+            .all(|c| c.is_ascii_alphabetic() || matches!(c, '-' | '_' | ' '))
+            && !words(text).is_empty()
+            && text
+                .split(['-', '_', ' '])
+                .all(|w| BLANK_WORDS.contains(&w))
     };
-    framed('<', '>')
-        || framed('[', ']')
-        || lower
-            .strip_suffix("...")
-            .is_some_and(|start| start.len() <= 12)
+    let framed = [('<', '>'), ('[', ']')].iter().any(|(open, close)| {
+        lower
+            .strip_prefix(*open)
+            .and_then(|v| v.strip_suffix(*close))
+            .is_some_and(is_blank)
+    });
+    let starts = ["your", "insert", "enter", "replace"]
+        .iter()
+        .any(|w| lower.starts_with(w))
+        && lower.contains(['-', '_', ' ']);
+    framed
+        || (starts && is_blank(&lower))
+        || lower.strip_suffix("...").is_some_and(|start| {
+            start.is_empty() || start.len() <= 12 && start.ends_with(['_', '-'])
+        })
         || (lower.len() >= 3 && lower.chars().all(|c| matches!(c, 'x' | '*' | '-' | '.')))
-        || (wordy
-            && [
-                "your-",
-                "your_",
-                "your ",
-                "replace-me",
-                "replace_me",
-                "replace_with",
-                "insert-",
-            ]
-            .iter()
-            .any(|w| lower.starts_with(w) || lower.contains(&format!("-{w}"))))
-        || matches!(
-            lower.as_str(),
-            "your" | "example" | "placeholder" | "dummy" | "todo" | "none" | "null"
-        )
+        || matches!(lower.as_str(), "placeholder" | "todo" | "none" | "null")
 }

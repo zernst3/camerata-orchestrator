@@ -89,10 +89,9 @@ fn a_hash_or_an_open_file_is_judged_by_what_it_is_for() {
     assert!(is_unclear(hash(
         "etag = hashlib.md5(body).hexdigest()  # <-"
     )));
-    assert!(matches!(
-        hash("h = hashlib.md5(b, usedforsecurity=False)  # <-"),
-        Fit::Correct(_)
-    ));
+    assert!(is_unclear(hash(
+        "h = hashlib.md5(b, usedforsecurity=False)  # <-"
+    )));
     assert_eq!(
         hash("h = hashlib.sha1(password.encode()).hexdigest()  # <-"),
         Fit::Fault
@@ -118,14 +117,12 @@ fn a_log_line_about_a_secret_is_not_the_secret() {
     let js = |code: &str| sg("src/a.ts", "taint-log-secret-js", code);
     for correct in [
         "logger.info(\"length %d\", len(password))  # <-",
-        "logger.info(\"key %s\", api_key[:4])  # <-",
         "logger.info(\"has token: %s\", bool(token))  # <-",
         "logger.info(\"set: %s\", token is not None)  # <-",
     ] {
         assert!(matches!(py(correct), Fit::Correct(_)), "{correct}");
     }
     for correct in [
-        "logger.info(`key ${apiKey.slice(-4)}`); // <-",
         "logger.info('token set', !!token); // <-",
         "if (process.env.NODE_ENV === 'development') {\n  console.log(token); // <-\n}",
     ] {
@@ -133,6 +130,7 @@ fn a_log_line_about_a_secret_is_not_the_secret() {
     }
     // Only the names say so.
     for open in [
+        "logger.info(\"key %s\", api_key[:4])  # <-",
         "logger.info(\"used %s\", total_tokens)  # <-",
         "logger.info(f\"{usage.input_tokens} tokens\")  # <-",
     ] {

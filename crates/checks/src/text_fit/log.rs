@@ -6,8 +6,9 @@ use super::calls::{call_name, calls_at, in_development_branch};
 use super::sql::Scope;
 use super::{ancestors, collect, last_part, Fit};
 
-/// Kept as reported unless EVERY value in the call is shown to hold no secret. A value that is
-/// measured, compared or cut is; one that only has the name of a count is for a reader.
+/// Kept as reported unless EVERY value in the call is known: measured or compared, or by its
+/// name a count, an id or a few characters of one key, which is for a reader. A name that says
+/// nothing (`dump`, `rows`) keeps the row.
 pub(super) fn log_line(scope: &Scope, line: usize) -> Fit {
     let calls = calls_at(scope, line, &|name| {
         matches!(
@@ -52,26 +53,31 @@ fn logged(scope: &Scope, call: Node) -> Fit {
         // What a function returns is logged like any other value: its name is read, too.
         if is_key(name) || is_measured(scope, name, args) {
             found |= names_something_secret(text);
-            continue;
-        }
-        if names_something_secret(text) {
+        } else if names_something_secret(text) {
             found = true;
-            if is_about_a_secret(text) {
+            if is_about_a_secret(text) || is_start_of_a_key(scope, name) {
                 by_name = true;
             } else {
                 open = true;
             }
+        } else if part_taken(name).is_some_and(|part| {
+            let part = scope.file.text(part);
+            says_what_it_is(part) || is_about_a_secret(part)
+        }) {
+            // `user` in `user.id`: the part is what is logged, and it is judged itself.
         } else if may_hold_a_secret(text) {
             open = true;
-        } else if !is_holder(name) {
+        } else if says_what_it_is(text) {
             by_name = true;
+        } else if !only_writes_out(scope, name) {
+            open = true;
         }
     }
     if found && !open {
         return if by_name {
-            Fit::Unclear("by their names the logged values are counts, limits or yes-or-no answers; what they hold is not shown")
+            Fit::Unclear("by their names the logged values are counts, ids, yes-or-no answers or the start of a key; what they hold is not shown")
         } else {
-            Fit::Correct("every logged value is measured, compared or cut to a few characters")
+            Fit::Correct("every logged value is measured or compared")
         };
     }
     if scope.file.source.trim_start().starts_with("'use client'")
@@ -96,12 +102,41 @@ fn is_key(name: Node) -> bool {
     })
 }
 
-/// `usage` in `usage.total_tokens`: the field says what is logged.
-fn is_holder(name: Node) -> bool {
-    name.parent().is_some_and(|p| {
-        matches!(p.kind(), "attribute" | "member_expression")
-            && p.child_by_field_name("object").map(|o| o.id()) == Some(name.id())
-    })
+/// `total_tokens` in `usage.total_tokens`, asked of `usage`.
+fn part_taken(name: Node) -> Option<Node> {
+    let holder = name
+        .parent()
+        .filter(|p| matches!(p.kind(), "attribute" | "member_expression"))?;
+    (holder.child_by_field_name("object").map(|o| o.id()) == Some(name.id()))
+        .then(|| {
+            holder
+                .child_by_field_name("property")
+                .or_else(|| holder.child_by_field_name("attribute"))
+        })
+        .flatten()
+}
+
+/// `slice` in `apiKey.slice(-4)`, `str` in `str(count)`: what goes through it is judged itself.
+fn only_writes_out(scope: &Scope, name: Node) -> bool {
+    const WRITERS: &[&str] = &[
+        "String",
+        "int",
+        "round",
+        "slice",
+        "str",
+        "substring",
+        "toFixed",
+        "toLocaleString",
+        "toString",
+    ];
+    let function = name
+        .parent()
+        .filter(|p| p.kind() == "member_expression")
+        .unwrap_or(name);
+    WRITERS.contains(&scope.file.text(name))
+        && function.parent().is_some_and(|call| {
+            call.child_by_field_name("function").map(|f| f.id()) == Some(function.id())
+        })
 }
 
 /// Names of things that carry whatever was sent or set up.
@@ -174,7 +209,7 @@ fn plain_name(name: &str) -> String {
         .to_ascii_lowercase()
 }
 
-/// `len(password)`, `token[:4]`, `!!token`, `token is not None`.
+/// `len(password)`, `!!token`, `token is not None`.
 fn is_measured(scope: &Scope, name: Node, args: Node) -> bool {
     ancestors(name)
         .take_while(|n| n.id() != args.id())
@@ -183,17 +218,14 @@ fn is_measured(scope: &Scope, name: Node, args: Node) -> bool {
             // one is not.
             "call" | "call_expression" => {
                 let called = call_name(scope, up);
-                matches!(
-                    last_part(called).to_ascii_lowercase().as_str(),
-                    "len" | "bool" | "boolean" | "type"
-                ) || is_short_cut(scope, up)
+                matches!(called, "len" | "bool" | "Boolean" | "type")
+                    && !scope.is_declared_here(called)
             }
             "unary_expression" | "not_operator" => {
                 let text = scope.file.text(up);
                 text.starts_with('!') || text.starts_with("not ") || text.starts_with("typeof")
             }
             "member_expression" => scope.field(up, "property") == "length",
-            "subscript" => is_short_slice(scope, up),
             "comparison_operator" => true,
             "binary_expression" => matches!(
                 scope.field(up, "operator"),
@@ -220,6 +252,20 @@ fn name_parts(name: &str) -> Vec<String> {
     parts.iter().map(|p| p.to_ascii_lowercase()).collect()
 }
 
+/// Last words of a name that counts, limits, names or answers yes or no.
+const LAST: &[&str] = &[
+    "count", "counts", "limit", "budget", "usage", "consent", "sent", "id", "ids", "expires",
+    "expiry", "expired", "ttl", "length", "len", "valid", "enabled", "type", "name", "at", "size",
+    "status", "found", "missing", "error",
+];
+
+/// `user.id`, `status`: nothing is secret in the name, and its last word says what it is.
+fn says_what_it_is(name: &str) -> bool {
+    name_parts(name)
+        .last()
+        .is_some_and(|last| LAST.contains(&last.as_str()))
+}
+
 /// A name that counts, limits, names or answers yes or no.
 fn is_about_a_secret(name: &str) -> bool {
     const FIRST: &[&str] = &[
@@ -240,11 +286,6 @@ fn is_about_a_secret(name: &str) -> bool {
         "output",
         "prompt",
         "completion",
-    ];
-    const LAST: &[&str] = &[
-        "count", "counts", "limit", "budget", "usage", "consent", "sent", "id", "ids", "expires",
-        "expiry", "expired", "ttl", "length", "len", "valid", "enabled", "type", "name", "at",
-        "size", "status", "found", "missing", "error",
     ];
     let parts = name_parts(name);
     let (Some(first), Some(last)) = (parts.first(), parts.last()) else {
@@ -269,43 +310,28 @@ fn is_about_a_secret(name: &str) -> bool {
     first_says || last_says
 }
 
-/// `token.slice(0, 4)`, `token.slice(-4)`, `token.substring(0, 6)`.
-fn is_short_cut<'a>(scope: &Scope<'a, '_>, call: Node<'a>) -> bool {
-    if !matches!(
-        last_part(call_name(scope, call)),
-        "slice" | "substring" | "substr"
-    ) {
-        return false;
-    }
-    let numbers: Option<Vec<i64>> = scope
-        .call_values(call)
-        .iter()
-        .map(|n| scope.file.text(*n).replace(' ', "").parse().ok())
-        .collect();
-    match numbers.as_deref() {
-        Some([last]) => (-8..0).contains(last),
-        Some([0, to]) => (1..=8).contains(to),
-        _ => false,
-    }
-}
-
-/// `token[:4]`, `token[-4:]`.
-fn is_short_slice(scope: &Scope, subscript: Node) -> bool {
-    let text = scope.file.text(subscript);
-    let Some(inside) = text
-        .rsplit_once('[')
-        .and_then(|(_, rest)| rest.strip_suffix(']'))
-    else {
+/// `apiKey.slice(-4)`, `api_key[:4]`: at most four characters of what is one key or token by its
+/// name. Of a password, a card's code or a list the same cut shows too much.
+fn is_start_of_a_key(scope: &Scope, name: Node) -> bool {
+    let is_key = name_parts(scope.file.text(name))
+        .last()
+        .is_some_and(|last| matches!(last.as_str(), "key" | "token"));
+    let Some(cut) = ancestors(name).find(|n| !matches!(n.kind(), "member_expression")) else {
         return false;
     };
-    let small = |s: &str| {
-        s.trim()
-            .parse::<i64>()
-            .is_ok_and(|n| (1..=8).contains(&n.abs()))
+    let text: String = scope.file.text(cut).split_whitespace().collect();
+    let whole = match name.parent() {
+        // `user.apiKey.slice(...)`
+        Some(p) if p.child_by_field_name("property").map(|n| n.id()) == Some(name.id()) => p,
+        _ => name,
     };
-    match inside.split_once(':') {
-        Some((from, to)) if from.trim().is_empty() => small(to) && !to.trim().starts_with('-'),
-        Some((from, to)) if to.trim().is_empty() => small(from) && from.trim().starts_with('-'),
-        _ => false,
-    }
+    let rest = text.strip_prefix(scope.file.text(whole)).unwrap_or("");
+    is_key
+        && ["1", "2", "3", "4"].iter().any(|n| {
+            rest == format!(".slice(0,{n})")
+                || rest == format!(".slice(-{n})")
+                || rest == format!(".substring(0,{n})")
+                || rest == format!("[:{n}]")
+                || rest == format!("[-{n}:]")
+        })
 }

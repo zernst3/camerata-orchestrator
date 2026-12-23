@@ -8,6 +8,7 @@
 
 use tree_sitter::Node;
 
+use super::env::is_placeholder;
 use super::{collect, first_line, last_line, last_part, FileText, Fit};
 
 /// One text the file gives to a credential name.
@@ -191,12 +192,12 @@ fn judge(pair: &Pair) -> Fit {
     if looks_issued(value) || carries_a_login(value) {
         return Fit::Fault;
     }
-    if is_reference(value) || is_blank_to_fill(value) {
+    if is_reference(value) || is_placeholder(value) {
         return Fit::Correct("the value is a reference or a blank to fill in");
     }
     if names_something_else(&pair.name) && is_label(value) {
-        return if value.contains("://") || value.starts_with('/') {
-            Fit::Correct("the value is an address without a login")
+        return if is_public_page(value) {
+            Fit::Correct("the value is the address of a public page")
         } else {
             Fit::Unclear("the name and the value read like a label")
         };
@@ -212,17 +213,64 @@ fn judge(pair: &Pair) -> Fit {
     Fit::Fault
 }
 
-/// A value made to be seen, known by the mark its vendor gives it.
+/// A value made to be seen, known by the mark its vendor gives it. The value is that one key and
+/// nothing beside it.
 pub(super) fn is_public_by_design(value: &str) -> bool {
-    ["pk_live_", "pk_test_", "phc_", "sb_publishable_"]
-        .iter()
-        .any(|m| value.starts_with(m))
-        || value.ends_with(".apps.googleusercontent.com")
-        // A Sentry address: its key only sends events in.
-        || value
-            .strip_prefix("https://")
-            .and_then(|rest| rest.split('/').next())
-            .is_some_and(|host| host.ends_with(".sentry.io"))
+    let is_one = value
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.'));
+    is_one
+        && (["pk_live_", "pk_test_", "phc_", "sb_publishable_"]
+            .iter()
+            .any(|m| value.starts_with(m))
+            || value.ends_with(".apps.googleusercontent.com"))
+        || is_sentry_address(value)
+}
+
+/// `https://<public key>@o1.ingest.sentry.io/2`: the key only sends events in. The older form
+/// with a second key behind a colon holds a secret.
+fn is_sentry_address(value: &str) -> bool {
+    value
+        .strip_prefix("https://")
+        .and_then(|rest| rest.split_once('@'))
+        .and_then(|(key, rest)| Some((key, rest.split_once('/')?)))
+        .is_some_and(|(key, (host, project))| {
+            key.chars().all(|c| c.is_ascii_alphanumeric())
+                && host.ends_with(".sentry.io")
+                && project.chars().all(|c| c.is_ascii_digit())
+        })
+}
+
+/// An address of which every part is known: a host, and a path of the usual words. In any other
+/// path a word could be the key that opens it.
+pub(super) fn is_public_page(value: &str) -> bool {
+    const USUAL: &[&str] = &[
+        "api",
+        "auth",
+        "authorize",
+        "connect",
+        "graphql",
+        "login",
+        "oauth",
+        "oauth2",
+        "openid",
+        "token",
+        "userinfo",
+        "v1",
+        "v2",
+        "v3",
+    ];
+    let Some((scheme, rest)) = value.split_once("://") else {
+        return false;
+    };
+    let mut parts = rest.split('/');
+    let host = parts.next().unwrap_or("");
+    scheme.chars().all(|c| c.is_ascii_alphanumeric())
+        && !host.is_empty()
+        && host
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | ':'))
+        && parts.all(|p| p.is_empty() || USUAL.contains(&p))
 }
 
 /// An OAuth client id, a captcha site key, a publishable key by its name. The name has to END in
@@ -325,13 +373,8 @@ pub(super) fn is_reference(value: &str) -> bool {
         "keyvault:",
         "/run/secrets/",
         "/var/run/secrets/",
-        "/etc/",
-        "/mnt/",
     ];
-    let variable = value
-        .strip_prefix("${")
-        .and_then(|v| v.strip_suffix('}'))
-        .or_else(|| value.strip_prefix('$'));
+    let variable = value.strip_prefix("${").and_then(|v| v.strip_suffix('}'));
     let is_path = value
         .chars()
         .all(|c| c.is_ascii_alphanumeric() || matches!(c, '/' | '.' | '-' | '_' | ':'));
@@ -343,29 +386,6 @@ pub(super) fn is_reference(value: &str) -> bool {
                 && v.chars()
                     .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_')
         })
-}
-
-/// `<your-token>`, `your-api-key`, `xxxx`, `****`.
-fn is_blank_to_fill(value: &str) -> bool {
-    let lower = value.to_ascii_lowercase();
-    let only = |c: char| value.len() >= 3 && lower.chars().all(|v| v == c);
-    let wordy = !lower.chars().any(|c| c.is_ascii_digit());
-    only('x')
-        || only('*')
-        || (lower.starts_with('<') && lower.ends_with('>'))
-        || (wordy
-            && [
-                "your-",
-                "your_",
-                "your ",
-                "insert-",
-                "insert ",
-                "enter your",
-                "replace-",
-                "replace_",
-            ]
-            .iter()
-            .any(|p| lower.starts_with(p)))
 }
 
 /// The name says that the value is about a secret and is not one: `TOKEN_URL`,

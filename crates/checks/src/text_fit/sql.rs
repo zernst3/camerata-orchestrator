@@ -18,6 +18,7 @@ use super::{
 use crate::extract::SourceLang;
 
 const ORIGIN_OPEN: &str = "the file does not show where the joined value comes from";
+const FILLED_LATER: &str = "the file does not show whether a value is put into the text later";
 const LIST_CHECKED: &str = "the value is compared with a list before it is joined";
 
 pub(super) fn fit(file: &FileText, lang: SourceLang, root: Node, line: usize) -> Fit {
@@ -120,18 +121,11 @@ impl<'a, 's> Scope<'a, 's> {
             .flatten()
     }
 
-    /// A plain text: correct when it goes straight to the call that runs it. Another call or a
-    /// method of the text (`.replace`, `.format`) may put a value into it.
+    /// A plain text: correct when it goes straight to the call that runs it. What only prepares it
+    /// (`SQL(...)`, `text(...)`) can get values later, a method of the text (`.replace`) or
+    /// another call may put one into it.
     fn unfilled(&self, text: Node<'a>) -> Fit {
-        const RUN: &[&str] = &[
-            "execute",
-            "executemany",
-            "query",
-            "text",
-            "SQL",
-            "prepare",
-            "exec",
-        ];
+        const RUN: &[&str] = &["execute", "executemany", "query", "exec"];
         let Some(parent) = text.parent() else {
             return Fit::Fault;
         };
@@ -140,14 +134,22 @@ impl<'a, 's> Scope<'a, 's> {
                 let runs = parent
                     .parent()
                     .is_some_and(|call| RUN.contains(&last_part(self.field(call, "function"))));
+                let prepares = parent.parent().is_some_and(|call| {
+                    matches!(
+                        last_part(self.field(call, "function")),
+                        "SQL" | "text" | "prepare"
+                    )
+                });
                 if runs {
                     Fit::Correct("nothing is put into the text")
+                } else if prepares {
+                    Fit::Unclear(FILLED_LATER)
                 } else {
                     Fit::Fault
                 }
             }
             "member_expression" | "attribute" => Fit::Fault,
-            _ => Fit::Unclear("the file does not show whether a value is put into the text later"),
+            _ => Fit::Unclear(FILLED_LATER),
         }
     }
 
@@ -234,8 +236,7 @@ impl<'a, 's> Scope<'a, 's> {
                 // composer is quoted or bound. Its fixed text must be fixed.
                 Some(text)
                     if text.kind() == "call"
-                        && last_part(self.field(text, "function")) == "SQL"
-                        && self.file.source.contains("psycopg") =>
+                        && self.composer(self.field(text, "function")) == Some("SQL") =>
                 {
                     let mut all = self.call_values(text);
                     for value in self.call_values(node) {
@@ -247,6 +248,23 @@ impl<'a, 's> Scope<'a, 's> {
             },
             _ => vec![node],
         }
+    }
+
+    /// The class of Psycopg's `sql` module that `name` stands for: `Identifier` in
+    /// `sql.Identifier`. In a file with `AsIs` a "literal" can be raw text.
+    fn composer<'n>(&self, name: &'n str) -> Option<&'n str> {
+        let from = |name: &str, modules: [&str; 2]| {
+            modules
+                .iter()
+                .any(|module| self.is_from_module(name, module, true))
+        };
+        let class = match name.strip_prefix("sql.") {
+            Some(class) => from("sql", ["psycopg", "psycopg2"]).then_some(class),
+            None => from(name, ["psycopg.sql", "psycopg2.sql"]).then_some(name),
+        };
+        class
+            .filter(|c| matches!(*c, "SQL" | "Identifier" | "Literal" | "Placeholder"))
+            .filter(|_| !self.file.source.contains("AsIs"))
     }
 
     /// The parts of a value for Psycopg's composer that are neither quoted nor bound: the text
@@ -265,8 +283,11 @@ impl<'a, 's> Scope<'a, 's> {
             "call" => {
                 let function = node.child_by_field_name("function");
                 let holder = function.and_then(|f| f.child_by_field_name("object"));
-                match last_part(self.field(node, "function")) {
-                    "Identifier" | "Literal" | "Placeholder" => Vec::new(),
+                let called = self.field(node, "function");
+                match self.composer(called).unwrap_or(last_part(called)) {
+                    "Identifier" | "Literal" | "Placeholder" if self.composer(called).is_some() => {
+                        Vec::new()
+                    }
                     "SQL" => self.call_values(node),
                     "join" | "format" => {
                         let mut all = each(holder.into_iter().collect());
@@ -276,7 +297,10 @@ impl<'a, 's> Scope<'a, 's> {
                     // `map(sql.Identifier, names)`
                     "map"
                         if self.call_values(node).first().is_some_and(|f| {
-                            matches!(last_part(self.file.text(*f)), "Identifier" | "Literal")
+                            matches!(
+                                self.composer(self.file.text(*f)),
+                                Some("Identifier" | "Literal")
+                            )
                         }) =>
                     {
                         Vec::new()
@@ -427,10 +451,7 @@ impl<'a, 's> Scope<'a, 's> {
             // `["%s"] * n` and `"?," * n`: the other side can only be a count.
             "*" => {
                 let text = |n: Node<'a>| {
-                    matches!(
-                        n.kind(),
-                        "string" | "list" | "tuple" | "parenthesized_expression"
-                    ) && self.is_safe(n, depth)
+                    matches!(n.kind(), "string" | "list" | "tuple") && self.is_safe(n, depth)
                 };
                 text(left)
                     || text(right)
@@ -482,7 +503,7 @@ impl<'a, 's> Scope<'a, 's> {
             .chars()
             .all(|c| c.is_alphanumeric() || matches!(c, '_' | '.'));
         if self.python && is_dotted && MODEL_NAMES.iter().any(|end| text.ends_with(end)) {
-            return true;
+            return !self.is_written_anywhere(text.split('.').next().unwrap_or(text));
         }
         let holder = node.child_by_field_name("object");
         let last = node
@@ -505,39 +526,44 @@ impl<'a, 's> Scope<'a, 's> {
         let args = self.call_values(call);
         let args_safe = || args.iter().all(|a| self.is_safe(*a, depth));
         let last = last_part(function);
+        // A function of the language, unless the file gives its name to something else.
+        let own = !self.is_declared_here(function.split('.').next().unwrap_or(function));
         if self.python {
             if matches!(function, "int" | "float" | "len" | "bool" | "round" | "ord") {
-                return !self.is_declared_here(function);
+                return own;
             }
-            if matches!(
-                function,
-                "uuid.UUID"
-                    | "UUID"
-                    | "Decimal"
-                    | "decimal.Decimal"
-                    | "date.fromisoformat"
-                    | "datetime.fromisoformat"
-                    | "datetime.date.fromisoformat"
-            ) || last == "quote_ident" && self.file.source.contains("psycopg")
-            {
-                return true;
+            match function {
+                "uuid.UUID" => return self.is_from_module("uuid", "uuid", false),
+                "UUID" => return self.is_from_module("UUID", "uuid", true),
+                "decimal.Decimal" => return self.is_from_module("decimal", "decimal", false),
+                "Decimal" => return self.is_from_module("Decimal", "decimal", true),
+                "date.fromisoformat" => return self.is_from_module("date", "datetime", true),
+                "datetime.fromisoformat" => {
+                    return self.is_from_module("datetime", "datetime", true)
+                }
+                _ => {}
             }
             if matches!(
                 function,
                 "str" | "sorted" | "list" | "tuple" | "set" | "reversed" | "range" | "enumerate"
-            ) || last == "quote_name"
-            {
-                return args_safe();
+            ) {
+                return own && args_safe();
             }
         } else {
-            if matches!(function, "Number" | "parseInt" | "parseFloat" | "BigInt")
-                || function.starts_with("Math.")
-                || matches!(function, "Number.parseInt" | "Number.parseFloat")
+            if matches!(
+                function,
+                "Number"
+                    | "parseInt"
+                    | "parseFloat"
+                    | "BigInt"
+                    | "Number.parseInt"
+                    | "Number.parseFloat"
+            ) || function.starts_with("Math.")
             {
-                return !self.is_declared_here(function);
+                return own;
             }
             if function == "String" {
-                return args_safe();
+                return own && args_safe();
             }
         }
         let holder = call

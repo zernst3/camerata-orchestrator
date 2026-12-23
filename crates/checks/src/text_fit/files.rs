@@ -124,7 +124,11 @@ fn google_key(file: &FileText, line: &str) -> Fit {
     }
     let before = line.split("AIza").next().unwrap_or("");
     let address = before.rsplit(['"', '\'', '`', ' ']).next().unwrap_or("");
-    if is_map_for_the_page(address) || is_firebase_web_config(file.source, line) {
+    // Another service of Google in the file may get the same key.
+    let count = |mark: &str| file.source.matches(mark).count();
+    let only_maps = count("googleapis.com")
+        == count("maps.googleapis.com/maps/api/js?") + count("fonts.googleapis.com");
+    if only_maps && (is_map_for_the_page(address) || is_firebase_web_config(file.source, line)) {
         return Fit::Correct(
             "the key belongs to a web configuration or a map, which every visitor sees",
         );
@@ -299,7 +303,11 @@ fn url_param(page: &str, name: &str, value: &str) -> Fit {
     };
     let variable = value.starts_with(['$', '{', '%', '[']) || value.is_empty();
     // A key in the page's own map and Mapbox's publishable key are made for the browser.
-    if (name == "key" && is_map_for_the_page(page)) || value.starts_with("pk.") {
+    let is_mapbox = value.starts_with("pk.eyj")
+        && value
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'));
+    if (name == "key" && is_map_for_the_page(page)) || is_mapbox {
         return Fit::Correct("the key is made for the browser");
     }
     if is_placeholder(value) {
@@ -307,26 +315,35 @@ fn url_param(page: &str, name: &str, value: &str) -> Fit {
     }
     if variable
         && [
-            "publishable",
+            "publishable_key",
+            "publishablekey",
             "anon_key",
             "anonkey",
             "public_key",
             "publickey",
         ]
         .iter()
-        .any(|w| value.contains(w))
+        .any(|w| value.trim_end_matches(['}', '%']).ends_with(w))
     {
         return Fit::Unclear("the name says that the key is public; its value is not shown");
     }
+    // A session's token would open more than the subscription.
+    let own_token = matches!(
+        value.trim_matches(['$', '{', '}']),
+        "token" | "t" | "unsubscribetoken" | "unsubscribe_token"
+    );
     if name == "token"
         && variable
+        && own_token
         && page
             .trim_end_matches('?')
             .rsplit('/')
             .next()
             .is_some_and(|last| last == "unsubscribe")
     {
-        return Fit::Correct("the link lets a person end a subscription");
+        return Fit::Unclear(
+            "a link to end a subscription; what else its token allows is not shown",
+        );
     }
     if variable && (name.ends_with("signature") || name.ends_with("sig")) {
         return Fit::Unclear("a signed link; how long it lives is not shown");

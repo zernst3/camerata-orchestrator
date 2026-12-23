@@ -73,30 +73,21 @@ pub(super) fn command(scope: &Scope, line: usize) -> Fit {
         "getoutput",
         "getstatusoutput",
         "system",
-        "spawn",
-        "spawnSync",
     ];
     let calls = calls_at(scope, line, &|name| RUNNERS.contains(&last_part(name)));
     Fit::heaviest(calls.into_iter().map(|call| {
-        let Some(commands) = command_parts(scope, call) else {
+        let Some(read) = parts_read(scope, call) else {
             return Fit::Fault;
         };
-        let open: Vec<Node> = commands
+        let open: Vec<Node> = read
             .iter()
             .flat_map(|c| scope.pieces(*c))
-            .filter(|p| !scope.is_safe(*p, DEPTH))
+            .filter(|p| !scope.is_safe(*p, DEPTH) && !is_own_place(scope, *p))
             .collect();
-        if open.is_empty() || commands.iter().all(|c| is_quoted(scope, *c, &open)) {
-            let listed = matches!(last_part(call_name(scope, call)), "spawn" | "spawnSync")
-                && scope
-                    .call_values(call)
-                    .get(1)
-                    .is_some_and(|list| commands.len() == 1 && !scope.is_safe(*list, DEPTH));
-            Fit::Correct(if listed {
-                "the program is fixed and gets its arguments as a list, without a shell"
-            } else {
-                "every part of the command is fixed, a number or quoted for the shell"
-            })
+        if open.is_empty() {
+            Fit::Correct("every part of the command and its options is fixed or a number")
+        } else if is_quoted_for_a_tool(scope, call, &open) {
+            Fit::Correct("every open part is one quoted argument of a program that runs none")
         } else if open.iter().any(|p| scope.reads_outside(*p, call)) {
             let only_argv = scope.code_around(call).is_none()
                 && open
@@ -114,88 +105,98 @@ pub(super) fn command(scope: &Scope, line: usize) -> Fit {
     .unwrap_or(Fit::Fault)
 }
 
-/// The arguments of a call that decide what runs, or `None` when they can't be told apart.
-fn command_parts<'a>(scope: &Scope<'a, '_>, call: Node<'a>) -> Option<Vec<Node<'a>>> {
-    let args = named_children(call.child_by_field_name("arguments")?);
-    let name = last_part(call_name(scope, call));
-    if scope.python {
-        if args.iter().any(|a| a.kind().ends_with("_splat")) {
-            return None;
-        }
-        let first = args
-            .iter()
-            .copied()
-            .find(|a| !matches!(a.kind(), "keyword_argument" | "comment"));
-        let command = first.or_else(|| {
-            ["args", "cmd", "command"]
-                .iter()
-                .find_map(|k| keyword(scope, call, k))
-        })?;
-        let program = keyword(scope, call, "executable");
-        return Some(std::iter::once(command).chain(program).collect());
-    }
-    let args: Vec<Node> = args.into_iter().filter(|a| a.kind() != "comment").collect();
-    let first = args.first().copied()?;
-    Some(match name {
-        // The last argument is the code, the ones before it name its parameters.
-        "Function" => args,
-        "spawn" | "spawnSync" if args.len() > 1 && passes_a_shell(scope, first, &args) => {
-            args.into_iter().take(2).collect()
-        }
-        _ => vec![first],
-    })
-}
-
-/// Programs that run the text of an argument.
-const INTERPRETERS: &[&str] = &[
-    "sh",
-    "bash",
-    "zsh",
-    "dash",
-    "ksh",
-    "cmd",
-    "powershell",
-    "pwsh",
-    "node",
-    "python",
-    "python3",
-    "perl",
-    "ruby",
-    "php",
-    "ssh",
-    "eval",
-    "env",
-    "xargs",
-    "sudo",
-    "su",
+/// Options that change neither what runs nor what it reads.
+const QUIET_OPTIONS: &[&str] = &[
+    "capture_output",
+    "check",
+    "encoding",
+    "errors",
+    "maxBuffer",
+    "stderr",
+    "stdio",
+    "stdout",
+    "text",
+    "timeout",
+    "universal_newlines",
+    "windowsHide",
 ];
 
-/// Whether the list of arguments still reaches a shell or an interpreter: the program is one or
-/// isn't written in the call, or an option asks for a shell.
-fn passes_a_shell<'a>(scope: &Scope<'a, '_>, program: Node<'a>, args: &[Node<'a>]) -> bool {
-    let text = scope.file.text(program).trim_matches(['"', '\'', '`']);
-    let plain = matches!(program.kind(), "string" | "template_string");
-    let name = text.rsplit(['/', '\\']).next().unwrap_or(text);
-    let options: &[Node] = args.get(2..).unwrap_or_default();
-    let shell = options.iter().any(|o| {
-        o.kind() != "object" && o.kind() != "arrow_function" && o.kind() != "function_expression"
-            || named_children(*o).iter().any(|pair| {
-                let text: String = scope.file.text(*pair).split_whitespace().collect();
-                pair.kind() != "pair" && o.kind() == "object"
-                    || text.trim_matches(['"', '\'']).starts_with("shell") && text != "shell:false"
-            })
-    });
-    !plain || shell || INTERPRETERS.contains(&name.trim_end_matches(".exe"))
+/// Every argument and option of a call that could decide what runs or what it reads: all but
+/// the quiet options and a callback. `None` when they can't be told apart.
+fn parts_read<'a>(scope: &Scope<'a, '_>, call: Node<'a>) -> Option<Vec<Node<'a>>> {
+    let mut parts = Vec::new();
+    for arg in named_children(call.child_by_field_name("arguments")?) {
+        match arg.kind() {
+            "comment" => {}
+            "arrow_function" | "function_expression" if !parts.is_empty() => {}
+            "keyword_argument" => {
+                if !QUIET_OPTIONS.contains(&scope.field(arg, "name")) {
+                    parts.push(arg.child_by_field_name("value")?);
+                }
+            }
+            "object" => {
+                for option in named_children(arg) {
+                    match option.kind() {
+                        "comment" => {}
+                        "pair" if QUIET_OPTIONS.contains(&scope.field(option, "key")) => {}
+                        "pair" => parts.push(option.child_by_field_name("value")?),
+                        // `{ env }`, `{ ...options }`
+                        _ => parts.push(option),
+                    }
+                }
+            }
+            kind if kind.ends_with("_splat") => return None,
+            _ => parts.push(arg),
+        }
+    }
+    (!parts.is_empty()).then_some(parts)
 }
 
-/// Every open piece goes through `shlex.quote`, and the fixed text sets no quotes of its own:
-/// inside `'...'` the quoted value would step out again.
-/// Handed on to a second shell (`sh -c ...`, `ssh host ...`), it would run there.
-fn is_quoted<'a>(scope: &Scope<'a, '_>, command: Node<'a>, open: &[Node<'a>]) -> bool {
-    let quotes = |n: Node<'a>| {
-        matches!(n.kind(), "call" | "call_expression")
-            && matches!(call_name(scope, n), "shlex.quote" | "pipes.quote")
-    };
+/// The environment and the folder that the running program has itself.
+fn is_own_place(scope: &Scope, node: Node) -> bool {
+    matches!(
+        scope.file.text(node),
+        "process.env" | "process.cwd()" | "__dirname" | "os.environ" | "os.getcwd()"
+    )
+}
+
+/// Programs that only read or write the files they are given. None of them has an option that
+/// runs something, so an argument stays an argument.
+const TOOLS: &[&str] = &[
+    "cat",
+    "cp",
+    "du",
+    "ffprobe",
+    "grep",
+    "head",
+    "ls",
+    "mkdir",
+    "mv",
+    "pdfinfo",
+    "pdftoppm",
+    "pdftotext",
+    "rm",
+    "stat",
+    "tail",
+    "touch",
+    "wc",
+];
+
+fn is_tool(program: &str) -> bool {
+    let name = program
+        .strip_prefix("/usr/bin/")
+        .or_else(|| program.strip_prefix("/bin/"))
+        .unwrap_or(program);
+    TOOLS.contains(&name)
+}
+
+/// `f"grep {shlex.quote(q)} a.txt"`: a known program as the first word, plain fixed text without
+/// marks of the shell, and every open part quoted by the platform's own function.
+fn is_quoted_for_a_tool<'a>(scope: &Scope<'a, '_>, call: Node<'a>, open: &[Node<'a>]) -> bool {
+    if !scope.python || !scope.is_from_module("shlex", "shlex", false) {
+        return false;
+    }
+    let quotes = |n: Node<'a>| n.kind() == "call" && call_name(scope, n) == "shlex.quote";
     let all_quoted = open.iter().all(|piece| {
         quotes(*piece)
             || (piece.kind() == "identifier"
@@ -203,16 +204,41 @@ fn is_quoted<'a>(scope: &Scope<'a, '_>, command: Node<'a>, open: &[Node<'a>]) ->
                     .values_of(scope.file.text(*piece))
                     .is_some_and(|v| !v.is_empty() && v.iter().all(|n| quotes(*n))))
     });
-    let undone = collect(command, &|n| n.kind() == "string_content")
-        .iter()
-        .any(|n| {
-            let text = scope.file.text(*n);
-            text.contains(['\'', '"', '`'])
-                || words(text)
-                    .iter()
-                    .any(|w| INTERPRETERS.contains(&w.as_str()))
-        });
-    all_quoted && !undone
+    let Some(command) = scope.call_values(call).first().copied() else {
+        return false;
+    };
+    // The texts written in the command itself, not those inside a call in it.
+    let texts: Vec<Node> = collect(command, &|n| n.kind() == "string_content")
+        .into_iter()
+        .filter(|n| {
+            !ancestors(*n)
+                .take_while(|up| up.id() != call.id())
+                .any(|up| up.kind() == "call")
+        })
+        .collect();
+    let Some(first) = texts.first() else {
+        return false;
+    };
+    // Nothing stands before the program.
+    let quote = scope
+        .file
+        .source
+        .get(command.start_byte()..first.start_byte());
+    let program = scope
+        .file
+        .text(*first)
+        .split_once(' ')
+        .map_or("", |(program, _)| program);
+    all_quoted
+        && quote.is_some_and(|q| q.chars().all(|c| matches!(c, '"' | '\'' | 'f' | 'r')))
+        && is_tool(program)
+        && texts.iter().all(|n| {
+            scope
+                .file
+                .text(*n)
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || " _./-=:,".contains(c))
+        })
 }
 
 // ── rows without a rule of their own ─────────────────────────────────────────
@@ -252,10 +278,8 @@ pub(super) fn weak_hash(scope: &Scope, line: usize) -> Fit {
         });
     if secret {
         Fit::Fault
-    } else if keyword(scope, call, "usedforsecurity").is_some_and(|v| scope.file.text(v) == "False")
-    {
-        Fit::Correct("the call says that the hash protects nothing")
     } else {
+        // `usedforsecurity=False` is what the author says, not what the hash is used for.
         Fit::Unclear("what the hash protects is not shown")
     }
 }
@@ -290,21 +314,8 @@ pub(super) fn redirect(scope: &Scope, line: usize) -> Fit {
         if values.is_empty() {
             return None;
         }
-        let checked = around(scope, call);
         Some(if values.iter().all(|v| stays_on_a_fixed_page(scope, *v)) {
             Fit::Correct("the target stays on a fixed page of the app")
-        } else if [
-            ".origin ===",
-            ".origin !==",
-            ".origin ==",
-            "url_has_allowed_host_and_scheme(",
-            ".includes(",
-            " not in ",
-        ]
-        .iter()
-        .any(|c| checked.contains(c))
-        {
-            Fit::Unclear("a check stands in the function; whether it holds back a foreign address is for a reader")
         } else {
             Fit::Fault
         })
@@ -401,29 +412,42 @@ pub(super) fn deserialize(scope: &Scope, line: usize) -> Fit {
         };
         if is_yaml && last_part(name) == "load" {
             let loader = keyword(scope, call, "Loader").or_else(|| args.get(1).copied());
-            if loader.is_some_and(|l| {
-                matches!(
-                    last_part(scope.file.text(l)),
-                    "SafeLoader" | "CSafeLoader" | "BaseLoader" | "CBaseLoader"
-                )
-            }) && ![
-                "class SafeLoader",
-                "add_constructor",
-                "add_multi_constructor",
-            ]
-            .iter()
-            .any(|w| scope.file.source.contains(w))
+            if loader.is_some_and(|l| is_safe_loader(scope, l))
+                && !["add_constructor", "add_multi_constructor"]
+                    .iter()
+                    .any(|w| scope.file.source.contains(w))
             {
                 return Fit::Correct("the loader builds plain values only");
             }
         }
-        if comes_from_outside(scope, data, call) {
+        let loader = args.iter().skip(1).any(|a| {
+            let name = scope.file.text(*a);
+            name == "SafeLoader"
+                && scope.is_only_imported(name)
+                && !scope.is_from_module(name, "yaml", true)
+                && !scope.file.source.contains(" as SafeLoader")
+        });
+        if loader {
+            Fit::Unclear("another file's loader of that name; what it builds is not shown")
+        } else if comes_from_outside(scope, data, call) {
             Fit::Fault
         } else {
             Fit::Unclear(WRITER_OPEN)
         }
     }))
     .unwrap_or(Fit::Fault)
+}
+
+/// `yaml.SafeLoader`, or `SafeLoader` imported from yaml, where the file gives neither name to
+/// anything else.
+fn is_safe_loader(scope: &Scope, loader: Node) -> bool {
+    const SAFE: &[&str] = &["SafeLoader", "CSafeLoader", "BaseLoader", "CBaseLoader"];
+    let text = scope.file.text(loader);
+    scope.is_from_module("yaml", "yaml", false)
+        && match text.strip_prefix("yaml.") {
+            Some(name) => SAFE.contains(&name),
+            None => SAFE.contains(&text) && scope.is_from_module(text, "yaml", true),
+        }
 }
 
 /// A request, a download, a queue or a cache that others share.
@@ -616,6 +640,46 @@ fn is_local_call(scope: &Scope, switch: Node) -> bool {
     else {
         return false;
     };
+    // Another option can name another host.
+    const SAME_HOST: &[&str] = &[
+        "rejectUnauthorized",
+        "verify",
+        "method",
+        "headers",
+        "body",
+        "data",
+        "json",
+        "params",
+        "timeout",
+        "url",
+        "base_url",
+        "host",
+    ];
+    let connects = matches!(
+        last_part(call_name(scope, call)),
+        "get" | "post" | "put" | "patch" | "delete" | "request" | "fetch" | "connect" | "WebSocket"
+    ) || scope.python && is_http_call(scope, switch);
+    let options = named_children(call)
+        .into_iter()
+        .filter(|n| matches!(n.kind(), "arguments" | "argument_list"))
+        .flat_map(named_children)
+        .flat_map(|n| match n.kind() {
+            "object" => named_children(n),
+            "keyword_argument" => vec![n],
+            _ => Vec::new(),
+        });
+    let only_known = options.into_iter().all(|o| {
+        let name = match o.kind() {
+            "pair" => scope.field(o, "key"),
+            "keyword_argument" => scope.field(o, "name"),
+            _ => "",
+        };
+        // In JavaScript the address is the first argument, and `host` goes before it.
+        SAME_HOST.contains(&name) && (scope.python || !matches!(name, "url" | "base_url" | "host"))
+    });
+    if !connects || !only_known {
+        return false;
+    }
     // The address is the first argument or has a name; a header may hold a local one too.
     let first = call
         .child_by_field_name("arguments")
@@ -624,14 +688,18 @@ fn is_local_call(scope: &Scope, switch: Node) -> bool {
         .into_iter()
         .next()
         .filter(|n| matches!(n.kind(), "string" | "template_string"));
-    first
+    let addresses: Vec<Node> = first
         .into_iter()
         .chain(
             ["url", "base_url", "host"]
                 .iter()
                 .filter_map(|k| keyword(scope, call, k)),
         )
-        .any(|address| is_fixed_local_address(scope, address))
+        .collect();
+    !addresses.is_empty()
+        && addresses
+            .iter()
+            .all(|address| is_fixed_local_address(scope, *address))
 }
 
 /// `"https://localhost:8443/x"`, with nothing joined where the host could still grow.
@@ -685,24 +753,23 @@ pub(super) fn in_development_branch(scope: &Scope, node: Node) -> bool {
                 .trim_matches(['(', ')'])
                 .to_string();
             let in_then = then.id() == below.id();
-            let is_env = text.starts_with("process.env.NODE_ENV")
-                || text.starts_with("import.meta.env.MODE");
-            // `a || b` and `a && b` say more than one thing.
-            let one_test = !text.contains("||") && !text.contains("&&");
-            let development = is_env
-                && (text.ends_with("=='development'")
-                    || text.ends_with("=='test'")
-                    || text.ends_with("!='production'")
-                    || text.ends_with("!=='production'"))
-                && !text.ends_with("!=='development'")
-                && !text.ends_with("!=='test'")
+            let is_one_of = |values: &[&str], signs: &[&str]| {
+                ["process.env.NODE_ENV", "import.meta.env.MODE"]
+                    .iter()
+                    .filter_map(|name| text.strip_prefix(name))
+                    .any(|rest| {
+                        signs
+                            .iter()
+                            .filter_map(|sign| rest.strip_prefix(sign))
+                            .any(|value| values.contains(&value))
+                    })
+            };
+            let development = is_one_of(&["'development'", "'test'"], &["===", "=="])
+                || is_one_of(&["'production'"], &["!==", "!="])
                 || matches!(text.as_str(), "import.meta.env.DEV" | "__DEV__");
-            let production = is_env && text.ends_with("=='production'") && !text.contains("!=")
-                || text == "import.meta.env.PROD";
-            if one_test
-                && test.id() != below.id()
-                && ((in_then && development) || (!in_then && production))
-            {
+            let production =
+                is_one_of(&["'production'"], &["===", "=="]) || text == "import.meta.env.PROD";
+            if test.id() != below.id() && ((in_then && development) || (!in_then && production)) {
                 return true;
             }
         }

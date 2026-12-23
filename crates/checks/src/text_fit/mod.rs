@@ -356,6 +356,8 @@ mod tests;
 #[cfg(test)]
 mod tests_calls;
 #[cfg(test)]
+mod tests_complete;
+#[cfg(test)]
 mod tests_files;
 #[cfg(test)]
 mod tests_hostile;

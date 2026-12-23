@@ -184,10 +184,10 @@ fn a_secret_in_an_address_is_judged_by_its_value() {
     for correct in [
         "src=\"https://maps.googleapis.com/maps/api/js?key=${KEY}\"",
         "https://api.example.com/x?api_key=<your key>",
-        "`${base}/unsubscribe?token=${token}`",
     ] {
         assert!(matches!(row(correct), Fit::Correct(_)), "{correct}");
     }
+    assert!(is_unclear(row("`${base}/unsubscribe?token=${token}`")));
     assert!(is_unclear(row("`${base}/v1?key=${publishable_key}`")));
     assert!(is_unclear(row("`${base}/f?signature=${sig}`")));
     assert!(is_unclear(row(
@@ -213,7 +213,7 @@ fn a_public_value_is_no_secret_and_a_secret_is_never_public() {
     for correct in [
         format!("const googleClientId = '{long}.apps.googleusercontent.com';"),
         format!("posthog.init({{ token: 'phc_{long}' }});"),
-        "const tokenUrl = 'https://auth.example.com/oauth2/token/issue/now';".to_string(),
+        "const tokenUrl = 'https://auth.example.com/oauth2/v2/token';".to_string(),
     ] {
         assert!(matches!(row(&correct), Fit::Correct(_)), "{correct}");
     }

@@ -30,9 +30,9 @@ fn is_unclear(fit: Fit) -> bool {
 fn typescript_statements_the_text_calls_correct_make_no_row() {
     for correct in [
         "import { sql } from 'kysely';\nconst r = await sql`SELECT * FROM t WHERE id = ${req.params.id}`;",
-        "await prisma.$queryRaw`SELECT * FROM t WHERE id = ${id}`;",
-        "const q = Prisma.sql`SELECT * FROM t WHERE id = ${id}`;",
-        "import { sql } from 'kysely';\nconst r = sql<User>`SELECT * FROM t WHERE id = ${id}`;",
+        "await prisma.$queryRaw`SELECT * FROM t WHERE id = ${req.params.id}`;",
+        "const q = Prisma.sql`SELECT * FROM t WHERE id = ${req.params.id}`;",
+        "import { sql } from 'kysely';\nconst r = sql<User>`SELECT * FROM t WHERE id = ${Number(id)}`;",
         "db.query(`SELECT * FROM t WHERE id IN (${ids.map(() => '?').join(',')})`, ids);",
         "db.query(`SELECT * FROM t WHERE id IN (${ids.map((_, i) => `$${i + 1}`).join(', ')})`, ids);",
         "const p = Array(n).fill('?').join(',');\ndb.query(`SELECT * FROM t WHERE id IN (${p})`, ids);",
@@ -94,6 +94,10 @@ fn a_value_of_unknown_origin_goes_to_a_reader() {
     )));
     assert!(is_unclear(py(
         "def f(cur, name):\n    cur.execute(f\"SELECT * FROM t WHERE n = '{name}'\")"
+    )));
+    // A binding tag, but the value could be raw text made elsewhere.
+    assert!(is_unclear(ts(
+        "import { sql } from 'kysely';\nconst r = await sql`SELECT * FROM t WHERE id = ${id}`;"
     )));
     // Compared with a list first: the list may be a fixed one.
     assert!(is_unclear(py("def f(request):\n    by = request.GET['by']\n    if by not in COLUMNS:\n        raise Http404\n    cur.execute(f\"SELECT * FROM t ORDER BY {by}\")")));

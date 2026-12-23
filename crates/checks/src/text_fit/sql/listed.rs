@@ -3,7 +3,7 @@
 use tree_sitter::Node;
 
 use super::super::{collect, last_part, named_children};
-use super::{mentions_outside, Scope};
+use super::{Scope, DEPTH};
 
 impl<'a> Scope<'a, '_> {
     /// Whether `place` is reached only when `piece` stands on a list: `if column not in ALLOWED:
@@ -42,13 +42,7 @@ impl<'a> Scope<'a, '_> {
         let side = |n: Option<Node<'a>>| n.is_some_and(|n| self.says_listed(n, name, listed));
         let left = condition.child_by_field_name("left");
         let right = condition.child_by_field_name("right");
-        // A list that comes from the request holds what the sender wants.
-        let is_own = |list: Node<'a>| {
-            !mentions_outside(self.file.text(list))
-                && self
-                    .values_of(self.file.text(list))
-                    .is_none_or(|v| v.iter().all(|v| !mentions_outside(self.file.text(*v))))
-        };
+        let is_own = |list: Node<'a>| self.is_own_list(list);
         match condition.kind() {
             "parenthesized_expression" => side(condition.named_child(0)),
             // `a and b` holds what each says; `a or b` is true as soon as one is.
@@ -88,6 +82,32 @@ impl<'a> Scope<'a, '_> {
                     && list.is_some_and(is_own)
             }
             _ => false,
+        }
+    }
+
+    /// A list that is written in the file whole, or under a name that the file only imports or
+    /// uses. One that is made of anything else may hold what the sender of a request wants.
+    fn is_own_list(&self, list: Node<'a>) -> bool {
+        const LISTS: &[&str] = &["array", "list", "tuple", "set", "object", "dictionary"];
+        let is_written = |n: Node<'a>| {
+            // `const { COLS } = require('./columns')`: an import, too.
+            if self.field(n, "function") == "require" {
+                return true;
+            }
+            let entries = if n.kind() == "new_expression" && self.field(n, "constructor") == "Set" {
+                self.call_values(n).first().copied()
+            } else {
+                Some(n)
+            };
+            entries.is_some_and(|e| LISTS.contains(&e.kind()) && self.is_safe(e, DEPTH))
+        };
+        if list.kind() != "identifier" {
+            return is_written(list);
+        }
+        let name = self.file.text(list);
+        match self.values_of(name) {
+            Some(values) => values.into_iter().all(is_written),
+            None => self.is_only_imported(name),
         }
     }
 

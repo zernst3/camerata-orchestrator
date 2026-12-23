@@ -34,7 +34,7 @@ fn is_held_as_correct(path: &str, content: &str) {
 #[test]
 fn code_the_texts_call_correct_is_held_and_not_asserted() {
     for (path, content) in [
-        ("src/db.ts", "import { sql } from 'kysely';\nconst r = await sql`SELECT * FROM t WHERE id = ${id}`;\n"),
+        ("src/db.ts", "import { sql } from 'kysely';\nconst r = await sql`SELECT * FROM t WHERE id = ${req.params.id}`;\n"),
         ("src/db.ts", "const q = `SELECT * FROM t WHERE id IN (${ids.map(() => '?').join(',')})`;\n"),
         ("app/db.py", "cur.execute(f\"SELECT * FROM {User._meta.db_table} WHERE id = %s\", [i])\n"),
         ("app/db.py", "cur.execute(f\"SELECT * FROM t LIMIT {int(n)}\")\n"),
