@@ -9,6 +9,7 @@
 
 use std::cmp::Ordering;
 
+use super::do_block::has_word;
 use super::splitter::SqlStatement;
 use super::sql_parse::match_kw_seq;
 
@@ -79,16 +80,20 @@ pub(super) fn by_series<'a>(files: &[&'a (String, String)]) -> Vec<Vec<&'a (Stri
         .collect()
 }
 
-/// For each statement of a file whether it stays: not one before a `ROLLBACK`, and not one that
-/// finds its unqualified names in another schema than `public`.
+/// For each statement of a file whether it stays: not one that a `ROLLBACK` may undo, and not one
+/// that finds its unqualified names in another schema than `public`.
 pub(super) fn stays(statements: &[SqlStatement]) -> Vec<bool> {
     let upper = |s: &SqlStatement| -> Vec<char> { s.text.to_ascii_uppercase().chars().collect() };
-    let is_rollback = |s: &SqlStatement| {
-        let text = upper(s);
-        let plain = |word| match_kw_seq(&text, 0, &[word]).is_some();
-        (plain("ROLLBACK") && !s.text.to_ascii_lowercase().contains(" to ")) || plain("ABORT")
-    };
-    let undone = statements.iter().rposition(is_rollback).unwrap_or(0);
+    let begins = |s: &SqlStatement, word| match_kw_seq(&upper(s), 0, &[word]).is_some();
+    let undoes = |s: &SqlStatement| begins(s, "ROLLBACK") || begins(s, "ABORT");
+    // `ROLLBACK [WORK] TO [SAVEPOINT] a`. Which savepoint it means is not worked out: everything
+    // from the first one on counts as undone.
+    let goes_back = |s: &SqlStatement| undoes(s) && has_word(&s.text, "to");
+    let after = |found: Option<usize>| found.map_or(0, |i| i + 1);
+    let undone = after(statements.iter().rposition(|s| undoes(s) && !goes_back(s)));
+    let back = after(statements.iter().rposition(goes_back));
+    let point = statements.iter().position(|s| begins(s, "SAVEPOINT"));
+    let open = point.unwrap_or(0)..back;
     let mut elsewhere = false;
     let mut found = Vec::with_capacity(statements.len());
     for (i, statement) in statements.iter().enumerate() {
@@ -101,7 +106,7 @@ pub(super) fn stays(statements: &[SqlStatement]) -> Vec<bool> {
             elsewhere = !matches!(first, None | Some("public" | "default" | "pg_catalog"));
         }
         let named = lower.contains("public.") || lower.contains("\"public\"");
-        found.push(i >= undone && (!elsewhere || named));
+        found.push(i >= undone && !open.contains(&i) && (!elsewhere || named));
     }
     found
 }
@@ -247,8 +252,12 @@ mod tests {
     #[test]
     fn what_is_rolled_back_or_written_for_another_schema_does_not_stay() {
         let of = |sql: &str| stays(&super::super::splitter::split_statements(sql));
-        assert_eq!(of("begin; a; rollback; b;"), [false, false, true, true]);
-        assert_eq!(of("a; rollback to x; b;"), [true, true, true]);
+        assert_eq!(of("begin; a; rollback; b;"), [false, false, false, true]);
+        assert_eq!(of("a; rollback to x; b;"), [false, false, true]);
+        assert_eq!(
+            of("a; savepoint x; b; rollback to x; c;"),
+            [true, false, false, false, true]
+        );
         assert_eq!(
             of("set search_path to app, public; drop table t; drop table public.t; reset x; set search_path = public; a;"),
             [false, false, true, false, true, true]

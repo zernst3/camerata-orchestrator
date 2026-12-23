@@ -81,6 +81,8 @@ mod dynamic_sql_text_tests;
 #[cfg(test)]
 mod function_rules_tests;
 #[cfg(test)]
+mod read_in_full_tests;
+#[cfg(test)]
 mod rls_text_tests;
 #[cfg(test)]
 mod search_path_text_tests;

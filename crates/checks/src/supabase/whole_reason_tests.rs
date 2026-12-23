@@ -9,8 +9,8 @@ use super::search_path_checker::SupabaseFnSearchPathChecker;
 use super::service_role_client_checker::SupabaseServiceRoleClientChecker;
 use crate::arch_checker::{ArchChecker, RepoView, ViolationGrade};
 
-const MIGRATION: &str = "supabase/migrations/20240101000000_init.sql";
-const LATER: &str = "supabase/migrations/20240201000000_later.sql";
+pub(super) const MIGRATION: &str = "supabase/migrations/20240101000000_init.sql";
+pub(super) const LATER: &str = "supabase/migrations/20240201000000_later.sql";
 
 type Files<'a> = &'a [(&'a str, &'a str)];
 
@@ -47,7 +47,7 @@ fn said(checker: &dyn ArchChecker, files: Files<'_>) -> String {
 }
 
 /// Every sample in `cases` gets `expected`. All that do not are named at once.
-fn all(checker: &dyn ArchChecker, expected: &str, cases: &[(&str, String)]) {
+pub(super) fn all(checker: &dyn ArchChecker, expected: &str, cases: &[(&str, String)]) {
     let cases: Vec<(&str, Vec<(&str, &str)>)> = cases
         .iter()
         .map(|(name, sql)| (*name, vec![(MIGRATION, sql.as_str())]))
@@ -55,7 +55,11 @@ fn all(checker: &dyn ArchChecker, expected: &str, cases: &[(&str, String)]) {
     all_files(checker, expected, &cases);
 }
 
-fn all_files(checker: &dyn ArchChecker, expected: &str, cases: &[(&str, Vec<(&str, &str)>)]) {
+pub(super) fn all_files(
+    checker: &dyn ArchChecker,
+    expected: &str,
+    cases: &[(&str, Vec<(&str, &str)>)],
+) {
     let wrong: Vec<String> = cases
         .iter()
         .map(|(name, files)| (name, said(checker, files)))
@@ -66,17 +70,18 @@ fn all_files(checker: &dyn ArchChecker, expected: &str, cases: &[(&str, Vec<(&st
 }
 
 /// Deletes any order its caller names.
-const REMOVE: &str =
+pub(super) const REMOVE: &str =
     "create function public.remove_order(p_id uuid) returns void language plpgsql \
                       security definer set search_path = '' as $$ begin delete from public.orders \
                       where id = p_id; end; $$;\n";
 /// Finds its tables through the path of its caller.
-const LOOSE: &str = "create function public.tidy(p text) returns void language plpgsql security \
+pub(super) const LOOSE: &str =
+    "create function public.tidy(p text) returns void language plpgsql security \
                      definer as $$ begin perform 1; end; $$;\n";
-const BIKES: &str = "create table public.bikes (id uuid primary key, rider uuid);\n";
+pub(super) const BIKES: &str = "create table public.bikes (id uuid primary key, rider uuid);\n";
 
 /// `security definer` with `body` for `public.act(<parameters>)`.
-fn act(parameters: &str, returns: &str, body: &str) -> String {
+pub(super) fn act(parameters: &str, returns: &str, body: &str) -> String {
     format!(
         "create function public.act({parameters}) returns {returns} language plpgsql security \
          definer set search_path = '' as $$ {body} $$;\n"
@@ -85,7 +90,7 @@ fn act(parameters: &str, returns: &str, body: &str) -> String {
 
 // ── The schema `public` is no word about who sees a row ────────────────────────────────────
 
-fn read(query: &str) -> String {
+pub(super) fn read(query: &str) -> String {
     format!(
         "create function public.act(p_id uuid) returns setof record language sql security definer \
          set search_path = '' as $$ {query} $$;\ngrant execute on function public.act(uuid) to \
