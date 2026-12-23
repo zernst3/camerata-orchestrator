@@ -507,12 +507,105 @@ fn the_corpus_range_wins_over_the_story_range_when_the_build_has_the_rule() {
 }
 
 #[test]
-fn a_rule_no_run_inspected_has_not_enough_runs() {
+fn a_rule_no_run_inspected_is_not_inspected_and_no_pass() {
     let runs: Vec<_> = (1..=3).map(|n| run_of_y(&format!("run-{n}"))).collect();
+    let v = verdict_of(&runs, 3);
+    assert_eq!(v.verdict, Verdict::NotInspected);
+    assert_eq!(v.not_inspected, ["acme-x"]);
+    assert!(v.cases.is_empty(), "no case is counted: {:?}", v.cases);
+}
+
+/// The key of a second app, `acme-y`, with one high case of [`RULE`].
+pub(super) fn key_y() -> ResolvedKey {
+    let mut key = key();
+    key.app = "acme-y".into();
+    key.twin = "acme-y-right".into();
+    key.rules.truncate(1);
+    key.cases.truncate(1);
+    key.cases[0].id = "stock-split".into();
+    key
+}
+
+/// A run of `acme-y` and its twin against both keys, that finds its case or misses it.
+fn run_y(name: &str, finds: bool) -> RunResult {
+    let mut rows = Vec::new();
+    if finds {
+        rows.push(row("acme/acme-y", "app/checkout.ts", 20, RULE, "high"));
+    }
+    let input = RunInput {
+        rows,
+        repos: vec!["acme/acme-y".into(), "acme/acme-y-right".into()],
+        ..Default::default()
+    };
+    judge_run(name, &input, &[key(), key_y()], 3)
+}
+
+/// `n` runs of `acme-x` against both keys, each perfect.
+fn runs_x(n: usize) -> Vec<RunResult> {
+    (1..=n)
+        .map(|n| {
+            judge_run(
+                &format!("x-{n}"),
+                &both(perfect_rows()),
+                &[key(), key_y()],
+                3,
+            )
+        })
+        .collect()
+}
+
+fn verdict_of_two(runs: &[RunResult]) -> RuleVerdict {
+    verdict_for(runs, &[key(), key_y()], RULE, Bar::from(3))
+}
+
+#[test]
+fn a_run_counts_only_for_the_cases_of_the_app_it_inspected() {
+    let mut runs = runs_x(3);
+    runs.extend((1..=3).map(|n| run_y(&format!("y-{n}"), true)));
+    let v = verdict_of_two(&runs);
+    assert_eq!(v.verdict, Verdict::Passes);
+    let tally: Vec<_> = v
+        .cases
+        .iter()
+        .map(|c| (c.case.as_str(), c.found, c.runs))
+        .collect();
     assert_eq!(
-        verdict_of(&runs, 3).verdict,
-        Verdict::NotEnoughRuns { judged: 0, bar: 3 }
+        tally,
+        [
+            ("order-split", 3, 3),
+            ("page-and-route", 3, 3),
+            ("stock-split", 3, 3)
+        ]
     );
+    assert_eq!(v.runs_judged, 6);
+    assert!(v.not_inspected.is_empty());
+}
+
+#[test]
+fn a_key_without_a_run_is_named_and_its_cases_are_not_counted() {
+    let v = verdict_of_two(&runs_x(3));
+    assert_eq!(v.verdict, Verdict::Passes);
+    assert_eq!(v.not_inspected, ["acme-y"]);
+    assert!(v.cases.iter().all(|c| c.case != "stock-split"));
+}
+
+#[test]
+fn a_case_missed_in_its_own_app_is_a_miss_beside_the_runs_of_another() {
+    let mut runs = runs_x(3);
+    runs.extend([run_y("y-1", true), run_y("y-2", false), run_y("y-3", true)]);
+    let v = verdict_of_two(&runs);
+    assert_eq!(
+        v.verdict,
+        Verdict::Below(vec!["stock-split found in 2 of 3 runs".into()])
+    );
+}
+
+#[test]
+fn the_runs_of_one_app_do_not_fill_the_bar_of_another() {
+    let mut runs = runs_x(3);
+    runs.push(run_y("y-1", true));
+    let v = verdict_of_two(&runs);
+    assert_eq!(v.verdict, Verdict::NotEnoughRuns { judged: 1, bar: 3 });
 }
 
 #[test]
@@ -527,7 +620,7 @@ fn every_rule_of_every_key_gets_a_verdict_in_rule_order() {
 
 #[test]
 fn a_bar_of_zero_is_read_as_one() {
-    let v = verdict_of(&[], 0);
+    let v = verdict_of(&[run("run-1", &[not_assessed_in("acme-x")])], 0);
     assert_eq!(v.verdict, Verdict::NotEnoughRuns { judged: 0, bar: 1 });
 }
 

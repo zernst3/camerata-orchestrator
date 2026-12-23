@@ -11,9 +11,12 @@ mod rehearsal;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
+use camerata::arch_proof::judge::{judge_run, verdicts, RunResult, Verdict};
 use camerata::arch_proof::key::{
     clashes, load_keys, rules_of, Area, Expect, Lines, ResolvedKey, Shape,
 };
+use camerata::arch_proof::report;
+use camerata::arch_proof::rows::{Row, RunInput};
 use camerata::arch_proof::{apps_root, fixtures_root, keys_root, DEFAULT_SLACK};
 use camerata_server::ai_audit::agent_finder::pieces::{plan_pieces, units_for, TARGET_BYTES};
 
@@ -647,4 +650,103 @@ fn a_case_split_over_files_has_two_files_that_do_not_name_each_other() {
     }
     let listed: BTreeSet<String> = LOOSELY_SPLIT.iter().map(|id| id.to_string()).collect();
     assert_eq!(loose, listed);
+}
+
+/// A made-up run of `app` and its twin that reports every planted case of its key once, except
+/// `missing`, judged against the keys of every app.
+fn run_that_finds_all_but(name: &str, app: &str, missing: &[&str]) -> RunResult {
+    let keys = keys();
+    let key = keys.iter().find(|k| k.app == app).unwrap();
+    let rows = key
+        .cases
+        .iter()
+        .filter(|c| c.expect == Expect::Finding && !missing.contains(&c.id.as_str()))
+        .map(|c| Row {
+            repo: format!("acme/{app}"),
+            path: c.places[0].file.clone(),
+            line: c.places[0].first,
+            rules: vec![c.rule.clone()],
+            severity: "medium".into(),
+            kind: "defect".into(),
+            also: vec![],
+            cited: vec![],
+        })
+        .collect();
+    let input = RunInput {
+        rows,
+        repos: vec![format!("acme/{app}"), format!("acme/{}", key.twin)],
+        ..Default::default()
+    };
+    judge_run(name, &input, &keys, DEFAULT_SLACK)
+}
+
+#[test]
+fn three_perfect_runs_of_the_shop_pass_beside_the_keys_of_the_other_apps() {
+    let keys = keys();
+    let runs: Vec<RunResult> = (1..=3)
+        .map(|n| run_that_finds_all_but(&format!("run-{n}"), "acme-arch-shop", &[]))
+        .collect();
+    let judged = verdicts(&runs, &keys, &BTreeMap::new(), 3);
+    let out = report::text(&runs, &judged, 3);
+    for key in &keys {
+        for case in key.cases.iter().filter(|c| c.expect == Expect::Finding) {
+            if key.app == "acme-arch-shop" {
+                let line = format!("  {} found in 3 of 3 runs", case.id);
+                assert!(out.contains(&line), "{line}\n{out}");
+            } else {
+                assert!(!out.contains(&case.id), "{} is told of\n{out}", case.id);
+            }
+        }
+    }
+    for rule in rules_of(&keys).into_keys() {
+        let verdict = &judged.iter().find(|v| v.rule == rule).unwrap().verdict;
+        let of_the_shop = keys
+            .iter()
+            .any(|k| k.app == "acme-arch-shop" && k.rules.iter().any(|r| r.id == rule));
+        assert_eq!(
+            *verdict == Verdict::Passes,
+            of_the_shop,
+            "{rule}: {verdict:?}"
+        );
+    }
+    for app in ["acme-arch-club", "acme-arch-jobs"] {
+        assert!(
+            out.contains(&format!("{app}: not inspected in these runs")),
+            "{out}"
+        );
+    }
+    assert!(!out.contains("below the bar"), "{out}");
+}
+
+#[test]
+fn a_run_of_the_club_that_misses_a_case_still_counts_it_as_missed() {
+    // Two apps in one compare: the runs of the shop neither hide the miss nor add to it.
+    let missed = "club-void-invoice";
+    let mut runs: Vec<RunResult> = (1..=3)
+        .map(|n| run_that_finds_all_but(&format!("shop-{n}"), "acme-arch-shop", &[]))
+        .collect();
+    runs.push(run_that_finds_all_but("club-1", "acme-arch-club", &[]));
+    runs.push(run_that_finds_all_but(
+        "club-2",
+        "acme-arch-club",
+        &[missed],
+    ));
+    runs.push(run_that_finds_all_but("club-3", "acme-arch-club", &[]));
+    let judged = verdicts(&runs, &keys(), &BTreeMap::new(), 3);
+    let out = report::text(&runs, &judged, 3);
+    assert!(
+        out.contains(&format!("missed: {missed} in club-2 at acme-arch-club")),
+        "{out}"
+    );
+    assert!(
+        out.contains(&format!("  {missed} found in 2 of 3 runs")),
+        "{out}"
+    );
+    let below: Vec<&str> = judged
+        .iter()
+        .filter(|v| matches!(v.verdict, Verdict::Below(_)))
+        .map(|v| v.rule.as_str())
+        .collect();
+    assert_eq!(below, ["ARCH-SERVER-AUTHZ-1"], "{out}");
+    assert!(!report::all_pass(&judged));
 }

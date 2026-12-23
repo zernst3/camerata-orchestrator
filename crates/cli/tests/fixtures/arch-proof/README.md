@@ -64,14 +64,10 @@ the held rows, export and save the package as `inspection.zip` in the run's fold
 finished from the saved run beside it. A package given without its saved run is told apart from
 other runs by the minute it started and the commits it read, and is named as not proven.
 
-The compare counts the cases of every key it reads, also those of an app that the runs did not
-inspect. So give it a folder that holds the key of this app alone (`--keys FOLDER`) until that is
-fixed.
-
 Then run the printed compare line, which reads the three state folders:
 
 ```bash
-camerata arch-proof compare RUN-1/state RUN-2/state RUN-3/state --keys FOLDER --json NOTES.json
+camerata arch-proof compare RUN-1/state RUN-2/state RUN-3/state --json NOTES.json
 ```
 
 It prints each rule: passes the bar, below the bar (naming each case missed and each row wrongly
@@ -79,8 +75,13 @@ reported) or not enough runs, and the severities against each rule's range. The 
 of #1663: every open high and critical case in every run, sealed high and critical cases in 90 of
 100 tries, medium and low cases in 80 of 100, and nothing wrongly reported. `--bar`,
 `--sealed-share` and `--minor-share` change it. `--json` writes the
-same result for the private notes. Exit 0 every rule passes, 1 one does not, 2 the compare could
-not run.
+same result for the private notes. Exit 0 every rule of the inspected apps passes, 1 one does not,
+2 the compare could not run.
+
+A run counts for a case only when it inspected the app of the case. The runs of several apps can go
+into one compare, and each app needs its own three runs. An app that no run inspected is named as
+"not inspected in these runs". Its cases are not listed, and it never counts as passed, so exit 0
+for the runs of one app says nothing of the others.
 
 The compare counts only different, finished runs of the apps as this checkout builds them, with
 the rule library it reads. It refuses a run given twice, a run that did not finish, a run of

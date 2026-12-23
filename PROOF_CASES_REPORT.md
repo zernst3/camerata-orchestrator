@@ -77,15 +77,18 @@ but counts the case as missed. Whoever reviews the two rules should say which on
 | ARCH-TYPES-SAY-WHAT-1 | the type checker | `jobs-shelf-number`: mypy reports this line |
 | ARCH-NO-BLOCKING-IN-ASYNC-1 | PYTHON-NO-BLOCKING-IO-ASYNC-1 | see section 1 |
 
-## 3. Faults found on the way, not fixed here
+## 3. Faults found on the way
 
-1. **The compare fails as soon as there is more than one app.** `verdicts`
-   (`crates/cli/src/arch_proof/judge.rs`) counts the planted cases of every key, also of an app
-   that the run did not inspect. Three perfect runs of the shop now give "found in 0 of 3 runs" for
-   each case of the club. `arch-proof build` prints one compare line for each app, and every one of
-   them would say "below the bar". Until it is fixed, give the compare a folder with the key of
-   that app alone: `--keys FOLDER`. The playback tests do the same. A run should count for a case
-   only when it inspected the app of the case.
+Points 1 and 3 are fixed on this branch, the others are not.
+
+1. **Fixed: the compare failed as soon as there was more than one app.** `verdicts`
+   (`crates/cli/src/arch_proof/judge.rs`) counted the planted cases of every key, also of an app
+   that the run did not inspect, so three perfect runs of the shop gave "found in 0 of 3 runs" for
+   each case of the club. Now a run counts for a case only when it inspected the app of the case,
+   and each inspected app needs its own three runs. An app without a run is named as "not inspected
+   in these runs". Its cases are not listed, and it is never counted as passed. One thing to know:
+   the exit code 0 speaks for the inspected apps only, because the printed compare line is for the
+   runs of one app. The text and `not_inspected` in the JSON name the others.
 2. **`something.Dockerfile` is not read.** An inspection leaves it out with "File type not
    recognized". Only a file named `Dockerfile` is read. The workshop uses folders for this reason
    (`deploy/night/Dockerfile`).

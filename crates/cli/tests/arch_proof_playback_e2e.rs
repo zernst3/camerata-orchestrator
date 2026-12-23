@@ -200,18 +200,10 @@ fn play_and_compare(app: &'static str, twin: &'static str) {
         // The commits this checkout's apps build to: the runs read exactly these, so the compare
         // the command line makes holds.
         let built = built_commits(&apps_root()).await.unwrap();
-        // The key of this app alone: the compare counts a case of an app that a run did not inspect
-        // as not found, so the runs of one app are judged with its own key.
-        let own_key = tempfile::tempdir().unwrap();
-        std::fs::copy(
-            keys_root().join(format!("{app}.toml")),
-            own_key.path().join(format!("{app}.toml")),
-        )
-        .unwrap();
         let compare_at = |runs: &[PathBuf], bar: usize| {
             compare_built(
                 runs,
-                own_key.path(),
+                &keys_root(),
                 &apps_root(),
                 &corpus,
                 bar,

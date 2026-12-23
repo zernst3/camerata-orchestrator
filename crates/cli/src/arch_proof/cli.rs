@@ -1,8 +1,10 @@
 //! `camerata arch-proof`: build the proof apps into git repositories, and compare finished
 //! inspections of them against their keys.
 //!
-//! Exit codes of `compare`: `0` every rule of the keys passes the bar, `1` a rule is below the
-//! bar or has not enough runs, `2` the compare could not run (a key or a run could not be read).
+//! Exit codes of `compare`: `0` every rule of the inspected apps passes the bar, `1` a rule is
+//! below the bar or has not enough runs, or no app of a key was inspected, `2` the compare could
+//! not run (a key or a run could not be read). An app of the keys that no run inspected is named
+//! in the result and never counted as passed.
 //! `build` exits `0` when every app was built and `2` otherwise.
 
 use std::collections::BTreeMap;
@@ -18,7 +20,7 @@ use super::proof::check_runs;
 use super::rows::run_from_path;
 use super::{apps_root, keys_root, report, ProofError, DEFAULT_BAR, DEFAULT_SLACK};
 
-/// Exit code: every rule passes the bar.
+/// Exit code: every rule of the inspected apps passes the bar.
 pub const EXIT_PASS: i32 = 0;
 /// Exit code: a rule is below the bar or has not enough runs.
 pub const EXIT_BELOW: i32 = 1;
