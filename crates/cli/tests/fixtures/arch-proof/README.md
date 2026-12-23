@@ -16,6 +16,8 @@ only when its planted cases are found in three real runs out of three and its tw
 - `lists/`: the calls and addresses of the pair `acme-arch-web` with `acme-arch-api`, and of their
   twins, as an agent would list them (#1776). Written by hand on December 23, 2026: test data for the
   comparison in code and no evidence that a model writes such a list.
+- `second-look/`: what a reviewer that reads the code of the pair right would answer to the six
+  questions of the comparison (#1776). Written by hand on December 23, 2026, for the same purpose.
 - `unproven.txt`: the architecture rules of the library with no planted case yet. It may only
   shrink.
 - `twin-notes.md`: what the walk of each twin with every architecture rule found outside the

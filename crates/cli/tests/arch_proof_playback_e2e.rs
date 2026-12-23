@@ -430,3 +430,121 @@ fn the_web_app_and_its_server_played_back_find_every_planted_case_and_name_the_s
         no_key_text_was_sent(&[&app_run, &twin_run]);
     });
 }
+
+/// The comparison of an app with its server (#1776), end to end on the same pair with stored
+/// lists and a stored second look: the finder writes nothing under the rule, so whatever is found
+/// under it comes from the comparison. All six cases are found with one row each, the twin gives
+/// nothing, the place that cannot be followed is said, and what the operator needs is saved.
+#[test]
+#[serial_test::serial(process_env)]
+fn the_comparison_alone_finds_the_six_cases_of_the_pair_and_the_twin_stays_silent() {
+    use arch_proof_kit::{play_compared, Compared, Played};
+    use camerata_api_types::app_server::{AppServer, Checked, Comparison};
+    const RULE: &str = "ARCH-APP-SERVER-AGREE-1";
+    fn read<T: serde::de::DeserializeOwned>(file: &str) -> T {
+        let path = fixtures_root().join(file);
+        serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap()
+    }
+    fn report(played: &Played) -> serde_json::Value {
+        let path = played.run.join("report.json");
+        serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap()
+    }
+    fn comparison(report: &serde_json::Value) -> Comparison {
+        let lists: AppServer = serde_json::from_value(report["app_server"].clone()).unwrap();
+        lists.comparison.unwrap().read().unwrap().clone()
+    }
+    rehearsal::on_a_big_stack(async move {
+        if !rehearsal::typst_available("acme-arch-web") {
+            return;
+        }
+        let _span = camerata_server::run_health::OutageSpanGuard::set(Duration::ZERO);
+        let _flag =
+            camerata_test_env::EnvGuard::set("CAMERATA_FEATURE_COMPARE_APP_AND_SERVER", "true");
+        let keys = load_keys(&keys_root(), &apps_root()).unwrap();
+        let key = keys.iter().find(|k| k.app == "acme-arch-web").unwrap();
+        let pair = key.with.as_ref().expect("the key names the server");
+        let answers: Vec<_> = arch_proof_kit::load_answers(&fixtures_root().join("answers"))
+            .into_iter()
+            .filter(|a| key.apps().contains(&a.app.as_str()) && a.label != RULE)
+            .collect();
+
+        let app_state = tempfile::tempdir().unwrap();
+        let app_run = {
+            let _guards = rehearsal::zero_token_env(app_state.path());
+            let compared = Compared {
+                lists: read("lists/acme-arch-web.json"),
+                second_look: read("second-look/acme-arch-web.json"),
+            };
+            play_compared(&apps_root(), &[&key.app, &pair.app], answers, compared).await
+        };
+        let twin_state = tempfile::tempdir().unwrap();
+        let twin_run = {
+            let _guards = rehearsal::zero_token_env(twin_state.path());
+            let compared = Compared {
+                lists: read("lists/acme-arch-web-right.json"),
+                second_look: Vec::new(),
+            };
+            let repos = [key.twin.as_str(), pair.twin.as_str()];
+            play_compared(&apps_root(), &repos, Vec::new(), compared).await
+        };
+
+        let joined = format!(
+            "{}+{}",
+            app_state.path().display(),
+            twin_state.path().display()
+        );
+        let built = built_commits(&apps_root()).await.unwrap();
+        let compared = compare_built(
+            &[joined.into()],
+            &keys_root(),
+            &apps_root(),
+            &corpus().await,
+            1,
+            DEFAULT_SLACK,
+            &built,
+        )
+        .unwrap();
+        eprintln!("{}", compared.text);
+        assert!(compared.all_pass, "{}", compared.text);
+
+        let saved = report(&app_run);
+        let rows: Vec<&serde_json::Value> = saved["findings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|f| f["rule_id"] == RULE)
+            .collect();
+        assert_eq!(rows.len(), 6, "one row a case: {rows:#?}");
+        for row in &rows {
+            let to = row["compared_with"]["repo"].as_str().unwrap();
+            assert!(to.ends_with("/acme-arch-api"), "{to}");
+            assert!(row["repo"].as_str().unwrap().ends_with("/acme-arch-web"));
+        }
+        let done = comparison(&saved);
+        assert_eq!((done.calls, done.compared), (25, 24));
+        let look = done.second_look.unwrap();
+        assert_eq!((look.asked, look.agree.len(), look.left_open), (6, 0, 0));
+        assert_eq!(look.corrected, []);
+
+        let twin = report(&twin_run);
+        assert!(!twin["findings"].to_string().contains(RULE));
+        let done_twin = comparison(&twin);
+        assert_eq!((done_twin.differences.len(), done_twin.calls), (0, 24));
+        assert_eq!(done_twin.second_look, None, "nobody was asked");
+
+        // The lists of the pair were written by hand from the code, and the map agrees with them.
+        for check in [done.map_check.unwrap(), done_twin.map_check.unwrap()] {
+            eprintln!("{check:#?}");
+            for side in [&check.calls, &check.routes] {
+                assert!(side.same > 0);
+                let same = Checked {
+                    same: side.same,
+                    not_read: side.not_read,
+                    ..Checked::default()
+                };
+                assert_eq!(*side, same);
+            }
+        }
+        no_key_text_was_sent(&[&app_run, &twin_run]);
+    });
+}

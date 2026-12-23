@@ -128,10 +128,12 @@ fn row_of(item: &Value) -> Result<Row, &'static str> {
             }
         }
     }
+    // The other side of a problem two places make together is a place of the case as well.
     let also = item["also_locations"]
         .as_array()
         .into_iter()
         .flatten()
+        .chain(item.get("compared_with"))
         .filter_map(|a| {
             Some(AlsoAt {
                 repo: a["repo"].as_str()?.to_string(),
@@ -431,6 +433,11 @@ fn saved_row(f: &Finding) -> Row {
                 path: a.path.clone(),
                 line: a.line,
             })
+            .chain(f.compared_with.iter().map(|to| AlsoAt {
+                repo: to.repo.clone(),
+                path: to.path.clone(),
+                line: to.line,
+            }))
             .collect(),
         cited,
     }

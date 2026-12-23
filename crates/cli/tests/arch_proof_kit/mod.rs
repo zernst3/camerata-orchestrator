@@ -18,7 +18,7 @@ use camerata::inspect_cmd::finder::FinderArgs;
 use camerata::inspect_cmd::{run_inspect_pipeline_with, InspectArgs, InspectOutcome, Seams};
 use camerata_server::ai_audit::agent_finder::api_agent::scripted::{ScriptedFailure, ScriptedWire};
 use camerata_server::ai_audit::agent_finder::api_agent::ApiPieceAgent;
-use camerata_server::ai_audit::agent_finder::brief_text::JOINTS_BRIEF;
+use camerata_server::ai_audit::agent_finder::brief_text::{COMPARE_BRIEF, JOINTS_BRIEF};
 use camerata_server::ai_audit::agent_finder::run::{
     with_agent_factory_override, AgentFactoryOverride,
 };
@@ -251,6 +251,41 @@ fn answers_in_room<'a>(
     out
 }
 
+/// What the comparison of an app with its server is played with (#1776): the lists each app's
+/// agents write, and what the reviewer of the differences answers.
+#[derive(Debug, Clone, Default)]
+pub struct Compared {
+    pub lists: BTreeMap<String, Vec<Value>>,
+    pub second_look: Vec<Value>,
+}
+
+/// The reviewer of the differences: it reads its questions and every file it answers from,
+/// searches both repositories for the words of the addresses that are missing, and answers.
+fn second_look(room: &Room, compared: &Compared) -> Vec<Vec<Value>> {
+    let read = |path: &str| {
+        assert!(room.contains(path), "{path} is in the reviewer's room");
+        rehearsal::tool("Read", json!({"file_path": path}))
+    };
+    let files: BTreeSet<&str> = compared
+        .second_look
+        .iter()
+        .filter_map(|a| a["server"]["path"].as_str())
+        .collect();
+    let grep = |word: &str| rehearsal::tool("Grep", json!({ "pattern": word }));
+    vec![
+        vec![read("_camerata/compare/questions.md")],
+        files.into_iter().map(read).collect(),
+        vec![grep("/close"), grep("dashboard")],
+        vec![rehearsal::tool(
+            "Write",
+            json!({
+                "file_path": "_camerata/out/answers-1.json",
+                "content": Value::Array(compared.second_look.clone()).to_string(),
+            }),
+        )],
+    ]
+}
+
 /// The script of one piece: read every file in full, write the saved answers this room holds,
 /// read the checklist and answer each rule (with its problems where there are some), then the
 /// card and the list of files not read.
@@ -260,6 +295,7 @@ fn script_for(
     answers: &[Answer],
     apps: &BTreeMap<String, BTreeSet<String>>,
     seen: &Seen,
+    lists: Option<&Compared>,
 ) -> Vec<Vec<Value>> {
     let write = |file: &str, text: String| {
         rehearsal::tool(
@@ -316,6 +352,16 @@ fn script_for(
         Value::Array(problems).to_string(),
     )]);
 
+    if let Some(lists) = lists {
+        let app = room_app(room, apps).expect("the room is one of an app");
+        let mut entries = lists.lists[&app].clone();
+        entries.retain(|e| room.piece_file_text(e["path"].as_str().unwrap()).is_some());
+        turns.push(vec![write(
+            "app-server-1.json",
+            Value::Array(entries).to_string(),
+        )]);
+    }
+
     let mut checklist = String::new();
     let mut checklist_reads: Vec<Value> = Vec::new();
     let mut page_first = 1usize;
@@ -370,6 +416,7 @@ pub struct Playback {
     pub seen: Arc<Seen>,
     pub answers: Arc<Vec<Answer>>,
     pub apps: Arc<BTreeMap<String, BTreeSet<String>>>,
+    pub compared: Arc<Compared>,
     pub kept: Mutex<HashMap<String, Arc<ApiPieceAgent>>>,
 }
 
@@ -398,13 +445,15 @@ impl PieceAgent for Playback {
         limits: &PieceLimits,
     ) -> anyhow::Result<AgentRun> {
         let joints = brief.starts_with(JOINTS_BRIEF);
-        let agent = self.agent_over(script_for(
-            room,
-            joints,
-            &self.answers,
-            &self.apps,
-            &self.seen,
-        ));
+        let lists = brief
+            .contains("app-server-1.json")
+            .then_some(&*self.compared);
+        let script = if brief.starts_with(COMPARE_BRIEF) {
+            second_look(room, &self.compared)
+        } else {
+            script_for(room, joints, &self.answers, &self.apps, &self.seen, lists)
+        };
+        let agent = self.agent_over(script);
         let run = agent.run(room, brief, limits).await?;
         self.kept
             .lock()
@@ -502,6 +551,17 @@ pub async fn play(apps: &Path, app: &str, twin: &str, answers: Vec<Answer>) -> P
 /// room is matched to an app among these repositories only: an app and its twin can have the
 /// same file list, and only one of them is in a project of an app and its server.
 pub async fn play_project(apps: &Path, repos: &[&str], answers: Vec<Answer>) -> Played {
+    play_compared(apps, repos, answers, Compared::default()).await
+}
+
+/// The same with the lists and the second look that the comparison of an app with its server asks
+/// for. They are only used with its flag on.
+pub async fn play_compared(
+    apps: &Path,
+    repos: &[&str],
+    answers: Vec<Answer>,
+    compared: Compared,
+) -> Played {
     let (app, others) = repos.split_first().expect("a project has a repository");
     let built = tempfile::tempdir().unwrap();
     camerata::arch_proof::build::build_apps(apps, built.path())
@@ -520,6 +580,7 @@ pub async fn play_project(apps: &Path, repos: &[&str], answers: Vec<Answer>) -> 
     let fake = Arc::new(Batches::new(spend, &CALM));
     let seam = BatchSeam::new(fake.clone());
     let answers = Arc::new(answers);
+    let compared = Arc::new(compared);
     let files = Arc::new(
         app_files(apps)
             .into_iter()
@@ -534,6 +595,7 @@ pub async fn play_project(apps: &Path, repos: &[&str], answers: Vec<Answer>) -> 
                 seen: seen.clone(),
                 answers: answers.clone(),
                 apps: files.clone(),
+                compared: compared.clone(),
                 kept: Mutex::new(HashMap::new()),
             }) as Arc<dyn PieceAgent>
         })
