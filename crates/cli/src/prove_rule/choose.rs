@@ -15,10 +15,10 @@ pub fn read_by_the_ai(library: &RuleSet, rule: &Rule) -> bool {
     refusal_for(library, rule).is_none()
 }
 
-/// Whether `rule` is parked in this version. The one place that decides it: when the library knows
-/// the languages that are switched off, their rules are asked for here too.
-fn parked(_library: &RuleSet, rule: &Rule) -> bool {
-    rule.is_opt_in_only()
+/// The language that parks `rule` in this version, by its name. The one place that asks: the
+/// library an inspection loads carries the languages that are switched off.
+fn parked(library: &RuleSet, rule: &Rule) -> Option<&'static str> {
+    library.parked_language(rule).map(|language| language.name)
 }
 
 fn refusal_for(library: &RuleSet, rule: &Rule) -> Option<String> {
@@ -35,9 +35,15 @@ fn refusal_for(library: &RuleSet, rule: &Rule) -> Option<String> {
              nothing to prove."
         ));
     }
-    if parked(library, rule) {
+    if let Some(language) = parked(library, rule) {
         return Some(format!(
-            "{id} is parked in this version: no inspection uses it unless somebody switches it on."
+            "{id} is parked in this version: the rules for {language} are switched off, so no \
+             inspection uses it."
+        ));
+    }
+    if rule.is_opt_in_only() {
+        return Some(format!(
+            "{id} is off by default: no inspection uses it unless somebody selects it for a project."
         ));
     }
     if !rule.is_auto_recommended() {
@@ -78,7 +84,7 @@ pub const UNRELATED_DIRECTIVE: &str = "A file name that carries a date writes th
 /// The library with the text of `rule` replaced by the unrelated one. The id, the severity limits
 /// and the files the rule applies to stay, so only what the model is told about it changes.
 pub fn with_unrelated_text(library: &RuleSet, rule: &str) -> RuleSet {
-    let mut out = RuleSet::default();
+    let mut out = RuleSet::default().parked_by(library.parking().clone());
     for r in library.iter() {
         let mut r = r.clone();
         if r.id_str() == rule {

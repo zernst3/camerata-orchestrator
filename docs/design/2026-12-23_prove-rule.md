@@ -56,7 +56,8 @@ does. It gets an origin of its own, `RunOrigin::RuleProof`, that every reader tr
 ## Refused before any call
 
 An unknown id. An id that is now part of another rule (the message names that rule). A rule parked in
-this version: `opt_in_only`, or not verified, so no inspection runs it by itself. A rule no inspection
+this version, because its language is switched off. A rule no inspection runs by itself: `opt_in_only`
+or not verified. A rule no inspection
 reads code for (`inspectable = false`): when an automatic check answers it, the message says that free
 tests cover it. A rule without a case. No `--max-cost-usd`, or an estimate above it. The client lock,
 the key and the build check are those of `camerata repeatability`, `--internal` included.
@@ -108,8 +109,8 @@ server as a second repository. The rest come when the rule texts are settled.
 ## Decided by the Engineering Manager
 
 1. The control run has the three results above.
-2. "Parked" is `opt_in_only` for now, behind one function (`choose::parked`). When the switch for
-   parked languages reaches this branch, that function asks it too.
+2. "Parked" is read from the loaded library, which knows the languages that are switched off. A rule
+   with `opt_in_only` is refused as well, as one that is off by default.
 3. Other models or another backend start a new count to three. Another build is only recorded.
 4. A fault between two repositories cannot be found today. The case format stays as it is, so such a
    case later needs only new folders and a key.

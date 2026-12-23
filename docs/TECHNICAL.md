@@ -5486,7 +5486,8 @@ the project lists and `camerata run compare` do not take it. `camerata run delet
 removes its sessions.
 
 **Refused before the first call** (`prove_rule::choose`): an unknown id, a rule parked in this
-version (`choose::parked` alone decides that), a rule only an automatic check answers (free tests cover it), a rule about the way of
+version (its language is switched off; `choose::parked` asks the loaded library), a rule that is off by
+default, a rule only an automatic check answers (free tests cover it), a rule about the way of
 working, a rule without a case or with a key that does not fit it. Every refused rule is named at
 once. Then the client lock, the key and the build check of `camerata repeatability`, `--internal`
 included. The estimate for all inspections of all rules together is printed first; the command

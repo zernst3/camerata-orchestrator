@@ -14,9 +14,10 @@ use camerata::arch_proof::DEFAULT_SLACK;
 use camerata::prove_rule::case::{self, Case, FAULT, RIGHT};
 use camerata::prove_rule::choose;
 use camerata_rules::RuleSet;
+use camerata_server::feature_flags::LanguageParking;
 
 /// Rules without a case. This number may only go down.
-const WITHOUT_A_CASE_AT_MOST: usize = 459;
+const WITHOUT_A_CASE_AT_MOST: usize = 291;
 
 /// Files that hold code: the manifests beside them are not counted.
 const CODE: [&str; 6] = ["py", "ts", "tsx", "js", "jsx", "sql"];
@@ -44,10 +45,13 @@ fn is_code(name: &str) -> bool {
         .is_some_and(|x| CODE.iter().any(|c| x == *c))
 }
 
+/// The library as this version uses it: every language that can be parked is. The operator's
+/// environment is not asked, so the check says the same on every machine.
 async fn library() -> RuleSet {
     camerata_rules::load_corpus(Path::new(camerata_rules::DEFAULT_CORPUS_PATH))
         .await
         .unwrap()
+        .parked_by(LanguageParking::all_but::<&str>(&[]))
 }
 
 fn without_a_case() -> Vec<String> {
@@ -259,14 +263,25 @@ async fn parked_and_automatic_rules_are_refused_with_their_reason() {
         assert!(library.get_by_id(id).is_some(), "{id} is in the library");
         assert!(said(id).contains("free tests cover it"), "{}", said(id));
     }
-    let parked: Vec<_> = library
-        .iter()
-        .filter(|r| r.is_opt_in_only() && r.is_inspectable())
-        .collect();
-    assert!(!parked.is_empty());
-    for rule in parked {
-        assert!(said(rule.id_str()).contains("parked in this version"));
+    let mut parked = 0;
+    let mut off = 0;
+    for rule in library.iter().filter(|r| r.is_inspectable()) {
+        if library.parked_language(rule).is_some() {
+            assert!(said(rule.id_str()).contains("parked in this version"));
+            parked += 1;
+        } else if rule.is_opt_in_only() {
+            assert!(said(rule.id_str()).contains("is off by default"));
+            off += 1;
+        }
     }
+    assert!(parked > 0 && off > 0, "{parked} and {off}");
+    // Switched on, the language's rules can be proven like any other.
+    let on = library.clone().parked_by(LanguageParking::none());
+    let rust = on
+        .iter()
+        .find(|r| choose::read_by_the_ai(&on, r) && !choose::read_by_the_ai(&library, r))
+        .expect("a parked rule");
+    assert!(choose::refusal(&on, rust.id_str()).is_none());
     assert!(said("ACME-NOT-A-RULE-1").contains("is not a rule of the library"));
 }
 
@@ -281,6 +296,7 @@ async fn a_control_run_keeps_the_rule_and_replaces_its_text() {
         changed.get_by_id(rule).unwrap(),
     );
     assert_ne!(before.content_hash(), after.content_hash());
+    assert_eq!(changed.parking(), library.parking());
     let left = toml::to_string(after)
         .unwrap_or_else(|_| format!("{after:?}"))
         .to_ascii_lowercase();
