@@ -10,8 +10,8 @@
 use serde_json::Value;
 
 use crate::full_app::INSPECTION;
+use crate::node_chevron;
 use crate::support::{get_json, js_str, Seed, Stack};
-use crate::token;
 
 /// The clean seed, ready for an inspection started by a click.
 const CLEAN_INSPECT: Seed = Seed::Clean.then(crate::support::ready_to_inspect);
@@ -29,7 +29,7 @@ pub(super) fn open_to(stack: &Stack, nodes: &[Value], node: &str) {
     }
     chain.reverse();
     for id in chain {
-        let chevron = format!(".tree-node[data-node=\"{}\"] .tree-chevron", token(&id));
+        let chevron = node_chevron(&id);
         stack.wait_for(
             &format!("the node {id}"),
             &format!("!!document.querySelector({})", js_str(&chevron)),
@@ -123,7 +123,7 @@ pub fn clear_the_gate_in_the_tree(stack: &Stack) {
         remaining = stack.js(BANNER_HELD).as_u64().expect("a held count");
         if remaining > 0 {
             // Shut the sub-group again so the next place is not one of two with the same name.
-            let chevron = format!(".tree-node[data-node=\"{}\"] .tree-chevron", token(node));
+            let chevron = node_chevron(node);
             stack.click(&chevron, "");
         }
     }

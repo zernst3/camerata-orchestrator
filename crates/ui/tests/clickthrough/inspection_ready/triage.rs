@@ -11,8 +11,8 @@
 use serde_json::Value;
 
 use crate::full_app::INSPECTION;
+use crate::node_chevron;
 use crate::support::{get_json, js_str, Seed, Stack, Strip};
-use crate::token;
 
 /// The rule whose sub-group the test triages.
 const RULE: &str = "SEC-NO-RAW-SQL-CONCAT-1";
@@ -86,10 +86,7 @@ pub(super) fn open_tree(stack: &Stack, subgroup: &str, sites: usize) {
         format!("rule:{RULE}"),
         subgroup.to_string(),
     ] {
-        stack.click(
-            &format!(".tree-node[data-node=\"{}\"] .tree-chevron", token(&node)),
-            "",
-        );
+        stack.click(&node_chevron(&node), "");
     }
     stack.wait_for(
         "the sub-group's sites",

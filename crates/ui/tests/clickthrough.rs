@@ -468,16 +468,19 @@ fn liveview_serves_only_the_review_lanes() {
     stack.assert_no_model_calls();
 }
 
+/// The chevron of a tree node: the table's own (chorale's group toggle), on the node's header row.
+fn node_chevron(node: &str) -> String {
+    format!(
+        "tr:has(.tree-node[data-node=\"{}\"]) .chorale-group-toggle",
+        token(node)
+    )
+}
+
 /// Open the tree down to the sub-group of `rule` under `category`, with a real click on each
 /// chevron, and wait for its sites.
 fn open_subgroup(stack: &Stack, category: &str, rule: &str, subgroup: &str, sites: usize) {
     for node in [category, rule, subgroup] {
-        // The chevron is the table's own (chorale's group toggle), on the node's header row.
-        let sel = format!(
-            "tr:has(.tree-node[data-node=\"{}\"]) .chorale-group-toggle",
-            token(node)
-        );
-        stack.click(&sel, "");
+        stack.click(&node_chevron(node), "");
         // The next node (or the sites) draws once this one is open.
     }
     stack.wait_for(
