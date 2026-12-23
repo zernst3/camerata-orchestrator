@@ -59,8 +59,8 @@ pub(crate) struct Settled {
     pub queue: DraftQueue,
     /// Rows whose live record is this queue's own work, with that record (blank for none).
     pub ours: HashMap<String, String>,
-    /// Rows whose waiting decision was stored and then taken back elsewhere: that is the newer
-    /// word, so it no longer waits.
+    /// Rows whose decision was in the store and was then taken back elsewhere: that is the newer
+    /// word, so it stands.
     pub gave_way: Vec<String>,
 }
 
@@ -82,12 +82,18 @@ pub(crate) fn settle(mut queue: DraftQueue, decisions: &[Decision]) -> Settled {
     for (key, requests) in unanswered {
         let on_row = live.get(key.as_str()).map_or(&[][..], Vec::as_slice);
         let last = on_row.last();
+        let waits = queue.pending.contains_key(&key);
         let own_work = requests.iter().any(|r| match (&r.sent, last) {
             (Sent::Decision { .. }, Some(d)) => r.became(&key, d),
             (Sent::Decision { .. }, None) => false,
             (Sent::Undo { over }, Some(d)) => over.contains(&d.id),
-            (Sent::Undo { .. }, None) => true,
+            // An undo the store was already read for did not arrive in time. When nothing waits on
+            // the row either, the reviewer has decided the same again since: another window took
+            // the decision back.
+            (Sent::Undo { .. }, None) => waits || !r.looked_for,
         });
+        let shown = queue.last_known.as_ref().and_then(|k| k.get(&key));
+        let emptied = last.is_none() && !waits && shown.is_some_and(|d| d.state.is_decided());
         let taken_back = |r: &Unanswered| {
             decisions
                 .iter()
@@ -107,9 +113,10 @@ pub(crate) fn settle(mut queue: DraftQueue, decisions: &[Decision]) -> Settled {
                 .or_insert_with(Stamp::unknown)
                 .seen = Some(seen.clone());
             ours.insert(key.clone(), seen);
-        } else if requests
-            .iter()
-            .any(|r| taken_back(r) && still_waits(&queue, &key, &r.sent))
+        } else if emptied
+            || requests
+                .iter()
+                .any(|r| taken_back(r) && still_waits(&queue, &key, &r.sent))
         {
             queue.pending.remove(&key);
             queue.stamps.remove(&key);

@@ -1421,8 +1421,9 @@ html, body {
 }
 /* Above the decision buttons the line has room for its longest text from the start. A press on a
    button moves the focus, and the line changes on the way: with one row for "off" and two for
-   "armed" the button moved between the press and the release, and the decision was lost. */
-.finding-pane .pane-keys { min-height: 3em; line-height: 1.5; }
+   "armed" the button moved between the press and the release, and the decision was lost. In
+   Review's tree lane the detail is under the line in a narrow window. */
+.finding-pane .pane-keys, .tree-lane .pane-keys { min-height: 3em; line-height: 1.5; }
 .pane-keys.armed { color: #2e7d32; font-weight: 700; }
 .pane-keys.off { color: var(--ink-faint); }
 .pane-dispose { flex: none; }

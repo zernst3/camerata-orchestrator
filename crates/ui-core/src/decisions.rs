@@ -136,6 +136,14 @@ pub fn state_of(d: &Disposition) -> Option<DecisionState> {
     }
 }
 
+/// Whether the store would hold the same for both: it keeps a bucket for tech debt only, and a
+/// reason without the space around it.
+fn stored_alike(a: &Disposition, b: &Disposition) -> bool {
+    a == b
+        || state_of(a).is_some_and(|state| Some(state) == state_of(b))
+            && a.reason.trim() == b.reason.trim()
+}
+
 /// One request the bridge wants made.
 #[derive(Debug, Clone, PartialEq)]
 pub enum BridgeOp {
@@ -442,6 +450,13 @@ impl DecisionBridge {
         self.plan(desired, true)
     }
 
+    /// Whether the store holds `d` on the row as far as this screen knows.
+    fn holds(&self, key: &str, d: &Disposition) -> bool {
+        self.synced
+            .get(key)
+            .is_some_and(|s| stored_alike(&s.disposition, d))
+    }
+
     fn plan(&self, desired: &HashMap<String, Disposition>, skip_refused: bool) -> Vec<BridgeOp> {
         let mut ops: Vec<BridgeOp> = Vec::new();
         for (key, d) in desired {
@@ -451,9 +466,7 @@ impl DecisionBridge {
             if self.held_legacy.pending.contains_key(key) {
                 continue;
             }
-            if self.synced.get(key).map(|s| &s.disposition) == Some(d)
-                || self.given_up.get(key) == Some(d)
-            {
+            if self.holds(key, d) || self.given_up.get(key) == Some(d) {
                 continue;
             }
             if skip_refused
@@ -666,7 +679,7 @@ impl DecisionBridge {
                 key, disposition, ..
             } => {
                 desired.get(key) == Some(disposition)
-                    && self.synced.get(key).map(|s| &s.disposition) != Some(disposition)
+                    && !self.holds(key, disposition)
                     && self.given_up.get(key) != Some(disposition)
             }
             BridgeOp::Revoke { key, decision_ids } => {

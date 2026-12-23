@@ -10,7 +10,7 @@ use camerata_api_types::decisions::{
 
 use super::*;
 use crate::decision_sync::{OpError, Stored};
-use crate::triage::TriageState;
+use crate::triage::{TechDebtBucket, TriageState};
 
 const NOW: &str = "2026-12-22T09:00:00Z";
 /// When Review or another window decides.
@@ -768,4 +768,60 @@ fn the_other_windows_newer_word_stands_after_a_lost_answer() {
         assert_eq!(store.holds("a"), held, "{word:?}");
         agree(&first, &store, word);
     }
+}
+
+/// An undo met no server and the reviewer decided the same again, so the store never needed to
+/// change. When another window takes the decision back later, that is its word and not the old
+/// undo: this window says so and does not put the decision back.
+#[test]
+fn another_windows_undo_is_not_taken_for_an_old_one_of_this_window() {
+    let (queue, store) = (DecisionQueue::default(), Store::default());
+    let confirmed = store.record("a", DecisionState::Confirmed, "");
+    read(&queue, &store);
+    store.gone.set(true);
+    decide(&queue, None, NOW);
+    assert!(send(&queue, &store).unreachable.is_some());
+    decide(&queue, Some(CONFIRMED), LATER);
+    store.gone.set(false);
+    assert!(rounds(&queue, &store).is_empty());
+    assert_eq!(store.holds("a"), (Some(DecisionState::Confirmed), 1));
+
+    done(store.revoke(&confirmed)).unwrap();
+    let seen = read(&queue, &store);
+    assert_eq!((seen.gave_way, seen.settled), (vec!["a".to_string()], true));
+    assert!(rounds(&queue, &store).is_empty(), "said once");
+    assert_eq!(store.holds("a"), (None, 1));
+    agree(&queue, &store, None);
+}
+
+/// "Tech debt, now" is changed to Confirmed and that answer is lost. The screen still has the "now"
+/// and the store keeps none for Confirmed: they mean the same, so it is not stored again.
+#[test]
+fn a_bucket_the_store_does_not_keep_is_no_difference() {
+    let (queue, store) = (DecisionQueue::default(), Store::default());
+    read(&queue, &store);
+    let now_is = |state| {
+        let row = Disposition {
+            state,
+            bucket: TechDebtBucket::Now,
+            ..Disposition::default()
+        };
+        Shown::from([("a".to_string(), row)])
+    };
+    queue.want(&now_is(TriageState::TechDebt), NOW);
+    assert!(rounds(&queue, &store).is_empty());
+    assert_eq!(store.holds("a"), (Some(DecisionState::TechDebtNow), 1));
+
+    queue.want(&now_is(CONFIRMED), LATER);
+    store.lose_the_next_answer();
+    assert!(send(&queue, &store).unreachable.is_some());
+    assert!(rounds(&queue, &store).is_empty());
+    assert_eq!(store.holds("a"), (Some(DecisionState::Confirmed), 2));
+
+    // The bucket still counts where the store keeps it.
+    queue.want(&screen(&[("a", TriageState::TechDebt)]), LATER);
+    assert!(rounds(&queue, &store).is_empty());
+    queue.want(&now_is(TriageState::TechDebt), LATER);
+    assert!(rounds(&queue, &store).is_empty());
+    assert_eq!(store.holds("a"), (Some(DecisionState::TechDebtNow), 4));
 }

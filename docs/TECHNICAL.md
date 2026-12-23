@@ -11979,13 +11979,14 @@ order. Seven rules keep a decision safe:
 - **A request without an answer is looked for in the store.** The store may have taken it all the
   same. `camerata_ui_core::decisions::Unanswered` (`crates/ui-core/src/decisions/unanswered.rs`)
   notes each request before it goes out: what was sent and which records the row had by then. An
-  answer clears the note. Without one the row waits, the queue is not empty and an export is
-  refused until a read of the store has settled it (`settle`). A record that a noted request made is
-  this queue's own, so the reviewer's last word, another decision or an undo, goes over it. When that
+  answer clears the note. Without one the row waits, the queue is not empty and an export is refused
+  until a read of the store has settled it (`settle`). A record that a noted request made is this
+  queue's own, so the reviewer's last word, another decision or an undo, goes over it. When that
   record was taken back in another window meanwhile, the waiting decision gives way and the screen
-  names the row. A request the read does not show stays noted, since it may still arrive. The notes
-  are saved in the draft (`OnboardingDraft::unanswered`), so a restart or a second window knows of
-  them too.
+  names the row. An undo that a read did not find done, followed by the same decision again, leaves
+  nothing to send: when the row is empty later, that is another window's undo, and it stands. A
+  request the read does not show stays noted, since it may still arrive. The notes are saved in the
+  draft (`OnboardingDraft::unanswered`), so a restart or a second window knows of them too.
 - **An old decision never replaces a newer one.** Each change keeps the live decision the screen
   showed on the row when it was made (`Stamp::seen`, saved in the draft: the last of the row's live
   records in the order of the store, a merge or a restore included) and sends it as

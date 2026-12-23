@@ -99,13 +99,13 @@ fn open_queue(seed: Seed) -> Stack {
     stack.click("[data-test='open-project']", "");
     stack.click("button", "Continue where you left off");
     stack.open_queue_tab();
-    stack.wait_for("the Queue's counts", UNDECIDED_SHOWN);
     stack
 }
 
 const UNDECIDED_SHOWN: &str = "/Undecided \\d+ of \\d+/.test(document.body.innerText)";
 
 fn undecided(stack: &Stack) -> i64 {
+    stack.wait_for("the Queue's counts", UNDECIDED_SHOWN);
     stack
         .js("Number(document.body.innerText.match(/Undecided (\\d+) of/)[1])")
         .as_i64()
@@ -140,6 +140,10 @@ fn on_the_row(held: &Value) -> Vec<Value> {
 fn go_to_the_row(stack: &Stack) {
     let header = "tr.chorale-group-header";
     let row = ".queue-split-table tbody tr:not(.chorale-group-header)";
+    stack.wait_for(
+        "the Queue's groups",
+        &format!("T.all('{header}').some(e => e.textContent.includes('{RULE}'))"),
+    );
     // A group that is open from an earlier visit stays open.
     for (group, inside, text) in [(RULE, header, FILE), (FILE, row, "export.rs")] {
         let shows = format!("T.all('{inside}').some(e => e.textContent.includes('{text}'))");
@@ -382,4 +386,46 @@ fn the_decision_buttons_stay_where_they_are_when_the_pane_takes_the_focus() {
         ".finding-pane .pane-keys.armed",
     );
     assert_eq!(away, there);
+}
+
+/// The same in Review in a narrow window, where the detail is under the table and its keys' line.
+/// The buttons of the other two lanes do not depend on a line above them.
+#[test]
+fn the_decision_buttons_of_review_stay_where_they_are_when_the_keys_go_off() {
+    let stack = Stack::open(Seed::Base);
+    stack.set_window(1000, 900);
+    let top = |button: &str| {
+        stack.js_string(&format!(
+            "String(document.querySelector('{button}').getBoundingClientRect().top)"
+        ))
+    };
+    let stays = |lane: &str, region: &str, button: &str| {
+        stack.wait_for(lane, &format!("T.count('{button}') > 0"));
+        stack.js(&format!(
+            "document.getElementById('{region}').focus({{ preventScroll: true }})"
+        ));
+        stack.wait_for("the keys on", "T.count('.tree-keys .pane-keys.armed') > 0");
+        let on = top(button);
+        stack.js("document.activeElement.blur()");
+        stack.wait_for("the keys off", "T.count('.tree-keys .pane-keys.off') > 0");
+        assert_eq!(on, top(button), "{lane}");
+    };
+    let (category, rule, sub, rows) = node_path_of(&stack, RULE, FILE, LINE);
+    open_subgroup(&stack, &category, &rule, &sub, rows);
+    stack.click(".site-row .col-loc", &format!("{FILE}:{LINE}"));
+    stays(
+        "the detail in the tree",
+        "camerata-tree-region",
+        ".site-detail-actions .pane-dispose",
+    );
+    stack.click(".triage-tab", "Escalations");
+    stack.wait_for("a queue row", "T.count('.queue-row') > 0");
+    stack.click(".queue-row .col-loc", "");
+    stays(
+        "the detail of an escalation",
+        "camerata-queue-region",
+        ".review-queue-right .pane-dispose",
+    );
+    stack.click(".triage-tab", "Engine Check");
+    stays("the engine card", "camerata-engine-region", ".engine-yes");
 }
