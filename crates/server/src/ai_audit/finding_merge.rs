@@ -57,20 +57,11 @@ pub(super) fn category_is_security(category: &str) -> bool {
 }
 
 /// Classify a finding as Security or Hygiene for merge-primacy purposes (design point 1). Layered,
-/// most-specific signal first: (1) the `SEC-*`/`SUPABASE-*` prefix families — every rule in
-/// either family is security-scoped by the corpus's own domain convention (verified against the
-/// full corpus: all 8 `SEC-*` and all 17 `SUPABASE-*` ids are security), so this is a cheap,
-/// maintenance-free net that also future-proofs a new rule added to either family without an
-/// obviously security-sounding word in its id; (2) a security-sounding rule id
-/// (`SECURITY_RULE_TOKENS`, word-boundary matched — see its doc comment), which is what carries
-/// `ARCH-*`/`AI-*` ids that happen to encode a security concern; (3) an already-assigned security
-/// category; (4) Hygiene by default — an unclassified or genuinely structural/style/testing/
-/// process finding never wins primacy over a KNOWN security finding it happens to cluster with,
-/// which is the fail-safe direction (never silently promote noise to Security; a real security
-/// finding is caught by (1)-(3) instead). Kept in this ONE function, with the rationale above,
-/// per the design's "keep the classification in one place" requirement — every merge-primacy
-/// call site derives class through this function, never by re-deriving its own notion of "is
-/// this security".
+/// most specific signal first: (1) its rule, [`rule_id_is_security`]; (2) an already assigned
+/// security category; (3) Hygiene by default. An unclassified finding, or one on structure, style,
+/// testing or process, never leads over a KNOWN security finding at its place, and noise is never
+/// promoted to Security without a word. Every place that ranks findings against each other asks
+/// this function and has no notion of its own of what security is.
 pub(crate) fn finding_class(f: &Finding) -> FindingClass {
     if rule_id_is_security(&f.rule_id) {
         return FindingClass::Security;
@@ -81,10 +72,10 @@ pub(crate) fn finding_class(f: &Finding) -> FindingClass {
     FindingClass::Hygiene
 }
 
-/// Whether a rule's id alone says that it is about security: signals (1) and (2) of
-/// [`finding_class`].
+/// Whether the rule of this id is about security. A rule of the library says so in its file
+/// (`security = true`); a name with no rule file behind it is judged by its words.
 pub(crate) fn rule_id_is_security(rule_id: &str) -> bool {
-    camerata_rules::rule_names::name_says_security(rule_id)
+    camerata_rules::rule_names::is_security(rule_id)
 }
 
 /// Whether `f` is a row of a corpus rule that is a convention and not a security concern: a rule
@@ -599,7 +590,7 @@ pub(crate) fn is_known_category(c: &str) -> bool {
 /// duplicating the taxonomy.
 ///
 /// WORD-BOUNDARY matched (`rule_names::has_token`, the same helper/approach `finding_class`'s
-/// `SECURITY_RULE_TOKENS` uses — see that const's doc comment), not raw substring, for the exact
+/// `rule_names::is_security` uses for a made-up name), not raw substring, for the exact
 /// reason that fix exists: cross-checked against every real rule id in
 /// `crates/rules/principles/**`, a naive `id.contains(token)` scan produced real false positives
 /// here too. The one that prompted this fix: bare `"ARCH"` matched inside `"SEARCH"` (from
@@ -611,7 +602,7 @@ pub(crate) fn is_known_category(c: &str) -> bool {
 /// injection); bare `"INJECT"` matched dependency-injection pattern rules
 /// (`JAVA-SPRING-CONSTRUCTOR-INJECTION-1`, `JAVASCRIPT-ANGULAR-DI-CONSTRUCTOR-OR-INJECT-1`, not
 /// injection vulnerabilities — replaced with the same explicit `*-INJECTION`/`*-SQL` compounds
-/// `SECURITY_RULE_TOKENS` uses); bare `"SESSION"` matched `PYTHON-FASTAPI-DI-SESSION-1`, a
+/// `rule_names` uses); bare `"SESSION"` matched `PYTHON-FASTAPI-DI-SESSION-1`, a
 /// database-session lifecycle rule, not an authentication session (dropped; the real case is
 /// already caught via `"GETSESSION"`). One new compound was added rather than dropping coverage:
 /// `"GRAMMAR-INJECTION"`, so `SEC-NO-QUERY-GRAMMAR-INJECTION-1` (D3's query-grammar-injection

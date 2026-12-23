@@ -1411,7 +1411,7 @@ fn req_c4_genuinely_shared_object_still_merges() {
 }
 
 // ── P1: finding_class corpus-verified false-positive/negative regressions ──────────────
-// These pin the EXACT bugs found by cross-checking `SECURITY_RULE_TOKENS` against every
+// These pin the EXACT bugs found by cross-checking the words that say security against every
 // real rule id in `crates/rules/principles/**` (not a synthetic id) — a naive substring
 // scan misclassified real corpus rules in both directions. Real ids used deliberately: the
 // point is that THESE SPECIFIC ids, which exist in the corpus today, classify correctly.
@@ -1509,7 +1509,7 @@ fn p1_finding_class_real_security_rules_still_classify_security() {
     }
 }
 
-/// Rules whose texts hold the word "critical" and that don't count as security by their id, each
+/// Rules whose texts hold the word "critical" and whose files don't say `security = true`, each
 /// with the reason. The three at the end reach critical in one case of several and are about
 /// another subject: the finder can rate that case critical itself, and a verdict that would raise
 /// it to critical is held for the person who decides.
@@ -1549,7 +1549,7 @@ const CRITICAL_AND_NOT_SECURITY: &[(&str, &str)] = &[
 ];
 
 /// A verdict never raises the row of a rule on another subject to critical. So a rule whose own
-/// text allows critical counts as security, or stands on the list with a reason.
+/// text allows critical says `security = true` in its file, or stands on the list with a reason.
 #[tokio::test]
 async fn every_rule_whose_text_allows_critical_counts_as_security() {
     let (corpus, errors) =
@@ -1577,14 +1577,17 @@ async fn every_rule_whose_text_allows_critical_counts_as_security() {
         };
         let id = rule.id_str();
         allowed += usize::from(allows);
-        match (allows && !rule_id_is_security(id), named(id)) {
+        match (allows && !rule.security, named(id)) {
             (true, false) => missing.push(id),
             (false, true) => stale.push(id),
             _ => {}
         }
     }
     assert!(allowed > 30, "anti-vacuity: {allowed}");
-    assert!(missing.is_empty(), "count these as security: {missing:?}");
+    assert!(
+        missing.is_empty(),
+        "set `security = true` in the files of these rules: {missing:?}"
+    );
     assert!(stale.is_empty(), "take these off the list: {stale:?}");
 }
 
@@ -1681,7 +1684,7 @@ fn floor_credential_rules_carry_no_secret_exposure_merge_category() {
 // ── D5 pt.2: categorize_rule_id word-boundary matching ────────────────────────────────
 //
 // Mirrors the p1_finding_class_* tests above: `categorize_rule_id` had the SAME raw-
-// substring bug `finding_class`'s `SECURITY_RULE_TOKENS` was fixed for (commit f80ad83),
+// substring bug `finding_class`'s word list was fixed for (commit f80ad83),
 // never propagated to this function. Cross-checked against every real rule id in
 // `crates/rules/principles/**`.
 

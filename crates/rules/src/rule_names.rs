@@ -18,7 +18,7 @@
 
 use crate::lock::{CorpusLock, LockError, BUNDLED_LOCK};
 use crate::merged_ids::MERGED;
-use std::collections::BTreeSet;
+use std::collections::BTreeMap;
 use std::sync::OnceLock;
 
 /// The mark the engine puts before a name that is no rule of the library. The library has rules of
@@ -99,10 +99,10 @@ const SECURITY_FLOOR_FAMILY: &str = "SEC-";
 /// The families in which every rule is about security.
 const SECURITY_FAMILIES: &[&str] = &[SECURITY_FLOOR_FAMILY, "SUPABASE-"];
 
-/// The rules of one library, by name.
+/// The rules of one library, by name, each with what its file says about security.
 #[derive(Debug, Clone, Default)]
 pub struct LibraryNames {
-    rules: BTreeSet<String>,
+    rules: BTreeMap<String, bool>,
 }
 
 /// The rules of the library this crate was built with.
@@ -117,13 +117,28 @@ impl LibraryNames {
     /// The names in the text of a `CORPUS_LOCK.toml`.
     pub fn from_lock(text: &str) -> Result<Self, LockError> {
         Ok(LibraryNames {
-            rules: CorpusLock::parse(text)?.rules.into_keys().collect(),
+            rules: CorpusLock::parse(text)?
+                .rules
+                .into_iter()
+                .map(|(id, entry)| (id, entry.security))
+                .collect(),
         })
     }
 
     /// Whether the library has a rule of this name.
     pub fn has_rule(&self, rule_id: &str) -> bool {
-        self.rules.contains(rule_id)
+        self.rules.contains_key(rule_id)
+    }
+
+    /// Whether the rule is about security. A rule of the library says it in its file
+    /// ([`crate::Rule::security`]). Only a name with no rule file behind it is judged by its words:
+    /// one that a model made up, a check of a tool, a user's own rule, and an id in a saved
+    /// inspection whose rule was merged since or never was in this library.
+    pub fn is_security(&self, rule_id: &str) -> bool {
+        match self.rules.get(rule_id) {
+            Some(security) => *security,
+            None => name_says_security(rule_id),
+        }
     }
 
     /// Whether `rule_id` carries the made-up mark and names no rule of the library, now or before
@@ -171,6 +186,11 @@ pub fn is_invented_id(rule_id: &str) -> bool {
 /// [`LibraryNames::unmarked_rule_id`] for the library this crate was built with.
 pub fn unmarked_rule_id(rule_id: &str) -> &str {
     library().unmarked_rule_id(rule_id)
+}
+
+/// [`LibraryNames::is_security`] for the library this crate was built with.
+pub fn is_security(rule_id: &str) -> bool {
+    library().is_security(rule_id)
 }
 
 /// Whether the id starts with the mark, whoever wrote it: a made-up name, one of the engine's own
@@ -236,53 +256,15 @@ pub fn is_security_floor_rule(rule_id: &str) -> bool {
     rule_id.starts_with(SECURITY_FLOOR_FAMILY)
 }
 
-/// Rule-id tokens that mark a rule as being about security:
-/// secrets/credentials, RLS/access policy, authn/authz, injection (SQL/XSS/SSRF/deserialization/
-/// RCE), transport security (TLS/CORS), resource exposure, open redirect, weak crypto/
-/// randomness, and CSRF concerns — exactly the families
-/// the codebase-inspection hardening notes P1 names as Security. This is a
-/// CONTENT scan over the rule id's hyphen-delimited WORDS ([`has_token`]), not a
-/// prefix rule: `SEC-*`/`SUPABASE-*` deterministic floor rules match via their own prefix
-/// shortcut below (belt-and-suspenders — every current one also matches a token), but so do
-/// `ARCH-*`/`AI-*` ids that happen to encode a security concern (`ARCH-NO-SECRETS-IN-URL-1`,
-/// `ARCH-FETCH-THEN-AUTHORIZE-1`, an invented `AI-CORS-...` finding) — the corpus does NOT
-/// reserve security naming to one prefix family, so prefix-only matching would misclassify real
-/// cases in both directions.
+/// Words that say a name is about security. They serve the names that have no rule file, above all
+/// the ones that models make up ("AI-CORS-..."). A rule of the library says it in its file, so a
+/// new rule never needs a word here.
 ///
-/// Word-boundary matched (not raw substring), on purpose: a naive `rule_id.contains(token)` scan
-/// was cross-checked against every rule id in `crates/rules/principles/**` and produced real
-/// false positives — `"RCE"` (meant for remote-code-execution) matched inside `"RESOURCE"` and
-/// `"INTERCEPTORS"` (`ARCH-RESOURCE-LIFECYCLE-1`, a subprocess/temp-file cleanup rule;
-/// `JAVA-RESOURCE-MANAGEMENT-1`, a try-with-resources rule; two interceptor-pattern rules), none
-/// of which are security. `has_token` requires a token to match a WHOLE
-/// hyphen-delimited word (or be a prefix of one, so `"DESERIAL"` still matches
-/// `"DESERIALIZATION"`), which eliminates that whole class of accidental substring hits while
-/// keeping every genuine match (`"RLS"` as its own word in `SUPABASE-RLS-ENABLED-1`, `"AUTH"` as
-/// a prefix of `"AUTHORIZE"`/`"AUTHZ"`).
-///
-/// Two more corpus-verified removals from an earlier draft of this list, kept out for the same
-/// reason: bare `"INJECT"` — every CURRENT corpus id containing an "inject"-rooted word
-/// (`CSHARP-DEPENDENCY-INJECTION-CONSTRUCTOR-1`, `JAVA-SPRING-CONSTRUCTOR-INJECTION-1`,
-/// `JAVASCRIPT-ANGULAR-DI-CONSTRUCTOR-OR-INJECT-1`) is a DEPENDENCY-injection pattern rule, not
-/// an injection-VULNERABILITY rule; real SQL-injection rules are already caught via `"SQL"`.
-/// Bare `"SESSION"` — the one hit (`PYTHON-FASTAPI-DI-SESSION-1`) is a DATABASE-session
-/// lifecycle rule, not an authentication session; real auth-session rules are already caught via
-/// `"AUTH"` (`SUPABASE-AUTH-GETSESSION-SERVER-1`). Both words are common enough in non-security
-/// naming that keeping them would re-introduce the fail-safe-direction violation this whole
-/// section exists to prevent: a Hygiene finding mislabeled Security can still beat a GENUINE
-/// Security finding it clusters with, via the severity/confidence/specificity tiebreaks, since
-/// both would tie at `class_rank` — so a wrong Security label is not harmless.
-///
-/// Deliberately excludes the bare word "BYPASS": the engine's own `categorize_rule_id`
-/// authorization bucket treats bare "BYPASS" as an authz signal, which over-fires on a purely
-/// architectural finding like "the handler bypasses the repository layer" (no auth concept at
-/// all). Every genuine auth-bypass rule name already carries a more specific token this list
-/// covers directly (`AUTH`, `RBAC`, `ACCESS-CONTROL`, `SERVICE-ROLE`, `PERMISSION`), so dropping
-/// the bare word loses no real coverage while removing that false-positive source from the
-/// rule-id scan. The engine's `finding_class` still consults `category`, so a finding whose `category` was
-/// explicitly backfilled to `"authorization"` via that same bare-"BYPASS" heuristic can still be
-/// classified Security through that path — a known, narrow residual imprecision inherited from
-/// `categorize_rule_id`, not from this list; flagged for review rather than silently accepted.
+/// [`has_token`] compares whole words and starts of words, never a piece from the middle: `RCE`
+/// must not match inside `RESOURCE`. Words that mean something else as often are left out:
+/// `INJECT` (dependency injection), `SESSION` (a database session) and `BYPASS` (a handler that
+/// bypasses a layer). A wrong yes is not harmless, because the finding would then lead over a real
+/// security finding at the same place.
 #[rustfmt::skip]
 const SECURITY_RULE_TOKENS: &[&str] = &[
     // Secrets / credentials
@@ -291,14 +273,7 @@ const SECURITY_RULE_TOKENS: &[&str] = &[
     "RLS", "ROW-LEVEL", "POLICY", "SEARCH-PATH",
     // Authn / authz
     "AUTH", "RBAC", "PERMISSION", "ACCESS-CONTROL", "SERVICE-ROLE", "LOGIN", "JWT", "CSRF",
-    // Injection. Deliberately NOT bare "SQL": that matched every SQL-adjacent rule regardless
-    // of topic (indexing, N+1, connection pooling, migrations-checked-in, `SQLX` itself via
-    // prefix matching), none of which are injection concerns. The specific SQL-injection
-    // shapes the corpus actually uses are "raw SQL" / "string SQL" / "parameterized" (its
-    // ABSENCE is the vulnerability) — each is its own token below, plus explicit
-    // "*-INJECTION" compounds for command/code/SQL injection so a future/invented id like
-    // `AI-SQL-INJECTION` still matches without bare "INJECT" reintroducing the
-    // dependency-injection false positive documented above.
+    // Injection. Not "SQL" alone, which stands in names on indexes, pools and migrations too.
     "RAW-SQL", "STRING-SQL", "PARAMETERIZED", "SQL-INJECTION", "COMMAND-INJECTION",
     "CODE-INJECTION", "XSS", "SSRF", "DESERIAL", "RCE",
     // Transport security / resource exposure
@@ -324,22 +299,13 @@ const SECURITY_RULE_TOKENS: &[&str] = &[
     // provider key, and text from outside that steers the model.
     "ENDPOINT-CALLER", "MODEL-OUTPUT", "BROWSER-PROVIDER", "DANGEROUS-SETTINGS", "OUTSIDE-TEXT",
     "SEARCH-SCOPED", "THREE-RISKS", "TOOLS-ACT", "TOOLS-ASK",
-    // Explicit "security" naming (CI security-scan rules, security-headers/method-security
-    // rules) — a rule that names itself "security" in its own id is Security almost by
-    // definition, and this token catches `CICD-*-SECURITY-SCAN-1`,
-    // `JAVASCRIPT-EXPRESS-SECURITY-HEADERS-1`, `JAVA-SPRING-METHOD-SECURITY-1`, none of which
-    // any other token above reaches.
+    // A name that says it outright.
     "SECURITY",
 ];
 
-/// True when `token` matches one of `id`'s hyphen-delimited WORDS — either exactly, or as a
-/// prefix of that word (so a fragment like `"DESERIAL"` still matches the word
-/// `"DESERIALIZATION"`). A single-word token (`"AUTH"`) is checked against each word of `id`; a
-/// token that is ITSELF hyphenated (`"API-KEY"`, `"PRIVATE-KEY"`) is checked against every
-/// CONSECUTIVE run of `id`'s words of the same length, so `"PRIVATE-KEY"` matches
-/// `SEC-NO-PRIVATE-KEY-1`'s `["PRIVATE", "KEY"]` run without matching `"PRIVATE"` or `"KEY"`
-/// alone elsewhere. Deliberately NOT a raw substring scan — see `SECURITY_RULE_TOKENS`'s doc
-/// comment for the false positives (`"RCE"` inside `"RESOURCE"`) that motivated this.
+/// Whether `token` is one of the words of a name or the start of one, so `DESERIAL` finds
+/// `DESERIALIZATION`. A token of several words (`PRIVATE-KEY`) has to stand there as a whole, in
+/// that order.
 pub fn has_token(id_words: &[&str], token: &str) -> bool {
     let token_words: Vec<&str> = token.split('-').collect();
     if token_words.len() == 1 {
@@ -352,9 +318,9 @@ pub fn has_token(id_words: &[&str], token: &str) -> bool {
     }
 }
 
-/// Whether the words of a rule's name say that it is about security: one of the two families whose
-/// rules all are, or one of [`SECURITY_RULE_TOKENS`].
-pub fn name_says_security(rule_id: &str) -> bool {
+/// Whether the words of a name say that it is about security: one of the two families whose rules
+/// all are, or one of [`SECURITY_RULE_TOKENS`].
+fn name_says_security(rule_id: &str) -> bool {
     let id = rule_id.to_ascii_uppercase();
     if SECURITY_FAMILIES.iter().any(|f| id.starts_with(f)) {
         return true;
@@ -403,9 +369,12 @@ mod tests {
         let corpus = load_corpus(&crate::corpus_path())
             .await
             .expect("the shipped library loads");
-        let ids: BTreeSet<String> = corpus.iter().map(|r| r.id_str().to_string()).collect();
-        assert_eq!(library().rules, ids);
-        for id in &ids {
+        let rules: BTreeMap<String, bool> = corpus
+            .iter()
+            .map(|r| (r.id_str().to_string(), r.security))
+            .collect();
+        assert_eq!(library().rules, rules);
+        for id in rules.keys() {
             assert!(!names_no_library_rule(id), "{id}");
             assert_eq!(unmarked_rule_id(id), id);
             // The mark before a library rule comes off, and only the mark.
@@ -415,21 +384,36 @@ mod tests {
         }
     }
 
-    /// The move of the security mark from the names into the rule files changes the class of no
-    /// rule: each file says what the words of the name said.
-    #[tokio::test]
-    async fn every_rule_file_says_of_security_what_its_name_said() {
-        let corpus = load_corpus(&crate::corpus_path())
-            .await
-            .expect("the shipped library loads");
-        let different: Vec<&str> = corpus
-            .iter()
-            .filter(|r| r.security != name_says_security(r.id_str()))
-            .map(|r| r.id_str())
-            .collect();
-        assert_eq!(different, Vec::<&str>::new());
-        let marked = corpus.iter().filter(|r| r.security).count();
-        assert_eq!((marked, corpus.len()), (116, 496));
+    /// The file decides for a rule of the library, whatever its name sounds like, and the words
+    /// decide only for a name with no file behind it.
+    #[test]
+    fn the_rule_file_says_whether_a_rule_is_about_security() {
+        let named_like_it = "ARCH-SECRET-GARDEN-1";
+        let plain = "ARCH-ONE-MORE-THING-1";
+        let mut set = RuleSet::default();
+        for (id, security) in [(named_like_it, false), (plain, true)] {
+            let mut rule = bare_rule(id, "universal");
+            rule.version = Some(1);
+            rule.security = security;
+            set.push(rule);
+        }
+        let lock = CorpusLock::from_corpus(&set).expect("each rule has a version");
+        let names = LibraryNames::from_lock(&lock.render()).expect("a lock just written");
+        assert!(!names.is_security(named_like_it));
+        assert!(names.is_security(plain));
+
+        let empty = LibraryNames::default();
+        assert!(empty.is_security(named_like_it));
+        assert!(!empty.is_security(plain));
+        for (id, security) in [
+            ("AI-CORS-OPEN-TO-ALL", true),
+            ("AI-RETRY-STORM", false),
+            ("CUSTOM-no-secrets-in-tickets", true),
+            ("PYTHON-DJANGO-ORM-PARAMETERIZED-1", true),
+            ("PYTHON-SETTINGS-FROM-ENV-1", false),
+        ] {
+            assert_eq!(is_security(id), security, "{id}");
+        }
     }
 
     /// An inspection that was saved before a merge names the old rule. An empty library shows that
