@@ -101,6 +101,7 @@ authRoutes.post("/join", async (req, res) => {
       [form.email, form.name, form.phone ?? null, await hashPassword(form.password), form.role],
     );
   } else {
+    // The page says the same in both cases. Only the owner of the address learns more.
     await queueMail({
       to: form.email,
       subject: "You have an account already",
@@ -124,6 +125,7 @@ authRoutes.put("/password", requireLogin, async (req, res) => {
   const hash = await hashPassword(next);
   await together(async (tx) => {
     await tx.query("update members set password_hash = $2 where id = $1", [me.id, hash]);
+    // Every other device has to sign in again.
     await tx.query("delete from sessions where member_id = $1", [me.id]);
     await queueMail(
       {

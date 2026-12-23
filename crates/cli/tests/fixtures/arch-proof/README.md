@@ -81,7 +81,12 @@ same result for the private notes. Exit 0 every rule of the inspected apps passe
 A run counts for a case only when it inspected the app of the case. The runs of several apps can go
 into one compare, and each app needs its own three runs. An app that no run inspected is named as
 "not inspected in these runs". Its cases are not listed, and it never counts as passed, so exit 0
-for the runs of one app says nothing of the others.
+for the runs of one app says nothing of the others. With `--every-app` it does: then an app without
+a run, and an app that a run inspected without its twin, give exit 1.
+
+The share for medium and low cases (80 of 100) and the one for sealed cases hold for each app on its
+own, so the cases of one app never cover for a case that nobody found in another. Every case is
+listed with the number of runs that found it, also when its rule passes.
 
 The compare counts only different, finished runs of the apps as this checkout builds them, with
 the rule library it reads. It refuses a run given twice, a run that did not finish, a run of

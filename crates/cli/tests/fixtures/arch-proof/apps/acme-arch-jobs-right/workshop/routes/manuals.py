@@ -15,6 +15,7 @@ async def manuals(_person: Mechanic, db: Db) -> list[dict]:
 
 @router.get("/{manual_id}")
 async def manual(manual_id: int, _person: Mechanic, db: Db) -> Response:
+    # One manual at a time is fine, even a thick one.
     found = await db.execute(text("select scan from manuals where id = :id"), {"id": manual_id})
     scan = found.scalar_one_or_none()
     if scan is None:

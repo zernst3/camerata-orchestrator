@@ -43,6 +43,7 @@ export class FrontDesk {
 
   /** The numbers of the lockers that nobody has. */
   async freeLockers(): Promise<number[]> {
+    // There are never more loans than lockers.
     const taken = await many("select locker from key_loans where given_back_at is null limit $1", [LOCKERS]);
     const numbers = new Set(taken.map((loan) => loan.locker));
     return Array.from({ length: LOCKERS }, (_, n) => n + 1).filter((n) => !numbers.has(n));

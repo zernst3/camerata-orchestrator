@@ -37,6 +37,7 @@ async def payment_page(tag: str, person: Customer, db: Db) -> dict:
     """Opens Paylane's page for the bill."""
     repair = await open_bill(db, person, tag)
     amount, currency = repair.bill_cents or 0, repair.currency
+    # The row is free again while we wait for Paylane.
     await db.rollback()
     try:
         url = await paylane.open_page(tag, amount, currency, f"{settings.site_url}repairs/{tag}")

@@ -14,6 +14,7 @@ export function useAction<A extends unknown[]>(work: (...args: A) => Promise<voi
   const [problem, setProblem] = useState<string | null>(null);
 
   async function run(...args: A) {
+    // A second press while the first one is on its way does nothing.
     if (busy.current) return;
     busy.current = true;
     setRunning(true);

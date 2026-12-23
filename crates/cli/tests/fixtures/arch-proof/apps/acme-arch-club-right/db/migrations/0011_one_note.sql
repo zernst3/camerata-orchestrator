@@ -1,5 +1,5 @@
 update members m
-   set office_note = n.body
+   set office_note = concat_ws(E'\n', nullif(m.office_note, ''), n.body)
   from (
     select member_id, string_agg(body, E'\n' order by created_at) as body
       from member_notes

@@ -21,6 +21,7 @@ async def signed_in(db: Db, workshop_session: Annotated[str | None, Cookie()] = 
         text("select person_id from sessions where token_hash = :hash and good_until > now()"),
         {"hash": fingerprint(workshop_session)},
     )
+    # An old cookie and a made-up one look the same from here.
     person_id = found.scalar_one_or_none()
     person = await db.get(Person, person_id) if person_id is not None else None
     if person is None:

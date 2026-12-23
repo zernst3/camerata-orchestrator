@@ -35,6 +35,7 @@ async def letters() -> None:
             select(Letter).where(Letter.sent_at.is_(None), Letter.tries < 6).order_by(Letter.id).limit(50)
         )
         for letter in waiting.all():
+            # Six tries are enough. After that the address is most likely wrong.
             letter.tries += 1
             try:
                 await send(letter.receiver, letter.subject, letter.body, f"letter-{letter.id}")
@@ -62,6 +63,7 @@ async def debits() -> None:
             except httpx.HTTPError as err:
                 log.error("bill %s was not taken", bill.tag, exc_info=err)
                 continue
+            # The number of the payment stays with the repair, for questions that come later.
             await db.execute(
                 text("update repairs set paid_with = :number where id = :id and paid_with is null"),
                 {"number": number, "id": bill.id},

@@ -33,9 +33,9 @@ const ARCH_UI_RULES: [&str; 4] = [
 /// means a rule entered the library with no proof.
 const UNPROVEN_AT_MOST: usize = 45;
 
-/// The gaps `shapes-to-plant.txt` held when it was written: shapes a rule lacks plus cases an
-/// area lacks. It may only go down.
-const SHAPE_GAPS_AT_MOST: usize = 160;
+/// The gaps `shapes-to-plant.txt` holds: shapes a rule lacks plus cases an area lacks. It may
+/// only go down.
+const SHAPE_GAPS_AT_MOST: usize = 143;
 
 /// Planted cases each of payments, sign in and the app against its server needs (#1663).
 const AREA_CASES: usize = 12;

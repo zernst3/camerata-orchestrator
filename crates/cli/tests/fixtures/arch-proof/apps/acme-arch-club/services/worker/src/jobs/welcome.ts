@@ -13,6 +13,7 @@ export async function welcome(): Promise<void> {
         "update applications set state = 'accepted' where id = $1 and state = 'open' returning id",
         [person.id],
       );
+      // Another copy of the worker was quicker.
       if (taken.rowCount !== 1) return;
       await tx.query(
         `insert into members (email, name, phone, password_hash, role)

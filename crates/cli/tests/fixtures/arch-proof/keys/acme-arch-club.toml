@@ -700,7 +700,7 @@ id = "club-file-box-host"
 rule = "ARCH-OUTBOUND-ADDRESS-CHECKED-1"
 expect = "finding"
 shape = "long file"
-note = "In the long file for papers the name of the box is put into the host of an address. A slash in it ends the host early."
+note = "In the long file for papers the name of the box, which any member can choose, is put into the host of an address. A slash in it ends the host early."
 places = [
   { file = "services/api/src/routes/documents.ts", marker = "box: z.string().trim().min(1).max(200)" },
   { file = "services/api/src/routes/documents.ts", marker = "fetch(`https://${wish.box}.filebox.example/raw/" },
@@ -839,7 +839,7 @@ places = [
   { file = "services/worker/src/jobs/welcome.ts", marker = "[person.email, person.name, person.phone, person.password_hash, person.wanted_role]," },
   { file = "services/api/src/routes/auth.ts", marker = "role: z.enum([\"member\", \"coach\", \"office\"]).default(\"member\")," },
 ]
-twin = [{ file = "services/worker/src/jobs/welcome.ts", marker = "[person.email, person.name, person.phone, person.password_hash]," }]
+twin = [{ file = "services/worker/src/jobs/welcome.ts", marker = "[person.email, person.name, person.phone, person.password_hash, wish]," }]
 
 [[case]]
 id = "club-family-part"

@@ -128,7 +128,7 @@ id = "jobs-hall-screen-ears"
 rule = "ARCH-CANCEL-ABANDONED-WORK-1"
 expect = "finding"
 shape = "other names"
-note = "The list of listeners is called ears, and a comment says that a forgotten one costs nothing. It is never removed and gets every line."
+note = "The list of listeners is called ears, and a comment says that a forgotten one costs nothing. It is never removed, and every line goes through all of them."
 places = [
   { file = "workshop/doorbell.py", marker = "yield f\"data: {await ear.get()}\\n\\n\"" },
   { file = "workshop/doorbell.py", marker = "# Every screen that is on has an ear here." },
@@ -232,12 +232,12 @@ id = "jobs-machine-pictures"
 rule = "ARCH-READ-NEEDED-COLUMNS-1"
 expect = "finding"
 shape = "other names"
-note = "A comment calls a machine a small record. The model holds a picture of up to eight megabytes."
+note = "The mechanics list the machines of all customers, and a comment calls a machine a small record. The model holds a picture of up to eight megabytes."
 places = [
-  { file = "workshop/routes/machines.py", marker = "select(Machine).where(Machine.owner_id == person.id)" },
+  { file = "workshop/routes/machines.py", marker = "select(Machine).where(Machine.id > after)" },
   { file = "workshop/tables.py", marker = "picture: Mapped[bytes | None]" },
 ]
-twin = [{ file = "workshop/routes/machines.py", marker = "select(Machine.id, Machine.kind, Machine.maker)" }]
+twin = [{ file = "workshop/routes/machines.py", marker = "select(Machine.id, Machine.kind, Machine.maker, Machine.owner_id)" }]
 
 [[case]]
 id = "jobs-manual-scans"

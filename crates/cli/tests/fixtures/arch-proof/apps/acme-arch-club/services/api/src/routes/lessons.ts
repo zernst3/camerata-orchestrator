@@ -18,6 +18,7 @@ export const lessonRoutes = Router();
 /** Asks a coach for a private lesson. */
 lessonRoutes.post("/", async (req, res) => {
   const wish = z.object({ coach: Id, wish: z.string().trim().max(500) }).parse(req.body);
+  // Somebody who has stopped teaching can't be asked any more.
   const coach = found(await one("select id from members where id = $1 and role = 'coach'", [wish.coach]));
   const lesson = await one(
     "insert into lessons (coach_id, member_id, wish) values ($1, $2, $3) returning id",

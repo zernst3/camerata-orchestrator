@@ -35,6 +35,7 @@ export async function sendOutbox(): Promise<void> {
       await run("update outbox set sent_at = now() where id = $1", [message.id]);
     } catch (err) {
       console.error(`message ${message.id} was not sent`, err);
+      // The pause grows with each try, so a service that is down is left in peace.
       await run("update outbox set tries = tries + 1 where id = $1", [message.id]);
     }
   }

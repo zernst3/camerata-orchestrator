@@ -24,6 +24,7 @@ async def fetch_part(order: WholesaleOrder) -> None:
 
 async def pieces_in_stock(part_number: str) -> int:
     answer = await client.get(f"/parts/{part_number}")
+    # A part that the wholesaler does not know is a part that it does not have.
     if answer.status_code == 404:
         return 0
     answer.raise_for_status()

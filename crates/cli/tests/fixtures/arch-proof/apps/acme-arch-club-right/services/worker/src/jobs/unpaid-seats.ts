@@ -3,6 +3,7 @@ import { together } from "../db.js";
 /** A seat that was not paid within three days is free again. */
 export async function freeUnpaidSeats(): Promise<void> {
   await together(async (tx) => {
+    // Three days are enough, also over a weekend.
     const late = await tx.query(
       `update bookings b set status = 'cancelled', cancelled_at = now()
          from members m

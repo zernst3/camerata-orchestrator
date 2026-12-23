@@ -30,8 +30,8 @@
     "label": "ARCH-CANCEL-ABANDONED-WORK-1",
     "severity": "medium",
     "title": "Queues of closed screens are never removed",
-    "what": "listen adds a queue to the list ears for each connection and has no finally that takes it out. ring goes on filling the queue after the screen has left.",
-    "why": "Each reload leaves a queue that grows with every change.",
+    "what": "listen adds a queue to the list ears for each connection and has no finally that takes it out. ring goes on through every queue after the screens have left.",
+    "why": "Each reload leaves one more queue, which fills up and stays.",
     "business": "The server needs more and more memory until it is restarted.",
     "fix": "Remove the queue in a finally block."
   },
@@ -134,14 +134,14 @@
   {
     "app": "acme-arch-jobs",
     "path": "workshop/routes/machines.py",
-    "code": "select(Machine).where(Machine.owner_id == person.id).order_by(Machine.id).limit(100)",
+    "code": "found = await db.scalars(select(Machine).where(Machine.id > after).order_by(Machine.id).limit(100))",
     "label": "ARCH-READ-NEEDED-COLUMNS-1",
     "severity": "medium",
-    "title": "The list of machines loads every picture from the database",
-    "what": "The query loads whole Machine objects, which hold the picture as bytes. The answer uses only the id, the kind and the maker.",
-    "why": "Megabytes are read for a list of a few words.",
-    "business": "The first page after signing in is slow for customers with several machines.",
-    "fix": "Select the three columns that the list shows."
+    "title": "The list of all machines loads every picture from the database",
+    "what": "The query loads a hundred whole Machine objects, which hold the picture as bytes. The answer uses only the id, the kind, the maker and the owner.",
+    "why": "Hundreds of megabytes can be read for a list of a few words.",
+    "business": "The list is slow for the mechanics, and the server can run out of memory.",
+    "fix": "Select the four columns that the list shows."
   },
   {
     "app": "acme-arch-jobs",

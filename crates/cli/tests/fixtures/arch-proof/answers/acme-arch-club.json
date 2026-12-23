@@ -607,8 +607,8 @@
     "severity": "high",
     "title": "The name of a file box can turn the call to another machine",
     "what": "The name of the box goes into the host part of the address without a check. A value with a slash ends the host, so the rest becomes the path.",
-    "why": "The server fetches from a host of the caller's choice, and the copy can be downloaded as a paper.",
-    "business": "A coach's account is enough to read internal services of the club.",
+    "why": "The server fetches from a host of the caller's choice and sends the answer back.",
+    "business": "Every member can read internal services of the club.",
     "fix": "Allow only letters, digits and hyphens in the name of the box."
   },
   {

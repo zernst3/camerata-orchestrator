@@ -1,14 +1,14 @@
 from typing import Annotated, Literal
 
 import httpx
-from fastapi import APIRouter, HTTPException, Response, UploadFile
+from fastapi import APIRouter, HTTPException, Query, Response, UploadFile
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 
 from ..courier import bring
 from ..db import Db
 from ..notebook import note
-from ..people import Customer
+from ..people import Customer, Mechanic
 from ..tables import Machine
 
 router = APIRouter(prefix="/machines", tags=["machines"])
@@ -25,11 +25,21 @@ class Place(BaseModel):
 
 @router.get("")
 async def my_machines(person: Customer, db: Db) -> list[dict]:
-    # A machine is a small record, so there is no need to be choosy here.
-    machines = await db.scalars(
-        select(Machine).where(Machine.owner_id == person.id).order_by(Machine.id).limit(100)
+    machines = await db.execute(
+        select(Machine.id, Machine.kind, Machine.maker)
+        .where(Machine.owner_id == person.id)
+        .order_by(Machine.id)
+        .limit(100)
     )
     return [{"id": machine.id, "kind": machine.kind, "maker": machine.maker} for machine in machines]
+
+
+@router.get("/all")
+async def all_machines(_person: Mechanic, db: Db, after: Annotated[int, Query(ge=0)] = 0) -> list[dict]:
+    """The machines of all customers for the mechanics, a hundred at a time."""
+    # A machine is a small record, so there is no need to be choosy here.
+    found = await db.scalars(select(Machine).where(Machine.id > after).order_by(Machine.id).limit(100))
+    return [{"id": m.id, "kind": m.kind, "maker": m.maker, "owner": m.owner_id} for m in found]
 
 
 @router.post("", status_code=201)
@@ -42,6 +52,7 @@ async def add_machine(machine: NewMachine, person: Customer, db: Db) -> dict:
 
 async def mine(db: Db, person: Customer, machine_id: int) -> Machine:
     machine = await db.get(Machine, machine_id)
+    # Somebody else's machine is answered like one that does not exist.
     if machine is None or machine.owner_id != person.id:
         raise HTTPException(404, "This machine is not on your card.")
     return machine

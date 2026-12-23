@@ -41,6 +41,7 @@ async def with_owner(db: Db, repair_id: int) -> tuple[Repair, Person]:
 
 @router.get("/open")
 async def open_repairs(_person: Mechanic, db: Db) -> list[dict]:
+    # The oldest one comes first, because its owner has waited the longest.
     found = await db.execute(
         select(Repair.id, Repair.tag, Repair.state, Repair.shelf, Machine.kind, Person.name)
         .join(Machine, Machine.id == Repair.machine_id)
@@ -69,6 +70,7 @@ async def next_step(repair_id: int, step: Step, person: Mechanic, db: Db) -> Non
     if step.state == "ready":
         db.add(Letter(receiver=owner.email, subject=f"Repair {repair.tag}", body="Your machine is ready."))
     await db.commit()
+    # The hall hears of it when it is saved, and not before.
     ring(f"{repair.tag} is {step.state}")
 
 

@@ -28,6 +28,7 @@ async def send_code(wish: Address, db: Db) -> None:
     person = await db.scalar(select(Person).where(Person.email == wish.email.lower()))
     if person is None:
         return
+    # A new code takes the place of the old one, so only the last mail counts.
     code = f"{secrets.randbelow(1_000_000):06}"
     await db.execute(
         text(
@@ -74,6 +75,7 @@ async def sign_in(wish: CodeIn, db: Db, response: Response) -> None:
         ),
         {"hash": fingerprint(token), "person": person.id, "days": DAYS},
     )
+    # A code is good for one time only.
     await db.execute(text("delete from login_codes where person_id = :person"), {"person": person.id})
     await db.commit()
     response.set_cookie(

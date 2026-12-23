@@ -20,6 +20,7 @@ class NewRepair(BaseModel):
 
 @router.get("")
 async def my_repairs(person: Customer, db: Db) -> list[dict]:
+    # The newest one comes first, because it is the one that people ask about.
     found = await db.execute(
         select(Repair.tag, Repair.state, Repair.bill_cents, Machine.kind)
         .join(Machine, Machine.id == Repair.machine_id)
@@ -37,6 +38,7 @@ async def bring_in(wish: NewRepair, person: Customer, db: Db) -> dict:
         raise HTTPException(404, "This machine is not on your card.")
     repair = Repair(tag=secrets.token_hex(6), machine_id=machine.id, wish=wish.wish)
     db.add(repair)
+    # The diary needs the number of the repair.
     await db.flush()
     db.add(DiaryLine(repair_id=repair.id, line="brought in", written_by=person.id))
     await db.commit()

@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rename, rm } from "node:fs/promises";
 import path from "node:path";
 import { Router } from "express";
 import multer from "multer";
@@ -89,8 +89,9 @@ documentRoutes.delete("/:id", requireRole("office"), async (req, res) => {
 
 const LARGEST_COPY = 20_000_000;
 
-/** The body of an answer, or a refusal when it is larger than the club wants to keep. */
+/** The body of an answer, or a refusal when it is larger than the club wants to send on. */
 async function wholeBody(answer: Response): Promise<Buffer> {
+  // The size in the header can be wrong or missing, so the bytes are counted.
   const parts: Uint8Array[] = [];
   let size = 0;
   for await (const part of answer.body ?? []) {
@@ -101,7 +102,7 @@ async function wholeBody(answer: Response): Promise<Buffer> {
   return Buffer.concat(parts);
 }
 
-/** Which boxes the club has at the file service, for the list in the form. */
+/** Which boxes the club has at the file service, for the page of the office. */
 documentRoutes.get("/box/list", requireRole("office"), async (_req, res) => {
   const answer = await fetch("https://filebox.example/v2/boxes", {
     headers: { Authorization: `Bearer ${config.FILEBOX_KEY}` },
@@ -114,24 +115,18 @@ documentRoutes.get("/box/list", requireRole("office"), async (_req, res) => {
   res.json({ boxes });
 });
 
-/** Copies one file of the box to the club's own disk and lists it with the papers. */
-documentRoutes.post("/box/copy", requireRole("coach", "office"), async (req, res) => {
+/** Sends a member a file that is still in the old box. The links in the old minutes lead here. */
+documentRoutes.get("/box/copy", async (req, res) => {
   const wish = z
-    .object({ title: Title, box: z.string().regex(/^[a-z0-9-]{1,60}$/), file: z.string().min(1).max(200) })
-    .parse(req.body);
+    .object({ box: z.string().regex(/^[a-z0-9-]{1,60}$/), file: z.string().min(1).max(200) })
+    .parse(req.query);
   const answer = await fetch(`https://${wish.box}.filebox.example/raw/${encodeURIComponent(wish.file)}`, {
     signal: AbortSignal.timeout(15_000),
     redirect: "error",
   });
   if (!answer.ok) throw new Refusal(404, "This file is not in the box.");
-  const stored = `box-${Date.now()}-${memberOf(res).id}`;
-  await writeFile(path.join(PAPERS, stored), await wholeBody(answer));
-  const paper = await one(
-    `insert into documents (title, file_name, stored_as, added_by)
-     values ($1, $2, $3, $4) returning id`,
-    [wish.title, path.basename(wish.file), stored, memberOf(res).id],
-  );
-  res.status(201).json({ id: paper.id });
+  const copy = await wholeBody(answer);
+  res.attachment(path.basename(wish.file)).type("application/octet-stream").send(copy);
 });
 
 // ── Letters ─────────────────────────────────────────────────────────────────
