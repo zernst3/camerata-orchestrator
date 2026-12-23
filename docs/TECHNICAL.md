@@ -6024,12 +6024,13 @@ where typst is missing (`camerata_test_env::require_typst`); it is never ignored
 (`held_refusal`, around a stand-in PDF) and over the archive that ships (`release`). Between the two
 only the PDF and the manifest that states its hash change. Each pass still builds and reads its own
 archive and runs all the checks; what the second pass does not repeat is a sweep of bytes that were
-already swept. The package keeps, for the export it belongs to and nowhere else, what the five
-sweeps found in each file (`release_gate/sweeps.rs`: secrets, text style, operator-only names,
-operator paths and the run's key values). An answer is kept for the SHA-256 of the exact bytes, the
+already swept. The package keeps, for the export it belongs to and nowhere else, what the six
+sweeps found in each file (`release_gate/sweeps.rs`: secrets, text style, framework claim words,
+operator-only names, operator paths and the run's key values). An answer is kept for the SHA-256 of the exact bytes, the
 file's name, the sweep and what the sweep held the file against (the operator's folders, the run's
-key values), so a file, a folder list or a key value record that changed after the first pass has no
-answer and is swept. The whole list of problems is kept, a file that could not be read included, so
+key values, the client's own names that excuse a claim word), so a file, a folder list, a key value
+record or a name that changed after the first pass has no answer and is swept. A new sweep whose
+answer depends on anything beside the file has to put it into `against` (`Sweeps::of`). The whole list of problems is kept, a file that could not be read included, so
 the sweeps stay fail closed. The PDF is never kept. `camerata release-gate` starts with nothing
 kept. Inside a pass the workbook is parsed once for the checks that read it
 (`archive::WorkbookReadOnce`, by the hash of its bytes) and the PDF's text is extracted once. The
@@ -6040,7 +6041,11 @@ path, every sweep over every file on every pass, on a set of bad packages, spoil
 pass and between the two. `an_export_sweeps_each_file_once_and_reads_the_workbook_once_a_pass` bounds
 the work by a count. An export of 8,500 decided findings in 13 repositories took 151 s before and 44 s
 after on the same machine, and the two packages are the same byte for byte except for the engine
-commit they state.
+commit they state. The framework claim check and the Framework references column of the Fix plan
+came later and took it to 160 s; the check now keeps its answers like the other sweeps and looks a
+word up in its lists (`FormsByFirstWord` in `crates/rules/src/frameworks/wording.rs`) in place of
+holding every word to every form, and the Fix plan takes the rows of a Fix from the layout
+(`Layout::rows_of_fix`) in place of searching every row for each Fix: 62 s.
 
 **What is in the product package** (`build_product_zip` in `crates/server/src/lib.rs`, the expected
 set in `release_gate/consistency.rs` `dataset_set_problems`; the gate refuses a missing promised
@@ -10154,7 +10159,7 @@ The headline of the client package counts Fixes, not rows. `ReportCounts.fixes.b
 
 **Not done here.** The area scorecard and the severity by effort matrix still count places. The review shell reads the Fix counts through a small cache (`review_view::fix_counts_key`) keyed on the run, the corpus, every row's place, severity, status and hold, and every decision; a decision, edit, restore or new run changes the key. A test holds the first shell with the counts on 30,000 sites to one walk of the report and to a speed budget counted by the work meter (section 13, "Timing in the shared suite").
 
-**What the counts cost (#683).** After every decision the shell folds all Fixes of the report. A large report holds nearly as many Fixes as rows (7,839 for 8,500 findings), so nothing in the fold may look through all of them for each of them. The Fixes, the rows of each rule group and the rule groups that have a Fix are looked up by id (`subgroups::fix_facts`, `subgroups::by_group`, `FixIndex::new`) and the plan links units through the files they edit (`remediation_plan::link_dependencies`). The checks also ask of every row whether a person decided it: the reviewed report keeps the record in force on each site with its records (`ReviewedReport::record_in_force`), so a review with all its rows decided costs what a fresh one does. What is left is one walk of the rows, most of it the redaction and the client wording of each row's text. Tests: `the_shell_after_a_decision_on_8500_findings_reads_within_its_budget`, `folding_twenty_thousand_fixes_stays_within_its_budget`, `the_units_that_share_a_file_are_the_ones_a_walk_of_every_pair_finds` and `asking_every_decided_row_reads_the_records_once`.
+**What the counts cost (#683).** After every decision the shell folds all Fixes of the report. A large report holds nearly as many Fixes as rows (7,839 for 8,500 findings), so nothing in the fold may look through all of them for each of them. The Fixes, the rows of each rule group and the rule groups that have a Fix are looked up by id (`subgroups::fix_facts`, `subgroups::by_group`, `FixIndex::new`) and the plan links units through the files they edit (`remediation_plan::link_dependencies`). The checks also ask of every row whether a person decided it: the reviewed report keeps the record in force on each site with its records (`ReviewedReport::record_in_force`), so a review with all its rows decided costs what a fresh one does. What is left is one walk of the rows, most of it the redaction and the client wording of each row's text. Tests: `the_shell_after_a_decision_on_8500_findings_reads_within_its_budget`, `folding_twenty_thousand_fixes_stays_within_its_budget`, `the_plan_sheet_of_four_thousand_fixes_stays_within_its_budget`, `the_units_that_share_a_file_are_the_ones_a_walk_of_every_pair_finds` and `asking_every_decided_row_reads_the_records_once`.
 
 ## 6p. Rule fit: finder-named ids, library rules and rule candidates (#616)
 
@@ -15346,8 +15351,9 @@ The three patterns:
   2.4 times headroom over 0.83 s) and the first review shell with the Fix counts within 11,700
   (about 5,300, the same 2.2 times headroom; 23,000 over about 10,300 before #683). The shell after
   a decision on 8,500 findings in 13 repositories stays within 5,000 (about 2,500 to 3,000, about
-  8,500 before #683) and one fold of 20,000 Fixes within 1,700 (about 720), with a count of the
-  rows and Fixes it looks at besides. The Tree lane's read after a
+  8,500 before #683), one fold of 20,000 Fixes within 1,700 (about 720) and the Fix plan sheet of
+  4,000 within 400 (about 90, about 2,900 before #1715), the last two with a count of the rows and
+  Fixes they look at besides. The Tree lane's read after a
   decision on 8,500 findings in 13 repositories (the tree and the 300 rows of a rule) stays within
   750 (about 315 when quiet, about 1,430 with no kept review, #1172). Load slows both threads over
   the same window, so it moves the count far less than the wall time; code that does more work

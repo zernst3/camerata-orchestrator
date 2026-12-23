@@ -660,7 +660,13 @@ fn audit_zip_with_home(
         if allow_incomplete {
             Vec::new()
         } else {
-            framework_claims::archive_problems(entries, pdf_text, pdf_pages)
+            framework_claims::archive_problems(
+                &members,
+                pdf_text,
+                pdf_pages,
+                &framework_claims::ClaimContext::for_archive(entries),
+                sweeps,
+            )
         },
     );
     // The rewrite advisory is never in any zip, internal included, so this check holds both.
@@ -1065,12 +1071,14 @@ fn gate_report(package: &ProductPackage, bytes: &[u8], allow_incomplete: bool) -
         if allow_incomplete {
             Vec::new()
         } else {
-            framework_claims::pdf_data_problems(
+            framework_claims::sweep_pdf_data(
+                &data,
                 &package.data_json,
                 &framework_claims::owned_names_of(&[
                     package.findings_json.as_slice(),
                     package.data_json.as_bytes(),
                 ]),
+                sweeps,
             )
         },
     );

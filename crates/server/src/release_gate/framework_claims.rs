@@ -32,9 +32,11 @@ use camerata_api_types::edits::KNOWN_CATEGORIES;
 use camerata_api_types::package_paths::INSPECTION_JSON;
 use camerata_rules::{ClaimHit, FrameworkRegistry};
 use serde_json::Value;
+use sha2::{Digest, Sha256};
 
 use super::archive::{xlsx_cells, xlsx_header_footers, xlsx_sheet_names, xlsx_strings};
 use super::report::Problem;
+use super::sweeps::{Member, Sweep, Sweeps};
 use super::text_style::{is_verbatim_code, PdfText};
 
 /// The most problems one member reports per contract word; the rest are counted in one line.
@@ -115,6 +117,14 @@ pub struct ClaimContext {
     /// from them (`sub:ai/arch-conformance/2`, "Model-named: arch-conformance"). The words
     /// themselves ("Arch conformance") are still read.
     category_ids: Vec<&'static str>,
+    /// The digest of everything above that an answer can depend on: the registry and every name
+    /// given, excused or not ([`Self::against`]).
+    digest: String,
+}
+
+/// The digest of `before` followed by `more`.
+fn digest_of(before: &str, more: &impl std::fmt::Debug) -> String {
+    format!("{:x}", Sha256::digest(format!("{before}{more:?}")))
 }
 
 impl ClaimContext {
@@ -163,7 +173,9 @@ impl ClaimContext {
                 .collect(),
             Err(_) => Vec::new(),
         };
+        let digest = digest_of("", &(&registry, owned));
         Self {
+            digest,
             registry,
             owned: kept,
             bare,
@@ -175,6 +187,7 @@ impl ClaimContext {
     /// The same context, knowing which of its names are the client's name (`client_name`): the
     /// operator sets that one in the app, so its refusal says to change it there.
     pub fn naming_the_client(mut self, client_names: &[String]) -> Self {
+        self.digest = digest_of(&self.digest, &client_names);
         for bare in &mut self.bare {
             bare.client = client_names.iter().any(|c| squeeze(c) == bare.squeezed);
         }
@@ -190,6 +203,13 @@ impl ClaimContext {
             .map(|doc| (owned_names(&doc), client_names(&doc)))
             .unwrap_or_default();
         Self::new(&owned.0).naming_the_client(&owned.1)
+    }
+
+    /// What a file is held against, for [`Sweeps::of`]: an answer found with this context stands
+    /// only for a context made from the same registry and the same names. The rule ids and the
+    /// category ids are compiled in.
+    pub(super) fn against(&self) -> &str {
+        &self.digest
     }
 
     /// The hits of `text` that no rule id, category id or name of the client's excuses, each with the
@@ -748,67 +768,87 @@ pub fn pdf_problems_of(file: &str, read: &PdfText, ctx: &ClaimContext) -> Vec<Pr
     }
 }
 
-/// Every member of the archive, by kind, against the client's own names its
-/// `json/inspection.json` lists. `pdf_text` is the PDF's text when the caller already extracted
-/// it; otherwise `pdf_pages` holds each PDF member's text as the archive pass read it.
-pub fn archive_problems(
-    entries: &BTreeMap<String, Vec<u8>>,
-    pdf_text: Option<&str>,
-    pdf_pages: &BTreeMap<String, PdfText>,
-) -> Vec<Problem> {
-    archive_problems_with(
-        entries,
-        pdf_text,
-        pdf_pages,
-        &ClaimContext::for_archive(entries),
-    )
-}
-
-/// [`archive_problems`] against a context the caller built.
-pub fn archive_problems_with(
-    entries: &BTreeMap<String, Vec<u8>>,
+/// Every member of the archive, each read once per package for the same names
+/// ([`super::sweeps`]), against `ctx`: the client's own names the archive's `json/inspection.json`
+/// lists ([`ClaimContext::for_archive`]). `pdf_text` is the PDF's text when the caller already
+/// extracted it; otherwise `pdf_pages` holds each PDF member's text as the archive pass read it.
+pub(super) fn archive_problems(
+    members: &[Member<'_>],
     pdf_text: Option<&str>,
     pdf_pages: &BTreeMap<String, PdfText>,
     ctx: &ClaimContext,
+    sweeps: &Sweeps,
 ) -> Vec<Problem> {
     if let Some(problem) = ctx.unreadable_registry() {
         return vec![problem];
     }
-    let mut problems = Vec::new();
-    for (name, bytes) in entries {
-        problems.extend(text_problems("(archive member name)", name, ctx));
-        if name.ends_with(".xlsx") {
-            problems.extend(xlsx_problems(name, bytes, ctx));
-        } else if name.ends_with(".json") {
-            problems.extend(json_bytes_problems(name, bytes, ctx));
-        } else if name.ends_with(".csv") {
-            problems.extend(csv_problems(name, bytes, ctx));
-        } else if name.ends_with(".pdf") {
-            match (pdf_text, pdf_pages.get(name)) {
-                (Some(text), _) => problems.extend(text_problems(name, text, ctx)),
-                (None, Some(read)) => problems.extend(pdf_problems_of(name, read, ctx)),
-                (None, None) => problems.extend(pdf_problems_of(
-                    name,
-                    &super::text_style::pdf_text(bytes),
-                    ctx,
-                )),
-            }
-        } else {
-            problems.extend(text_problems(name, &String::from_utf8_lossy(bytes), ctx));
+    members
+        .iter()
+        .flat_map(|member| {
+            sweeps.of(Sweep::FrameworkClaims, member, ctx.against(), || {
+                member_problems(member.name, member.bytes, pdf_text, pdf_pages, ctx)
+            })
+        })
+        .collect()
+}
+
+/// One member, by kind, and its name.
+fn member_problems(
+    name: &str,
+    bytes: &[u8],
+    pdf_text: Option<&str>,
+    pdf_pages: &BTreeMap<String, PdfText>,
+    ctx: &ClaimContext,
+) -> Vec<Problem> {
+    let mut problems = text_problems("(archive member name)", name, ctx);
+    problems.extend(if name.ends_with(".xlsx") {
+        xlsx_problems(name, bytes, ctx)
+    } else if name.ends_with(".json") {
+        json_bytes_problems(name, bytes, ctx)
+    } else if name.ends_with(".csv") {
+        csv_problems(name, bytes, ctx)
+    } else if name.ends_with(".pdf") {
+        match (pdf_text, pdf_pages.get(name)) {
+            (Some(text), _) => text_problems(name, text, ctx),
+            (None, Some(read)) => pdf_problems_of(name, read, ctx),
+            (None, None) => pdf_problems_of(name, &super::text_style::pdf_text(bytes), ctx),
         }
-    }
+    } else {
+        text_problems(name, &String::from_utf8_lossy(bytes), ctx)
+    });
     problems
 }
 
 /// The PDF's data (`data.json`, every client-visible dynamic string of the PDF), against the
 /// client's own names `owned`.
 pub fn pdf_data_problems(data_json: &str, owned: &[String]) -> Vec<Problem> {
+    data_problems(data_json, &data_context(data_json, owned))
+}
+
+/// [`pdf_data_problems`] for the PDF's data as a pass of the gate read it, read once per package
+/// for the same names ([`super::sweeps`]).
+pub(super) fn sweep_pdf_data(
+    data: &Member<'_>,
+    data_json: &str,
+    owned: &[String],
+    sweeps: &Sweeps,
+) -> Vec<Problem> {
+    let ctx = data_context(data_json, owned);
+    sweeps.of(Sweep::FrameworkClaims, data, ctx.against(), || {
+        data_problems(data_json, &ctx)
+    })
+}
+
+fn data_context(data_json: &str, owned: &[String]) -> ClaimContext {
     let clients = serde_json::from_str::<Value>(data_json)
         .map(|doc| client_names(&doc))
         .unwrap_or_default();
-    let ctx = ClaimContext::new(owned).naming_the_client(&clients);
+    ClaimContext::new(owned).naming_the_client(&clients)
+}
+
+fn data_problems(data_json: &str, ctx: &ClaimContext) -> Vec<Problem> {
     if let Some(problem) = ctx.unreadable_registry() {
         return vec![problem];
     }
-    json_bytes_problems("PDF data (data.json)", data_json.as_bytes(), &ctx)
+    json_bytes_problems("PDF data (data.json)", data_json.as_bytes(), ctx)
 }
