@@ -64,7 +64,7 @@ This version has one path: rules, checks, AI review, one result file, one table 
 | `rule_updates` | Rule updates and drift |
 | `ci_gate_setup` | Setting up checks in a repository's CI |
 
-**Complete onboarding saves the rules to the project.** It saves every rule you ticked with the option you picked. A rule you unticked is removed. A rule the project already has, such as an adopted convention, stays unless you unticked it. A project keeps one option per rule: if a rule has different options in different repositories, nothing is saved yet and the screen asks which one to use everywhere. Adopting a convention and **Accept alternatives** ask the same question when their option would change the rule for another repository. An export uses the options the inspection was made with, so you can export before you complete onboarding. A new scan of the same project opens with the saved rules ticked at their saved option.
+**Complete onboarding saves the rules to the project.** It saves every rule you ticked with the option you picked. A rule you unticked is removed. A rule the project already has, such as an adopted convention, stays unless you unticked it. A project keeps one option per rule: if a rule has different options in different repositories, nothing is saved yet and the screen asks which one to use everywhere. Adopting a convention and **Accept alternatives** ask the same question when their option would change the rule for another repository, and **Accept alternatives** also when it would replace an option you picked. An export uses the options the inspection was made with, so you can export before you complete onboarding. A new scan of the same project opens with the saved rules ticked at their saved option.
 
 To switch one on, set `CAMERATA_FEATURE_<NAME>=true` (for example `CAMERATA_FEATURE_ROUTINES=true`) in the environment before you start Camerata. Only the exact word `true` counts. No config file can switch a part on.
 
@@ -1580,8 +1580,9 @@ fresh scan starts a new session; a crash mid-scan just re-runs the scan).
      the operator cannot accept a selection whose findings haven't caught up with it yet. A rule
      that is not saved to the project yet is not marked accepted: its option is picked, and
      **Complete onboarding** saves both. A rule the inspection could recommend no option for keeps
-     the option it has. When the option differs between repositories, nothing is saved yet: choose
-     one option in the question, then accept again. For a repository without a recommendation, the
+     the option it has. When the option differs between repositories, or you picked another option
+     than the recommended one, nothing is saved yet: choose one option in the question, then accept
+     again. For a repository without a recommendation, the
      option you picked before the inspection counts, else the saved one.
 
 5. **Add rules to repo(s)**: writes the governance files onto a `camerata/onboard-governance` branch

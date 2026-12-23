@@ -313,6 +313,13 @@ pub(super) fn with_answers(
     }
 }
 
+/// Whether the question is about more than one repository.
+fn several(conflict: &OptionConflict) -> bool {
+    let mut repos = conflict.options.iter().flat_map(|o| &o.repos);
+    let first = repos.next();
+    repos.any(|r| Some(r) != first)
+}
+
 /// The refusal, with one button per option of each rule it names: the project keeps one option
 /// per rule, and the reviewer says which.
 #[component]
@@ -337,7 +344,10 @@ pub(super) fn OptionConflicts(
                                     let rule = conflict.rule_id.clone();
                                     move |_| on_choose.call((rule.clone(), option.clone()))
                                 },
-                                "Use \u{201c}{choice.label}\u{201d} in every repository"
+                                "Use \u{201c}{choice.label}\u{201d}"
+                                if several(&conflict) {
+                                    " in every repository"
+                                }
                             }
                         }
                     }

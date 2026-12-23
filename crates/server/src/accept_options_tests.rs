@@ -35,6 +35,13 @@ fn state(
     let names: Vec<String> = inspected.iter().map(|r| r.to_string()).collect();
     let mut report = ScanReport::gated(&names);
     report.gated = false;
+    let rule = json!({
+        "id": RULE, "title": "A choice", "kind": "review", "enforcement": "structured",
+        "scope": "repo-local", "default_option": "a", "verification": "grounded",
+        "enforcement_point": "", "repos": inspected, "placement": "", "finding_count": 0,
+        "recommended": true,
+    });
+    report.proposed_rules = vec![serde_json::from_value(rule).expect("a rule")];
     report.fold_rescan_recommendations(recommended);
     state.set_last_scan(id.clone(), report);
     (state, id)
@@ -312,4 +319,83 @@ async fn a_rule_left_to_the_client_keeps_its_saved_option() {
     let answer = accept(&state, &id, json!({})).await;
     assert_eq!(answer["skipped"], json!([RULE]), "{answer}");
     assert_eq!(answer["options"], json!({}), "{answer}");
+}
+
+/// The option that was picked in the repository itself is not replaced without a question.
+#[tokio::test]
+async fn a_pick_that_differs_from_the_recommendation_is_asked_about_in_one_repository() {
+    let one = |pick| async move {
+        let picks = [pick, "a"];
+        before_complete(&["me/one"], picks, vec![recommend("me/one", "b")]).await
+    };
+    let (state, id) = one("c").await;
+    let answer = accept(&state, &id, json!({})).await;
+    assert_eq!(answer["ok"], false, "{answer}");
+    assert_eq!(
+        answer["conflicts"],
+        json!([{ "rule_id": RULE, "options": [
+            { "option": "c", "label": "c", "repos": ["me/one"] },
+            { "option": "b", "label": "b", "repos": ["me/one"] },
+        ] }])
+    );
+    let message = answer["message"].as_str().expect("a message");
+    assert!(
+        message.contains("\"c\" in me/one or \"b\" recommended for me/one"),
+        "{message}"
+    );
+    let draft = state.draft.load(&id).expect("the draft");
+    assert_eq!(draft["chosen"][format!("me/one\u{0}{RULE}")], "c");
+    let project = state.projects.get(&id).expect("the project");
+    assert!(project.ruleset.selections.is_empty(), "nothing is saved");
+
+    // The answer, whichever it is, is what completing saves.
+    for chosen in ["c", "b"] {
+        let (state, id) = one("c").await;
+        let answer = accept(&state, &id, json!({ "choices": { RULE: chosen } })).await;
+        assert_eq!(answer["options"], json!({ RULE: chosen }), "{answer}");
+        let mut draft = state.draft.load(&id).expect("the draft");
+        draft["chosen"][format!("me/one\u{0}{RULE}")] = answer["options"][RULE].clone();
+        post(&state, "/api/onboard/draft", draft).await;
+        let answer = post(&state, "/api/onboard/complete", json!({})).await;
+        assert_eq!(answer["ok"], true, "{answer}");
+        assert_eq!(saved(&state, &id).as_deref(), Some(chosen));
+    }
+
+    // At its default, or picked as recommended, there is nothing to ask.
+    for pick in ["a", "b"] {
+        let (state, id) = one(pick).await;
+        let answer = accept(&state, &id, json!({})).await;
+        assert_eq!(answer["options"], json!({ RULE: "b" }), "{pick}: {answer}");
+    }
+    // Set with Change, or inspected again with the option of the reviewer: that is the answer.
+    let (state, id) = one("c").await;
+    change(&state, &id, "me/one", "b").await;
+    let answer = accept(&state, &id, json!({})).await;
+    assert_eq!(answer["options"], json!({ RULE: "b" }), "{answer}");
+}
+
+/// The same for an option that is saved, unless the rule was inspected again with another one.
+#[tokio::test]
+async fn a_saved_option_that_differs_from_the_recommendation_is_asked_about() {
+    let with = |operator_chosen: bool| {
+        let mut rec = recommend("me/one", "b");
+        rec.operator_chosen = operator_chosen;
+        let (state, id) = state(&["me/one"], &["me/one"], vec![rec]);
+        state.projects.set_rule_chosen_option(&id, RULE, "c");
+        (state, id)
+    };
+    let (state, id) = with(false);
+    let answer = accept(&state, &id, json!({})).await;
+    assert_eq!(
+        answer["conflicts"][0]["options"][0]["option"], "c",
+        "{answer}"
+    );
+    assert_eq!(
+        answer["conflicts"][0]["options"][1]["option"], "b",
+        "{answer}"
+    );
+    assert_eq!(saved(&state, &id).as_deref(), Some("c"));
+    let (state, id) = with(true);
+    assert_eq!(accept(&state, &id, json!({})).await["accepted"], 1);
+    assert_eq!(saved(&state, &id).as_deref(), Some("b"));
 }

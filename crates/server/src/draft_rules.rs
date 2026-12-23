@@ -66,33 +66,54 @@ struct DraftOption {
     label: String,
 }
 
-/// One rule whose option differs between repositories.
+/// One rule with more than one option to keep: its option differs between repositories, or the
+/// inspection recommends another one than the option a repository has.
 #[derive(Debug, serde::Serialize)]
 pub(crate) struct OptionConflict {
     rule_id: String,
     options: Vec<ConflictOption>,
 }
 
-#[derive(Debug, serde::Serialize)]
-struct ConflictOption {
-    option: Option<String>,
-    label: String,
-    repos: Vec<String>,
+#[derive(Debug, Default, serde::Serialize)]
+pub(crate) struct ConflictOption {
+    pub(crate) option: Option<String>,
+    pub(crate) label: String,
+    /// Every repository it is for.
+    pub(crate) repos: Vec<String>,
+    /// Those of `repos` that do not have it: it is only recommended there.
+    #[serde(skip)]
+    pub(crate) recommended_for: Vec<String>,
+}
+
+impl ConflictOption {
+    /// `"Strict" in me/api and recommended for me/web`.
+    fn sentence(&self) -> String {
+        let has: Vec<&str> = self
+            .repos
+            .iter()
+            .filter(|r| !self.recommended_for.contains(r))
+            .map(String::as_str)
+            .collect();
+        let mut places = Vec::new();
+        if !has.is_empty() {
+            places.push(format!("in {}", has.join(", ")));
+        }
+        if !self.recommended_for.is_empty() {
+            places.push(format!(
+                "recommended for {}",
+                self.recommended_for.join(", ")
+            ));
+        }
+        format!("\"{}\" {}", self.label, places.join(" and "))
+    }
 }
 
 impl OptionConflict {
-    /// The question about `rule_id`: each option with its label and its repositories.
-    pub(crate) fn new(rule_id: &str, options: Vec<(String, Option<String>, Vec<String>)>) -> Self {
+    /// The question about `rule_id`.
+    pub(crate) fn new(rule_id: &str, options: Vec<ConflictOption>) -> Self {
         Self {
             rule_id: rule_id.to_string(),
-            options: options
-                .into_iter()
-                .map(|(label, option, repos)| ConflictOption {
-                    option,
-                    label,
-                    repos,
-                })
-                .collect(),
+            options,
         }
     }
 }
@@ -102,17 +123,13 @@ pub(crate) fn conflict_message(conflicts: &[OptionConflict], then: &str) -> Stri
     let rules: Vec<String> = conflicts
         .iter()
         .map(|c| {
-            let options: Vec<String> = c
-                .options
-                .iter()
-                .map(|o| format!("\"{}\" in {}", o.label, o.repos.join(", ")))
-                .collect();
-            format!("{}: {}", c.rule_id, options.join(" and "))
+            let options: Vec<String> = c.options.iter().map(ConflictOption::sentence).collect();
+            format!("{}: {}", c.rule_id, options.join(" or "))
         })
         .collect();
     format!(
         "Nothing was saved yet. A project keeps one option per rule, and these rules have \
-         different ones. {}. Choose one option for each, then {then}.",
+         more than one to choose from. {}. Choose one option for each, then {then}.",
         rules.join("; ")
     )
 }
@@ -341,7 +358,12 @@ fn fold(
             &rule.id,
             options
                 .into_iter()
-                .map(|(option, repos)| (label_of(rule, option.as_deref()), option, repos))
+                .map(|(option, repos)| ConflictOption {
+                    label: label_of(rule, option.as_deref()),
+                    option,
+                    repos,
+                    ..Default::default()
+                })
                 .collect(),
         ));
     }

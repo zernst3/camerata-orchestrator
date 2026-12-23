@@ -494,6 +494,33 @@ async fn an_accepted_option_the_server_skipped_is_picked_in_the_draft_and_not_ma
     assert!(!html.contains(">Accepted<"), "{html}");
 }
 
+/// In one repository the pick and the recommendation differ: there is no "every repository".
+#[test]
+fn the_question_about_one_repository_speaks_of_one() {
+    fn draw(repos: [&str; 2]) -> String {
+        #[component]
+        fn Harness(refusal: CompleteRefusal) -> Element {
+            rsx! { OptionConflicts { refusal, on_choose: Callback::new(|_| {}) } }
+        }
+        let option = |id: &str, repo: &str| json!({ "option": id, "label": id, "repos": [repo] });
+        let refusal = serde_json::from_value(json!({
+            "message": "m",
+            "conflicts": [{ "rule_id": "R-1", "options": [
+                option("strict", repos[0]), option("loose", repos[1]),
+            ] }],
+        }))
+        .expect("a refusal");
+        let mut vdom = VirtualDom::new_with_props(Harness, HarnessProps { refusal });
+        vdom.rebuild_in_place();
+        dioxus_ssr::render(&vdom)
+    }
+    let one = draw(["me/api", "me/api"]);
+    assert!(one.contains("Use \u{201c}strict\u{201d}"), "{one}");
+    assert!(!one.contains("in every repository"), "{one}");
+    let two = draw(["me/api", "me/web"]);
+    assert!(two.contains("in every repository"), "{two}");
+}
+
 #[test]
 fn the_accept_message_says_what_waits_for_complete() {
     assert_eq!(accepted_line(2, 0), "Accepted 2 alternative(s).");

@@ -5,16 +5,18 @@
 //! reviewer is asked which one, as completing onboarding asks, and nothing is saved before the
 //! answer. A rule the inspection could recommend nothing for keeps the option it has.
 //!
-//! What a person chose stands. An option set with **Change** (a ruling) takes the place of the
-//! recommendation for its repository, and a repository without a recommendation keeps the option
-//! picked in the open draft, else the saved one.
+//! What a person chose is never replaced without a question. An option set with **Change** (a
+//! ruling, or an option the rule was inspected with again) takes the place of the recommendation
+//! for its repository. An option that is picked in the open draft, else saved, and is not the
+//! rule's default is offered beside a recommendation that differs from it. A rule at its default
+//! takes the recommendation. A repository without a recommendation keeps the option it has.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use camerata_api_types::decisions::{StandardChoice, StandardRuling};
 
 use crate::ai_audit::RuleRecommendation;
-use crate::draft_rules::{InDraft, OptionConflict};
+use crate::draft_rules::{ConflictOption, InDraft, OptionConflict};
 
 /// What accepting saves.
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -61,28 +63,28 @@ pub(crate) fn settle(
             out.none.push(rule_id.to_string());
             continue;
         }
-        if let [(Some(option), _)] = options.as_slice() {
-            out.options.insert(rule_id.to_string(), option.clone());
-            continue;
+        if let [only] = options.as_slice() {
+            if let Some(option) = &only.option {
+                out.options.insert(rule_id.to_string(), option.clone());
+                continue;
+            }
         }
         let answer = choices.get(&id).filter(|answer| {
             options
                 .iter()
-                .any(|(o, _)| o.as_deref() == Some(answer.as_str()))
+                .any(|o| o.option.as_deref() == Some(answer.as_str()))
         });
         match answer {
             Some(option) => {
                 out.options.insert(rule_id.to_string(), option.clone());
             }
-            None => conflicts.push(OptionConflict::new(
-                rule_id,
-                options
-                    .into_iter()
-                    .map(|(option, repos)| {
-                        (label_of(from.report, &id, option.as_deref()), option, repos)
-                    })
-                    .collect(),
-            )),
+            None => {
+                let mut options = options;
+                for o in &mut options {
+                    o.label = label_of(from.report, &id, o.option.as_deref());
+                }
+                conflicts.push(OptionConflict::new(rule_id, options));
+            }
         }
     }
     if conflicts.is_empty() {
@@ -92,15 +94,36 @@ pub(crate) fn settle(
     }
 }
 
-/// An option (`None`: the rule has none) and the repositories it is for.
-type ForRepos = (Option<String>, Vec<String>);
-
-fn put(options: &mut Vec<ForRepos>, option: Option<String>, repo: &str) {
-    match options.iter_mut().find(|(o, _)| *o == option) {
-        Some((_, repos)) if repos.iter().any(|r| r == repo) => {}
-        Some((_, repos)) => repos.push(repo.to_string()),
-        None => options.push((option, vec![repo.to_string()])),
+/// Offer `option` (`None`: the rule has none) for `repo`, which has it or is only `recommended` it.
+fn put(options: &mut Vec<ConflictOption>, option: Option<String>, repo: &str, recommended: bool) {
+    let at = options
+        .iter()
+        .position(|o| o.option == option)
+        .unwrap_or_else(|| {
+            options.push(ConflictOption {
+                option,
+                ..ConflictOption::default()
+            });
+            options.len() - 1
+        });
+    let offered = &mut options[at];
+    if !offered.repos.iter().any(|r| r == repo) {
+        offered.repos.push(repo.to_string());
+        if recommended {
+            offered.recommended_for.push(repo.to_string());
+        }
     }
+}
+
+/// What the inspection says about a rule in one repository.
+enum Says<'a> {
+    /// The reviewer set this option on the inspection.
+    Set(&'a str),
+    Recommends(&'a str),
+    /// There is nothing the rule is about. The option is only the one the rule ran with, and takes
+    /// no other one's place.
+    NothingToJudge(&'a str),
+    Nothing,
 }
 
 /// Whether a recommendation names an option.
@@ -109,22 +132,27 @@ fn usable(r: &RuleRecommendation) -> bool {
 }
 
 impl Sources<'_> {
-    /// The options rule `id` has, each with its repositories, the accepted ones first. Empty when
-    /// there is nothing to accept.
-    fn options_of(&self, id: &str) -> Vec<ForRepos> {
+    /// The options to choose from for rule `id`, each with its repositories, the inspected ones
+    /// first. Empty when there is nothing to accept.
+    fn options_of(&self, id: &str) -> Vec<ConflictOption> {
         let mut out = Vec::new();
         let mut open: Vec<&str> = Vec::new();
         let mut nothing_to_judge: Vec<(&str, &str)> = Vec::new();
         let inspected: BTreeSet<&str> = self.report.repos.iter().map(String::as_str).collect();
         for repo in &self.report.repos {
-            match self.recommended(id, repo) {
-                Some((option, true)) => put(&mut out, Some(option.to_string()), repo),
-                other => {
-                    open.push(repo);
-                    if let Some((option, _)) = other {
-                        nothing_to_judge.push((repo, option));
+            match self.says(id, repo) {
+                Says::Set(option) => put(&mut out, Some(option.to_string()), repo, false),
+                Says::Recommends(option) => {
+                    if let Some(own) = self.chosen_by_hand(id, repo) {
+                        put(&mut out, Some(own), repo, false);
                     }
+                    put(&mut out, Some(option.to_string()), repo, true);
                 }
+                Says::NothingToJudge(option) => {
+                    open.push(repo);
+                    nothing_to_judge.push((repo, option));
+                }
+                Says::Nothing => open.push(repo),
             }
         }
         if out.is_empty() && nothing_to_judge.is_empty() {
@@ -136,26 +164,23 @@ impl Sources<'_> {
             .chain(outside.filter(|r| !inspected.contains(r)))
         {
             if let Some(option) = self.held(id, repo) {
-                put(&mut out, option, repo);
+                put(&mut out, option, repo, false);
             }
         }
         // The rule applies nowhere and nobody holds it: the option it ran with.
         if out.is_empty() {
             for (repo, option) in nothing_to_judge {
-                put(&mut out, Some(option.to_string()), repo);
+                put(&mut out, Some(option.to_string()), repo, false);
             }
         }
         out
     }
 
-    /// The option to accept for rule `id` in `repo`: the reviewer's ruling, else the
-    /// recommendation. `false` with it when the inspection found nothing there that the rule is
-    /// about: such an option is only the one the rule ran with, and takes no other one's place.
-    fn recommended(&self, id: &str, repo: &str) -> Option<(&str, bool)> {
+    fn says(&self, id: &str, repo: &str) -> Says<'_> {
         if let Some(ruling) = crate::conventions::effective_ruling(self.rulings, repo, id) {
             return match &ruling.choice {
-                StandardChoice::Accept { option_id } => Some((option_id, true)),
-                StandardChoice::LeaveToClient => None,
+                StandardChoice::Accept { option_id } => Says::Set(option_id),
+                StandardChoice::LeaveToClient => Says::Nothing,
             };
         }
         let mut by_repo = self
@@ -173,9 +198,19 @@ impl Sources<'_> {
                 .find(|(rule, _)| rule.trim().eq_ignore_ascii_case(id))
                 .map(|(_, r)| r)
         };
-        found
-            .filter(|r| usable(r))
-            .map(|r| (r.recommended_option_id.as_str(), r.applicable))
+        match found.filter(|r| usable(r)) {
+            None => Says::Nothing,
+            Some(r) if r.operator_chosen => Says::Set(&r.recommended_option_id),
+            Some(r) if r.applicable => Says::Recommends(&r.recommended_option_id),
+            Some(r) => Says::NothingToJudge(&r.recommended_option_id),
+        }
+    }
+
+    /// The option `repo` has for rule `id` when it is not the rule's default: someone chose it.
+    fn chosen_by_hand(&self, id: &str, repo: &str) -> Option<String> {
+        let draft = self.draft.get(&(repo.to_string(), id.to_string()));
+        let default = default_of(self.report, id).or_else(|| draft.and_then(|d| d.default.clone()));
+        self.held(id, repo)?.filter(|o| Some(o) != default.as_ref())
     }
 
     /// The option rule `id` has in `repo` now: picked in the open draft, else saved, else the
