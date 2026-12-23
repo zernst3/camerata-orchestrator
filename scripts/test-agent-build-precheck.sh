@@ -269,6 +269,73 @@ run clean "$T/b-t9.md"; want_no_hit "a cargo test run through the image with its
 printf '## What changed\nx\n\n## How it was tested\n%s\nscripts/test-x.sh\n%s\n\nSmoke test: ran it.\n\n## Self-check\nx\n\n## Not done\nI did not run cargo test.\n' "$FENCE" "$FENCE" > "$T/b-t10.md"
 run clean "$T/b-t10.md"; want_hit "a command in the tested section with no result, and Not done text is not read" 5
 
+# 5b. a result line pasted in the first fenced block after a command given outside any fence
+B_TESTED="Ran it:
+
+\`scripts/test-x.sh\`
+
+${FENCE}
+running things
+PASS: all 3 cases
+${FENCE}" mkbody "$T/b-f1.md"
+run clean "$T/b-f1.md"; want_no_hit "a command, a blank line and a fence holding its result" 5
+B_TESTED="\`cargo test --locked -p core\`
+${FENCE}
+test result: ok. 3 passed; 0 failed
+${FENCE}" mkbody "$T/b-f2.md"
+run clean "$T/b-f2.md"; want_no_hit "a command and a fence holding its result with no blank line" 5
+B_TESTED="\`cargo test --locked -p core\`
+Output follows.
+
+${FENCE}
+test result: ok. 3 passed; 0 failed
+${FENCE}" mkbody "$T/b-f3.md"
+run clean "$T/b-f3.md"; want_no_hit "one short prose line between the command and the fence" 5
+B_TESTED="\`cargo test --locked -p core\`
+First line of prose.
+Second line of prose.
+
+${FENCE}
+test result: ok. 3 passed; 0 failed
+${FENCE}" mkbody "$T/b-f4.md"
+run clean "$T/b-f4.md"; want_hit "two prose lines between the command and the fence" 5
+B_TESTED="\`cargo test --locked -p core\`
+
+${FENCE}
+some diff text
+${FENCE}" mkbody "$T/b-f5.md"
+run clean "$T/b-f5.md"; want_hit "the next fenced block holds no result line" 5
+B_TESTED="\`cargo test --locked -p core\`
+
+${FENCE}
+some diff text
+${FENCE}
+
+${FENCE}
+test result: ok. 3 passed; 0 failed
+${FENCE}" mkbody "$T/b-f6.md"
+run clean "$T/b-f6.md"; want_hit "the result sits in the second fence, not the first" 5
+B_TESTED="\`cargo test --locked -p core\`
+
+\`scripts/test-x.sh\`
+
+${FENCE}
+PASS: all 3 cases
+${FENCE}" mkbody "$T/b-f7.md"
+run clean "$T/b-f7.md"; want_out "another command comes before any result" "check 5: body:"
+B_TESTED="\`scripts/test-x.sh\`
+
+Nothing was pasted for it." mkbody "$T/b-f8.md"
+run clean "$T/b-f8.md"; want_hit "no fence and no result follow" 5
+B_TESTED="\`scripts/test-x.sh\`
+
+Prose in a new paragraph.
+
+${FENCE}
+PASS: all 3 cases
+${FENCE}" mkbody "$T/b-f9.md"
+run clean "$T/b-f9.md"; want_hit "a new paragraph of prose sits before the fence" 5
+
 # 6. every removed #[test] function is named in the body
 newhead t1
 cat > src/lib.rs <<'RS'

@@ -19,7 +19,8 @@
 # Body checks:
 #   4. a `Smoke test:` line, a `Self-check` heading and a `Not done` heading.
 #   5. each cargo or script test command under the `How it was tested` heading is followed, in the
-#      same block, by a pasted result line (`test result:` for cargo, PASS or FAIL otherwise).
+#      same block or in the first fenced block after it (blank lines or one short prose line between),
+#      by a pasted result line (`test result:` for cargo, PASS or FAIL otherwise).
 # Diff checks:
 #   6. every #[test] function the diff removes is named in the body.
 #   7. `git merge-tree --write-tree <base> <head>` is clean. With PRECHECK_MERGE_BASE set (a ref), check
@@ -146,7 +147,7 @@ grep -E -i -q '^#{1,6}[ ]+Not done' "$body" || echo "check 4: body: no 'Not done
 awk '
   function iscmd(s) { return (s ~ /cargo test/ || s ~ /scripts\/test-[A-Za-z0-9._-]+\.sh/) }
   function flush() { if (pend) { printf "check 5: body:%d: no result line follows: %s\n", pendln, substr(pendtxt, 1, 80); pend = 0 } }
-  BEGIN { sec = 0; fence = 0; pend = 0; found = 0 }
+  BEGIN { sec = 0; fence = 0; pend = 0; found = 0; blank = 0; prose = 0; pendfence = 0 }
   {
     line = $0
     if (!fence && line ~ /^#+[ ]/) {
@@ -158,12 +159,23 @@ awk '
       next
     }
     if (!sec) next
-    if (line ~ /^[ ]*```/) { flush(); fence = !fence; next }
-    if (line ~ /^[ ]*$/) { if (!fence) flush(); next }
-    if (iscmd(line)) { flush(); pend = 1; pendln = NR; pendtxt = line; pendcargo = (line ~ /cargo test/); next }
+    if (line ~ /^[ ]*```/) {
+      if (fence) { flush(); fence = 0; next }
+      # An opening fence keeps a command outside any fence pending when only blank lines or one short
+      # prose line sit between them: its result line may be pasted in this first block.
+      if (pend && (pendfence || prose > 1)) flush()
+      if (pend) pendfence = 1
+      fence = 1; next
+    }
+    if (line ~ /^[ ]*$/) { if (!fence) blank = 1; next }
+    if (iscmd(line)) { flush(); pend = 1; pendln = NR; pendtxt = line; pendcargo = (line ~ /cargo test/); pendfence = fence; prose = 0; blank = 0; next }
     if (pend) {
-      if (pendcargo) { if (line ~ /test result:/) pend = 0 }
-      else if (line ~ /PASS|FAIL|passed|failed/) pend = 0
+      if (!fence && blank) { flush(); next }
+      if (pendcargo) { if (line ~ /test result:/) { pend = 0; next } }
+      else if (line ~ /PASS|FAIL|passed|failed/) { pend = 0; next }
+      # Any other line outside a fence: a new paragraph (after a blank line) ends the block, a prose
+      # line in the same paragraph is counted, and a long one counts twice.
+      if (!fence) prose += (length(line) > 160) ? 2 : 1
     }
   }
   END { flush(); if (!found) print "check 5: body: no \"How it was tested\" heading" }
