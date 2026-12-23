@@ -187,6 +187,19 @@ pub(in crate::cockpit) async fn scaffold_greenfield_api(
 const LIVE_REREAD_EVERY: std::time::Duration = std::time::Duration::from_secs(2);
 const LIVE_REREADS: u32 = 90;
 
+/// The repositories picked on the Inspection screen, kept while the operator is on another screen
+/// (Settings, to save the API key) and given back only to the project they were picked for: the
+/// Rules screen can open another project without rebuilding anything around this.
+#[derive(Clone, Copy)]
+pub(in crate::cockpit) struct PickedRepos(pub Signal<PickedList>);
+
+#[derive(Clone, Default, PartialEq)]
+pub(in crate::cockpit) struct PickedList {
+    project: String,
+    /// One name on each line, as the screen holds them.
+    names: String,
+}
+
 /// The `data-control` mark of the Inspection screen's **Schedule health** view button (#794).
 const MARK_SCHEDULE_HEALTH: &str = "inspection-view-schedule-health";
 
@@ -197,6 +210,18 @@ pub(in crate::cockpit) fn OnboardView(connection: Option<ProviderView>) -> Eleme
     // The Schedule health view (#505, #794): shown under the heading while its button is on.
     let mut show_schedule_health = use_signal(|| false);
     let mut repo = use_signal(String::new);
+    let picked = try_use_context::<PickedRepos>();
+    // What the shell keeps from the last visit is shown once the open project is known.
+    let mut project_known = use_signal(|| picked.is_none());
+    // The kept list is the open project's, so what is picked here is kept in it. Until the server
+    // has said which project is open, the empty field must not be written over the list.
+    let mut list_is_ours = use_signal(|| false);
+    use_effect(move || {
+        let names = repo();
+        if let Some(mut picked) = picked.filter(|_| list_is_ours()) {
+            picked.0.write().names = names;
+        }
+    });
     // The scan result lives in app-scope context so it survives leaving + returning to this
     // view (a running audit job keeps going server-side; the scan shouldn't vanish).
     let mut scan = use_context::<Signal<Option<ScanReportView>>>();
@@ -446,6 +471,34 @@ pub(in crate::cockpit) fn OnboardView(connection: Option<ProviderView>) -> Eleme
     // they left off — no re-scan. ScanResults then rehydrates its own selection/dispositions/
     // audit from the same draft.
     use_future(move || async move {
+        // `from_draft` is what the saved draft put into the field, blank for nothing.
+        let mut take_the_list = move |project: Option<ProjectView>, from_draft: &str| {
+            let (Some(mut picked), Some(project)) = (picked, project.map(|p| p.id)) else {
+                return;
+            };
+            let kept = picked.0.peek().clone();
+            if kept.project == project {
+                // What was picked while the server did not answer is the newer list.
+                let untouched = repo.peek().trim() == from_draft.trim();
+                if untouched && !kept.names.trim().is_empty() {
+                    repo.set(kept.names);
+                }
+            } else {
+                if !kept.project.is_empty() {
+                    scan.set(None);
+                }
+                picked.0.set(PickedList {
+                    project,
+                    names: String::new(),
+                });
+            }
+            list_is_ours.set(true);
+        };
+        let open = read_active_project().await;
+        let answered = open.is_some();
+        take_the_list(open.flatten(), "");
+        let mut from_draft = String::new();
+        project_known.set(true);
         if scan.peek().is_none() {
             let loaded = match load_onboarding_draft().await {
                 Ok(draft) => draft,
@@ -464,9 +517,20 @@ pub(in crate::cockpit) fn OnboardView(connection: Option<ProviderView>) -> Eleme
                 // placeholder) even though the scan + rules restored, which reads as "the repos
                 // were lost." The repo set is exactly the scanned repos.
                 if repo.peek().trim().is_empty() {
-                    repo.set(draft.scan.repos.join("\n"));
+                    from_draft = draft.scan.repos.join("\n");
+                    repo.set(from_draft.clone());
                 }
                 scan.set(Some(draft.scan));
+            }
+        }
+        if !answered && picked.is_some() {
+            // The kept list is shown once the server says that it is this project's.
+            loop {
+                tokio::time::sleep(DECISION_RETRY).await;
+                if let Some(open) = read_active_project().await {
+                    take_the_list(open, &from_draft);
+                    break;
+                }
             }
         }
     });
@@ -766,7 +830,7 @@ pub(in crate::cockpit) fn OnboardView(connection: Option<ProviderView>) -> Eleme
             // Brownfield-only: scan results + flow steps.
             if path() == OnboardPath::Brownfield {
                 // Scan results: the audit findings + proposed-rules tables (chorale).
-                if let Some(report) = scan() {
+                if let Some(report) = scan().filter(|_| project_known()) {
                     {
                         // Only the GitHub-connect gate is drawn as a banner here. A blocked report
                         // (the server refused before it read anything) never reaches this screen:

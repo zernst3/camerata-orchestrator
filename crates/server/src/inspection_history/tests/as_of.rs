@@ -21,6 +21,7 @@ fn req(key: &str, state: DecisionState, reason: &str) -> NewDecisionReq {
         needed_me: None,
         sample_verdict: None,
         seen_members: None,
+        seen_decision: None,
         except: Vec::new(),
         run_id: String::new(),
         decided_at: String::new(),

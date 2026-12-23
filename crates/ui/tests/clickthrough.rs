@@ -191,6 +191,11 @@ mod inspection_ready;
 #[path = "clickthrough/key_hint_height.rs"]
 mod key_hint_height;
 
+/// The Queue and Review over one decision store: a visit to Review, a server that goes away, a
+/// restart with a decision waiting.
+#[path = "clickthrough/queue_store.rs"]
+mod queue_store;
+
 /// #1137, round 2: bounded reading, keys after a decision, the jump into a closed group, Enter on
 /// a toolbar button, and the Tree at 10,000 more sites.
 #[path = "clickthrough/review_round2.rs"]
