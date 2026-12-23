@@ -16,6 +16,7 @@ pub mod answers;
 mod evidence;
 mod settle;
 pub mod sheet;
+pub mod spelling;
 
 use answers::Answers;
 use sheet::Sheet;
@@ -45,6 +46,21 @@ pub mod reasons {
     pub const HOST_NOT_CLEAR: &str =
         "the code does not show whether the host the call names is the inspected server";
     pub const COULD_NOT_TELL: &str = "the reviewer could not tell from the code";
+    pub const SPELLING: &str =
+        "the two sides only spell a name differently, and no place in the code was shown that \
+         rules out that something in between changes the spelling";
+}
+
+/// Words of a model for the operator: on one line, without signs a terminal acts on, and with a
+/// secret value they quote replaced.
+pub fn own_words(text: &str) -> String {
+    let shown: String = text
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect();
+    let mut words = shown.split_whitespace().collect::<Vec<_>>().join(" ");
+    crate::onboard::redact::redact_string(&mut words);
+    words
 }
 
 /// The code of one repository of the run.

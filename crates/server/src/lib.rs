@@ -3833,7 +3833,7 @@ pub(crate) async fn start_audit_job(
 
             // What comparing the app with its server left open (#1776), only when the run made the
             // lists.
-            if let Some(line) = crate::app_server::stage::note_in_scan(&mut report) {
+            for line in crate::app_server::stage::note_in_scan(&mut report) {
                 if let Some(store) = &run_store {
                     store.add_note(&line);
                 }

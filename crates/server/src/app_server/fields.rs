@@ -3,6 +3,8 @@
 //! A name is lacking only when the other side shows all of its names. What either side leaves
 //! open is not compared, with the reason.
 
+use std::collections::{BTreeMap, BTreeSet};
+
 use camerata_api_types::app_server::{Call, Fields, Route, Shown, What};
 
 pub const SENDS_NOT_SHOWN: &str =
@@ -15,9 +17,18 @@ pub const INSIDE_NOT_SHOWN: &str = "the code does not show what is inside one of
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Compared {
     /// The names one side lacks.
-    pub lacking: Vec<(What, Vec<String>)>,
+    pub lacking: Vec<Lacking>,
     /// Why some names were not compared. Empty when all were.
     pub left_out: Vec<&'static str>,
+}
+
+/// Names one side lacks, sorted.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Lacking {
+    pub what: What,
+    pub names: Vec<String>,
+    /// How the other side writes each of them, when only the spelling differs. Empty otherwise.
+    pub other_spelling: Vec<String>,
 }
 
 pub fn compare(call: &Call, route: &Route) -> Compared {
@@ -50,11 +61,20 @@ impl Compared {
         if !there.all {
             return;
         }
-        let mut names = Vec::new();
+        // A serializer, a setting or a helper may change how a name is written, so a name in
+        // another spelling is a question of its own.
+        let (mut names, mut spelled) = (BTreeSet::new(), BTreeMap::new());
         for name in &wanted.names {
             match lacks(name, there) {
                 Lacks::No => {}
-                Lacks::Name(name) => names.push(name),
+                Lacks::Name(name) => match in_another_spelling(&name, there) {
+                    Some(other) => {
+                        spelled.insert(name, other);
+                    }
+                    None => {
+                        names.insert(name);
+                    }
+                },
                 Lacks::InsideNotShown => {
                     if !self.left_out.contains(&INSIDE_NOT_SHOWN) {
                         self.left_out.push(INSIDE_NOT_SHOWN);
@@ -62,12 +82,39 @@ impl Compared {
                 }
             }
         }
-        names.sort();
-        names.dedup();
-        if !names.is_empty() {
-            self.lacking.push((what, names));
+        let (spelled, other_spelling): (Vec<_>, Vec<_>) = spelled.into_iter().unzip();
+        for (names, other_spelling) in [
+            (names.into_iter().collect(), Vec::new()),
+            (spelled, other_spelling),
+        ] {
+            if !names.is_empty() {
+                self.lacking.push(Lacking {
+                    what,
+                    names,
+                    other_spelling,
+                });
+            }
         }
     }
+}
+
+/// The name of the other side that is `name` in another spelling: `due_date`, `dueDate`,
+/// `DUE_DATE` and `due-date` are one name to whatever converts them.
+fn in_another_spelling(name: &str, there: &Fields) -> Option<String> {
+    let plain = |part: &str| -> String {
+        let letters = part.chars().filter(|c| c.is_alphanumeric());
+        letters.flat_map(char::to_lowercase).collect()
+    };
+    let deep = name.split('.').count();
+    there.names.iter().find_map(|other| {
+        let own: Vec<&str> = other.split('.').take(deep).collect();
+        let same = own.len() == deep
+            && own
+                .iter()
+                .zip(name.split('.'))
+                .all(|(a, b)| plain(a) == plain(b));
+        same.then(|| own.join("."))
+    })
 }
 
 enum Lacks {
@@ -116,8 +163,33 @@ mod tests {
     fn side(wanted: &Shown<Fields>, there: &Shown<Fields>) -> (Vec<String>, Vec<&'static str>) {
         let mut out = Compared::default();
         out.side(What::NotGiven, wanted, there, READS_NOT_SHOWN);
-        let names = out.lacking.into_iter().flat_map(|(_, n)| n).collect();
+        let names = out.lacking.into_iter().flat_map(|l| l.names).collect();
         (names, out.left_out)
+    }
+
+    #[test]
+    fn a_name_in_another_spelling_is_kept_apart_from_one_that_is_gone() {
+        let wanted = fields(&["due_date", "total", "ship_to.zip"], true);
+        let there = fields(&["dueDate", "id", "shipTo.zip"], true);
+        let mut out = Compared::default();
+        out.side(What::NotGiven, &wanted, &there, READS_NOT_SHOWN);
+        let found: Vec<(Vec<&str>, Vec<&str>)> = out
+            .lacking
+            .iter()
+            .map(|l| {
+                (
+                    l.names.iter().map(String::as_str).collect(),
+                    l.other_spelling.iter().map(String::as_str).collect(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            found,
+            [
+                (vec!["total"], vec![]),
+                (vec!["due_date", "ship_to"], vec!["dueDate", "shipTo"]),
+            ]
+        );
     }
 
     #[test]

@@ -21,6 +21,22 @@ pub struct Answer {
     pub severity: Option<String>,
     #[serde(default)]
     pub covered_by: Option<u32>,
+    /// Whether something in between changes how the names are written, when the question asks.
+    #[serde(default)]
+    pub spelling: Option<SpellingRead>,
+}
+
+/// What the reviewer found out about names that differ only in their spelling.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct SpellingRead {
+    /// Whether the names go from one side to the other as they are written.
+    pub stays: bool,
+    /// Where the app would change them.
+    #[serde(default)]
+    pub app: Option<ReadAt>,
+    /// Where the server would.
+    #[serde(default)]
+    pub server: Option<ReadAt>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]

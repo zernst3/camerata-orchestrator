@@ -8,7 +8,7 @@ use camerata_api_types::app_server::{Shown, What};
 
 use super::answers::{Answer, Answers, Host, ServerRead, Verdict};
 use super::sheet::{Question, Sheet, SHEET_PATH};
-use super::{reasons, Lists, RepoCode};
+use super::{own_words, reasons, Lists, RepoCode};
 use crate::ai_audit::agent_finder::room::{Room, MAX_GREP_HITS};
 use crate::ai_audit::agent_finder::{AgentRun, ToolEvent};
 use crate::app_server::address;
@@ -56,7 +56,7 @@ pub fn check<'a>(
         return Err(Lacks {
             // The reviewer has settled it as far as it can: this never asks again.
             to_reviewer: String::new(),
-            reason: format!("{}: {}", reasons::COULD_NOT_TELL, answer.why.trim()),
+            reason: format!("{}: {}", reasons::COULD_NOT_TELL, own_words(&answer.why)),
         });
     }
     let read = |(path, lines): &(String, RangeInclusive<usize>)| -> Result<(), Lacks> {
@@ -114,6 +114,13 @@ pub fn check<'a>(
             format!("write down what you read as {key}."),
             NOT_SAID,
         ));
+    }
+    if let (Some(spelling), Verdict::Differ) = (&question.spelling, answer.answer) {
+        let read =
+            |path: &str, line: usize| first_not_read(path, &(line..=line), runs, sheet).is_none();
+        spelling
+            .is_ruled_out(answer.spelling.as_ref(), lists.code, read)
+            .map_err(|to_reviewer| lacks(to_reviewer, reasons::SPELLING))?;
     }
     if question.what == What::MissingAddress && answer.answer == Verdict::Differ {
         searched(answer, lists, room, runs)?;

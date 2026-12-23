@@ -49,13 +49,14 @@ async fn corpus() -> camerata_rules::RuleSet {
 
 /// One run of `app` and `twin` laid out under `root` as the printed lines lay a run out: its state
 /// folder `root/state` (the saved inspection) and, once the held rows are decided, its package
-/// `root/inspection.zip`. Returns the state folder and the package.
+/// `root/inspection.zip`. Returns the state folder and the package, `None` for the package where
+/// typst is not installed.
 async fn one_run(
     app: &str,
     twin: &str,
     root: &Path,
     corpus: &camerata_rules::RuleSet,
-) -> (PathBuf, PathBuf) {
+) -> (PathBuf, Option<PathBuf>) {
     let state = root.join("state");
     std::fs::create_dir_all(&state).unwrap();
     let _guards = rehearsal::zero_token_env(&state);
@@ -78,6 +79,9 @@ async fn one_run(
 
     no_key_text_was_sent(&[&played]);
 
+    if !played.pdf {
+        return (state, None);
+    }
     let package = root.join("inspection.zip");
     match &played.export {
         Some(written) => {
@@ -85,7 +89,7 @@ async fn one_run(
         }
         None => export_decided(&played.run, twin, corpus, &package, false).await,
     }
-    (state, package)
+    (state, Some(package))
 }
 
 /// The package of a saved run once the reviewer has decided every held row (each confirmed): the
@@ -179,9 +183,9 @@ fn refusal(
 }
 
 /// `camerata run compare` through the real command, over the two saved inspections: by id from one
-/// state folder, and by state folder and package. The finder gave both the same answers, so every
+/// state folder, and by state folder and package (without typst by the two state folders). The finder gave both the same answers, so every
 /// problem is the same in both. Then one problem is taken out of the second saved report.
-fn run_compare_reads_them(state_1: &Path, state_2: &Path, package_2: &Path) {
+fn run_compare_reads_them(state_1: &Path, state_2: &Path, package_2: Option<&Path>) {
     let (run_1, run_2) = (run_folder_in(state_1), run_folder_in(state_2));
     let id = |run: &Path| run.file_name().unwrap().to_string_lossy().to_string();
     let both = tempfile::tempdir().unwrap();
@@ -207,7 +211,7 @@ fn run_compare_reads_them(state_1: &Path, state_2: &Path, package_2: &Path) {
     };
     let (path_1, path_2) = (
         state_1.display().to_string(),
-        package_2.display().to_string(),
+        package_2.unwrap_or(state_2).display().to_string(),
     );
     for (a, b) in [(id(&run_1), id(&run_2)), (path_1.clone(), path_2)] {
         let (code, json, said) = compare(&a, &b);
@@ -295,9 +299,6 @@ fn baseline_of_what_a_run_records(runs: &Path, ids: [&str; 2], state: &Path) {
 
 fn play_and_compare(app: &'static str, twin: &'static str) {
     rehearsal::on_a_big_stack(async move {
-        if !rehearsal::typst_available(app) {
-            return;
-        }
         let corpus = corpus().await;
         let keys = load_keys(&keys_root(), &apps_root()).unwrap();
         let key = keys.iter().find(|k| k.app == app).unwrap();
@@ -325,7 +326,7 @@ fn play_and_compare(app: &'static str, twin: &'static str) {
         // Each form a run leaves, judged on its own at a bar of one: its state folder (what the
         // printed compare line names) and its package. Every planted case found, nothing wrongly
         // reported, and the package proves which run it is from the saved inspection beside it.
-        for form in [&state_1, &package_1] {
+        for form in std::iter::once(&state_1).chain(&package_1) {
             let compared = compare_at(std::slice::from_ref(form), 1).unwrap();
             let verdicts = &compared.json["rules"];
             for rule in &key.rules {
@@ -353,6 +354,23 @@ fn play_and_compare(app: &'static str, twin: &'static str) {
             }
         }
 
+        // Two different runs that found the same rows pass a bar of two; one given twice never does.
+        let two = compare_at(&[state_1.clone(), state_2.clone()], 2).unwrap();
+        assert!(two.all_pass, "{}", two.text);
+        let out = refusal(compare_at(&[state_1.clone(), state_1.clone()], 2));
+        assert!(out.contains("is run-1 (") && out.contains("again"), "{out}");
+
+        run_compare_reads_them(&state_1, &state_2, package_2.as_deref());
+
+        let (Some(package_1), Some(package_2)) = (package_1, package_2) else {
+            eprintln!(
+                "LEFT OUT, because typst is not installed: the packages of {app} read back, a \
+                 package beside its own state folder, a package moved away from it, and the \
+                 operator's package of a run that did not finish"
+            );
+            return;
+        };
+
         // A run's state folder and its own package are one run, known by the run id the saved
         // inspection beside the package gives it.
         let id_1 = run_folder_in(&state_1)
@@ -369,8 +387,6 @@ fn play_and_compare(app: &'static str, twin: &'static str) {
         // The packages of two different runs that found the same rows are two runs, and two runs
         // pass a bar of two; one run given twice never does.
         let two = compare_at(&[package_1.clone(), package_2.clone()], 2).unwrap();
-        assert!(two.all_pass, "{}", two.text);
-        let two = compare_at(&[state_1.clone(), state_2.clone()], 2).unwrap();
         assert!(two.all_pass, "{}", two.text);
         let out = refusal(compare_at(&[package_1.clone(), package_1.clone()], 2));
         assert!(out.contains("is run-1 (") && out.contains("again"), "{out}");
@@ -394,8 +410,6 @@ fn play_and_compare(app: &'static str, twin: &'static str) {
             "{}",
             alone.text
         );
-
-        run_compare_reads_them(&state_1, &state_2, &package_2);
 
         // The operator's own package of a run that did not finish is refused, as the export marks
         // it.
@@ -456,9 +470,6 @@ fn the_repair_workshop_played_back_finds_every_planted_case_and_no_wrong_report(
 #[serial_test::serial(process_env)]
 fn the_web_app_and_its_server_played_back_find_every_planted_case_and_name_the_silent_place() {
     rehearsal::on_a_big_stack(async move {
-        if !rehearsal::typst_available("acme-arch-web") {
-            return;
-        }
         let _span = camerata_server::run_health::OutageSpanGuard::set(Duration::ZERO);
         let keys = load_keys(&keys_root(), &apps_root()).unwrap();
         let key = keys.iter().find(|k| k.app == "acme-arch-web").unwrap();
@@ -571,9 +582,6 @@ fn the_comparison_alone_finds_the_six_cases_of_the_pair_and_the_twin_stays_silen
         lists.comparison.unwrap().read().unwrap().clone()
     }
     rehearsal::on_a_big_stack(async move {
-        if !rehearsal::typst_available("acme-arch-web") {
-            return;
-        }
         let _span = camerata_server::run_health::OutageSpanGuard::set(Duration::ZERO);
         let _flag =
             camerata_test_env::EnvGuard::set("CAMERATA_FEATURE_COMPARE_APP_AND_SERVER", "true");

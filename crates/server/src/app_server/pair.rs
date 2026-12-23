@@ -179,11 +179,13 @@ pub fn compare(repos: &BTreeMap<String, Saved<RepoLists>>) -> Comparison {
                 server,
                 prefixes,
                 worked_out_from,
+                shown_too_by,
             } => Pair {
                 asked,
                 servers: &servers,
                 server: &servers[*server],
                 worked_out_from: *worked_out_from,
+                shown_too_by: *shown_too_by,
             }
             .compare(prefixes, &mut out),
         };
@@ -271,6 +273,7 @@ struct Pair<'a> {
     servers: &'a [Server<'a>],
     server: &'a Server<'a>,
     worked_out_from: Option<usize>,
+    shown_too_by: Option<usize>,
 }
 
 impl Pair<'_> {
@@ -319,9 +322,11 @@ impl Pair<'_> {
                         if answer.route.method.get().is_none() {
                             left_out.push(reasons::METHOD_NOT_SHOWN);
                         }
-                        for (what, names) in names.lacking {
-                            out.differences
-                                .push(self.difference(what, Some(answer), names));
+                        for lacking in names.lacking {
+                            out.differences.push(Difference {
+                                other_spelling: lacking.other_spelling,
+                                ..self.difference(lacking.what, Some(answer), lacking.names)
+                            });
                         }
                     }
                 }
@@ -431,16 +436,27 @@ impl Pair<'_> {
         if self.server.knows_behind_a_prefix(&self.asked.parts) {
             return Ended::NotCompared(reasons::OTHER_PREFIX);
         }
-        let owned = |whole: &Parts| {
-            let mut answers = self.server.answers.iter();
-            answers.any(|a| whole.begins_like(&a.parts))
+        let owned = |begins: fn(&Parts, &Parts) -> bool| {
+            let answers = &self.server.answers;
+            wholes
+                .iter()
+                .all(|whole| answers.iter().any(|a| begins(whole, &a.parts)))
         };
-        if !wholes.iter().all(owned) {
+        if !owned(Parts::begins_like) {
+            return Ended::NotCompared(reasons::NOT_ITS_PART);
+        }
+        // `/api` alone does not make the app's own server the owner. When the other calls show it,
+        // the doubt stays, as for any server that was only worked out.
+        let sure = self.worked_out_from.is_none() && owned(Parts::begins_with_the_same_word);
+        let worked_out_from = self.worked_out_from.or(self.shown_too_by);
+        if !sure && worked_out_from.is_none() {
             return Ended::NotCompared(reasons::NOT_ITS_PART);
         }
         let closest = wholes.first().and_then(|w| closest(w, self.server));
-        out.differences
-            .push(self.difference(What::MissingAddress, closest, Vec::new()));
+        out.differences.push(Difference {
+            worked_out_from: worked_out_from.filter(|_| !sure),
+            ..self.difference(What::MissingAddress, closest, Vec::new())
+        });
         Ended::Compared
     }
 
@@ -464,6 +480,7 @@ impl Pair<'_> {
                 address: a.address.clone(),
             }),
             names,
+            other_spelling: Vec::new(),
             worked_out_from: self.worked_out_from,
         }
     }

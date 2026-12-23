@@ -42,10 +42,10 @@ fn report(called: &[&str]) -> ScanReport {
 
 /// Compare the lists, as the inspection did before the report was put together, and note what is
 /// left.
-fn compared(report: &mut ScanReport) -> Option<String> {
+fn compared(report: &mut ScanReport) -> String {
     let lists = report.app_server.as_mut().unwrap();
     lists.comparison = Some(Saved::Read(super::super::pair::compare(&lists.repos)));
-    note_in_scan(report)
+    note_in_scan(report).join("\n")
 }
 
 fn state(report: &ScanReport, repo: &str) -> CellState {
@@ -62,14 +62,14 @@ fn a_run_without_lists_is_left_as_it_was() {
     let mut without = report(&[]);
     without.app_server = None;
     let before = serde_json::to_value(&without).unwrap();
-    assert_eq!(note_in_scan(&mut without), None);
+    assert_eq!(note_in_scan(&mut without), Vec::<String>::new());
     assert_eq!(serde_json::to_value(&without).unwrap(), before);
 }
 
 #[test]
 fn an_app_that_agrees_reads_clean_and_no_row_is_added() {
     let mut r = report(&["/a", "/b", "/c", "/d"]);
-    let line = compared(&mut r).unwrap();
+    let line = compared(&mut r);
     assert!(line.contains("4 calls listed, 4 compared"), "{line}");
     assert!(r.findings.is_empty());
     assert_eq!(state(&r, WEB), CellState::Clean);
@@ -147,7 +147,7 @@ fn what_the_second_look_settled_is_not_open() {
         ..SecondLook::default()
     });
     r.ledger = report(&[]).ledger;
-    let line = note_in_scan(&mut r).unwrap();
+    let line = note_in_scan(&mut r).join("\n");
     assert!(line.contains("1 difference found: 1 confirmed"), "{line}");
     assert_eq!(state(&r, WEB), CellState::Clean);
 }
@@ -185,8 +185,45 @@ fn an_inspection_with_a_missing_part_is_not_compared() {
         attempts: Vec::new(),
         scope_note: false,
     });
-    let line = note_in_scan(&mut r).unwrap();
+    let line = note_in_scan(&mut r).join("\n");
     assert!(line.contains("not compared"), "{line}");
     assert_eq!(r.app_server.as_ref().unwrap().comparison, None);
     assert!(matches!(state(&r, WEB), CellState::NotReviewed { .. }));
+}
+
+#[test]
+fn the_operator_sees_every_difference_that_got_no_row_of_its_own() {
+    let mut r = report(&["/a", "/b", "/c", "/a/nothing", "/b/nothing", "/c/nothing"]);
+    compared(&mut r);
+    let lists = r.app_server.as_mut().unwrap();
+    let Some(Saved::Read(done)) = &mut lists.comparison else {
+        panic!("it was not compared");
+    };
+    let differences: Vec<Value> = done
+        .differences
+        .iter()
+        .map(|d| serde_json::to_value(d).unwrap())
+        .collect();
+    assert_eq!(differences.len(), 3);
+    done.differences.truncate(2);
+    done.second_look = serde_json::from_value(json!({
+        "asked": 3, "left_open": 0, "corrected": [],
+        "agree": [{ "difference": differences[2], "why": "the note there says that it is fine" }],
+        "already_reported": [{
+            "difference": differences[0],
+            "row": { "repo": API, "path": "server.js", "line": 7, "title": "Nothing is there" },
+        }],
+    }))
+    .unwrap();
+    let said = note_in_scan(&mut r).join("\n");
+    for words in [
+        "3 differences found: 2 confirmed (1 with a row of its own, 1 reported by another row), 1 \
+         where the code agrees, 0 left open",
+        "acme/web src/api.ts line 4: the address `GET /a/nothing`",
+        "is reported by the row at acme/api server.js line 7, \"Nothing is there\"",
+        "acme/web src/api.ts line 6: the address `GET /c/nothing`",
+        "the reviewer says that the code agrees: the note there says that it is fine",
+    ] {
+        assert!(said.contains(words), "{words}\n{said}");
+    }
 }

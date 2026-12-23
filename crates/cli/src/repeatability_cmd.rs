@@ -453,6 +453,7 @@ pub async fn run_repeatability_with(
         consensus: false,
         // No project: every stage at its default effort, as the measured run sends it.
         efforts: camerata_api_types::limits::StageEfforts::default(),
+        compares_app_and_server: false,
     });
     let mut text = pf.text.clone();
     match pf.estimate_usd {

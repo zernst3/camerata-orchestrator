@@ -87,7 +87,7 @@ async fn look_again(
     done: &mut Comparison,
     lists: &Lists<'_>,
     scan: &mut InScan<'_>,
-) -> rows::NewRows {
+) -> BTreeMap<String, Vec<Finding>> {
     let mut look = SecondLook::default();
     let mut ended: Vec<Ended> = Vec::new();
     let mut asked: Vec<usize> = Vec::new();
@@ -117,7 +117,8 @@ async fn look_again(
             lacking: &lacking,
         };
         match second_look(&scan.run, &one).await {
-            Looked::Done(room, runs) => {
+            Looked::Done { room, runs, failed } => {
+                scan.failed.extend(failed);
                 let settled = review::settle(&sheet, lists, done, &room, &runs, &mut look);
                 for (at, end) in settled {
                     ended[at] = end;
@@ -133,7 +134,11 @@ async fn look_again(
         .into_iter()
         .map(|(at, one)| (one, std::mem::take(&mut offered[at])))
         .collect();
-    rows::add(confirmed, scan.findings, lists.code)
+    let added = rows::add(confirmed, scan.findings, lists);
+    if let Some(look) = &mut done.second_look {
+        look.already_reported = added.already_reported;
+    }
+    added.rows
 }
 
 impl InScan<'_> {

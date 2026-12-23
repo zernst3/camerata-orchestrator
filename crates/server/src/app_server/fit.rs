@@ -93,9 +93,21 @@ impl Parts {
         self.segments == other.segments
     }
 
+    /// Whether `end` is this address or the end of it.
+    pub fn ends_with(&self, end: &Parts) -> bool {
+        self.segments.ends_with(&end.segments)
+    }
+
     /// Whether both begin with the same word.
     pub fn begins_like(&self, other: &Parts) -> bool {
         self.first_text().is_some() && self.first_text() == other.first_text()
+    }
+
+    /// Whether both also have the same first word that says something: behind `/api`, which every
+    /// server may have, `/api/orders` and `/api/health` need not be on one server.
+    pub fn begins_with_the_same_word(&self, other: &Parts) -> bool {
+        let telling = self.first_telling_text();
+        self.begins_like(other) && telling.is_some() && telling == other.first_telling_text()
     }
 
     /// Whether it ends like the name of a file (`countries.json`, `export-{}.csv`).
@@ -177,6 +189,15 @@ impl Parts {
             .take_while(|(a, b)| one_fits(a, b))
             .count();
         (words, start)
+    }
+
+    /// The word at the start, behind the ones that say nothing.
+    fn first_telling_text(&self) -> Option<&str> {
+        let mut segments = self.segments.iter();
+        match segments.find(|s| !matches!(s, Segment::Text(t) if says_nothing(t))) {
+            Some(Segment::Text(t)) => Some(t),
+            _ => None,
+        }
     }
 
     fn first_text(&self) -> Option<&str> {

@@ -7,9 +7,12 @@ use super::super::in_scan::{compare, InScan, Inspected};
 use super::super::review::test_support::*;
 use super::super::review::RepoCode;
 use super::*;
+use crate::ai_audit::agent_finder::room::Room;
 use crate::ai_audit::agent_finder::run::compare::OfRun;
 use crate::ai_audit::agent_finder::run::with_agent_override;
-use crate::ai_audit::agent_finder::{AgentStop, ScriptedAgent};
+use crate::ai_audit::agent_finder::{
+    AgentRun, AgentStop, ConversationHandle, FollowUp, PieceAgent, PieceLimits, ScriptedAgent,
+};
 use crate::ai_audit::{FailedPass, UsageMeter};
 use crate::review_tree::{SubgroupAllocator, TreeNode};
 use crate::scan_ledger::{RuleTier, ScanLedger};
@@ -39,12 +42,34 @@ async fn run(
 
 async fn run_in(
     agent: ScriptedAgent,
-    mut findings: Vec<Finding>,
+    findings: Vec<Finding>,
     extra: &str,
     change: impl Fn(&mut Vec<Value>, &mut Vec<Value>),
     with_rule: &[&str],
 ) -> After {
-    let code = code(extra);
+    let controls = crate::cost_cap::RunControls::default();
+    run_over(
+        code(extra),
+        Arc::new(agent),
+        findings,
+        change,
+        with_rule,
+        controls,
+        0.0,
+    )
+    .await
+}
+
+/// The step over `code`, in a run that has spent `spent` US dollars before it.
+async fn run_over(
+    code: Vec<(String, Vec<(String, String)>)>,
+    agent: Arc<dyn PieceAgent>,
+    mut findings: Vec<Finding>,
+    change: impl Fn(&mut Vec<Value>, &mut Vec<Value>),
+    with_rule: &[&str],
+    controls: crate::cost_cap::RunControls,
+    spent: f64,
+) -> After {
     let mut lists = AppServer {
         repos: lists(&RepoCode::of_run(code.clone()), change),
         comparison: None,
@@ -61,8 +86,25 @@ async fn run_in(
             root: std::path::PathBuf::from("/nowhere"),
         })
         .collect();
-    let controls = crate::cost_cap::RunControls::default();
     let meter = Arc::new(UsageMeter::with_controls(controls.clone()));
+    if spent > 0.0 {
+        let before = crate::llm::LlmResponse {
+            model: "claude-opus-5-5".to_string(),
+            backend: "api".to_string(),
+            cost_usd: Some(spent),
+            input_tokens: Some(1),
+            output_tokens: Some(1),
+            reported_model: None,
+            cli_cost_usd: None,
+            elapsed_ms: None,
+            text: String::new(),
+            cache_read_input_tokens: 0,
+            cache_creation_input_tokens: 0,
+            or_cache_discount: None,
+            truncated: false,
+        };
+        meter.record_stage(crate::stage_telemetry::Stage::Finder, &before);
+    }
     let llm = crate::llm::Llm::for_backend(crate::llm::Backend::Api, None);
     let (mut failed, mut nodes) = (Vec::new(), Vec::new());
     let mut groups = SubgroupAllocator::new();
@@ -80,7 +122,7 @@ async fn run_in(
         nodes: &mut nodes,
         groups: &mut groups,
     };
-    with_agent_override(Arc::new(agent), compare(&mut lists, repos, scan)).await;
+    with_agent_override(agent, compare(&mut lists, repos, scan)).await;
     After {
         lists,
         findings,
@@ -125,8 +167,8 @@ async fn a_confirmed_difference_is_a_row_that_names_both_places() {
         rows,
         [
             (4, "medium", 2),
-            (5, "high", 2),
-            (6, "high", 4),
+            (5, "medium", 2),
+            (6, "medium", 4),
             (3, "low", 2)
         ]
     );
@@ -241,7 +283,8 @@ async fn a_row_at_the_line_that_reads_the_name_is_offered_too() {
         line: 2,
         rule_id: RULE.to_string(),
         severity: "low".to_string(),
-        detail: "The page reads `due_on`, and the server sends another name.".to_string(),
+        detail: "The page reads `due_on` of GET /invoices/{id}, and the server sends another name."
+            .to_string(),
         ..Finding::default()
     };
     let mut answers = right_answers();
@@ -308,4 +351,448 @@ async fn a_resume_reads_the_stored_answer_and_pays_for_nothing() {
     assert_eq!(again.findings, first.findings);
     assert_eq!(again.lists.comparison, first.lists.comparison);
     assert!(matches!(again.lists.comparison, Some(Saved::Read(_))));
+}
+
+/// A row of the review at a line of the app or the server.
+fn known(repo: &str, path: &str, line: usize, severity: &str, detail: &str) -> Finding {
+    Finding {
+        repo: repo.to_string(),
+        path: path.to_string(),
+        line,
+        rule_id: RULE.to_string(),
+        severity: severity.to_string(),
+        detail: detail.to_string(),
+        ..Finding::default()
+    }
+}
+
+/// The differences the saved comparison says another row took, as `(what, path, line)` of the row.
+fn absorbed(after: &After) -> Vec<(String, String, u64)> {
+    let look = serde_json::to_value(after.done().second_look.as_ref().unwrap()).unwrap();
+    let all = look["already_reported"].as_array().cloned();
+    all.unwrap_or_default()
+        .iter()
+        .map(|a| {
+            (
+                a["difference"]["what"].as_str().unwrap().to_string(),
+                a["row"]["path"].as_str().unwrap().to_string(),
+                a["row"]["line"].as_u64().unwrap(),
+            )
+        })
+        .collect()
+}
+
+/// The report after the reviewer said that `row` covers its answer number `n`.
+async fn covered(n: usize, row: Finding) -> After {
+    let mut answers = right_answers();
+    answers[n - 1]["covered_by"] = json!(1);
+    run(reviewer(&answers), vec![row], |_, _| {}).await
+}
+
+#[tokio::test]
+async fn a_row_about_something_else_never_takes_a_difference() {
+    // The number is the question: 1 a missing address, 2 a wrong method, 3 and 4 names.
+    for (n, row) in [
+        // The same name at another address.
+        (
+            4,
+            known(
+                API,
+                "customers.js",
+                2,
+                "high",
+                "GET /customers/{id} does not send `due_on`.",
+            ),
+        ),
+        // Written at the place of the difference, about another address.
+        (
+            4,
+            known(
+                API,
+                "server.js",
+                2,
+                "high",
+                "GET /customers/{id} does not send `due_on`.",
+            ),
+        ),
+        // The same address and name with another method.
+        (
+            3,
+            known(
+                API,
+                "server.js",
+                1,
+                "high",
+                "GET /invoices needs `customer`.",
+            ),
+        ),
+        // Names at the address whose method is wrong.
+        (
+            2,
+            known(
+                WEB,
+                "src/api.ts",
+                5,
+                "high",
+                "The call to /invoices/{id} leaves out `customer`.",
+            ),
+        ),
+        (
+            2,
+            known(
+                WEB,
+                "src/api.ts",
+                5,
+                "high",
+                "The app calls PUT /invoices/{id} without `customer`.",
+            ),
+        ),
+        // An address that only ends like the missing one.
+        (
+            1,
+            known(
+                WEB,
+                "src/api.ts",
+                4,
+                "high",
+                "POST /customers/{id}/remind is not there.",
+            ),
+        ),
+    ] {
+        let said = row.detail.clone();
+        let after = covered(n, row).await;
+        assert_eq!(after.findings.len(), 5, "{said}");
+        assert_eq!(after.findings[0].compared_with, None, "{said}");
+        assert_eq!(absorbed(&after), [], "{said}");
+    }
+}
+
+#[tokio::test]
+async fn a_row_about_the_same_difference_takes_it_and_the_comparison_says_so() {
+    for (n, what, row) in [
+        (
+            1,
+            "missing_address",
+            known(
+                WEB,
+                "src/api.ts",
+                4,
+                "low",
+                "The app calls POST /invoices/:id/remind and the server has no such address.",
+            ),
+        ),
+        (
+            2,
+            "wrong_method",
+            known(
+                WEB,
+                "src/api.ts",
+                5,
+                "low",
+                "The app sends PUT and the server answers only GET and PATCH there.",
+            ),
+        ),
+        (
+            3,
+            "not_sent",
+            known(
+                API,
+                "server.js",
+                5,
+                "low",
+                "The server asks for `customer` and the app never sends it.",
+            ),
+        ),
+        (
+            4,
+            "not_given",
+            known(
+                WEB,
+                "src/view.ts",
+                2,
+                "critical",
+                "The page reads `due_on` of GET /api/invoices/${id}, and the server sends another \
+                 name.",
+            ),
+        ),
+    ] {
+        let place = (row.path.clone(), row.line as u64);
+        let before = row.severity.clone();
+        let after = covered(n, row).await;
+        assert_eq!(after.findings.len(), 4, "{what}: it is not reported twice");
+        assert!(after.findings[0].compared_with.is_some(), "{what}");
+        // The more serious of the two counts.
+        let severity = if before == "low" {
+            "medium"
+        } else {
+            "critical"
+        };
+        assert_eq!(after.findings[0].severity, severity, "{what}");
+        assert_eq!(
+            absorbed(&after),
+            [(what.to_string(), place.0, place.1)],
+            "the operator can see where it went"
+        );
+        // Confirmed is what has a row of its own and what another row reports.
+        let done = after.done();
+        let of_their_own = after.findings.len() - 1;
+        assert_eq!(
+            done.differences.len(),
+            of_their_own + absorbed(&after).len()
+        );
+    }
+}
+
+#[tokio::test]
+async fn one_row_takes_one_difference() {
+    // A second call of the same address that leaves the same name out, on a line of its own.
+    let two = |web: &mut Vec<Value>, _: &mut Vec<Value>| {
+        let mut again = web[4].clone();
+        again["path"] = json!("src/again.ts");
+        again["line"] = json!(1);
+        again["end_line"] = json!(1);
+        web.push(again);
+    };
+    let mut code = code("");
+    more_files(
+        &mut code,
+        &[(
+            "src/again.ts",
+            "export const again = (total) => http.post('/invoices', { total });\n",
+        )],
+        &[],
+    );
+    let mut answers = right_answers();
+    answers[2]["covered_by"] = json!(1);
+    answers.insert(3, answers[2].clone());
+    for (n, answer) in (1u32..).zip(&mut answers) {
+        answer["n"] = json!(n);
+    }
+    let row = known(
+        API,
+        "server.js",
+        5,
+        "medium",
+        "The server asks for `customer` and the app never sends it.",
+    );
+    let agent = Arc::new(reviewer(&answers));
+    let controls = crate::cost_cap::RunControls::default();
+    let after = run_over(code, agent, vec![row], two, &[WEB, API], controls, 0.0).await;
+    let there: Vec<(&str, usize)> = after
+        .findings
+        .iter()
+        .filter(|f| f.detail.contains("customer"))
+        .map(|f| (f.path.as_str(), f.line))
+        .collect();
+    assert_eq!(there.len(), 2, "each call has a row: {there:?}");
+    assert_eq!(absorbed(&after).len(), 1);
+}
+
+#[tokio::test]
+async fn an_address_behind_a_gateway_that_the_reviewer_calls_missing_keeps_its_doubt() {
+    let mut answers = right_answers();
+    answers[0]["severity"] = json!("critical");
+    answers[0]["why"] = json!("a gateway stands in front and no server here has the address");
+    let after = run(reviewer(&answers), Vec::new(), |_, _| {}).await;
+    let row = &after.findings[0];
+    assert_eq!(row.severity, "medium", "{}", row.detail);
+    assert!(
+        row.detail
+            .contains("The code does not show which server answers"),
+        "{}",
+        row.detail
+    );
+    assert!(row.detail.contains("worked out from the calls of the app"));
+}
+
+/// An agent that plays the script of the sheet it is given.
+struct BySheet {
+    /// Words only one sheet holds, and the agent for it.
+    agents: Vec<(&'static str, ScriptedAgent)>,
+}
+
+impl BySheet {
+    fn of(&self, room: &Room) -> &ScriptedAgent {
+        let sheet = room.read(crate::app_server::review::sheet::SHEET_PATH, 1, 5000);
+        let sheet = sheet.unwrap().text;
+        let mut agents = self.agents.iter();
+        let (_, agent) = agents.find(|(words, _)| sheet.contains(words)).unwrap();
+        agent
+    }
+}
+
+#[async_trait::async_trait]
+impl PieceAgent for BySheet {
+    async fn run(
+        &self,
+        room: &Room,
+        brief: &str,
+        limits: &PieceLimits,
+    ) -> anyhow::Result<AgentRun> {
+        self.of(room).run(room, brief, limits).await
+    }
+
+    async fn follow_up(
+        &self,
+        room: &Room,
+        prior: &AgentRun,
+        turn: &FollowUp,
+        limits: &PieceLimits,
+    ) -> anyhow::Result<AgentRun> {
+        self.of(room).follow_up(room, prior, turn, limits).await
+    }
+
+    fn release(&self, _: &ConversationHandle) {}
+}
+
+#[tokio::test]
+async fn more_differences_than_one_sheet_holds_are_all_settled() {
+    const MORE: usize = 22;
+    let text: String = (0..MORE)
+        .map(|n| format!("export const save{n} = (id) => http.put(`/invoices/${{id}}`, {{}});\n"))
+        .collect();
+    let mut code = code("");
+    more_files(&mut code, &[("src/many.ts", &text)], &[]);
+    let many = |web: &mut Vec<Value>, _: &mut Vec<Value>| {
+        let put = web[3].clone();
+        web.extend((1..=MORE).map(|line| {
+            let mut put = put.clone();
+            put["path"] = json!("src/many.ts");
+            put["line"] = json!(line);
+            put["end_line"] = json!(line);
+            put["sends"] = names(&[]);
+            put
+        }));
+    };
+    // In their order: the missing address, 1 + 22 wrong methods, and the two about names.
+    let right = right_answers();
+    let numbered = |answers: Vec<&Value>| -> Vec<Value> {
+        (1u32..)
+            .zip(answers)
+            .map(|(n, a)| {
+                let mut a = a.clone();
+                a["n"] = json!(n);
+                a
+            })
+            .collect()
+    };
+    let first = numbered(
+        std::iter::once(&right[0])
+            .chain(std::iter::repeat_n(&right[1], 19))
+            .collect(),
+    );
+    let second = numbered(
+        std::iter::repeat_n(&right[1], 4)
+            .chain([&right[2], &right[3]])
+            .collect(),
+    );
+    let agent = BySheet {
+        agents: vec![
+            ("## Question 20", reviewer(&first)),
+            ("## Question 6", reviewer(&second)),
+        ],
+    };
+    let after = run_over(
+        code,
+        Arc::new(agent),
+        Vec::new(),
+        many,
+        &[WEB, API],
+        crate::cost_cap::RunControls::default(),
+        0.0,
+    )
+    .await;
+    assert!(after.failed.is_empty(), "{:?}", after.failed);
+    let look = after.done().second_look.as_ref().unwrap();
+    assert_eq!((look.asked, look.left_open), (4 + MORE, 0));
+    assert_eq!(after.done().differences.len(), 4 + MORE);
+    assert_eq!(after.findings.len(), 4 + MORE, "each place has its row");
+}
+
+#[tokio::test]
+async fn an_answers_file_that_is_no_json_is_asked_for_again_and_settles_nothing() {
+    use crate::ai_audit::agent_finder::ScriptStep;
+    let broken = || {
+        let mut steps = careful(&right_answers());
+        let Some(ScriptStep::Write { text, .. }) = steps.last_mut() else {
+            panic!("the last step writes the answers");
+        };
+        text.truncate(40);
+        steps
+    };
+    let agent = ScriptedAgent::new(broken()).with_again(broken());
+    let told = agent.clone();
+    let after = run(agent, Vec::new(), |_, _| {}).await;
+    let told = told.messages();
+    assert!(
+        told[0].contains("answers-1.json is not valid JSON"),
+        "{told:?}"
+    );
+    assert!(after.findings.is_empty());
+    let done = after.done();
+    assert_eq!(done.second_look.as_ref().unwrap().left_open, 4);
+    assert!(
+        done.not_compared
+            .iter()
+            .any(|n| n.reason.contains("gave no answer that can be used")),
+        "{:?}",
+        done.not_compared
+    );
+    // Written right the second time, it counts.
+    let agent = ScriptedAgent::new(broken()).with_again(careful(&right_answers()));
+    let after = run(agent, Vec::new(), |_, _| {}).await;
+    assert_eq!(after.findings.len(), 4);
+}
+
+#[tokio::test]
+async fn a_spending_stop_before_the_second_look_leaves_every_difference_open() {
+    let controls = crate::cost_cap::RunControls {
+        max_cost_usd: Some(1.0),
+        ..crate::cost_cap::RunControls::default()
+    };
+    let agent = Arc::new(reviewer(&right_answers()));
+    let nothing = |_: &mut Vec<Value>, _: &mut Vec<Value>| {};
+    let after = run_over(
+        code(""),
+        agent,
+        Vec::new(),
+        nothing,
+        &[WEB, API],
+        controls,
+        2.0,
+    )
+    .await;
+    assert!(after.findings.is_empty());
+    assert_eq!(after.failed.len(), 1);
+    assert_eq!(
+        after.failed[0].class,
+        crate::ai_audit::FailureClass::SpendLimit
+    );
+    assert!(
+        after.failed[0].reason.starts_with("NOT RUN:"),
+        "{}",
+        after.failed[0].reason
+    );
+    let done = after.done();
+    assert!(done.differences.is_empty());
+    assert_eq!(done.second_look.as_ref().unwrap().left_open, 4);
+}
+
+#[tokio::test]
+async fn a_repair_turn_that_fails_takes_no_settled_answer_away() {
+    // Everything but the search for the missing address.
+    let mut blind = careful(&right_answers());
+    blind.remove(1);
+    let agent = ScriptedAgent::new(blind)
+        .with_again(careful(&right_answers()))
+        .with_again_stop(AgentStop::Failed("cut off".to_string()));
+    let after = run(agent, Vec::new(), |_, _| {}).await;
+    let lines: Vec<usize> = after.findings.iter().map(|f| f.line).collect();
+    assert_eq!(lines, [5, 6, 3], "the first turn settled these");
+    let look = after.done().second_look.as_ref().unwrap();
+    assert_eq!((look.asked, look.left_open), (4, 1));
+    let left = &after.done().not_compared[0].reason;
+    assert!(left.contains("did not search the server's code"), "{left}");
+    assert_eq!(after.failed.len(), 1, "a resume asks again");
+    assert!(after.failed[0].reason.contains("cut off"));
 }

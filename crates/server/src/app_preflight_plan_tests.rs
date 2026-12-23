@@ -529,3 +529,32 @@ fn an_app_inspection_on_picked_models_saves_the_estimate_for_those_models() {
         );
     });
 }
+
+/// With the comparison of an app and its server on (#1776), the pieces write more and one more
+/// call follows them: the estimate and the plan hold both. With it off they are as before.
+#[tokio::test]
+async fn the_comparison_of_app_and_server_is_in_the_estimate_and_in_the_plan() {
+    let (_root, sources) = two_repos();
+    let selected = rules();
+    let price = |on: bool| {
+        let controls = crate::cost_cap::RunControls {
+            compare_app_and_server: on,
+            ..agent_controls(None)
+        };
+        let (sources, selected) = (sources.clone(), selected.clone());
+        async move {
+            let priced =
+                crate::preflight::new_run_preflight(&controls, &sources, &selected, None, &calls())
+                    .await
+                    .expect("both repositories can be read");
+            (priced.plan.unwrap(), priced.estimate_usd.unwrap())
+        }
+    };
+    let ((off, off_usd), (on, on_usd)) = (price(false).await, price(true).await);
+    assert!(on.per_piece_usd > off.per_piece_usd, "longer answers");
+    assert!(on.joints_usd > off.joints_usd, "one more call");
+    let more = on.pieces as f64 * (on.per_piece_usd - off.per_piece_usd)
+        + (on.joints_usd - off.joints_usd);
+    assert!((on_usd - off_usd - more).abs() < 1e-6, "{on_usd} {off_usd}");
+    assert_eq!(on.pieces, off.pieces);
+}

@@ -35,7 +35,8 @@ pub struct Comparison {
 
 /// What the reviewer found when it read the code of each difference again, without the lists.
 ///
-/// `asked` is the confirmed differences, `agree` and `left_open` together.
+/// `asked` is the confirmed differences, `agree` and `left_open` together. A confirmed difference
+/// has a row of its own or stands in `already_reported`.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct SecondLook {
     /// The differences the lists showed.
@@ -46,6 +47,25 @@ pub struct SecondLook {
     pub left_open: usize,
     /// The entries of the lists that say something else than the reviewer read.
     pub corrected: Vec<Corrected>,
+    /// The confirmed differences that got no row of their own, because another row says the same.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub already_reported: Vec<AlreadyReported>,
+}
+
+/// A confirmed difference and the row of the report that stands for it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AlreadyReported {
+    pub difference: Difference,
+    pub row: ReportRow,
+}
+
+/// A row of the report, by where it stands and what it is called.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReportRow {
+    pub repo: String,
+    pub path: String,
+    pub line: usize,
+    pub title: String,
 }
 
 /// A difference of the lists that the code does not have.
@@ -116,8 +136,12 @@ pub struct Difference {
     /// The methods the server answers there, or the names that one side lacks.
     #[serde(default)]
     pub names: Vec<String>,
-    /// Set when the code does not show the server's address and the other calls showed which
-    /// server it is: how many of them fit it.
+    /// How the other side writes `names`, one for one, when they differ only in their spelling
+    /// (`due_date` and `dueDate`): something in between may change them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub other_spelling: Vec<String>,
+    /// Set when the code does not show which server answers and the other calls showed it: how
+    /// many of them fit it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub worked_out_from: Option<usize>,
 }

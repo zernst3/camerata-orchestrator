@@ -1,6 +1,6 @@
 # The app and its server are compared, also across repositories (#1776)
 
-Status: accepted by Engineering on 2026-12-23; the answers are below and worked into the text. Slices 1 to 7 are built, with the fixes after two independent reviews of 1 to 4. Slice 8 is not begun: it waits for the review of 1 to 7 as a whole. The issue's six steps stay as they are. The address rules of `2026-12-22_client-server-contract.md` (3.1 to 3.3) and the Product Owner's answers there (7.3) apply. Token figures are calculated, not measured.
+Status: accepted by Engineering on 2026-12-23; the answers are below and worked into the text. Slices 1 to 7 are built, with the fixes after two independent reviews of 1 to 4. The review of 1 to 7 as a whole is worked in. Slice 8 is not begun. The issue's six steps stay as they are. The address rules of `2026-12-22_client-server-contract.md` (3.1 to 3.3) and the Product Owner's answers there (7.3) apply. Token figures are calculated, not measured.
 
 ## Engineering's answers
 
@@ -30,7 +30,7 @@ One entry for each address or call, saved in `report.json` under `app_server`, b
 
 In `_camerata/out/app-server-<n>.json`, on the road of `leads.json` and `card.md`: read in `reply.rs`, one repair turn, stored with the part. They come after the agent's own problems and before the checklist: it still has the files in view, and its own review isn't disturbed. Code checks each entry against the file and line and redacts it. A list that stays unusable doesn't fail the part; the repository then has a gap.
 
-**Tokens:** about 90 output tokens an entry. The test pair has about 51 entries in 51 files, so about 90 a file on average: 0 for more than half, about 1,000 for a file with a dozen calls. That is about 3 percent more output for the pair, plus about 500 tokens of brief a part.
+**Tokens:** about 90 output tokens an entry. The test pair has about 51 entries in 51 files, so about 90 a file on average: 0 for more than half, about 1,000 for a file with a dozen calls. That is about 3 percent more output for the pair, plus about 500 tokens of brief a part. The estimate before a run holds the longer answers and the second look while the flag is on (`AgentFinderEstimate::with_comparison`), calculated and set on the high side: 4,000 output tokens for each 1,000 lines, and one call of the second look for each 10,000 lines, at least one a repository.
 
 ## 3. Where the comparison runs
 
@@ -53,7 +53,7 @@ Two principles decide every doubtful case: a client is told "missing" only on po
 - **The base may hold a prefix** (`https://host/api`): no more than two words, and only one that at least 3 addresses of the server share. An address counts for a server behind any of its prefixes, because one helper may add `/api` while another call is written with it. One that fits only behind another prefix is not reported.
 - **A full address in the code** (`https://api.example.com`) is worked out from the other calls in the same way. When the calls don't fit any server it is outside the app; when some fit and too few to be sure, they are not compared.
 - **A rewrite or proxy rule** sends the app's calls to its own address on, and they are compared with the server they reach. When the app's own server may answer the address too, the lists don't say which comes first (Next.js asks some rules before its own addresses with a parameter and some before all of them, Vite's proxy always wins). Such a call is compared only when both ways lead to the same address of the same server. A rule that doesn't show where it leads leaves the call not compared, and an address that a server hands on is never missing there.
-- **An address is missing only** when the server has another one with the same first word, it doesn't name a file and no other place in the lists may answer it (conditions 4 and 5 of the contract note, section 3).
+- **An address is missing only** when the server has another one with the same first word, it doesn't name a file and no other place in the lists may answer it (conditions 4 and 5 of the contract note, section 3). A word every server may have (`api`, `v1`) is no such word: behind it the first word that says something counts, because a proxy outside the code may send `/api/orders` somewhere else. When only `api` is shared, the address is reported only if at least 3 other addresses of the app show the same server, and then with the doubt of a server that was worked out. Otherwise it is not compared.
 - **A part not shown** (`{}`) may stand for nothing or for several segments at the start and the end of an address, as 3.1 says. Between two slashes it stands for at least one, unless the list says that the part may be left out (`{?}`). This is narrower than 3.1, and some servers do merge two slashes: with nothing there, `/tickets/{}/close` would read as `/tickets/close` and fit `/tickets/{}`, so an address that is gone would never be seen.
 - **When only a part not shown decides which address it is**, the call is not compared. That holds for a method too: when only a longer address takes it, it is neither right nor wrong.
 - **The stop** (more than half of at least 4 calls find no address) holds for every base, the app's own server too. All calls of that base are then not compared, the ones that fit as well.
@@ -75,8 +75,9 @@ Before a difference is a problem, a reviewer reads the code at both places again
 - **Code asks, the reviewer decides.** A false difference is no fault of the pairing as long as this step has what it needs to reject it. What code must never do is stay silent.
 - **An address the list doesn't hold** counts only when the lines show how it ends. One word of an address stands on many lines, so a reviewer could otherwise read a missing address into any of them.
 - **A wrong entry is counted** (`second_look.corrected`: the repository, the place and the keys that were wrong). The list itself stays as it was.
-- **At most medium** for a missing address when the server was worked out from the other calls, whatever the reviewer says.
-- **A step that fails** (an error, a stop, the spending limit) leaves its differences "not compared" and the inspection incomplete, like any failed part. A resume reads the stored answers and pays nothing.
+- **At most medium** for every difference when the server was worked out from the other calls, whatever the reviewer says.
+- **Names that differ only in their spelling** (`dueDate` and `due_date`) are a question of their own, because a setting, an alias, a serializer or a helper around the requests may change them (`review/spelling.rs`). The question says so and lists every line that looks like a conversion. It is a problem only when the reviewer names one line on each side where a conversion would stand, has read both and every line on the list, and found none. Otherwise it is "not compared" with that reason, also when the reviewer answers `agree`.
+- **A step that fails** (an error, a stop, the spending limit) leaves its differences "not compared" and the inspection incomplete, like any failed part. A resume reads the stored answers and pays nothing. When only the turn that asks again fails, the answers that were settled before it count, the rest stays open, and the run is incomplete all the same.
 - One call of the reviewer takes 20 questions.
 
 ## 4. One finding, two places
@@ -89,7 +90,13 @@ With `compared_with`, decisions, triage and the Fix work as they do now, and `pl
 
 ## 5. Not reported twice
 
-Before a difference becomes a row, code looks for a row under `ARCH-APP-SERVER-AGREE-1` (also in `also_matches`) on the lines of the call or the route. The reviewer is shown such a row and says when it reports exactly this difference. For names, a row of the same two repositories that holds every name in question is shown too, wherever it stands. The row the reviewer names stays and gets `compared_with`, but only when it was shown for this question and its text names what differs. So a wrong answer never takes a problem away. An answer that can't be used leaves both rows standing. The agents keep looking for the rule, so nothing is lost when a list is poor.
+Before a difference becomes a row, code looks for a row under `ARCH-APP-SERVER-AGREE-1` (also in `also_matches`) on the lines of the call or the route. The reviewer is shown such a row, and any other row of the two repositories that is about the same thing, and says when it reports exactly this difference. The row the reviewer names stays and gets `compared_with` and the higher of the two severities, but only when code finds that it is about this difference (`rows/about.rs`):
+
+- the same address: every address the row's text names is this one, or, when it names none, it stands on the lines of this call or route and of no other;
+- the same method, and for a wrong method both sides' methods;
+- the same kind of difference: every name, spelled the same, and nothing that speaks of the other direction.
+
+In doubt the difference gets a row of its own: twice is better than lost. One row takes one difference. Every difference that went to another row is saved with that row (`second_look.already_reported`) and named in the operator's lines, so confirmed = rows of their own + reported by another row. An answer that can't be used leaves both rows standing. The agents keep looking for the rule, so nothing is lost when a list is poor.
 
 ## 6. How it plugs in
 
@@ -115,6 +122,7 @@ The flag is `CAMERATA_FEATURE_COMPARE_APP_AND_SERVER`. With it off, tests hold e
 With the lists, in `report.json` and never in a client's package:
 
 - `comparison.second_look`: how many differences were asked, confirmed, found to agree and left open, and every entry that was wrong.
+- `comparison.second_look.agree` and `already_reported`: each difference that got no row, with its place and the reason. The operator's lines name them one by one, because text in the code can talk a reviewer into "agrees".
 - `comparison.map_check`: the lists held against the map of `client_server`, for the calls and for the addresses: how many say the same, where the two read something else, what only the map or only the list has, and how many entries stand in files the map doesn't read. The map changes nothing in the comparison.
 
 The first real run shows with these numbers whether pairs that agree need a second reading too.

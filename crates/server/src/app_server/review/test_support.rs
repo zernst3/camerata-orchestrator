@@ -67,6 +67,18 @@ pub fn code(extra: &str) -> Vec<(String, Vec<(String, String)>)> {
     ]
 }
 
+/// Add files to the app and to its server.
+pub fn more_files(
+    code: &mut [(String, Vec<(String, String)>)],
+    web: &[(&str, &str)],
+    api: &[(&str, &str)],
+) {
+    for (files, more) in code.iter_mut().zip([web, api]) {
+        let more = more.iter().map(|(p, t)| (p.to_string(), t.to_string()));
+        files.1.extend(more);
+    }
+}
+
 pub fn names(names: &[&str]) -> Value {
     json!({ "names": names, "all": true })
 }
@@ -219,15 +231,15 @@ impl Case {
     /// The same with one more file of the server.
     pub fn with_file(
         extra: &str,
-        (path, text): (&str, &str),
+        file: (&str, &str),
         change: impl Fn(&mut Vec<Value>, &mut Vec<Value>),
     ) -> Self {
         let mut code = code(extra);
-        code[1].1.push((path.to_string(), text.to_string()));
+        more_files(&mut code, &[], &[file]);
         Case::of(code, change)
     }
 
-    fn of(
+    pub fn of(
         code: Vec<(String, Vec<(String, String)>)>,
         change: impl Fn(&mut Vec<Value>, &mut Vec<Value>),
     ) -> Self {

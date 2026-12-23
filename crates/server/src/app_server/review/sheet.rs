@@ -5,7 +5,9 @@ use std::ops::RangeInclusive;
 
 use camerata_api_types::app_server::{Comparison, Difference, Entry, Place, Saved, What};
 
+use super::spelling::Spelling;
 use super::{Lists, RepoCode};
+use crate::app_server::rows::about::is_about;
 use crate::app_server::servers::servers;
 
 /// Where the reviewer finds the questions.
@@ -43,6 +45,8 @@ pub struct Question {
     pub server: Option<(String, RangeInclusive<usize>)>,
     /// Whether the call names a full host, so that it may be somebody else's server.
     pub names_a_host: bool,
+    /// Set when the names of the two sides differ only in their spelling.
+    pub spelling: Option<Spelling>,
     /// The problems it was offered.
     pub offered: Vec<u32>,
 }
@@ -160,14 +164,13 @@ impl Sheet {
                     .is_some_and(|to| within(&difference.server, &to.place))
         };
         // A name is often read or put together in another file than the call.
-        let same_names = |r: &&Reported| {
-            matches!(difference.what, What::NotSent | What::NotGiven)
-                && [&difference.repo, &difference.server].contains(&&r.repo)
-                && crate::app_server::rows::names_it(&r.text, difference)
+        let same_thing = |r: &&Reported| {
+            [&difference.repo, &difference.server].contains(&&r.repo)
+                && is_about(r, difference, lists.repos)
         };
         let offered: Vec<&Reported> = known
             .iter()
-            .filter(|r| same_place(r) || same_names(r))
+            .filter(|r| same_place(r) || same_thing(r))
             .collect();
         if !offered.is_empty() {
             self.line("");
@@ -176,6 +179,8 @@ impl Sheet {
                 self.line(&format!("- problem {}: {}", r.n, r.title));
             }
         }
+        let spelling =
+            (!difference.other_spelling.is_empty()).then(|| self.spelling(difference, app, server));
         self.questions.push(Question {
             n,
             difference: at,
@@ -183,8 +188,32 @@ impl Sheet {
             call,
             server: there,
             names_a_host: host.is_some(),
+            spelling,
             offered: offered.iter().map(|r| r.n).collect(),
         });
+    }
+
+    /// Say that only the spelling differs, and ask for the places that show whether something in
+    /// between changes it.
+    fn spelling(&mut self, d: &Difference, app: &RepoCode, server: &RepoCode) -> Spelling {
+        let spelling = Spelling::of(app, server);
+        let pairs: Vec<String> = (d.names.iter().zip(&d.other_spelling))
+            .map(|(one, other)| format!("`{one}` and `{other}`"))
+            .collect();
+        self.line("");
+        self.line(&format!(
+            "These names differ only in their spelling: {}. A setting, an alias, a serializer or \
+             a helper around the requests may change one into the other. Find out whether one \
+             does, and write `spelling` for this question.",
+            pairs.join(", ")
+        ));
+        if !spelling.signs.is_empty() {
+            self.line("Read these lines first, because they may do it:");
+            for (path, line) in &spelling.signs {
+                self.line(&format!("- {path}, line {line}"));
+            }
+        }
+        spelling
     }
 
     /// Show the lines of a place, and what stands around them.

@@ -345,6 +345,7 @@ pub async fn plan(inputs: PlanInputs) -> Result<RunPlan, String> {
         terse_output: controls.efficiency.terse_output,
         consensus: controls.consensus,
         efforts: stage_efforts,
+        compares_app_and_server: controls.compares_app_and_server(),
     };
     let agent = controls.finder == FinderChoice::Agent;
     let finder_model = crate::ai_audit::agent_finder::finder_model_for(&controls);

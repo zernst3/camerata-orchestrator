@@ -1,21 +1,29 @@
 //! The confirmed differences as rows of the report (#1776). The text is written by code: it names
 //! both places, and it does not say which side is wrong, because the comparison cannot know.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 
-use camerata_api_types::app_server::{ComparedWith, Difference, Place, What};
+use camerata_api_types::app_server::{
+    AlreadyReported, ComparedWith, Difference, Place, ReportRow, What,
+};
 
-use super::address;
-use super::entries::holds_name;
 use super::review::sheet::Reported;
-use super::review::{Confirmed, RepoCode};
+use super::review::{Confirmed, Lists};
 use super::stage::RULE;
 use crate::ai_audit::agent_finder::reply::Problem;
 use crate::ai_audit::agent_finder::run::compare::rows_of;
 use crate::onboard::Finding;
 
-/// What adding the rows gave: the new ones by the repository of their call.
-pub type NewRows = BTreeMap<String, Vec<Finding>>;
+pub mod about;
+
+/// What adding the rows gave.
+#[derive(Debug, Default)]
+pub struct Added {
+    /// The new ones by the repository of their call.
+    pub rows: BTreeMap<String, Vec<Finding>>,
+    /// The differences that got none, because another row stands for them.
+    pub already_reported: Vec<AlreadyReported>,
+}
 
 /// The rows of the rule that may already report a difference, each with a number the reviewer can
 /// name: its place in `findings`, counted from 1.
@@ -23,31 +31,21 @@ pub fn reported(findings: &[Finding]) -> Vec<Reported> {
     (1u32..)
         .zip(findings)
         .filter(|(_, f)| f.rule_id == RULE || f.also_matches.iter().any(|r| r == RULE))
-        .map(|(n, f)| Reported {
-            n,
-            repo: f.repo.clone(),
-            path: f.path.clone(),
-            line: f.line,
-            title: crate::ai_audit::finding_headline(f),
-            text: text_of(f),
-        })
+        .map(|(n, f)| as_reported(n, f))
         .collect()
 }
 
-/// Everything a row says.
-fn text_of(row: &Finding) -> String {
+/// A row as the reviewer is told of it. The code it quotes is left out of its text: a line holds
+/// more names than the problem on it is about.
+fn as_reported(n: u32, row: &Finding) -> Reported {
     let fix = row.fix_specific.as_deref().unwrap_or_default();
-    [&row.detail, &row.snippet, fix].join("\n")
-}
-
-/// Whether the text of a row names what differs: every name, or the word that tells the address.
-pub fn names_it(text: &str, d: &Difference) -> bool {
-    match d.what {
-        What::NotSent | What::NotGiven => d.names.iter().all(|name| holds_name(text, name)),
-        What::MissingAddress | What::WrongMethod => {
-            let words = address::words(&d.address).filter(|w| !super::fit::says_nothing(w));
-            words.last().is_some_and(|word| holds_name(text, word))
-        }
+    Reported {
+        n,
+        repo: row.repo.clone(),
+        path: row.path.clone(),
+        line: row.line,
+        title: crate::ai_audit::finding_headline(row),
+        text: [&row.detail, fix].join("\n"),
     }
 }
 
@@ -56,13 +54,24 @@ pub fn names_it(text: &str, d: &Difference) -> bool {
 pub fn add(
     confirmed: Vec<(Confirmed, Vec<u32>)>,
     findings: &mut [Finding],
-    code: &[RepoCode],
-) -> NewRows {
+    lists: &Lists<'_>,
+) -> Added {
+    let mut added = Added::default();
+    // The rows that already stand for a difference. Another one on top would be shown nowhere.
+    let mut taken: BTreeSet<u32> = BTreeSet::new();
     // One address that is missing for three calls is one problem with three places.
     let mut problems: Vec<(Confirmed, Vec<Place>)> = Vec::new();
     for (one, offered) in confirmed {
-        if already_reported(&one, &offered, findings) {
-            continue;
+        let n = one.covered_by.filter(|n| offered.contains(n));
+        if let Some(n) = n.filter(|n| !taken.contains(n)) {
+            if let Some(row) = already_reported(n, &one, findings, lists) {
+                taken.insert(n);
+                added.already_reported.push(AlreadyReported {
+                    difference: one.difference,
+                    row,
+                });
+                continue;
+            }
         }
         let known = problems.iter_mut().find(|(p, _)| is_one_problem(p, &one));
         match known {
@@ -70,20 +79,31 @@ pub fn add(
                 if rank(&one.severity) > rank(&first.severity) {
                     first.severity = one.severity;
                 }
-                let place = one.read_at.unwrap_or(one.difference.place);
+                let place = one.read_at.as_ref().unwrap_or(&one.difference.place);
                 let known = first.read_at.as_ref().unwrap_or(&first.difference.place);
-                if place != *known && !places.contains(&place) {
-                    places.push(place);
+                if place != known && !places.contains(place) {
+                    places.push(place.clone());
+                    continue;
                 }
+                // Two calls on one line are one place of the problem.
+                let row = ReportRow {
+                    repo: one.difference.repo.clone(),
+                    path: place.path.clone(),
+                    line: place.line,
+                    title: title(one.difference.what).to_string(),
+                };
+                added.already_reported.push(AlreadyReported {
+                    difference: one.difference,
+                    row,
+                });
             }
             None => problems.push((one, Vec::new())),
         }
     }
-    let mut out = NewRows::new();
     let adopted: HashSet<String> = [RULE.to_string()].into();
     for (n, (one, places)) in (1u32..).zip(problems) {
         let repo = one.difference.repo.clone();
-        let files = code.iter().find(|c| c.repo == repo);
+        let files = lists.code_of(&repo);
         let snippet = |place: &Place| {
             let file = files.and_then(|c| c.files.iter().find(|(p, _)| *p == place.path));
             let lines = file.map_or_else(Vec::new, |(_, text)| text.lines().collect());
@@ -96,7 +116,7 @@ pub fn add(
         for mut row in rows_of(&repo, &[problem], &adopted) {
             row.compared_with = other_place(&one.difference);
             row.fix_specific = Some(fix.clone());
-            let rows = out.entry(repo.clone()).or_default();
+            let rows = added.rows.entry(repo.clone()).or_default();
             rows.push(row.clone());
             for place in &places {
                 let (line, code) = snippet(place);
@@ -108,21 +128,26 @@ pub fn add(
             }
         }
     }
-    out
+    added
 }
 
-/// Write the difference on a row the reviewer says is the same problem. That holds only for a row
-/// it was offered and that names what differs, so a wrong answer never takes a problem away.
-fn already_reported(one: &Confirmed, offered: &[u32], findings: &mut [Finding]) -> bool {
-    let Some(n) = one.covered_by.filter(|n| offered.contains(n)) else {
-        return false;
-    };
-    let Some(row) = findings.get_mut(n as usize - 1) else {
-        return false;
-    };
+/// Write the difference on row `n`, which the reviewer says is the same problem. That holds only
+/// for a row that is about it, so a wrong answer never takes a problem away. The more serious of
+/// the two severities counts.
+fn already_reported(
+    n: u32,
+    one: &Confirmed,
+    findings: &mut [Finding],
+    lists: &Lists<'_>,
+) -> Option<ReportRow> {
+    let row = findings.get_mut((n as usize).checked_sub(1)?)?;
     let d = &one.difference;
-    if !names_it(&text_of(row), d) {
-        return false;
+    let as_it_was = as_reported(n, row);
+    if !about::is_about(&as_it_was, d, lists.repos) {
+        return None;
+    }
+    if rank(&one.severity) > rank(&row.severity) {
+        row.severity.clone_from(&one.severity);
     }
     if row.compared_with.is_none() {
         let at_server = row.repo == d.server
@@ -137,7 +162,12 @@ fn already_reported(one: &Confirmed, offered: &[u32], findings: &mut [Finding]) 
             })
         };
     }
-    true
+    Some(ReportRow {
+        repo: as_it_was.repo,
+        path: as_it_was.path,
+        line: as_it_was.line,
+        title: super::review::own_words(&as_it_was.title),
+    })
 }
 
 fn other_place(d: &Difference) -> Option<ComparedWith> {
@@ -175,6 +205,16 @@ fn first_line(lines: &[&str], place: &Place) -> (usize, String) {
         })
 }
 
+/// What the report calls such a problem.
+fn title(what: What) -> &'static str {
+    match what {
+        What::MissingAddress => "The app calls an address the server does not have",
+        What::WrongMethod => "The app calls the server with a method it does not answer",
+        What::NotSent => "The app leaves out what the server asks for",
+        What::NotGiven => "The app reads what the server does not send",
+    }
+}
+
 fn problem(n: u32, one: &Confirmed, stands: &Place, line: usize, code: String) -> Problem {
     let d = &one.difference;
     let call = match &d.method {
@@ -197,7 +237,7 @@ fn problem(n: u32, one: &Confirmed, stands: &Place, line: usize, code: String) -
         Some(_) => format!(" The call is in `{}`, line {}.", d.place.path, d.place.line),
         None => String::new(),
     };
-    let (title, what, why) = match d.what {
+    let (what, why) = match d.what {
         What::MissingAddress => {
             let closest = there.map_or_else(String::new, |to| {
                 let method = to
@@ -210,7 +250,6 @@ fn problem(n: u32, one: &Confirmed, stands: &Place, line: usize, code: String) -
                 )
             });
             (
-                "The app calls an address the server does not have",
                 format!(
                     "The app calls {call}. The server in {} has no such address.{closest}",
                     d.server
@@ -219,17 +258,14 @@ fn problem(n: u32, one: &Confirmed, stands: &Place, line: usize, code: String) -
             )
         }
         What::WrongMethod => (
-            "The app calls the server with a method it does not answer",
             format!("The app calls {call}. At this address {at} answers only {names}."),
             "The server refuses the request every time the app sends it.",
         ),
         What::NotSent => (
-            "The app leaves out what the server asks for",
             format!("The app calls {call} without {names}. For this request {at} asks for it."),
             "The server refuses the request when it is missing.",
         ),
         What::NotGiven => (
-            "The app reads what the server does not send",
             format!(
                 "The app calls {call} and reads {names} from the answer. The answer of {at} does \
                  not hold it.{called}"
@@ -243,10 +279,15 @@ fn problem(n: u32, one: &Confirmed, stands: &Place, line: usize, code: String) -
             n => format!("{n} calls fit"),
         };
         format!(
-            " The address of the server is a setting outside the code. Which server it is was \
-             worked out from the calls of the app: {calls} this one."
+            " The code does not show which server answers the call. That it is this one was worked \
+             out from the calls of the app: {calls} it."
         )
     });
+    let spelled: Vec<String> = d.other_spelling.iter().map(|n| format!("`{n}`")).collect();
+    let spelled = match spelled.is_empty() {
+        true => String::new(),
+        false => format!(" The server writes it {}.", spelled.join(", ")),
+    };
     let file = &stands.path;
     let fix = match d.what {
         What::MissingAddress => format!(
@@ -272,9 +313,9 @@ fn problem(n: u32, one: &Confirmed, stands: &Place, line: usize, code: String) -
         line,
         end_line: Some(stands.end_line.max(line)),
         severity: one.severity.clone(),
-        title: title.to_string(),
+        title: title(d.what).to_string(),
         code,
-        what: format!("{what}{doubt}"),
+        what: format!("{what}{spelled}{doubt}"),
         why: why.to_string(),
         fix,
         sure: true,

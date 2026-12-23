@@ -556,6 +556,8 @@ impl PieceAgent for Playback {
 
 /// What a playback leaves.
 pub struct Played {
+    /// Whether typst is installed. Without it a run has its saved report and no package.
+    pub pdf: bool,
     /// The run's outcome, when the release gate let the package out.
     pub outcome: Option<InspectOutcome>,
     /// The client package, when it was written.
@@ -573,7 +575,6 @@ pub struct Played {
     _out: tempfile::TempDir,
 }
 
-/// The folder of the one run saved under the state folder (the test's own, empty at its start).
 fn saved_run() -> PathBuf {
     let runs = camerata_server::run_store::runs_dir();
     let mut stack = vec![runs.clone()];
@@ -708,8 +709,16 @@ pub async fn play_compared(
         run_inspect_pipeline_with(args, true, &rehearsal::store(), seams),
     ))
     .await;
+    // The inspection saves its report before it writes the PDF, so without typst everything but
+    // the package can still be judged (`saved_run` below fails when no report was saved). Under
+    // CI a missing typst fails the test right here.
+    let pdf = rehearsal::typst_available(app);
     let (outcome, held) = match result {
         Ok(outcome) => (Some(outcome), None),
+        Err(camerata::inspect_cmd::InspectError::Failed(why)) if !pdf && why.contains("typst") => {
+            eprintln!("LEFT OUT, because typst is not installed: the client package of {app}");
+            (None, None)
+        }
         Err(camerata::inspect_cmd::InspectError::ReleaseBlocked(failure))
             if failure.report.only_missing_decisions() =>
         {
@@ -733,6 +742,7 @@ pub async fn play_compared(
         .collect();
     Played {
         outcome,
+        pdf,
         export: export.exists().then_some(export),
         run,
         held,

@@ -264,7 +264,7 @@ fn when_most_calls_find_no_address_none_is_believed_and_none_vanishes() {
     let own = |address: &str| with(call("GET", address), "base", json!("same_origin"));
     let of = |misses: usize| {
         let mut entries = vec![route("GET", "/api/health"), own("/api/health")];
-        entries.extend((0..misses).map(|i| own(&format!("/api/x{i}"))));
+        entries.extend((0..misses).map(|i| own(&format!("/api/health/x{i}"))));
         compared(&[("acme/shop", entries)])
     };
     let out = of(3);
@@ -441,9 +441,52 @@ fn an_address_in_a_part_the_server_does_not_own_is_not_missing() {
     // A version is no file ending.
     let out = compared(&[(
         "acme/shop",
-        vec![route("GET", "/api/orders"), own("GET", "/api/v1.2")],
+        vec![
+            route("GET", "/api/orders"),
+            own("GET", "/api/orders/{}/v1.2"),
+        ],
     )]);
-    assert_eq!(found(&out), [(What::MissingAddress, "/api/v1.2")]);
+    assert_eq!(found(&out), [(What::MissingAddress, "/api/orders/{}/v1.2")]);
+}
+
+/// `/api` is where a proxy outside the code often sends to another server.
+#[test]
+fn a_word_every_server_has_does_not_make_the_apps_own_server_the_owner() {
+    for (has, calls) in [
+        ("/api/health", "/api/orders"),
+        ("/api/v1/health", "/api/v1/orders"),
+        ("/v2/health", "/v2/orders"),
+    ] {
+        let entries = vec![route("GET", has), own("GET", has), own("GET", calls)];
+        let out = compared(&[("acme/web", entries)]);
+        assert_eq!(found(&out), [], "{calls}");
+        assert_eq!(why(&out), [reasons::NOT_ITS_PART], "{calls}");
+    }
+    // The other calls show that the app reaches its own server there: a doubt is left.
+    let mut entries = shop().1;
+    for address in [
+        "/api/orders",
+        "/api/customers",
+        "/api/invoices",
+        "/api/nothing",
+    ] {
+        entries.push(own("GET", address));
+    }
+    let out = compared(&[("acme/web", entries)]);
+    assert_eq!(found(&out), [(What::MissingAddress, "/api/nothing")]);
+    assert_eq!(out.differences[0].worked_out_from, Some(3));
+    // A word of its own says it for certain.
+    let entries = vec![
+        route("GET", "/api/orders"),
+        own("GET", "/api/orders"),
+        own("GET", "/api/orders/{}/close"),
+    ];
+    let out = compared(&[("acme/web", entries)]);
+    assert_eq!(
+        found(&out),
+        [(What::MissingAddress, "/api/orders/{}/close")]
+    );
+    assert_eq!(out.differences[0].worked_out_from, None);
 }
 
 #[test]

@@ -7519,13 +7519,18 @@ reasons too. The result is saved as `app_server.comparison`.
 "Missing" is said only on positive evidence. `Pair::may_be_answered_elsewhere` and `Pair::missing`
 hold the conditions: no gap in any repository, no rule that hands the address on, no other server that
 has it, no file ending, no other prefix it fits behind, and a server address with the same first word.
+`api` and `v1` are no such word (`Parts::begins_with_the_same_word`): sharing only them needs three
+other addresses that show the same server, and leaves the doubt of a server that was worked out.
 
 **The second look.** `agent_finder/run/compare.rs` gives a reviewer the questions of `review/sheet.rs`
 in a room that holds every repository, each in a folder of its own (`COMPARE_BRIEF`). The questions
 show the code and not the lists. `review/evidence.rs` holds each answer against the trace: both places
 read and, for a missing address, one search over each server for a word that tells the address apart.
 The trace keeps the limit of a search (`ToolEvent::Grep::within`) for that. What an answer lacks is
-asked for in one repair turn. `review/settle.rs` puts what the reviewer read in place of the entry,
+asked for in one repair turn; when that turn fails, what was settled before it stays settled.
+Names that only differ in their spelling (`Difference::other_spelling`) need more
+(`review/spelling.rs`): a line read on each side where a conversion would stand, and every line read
+that looks like one. `review/settle.rs` puts what the reviewer read in place of the entry,
 holds it against the code (`entries::reread`) and runs the same pairing again: a difference is
 confirmed only when that shows it and the reviewer says so. Everything else is "not compared" with its
 reason (`review::reasons`). The answers are stored under `finder_app-server`, so a resume replays them,
@@ -7534,13 +7539,16 @@ and a call that fails is a failed part of the run.
 **The rows.** `rows.rs` writes the confirmed differences under `ARCH-APP-SERVER-AGREE-1`, with text by
 code that names both places and takes no side. One missing address that several calls use is one problem
 with several places. `Finding::compared_with` holds the server's place. Every output shows it and none
-counts it. A row that already reports the difference gets `compared_with` in place of a second row.
+counts it. A row that already reports the difference gets `compared_with` in place of a second row,
+when the reviewer says so and `rows/about.rs` finds the same address, method and kind of difference in
+it. In doubt there are two rows. What went to another row is in `second_look.already_reported`.
 
 **What stays open.** `stage::note_in_scan` runs last. A call not compared and a gap are written on
 the record of the rule (`RuleLedgerEntry::app_server_open`), so it reads as not reviewed there and
 never as clean. That is no failed part: it does not make the run incomplete and does not hold the
-release. The operator gets one line with the counts, as a note of the run in the app and on the error
-output of the command line.
+release. The operator gets a line with the counts and one for each difference that has no row of its
+own ("agrees", or reported by another row, with place and reason), as notes of the run in the app and
+on the error output of the command line. None of it is in a client's package.
 
 **For the operator.** The saved comparison counts the entries the reviewer read differently
 (`second_look.corrected`) and holds the lists against the map of `camerata_checks::client_server`
@@ -7549,8 +7557,11 @@ report. `the_comparison_alone_finds_the_six_cases_of_the_pair_and_the_twin_stays
 (`crates/cli/tests/arch_proof_playback_e2e.rs`) plays the whole of it on the proof pair with stored
 answers.
 
-The pre-flight estimate counts neither the extra output (about 3 percent, calculated and not
-measured) nor the second look (one call for each 20 differences).
+The pre-flight estimate and the checkpoint's plan hold both the longer answers of the pieces and the
+second look (`AgentFinderEstimate::with_comparison`, `AGENT_FINDER_COMPARISON_*` in
+`crates/ui-core/src/scan.rs`). The figures are calculated and not measured, and set on the high side.
+The calls of the second look are priced with the joints calls of the plan. Off, no figure and no line
+of the pre-flight changes.
 
 ### The rule index (experimental, off by default, #787)
 

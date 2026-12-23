@@ -51,9 +51,16 @@ pub(crate) struct Look<'a> {
     pub lacking: &'a (dyn Fn(&Room, &[AgentRun]) -> Vec<String> + Sync),
 }
 
-/// What a call gave: the room it read and its runs, or why it did not run to an end.
+/// What a call gave.
 pub(crate) enum Looked {
-    Done(Room, Vec<AgentRun>),
+    /// The room it read and its runs that came to an end. `failed` says why the turn that asked
+    /// again did not: what was answered before it still counts.
+    Done {
+        room: Room,
+        runs: Vec<AgentRun>,
+        failed: Option<FailedPass>,
+    },
+    /// Why it gave nothing.
     Failed(FailedPass),
 }
 
@@ -61,17 +68,21 @@ pub(crate) enum Looked {
 pub(crate) async fn second_look(run: &OfRun<'_>, look: &Look<'_>) -> Looked {
     let backend = super::backend_of(run.backend);
     let options = super::options_for(run.controls, &HashMap::new(), backend);
-    let failed = |reason: String, class, attempts| {
-        Looked::Failed(FailedPass {
-            repo: look.repo.to_string(),
-            pass: PASS.to_string(),
-            reason,
-            files_not_reviewed: 0,
-            class,
-            files: Vec::new(),
-            attempts,
-            scope_note: false,
-        })
+    let failed_pass = |reason: String, class, attempts| FailedPass {
+        repo: look.repo.to_string(),
+        pass: PASS.to_string(),
+        reason,
+        files_not_reviewed: 0,
+        class,
+        files: Vec::new(),
+        attempts,
+        scope_note: false,
+    };
+    let failed = |reason, class, attempts| Looked::Failed(failed_pass(reason, class, attempts));
+    let done = |room, runs| Looked::Done {
+        room,
+        runs,
+        failed: None,
     };
     let paths: Vec<String> = look.files.iter().map(|(p, _)| p.clone()).collect();
     let piece = Piece {
@@ -105,7 +116,7 @@ pub(crate) async fn second_look(run: &OfRun<'_>, look: &Look<'_>) -> Looked {
             run.meter
                 .record_resumed(Stage::Finder, &response_of(&options, usage));
         }
-        return Looked::Done(room, stored.runs);
+        return done(room, stored.runs);
     }
 
     let Ok(_permit) = run.meter.admit().await else {
@@ -175,8 +186,11 @@ pub(crate) async fn second_look(run: &OfRun<'_>, look: &Look<'_>) -> Looked {
     };
     let usage: Vec<super::super::TurnUsage> =
         runs.iter().flat_map(|r| r.usage.iter().cloned()).collect();
-    if let Some(stopped) = runs.iter().find(|r| !r.stop.is_finished()) {
-        for usage in &usage {
+    if let Some(at) = runs.iter().position(|r| !r.stop.is_finished()) {
+        let (good, rest) = runs.split_at(at);
+        let stopped = &rest[0];
+        // What the first turn settled is kept, so only the rest was paid for nothing.
+        for usage in rest.iter().flat_map(|r| &r.usage) {
             run.meter
                 .record_wasted(Stage::Finder, &response_of(&options, usage));
         }
@@ -190,7 +204,16 @@ pub(crate) async fn second_look(run: &OfRun<'_>, look: &Look<'_>) -> Looked {
             AgentStop::Finished => String::new(),
         };
         let class = stop_class(&stopped.stop);
-        return failed(why.clone(), class, attempt(&why));
+        if good.is_empty() {
+            return failed(why.clone(), class, attempt(&why));
+        }
+        let why = format!("{why}, in the turn that asked again; the answers before it count");
+        // Not stored: a resume asks the whole again.
+        return Looked::Done {
+            room,
+            runs: good.to_vec(),
+            failed: Some(failed_pass(why.clone(), class, attempt(&why))),
+        };
     }
     let stored = StoredPiece {
         runs,
@@ -204,7 +227,7 @@ pub(crate) async fn second_look(run: &OfRun<'_>, look: &Look<'_>) -> Looked {
             ));
         }
     }
-    Looked::Done(room, stored.runs)
+    done(room, stored.runs)
 }
 
 /// The call, and one more turn for the answers that do not rest on the code.

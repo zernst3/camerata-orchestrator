@@ -12,7 +12,7 @@ use camerata_api_types::app_server::{
 };
 
 use super::answers::{Answer, ServerRead, Verdict};
-use super::{reasons, Confirmed, Ended, Lists};
+use super::{own_words, reasons, Confirmed, Ended, Lists};
 use crate::app_server::entries::{self, Code};
 use crate::app_server::servers::servers;
 use crate::app_server::{address, pair};
@@ -54,10 +54,11 @@ pub fn settle(
             read_at: read_at(&same, answer, lists),
             difference: *same,
         })),
-        (Shows::Nothing, Verdict::Agree) => {
-            let mut why = answer.why.split_whitespace().collect::<Vec<_>>().join(" ");
-            crate::onboard::redact::redact_string(&mut why);
-            Ended::Agrees(why)
+        (Shows::Nothing, Verdict::Agree) => Ended::Agrees(own_words(&answer.why)),
+        // It names no place that changes the spelling, or one that does: no problem either way,
+        // and nothing that shows that the names arrive.
+        (Shows::Same(same), Verdict::Agree) if !same.other_spelling.is_empty() => {
+            Ended::Open(reasons::SPELLING.to_string())
         }
         (Shows::Left(why), _) => Ended::Open(why),
         (Shows::Another, _) => Ended::Open(reasons::ANOTHER_DIFFERENCE.to_string()),
@@ -65,12 +66,12 @@ pub fn settle(
     }
 }
 
-/// A server that was only worked out from the other calls keeps a doubt, so a missing address
-/// there is at most `medium`.
+/// A server that was only worked out from the other calls keeps a doubt, so whatever differs there
+/// is at most `medium`.
 fn severity(answer: &Answer, difference: &Difference) -> String {
     let given = answer.severity.as_deref().unwrap_or("").trim();
     let given = given.to_ascii_lowercase();
-    let doubt = difference.what == What::MissingAddress && difference.worked_out_from.is_some();
+    let doubt = difference.worked_out_from.is_some();
     match given.as_str() {
         "critical" | "high" if doubt => "medium".to_string(),
         "critical" | "high" | "medium" | "low" => given,
@@ -110,6 +111,11 @@ enum Shows {
     Nothing,
 }
 
+/// Names that are gone and names that are only spelled differently are two questions.
+fn kind(d: &Difference) -> (What, bool) {
+    (d.what, d.other_spelling.is_empty())
+}
+
 fn shows(now: &Comparison, first: &Comparison, was: &Difference, call: &Call) -> Shows {
     let at_call = |d: &&Difference| {
         d.repo == was.repo
@@ -121,13 +127,13 @@ fn shows(now: &Comparison, first: &Comparison, was: &Difference, call: &Call) ->
         .differences
         .iter()
         .filter(at_call)
-        .find(|d| d.what == was.what)
+        .find(|d| kind(d) == kind(was))
     {
         return Shows::Same(Box::new(same.clone()));
     }
     let known = |d: &&Difference| {
         let mut before = first.differences.iter();
-        before.any(|b| (b.what, &b.repo, &b.place) == (d.what, &d.repo, &d.place))
+        before.any(|b| (kind(b), &b.repo, &b.place) == (kind(d), &d.repo, &d.place))
     };
     if now.differences.iter().filter(at_call).any(|d| !known(&d)) {
         return Shows::Another;

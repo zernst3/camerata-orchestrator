@@ -4,7 +4,9 @@
 
 use std::collections::BTreeSet;
 
-use camerata_api_types::app_server::{AppServer, Checked, Comparison, MapCheck, RepoLists, Saved};
+use camerata_api_types::app_server::{
+    AppServer, Checked, Comparison, Difference, MapCheck, RepoLists, Saved, SecondLook, What,
+};
 
 use super::entries::OTHER_PART;
 use crate::onboard::ScanReport;
@@ -12,10 +14,12 @@ use crate::onboard::ScanReport;
 /// The rule a difference between an app and its server falls under.
 pub const RULE: &str = "ARCH-APP-SERVER-AGREE-1";
 
-/// Note what stays open. The answer is one line for the operator, `None` when the run made no
-/// lists.
-pub fn note_in_scan(report: &mut ScanReport) -> Option<String> {
-    let lists = report.app_server.as_mut()?;
+/// Note what stays open. The answer is for the operator alone, line by line: the counts, and each
+/// difference that is no row of its own. Empty when the run made no lists.
+pub fn note_in_scan(report: &mut ScanReport) -> Vec<String> {
+    let Some(lists) = report.app_server.as_mut() else {
+        return Vec::new();
+    };
     // A repository that gave nothing at all may hold the server a call goes to.
     for repo in &report.repos {
         let nothing = || super::of_repo(None, &super::NotListed::default(), None);
@@ -27,10 +31,54 @@ pub fn note_in_scan(report: &mut ScanReport) -> Option<String> {
             report.ledger.note_app_server_open(RULE, repo, why);
         }
     }
-    Some(match done {
-        Some(done) => summary(lists, done),
-        None => "App and server: not compared, because the inspection is not complete.".to_string(),
-    })
+    let Some(done) = done else {
+        let why = "App and server: not compared, because the inspection is not complete.";
+        return vec![why.to_string()];
+    };
+    let mut lines = vec![summary(lists, done)];
+    lines.extend(done.second_look.iter().flat_map(without_a_row));
+    lines
+}
+
+/// The differences that got no row, each with where it went. The words of a reviewer may rest on
+/// what the code says about itself, so a person has to be able to look.
+fn without_a_row(look: &SecondLook) -> impl Iterator<Item = String> + '_ {
+    let reported = look.already_reported.iter().map(|a| {
+        let row = &a.row;
+        format!(
+            "App and server: {} is reported by the row at {} {} line {}, \"{}\".",
+            named(&a.difference),
+            row.repo,
+            row.path,
+            row.line,
+            row.title,
+        )
+    });
+    let agree = look.agree.iter().map(|a| {
+        format!(
+            "App and server: {} is no problem, the reviewer says that the code agrees: {}",
+            named(&a.difference),
+            a.why,
+        )
+    });
+    reported.chain(agree)
+}
+
+/// A difference in a line: where the call is, and what seemed to differ.
+fn named(d: &Difference) -> String {
+    let call = match &d.method {
+        Some(method) => format!("`{method} {}`", d.address),
+        None => format!("`{}`", d.address),
+    };
+    let names: Vec<String> = d.names.iter().map(|name| format!("`{name}`")).collect();
+    let names = names.join(", ");
+    let what = match d.what {
+        What::MissingAddress => format!("the address {call}"),
+        What::WrongMethod => format!("the method of {call}"),
+        What::NotSent => format!("{names}, which {call} leaves out,"),
+        What::NotGiven => format!("{names}, which the app reads from {call},"),
+    };
+    format!("{} {} line {}: {what}", d.repo, d.place.path, d.place.line)
 }
 
 /// What the comparison leaves open on one repository, or `None` when it settled every call.
@@ -141,9 +189,16 @@ fn differences(done: &Comparison) -> String {
         None if n == 0 => "no differences found".to_string(),
         None => format!("{} and not checked", found(n)),
         Some(look) => format!(
-            "{}: {n} confirmed, {} where the code agrees, {} left open; listed entries that were \
+            "{}: {n} confirmed{}, {} where the code agrees, {} left open; listed entries that were \
              wrong: {}",
             found(look.asked),
+            match look.already_reported.len() {
+                0 => String::new(),
+                other => format!(
+                    " ({} with a row of its own, {other} reported by another row)",
+                    n.saturating_sub(other)
+                ),
+            },
             look.agree.len(),
             look.left_open,
             look.corrected.len(),

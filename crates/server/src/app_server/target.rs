@@ -33,6 +33,9 @@ pub enum Target {
         prefixes: Vec<Parts>,
         /// How many other addresses showed that it is this server. `None` when the code shows it.
         worked_out_from: Option<usize>,
+        /// The same for the app's own server, where the code shows it: how many other addresses
+        /// show it too. A proxy outside the code may send a part of the app's calls elsewhere.
+        shown_too_by: Option<usize>,
     },
 }
 
@@ -68,18 +71,27 @@ pub fn targets(calls: &[Asked<'_>], servers: &[Server<'_>]) -> Vec<Target> {
             let own = servers
                 .iter()
                 .position(|s| s.repo == asked.repo && !s.answers.is_empty());
-            if let (true, Base::SameOrigin, Some(server)) = (shown, asked.base, own) {
-                return Target::Server {
-                    server,
-                    prefixes: vec![Parts::of("")],
-                    worked_out_from: None,
-                };
-            }
             let key = (asked.repo, asked.base);
             let addresses = &on_base[&key];
             let sides = worked_out
                 .entry(key)
                 .or_insert_with(|| sides(addresses, servers));
+            if let (true, Base::SameOrigin, Some(server)) = (shown, asked.base, own) {
+                let shown_too_by = match pick(&asked.parts, addresses, sides) {
+                    Target::Server {
+                        server: picked,
+                        worked_out_from,
+                        ..
+                    } if picked == server => worked_out_from,
+                    _ => None,
+                };
+                return Target::Server {
+                    server,
+                    prefixes: vec![Parts::of("")],
+                    worked_out_from: None,
+                    shown_too_by,
+                };
+            }
             if away && !may_be_inside(&asked.parts, addresses, sides) {
                 return Target::Outside;
             }
@@ -186,6 +198,7 @@ fn pick(address: &Parts, addresses: &BTreeSet<&Parts>, sides: &[Side<'_>]) -> Ta
         server: side.server,
         prefixes: best.iter().map(|b| b.prefix.clone()).collect(),
         worked_out_from: Some(most),
+        shown_too_by: None,
     }
 }
 
