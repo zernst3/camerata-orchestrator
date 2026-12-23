@@ -1,10 +1,11 @@
 id = "IAC-TERRAFORM-DATABASE-EXPOSURE-1"
-version = 3
+version = 4
 title = "Managed databases defined in Terraform have no public address that is open beyond known sources"
 domain = "iac:terraform"
 layer = "platform"
 enforcement = "structured"
 kind = "defect"
+security = true
 inspectable = true
 cwe = ["CWE-668"]
 # Where this rule can apply, so the scan sends it only with Terraform files. The subject is a

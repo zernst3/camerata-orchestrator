@@ -22,6 +22,7 @@
 //! source marks are: it is a fact about this row in this run, and a new field would touch every
 //! place a `Finding` is written out.
 
+use camerata_rules::rule_names::carries_made_up_mark;
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
@@ -527,7 +528,7 @@ fn place_file_failures(f: &Finding, sources: &Sources<'_>) -> Vec<String> {
     f.also_locations
         .iter()
         .filter(|s| {
-            let model = row_model || s.rule_id.starts_with("AI-");
+            let model = row_model || is_model_id(&s.rule_id, sources.det);
             if s.repo.is_empty() || s.repo == f.repo {
                 file_problem(&s.path, model, sources).is_some()
             } else {
@@ -577,6 +578,14 @@ fn not_admitted_text(path: &str) -> String {
     )
 }
 
+/// Whether an `AI-` id says that a model wrote the text under it: a made-up name always does, and
+/// so does a library rule that only the reviewer judges. A library rule with a checker, which the
+/// ledger lists under a deterministic tier, doesn't.
+fn is_model_id(rule_id: &str, det: &DeterministicRules) -> bool {
+    crate::rule_fit::names_no_library_rule(rule_id)
+        || (carries_made_up_mark(rule_id) && !det.contains(rule_id))
+}
+
 /// Whether a model wrote `f`, failing closed. In order: a row deterministic by its own structure
 /// (a tool preview, the dependency scanner, the runtime audit, a reviewer's row) is not; then a row
 /// marked at birth, one the model run tagged `semantic` (older stored rows carry this), an `AI-`
@@ -591,7 +600,7 @@ fn is_model_written(f: &Finding, det: &DeterministicRules) -> bool {
         || f.captures
             .get(crate::onboard::PRODUCED_TIER_CAPTURE)
             .is_some_and(|t| t == "semantic")
-        || f.rule_id.starts_with("AI-")
+        || is_model_id(&f.rule_id, det)
         || crate::possible_false_positive::is_agent_row(f)
         || !det.contains(&f.rule_id)
 }

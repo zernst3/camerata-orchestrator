@@ -1,0 +1,83 @@
+id = "ARCH-BOUNDED-WORK-1"
+version = 1
+title = "Waiting work, kept data and calls started at once have an upper limit"
+domain = "api-layer"
+layer = "universal"
+enforcement = "structured"
+kind = "defect"
+inspectable = true
+max_severity = "medium"
+default = true
+cwe = ["CWE-770"]
+verification = "grounded"
+qualifies = "Applies to code on the server that collects work or data in memory while requests or messages arrive, and to code that starts one call for each item of a list at once. The fault is a queue, a list or a cache in memory that can grow without end, and an unlimited number of calls at once for a list that grows with the customers. A queue with a maximum, a cache with a size or an age, a list of fixed length and calls in groups are not a fault. Coverage is by review of the code; there is no mechanical check."
+
+[[sources]]
+url = "https://docs.python.org/3/library/asyncio-queue.html"
+title = "Python documentation: asyncio queues: a queue with maxsize of zero or less is infinite, and put waits when a limited one is full"
+
+[[sources]]
+url = "https://docs.python.org/3/library/functools.html"
+title = "Python documentation: functools: with maxsize set to None the cache can grow without bound"
+
+[[sources]]
+url = "https://nodejs.org/learn/modules/backpressuring-in-streams"
+title = "Node.js documentation: Backpressuring in Streams: a writer that is slower than the reader fills the memory unless the reader waits"
+
+[[sources]]
+url = "https://developer.mozilla.org/en-US/docs/Web/API/WebSocket/bufferedAmount"
+title = "MDN: WebSocket: bufferedAmount: the number of bytes that were queued with send and not sent yet"
+
+[[sources]]
+url = "https://docs.python.org/3/library/asyncio-sync.html"
+title = "Python documentation: Synchronization Primitives: a semaphore limits how many tasks run a piece of code at once"
+
+[[sources]]
+url = "https://cwe.mitre.org/data/definitions/770.html"
+title = "CWE-770: Allocation of Resources Without Limits or Throttling"
+
+[decision]
+question = "When work arrives faster than the app can do it, is there a point at which it says stop?"
+default = "work-and-data-in-memory-are-bounded"
+why = "On a normal day the work that arrives is done at once, and nothing piles up. On the day of a big newsletter it arrives faster than the app can handle it. If the waiting work collects in memory with no limit, the server runs out of memory and everything that waited is lost. Lists have the same trap: code that sends one message to each customer all at once works with 20 customers and is refused by the email service, or takes the database down, with 5,000."
+
+[[option]]
+id = "work-and-data-in-memory-are-bounded"
+label = "A queue, a list or a cache in memory has a maximum, and so has the number of calls that run at once"
+directive = "What a server collects in memory while requests or messages arrive has an upper limit, and so has the number of calls that it starts at once. The fault has two forms. First, a queue, a list, a map or a cache in memory that lives longer than one request, that requests or messages add to and that nothing limits or empties: `asyncio.Queue()` with no `maxsize` that a handler fills, `pending.push(job)` with one slow worker behind it, `cache[url] = result` or `@lru_cache(maxsize=None)` on a value that comes from the request, messages sent on to a slow reader without a look at the `false` of `write()` or at `bufferedAmount`. Second, one call to a service or one write to the database for each item of a list that grows with the customers, all started at once: `Promise.all(users.map(u => sendEmail(u)))`, `asyncio.gather(*[fetch(x) for x in rows])`. The other side refuses most of them, or everything else waits for a connection. It is medium when customers' work is lost, when anybody can fill the memory from outside or when the list is the whole customer base, and low otherwise. One queue, cache or loop is one problem. These are correct and not a fault: a queue with `maxsize`, a cache with a maximum number of entries or one that removes old entries by age, `@lru_cache` with its default size; a map whose entries are removed when the connection or the job ends; a cache whose keys come from a fixed set, such as languages, countries or plans; a list that is built and thrown away within one request; items in groups, with `p-limit`, a semaphore or a library's own limit (`concurrency: 5`); `pipe`, `pipeline` and `for await`, which wait for the slower side; `Promise.all` over a fixed handful of calls, over a page of at most about 50 rows or over parts of one user's own request when it can hold only a limited number of them; a waiting list in a table or a queue service; code in the browser. When the code doesn't show how long the list can get, or whether something elsewhere empties the collection, the answer is \"not determined\" and no fault is asserted. When the repository shows serverless hosting or several copies of the app, what is kept in memory and must outlive one request is covered by ARCH-INSTANCE-STATE-1 alone, also when it has no limit. Reading from the database once for each row, one after the other or all at once, is covered by SQL-DB-NPLUSONE-1, so of the second form only writes and calls to a service are reported here. Data of one person that other people's requests get from a shared collection is covered by ARCH-REQUEST-DATA-ISOLATION-1 alone (a map with an entry for each user that nothing empties is reported here), open connections that aren't removed when they close by ARCH-CANCEL-ABANDONED-WORK-1, calls that wait for each other without need by ARCH-PARALLEL-INDEPENDENT-1, a query that reads all rows by ARCH-BOUNDED-LIST-READS-1 and the size of one request by ARCH-REQUEST-LIMITS-1. None of these is reported here."
+remediation = """
+Find out for <path> how much arrives on a busy day and how much memory or how many calls the other
+side allows, then set the limit from that. For waiting work use a queue with a maximum
+(`asyncio.Queue(maxsize=...)`) and decide what happens when it is full: let the sender wait or
+refuse with status 503 and a time to try again. Never drop paid or promised work without a word.
+Such work belongs in a table or a real queue, where a restart doesn't lose it. Give a cache a
+maximum number of entries and an age. For calls to each item of a list, work in groups or with a
+limit on how many run at once (`asyncio.Semaphore`, a pool of 5 to 10), and keep a note for each
+item that is done, so that a run that stops halfway can go on without sending anything twice. Verify
+in a test environment: send several times more work than on a busy day, with test addresses and a
+test service, and confirm that the memory stays level, that nothing is lost without a notice and
+that the other service refuses nothing.
+"""
+effort = "medium"
+why = "A limit turns an overload into a short wait or a clear refusal, and the app stays up for everybody."
+
+[[option]]
+id = "work-or-data-in-memory-can-grow-without-end"
+violates = true
+label = "A queue, a list or a cache in memory grows with no limit, or one call for each customer starts at once"
+directive = "Requests or messages add to a queue, a list or a cache in memory that has no maximum and that nothing empties, or the code starts a call for every item of a growing list at the same time."
+remediation = """
+Find out for <path> how much arrives on a busy day and how much memory or how many calls the other
+side allows, then set the limit from that. For waiting work use a queue with a maximum
+(`asyncio.Queue(maxsize=...)`) and decide what happens when it is full: let the sender wait or
+refuse with status 503 and a time to try again. Never drop paid or promised work without a word.
+Such work belongs in a table or a real queue, where a restart doesn't lose it. Give a cache a
+maximum number of entries and an age. For calls to each item of a list, work in groups or with a
+limit on how many run at once (`asyncio.Semaphore`, a pool of 5 to 10), and keep a note for each
+item that is done, so that a run that stops halfway can go on without sending anything twice. Verify
+in a test environment: send several times more work than on a busy day, with test addresses and a
+test service, and confirm that the memory stays level, that nothing is lost without a notice and
+that the other service refuses nothing.
+"""
+effort = "medium"
+why = "On the busiest day the server runs out of memory and stops, and the work that was waiting is gone. A mail to all customers is refused halfway, and nobody knows who got it."

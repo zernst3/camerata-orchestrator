@@ -1,13 +1,13 @@
 id = "ARCH-RESOURCE-LIFECYCLE-1"
-version = 6
-title = "The app ends the child processes it no longer waits for and removes the temporary files it creates"
+version = 8
+title = "The app ends the child processes it no longer waits for, closes what it opens for a request or a job and removes the temporary files it creates"
 domain = "universal"
 layer = "universal"
 enforcement = "architectural"
 kind = "defect"
 inspectable = true
 default = true
-qualifies = "Applies to code that starts child processes or creates temporary files, in a program that keeps running. The fault is a child that goes on after the work it was started for was given up, or a temporary file or folder that stays behind after each request or job. Not a fault: a call that waits for its child, a child that is ended by a time limit, a process that is meant to outlive the app, temporary files that the language, a library or a finally block removes, leftovers after the program itself was killed. No single ready-made lint rule covers this. Coverage is by review of the code."
+qualifies = "Applies to code that starts child processes, opens files, streams, cursors, borrowed connections or timers or creates temporary files, in a program that keeps running. The fault is a child that goes on after the work it was started for was given up, something that is opened for each request or job and isn't closed on every path or a temporary file or folder that stays behind after each request or job. Not a fault: a call that waits for its child, a child that is ended by a time limit, a process that is meant to outlive the app, temporary files and connections that the language, a library or a finally block removes or closes, one connection or timer that lives as long as the program, leftovers after the program itself was killed. No single ready-made lint rule covers this. A pattern check finds one shape in Rust, a time limit that ends only the waiting and not the child; the rest is by review of the code."
 verification = "grounded"
 
 [[sources]]
@@ -26,15 +26,51 @@ title = "Node.js documentation: Child process: the timeout option, detached proc
 url = "https://docs.python.org/3/library/tempfile.html"
 title = "Python documentation: tempfile: what is removed automatically, what is not and that a process ended with SIGKILL can't clean up"
 
+[[sources]]
+url = "https://cwe.mitre.org/data/definitions/772.html"
+title = "CWE-772: Missing Release of Resource after Effective Lifetime"
+
+[[sources]]
+url = "https://raw.githubusercontent.com/brianc/node-postgres/master/docs/pages/features/pooling.mdx"
+title = "node-postgres documentation: Pooling: always return the client to the pool, also after an error, because the pool runs empty otherwise"
+
+[[sources]]
+url = "https://raw.githubusercontent.com/brianc/node-postgres/master/docs/pages/features/transactions.mdx"
+title = "node-postgres documentation: Transactions: rollback in catch and release in finally"
+
+[[sources]]
+url = "https://nodejs.org/api/stream.html"
+title = "Node.js documentation: Stream: pipe() doesn't close the target when the source fails, pipeline() cleans up"
+
+[[sources]]
+url = "https://nodejs.org/api/fs.html"
+title = "Node.js documentation: File system: always close a FileHandle explicitly"
+
+[[sources]]
+url = "https://docs.python.org/3/tutorial/inputoutput.html"
+title = "Python tutorial: Reading and Writing Files: with closes the file also after an exception"
+
+[[sources]]
+url = "https://docs.python.org/3/reference/datamodel.html"
+title = "Python language reference: Data model: CPython frees most objects at once, and files should still be closed explicitly"
+
+[[sources]]
+url = "https://docs.python.org/3/library/sqlite3.html"
+title = "Python documentation: sqlite3: the connection's with block doesn't close the connection"
+
+[[sources]]
+url = "https://raw.githubusercontent.com/psycopg/psycopg2/master/doc/src/usage.rst"
+title = "Psycopg 2 documentation: Basic module usage: leaving the connection's with block ends the transaction and doesn't close the connection"
+
 [decision]
-question = "What happens to a child process when nobody waits for it any more, and to temporary files when their work is done?"
+question = "What happens to a child process when nobody waits for it any more, and to files, connections, timers and temporary files when their work is done?"
 default = "the-app-owns-its-subprocess-and-temp-artifact-lifecycle"
-why = "A child process goes on when the code that started it has given up waiting. After some hundred requests that ran out of time, as many converters or browsers still use the memory and the processor, and the server gets slow for everybody. Temporary files that nobody removes fill the disk in the same way, and then uploads, logs and the database fail. Neither shows in a test or on the first day."
+why = "A child process goes on when the code that started it has given up waiting. After some hundred requests that ran out of time, as many converters or browsers still use the memory and the processor, and the server gets slow for everybody. Temporary files that nobody removes fill the disk in the same way, and then uploads, logs and the database fail. A connection that is borrowed from the pool and not given back after an error is gone for good, and after some errors every request waits for a free one. None of it shows in a test or on the first day."
 
 [[option]]
 id = "the-app-owns-its-subprocess-and-temp-artifact-lifecycle"
-label = "Child processes end when their work is given up, and temporary files are removed when their work is done"
-directive = "The app cleans up what it starts and creates. The fault has two forms. In the first, code stops waiting for a child process and leaves it running: a time limit that only ends the waiting (`Promise.race` around a `spawn`, `proc.communicate(timeout=...)` in Python with no `kill()` afterwards), or a canceled operation whose child nobody ends. The children pile up and take memory and processor time from everybody. In the second, code that runs for each request or job creates a temporary file or folder and removes it on no path or only on success, so the disk fills up. These are correct and not a fault: a call that waits until the child has ended, such as `subprocess.run([...], check=True)` or an awaited `execFile`, also with no time limit; a time limit that ends the child itself, such as `timeout` in `subprocess.run` and in Node's `execFile` and `spawn`; a process that is meant to outlive the app, such as `spawn` with `detached: true` and `unref()`; work that must not stop halfway, such as a migration, and so goes on after a disconnect; children that a library or a process manager looks after; `with` blocks, `TemporaryDirectory`, `finally` blocks and frameworks that remove their own upload files; a cache folder that is kept on purpose and limited; a script, a test, a build or a container that ends with its work; what is left after the program was killed by force. When the code doesn't show who ends the child or removes the file, such as a clean-up job on the host, the answer is \"not determined\" and no fault is asserted."
+label = "Child processes end when their work is given up, and files, connections, timers and temporary files are closed or removed when their work is done"
+directive = "The app cleans up what it starts, opens and creates. The fault has three forms. In the first, code stops waiting for a child process and leaves it running: a time limit that only ends the waiting (`Promise.race` around a `spawn`, `proc.communicate(timeout=...)` in Python with no `kill()` afterwards), or a canceled operation whose child nobody ends. The children pile up and take memory and processor time from everybody. In the second, code that runs for each request or job creates a temporary file or folder and removes it on no path or only on success, so the disk fills up. In the third, code that runs for each request, job or connection opens a file, a stream, a cursor or a connection borrowed from a pool, or starts a repeating timer, and doesn't end it on every path: `const client = await pool.connect()` whose `client.release()` stands after the queries and not in a `finally`, `fs.promises.open` with no `close`, `open()` in Python with neither `with` nor `close()`, `source.pipe(target)` where an error of the source leaves the target open, a `setInterval` for each socket that nothing clears. The pool, the open files or the memory then run out. Name the path on which it stays open. These are correct and not a fault: a call that waits until the child has ended, such as `subprocess.run([...], check=True)` or an awaited `execFile`, also with no time limit; a time limit that ends the child itself, such as `timeout` in `subprocess.run` and in Node's `execFile` and `spawn`; a process that is meant to outlive the app, such as `spawn` with `detached: true` and `unref()`; work that must not stop halfway, such as a migration, and so goes on after a disconnect; children that a library or a process manager looks after; `with` blocks that close what they open, `TemporaryDirectory`, `finally` blocks, `await using`, `pool.query`, `readFile`, `pipeline()` from `node:stream`, a read stream that is read to its end and closes itself, a single `setTimeout`, what the framework closes after the request and frameworks that remove their own upload files; one pool, connection, file or timer that is made once and used as long as the program runs; a cache folder that is kept on purpose and limited; a script, a test, a build or a container that ends with its work; what is left after the program was killed by force. A file in Python that nothing refers to any more, such as `open(path).read()`, is low at most, because the usual interpreter closes it at once. Where these rules are in your list, they report their part alone: ARCH-DB-CONNECTION-REUSE-1 a new connection or pool for each request, PYTHON-FASTAPI-DI-SESSION-1 a database session in FastAPI, ARCH-CANCEL-ABANDONED-WORK-1 a timer, a loop or a listener on the server that serves one connection and goes on after it has closed, JAVASCRIPT-REACT-EFFECT-CLEANUP-1 and UI-SIDE-EFFECTS-1 timers and listeners in the browser's components. When the code doesn't show who ends the child, closes the connection or removes the file, such as a clean-up job on the host, the answer is \"not determined\" and no fault is asserted."
 remediation = """
 Look first at what the child process does. Work that must not stop halfway, such as a migration, an
 import or a payout, is not ended when a browser disconnects or a request runs out of time: let it
@@ -47,6 +83,15 @@ and the program behind it goes on. In Python, `subprocess.run(..., timeout=...)`
 waits for it. With `Popen`, a timeout in `communicate` only stops the waiting, so call `kill()` and
 then `communicate()` again. Handle the error that a time limit now raises.
 
+Close what is opened for a request on every path. For a connection from a pool, write `const client = await
+pool.connect()`, then `try` with the queries and `finally` with `client.release()`, and roll an open
+transaction back before that. For a single query use `pool.query`, which gives the connection back by
+itself. In Python open files with `with`. For a connection look first whether the driver's `with`
+closes it: in `sqlite3` and psycopg2 it only ends the transaction, so use `contextlib.closing` or `close()`
+in a `finally`. In Node.js join streams with
+`pipeline()` from `node:stream/promises` in place of `.pipe()`, and clear a timer when its socket closes.
+Close a file or a stream only after everything that reads from it is done.
+
 Create temporary files in a folder of their own and remove it on success and on failure: `with
 tempfile.TemporaryDirectory()` in Python, `mkdtemp` with `rm` in a `finally` block in Node.js.
 Remove only the exact path that was created, never one that is built from input, and only after the
@@ -55,7 +100,8 @@ the host or a scheduled job remove leftovers: only those with the app's own pref
 than the longest run.
 
 Verify on a test copy: let one run succeed, one fail and one exceed the limit, and confirm each time
-that no child process and no temporary file is left.
+that no child process and no temporary file is left. For a connection, let the query fail more often than
+the pool has places and confirm that the next request is still answered.
 """
 effort = "medium"
 why = "A server that cleans up after each request runs as well after a month as on the first day."
@@ -63,6 +109,6 @@ why = "A server that cleans up after each request runs as well after a month as 
 [[option]]
 id = "subprocess-and-temp-lifecycle-are-left-implicit"
 violates = true
-label = "Child processes go on after their work was given up, or temporary files stay behind"
-directive = "Code gives up waiting for a child process and leaves it running, or creates temporary files for each request or job and doesn't remove them when it ends or fails."
-why = "Children that nobody ends pile up and take memory and processor time, and files that nobody removes fill the disk. Nothing shows this until the server gets slow or stops, and then somebody has to clean up by hand."
+label = "Child processes go on after their work was given up, or files, connections, timers or temporary files stay behind"
+directive = "Code gives up waiting for a child process and leaves it running. Or it opens a file, a stream, a cursor, a borrowed connection or a timer for each request or job and doesn't close it on every path, or creates temporary files for each request or job and doesn't remove them when it ends or fails."
+why = "Children that nobody ends pile up and take memory and processor time, and files that nobody removes fill the disk. A connection that isn't given back after an error is missing from the pool until the next restart, and when all are missing every request waits. Nothing shows this until the server gets slow or stops, and then somebody has to clean up by hand."

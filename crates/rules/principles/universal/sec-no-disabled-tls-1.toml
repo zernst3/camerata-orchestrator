@@ -1,10 +1,11 @@
 id = "SEC-NO-DISABLED-TLS-1"
-version = 4
+version = 5
 title = "TLS certificate verification is not turned off in code that can run in production"
 domain = "universal"
 layer = "universal"
 enforcement = "mechanical"
 kind = "defect"
+security = true
 inspectable = true
 cwe = ["CWE-295"]
 default = true

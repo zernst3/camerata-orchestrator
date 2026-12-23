@@ -1,10 +1,11 @@
 id = "SUPABASE-AUTH-GETSESSION-SERVER-1"
-version = 5
+version = 6
 title = "Code on the server takes the user from a checked token and not from getSession()"
 domain = "supabase:auth"
 layer = "platform"
 enforcement = "structured"
 kind = "defect"
+security = true
 inspectable = true
 min_severity = "high"
 default = true

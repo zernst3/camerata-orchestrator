@@ -25,7 +25,7 @@ pub fn apply_stack_exceptions(
         .map(|mut f| {
             let rule = corpus
                 .get_by_id(&f.rule_id)
-                .or_else(|| corpus.get_by_id(f.rule_id.trim_start_matches("AI-")));
+                .or_else(|| corpus.get_by_id(crate::rule_fit::unmarked_rule_id(&f.rule_id)));
             let excepted = match rule {
                 Some(rule) => rule
                     .stack_exception_for(detected_frameworks, &f.path)

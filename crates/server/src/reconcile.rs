@@ -7,6 +7,7 @@
 //! source rule so the architect sees the alternatives + context, not just the
 //! adopted line. The link is the rule id.
 
+use camerata_rules::rule_names::custom_rule_name;
 use serde::Serialize;
 
 use crate::arm::GateRule;
@@ -55,7 +56,7 @@ fn applied_from_gate(
     spec: &str,
     g: &GateRule,
 ) -> AppliedRule {
-    let is_custom = g.id.starts_with("CUSTOM-");
+    let is_custom = custom_rule_name(&g.id).is_some();
     let corpus_rule = set.and_then(|s| s.get_by_id(&g.id));
     let (title, summary, options, in_corpus) = match corpus_rule {
         Some(r) => (
@@ -232,7 +233,7 @@ pub fn adopt_from_applied(
     let mut custom: BTreeMap<String, CustomRule> = BTreeMap::new();
     for a in applied {
         if a.is_custom {
-            let name = a.id.strip_prefix("CUSTOM-").unwrap_or(&a.id).to_string();
+            let name = custom_rule_name(&a.id).unwrap_or(&a.id).to_string();
             let entry = custom.entry(name.clone()).or_insert_with(|| CustomRule {
                 name,
                 body: a.body.clone().unwrap_or_default(),

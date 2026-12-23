@@ -1,5 +1,5 @@
 id = "CICD-PRIVILEGED-DEPLOY-GATE-1"
-version = 6
+version = 7
 title = "Production changes only through code that is merged and has passed its checks, and a step that deletes production data waits for a person"
 domain = "ci-cd"
 layer = "universal"
@@ -7,6 +7,7 @@ enforcement = "architectural"
 # Two equal ways (a person approves, or the checks decide) and one named fault. The rule is checked
 # against the text of the chosen option, so each of the two equal ones names the fault too.
 kind = "decision_with_floor"
+security = true
 inspectable = true
 default = true
 qualifies = "Applies to pipeline jobs that deploy to production, change the production database or change production infrastructure. A person who approves the last step and checks that decide alone are equal ways. The faults are a production job that runs for code that isn't merged, one that goes on although the checks before it failed, and one that deletes production data or infrastructure with nobody asked. Whether an environment has required reviewers, whether a branch is protected and whether checks are required are settings that the files don't show. Whether staging comes first is ORCH-ENV-GATED-QUALITY-1. Coverage is by review of the workflow files."

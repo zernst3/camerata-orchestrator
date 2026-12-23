@@ -1,6 +1,7 @@
 //! The active-project context endpoint and the chat-facing scan renderers.
 
 use crate::*;
+use camerata_rules::rule_names::CUSTOM_MARK;
 
 /// The pre-onboard phase: the active project has a saved onboarding draft but has not yet
 /// completed the Apply step for any repo.
@@ -120,7 +121,7 @@ pub(crate) fn build_ruleset_summary(ruleset: &crate::project::ProjectRuleset) ->
         } else {
             c.domain.clone()
         };
-        lines.push(format!("CUSTOM-{}: custom rule ({})", c.name, dom));
+        lines.push(format!("{CUSTOM_MARK}{}: custom rule ({})", c.name, dom));
     }
     lines.join("\n")
 }

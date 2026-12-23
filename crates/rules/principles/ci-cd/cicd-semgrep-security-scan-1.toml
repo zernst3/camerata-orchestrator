@@ -1,10 +1,11 @@
 id = "CICD-SEMGREP-SECURITY-SCAN-1"
-version = 6
+version = 7
 title = "Semgrep checks the code for security problems in the build"
 domain = "ci-cd"
 layer = "universal"
 enforcement = "mechanical"
 kind = "decision"
+security = true
 inspectable = true
 # No adopted default: selecting this rule forces a conscious tier choice between
 # the Community Edition and Semgrep's platform with the Pro rules.

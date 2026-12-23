@@ -138,9 +138,10 @@ async fn the_slow_work_rule_names_what_is_reported_and_what_is_not() {
             "ommand line tools",
             "scheduled jobs",
             "\"not determined\" and no fault is asserted",
-            "RUBY-RAILS-BACKGROUND-JOBS-1",
         ],
     );
+    // Rails work is reported here too, and no language is sent to a rule of its own.
+    assert!(!d.contains("RUBY-RAILS"), "{d}");
 }
 
 #[tokio::test]

@@ -35,6 +35,7 @@ pub use lock::{
 mod freshness;
 pub mod merged_ids;
 mod model_bands;
+pub mod rule_names;
 pub use model_bands::{
     bundled_model_bands, BandLookup, ModelBand, ModelBandEntry, ModelBands, ModelBandsError,
     StaleModelBand,
@@ -662,6 +663,9 @@ struct RuleToml {
     /// scan-time preview (Part B). Absent → `false`.
     #[serde(default)]
     layer3_only: bool,
+    /// Whether the rule is about security, see [`Rule::security`]. Absent → `false`.
+    #[serde(default)]
+    security: bool,
     /// The alternatives the architect chooses among (`[[option]]` blocks).
     #[serde(default, rename = "option")]
     options: Vec<OptionToml>,
@@ -1072,6 +1076,12 @@ pub struct Rule {
     /// layer-2 or at scan time (too heavy / not locally runnable). Carried for the
     /// runners + scan-time preview. See [`Rule::is_layer3_only`]. Defaults to `false`.
     pub layer3_only: bool,
+    /// Whether the rule is about security: whether its fault lets somebody read, change or start
+    /// what they must not. A finding of such a rule leads when two rules report one place, and it
+    /// is never left out because a text calls its place correct. `security = true` in the TOML,
+    /// left out when it isn't. The name of the rule decides nothing.
+    #[serde(default)]
+    pub security: bool,
     /// Stack exceptions (`[[stack_exception]]` TOML blocks) — see [`StackException`]'s doc
     /// comment for the general mechanism. Empty for the overwhelming majority of rules, whose
     /// premise never conflicts with a platform-idiomatic pattern. See [`Rule::stack_exception_for`].
@@ -1616,6 +1626,7 @@ pub fn bare_rule(id: &str, domain: &str) -> Rule {
         verified: None,
         opt_in_only: false,
         layer3_only: false,
+        security: false,
         stack_exceptions: Vec::new(),
         extra_domains: Vec::new(),
         kind: None,
@@ -1681,6 +1692,7 @@ pub fn ruleset_with_unauthored_rule(rule_id: &str) -> RuleSet {
         verified: None,
         opt_in_only: false,
         layer3_only: false,
+        security: false,
         stack_exceptions: Vec::new(),
         extra_domains: Vec::new(),
         kind: None,
@@ -1959,6 +1971,7 @@ async fn load_one(path: &Path, corpus_dir: &Path) -> Result<Rule, RulesError> {
         verified: raw.verified,
         opt_in_only: raw.opt_in_only,
         layer3_only: raw.layer3_only,
+        security: raw.security,
         stack_exceptions,
         extra_domains: raw.extra_domains,
         kind: raw.kind,
@@ -2351,6 +2364,7 @@ const RULE_LEVEL_FIELDS: &[&str] = &[
     "default",
     "opt_in_only",
     "layer3_only",
+    "security",
     "option",
     "verification",
     "sources",
@@ -3113,14 +3127,14 @@ pub fn options_with_invalid_effort(set: &RuleSet) -> Vec<String> {
 
 /// W32 (report credibility): every SECURITY rule must carry at least one `cwe` code, so a
 /// finding can print the externally-recognised anchor a client's security team already tracks.
-/// "Security rule" is the `SEC-` id prefix — the deterministic security family. Returns the
+/// "Security rule" is the `SEC-` family, the deterministic one ([`rule_names::is_security_floor_rule`]). Returns the
 /// offending rule ids, sorted. (ASVS is optional and not gated: not every security rule maps
 /// cleanly to an ASVS requirement, and a missing ASVS code does not undermine credibility the
 /// way a missing CWE on a vulnerability finding does.)
 pub fn security_rules_without_cwe(set: &RuleSet) -> Vec<String> {
     let mut found: Vec<String> = set
         .iter()
-        .filter(|r| r.id.0.starts_with("SEC-"))
+        .filter(|r| rule_names::is_security_floor_rule(r.id_str()))
         .filter(|r| r.cwe.iter().all(|c| c.trim().is_empty()))
         .map(|r| r.id.0.clone())
         .collect();
@@ -3539,6 +3553,7 @@ mod tests {
             verified: None,
             opt_in_only: false,
             layer3_only: false,
+            security: false,
             stack_exceptions: Vec::new(),
             extra_domains: Vec::new(),
             kind: None,
@@ -3639,6 +3654,7 @@ mod tests {
             verified: raw.verified,
             opt_in_only: raw.opt_in_only,
             layer3_only: raw.layer3_only,
+            security: raw.security,
             stack_exceptions: raw
                 .stack_exceptions
                 .into_iter()
@@ -5119,10 +5135,9 @@ mod tests {
     /// `onboard::audit::is_code_auditable_rule` in camerata-server) unless it carries a
     /// governance/process prefix (`ORCH-`/`SPIRIT-`/`PROC-`). None of the ids below do, so each
     /// is guaranteed a route to evaluation regardless of its declared enforcement tier (see
-    /// `mechanical_gate`'s module doc in camerata-server) — this local check mirrors that
-    /// predicate without taking a dependency on the server crate.
+    /// `mechanical_gate`'s module doc in camerata-server).
     fn is_code_auditable(id: &str) -> bool {
-        !(id.starts_with("ORCH-") || id.starts_with("SPIRIT-") || id.starts_with("PROC-"))
+        !rule_names::is_about_way_of_working(id)
     }
 
     /// Common shape assertions for a newly-authored rule: it loads, is grounded (cites a real

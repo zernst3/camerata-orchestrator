@@ -1,18 +1,19 @@
 id = "ARCH-NO-BLOCKING-IN-ASYNC-1"
-version = 2
+version = 3
 title = "Work done while a request is served does not stop an async server from serving others"
 domain = "api-layer"
 layer = "universal"
 enforcement = "structured"
-# Python is left to PYTHON-NO-BLOCKING-IO-ASYNC-1 and Go needs no rule, so neither language's files are sent.
+# Python files are sent for the shared lock only: its blocking calls are left to
+# PYTHON-NO-BLOCKING-IO-ASYNC-1. Go needs no rule, so its files aren't sent.
 kind = "default_with_exceptions"
 inspectable = true
 max_severity = "medium"
 default = true
 cwe = ["CWE-1322"]
 verification = "grounded"
-applies_to = { paths = ["**/*.js", "**/*.jsx", "**/*.mjs", "**/*.cjs", "**/*.ts", "**/*.tsx", "**/*.mts", "**/*.cts", "**/*.vue", "**/*.svelte", "**/*.astro", "**/*.cs", "**/*.cshtml", "**/*.razor", "**/*.rs", "**/*.java", "**/*.kt", "**/*.rb"] }
-qualifies = "Applies to code that runs on a server which handles many requests on one thread or on a small pool of threads that must not wait: Node.js, ASP.NET Core, an async Rust runtime, a reactive Java stack and a Ruby server such as Falcon. The problem is a synchronous file, process, compression or password hashing call, a wait on a task or heavy computation that holds that thread. Not a problem: start-up code, scripts, build steps, command line tools, tests, quick crypto calls on small inputs and servers that give each request its own thread. Python is covered by PYTHON-NO-BLOCKING-IO-ASYNC-1. When the code does not show how the server runs the code, the answer is \"not determined\". Coverage is by review of the code; there is no mechanical check."
+applies_to = { paths = ["**/*.js", "**/*.jsx", "**/*.mjs", "**/*.cjs", "**/*.ts", "**/*.tsx", "**/*.mts", "**/*.cts", "**/*.vue", "**/*.svelte", "**/*.astro", "**/*.py", "**/*.cs", "**/*.cshtml", "**/*.razor", "**/*.rs", "**/*.java", "**/*.kt", "**/*.rb"] }
+qualifies = "Applies to code that runs on a server which handles many requests on one thread or on a small pool of threads that must not wait: Node.js, ASP.NET Core, an async Rust runtime, a reactive Java stack, a Ruby server such as Falcon and, for a shared lock, an async Python server. The problem is a synchronous file, process, compression or password hashing call, a wait on a task or heavy computation that holds that thread, or a lock shared by all requests that is held during a slow call. Not a problem: start-up code, scripts, build steps, command line tools, tests, quick crypto calls on small inputs and servers that give each request its own thread. Blocking calls in Python are covered by PYTHON-NO-BLOCKING-IO-ASYNC-1. When the code does not show how the server runs the code, the answer is \"not determined\". Coverage is by review of the code; there is no mechanical check."
 
 # Source note: names fs, child_process, zlib and crypto synchronous calls and heavy computation. Opened 2026-12-22.
 [[sources]]
@@ -46,15 +47,23 @@ title = "CWE-1322: Use of Blocking Code in Single-threaded, Non-blocking Context
 url = "https://nodejs.org/api/child_process.html"
 title = "Node.js documentation: Child process: exec runs a shell, execFile starts the program without one"
 
+[[sources]]
+url = "https://docs.python.org/3/library/asyncio-sync.html"
+title = "Python documentation: asyncio synchronization primitives: acquire() waits until the lock is free, and one waiting task goes on at a time"
+
+[[sources]]
+url = "https://raw.githubusercontent.com/DirtyHairy/async-mutex/master/README.md"
+title = "async-mutex: runExclusive holds the mutex until the promise of the callback is settled"
+
 [decision]
 question = "Can work done for one request stop the server from serving the others?"
 default = "request-code-never-holds-a-shared-thread"
-why = "An async server serves many requests with very few threads. While one of those threads reads a file in the blocking way, waits on a task or computes for a long time, every request behind it stands still. The fault does not show with one user and appears as a server that hangs when several arrive at once."
+why = "An async server serves many requests with very few threads. While one of those threads reads a file in the blocking way, waits on a task or computes for a long time, every request behind it stands still. A lock that all requests share does the same when it is held during a slow call. The fault does not show with one user and appears as a server that hangs when several arrive at once."
 
 [[option]]
 id = "request-code-never-holds-a-shared-thread"
-label = "Code that serves a request never holds up the thread that serves the other requests"
-directive = "In a server that handles many requests on one thread or on a few threads that must not wait, code that runs while a request is served does not hold such a thread for a noticeable time. The fault is one of these in a request handler or in code that a handler calls. In JavaScript and TypeScript: a synchronous file or process call (readFileSync, writeFileSync, execSync, spawnSync), synchronous compression (gzipSync), synchronous password hashing or key generation (pbkdf2Sync, scryptSync, generateKeyPairSync, bcrypt's hashSync and compareSync) or a long loop, a hash or a JSON conversion over data that grows with use and has no limit. In C#: a wait on a task that may not be finished with .Result, .Wait() or GetAwaiter().GetResult(). In Rust: a blocking call or heavy computation directly inside an async function, without spawn_blocking or block_in_place. In Java reactive code (WebFlux, Reactor or an event loop): a blocking call or block() on a thread that must not wait, with no scheduler made for blocking work. In Ruby served by an async server such as Falcon: long computation or a library call that waits without giving way to other requests. These are correct and not a fault: crypto calls that take microseconds on a small input, which in Node.js are written without await (`randomUUID`, `timingSafeEqual`, `randomBytes(32)`, `createHash` or `createHmac` over a token or a webhook body); JSON.parse of an ordinary request body; a check such as existsSync, or a small local file read once and then kept; start-up code and code that runs once when a module is loaded; command line tools, scripts, build steps, tests and code that runs in the browser; a separate worker process that serves no requests; servers that give each request its own thread (a servlet container with Spring MVC, Puma or Unicorn); functions on a platform that gives each request its own instance; Go code (its runtime moves other work to other threads) and Python code (PYTHON-NO-BLOCKING-IO-ASYNC-1 covers it); reading .Result of a task that was already awaited and a lock that is held for a moment with no waiting inside it. Where one of these rules is in your list, it alone reports its place: RUST-TOKIO-NO-BLOCKING-IN-ASYNC-1, and CSHARP-ASPNETCORE-ASYNC-ACTIONS-1 for controller actions and endpoint handlers. Slow work whose result the user does not need in the answer is reported by ARCH-SLOW-WORK-OUT-OF-REQUEST-1 alone. When the code does not show how the server runs the code or how large the data can be, the answer is \"not determined\" and no fault is asserted."
+label = "Code that serves a request never holds up the thread, or a lock, that the other requests need"
+directive = "In a server that handles many requests on one thread or on a few threads that must not wait, code that runs while a request is served does not hold such a thread for a noticeable time. The fault is one of these in a request handler or in code that a handler calls. In JavaScript and TypeScript: a synchronous file or process call (readFileSync, writeFileSync, execSync, spawnSync), synchronous compression (gzipSync), synchronous password hashing or key generation (pbkdf2Sync, scryptSync, generateKeyPairSync, bcrypt's hashSync and compareSync) or a long loop, a hash or a JSON conversion over data that grows with use and has no limit. In C#: a wait on a task that may not be finished with .Result, .Wait() or GetAwaiter().GetResult(). In Rust: a blocking call or heavy computation directly inside an async function, without spawn_blocking or block_in_place. In Java reactive code (WebFlux, Reactor or an event loop): a blocking call or block() on a thread that must not wait, with no scheduler made for blocking work. In Ruby served by an async server such as Falcon: long computation or a library call that waits without giving way to other requests. In each of these languages and in Python: one lock that all requests share and that is held while the code waits for something slow, such as `mutex.runExclusive(async () => { await fetch(url) })` or `async with lock:` around an outside call, a long query or a `sleep`. The requests then go through one after the other, and one call that hangs stops them all. These are correct and not a fault: crypto calls that take microseconds on a small input, which in Node.js are written without await (`randomUUID`, `timingSafeEqual`, `randomBytes(32)`, `createHash` or `createHmac` over a token or a webhook body); JSON.parse of an ordinary request body; a check such as existsSync, or a small local file read once and then kept; start-up code and code that runs once when a module is loaded; command line tools, scripts, build steps, tests and code that runs in the browser; a separate worker process that serves no requests; servers that give each request its own thread (a servlet container with Spring MVC, Puma or Unicorn); functions on a platform that gives each request its own instance; Go code (its runtime moves other work to other threads) and Python code apart from such a lock (PYTHON-NO-BLOCKING-IO-ASYNC-1 covers the rest); reading .Result of a task that was already awaited and a lock that is held for a moment with no waiting inside it; a lock for each record, user or key; a lock under which one request renews or fetches something that all of them then use, such as a token or a cache entry, so that they don't all fetch it; a semaphore that lets several through to protect an outside service; a lock around something that can do only one thing at a time, such as a local model, a device or a file that is being written; a lock in a scheduled job or a script. Where one of these rules is in your list, it alone reports its place: RUST-TOKIO-NO-BLOCKING-IN-ASYNC-1, and CSHARP-ASPNETCORE-ASYNC-ACTIONS-1 for controller actions and endpoint handlers. Slow work whose result the user does not need in the answer is reported by ARCH-SLOW-WORK-OUT-OF-REQUEST-1 alone. When the code does not show how the server runs the code, how large the data can be or what a lock covers, the answer is \"not determined\" and no fault is asserted."
 remediation = """
 At <path> use the asynchronous form of the call: fs/promises for files, execFile with a list of
 arguments for programs (exec starts a shell, so text from a request must never reach it), the
@@ -64,7 +73,10 @@ caller must then await the result, up to the handler. This matters most for a pa
 `if (compare(password, hash))` without await is always true, because a promise counts as true, and
 lets everyone in. Search for all callers and let the type check or the lint rule for floating promises
 confirm it. Existing password hashes stay valid, so keep the algorithm and its settings. Move long
-computation to a worker thread, a separate process or a job queue, and limit the size of the input.
+computation to a worker thread, a separate process or a job queue, and limit the size of the input. For a lock that all requests share, make the slow
+call before or after the locked part and hold the lock only while the shared value is read or changed. Look
+inside it whether the value is still what you expect, because another request may have changed it meanwhile.
+Where the call has to stay inside, use one lock for each record or user, and give the call a time limit.
 Verify in a test environment that a wrong password is still refused, and that a second request is
 answered at once while the first is inside this code.
 """
@@ -74,8 +86,8 @@ why = "The server keeps serving other requests while one request waits or comput
 [[option]]
 id = "blocking-work-on-a-shared-thread"
 violates = true
-label = "Work that serves a request blocks the thread that other requests depend on"
-directive = "A request handler in an async server reads files, runs programs, hashes passwords, waits on tasks or computes for a long time in a way that stops other requests until it is done."
+label = "Work that serves a request blocks the thread, or holds the lock, that other requests depend on"
+directive = "A request handler in an async server reads files, runs programs, hashes passwords, waits on tasks or computes for a long time in a way that stops other requests until it is done, or it holds a lock that all requests share while it waits for something slow."
 why = "While this code runs, the server cannot serve anyone else on the same thread. With several users at once requests queue up behind each other, time out or fail, although each one alone looks fast."
 remediation = """
 At <path> use the asynchronous form of the call: fs/promises for files, execFile with a list of
@@ -86,7 +98,10 @@ caller must then await the result, up to the handler. This matters most for a pa
 `if (compare(password, hash))` without await is always true, because a promise counts as true, and
 lets everyone in. Search for all callers and let the type check or the lint rule for floating promises
 confirm it. Existing password hashes stay valid, so keep the algorithm and its settings. Move long
-computation to a worker thread, a separate process or a job queue, and limit the size of the input.
+computation to a worker thread, a separate process or a job queue, and limit the size of the input. For a lock that all requests share, make the slow
+call before or after the locked part and hold the lock only while the shared value is read or changed. Look
+inside it whether the value is still what you expect, because another request may have changed it meanwhile.
+Where the call has to stay inside, use one lock for each record or user, and give the call a time limit.
 Verify in a test environment that a wrong password is still refused, and that a second request is
 answered at once while the first is inside this code.
 """

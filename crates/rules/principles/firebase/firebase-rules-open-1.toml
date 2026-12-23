@@ -1,10 +1,11 @@
 id = "FIREBASE-RULES-OPEN-1"
-version = 5
+version = 6
 title = "No Firestore rule lets everyone write, and an always true read stands only on content that is meant to be public"
 domain = "firebase"
 layer = "platform"
 enforcement = "architectural"
 kind = "defect"
+security = true
 inspectable = true
 cwe = ["CWE-284"]
 max_severity = "critical"

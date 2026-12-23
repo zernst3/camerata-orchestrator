@@ -1,0 +1,13 @@
+# .github/workflows/fix.yml
+on: issues
+jobs:
+  fix:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - run: claude -p "Fix issue ${{ github.event.issue.number }}" --dangerously-skip-permissions
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          DEPLOY_KEY: ${{ secrets.DEPLOY_KEY }}

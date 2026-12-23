@@ -1,10 +1,11 @@
 id = "SUPABASE-AUTH-SESSION-LIFETIME-1"
-version = 7
+version = 8
 title = "A stolen Supabase login token doesn't keep working: refresh tokens are replaced at each use, and access tokens are short-lived"
 domain = "supabase:auth"
 layer = "platform"
 enforcement = "structured"
 kind = "defect"
+security = true
 inspectable = true
 applies_to = { paths = ["**/supabase/config.toml", "**/supabase/config.jsonc", "**/supabase/config.json", "**/*.tf", "**/*.hcl"] }
 # Rotation switched off is high at least (see the directive); a very long access token is medium,

@@ -1,10 +1,11 @@
 id = "SEC-NO-KNOWN-VULNERABLE-RUNTIME-1"
-version = 5
+version = 6
 title = "The runtime version the code declares has no publicly known vulnerabilities"
 domain = "universal"
 layer = "universal"
 enforcement = "structured"
 kind = "defect"
+security = true
 inspectable = false
 cwe = ["CWE-1395"]
 default = true

@@ -1,0 +1,98 @@
+id = "UI-DOWNLOAD-NEEDED-CODE-1"
+version = 1
+title = "The first load of a public page brings no large library, icon set or font that the page doesn't show"
+domain = "ui"
+layer = "universal"
+enforcement = "structured"
+kind = "defect"
+inspectable = true
+max_severity = "medium"
+default = true
+verification = "grounded"
+qualifies = "Applies to code that the browser downloads for a page that visitors open from outside, such as a landing page, a shop or an article. The fault is a library that is known to be large, a whole set of icons or a preloaded font that comes with the first load although the page doesn't show it or needs it only after a click. Libraries that the page shows at once, small libraries, code that is split by page or loaded on demand and apps that people use only after signing in are not a fault. Large routes in Angular belong to JAVASCRIPT-ANGULAR-LAZY-LOADING-ROUTES-1. Coverage is by review of the code; there is no mechanical check, and only a look at the finished build shows the real size."
+
+[[sources]]
+url = "https://web.dev/articles/reduce-javascript-payloads-with-code-splitting"
+title = "web.dev: Reduce JavaScript payloads with code splitting: send only the code that the first page needs"
+
+[[sources]]
+url = "https://web.dev/learn/performance/code-split-javascript"
+title = "web.dev, Learn Performance: Code-split JavaScript: a dynamic import() loads code at the time of a click"
+
+[[sources]]
+url = "https://nextjs.org/docs/app/guides/lazy-loading"
+title = "Next.js documentation: Lazy loading: next/dynamic for client components, and server components are split by themselves"
+
+[[sources]]
+url = "https://nextjs.org/docs/app/api-reference/config/next-config-js/optimizePackageImports"
+title = "Next.js documentation: optimizePackageImports: packages with many exports, and the ones that are handled by default"
+
+[[sources]]
+url = "https://raw.githubusercontent.com/webpack/webpack.js.org/main/src/content/guides/tree-shaking.mdx"
+title = "webpack documentation: Tree Shaking: unused exports are left out when a package uses import and export"
+
+[[sources]]
+url = "https://react.dev/reference/react/lazy"
+title = "React documentation: lazy: a component's code is loaded when it is drawn for the first time"
+
+[[sources]]
+url = "https://web.dev/learn/performance/optimize-web-fonts"
+title = "web.dev, Learn Performance: Optimize web fonts: the browser downloads only the declared fonts that the page needs, while a preload always downloads"
+
+[[sources]]
+url = "https://nextjs.org/docs/app/api-reference/components/font"
+title = "Next.js documentation: Font Module: a font in the root layout is preloaded on all pages"
+
+[decision]
+question = "Does the first load of a public page bring large code, icons or fonts that the page doesn't show?"
+default = "first-load-brings-what-the-page-shows"
+why = "A visitor on a phone downloads and runs everything before the page reacts. A large library that the page doesn't show costs seconds there, and some visitors leave before the page is ready. It isn't noticed at a desk with a fast connection."
+
+[[option]]
+id = "first-load-brings-what-the-page-shows"
+label = "The first load of a public page brings only the large libraries, icons and fonts that the page shows"
+directive = "The first load of a page that visitors open from outside, such as a landing page, a shop or an article, brings no large part that the page doesn't show at once. The fault is one of three. First, a library that is known to be large comes with that page through an ordinary `import` in code for the browser, and the page never uses it or needs it only after a click: a text or code editor, a map, 3D, charts, a reader or maker of PDF or Excel files, syntax highlighting for many languages or video tools. The import stands in a file that the page itself uses or in a layout around all pages. Or the app is built as one file and the router imports all pages at the top, so that a chart in the admin area comes with the landing page. Second, a whole set of icons for a few of them, such as `import * as Icons from 'lucide-react'` with `Icons[name]`, because the build can't leave any out then. Third, a font file that is preloaded for a page that shows no text in it (`<link rel=\"preload\" as=\"font\">`). Name the library, the import and the page. It is medium when a library from the first form comes with the page where most visitors arrive, and low otherwise. All such parts are one problem for the project, the largest first. These are correct and not a fault: a library that the page shows at once, such as a chart on a page of charts or a map on a page with directions; a library for something that stands further down on the same page; `import()` in a click handler, `React.lazy`, `next/dynamic`, `defineAsyncComponent` or `@defer`; frameworks that load each page's own code, such as Next.js, Nuxt, SvelteKit, Remix and Astro, when the import stands only in the page that shows it without a click; code that runs only on the server, such as a server component that draws the highlighting; single names from a package with many (`import { Check } from 'lucide-react'`), which the build trims or which Next.js handles by itself; a small library, such as one for dates, forms or class names, also when the page hardly uses it; an `import type`; a font that is declared and not preloaded, because the browser fetches it only for text that uses it; a common icon font, one font with several weights or the one or two fonts that `next/font` loads in the layout, as the starter of Next.js does; an app that people use only after signing in, whose only open pages are sign-in, sign-up and password reset; an admin area on its own, an internal tool or a prototype; an app that works offline and loads everything on purpose. When the code doesn't show how the pages are split, how large the library is or whether visitors from outside open the page, the answer is \"not determined\" and no fault is asserted. How large the routes of an Angular app are belongs to JAVASCRIPT-ANGULAR-LAZY-LOADING-ROUTES-1, whether a page has its content in the HTML to UI-PUBLIC-PAGES-IN-HTML-1 where that rule is in your list, and a server package or a key in the browser to the rules on secrets. None of these is reported here."
+remediation = """
+Look at the finished build first, for example with the bundle analyzer of your framework, and confirm that the
+library really comes with the page at <path>. Then load it when it is needed. For a library write `const { jsPDF } = await
+import('jspdf')` in the click handler. For a component use `React.lazy` with a `Suspense` around it, or
+`next/dynamic`, and draw it only after the click, because it is loaded when it is drawn first. In an app
+that is built as one file load the pages that hold the library this way in the router. For icons chosen by name
+write a small map of the ones that the app uses. For a font remove the preload from pages that don't show it.
+
+Show a sign of loading in its place and keep the space free, so that the page doesn't jump, and show a message
+with a button that loads the page again when the part can't be loaded, because `React.lazy` keeps the failure
+and doesn't try a second time. That happens after each release too: a visitor with the
+old page open asks for a file that is no longer there. Keep the old files for a while, or load the page again
+once when it fails, but not while somebody has typed something.
+
+Verify on a test copy: open the page with an empty cache and look at the network list, confirm that the library
+is no longer there, then click and confirm that it arrives and works.
+"""
+effort = "medium"
+why = "The page reacts sooner on a phone, and whoever needs the large part gets it a moment after the click."
+
+[[option]]
+id = "first-load-brings-large-unused-parts"
+violates = true
+label = "A public page loads a large library, a whole icon set or a font at once that it doesn't show"
+directive = "Code for the browser imports a large library or a whole set of icons at the top of a file that a public page loads, or preloads a font, while the page doesn't show it or needs it only after a click."
+remediation = """
+Look at the finished build first, for example with the bundle analyzer of your framework, and confirm that the
+library really comes with the page at <path>. Then load it when it is needed. For a library write `const { jsPDF } = await
+import('jspdf')` in the click handler. For a component use `React.lazy` with a `Suspense` around it, or
+`next/dynamic`, and draw it only after the click, because it is loaded when it is drawn first. In an app
+that is built as one file load the pages that hold the library this way in the router. For icons chosen by name
+write a small map of the ones that the app uses. For a font remove the preload from pages that don't show it.
+
+Show a sign of loading in its place and keep the space free, so that the page doesn't jump, and show a message
+with a button that loads the page again when the part can't be loaded, because `React.lazy` keeps the failure
+and doesn't try a second time. That happens after each release too: a visitor with the
+old page open asks for a file that is no longer there. Keep the old files for a while, or load the page again
+once when it fails, but not while somebody has typed something.
+
+Verify on a test copy: open the page with an empty cache and look at the network list, confirm that the library
+is no longer there, then click and confirm that it arrives and works.
+"""
+effort = "medium"
+why = "Visitors wait for code that they don't see. On a phone with a slow connection the page is dead for seconds, and some of them leave before it reacts."

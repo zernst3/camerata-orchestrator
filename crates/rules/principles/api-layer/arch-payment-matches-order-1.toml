@@ -1,0 +1,107 @@
+id = "ARCH-PAYMENT-MATCHES-ORDER-1"
+version = 2
+title = "A payment counts only for the order it was made for"
+domain = "api-layer"
+layer = "universal"
+enforcement = "structured"
+# Goods for a payment that belongs to something else have no acceptable form, and the right ways
+# differ by provider: `defect`.
+kind = "defect"
+security = true
+inspectable = true
+# Goods or a plan go out without the money, so it is never below high.
+min_severity = "high"
+default = true
+cwe = ["CWE-345"]
+verification = "grounded"
+qualifies = "Applies to code that marks an order, a plan or a credit as paid. The fault is a payment that nothing ties to the order or the customer: a reused payment id, an order named by a value the customer can change without a comparison of amount and currency, or a success page that is believed without asking the provider. Not a fault: a payment that the server created for the order, a stored payment id, a provider's library and a plan taken from the price that was paid. When it isn't visible who creates the payment, the answer is \"not determined\". Coverage is by review of the code; there is no mechanical check."
+
+[[sources]]
+url = "https://docs.stripe.com/checkout/fulfillment"
+title = "Stripe documentation: Fulfill orders: load the Checkout Session on the server, check payment_status and fulfill only once for each payment"
+
+[[sources]]
+url = "https://docs.stripe.com/payments/payment-intents/verifying-status"
+title = "Stripe documentation: Payment status updates: don't fulfill orders in the browser, because the customer can leave the page before it happens"
+
+[[sources]]
+url = "https://docs.stripe.com/payment-links/url-parameters"
+title = "Stripe documentation: Payment link URL parameters: client_reference_id is part of the address that the customer opens"
+
+[[sources]]
+url = "https://docs.stripe.com/api/checkout/sessions/object"
+title = "Stripe API reference: The Checkout Session object: amount_total, currency, client_reference_id, metadata and payment_status"
+
+[[sources]]
+url = "https://docs.stripe.com/metadata"
+title = "Stripe documentation: Metadata: your own values on a payment, such as an order number"
+
+[[sources]]
+url = "https://wstg.owasp.org/latest/14-Business_Logic/10-Payment_Functionality/"
+title = "OWASP Web Security Testing Guide: Payment Functionality: opening the success page without a payment, using it again for the same payment and paying in another currency"
+
+[[sources]]
+url = "https://cwe.mitre.org/data/definitions/345.html"
+title = "CWE-345: Insufficient Verification of Data Authenticity"
+
+[decision]
+question = "Before an order is marked as paid, does the server know that this payment was for this order?"
+default = "a-payment-is-tied-to-its-order"
+why = "A payment provider tells you that someone paid something. It doesn't tell you that they paid for this order. If the app only asks whether a payment went through, one small payment can open many orders or an expensive one. The orders look paid, so it shows only when someone compares them with the bank."
+
+[[option]]
+id = "a-payment-is-tied-to-its-order"
+label = "An order is marked as paid only by a payment that the server ties to that order"
+directive = "An order, a plan or a credit is given only for a payment that the server ties to it. The fault is code that marks it as paid in one of these ways. The request names a payment or a session, and the code asks the provider only whether it was paid and not for which order or customer: it marks the order that the request names (`/api/confirm?order=9&session_id=cs_...`) or upgrades whoever is signed in, so one payment can be used many times. The order is found through a value that the customer can change (`client_reference_id` in the address of a payment link, a custom field, metadata copied from a request), and nothing compares the amount and the currency or the price that was paid. The browser creates the payment or names its amount at the provider, and the server accepts it without that comparison. The browser says that it paid, or the success page was opened, and the server never asks the provider or never looks at whether the session is paid. Show the place that marks the order and what is missing. One place is one problem, critical when anyone can get goods, credits or a plan without paying at all and high otherwise. These are correct and not a fault: a payment or a session that the server created for this order or customer, when the code finds them through that tie or through an id in `metadata` or `client_reference_id` that the server set itself, also without a comparison of the amount; a payment or session id that the server stored on the order; a payment id saved under a unique constraint after amount and currency were compared; a plan taken from the price that was paid; an amount that isn't compared because the app sells one thing at one price; subscription events matched by the provider's customer id that the server stored; a library or an extension that does the matching; a success page that only says thank you or that hands the loaded session to the same checked function; a difference that comes from a discount or a tax; an order over nothing. A webhook that ignores `payment_status` is a fault only when the code shows a payment method that settles later, such as a bank debit. When you can't see who creates the payment or where its metadata comes from, the answer is \"not determined\". A price that the browser names for the server's charge belongs to ARCH-SERVER-COMPUTED-AMOUNT-1, an event without a checked signature to ARCH-WEBHOOK-SIGNATURE-VERIFICATION-1, an event handled twice to ARCH-WEBHOOK-EVENT-DEDUP-1, credits added twice for one payment that is tied to its customer to ARCH-IDEMPOTENCY-KEYS-1, later refunds to ARCH-PAYMENT-RECONCILIATION-1 and a plan field outside any payment step to ARCH-PRIVILEGED-FIELD-WRITE-1."
+remediation = """
+At <path> let the server create the payment for one order and tie the two together: put the order's
+id into the metadata and store the id of the session or the payment on the order. When a payment is
+reported, load it from the provider with your secret key, find the order or the customer through
+that tie and never through a value from the browser or the person who happens to be signed in, and
+check that it is paid. Compare the currency and the amount with the order as well when the server
+didn't create the payment itself. Compare before discounts and tax (`amount_subtotal` in Stripe), or
+an honest customer with a voucher is refused. Then mark the order in one step that only one request
+can win (`update ... where id = ... and status = 'open'`), with a unique constraint on the payment's
+id, because the event and the success page can arrive at the same moment. When something doesn't
+fit, leave the order open, note both values and have a person look at it. Don't refund, cancel or
+ship anything automatically. For a payment link that is shared by many customers compare the amount
+and the product, or let the server create a session for each order. Mind the older open orders:
+payments that were started before the release have no stored id, so accept them for a while through
+the server's own metadata, and give the rest to a person. Before you add the unique constraint, list
+payments that already stand on more than one order, because these may be goods that were never paid
+for. Verify only in the provider's test mode: pay for a cheap order, send its session id with an
+expensive order and confirm that the expensive one stays open. Open the success page without paying
+and confirm that nothing is marked. Then confirm that an ordinary purchase with a discount still
+goes through.
+"""
+effort = "medium"
+why = "Each payment opens exactly the order that it was made for, and nothing else."
+
+[[option]]
+id = "any-finished-payment-counts"
+violates = true
+label = "An order is marked as paid by a payment that nothing ties to it"
+directive = "Code marks an order, a plan or a credit as paid without tying the payment to it, or without asking the provider at all."
+why = "One small payment can open many orders or an expensive one, and in the worst case none is needed. Goods or access go out without the money, and the order looks paid."
+remediation = """
+At <path> let the server create the payment for one order and tie the two together: put the order's
+id into the metadata and store the id of the session or the payment on the order. When a payment is
+reported, load it from the provider with your secret key, find the order or the customer through
+that tie and never through a value from the browser or the person who happens to be signed in, and
+check that it is paid. Compare the currency and the amount with the order as well when the server
+didn't create the payment itself. Compare before discounts and tax (`amount_subtotal` in Stripe), or
+an honest customer with a voucher is refused. Then mark the order in one step that only one request
+can win (`update ... where id = ... and status = 'open'`), with a unique constraint on the payment's
+id, because the event and the success page can arrive at the same moment. When something doesn't
+fit, leave the order open, note both values and have a person look at it. Don't refund, cancel or
+ship anything automatically. For a payment link that is shared by many customers compare the amount
+and the product, or let the server create a session for each order. Mind the older open orders:
+payments that were started before the release have no stored id, so accept them for a while through
+the server's own metadata, and give the rest to a person. Before you add the unique constraint, list
+payments that already stand on more than one order, because these may be goods that were never paid
+for. Verify only in the provider's test mode: pay for a cheap order, send its session id with an
+expensive order and confirm that the expensive one stays open. Open the success page without paying
+and confirm that nothing is marked. Then confirm that an ordinary purchase with a discount still
+goes through.
+"""
+effort = "medium"

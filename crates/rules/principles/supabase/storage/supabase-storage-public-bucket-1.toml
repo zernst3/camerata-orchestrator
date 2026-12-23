@@ -1,10 +1,11 @@
 id = "SUPABASE-STORAGE-PUBLIC-BUCKET-1"
-version = 6
+version = 7
 title = "A public bucket holds only files that anyone may download"
 domain = "supabase:storage"
 layer = "platform"
 enforcement = "structured"
 kind = "defect"
+security = true
 inspectable = true
 # Severity bounds. The rule reports only a public bucket that holds files meant for certain people.
 # Anyone who has the address can download them and no policy is asked (CWE-732), so that is high. A

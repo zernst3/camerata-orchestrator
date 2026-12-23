@@ -1,10 +1,11 @@
 id = "SUPABASE-AUTH-USERS-EXPOSED-1"
-version = 8
+version = 9
 title = "No view or materialized view in an API-exposed schema shows a caller the auth.users rows of other accounts"
 domain = "supabase:auth"
 layer = "platform"
 enforcement = "structured"
 kind = "defect"
+security = true
 inspectable = true
 # Token-efficiency rank 7: where this rule can apply, so the scan sends it only with these files.
 # SQL statement rule: the subject is CREATE POLICY / FUNCTION / VIEW / TABLE statements. They live in

@@ -3013,7 +3013,7 @@ Two tables:
 - **Project rules**: the rules the project has selected, in one table, **filterable by repo** (a repo
   single-select), with project-level rules shown too. Click a rule to switch its chosen option; remove
   a rule from a repo. Edits persist to the project's ruleset.
-- **All rules**: the full corpus (**446 rules across 22 domains** as of 2026-12-22: Rust,
+- **All rules**: the full corpus (**496 rules across 22 domains** as of 2026-12-22: Rust,
   Python, Go, JS/TS and its frameworks, Java/Spring, C#/ASP.NET, Ruby/Rails, SQL, fullstack, plus the
   always-on security floor, the agentic governance rules and the AI built into a client app), viewable even when unassigned. Each row
   shows **which repos it's applied to**, with **"Add to repo"** (add a rule to any repo it's not yet
@@ -3023,7 +3023,11 @@ Two tables:
 check: calls that could run together, work that blocks an async server, failures that nothing looks
 at, queries the schema does not hold, database changes that lose data and limits that only the screen
 checks. They are offered to every language they cover. The reviewer answers "not determined" where
-the code does not settle the question.
+the code does not settle the question. The same holds for the rules on how a page behaves (a double
+press, an old answer that arrives late, a failed save that still shows), which need a frontend
+framework, for 13 of the 14 rules on AI features, which need an AI library in the app, and for the
+general rules on how code holds up in use (settings checked at the start, limits on requests and on
+waiting work, a clean stop, imports that go in a circle).
 
 **Rule tables are grouped by domain** (derived from the rule's folder in the corpus), collapsed by
 default. Clicking a group header expands it; clicking a row opens a **rule-detail modal** showing the
@@ -3052,7 +3056,7 @@ meant a client report could open its healthy list with a rule about how *Camerat
 agents, presented as a verified property of *their* codebase.
 
 Those rules now carry a flag (`inspectable = false`) that separates the two roles. **28 of the
-446 corpus rules are emit-only.** For the operator, that means:
+496 corpus rules are emit-only.** For the operator, that means:
 
 - They are still proposed, still selectable and still written verbatim into the repo's
   `AGENTS.md` / `CONVENTIONS.md`. As governance directives they are unchanged.

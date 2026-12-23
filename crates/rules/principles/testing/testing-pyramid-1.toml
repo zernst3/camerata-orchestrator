@@ -1,17 +1,18 @@
 id = "TESTING-PYRAMID-1"
-version = 6
-title = "Logic with many cases is tested below the browser, and browser tests cover the important journeys"
+version = 7
+title = "Logic with many cases is tested below the browser, browser tests cover the important journeys, and a check that stands on a route is tested through that route"
 domain = "testing"
 layer = "universal"
 enforcement = "prose"
 # The shapes of a suite are equal choices. The fault under all of them is complicated logic that
-# only slow browser tests reach. Low at most: the logic is tested, slowly.
+# only slow browser tests reach. Low at most: the logic is tested, slowly. The second fault is a check on
+# a route that no test runs.
 kind = "decision_with_floor"
 inspectable = true
 max_severity = "low"
 default = true
 verification = "grounded"
-qualifies = "Applies to how a project spreads its tests. Mostly unit tests, mostly integration tests and no written rule are all accepted, and so is a mix of them. The only fault is logic with many cases that is tested through the browser alone in a suite of many browser tests. A small app with a few browser tests and nothing else is accepted. No share or number is required. Coverage is by review of the code; there is no mechanical check."
+qualifies = "Applies to how a project spreads its tests. Mostly unit tests, mostly integration tests and no written rule are all accepted, and so is a mix of them. There are two faults: logic with many cases that is tested through the browser alone in a suite of many browser tests, and an endpoint whose checks stand on the route while its tests call only the function behind it. A small app with a few browser tests and nothing else is accepted. No share or number is required. Coverage is by review of the code; there is no mechanical check."
 
 [[sources]]
 url = "https://martinfowler.com/articles/practical-test-pyramid.html"
@@ -25,6 +26,18 @@ title = "Martin Fowler: Test Pyramid: tests through the user interface are britt
 url = "https://raw.githubusercontent.com/abseil/abseil.github.io/master/resources/swe-book/html/ch11.html"
 title = "Software Engineering at Google, chapter 11, Testing Overview: every team's mix is a little different; the ice cream cone as an antipattern"
 
+[[sources]]
+url = "https://docs.djangoproject.com/en/6.0/topics/testing/advanced/"
+title = "Django documentation: Advanced testing topics: RequestFactory calls a view directly and does not run middleware"
+
+[[sources]]
+url = "https://fastapi.tiangolo.com/tutorial/testing/"
+title = "FastAPI documentation: Testing: TestClient sends requests to the app"
+
+[[sources]]
+url = "https://raw.githubusercontent.com/ladjs/supertest/master/README.md"
+title = "supertest: tests send requests to the app itself"
+
 [decision]
 question = "At which level does the project test most of its behavior?"
 default = "pyramid-many-unit-fewer-integration-few-e2e"
@@ -33,7 +46,7 @@ why = "A unit test is quick and points to the mistake. An integration test shows
 [[option]]
 id = "pyramid-many-unit-fewer-integration-few-e2e"
 label = "Most tests are unit tests, with fewer integration tests and a few browser tests"
-directive = "Behavior is tested at the lowest level that shows whether it works, and browser tests cover the important journeys. The shape of the suite is a choice and no fault. The fault is logic with many cases (prices, permissions, parsing, dates) that is tested only through the browser, in a suite that consists mostly of browser tests: each case takes seconds, so most cases stay untested, and a failure doesn't point to the cause. These are correct and not a fault: mostly unit tests; mostly integration tests against a test database or through the routes, as in many apps built on Next.js, Supabase, Django or FastAPI; tests of components; a mix without a written rule; a small app with a few browser tests or a few unit tests and nothing else; browser tests that are quick and reliable; a repository that holds only the end-to-end tests of another one; no browser tests at all. No share, number or written policy is required. Logic that no test reaches belongs to the convention on tests for new logic. When the other tests may live elsewhere, the answer is \"not determined\"."
+directive = "Behavior is tested at the lowest level that shows whether it works, and browser tests cover the important journeys. The shape of the suite is a choice and no fault. The fault is logic with many cases (prices, permissions, parsing, dates) that is tested only through the browser, in a suite that consists mostly of browser tests: each case takes seconds, so most cases stay untested, and a failure doesn't point to the cause. A second fault is an endpoint whose login check, check of rights or check of the input stands on the route, in a middleware, a guard or a dependency (`Depends`), while its tests only call the function behind it with a request or arguments they made up: no test runs the check, so it can be missing or broken and every test stays green. Name the check and the tests. These are correct and not a fault: mostly unit tests; mostly integration tests against a test database or through the routes, as in many apps built on Next.js, Supabase, Django or FastAPI; tests of components; a mix without a written rule; for the spread of the tests, a small app with a few browser tests or a few unit tests and nothing else; browser tests that are quick and reliable; a repository that holds only the end-to-end tests of another one; no browser tests at all; a direct call of a function that holds its checks itself or in the wrapper or decorator around it, such as a route handler or a server action in Next.js or a view with `@login_required`; direct calls next to at least one test that sends a request through the app and is refused (`supertest`, `app.inject`, `TestClient`, Django's test client, Flask's `test_client()`); a dependency that most tests replace, when another test covers the refusal; one shared check that is tested through one of its routes; an endpoint with no such check. No share, number or written policy is required. Logic that no test reaches belongs to the convention on tests for new logic. When the other tests may live elsewhere, the answer is \"not determined\"."
 remediation = """
 Start with the one rule at <path> that is expensive when it is wrong, such as a price, a
 permission or an import. Move its logic into a function of its own without changing what it does,
@@ -41,7 +54,11 @@ and test that function directly with the usual case, the edges and a refused cas
 results with what the app does today before you deploy, because a small difference changes prices
 or access for existing customers. Keep the browser tests for the most important journeys, and
 delete another one only when a test below covers what it checked. No fixed share of each kind is
-needed. Verify by making the rule wrong on your own machine, confirming that the new test fails
+needed.
+
+For an endpoint whose checks stand on the route, add tests that send a request through the app: one
+without a sign-in, one from a user without the right and one with a wrong input, each expecting the
+refusal and nothing stored. Verify by making the rule wrong on your own machine, confirming that the new test fails
 within seconds and undoing the change.
 """
 why = "Unit tests are quick and point to the mistake. This shape fits an app with much logic of its own."
@@ -74,3 +91,20 @@ id = "honeycomb-trophy-more-integration-fewer-unit"
 label = "Most tests are integration tests, with unit tests for complicated logic and a few browser tests"
 directive = "Most tests send a request to the app or use a component as a user would, with a real test database and prepared answers for outside services. Complicated logic has unit tests, and browser tests are few."
 why = "A legitimate choice for an app that mostly connects a database, routes and pages, because its mistakes are often between the parts. These tests are slower than unit tests, and a failure takes a little longer to place."
+
+[[option]]
+id = "route-checks-are-never-tested"
+violates = true
+label = "Tests call only the function behind a route, so the checks that stand on the route are never tested"
+directive = "The login check, the check of rights or the check of the input stands on the route, and every test of the endpoint calls the function behind it directly."
+remediation = """
+Keep the tests at <path> that call the function directly, because they are quick. Add a few that send a
+request through the app, with `supertest` or `app.inject` in Node.js, `TestClient` in FastAPI, the test client
+in Django or `test_client()` in Flask: one without a sign-in, one from a user without the right and one with a
+wrong input. Each expects the refusal and that nothing was stored. Build the app in the test from the same
+function that the server uses, so that the same middleware runs in the same order, and use a test database.
+Verify by taking the check off the route on your own machine, confirming that the new test fails and
+undoing the change.
+"""
+effort = "low"
+why = "The tests go around the check. Somebody can move or delete it, every test stays green and the endpoint is open to everyone."

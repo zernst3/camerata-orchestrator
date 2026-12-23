@@ -1,0 +1,70 @@
+id = "UI-SHARED-STATE-1"
+version = 1
+title = "State that many components need has one place, and each component gets it directly"
+domain = "ui"
+layer = "universal"
+enforcement = "structured"
+kind = "default_with_exceptions"
+inspectable = true
+max_severity = "low"
+default = true
+verification = "grounded"
+qualifies = "A recommendation about state in the browser, and low at most. It points out the same fact kept in two places that both are written by hand, a value that is passed through four or more components which don't use it and one context that mixes unrelated subjects with a value that changes many times a second. One store for the whole app, props through a few layers and server data in a query library are not a fault. All of it is one finding for the project. Coverage is by review of the code; there is no mechanical check."
+
+[[sources]]
+url = "https://react.dev/learn/sharing-state-between-components"
+title = "React documentation: Sharing State Between Components: for each piece of state one component owns it"
+
+[[sources]]
+url = "https://react.dev/learn/passing-data-deeply-with-context"
+title = "React documentation: Passing Data Deeply with Context: start with props, pass JSX as children, then use context"
+
+[[sources]]
+url = "https://react.dev/reference/react/useContext"
+title = "React documentation: useContext: every component that reads a context is drawn again when its value changes"
+
+[[sources]]
+url = "https://redux.js.org/style-guide/"
+title = "Redux documentation: Style Guide: one store for each app"
+
+[decision]
+question = "When a value such as the cart changes, is there one place to change it, and do all parts of the page follow?"
+default = "shared-state-has-one-place"
+why = "Several parts of a page need the same value, such as the cart, the chosen team or the language. If two places keep a copy, a change has to reach both, and one day it reaches only one: the cart in the header says 3 while the page shows 2. If the value is handed down through many components that don't need it, each change touches all of them. One named place for each subject solves both. Which tool is used doesn't matter."
+
+[[option]]
+id = "shared-state-has-one-place"
+label = "Each shared value in the browser has one place that holds it, and components read it from there"
+directive = "A value that several components need is held in one place, and each component gets it without a detour. A finding is low at most. Three things are pointed out. First, the same fact in two shared places that the code writes separately, such as the cart in a context and in a store, the chosen team in a store and in the state of a layout, or data from the server that TanStack Query or SWR holds and that is copied into a store as well, when at least one action updates only one of them. Second, a prop that goes unchanged through four or more components in a row that only hand it on. Third, one React context or one hand-made store object that mixes unrelated subjects with a value that changes many times a second, such as the text of a search field or the position of the mouse beside the user and the theme, so that all its readers are drawn again. Name the value, its places and the action that forgets one. All of it is one finding for the project. These are correct and not a fault: one Redux, Zustand or Pinia store for the whole app, divided into slices or read through selectors; several stores or contexts, one for each subject; props through two or three layers, also many of them; components that take `children`; a value in the address of the page and read from there; data from the server in TanStack Query, SWR or Apollo beside a store for other state; a copy that a form edits and hands back when it is saved; a copy in the browser's storage that a library or one function keeps equal (`persist`); a value that the server sends and the store takes over once at the start; a context whose value changes rarely, such as the user, the theme or the language; a small app that passes everything as props. Which library is used, and whether one is used at all, is a free choice. When the code doesn't show who writes the second place, or whether the components in between use the value, the answer is \"not determined\" and no fault is asserted. One component that keeps a fact twice in its own state is covered by UI-STATE-SHAPE-1, two different ways to load data from the server by UI-QUERY-LIBRARY-1 and state of a user that a server shares between requests by ARCH-REQUEST-DATA-ISOLATION-1 or, in Vue, by JAVASCRIPT-VUE-STORE-PINIA-SHARED-STATE-1. None of these is reported here."
+remediation = """
+For a value that is kept twice, find out which copy is right at <path> and who writes each of them.
+Let the components read from one place, move the writers over one after the other, and remove the
+second copy when nobody reads it any more. If one copy was saved in the browser's storage, keep
+reading the old entry once, so that nobody loses a cart or a setting with the new version. For a
+value that is only passed through, let the component in between take `children`, or give the subject
+a small context or store of its own. Divide a context that mixes subjects, and keep the value that
+changes often apart from the rest. Don't bring in a new library for this. Verify by changing the
+value in each place where a person can change it and confirming that every part of the page shows
+the new one, also after loading the page anew.
+"""
+effort = "medium"
+why = "With one place for each value a change reaches every part of the page, and a new part of the page can use it at once."
+
+[[option]]
+id = "shared-state-is-kept-twice-or-passed-through"
+violates = true
+label = "The same shared value is kept in two places, passed through many components or mixed into one busy context"
+directive = "Two shared places hold the same fact and an action updates only one, a prop is handed on by four or more components that don't use it, or one context mixes unrelated subjects with a value that changes many times a second."
+remediation = """
+For a value that is kept twice, find out which copy is right at <path> and who writes each of them.
+Let the components read from one place, move the writers over one after the other, and remove the
+second copy when nobody reads it any more. If one copy was saved in the browser's storage, keep
+reading the old entry once, so that nobody loses a cart or a setting with the new version. For a
+value that is only passed through, let the component in between take `children`, or give the subject
+a small context or store of its own. Divide a context that mixes subjects, and keep the value that
+changes often apart from the rest. Don't bring in a new library for this. Verify by changing the
+value in each place where a person can change it and confirming that every part of the page shows
+the new one, also after loading the page anew.
+"""
+effort = "medium"
+why = "Two parts of the same page can show different values, and each change to such a value touches many files that have nothing to do with it."

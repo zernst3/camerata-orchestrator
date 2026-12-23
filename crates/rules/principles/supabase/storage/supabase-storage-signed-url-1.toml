@@ -1,10 +1,11 @@
 id = "SUPABASE-STORAGE-SIGNED-URL-1"
-version = 6
+version = 7
 title = "A signed link to a private file expires soon after its use and isn't kept as the file's permanent address"
 domain = "supabase:storage"
 layer = "platform"
 enforcement = "prose"
 kind = "defect"
+security = true
 inspectable = true
 # Severity ceiling. The cases run from a saved link that simply stops working, which is low, to a
 # link that opens a private document for years, which is high.

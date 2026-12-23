@@ -1,10 +1,11 @@
 id = "SEC-NO-PRIVATE-KEY-1"
-version = 5
+version = 6
 title = "Private keys are never committed to the repository; tests create their own key when they run"
 domain = "universal"
 layer = "universal"
 enforcement = "mechanical"
 kind = "defect"
+security = true
 inspectable = true
 cwe = ["CWE-798"]
 default = true

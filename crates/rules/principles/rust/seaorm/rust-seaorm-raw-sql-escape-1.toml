@@ -1,10 +1,11 @@
 id = "RUST-SEAORM-RAW-SQL-ESCAPE-1"
-version = 3
+version = 4
 title = "Raw-SQL queries are wrapped in a typed domain projection at the repository boundary"
 domain = "rust:seaorm"
 layer = "library"
 enforcement = "structured"
 kind = "decision"
+security = true
 inspectable = true
 # Deviation-ceiling escape hatch, INHERITED from ARCH-REPO-RETURNS-DOMAIN-1: severity must
 # describe the PROBLEM, not which rule happened to fire. Before this line, one of the seven spine

@@ -1,0 +1,87 @@
+id = "AI-APP-SEARCH-SCOPED-1"
+version = 2
+title = "An AI search finds only content that the person asking may see"
+domain = "ai-app"
+layer = "universal"
+enforcement = "structured"
+kind = "defect"
+security = true
+inspectable = true
+cwe = ["CWE-639", "CWE-862"]
+# High at least: a data leak between customers. Critical when anyone who can sign up can reach it.
+min_severity = "high"
+max_severity = "critical"
+default = true
+verification = "grounded"
+qualifies = "Applies to a search over stored passages or embeddings in an app with several customers or users with private content, in a vector store, in Postgres or in a file search of an AI provider. The problem is a search that nothing limits to the customer or the permissions of the person asking. Content that is public to all users needs no limit. Coverage is by review of the code; there is no mechanical check."
+
+# Every source was opened on 2026-12-22.
+[[sources]]
+url = "https://genai.owasp.org/llm2026/llm092026-vector-and-embedding-weaknesses/"
+title = "OWASP Top 10 for LLM Applications 2026: LLM09 Vector and Embedding Weaknesses: limit a search to the customer in the query on the server and delete embeddings when the source is deleted"
+
+[[sources]]
+url = "https://cwe.mitre.org/data/definitions/639.html"
+title = "CWE-639: Authorization Bypass Through User-Controlled Key"
+
+[[sources]]
+url = "https://cwe.mitre.org/data/definitions/862.html"
+title = "CWE-862: Missing Authorization"
+
+[[sources]]
+url = "https://supabase.com/docs/guides/ai/rag-with-permissions"
+title = "Supabase: RAG with permissions, with row level security on the stored sections"
+
+[[sources]]
+url = "https://docs.pinecone.io/guides/data/implement-multitenancy"
+title = "Pinecone: Implement multitenancy, with one namespace for each customer"
+
+[[sources]]
+url = "https://qdrant.tech/documentation/manage-data/multitenancy/"
+title = "Qdrant: Multitenancy, with a filter on the customer"
+
+[[sources]]
+url = "https://docs.trychroma.com/docs/querying-collections/metadata-filtering"
+title = "Chroma: Metadata filtering with where"
+
+[[sources]]
+url = "https://developers.openai.com/api/docs/guides/retrieval"
+title = "OpenAI: Retrieval, with attribute filters on a vector store search"
+
+[decision]
+question = "Can one customer's question bring up another customer's documents?"
+default = "searches-are-limited-to-the-asker"
+why = "An AI search looks for passages that are similar in meaning. It doesn't know who owns them. If all customers' content is in one index and the search doesn't say whose it wants, one customer gets answers from another one's files."
+
+[[option]]
+id = "searches-are-limited-to-the-asker"
+label = "Each search over stored content is limited on the server to what the person asking may see"
+directive = "The server limits a search that feeds an AI answer to what the person asking may see. The fault is a search over stored passages, embeddings or texts with private content of several customers or users and no limit to the customer, the team or the permissions: a vector query with no namespace and no filter, a database function such as `match_documents` that takes no owner and runs with a key that passes by row level security, a file search over one store with the files of all customers. It is the same fault when the browser or the model names the customer and the server doesn't check it, and when only the prompt says which passages to use. One search is one problem. Severity is critical when anyone who can sign up can reach other customers' content, and high otherwise. These are correct and not a fault: a namespace, a collection or a store for each customer, chosen from the session; a filter with the team or the user from the session; a customer from the request, after a check that this user belongs to it; the user's own database client with row level security on the passages; a check on the server after the search, when nothing the asker may not see, not even a title, reaches the model or the answer; content for all users; an app with one customer; staff who may see everything. When the code doesn't show whether the content is private, how the index is filled or what a database function does inside, the answer is \"not determined\" and no fault is asserted. This rule reports such a search alone, except that a SECURITY DEFINER function that outsiders can call belongs to SUPABASE-FUNC-DEFINER-CROSS-TENANT-READ-1 and a table that the browser can read without row level security to SUPABASE-RLS-ENABLED-1. A tool that looks up records belongs to AI-APP-TOOLS-ACT-AS-USER-1 and deleted content to AI-APP-DELETED-CONTENT-LEAVES-INDEX-1."
+remediation = """
+At `<path>`, limit the search in the order that keeps it working for everybody.
+1. If this app is live with several customers, close the hole first: switch the search off, or compare each found passage with its document's customer on the server before anything of it reaches the model. Keep that until step 4 is out.
+2. Check whether each stored passage already names its customer. If not, first change the code that stores passages so that new ones get it, taken from the source document and not from the request.
+3. Then fill it in for the old passages in small batches, from the document they came from. Take a backup before. List passages whose document can't be found and keep them out of the search. Count until none is left without a customer.
+4. Only then release the filter in the search, with the customer from the verified session. A filter released earlier hides old content from its owners.
+5. Clear saved answers and caches that were made without the filter. Look in the logs whether passages of others were shown. If so, treat it as a data leak and get advice on whom to tell.
+Verify with two test customers: store a sentence with an invented word for the second one. The first one searches for that word and finds nothing, the second one finds it.
+"""
+effort = "medium"
+why = "A question brings up only the asker's own content, whatever they ask."
+
+[[option]]
+id = "searches-reach-all-customers"
+violates = true
+label = "A search over stored content has no limit to the customer or the permissions of the person asking"
+directive = "A search over passages or embeddings of several customers runs with no filter by customer or permission that the server sets or checks."
+why = "A customer's question can bring up passages from another customer's documents, and the AI puts them into its answer. Nobody has to attack anything for this to happen."
+remediation = """
+At `<path>`, limit the search in the order that keeps it working for everybody.
+1. If this app is live with several customers, close the hole first: switch the search off, or compare each found passage with its document's customer on the server before anything of it reaches the model. Keep that until step 4 is out.
+2. Check whether each stored passage already names its customer. If not, first change the code that stores passages so that new ones get it, taken from the source document and not from the request.
+3. Then fill it in for the old passages in small batches, from the document they came from. Take a backup before. List passages whose document can't be found and keep them out of the search. Count until none is left without a customer.
+4. Only then release the filter in the search, with the customer from the verified session. A filter released earlier hides old content from its owners.
+5. Clear saved answers and caches that were made without the filter. Look in the logs whether passages of others were shown. If so, treat it as a data leak and get advice on whom to tell.
+Verify with two test customers: store a sentence with an invented word for the second one. The first one searches for that word and finds nothing, the second one finds it.
+"""
+effort = "medium"

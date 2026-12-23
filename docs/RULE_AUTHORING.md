@@ -138,6 +138,7 @@ qualifies = "…"                # the summary / when-it-applies prose (falls ba
 verification = "draft" | "policy" | "grounded" | "verified" | "needs_recheck"  # absent -> draft
 opt_in_only = true             # never auto-recommended / pre-checked at onboarding
 layer3_only = true             # CI-tier only; never run at layer-2 or scan time
+security = true                # the rule is about security; left out when it isn't
 
 [decision]
 question = "How does the API deduplicate retried mutations?"   # asked OF the client's code; options answer it
@@ -286,6 +287,7 @@ severity bounds - REF section 2).
 | `[verified]` | NOBODY (human provenance for the staleness pass) | none | 3.10 |
 | `opt_in_only` | ENGINE (strips recommended + auto-recommended) | `false` | 3.11 |
 | `layer3_only` | ENGINE (preview-pass exclusion) | `false` | 3.12 |
+| `security` | ENGINE (leads over other findings at one place, may be raised to critical, never left out) | `false`; the rule's name does not decide | 3.25 |
 | `[[stack_exception]]` | ENGINE (finding suppression; `note` is internal-only) | none; unknown `framework` silently never fires | 3.13 |
 | `max_severity` | ENGINE (export clamp) | no ceiling | 3.15 |
 | `min_severity` | ENGINE (export raise; accusing + located rows only) | no floor | 3.16 |

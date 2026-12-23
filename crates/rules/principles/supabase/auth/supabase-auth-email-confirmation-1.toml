@@ -1,10 +1,11 @@
 id = "SUPABASE-AUTH-EMAIL-CONFIRMATION-1"
-version = 5
+version = 6
 title = "People who sign up with an email address confirm it before they can use the app"
 domain = "supabase:auth"
 layer = "platform"
 enforcement = "structured"
 kind = "default_with_exceptions"
+security = true
 inspectable = true
 min_severity = "high"
 default = true

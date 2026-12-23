@@ -1,10 +1,11 @@
 id = "ARCH-NO-PAN-STORAGE-1"
-version = 7
+version = 8
 title = "Full card numbers, security codes and track data are never stored or logged, and the app's server doesn't receive them"
 domain = "api-layer"
 layer = "universal"
 enforcement = "mechanical"
 kind = "defect"
+security = true
 inspectable = true
 # Storing or logging is critical. Passing a card on is allowed under strict controls, so the
 # minimum is high.

@@ -1,0 +1,82 @@
+id = "ARCH-GRACEFUL-SHUTDOWN-1"
+version = 1
+title = "A server finishes the requests it has begun before it stops"
+domain = "api-layer"
+layer = "universal"
+enforcement = "structured"
+kind = "default_with_exceptions"
+inspectable = true
+max_severity = "medium"
+default = true
+verification = "grounded"
+qualifies = "Applies to a server or a worker that the app starts and runs itself. The fault is a program that is cut off when the host tells it to stop, while requests or jobs are still running. A server that waits for running requests with an upper time, a framework or a program that does this by itself, a serverless platform and a development server are not a fault. When the repository doesn't show how the app is started, the answer is \"not determined\". All places are one finding for the project. Coverage is by review of the code; there is no mechanical check."
+
+[[sources]]
+url = "https://expressjs.com/en/advanced/healthcheck-graceful-shutdown.html"
+title = "Express documentation: Health Checks and Graceful Shutdown: on SIGTERM the app stops accepting requests, finishes the running ones and exits"
+
+[[sources]]
+url = "https://nodejs.org/api/process.html"
+title = "Node.js documentation: Process: without a listener SIGTERM ends the process, and a listener removes that default"
+
+[[sources]]
+url = "https://nodejs.org/api/http.html"
+title = "Node.js documentation: HTTP: server.close stops new connections, and closeAllConnections ends those that are left"
+
+[[sources]]
+url = "https://docs.nestjs.com/fundamentals/lifecycle-events"
+title = "NestJS documentation: Lifecycle events: shutdown hooks are off until enableShutdownHooks is called"
+
+[[sources]]
+url = "https://nextjs.org/docs/app/guides/self-hosting"
+title = "Next.js documentation: Self-Hosting: the server finishes running requests before it exits, and 10 to 30 seconds are recommended for it"
+
+[[sources]]
+url = "https://docs.celeryq.dev/en/stable/userguide/workers.html"
+title = "Celery documentation: Workers Guide: on TERM the worker finishes the tasks it is running before it ends"
+
+[decision]
+question = "When a new version goes live, do the requests that are running at that moment finish?"
+default = "running-requests-finish-before-the-stop"
+why = "Each new version replaces a running program. The host first tells the old one to stop and ends it by force some seconds later. A program that doesn't listen ends in the middle of whatever it is doing. A customer who pays or saves at that moment gets an error and doesn't know whether it worked. An app that is updated several times a day does this several times a day."
+
+[[option]]
+id = "running-requests-finish-before-the-stop"
+label = "When it is told to stop, the server takes no new requests, finishes the running ones and then exits"
+directive = "A server or a worker that the app runs itself finishes what it has begun when the host tells it to stop with `SIGTERM`, as happens with each new version. The fault is one of four. A handler for `SIGTERM` calls `process.exit()` or `sys.exit()` without waiting for the running requests. A Node.js server or a worker has no handler for `SIGTERM` at all, so it ends at once or, as the first process of a container, goes on until the host ends it by force. A shell file such as `start.sh` (not the `start` entry in `package.json`) starts the server without `exec`, so that the signal never reaches it, also with Uvicorn or Gunicorn. Or a handler waits with no upper time although the app holds connections that stay open, such as WebSockets or event streams. It counts only when the repository shows that the app runs as its own process in live use: a container file, a process file, a service file or a start command such as `node server.js`. It is low, and medium when the code shows that a cut would hurt a customer: a payment, an order or a job that is kept only in memory and is running at that moment. All of this is one finding for the project, with its places. These are correct and not a fault: `server.close()` followed by the exit, with an upper time; a library that does this, such as `http-terminator` or `stoppable`; `app.enableShutdownHooks()` in NestJS; a program that finishes running work by itself when it is told to stop, such as `next start`, Uvicorn, Gunicorn or a Celery worker; code after `yield` in a FastAPI lifespan that closes the pool; a plain `server.close()` with no upper time in an app that only answers short requests; a serverless function or an edge function, where the platform ends the program; a development server, a script or a scheduled job that may simply run again; work in a real queue that is handed out again when the worker is gone. When the repository doesn't show how the live app is started, or when a process manager or a framework outside the code may handle the stop, the answer is \"not determined\" and no fault is asserted. Slow work inside a request is covered by ARCH-SLOW-WORK-OUT-OF-REQUEST-1, a job that isn't safe to run a second time by ARCH-JOB-SAFE-RERUN-1 and data that is lost with the memory of one copy of the app by ARCH-INSTANCE-STATE-1. None of these is reported here."
+remediation = """
+Look up first how long the host waits between the request to stop and the end by force, and choose a
+time below that. At <path> handle `SIGTERM` once: stop taking new requests (`server.close()` in
+Node.js), wait for the running ones, end live connections such as WebSockets with a message to
+connect again, let a worker finish its job or give it back to the queue, and close the database
+connections last. Then exit. Set an upper time after which the program exits anyway, or one hanging
+connection keeps the old version alive until the host ends it. In NestJS call
+`app.enableShutdownHooks()`. Make sure that the signal reaches the program: start it with `exec`
+when a shell script does so. Jobs still need to survive a hard stop, because a crash gives no
+warning. Verify in a test environment: start a request that takes a few seconds, send `SIGTERM`, and
+confirm that the request gets its answer, that a new one is refused and that the program ends by
+itself.
+"""
+effort = "low"
+why = "The old version finishes its work while the new one takes over, so nobody notices the change."
+
+[[option]]
+id = "the-server-stops-in-the-middle-of-its-work"
+violates = true
+label = "The server or the worker is cut off when it is told to stop, with requests or jobs still running"
+directive = "A server or a worker that the app runs itself has no handler for SIGTERM, exits in the handler without waiting, or waits with no upper time although connections stay open."
+remediation = """
+Look up first how long the host waits between the request to stop and the end by force, and choose a
+time below that. At <path> handle `SIGTERM` once: stop taking new requests (`server.close()` in
+Node.js), wait for the running ones, end live connections such as WebSockets with a message to
+connect again, let a worker finish its job or give it back to the queue, and close the database
+connections last. Then exit. Set an upper time after which the program exits anyway, or one hanging
+connection keeps the old version alive until the host ends it. In NestJS call
+`app.enableShutdownHooks()`. Make sure that the signal reaches the program: start it with `exec`
+when a shell script does so. Jobs still need to survive a hard stop, because a crash gives no
+warning. Verify in a test environment: start a request that takes a few seconds, send `SIGTERM`, and
+confirm that the request gets its answer, that a new one is refused and that the program ends by
+itself.
+"""
+effort = "low"
+why = "With each new version some customers get an error in the middle of saving or paying, and nobody can tell them whether it worked."

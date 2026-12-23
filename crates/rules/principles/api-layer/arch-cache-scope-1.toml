@@ -1,0 +1,101 @@
+id = "ARCH-CACHE-SCOPE-1"
+version = 2
+title = "A personal answer in a shared cache is kept under a key that names the person or the team"
+domain = "api-layer"
+layer = "universal"
+enforcement = "structured"
+# One person's data shown to another has no acceptable form, so there is nothing to choose:
+# `defect`.
+kind = "defect"
+security = true
+inspectable = true
+# It hands private data to the wrong person, so it is never below high and can be critical.
+min_severity = "high"
+default = true
+cwe = ["CWE-488"]
+verification = "grounded"
+qualifies = "Applies to caches on the server that more than one person's requests share. The fault is an answer that differs between people, kept under a key that names neither the person nor the team. Not a fault: an id in the key or in the arguments that form it, a cache that lives for one request, data that is the same for everyone and a cache in one person's browser. When the key or the cached function isn't visible, the answer is \"not determined\". Coverage is by review of the code; there is no mechanical check."
+
+[[sources]]
+url = "https://nextjs.org/docs/app/api-reference/functions/unstable_cache"
+title = "Next.js documentation: unstable_cache: arguments are part of the key, and values from outside the function have to be added to keyParts"
+
+[[sources]]
+url = "https://nextjs.org/docs/app/api-reference/directives/use-cache"
+title = "Next.js documentation: use cache: arguments and values from the outer scope are part of the key, and cookies and headers can't be read inside"
+
+[[sources]]
+url = "https://nextjs.org/docs/app/api-reference/directives/use-cache-private"
+title = "Next.js documentation: use cache: private: a result that depends on cookies or headers"
+
+[[sources]]
+url = "https://tanstack.com/query/latest/docs/framework/react/guides/ssr"
+title = "TanStack Query documentation: Server Rendering and Hydration: a query client at the root of a file shares its cache between all requests and users"
+
+[[sources]]
+url = "https://docs.djangoproject.com/en/5.2/topics/cache/"
+title = "Django documentation: cache framework: a fragment can be kept for each user with an argument such as request.user.username"
+
+[[sources]]
+url = "https://docs.python.org/3/library/functools.html"
+title = "Python documentation: functools: lru_cache keeps results by the arguments of the call"
+
+[[sources]]
+url = "https://react.dev/reference/react/cache"
+title = "React documentation: cache: the results are cleared for each server request"
+
+[[sources]]
+url = "https://cwe.mitre.org/data/definitions/488.html"
+title = "CWE-488: Exposure of Data Element to Wrong Session"
+
+[decision]
+question = "Can a cache on the server hand one person's data to another?"
+default = "the-key-names-the-person-or-the-team"
+why = "A cache keeps an answer so that the next request gets it faster. When the answer belongs to one person and the cache doesn't know whose it is, the next visitor gets it. That can be a name, an invoice or a whole account, and it happens without an attack, just because two people used the app within the same minutes."
+
+[[option]]
+id = "the-key-names-the-person-or-the-team"
+label = "An answer that differs between people is kept in a shared cache under a key that names the person or the team"
+directive = "An answer that belongs to one person or team is cached on the server only under a key that names them. Everyone the server answers shares such a cache: Redis, `unstable_cache` and `use cache` in Next.js, a variable, an object or a `Map` at the top of a server file, Django's `cache.set()` and `{% cache %}`, `functools.lru_cache` and a TanStack `QueryClient` at the top of a file that loads personal data while rendering on the server. The fault is a personal answer in one of them whose key leaves the person out: `redis.set('dashboard', ...)` with the signed-in user's figures, `unstable_cache(() => getOrders(userId), ['orders'])` with `userId` from outside the function (an id in `tags` keeps nobody apart), `lru_cache` on a function that reads the current user from anywhere but its arguments, `{% cache 500 sidebar %}` around a user's name or `let currentUser` that each request sets. It is the same fault when the answer depends on a role or a team that the key lacks. Show the entry, what in it is personal and the key. One entry is one problem, critical when contact, payment or health data, private messages or a login token can reach another person and high otherwise. These are correct and not a fault: a key with the user's id, with the team's id when everyone in the team may see the answer or with a record's id when the right to read it is checked before each read of the cache; an id passed as an argument of `unstable_cache` or `lru_cache`, because arguments are part of the key; any value used under `use cache`, because Next.js adds it to the key, and `use cache: private`; `React.cache`, a DataLoader or another cache that lives for one request; a `QueryClient` made for each request, used only in the browser or into which the server loads nothing; an answer that is the same for everyone; a figure over all customers that names nobody; a session or a login code under its own random key. When you can't see the key, the cached function or whether the answer differs between people, the answer is \"not determined\". A whole page or answer that a CDN, a proxy or the framework keeps belongs to ARCH-NO-STORE-SENSITIVE-RESPONSES-1, the cache interceptor of NestJS to JAVASCRIPT-NEST-INTERCEPTORS-CROSS-CUTTING-1 and an entry that is never renewed to ARCH-HOT-READ-CACHE-1."
+remediation = """
+At <path> put the id of the signed-in user or the team into the key, and take it from the checked
+session and never from the request body. Add the role when the answer depends on it. With
+`unstable_cache`, pass the id as an argument or add it to the list of keys; `tags` don't count. In
+Django, add it to the `{% cache %}` tag. Create a `QueryClient` for each request on the server, and
+keep the current user in the request and never in a variable at the top of a file. If you aren't
+sure that every personal value is in the key, stop caching this answer today and add the cache again
+later. Give the keys a new prefix, such as `v2:orders:`, so that no old mixed entry is read after
+the release. During the release old and new servers run together, so remove the entries under the
+old prefix once all servers run the new code. Delete them by that prefix. Don't empty the whole
+store, because it may hold sessions, queues or limits as well. Change the code that clears the entry
+in the same release, or it clears a key that no longer exists. Set an expiry, because there are now
+more entries. Then find out since when the mixed entry was live and whose data it could show,
+because you may have to tell those people. Verify with two test accounts: load the page as the
+first, then as the second and confirm that each sees only their own data, also the second time.
+"""
+effort = "medium"
+why = "Each person's answer has its own entry, so nobody can get someone else's."
+
+[[option]]
+id = "personal-answers-share-one-key"
+violates = true
+label = "A personal answer is kept in a shared cache under a key that doesn't say whose it is"
+directive = "Code keeps an answer that differs between people in a cache on the server, and neither the key nor the arguments that form it name the person or the team."
+why = "The next person who opens the page gets someone else's data. No attack is needed, no error appears and the app keeps no record of who saw what."
+remediation = """
+At <path> put the id of the signed-in user or the team into the key, and take it from the checked
+session and never from the request body. Add the role when the answer depends on it. With
+`unstable_cache`, pass the id as an argument or add it to the list of keys; `tags` don't count. In
+Django, add it to the `{% cache %}` tag. Create a `QueryClient` for each request on the server, and
+keep the current user in the request and never in a variable at the top of a file. If you aren't
+sure that every personal value is in the key, stop caching this answer today and add the cache again
+later. Give the keys a new prefix, such as `v2:orders:`, so that no old mixed entry is read after
+the release. During the release old and new servers run together, so remove the entries under the
+old prefix once all servers run the new code. Delete them by that prefix. Don't empty the whole
+store, because it may hold sessions, queues or limits as well. Change the code that clears the entry
+in the same release, or it clears a key that no longer exists. Set an expiry, because there are now
+more entries. Then find out since when the mixed entry was live and whose data it could show,
+because you may have to tell those people. Verify with two test accounts: load the page as the
+first, then as the second and confirm that each sees only their own data, also the second time.
+"""
+effort = "medium"

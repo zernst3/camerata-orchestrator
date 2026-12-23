@@ -2,6 +2,7 @@
 //! `leads.json`, `card.md` and `unread.json`, each checked against a schema in code, and the
 //! turn of the problems into the engine's `Finding` through `parse_ai_findings`.
 
+use camerata_rules::rule_names::MADE_UP_MARK;
 use std::collections::{BTreeMap, HashSet};
 
 use super::checklist::{
@@ -831,7 +832,7 @@ pub fn to_findings(
         if !cites && adopted.contains(&finding.rule_id) {
             let label = crate::ai_audit::digest_parse::normalize_model_rule_label(&p.label);
             finding.rule_id = format!(
-                "AI-{}",
+                "{MADE_UP_MARK}{}",
                 if label.is_empty() {
                     "ARCHITECTURE"
                 } else {

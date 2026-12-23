@@ -1,10 +1,11 @@
 id = "AI-APP-NO-BROWSER-PROVIDER-CALLS-1"
-version = 11
+version = 12
 title = "Browser code never holds the app's key for a model provider: no AI SDK client is built there with it and no browser request to a model API carries it"
 domain = "ai-app"
 layer = "universal"
 enforcement = "structured"
 kind = "defect"
+security = true
 inspectable = true
 cwe = ["CWE-522"]
 min_severity = "high"

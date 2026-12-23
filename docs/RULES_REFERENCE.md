@@ -54,6 +54,7 @@ hold (the rule-kind classification notes, private working notes). The `kind` dis
   - [3.22 `superseded_since` and `current_recommendation`](#322-superseded_since-and-current_recommendation)
   - [3.23 The rule content hash and `CORPUS_LOCK.toml`](#323-the-rule-content-hash-and-corpus_locktoml)
   - [3.24 `[[frameworks]]` and the framework registry](#324-frameworks-and-the-framework-registry)
+  - [3.25 `security`](#325-security)
 - [4. The `[decision]` block](#4-the-decision-block)
 - [5. `[[option]]` fields](#5-option-fields)
   - [5.1 `id`](#51-id)
@@ -1219,6 +1220,24 @@ confirmed = "2026-12-01"           # when a person last checked it against the p
   when the gate fails (`the_report_and_the_gate_agree_on_every_day`,
   `crates/rules/tests/framework_due_report.rs`). The gate itself is unchanged, and no gate reads
   a registry entry's age: the report is where a stale entry shows.
+
+### 3.25 `security`
+
+- **Type / default.** Boolean, absent -> `false`; anything but `true` or `false` stops the load.
+  116 of 496 rules on 2026-12-22. Write it only when it is true.
+- **What it says.** The rule is about security: its fault lets somebody read, change or start what
+  they must not.
+- **What the engine does with it.** A finding of a security rule leads when two rules report one
+  place, a verdict may raise it to critical, and it reaches a reader even where a text calls its
+  place correct. The mark sets no severity: that stays with `min_severity` and `max_severity`.
+- **Where the engine reads it.** From the lock that is built into the crate, through
+  `camerata_rules::rule_names::is_security`. A name with no rule file behind it (made up by a
+  model, a check of a tool, a user's own rule, an id merged since) is judged by its words in the
+  same module. The words never decide for a rule of the library, so the name of a new rule doesn't
+  matter here and the file has to say it.
+- **What watches it.** The mark is a column of `crates/rules/tests/rule_settings.tsv`, and a rule
+  whose text allows critical has to carry it or be named with a reason in
+  `every_rule_whose_text_allows_critical_counts_as_security`.
 
 ---
 

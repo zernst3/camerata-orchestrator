@@ -1,10 +1,11 @@
 id = "SQL-PRIVILEGED-WRITE-AUDIT-1"
-version = 6
+version = 7
 title = "A privileged change (a role, a permission, a balance, an action on somebody else's account) leaves a lasting record of who did it"
 domain = "sql"
 layer = "universal"
 enforcement = "prose"
 kind = "defect"
+security = true
 inspectable = true
 # High as the lowest severity: without a record nobody can clear up who gave somebody rights or
 # money. Code that has a record gets no finding.

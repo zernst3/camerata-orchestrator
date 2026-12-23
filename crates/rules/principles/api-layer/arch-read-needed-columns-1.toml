@@ -1,0 +1,90 @@
+id = "ARCH-READ-NEEDED-COLUMNS-1"
+version = 1
+title = "A query for a list leaves out large columns that nobody reads"
+domain = "api-layer"
+layer = "universal"
+enforcement = "structured"
+kind = "defect"
+inspectable = true
+max_severity = "medium"
+default = true
+verification = "grounded"
+qualifies = "Applies to queries that bring many rows for a page, a request or a job that runs often. The fault is a large column, such as a file, a long text, a big JSON value or a vector, that comes with every row while the code that gets the rows never reads it. The type of the column and the use of the rows have to be visible. All columns of a table with small columns, one record and a column that is used later are not a fault. Fields that their receiver should not see belong to ARCH-RESPONSE-FIELD-PROJECTION-1, a growing list with no limit to ARCH-BOUNDED-LIST-READS-1 and work on the rows that the database should do to ARCH-FILTER-IN-DATABASE-1 where that rule is in your list. Coverage is by review of the code; there is no mechanical check."
+
+[[sources]]
+url = "https://docs.djangoproject.com/en/6.0/topics/db/optimization/"
+title = "Django documentation: Database access optimization: defer() and only() help most when they avoid loading a lot of text data, and hurt when the field is needed after all"
+
+[[sources]]
+url = "https://www.postgresql.org/docs/current/storage-toast.html"
+title = "PostgreSQL documentation: TOAST: large values are stored apart and are read only when they are selected"
+
+[[sources]]
+url = "https://www.prisma.io/docs/orm/prisma-client/queries/select-fields"
+title = "Prisma documentation: Select fields: without select, include or omit a query returns all scalar fields"
+
+[[sources]]
+url = "https://docs.sqlalchemy.org/en/20/orm/queryguide/columns.html"
+title = "SQLAlchemy 2.0 documentation: Column Loading Options: load_only(), defer() and deferred columns"
+
+[[sources]]
+url = "https://orm.drizzle.team/docs/select"
+title = "Drizzle ORM documentation: Select: a partial select names the columns to load"
+
+[[sources]]
+url = "https://docs.sqlalchemy.org/en/20/orm/extensions/asyncio.html"
+title = "SQLAlchemy 2.0 documentation: Asynchronous I/O: loading a column or a relationship on access fails under AsyncSession"
+
+[decision]
+question = "Do queries for a list load large columns that the code never reads?"
+default = "lists-load-no-unread-large-column"
+why = "The database reads a large value from a separate place and sends it over the network for every row. With fifty rows and a file or a long text in each, a page that shows only titles waits for megabytes that nobody sees, and the more people write, the longer it waits."
+
+[[option]]
+id = "lists-load-no-unread-large-column"
+label = "A query for a list loads no large column that the code never reads"
+directive = "A query that brings many rows leaves out a large column that nothing reads. The fault is a query for a list, on a page, in a request or in a job that runs often, that loads a large column with every row while all code that gets the rows reads only the others: a file or a picture kept in the table (`Bytes`, `bytea`, `BinaryField`, base64 text), a long text such as the body of an article, the text of a document or a transcript, a big JSON value such as a stored answer of another service or the state of an editor, or a vector such as `embedding`. Typical forms are `prisma.document.findMany({ take: 20 })`, `supabase.from('documents').select('*').limit(20)`, `Article.objects.all()[:20]` and `SELECT * ... LIMIT 20`. Name the query, the column and the code that uses the rows. It is medium when the column holds files, pictures or vectors, or whole documents on a page that is opened often, and low otherwise. One table is one problem, also when several lists load the column. These are correct and not a fault: all columns of a table whose columns are all small, such as names, numbers, dates, states, addresses, a short description or a small JSON value with settings; one record, or the few rows of one parent; a column that the code reads later in the same work, also for a short extract, a search or a count of words; a function for several callers of which one reads the column; `select`, `omit`, `defer()`, `only()`, `values()`, `load_only()`, a deferred column in the model or a view without the column; a file that is stored elsewhere, so that the column holds only its address; an export, a backup, a copy or a migration that passes whole rows on; a list with about ten rows at most by its nature. A list of columns is no duty where nothing large is loaded. When the type or the usual size of the column, or the code that uses the rows, can't be seen, the answer is \"not determined\" and no fault is asserted. A query whose rows carry a field that their receiver should not see belongs to ARCH-RESPONSE-FIELD-PROJECTION-1 alone. A list that ARCH-BOUNDED-LIST-READS-1 reports for its missing limit belongs there alone, while a collection that stays small and needs no limit is judged here. Rows that are loaded in order to filter, sort or add them up in the code belong to ARCH-FILTER-IN-DATABASE-1 alone where that rule is in your list, and what counts here is only the width of the rows that the code really needs."
+remediation = """
+Leave the large column out of the query at <path>. With Prisma that is a `select` or, in current versions, `omit: { content: true }`,
+with Supabase the names of the columns in `select('id, title, created_at')`, with Drizzle an object in
+`select({ ... })`, with Django `defer('content')`, with SQLAlchemy `.options(defer(Document.content))` or `load_only(...)`.
+
+Look for every place that uses the rows before you release: a template, a serializer, a type or a function
+further on. In Django, and in SQLAlchemy while a normal session is open, code that still reads the column gets it
+with one more query for each row, which is slower than before. With SQLAlchemy's `AsyncSession`, or after the
+session is closed, it raises an error, so take the field out of the response model of the list too. In the other
+libraries the field is missing. Load the column where one record is
+shown. If the rows are sent to a mobile app or to customers through an API, they may use the field: leave it in
+there, or bring out a new version first. Look also for a detail page or a form that takes its data from
+the list, because the text is missing there now.
+
+Verify on a copy with realistic data: compare the size of the answer and the time of the query before and after,
+and open every page that shows these rows.
+"""
+effort = "low"
+why = "The list stays fast when the texts and files in the table grow."
+
+[[option]]
+id = "lists-load-large-columns-nobody-reads"
+violates = true
+label = "A query for a list loads a file, a long text or another large column that the code never reads"
+directive = "A query brings many rows with a large column, and all code that gets the rows reads only the small ones."
+remediation = """
+Leave the large column out of the query at <path>. With Prisma that is a `select` or, in current versions, `omit: { content: true }`,
+with Supabase the names of the columns in `select('id, title, created_at')`, with Drizzle an object in
+`select({ ... })`, with Django `defer('content')`, with SQLAlchemy `.options(defer(Document.content))` or `load_only(...)`.
+
+Look for every place that uses the rows before you release: a template, a serializer, a type or a function
+further on. In Django, and in SQLAlchemy while a normal session is open, code that still reads the column gets it
+with one more query for each row, which is slower than before. With SQLAlchemy's `AsyncSession`, or after the
+session is closed, it raises an error, so take the field out of the response model of the list too. In the other
+libraries the field is missing. Load the column where one record is
+shown. If the rows are sent to a mobile app or to customers through an API, they may use the field: leave it in
+there, or bring out a new version first. Look also for a detail page or a form that takes its data from
+the list, because the text is missing there now.
+
+Verify on a copy with realistic data: compare the size of the answer and the time of the query before and after,
+and open every page that shows these rows.
+"""
+effort = "low"
+why = "The page waits for data that nobody sees, and the more people write, the longer it waits. With many visitors the same data fills the memory of the server and the connection to the database."

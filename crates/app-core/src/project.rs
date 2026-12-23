@@ -18,6 +18,7 @@ use serde::{Deserialize, Serialize};
 
 use camerata_checks::vcs_action::ProcessRuleConfig;
 use camerata_fleet::tier::TierMap;
+use camerata_rules::rule_names::is_integration_gate_id;
 
 /// [`L3ReviewConfig`], [`StallThresholds`], and [`StepModels`] (plus the constants/serde-
 /// default functions their `Default`/serde impls require: [`DEFAULT_MODEL`],
@@ -195,10 +196,6 @@ fn inherit_baselines(incoming: &mut [RuleSelection], existing: &[RuleSelection])
     }
 }
 
-/// The prefix of the ids that switch on the gate between the parts of a system. Its checks kept
-/// their own names when the rules about the same faults were merged into others.
-pub const INTEGRATION_GATE_PREFIX: &str = "INTEGRATION-";
-
 /// Turn each choice of a rule that was merged since into the rule that covers it now. The option
 /// chosen and the text accepted belonged to the old rule, so they go; the rule runs wherever one of
 /// the rules it replaces ran (no repo named means every repo).
@@ -255,7 +252,7 @@ fn base_rules_with_current_ids(
 ) -> (Vec<RuleSelection>, Vec<RuleSelection>) {
     for sel in selections
         .iter()
-        .filter(|s| s.rule_id.starts_with(INTEGRATION_GATE_PREFIX))
+        .filter(|s| is_integration_gate_id(&s.rule_id))
     {
         match cross_repo.iter_mut().find(|s| s.rule_id == sel.rule_id) {
             Some(first) => add_repos(first, sel.repos.clone()),
@@ -318,7 +315,7 @@ impl ProjectRuleset {
     pub fn integration_gate_rules(&self) -> Vec<String> {
         let mut out: Vec<String> = Vec::new();
         for sel in self.selections.iter().chain(&self.cross_repo) {
-            if sel.rule_id.starts_with(INTEGRATION_GATE_PREFIX) && !out.contains(&sel.rule_id) {
+            if is_integration_gate_id(&sel.rule_id) && !out.contains(&sel.rule_id) {
                 out.push(sel.rule_id.clone());
             }
         }

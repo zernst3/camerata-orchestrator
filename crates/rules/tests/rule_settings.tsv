@@ -1,447 +1,497 @@
-rule	kind	offered	min	max	deviation ceiling	options (* default, ! marked fault)
-AGENTIC-NO-TEST-TAMPER-1	default_with_exceptions	yes	-	-	-	*escalate-before-modifying-or-deleting-an-existin !allow-modifying-tests-within-the-same-change-when-justified !no-restriction-on-test-edits
-AI-APP-NO-BROWSER-PROVIDER-CALLS-1	defect	yes	high	critical	-	*model-calls-go-through-the-apps-server !browser-calls-the-model-provider
-ARCH-API-DTOS-1	decision_with_floor	yes	-	-	-	api-request-and-response-types-are-dtos-never-do endpoints-return-domain-types-directly-in-the-re the-project-uses-a-single-shared-model-type-acro !a-request-body-is-written-into-the-record-unfiltered
-ARCH-API-VERSIONING-1	decision	yes	-	-	-	api-versions-live-in-the-url-prefix-changes-within-a-version-are-additive-only the-api-version-is-selected-by-a-request-header the-api-version-is-selected-by-a-query-parameter clients-pin-to-a-release-date-via-a-version-header-date-pinned-versioning the-api-has-no-version-segment-at-all-and-evolves-in-place the-api-exposes-multiple-representations-of-each
-ARCH-APP-DATABASE-AGREE-1	defect	yes	-	high	-	*queries-match-the-schema !queries-name-what-the-schema-lacks
-ARCH-APP-SERVER-AGREE-1	defect	yes	-	high	-	every-own-api-call-matches-its-route !call-without-a-matching-route-method-or-field
-ARCH-ATOMIC-UPDATE-1	defect	yes	medium	high	-	*shared-values-change-in-one-step !shared-values-are-read-then-written-separately
-ARCH-BOUNDARY-VALIDATION-1	defect	yes	-	-	-	*validate-every-request-at-the-boundary every-layer-controller-service-repository-re-val !no-validation-step-runs-at-the-controller-bounda
-ARCH-BOUNDED-LIST-READS-1	defect	yes	medium	medium	-	*list-reads-are-bounded-by-a-limit-or-page !list-reads-return-the-whole-collection
-ARCH-CURRENCY-CONSISTENCY-1	defect	yes	-	-	-	*single-consistent-denomination-end-to-end !assume-uniform-minor-unit-and-single-currency-throughout
-ARCH-CURSOR-PAGINATION-1	decision	yes	-	-	-	list-endpoints-paginate-by-cursor-not-by-offset list-endpoints-paginate-by-offset-page-n-page-size-k list-endpoints-return-the-full-result-set-in-a-s list-endpoints-expose-both-cursor-and-offset-pagination-shapes
-ARCH-DB-CONNECTION-REUSE-1	default_with_exceptions	yes	medium	high	-	*connections-come-from-one-limited-pool !connections-are-opened-per-request
-ARCH-DEAD-CODE-1	defect	yes	-	low	-	*every-source-file-is-reachable !unreachable-files-are-kept
-ARCH-DESTRUCTIVE-MIGRATION-1	default_with_exceptions	yes	medium	high	-	*data-is-kept-or-moved-first !changes-throw-data-away
-ARCH-EXACT-DECIMALS-1	defect	yes	-	-	-	*monetary-and-quantity-values-use-exact-decimal-types-in-code-never-floats !monetary-and-quantity-values-are-represented-in monetary-values-are-represented-in-code-as-integ !monetary-and-quantity-values-are-represented-as
-ARCH-EXPAND-CONTRACT-1	decision	yes	-	-	-	*expand-then-contract-for-breaking-schema-changes breaking-schema-changes-drop-rename-not-null-add
-ARCH-EXPLICIT-TX-1	default_with_exceptions	yes	-	-	high	*services-own-the-transaction-lifecycle-repositories-receive-the-handle the-transaction-handle-is-held-in-thread-local-o transactions-are-opened-by-framework-level-annot !each-repository-call-opens-and-commits-its-own-s
-ARCH-EXTERNAL-EFFECT-RECORDED-1	defect	yes	medium	high	-	*the-intent-is-saved-before-the-call !the-only-record-comes-after-the-call
-ARCH-FAILED-CALL-HANDLED-1	defect	yes	-	high	-	*every-failed-call-is-noticed !failed-calls-go-unnoticed
-ARCH-FETCH-THEN-AUTHORIZE-1	defect	yes	-	-	-	*fetch-then-authorize checks-in-business-logic !request-only-authz
-ARCH-HOT-READ-CACHE-1	defect	yes	-	-	-	*hot-reads-sit-behind-a-ttl-cache-with-explicit-write-side-invalidation hot-reads-run-directly-against-the-database-with hot-reads-sit-behind-a-ttl-cache-with-no-write-s hot-reads-sit-behind-a-cache-with-explicit-write !changing-data-is-cached-with-nothing-that-renews-it
-ARCH-IAC-1	defect	yes	-	-	-	*infrastructure-as-code-per-environment-isolation !infrastructure-is-provisioned-manually-through-a !secrets-committed-directly-into-iac-source-files
-ARCH-IDEMPOTENCY-KEYS-1	defect	yes	-	-	-	*non-get-writes-that-trigger-external-side-effects-require-an-idempotency-key !the-api-accepts-retries-without-any-idempotency the-api-deduplicates-requests-by-inspecting-natu !the-api-does-no-server-side-deduplication-at-all
-ARCH-INSTANCE-STATE-1	defect	yes	medium	high	-	*lasting-state-lives-in-a-shared-place !lasting-state-lives-in-one-instance
-ARCH-JOB-SAFE-RERUN-1	defect	yes	medium	high	-	*a-second-run-finds-nothing-left-to-do !a-second-run-repeats-the-work
-ARCH-MESSAGE-BOTH-ENDS-1	defect	yes	low	medium	-	*every-name-has-a-sender-and-a-handler !a-name-has-only-one-end
-ARCH-MIDDLEWARE-FIRST-1	default_with_exceptions	yes	-	medium	-	*if-a-cross-cutting-concern-can-be-expressed-as-middleware-it-must-be !cross-cutting-concerns-are-inlined-in-each-handl cross-cutting-concerns-are-extracted-into-helper middleware-is-used-only-for-universally-recogniz
-ARCH-MONOLITH-FIRST-1	decision	yes	-	-	-	monolith-first broker-up-front services-from-start
-ARCH-MULTI-WRITE-ATOMIC-1	default_with_exceptions	yes	medium	high	-	*related-writes-succeed-or-fail-together !related-writes-are-saved-in-separate-calls
-ARCH-NAMING-ONE-CONCEPT-1	defect	yes	-	low	-	*one-concept-has-one-name !the-same-helper-exists-under-several-names
-ARCH-NO-BLOCKING-IN-ASYNC-1	default_with_exceptions	yes	-	medium	-	*request-code-never-holds-a-shared-thread !blocking-work-on-a-shared-thread
-ARCH-NO-CROSS-BOUNDARY-IMPORTS-1	default_with_exceptions	yes	-	-	-	*modules-import-only-across-declared-allowed-boundaries modules-may-import-any-other-module !imports-break-a-declared-boundary
-ARCH-NO-LEAKY-ERROR-DETAILS-1	defect	yes	-	-	-	*sanitize-error-content-regardless-of-envelope-shape !forward-raw-exception-message-gated-by-environment-check !forward-raw-exception-message-unconditionally
-ARCH-NO-PAN-STORAGE-1	defect	yes	high	-	-	*never-touch-raw-card-data-tokenize-at-the-provider !accept-raw-card-data-server-side-and-pass-through
-ARCH-NO-SECRETS-IN-URL-1	default_with_exceptions	yes	-	-	-	*body-or-headers-and-forms-post !rely-on-client-js-to-intercept-the-submit !allow-secrets-in-url-for-convenience
-ARCH-NO-STORE-SENSITIVE-RESPONSES-1	defect	yes	-	high	-	*explicit-no-store-on-token-and-pii-responses !no-explicit-caching-header-rely-on-framework-default
-ARCH-OBSERVABILITY-CORRELATION-ID-1	decision_with_floor	yes	-	low	-	*one-id-generated-at-the-edge-and-threaded-through correlate-after-the-fact-by-timestamp-and-content !the-request-id-is-lost-on-the-way
-ARCH-OBSERVABILITY-LOG-CONSISTENCY-1	defect	yes	-	low	-	*one-logger-for-the-whole-repo !allow-mixed-logging-styles
-ARCH-OBSERVABILITY-SILENT-FAILURE-1	defect	yes	-	low	-	*log-or-justify-every-caught-error !allow-silent-discards
-ARCH-ONE-IMPORT-PATH-1	default_with_exceptions	yes	-	low	-	*one-import-home-per-symbol !a-symbol-is-imported-from-both-its-barrel-and-its-defining-file
-ARCH-OPTIONAL-SERVICE-FAILURE-1	default_with_exceptions	yes	low	medium	-	*optional-work-fails-on-its-own !optional-work-can-stop-the-action
-ARCH-OUTBOUND-TIMEOUT-1	default_with_exceptions	yes	low	medium	-	*each-outside-call-ends-on-time !outside-calls-can-wait-forever
-ARCH-PARALLEL-INDEPENDENT-1	default_with_exceptions	yes	-	medium	-	*independent-concurrent-calls-in-any-code-path-run-in-parallel-not-sequentially !independent-concurrent-calls-in-any-code-path-ar
-ARCH-PAYMENT-RECONCILIATION-1	defect	yes	-	-	-	*webhook-or-scheduled-reconciliation !trust-the-synchronous-response-as-final
-ARCH-REFUND-AUTHORIZATION-1	defect	yes	-	-	-	*scoped-authorization-and-amount-bound !role-permission-check-only-no-amount-bound
-ARCH-REPO-PER-AGGREGATE-1	decision_with_floor	yes	-	low	-	*one-repository-abstraction-per-aggregate-declared-in-the-domain-layer the-domain-layer-declares-a-single-generic-repos the-domain-layer-declares-one-repository-abstrac the-domain-layer-declares-no-repository-abstract cqrs-read-model-queries-bypass-the-aggregate-rep !the-same-query-stands-in-several-repositories
-ARCH-REPO-RETURNS-DOMAIN-1	default_with_exceptions	yes	-	medium	-	*repositories-return-domain-types-never-persistence-representations !repository-methods-return-the-persistence-librar repository-methods-return-a-thin-wrapper-over-th repository-methods-return-persistence-types-from
-ARCH-RESOURCE-LIFECYCLE-1	defect	yes	-	-	-	*the-app-owns-its-subprocess-and-temp-artifact-lifecycle !subprocess-and-temp-lifecycle-are-left-implicit
-ARCH-RESPONSE-FIELD-PROJECTION-1	defect	yes	-	-	-	*explicit-allowlist-projection-not-default-serialize-all !default-serialize-whole-model-rely-on-client-to-not-use-extra-fields !strip-sensitive-fields-client-side-after-hydration
-ARCH-RETRY-BOUNDED-1	default_with_exceptions	yes	low	medium	-	*retries-end-and-wait-longer !retries-never-end-or-never-wait
-ARCH-SERVER-AUTHZ-1	defect	yes	-	-	-	*authorization-on-the-server-ui-renders-permission-hints !the-ui-inspects-raw-permission-codes-or-role-mem
-ARCH-SERVER-COMPUTED-AMOUNT-1	defect	yes	high	-	-	*recompute-amount-server-side-from-authoritative-records !trust-client-supplied-amount-with-display-validation-only
-ARCH-SERVER-ENFORCED-RULES-1	defect	yes	medium	high	-	*rules-are-checked-on-the-server !rules-only-on-the-screen
-ARCH-SERVICE-DI-1	decision_with_floor	yes	-	low	-	*inject-abstractions import-a-shared-module !construct-concretes-inline global-service-locator
-ARCH-SHARED-CONSTANT-1	defect	yes	-	low	-	*domain-literals-have-one-exported-home !domain-literals-are-repeated-as-bare-values
-ARCH-SINGLE-SOURCE-LOGIC-1	defect	yes	-	high	-	*each-decision-is-implemented-once !the-same-decision-is-written-in-several-places
-ARCH-SLOW-WORK-OUT-OF-REQUEST-1	default_with_exceptions	yes	-	medium	-	*slow-work-runs-outside-the-request !slow-work-runs-before-the-answer
-ARCH-STATUS-TRANSITION-1	default_with_exceptions	yes	low	high	-	*status-changes-follow-listed-steps !any-status-can-be-set-from-any-other
-ARCH-STRICT-LAYERING-1	default_with_exceptions	yes	-	-	high	*strict-layering-services-orchestrate-repositories-own-data-access controllers-services-and-repositories-are-not-se !has-layers-and-goes-around-them vertical-slice-architecture-organize-by-feature
-ARCH-STRUCTURED-ERRORS-1	default_with_exceptions	yes	-	-	high	*error-responses-use-a-structured-envelope-with-stable-machine-readable-codes !error-responses-are-plain-strings-or-contain-onl !error-responses-use-only-the-http-status-code-wi !each-endpoint-defines-its-own-custom-error-respo rfc9457-problem-details
-ARCH-TOKEN-REFRESH-ROTATION-1	defect	yes	-	-	-	*short-access-token-rotating-refresh-with-reuse-detection !single-long-lived-access-token-as-the-session !non-rotating-refresh-token-reused-indefinitely
-ARCH-TRIGGER-ENV-1	decision_with_floor	yes	-	medium	-	*git-ref-environment-immutable-prod-tags manual-environment-selection trunk-based-with-feature-flags !an-exact-version-tag-is-moved-or-used-again
-ARCH-TRUNK-SYNC-1	decision_with_floor	yes	-	medium	-	*one-merge-commit-after-the-release-ships continuous-cherry-pick trunk-only-no-release-branch fix-trunk-first-cherry-pick-to-release !release-fixes-stay-on-the-release-branch
-ARCH-TYPED-PATH-PARAMS-1	decision_with_floor	yes	-	medium	-	*typed-extraction parse-in-handler !raw-strings-throughout
-ARCH-UTC-TIMESTAMPS-1	decision_with_floor	yes	-	-	-	*domain-timestamps-are-anchored-to-utc the-domain-holds-timestamps-as-offset-bearing-va !the-domain-holds-timestamps-as-naive-timezone-le the-domain-holds-timestamps-as-raw-integers-epoc
-ARCH-WEBHOOK-EVENT-DEDUP-1	default_with_exceptions	yes	-	-	-	*dedupe-by-provider-event-id-before-applying-effect !apply-the-effect-unconditionally-on-every-delivery !non-atomic-check-then-insert-dedup
-ARCH-WEBHOOK-SIGNATURE-VERIFICATION-1	defect	yes	high	-	-	*verify-signature-before-processing !trust-any-request-shaped-like-a-provider-event
-ARCH-WORKFLOW-ONE-PATH-1	decision_with_floor	yes	-	-	-	*workflows-live-in-functions-that-handlers-call logic-in-the-handlers logic-with-the-data !code-goes-around-the-workflow
-CICD-BUILD-PROVENANCE-1	decision	opt-in	-	-	-	signed-provenance-attestation-on-every-published-artifact publish-artifacts-with-no-provenance-attestation
-CICD-CODEQL-SECURITY-SCAN-1	decision	opt-in	-	-	-	codeql-public-free codeql-ghas-paid
-CICD-DEPENDENCY-AUDIT-1	decision	opt-in	-	-	-	dep-audit-weekly-ci dep-audit-per-pr dep-audit-every-pass dep-audit-manual
-CICD-LEAST-PRIVILEGE-TOKEN-1	defect	yes	-	-	-	*explicit-least-privilege-permissions-per-workflow !no-explicit-permissions-block-inherit-platform-default
-CICD-NO-SECRET-LOGGING-1	default_with_exceptions	yes	-	-	-	*no-env-dumps-explicit-masking-no-debug-tracing-around-secrets !env-dumps-for-debugging-no-masking-no-trace-discipline !rely-on-automatic-platform-redaction-only
-CICD-NO-SECRETS-ON-FORK-PR-1	defect	yes	-	-	-	*never-combine-fork-checkout-with-secrets-on-pull-request-target !pull-request-target-checks-out-and-executes-fork-head-with-secrets
-CICD-PIN-THIRD-PARTY-ACTIONS-1	defect	yes	-	-	-	*pin-third-party-actions-to-full-commit-sha !reference-actions-by-mutable-tag-or-branch
-CICD-PRIVILEGED-DEPLOY-GATE-1	decision_with_floor	yes	-	-	-	*protected-environment-with-required-reviewers production-jobs-run-by-themselves-after-their-checks !privileged-job-runs-unconditionally-on-its-trigger
-CICD-SECRETS-VIA-SECRETS-STORE-1	defect	yes	-	-	-	*secrets-store-reference-scoped-to-needing-jobs !secret-literal-in-workflow-yaml !secrets-store-reference-but-unscoped-workflow-wide
-CICD-SEMGREP-SECURITY-SCAN-1	decision	opt-in	-	-	-	semgrep-community-edition semgrep-appsec-platform-pro
-CSHARP-ASPNETCORE-ASYNC-ACTIONS-1	default_with_exceptions	yes	-	-	-	*async-task-actions !sync-actions-blocking sync-actions-no-async-dependencies !async-void-handlers
-CSHARP-ASPNETCORE-AUTHORIZE-ATTRIBUTE-1	default_with_exceptions	yes	-	-	-	*authorize-at-controller-or-group-level !authorize-per-action global-authorize-filter
-CSHARP-ASPNETCORE-CORS-EXPLICIT-1	default_with_exceptions	yes	-	-	-	*explicit-named-origins !allow-any-origin no-cors-configured
-CSHARP-ASPNETCORE-MIDDLEWARE-ORDERING-1	defect	yes	-	-	-	*canonical-middleware-order !ad-hoc-middleware-order
-CSHARP-ASPNETCORE-MINIMAL-API-VS-CONTROLLERS-1	decision	yes	-	-	-	minimal-apis-throughout mvc-controllers-throughout mixed-minimal-and-controller
-CSHARP-ASPNETCORE-MODEL-VALIDATION-1	default_with_exceptions	yes	-	-	-	*apicontroller-auto-400 !manual-modelstate-guards !no-model-validation
-CSHARP-ASPNETCORE-OPTIONS-PATTERN-1	default_with_exceptions	yes	-	-	-	*options-pattern-ioptionst !raw-iconfiguration-injection !hardcoded-fallbacks
-CSHARP-ASPNETCORE-THIN-CONTROLLERS-1	default_with_exceptions	yes	-	-	high	*thin-controllers-service-layer !fat-controllers-inline-logic no-repository-over-ef-core
-CSHARP-DEPENDENCY-INJECTION-CONSTRUCTOR-1	default_with_exceptions	yes	-	-	high	*constructor-injection !property-injection !service-locator
-CSHARP-EFCORE-ASNOTRACKING-1	default_with_exceptions	yes	-	-	-	*asnotracking-for-read-only global-asnotracking-default !always-track
-CSHARP-EFCORE-DBCONTEXT-SCOPED-1	default_with_exceptions	yes	-	-	-	*scoped-per-request !singleton-dbcontext !transient-dbcontext
-CSHARP-EFCORE-EXPLICIT-TRANSACTIONS-1	default_with_exceptions	yes	-	-	high	*explicit-transaction-for-multi-write single-saveschanges-restructure !multiple-saveschanges-no-transaction
-CSHARP-EFCORE-MIGRATIONS-CHECKED-IN-1	default_with_exceptions	yes	-	-	-	*migrations-in-source-control migrate-on-startup !ensure-created-no-migrations
-CSHARP-EFCORE-NO-LAZY-LOADING-1	defect	yes	-	-	-	*lazy-loading-disabled !lazy-loading-enabled-proxies !lazy-loading-enabled-interfaces
-CSHARP-EFCORE-NO-NPLUS1-1	default_with_exceptions	yes	-	-	-	*eager-load-or-project !lazy-loading-via-proxies explicit-loading-via-context-entry-entity-collection-reference-load
-CSHARP-EFCORE-PARAMETERIZED-LINQ-1	default_with_exceptions	yes	-	-	-	*linq-parameters-and-interpolated-sql sqlparameter-explicit !string-concatenation-raw-sql
-CSHARP-IDISPOSABLE-USING-1	default_with_exceptions	yes	-	-	-	*using-declarations using-statements !manual-dispose
-CSHARP-IENUMERABLE-COLLECTIONS-1	decision	yes	-	-	-	*return-abstract-collections return-list-array return-concrete-with-defensive-copy
-CSHARP-NO-HARDCODED-SECRETS-1	defect	yes	-	-	-	*external-config !hardcoded-in-comments !hardcoded-in-source
-CSHARP-NO-SWALLOWED-EXCEPTIONS-1	defect	yes	-	-	-	*catch-specific-log-or-rethrow !swallow-broad-exceptions !catch-all-ignore
-CSHARP-NULLABLE-REFERENCE-TYPES-1	default_with_exceptions	yes	-	-	-	*nullable-ref-types-enabled !nullable-ref-types-disabled !partial-nrt
-CSHARP-RECORDS-IMMUTABILITY-1	decision	yes	-	-	-	*records-and-immutable-classes mutable-classes-everywhere immutable-with-manual-copy
-CSHARP-SMALL-FOCUSED-INTERFACES-1	decision	yes	-	-	-	*small-focused-interfaces fat-interfaces default-method-stubs
-CSHARP-SQL-PARAMETERIZED-1	defect	yes	-	-	-	*parameterized-queries !string-concatenation-with-escaping
-CSHARP-TESTING-AAA-STRUCTURE-1	default_with_exceptions	yes	-	-	-	*aaa-one-act-one-assert !multi-act-per-test !logic-in-test
-CSHARP-TESTING-DETERMINISTIC-NO-FLAKY-1	default_with_exceptions	yes	-	-	-	*deterministic-by-design !sleep-based-timing !shared-static-state
-CSHARP-TESTING-INTEGRATION-WEBAPPLICATIONFACTORY-1	default_with_exceptions	yes	-	-	-	*webapplicationfactory-in-process !external-http-integration-tests !no-integration-tests
-CSHARP-TESTING-MOCK-AT-BOUNDARY-1	decision	yes	-	-	-	*mock-at-infrastructure-boundary mock-concrete-classes no-mocks-integration-style
-CSHARP-TESTING-NAMING-METHOD-SCENARIO-RESULT-1	default_with_exceptions	yes	-	-	-	*method-scenario-result given-when-then !no-convention
-CSHARP-TESTING-SEPARATE-UNIT-PROJECT-1	decision	yes	-	-	-	*separate-test-projects single-test-project-with-categories
-CSHARP-TESTING-XUNIT-CONSTRUCTOR-ISOLATION-1	default_with_exceptions	yes	-	-	-	*constructor-dispose-then-fixture !shared-constructor-setup !nunit-msstyle-setup-teardown
-FIREBASE-ADMIN-CLAIMS-1	defect	yes	high	high	-	*roles-come-from-claims-or-documents-no-client-can-write !a-role-is-stored-where-its-holder-can-write-it
-FIREBASE-ADMIN-SDK-CLIENT-1	defect	yes	high	high	-	*admin-sdk-stays-in-server-code !admin-sdk-imported-by-browser-code
-FIREBASE-APP-CHECK-1	default_with_exceptions	yes	-	low	-	*app-check-protects-the-backends-that-matter !no-app-check-anywhere
-FIREBASE-FUNCTIONS-AUTH-1	defect	yes	medium	high	-	*functions-verify-the-caller-before-privileged-work !functions-act-for-unverified-callers
-FIREBASE-RTDB-RULES-OPEN-1	defect	yes	medium	critical	-	*no-realtime-database-node-is-unconditionally-readable-or-writable !a-realtime-database-node-is-open
-FIREBASE-RULES-AUTH-ONLY-1	defect	yes	medium	high	-	*signed-in-is-not-the-only-condition-on-private-data !any-signed-in-user-reaches-private-data
-FIREBASE-RULES-FIELD-VALIDATION-1	defect	yes	-	high	-	*write-rules-constrain-fields-and-types !write-rules-accept-any-fields
-FIREBASE-RULES-OPEN-1	defect	yes	medium	critical	-	*no-unconditional-grant-on-private-data !unconditional-grant-on-user-data
-FIREBASE-RULES-OWNERSHIP-1	defect	yes	medium	high	-	*owner-compared-to-the-stored-document-on-update !ownership-taken-from-the-incoming-document
-FIREBASE-RULES-RECURSIVE-WILDCARD-1	defect	yes	medium	critical	-	*broad-wildcard-grants-do-not-override-narrower-rules !a-broad-wildcard-grant-overrides-the-narrower-rules
-FIREBASE-RULES-TEST-MODE-1	defect	yes	medium	critical	-	*no-test-mode-scaffold-in-deployed-rules !test-mode-scaffold-deployed
-FIREBASE-RULES-TESTS-1	defect	yes	-	low	-	*security-rules-have-unit-tests !security-rules-are-untested
-FIREBASE-STORAGE-RULES-OPEN-1	defect	yes	medium	critical	-	*private-files-are-readable-only-by-authorized-users !private-files-are-publicly-readable-or-writable
-GO-ACCEPT-INTERFACES-RETURN-STRUCTS-1	decision	yes	-	-	-	*accept-interfaces-return-structs return-interfaces
-GO-CONTEXT-PROPAGATION-1	defect	yes	-	-	-	*context-propagation !context-optional background-context-in-services
-GO-ERROR-WRAPPING-WITH-FMT-W-1	decision	yes	-	-	-	*wrap-with-fmt-w stringify-with-fmt-v
-GO-ERRORS-MUST-BE-CHECKED-1	default_with_exceptions	yes	-	-	-	*check-every-error !ignore-low-consequence-errors
-GO-GORM-CONTEXT-QUERIES-1	defect	yes	-	-	-	*context-all-queries !no-context-in-queries !context-sometimes
-GO-GORM-MIGRATIONS-MANAGED-1	default_with_exceptions	yes	-	-	-	*migrations-all-changes !manual-sql-alters !autoversion-only
-GO-GORM-NO-N-PLUS-ONE-1	default_with_exceptions	yes	-	-	-	*preload-join-one-query !lazy-loading-in-loop manual-join-in-app
-GO-GORM-PARAMETERIZED-QUERIES-1	default_with_exceptions	yes	-	-	-	*parameterized-queries !string-interpolation builder-no-raw-sql
-GO-GORM-TRANSACTIONS-MULTI-WRITE-1	default_with_exceptions	yes	-	-	high	*transactions-multi-write !no-transactions transaction-one-per-request
-GO-GOROUTINE-LEAKS-DEFER-CLEANUP-1	decision	yes	-	-	-	*defer-cleanup-and-context-cancellation explicit-cleanup-at-end
-GO-GRPC-CONTEXT-DEADLINES-1	default_with_exceptions	yes	-	-	-	*propagate-respect-deadlines !background-context-in-services !ignore-deadlines
-GO-GRPC-INTERCEPTORS-AUTH-LOGGING-1	defect	yes	-	-	-	*interceptors-cross-cutting !per-handler-inline !hybrid-interceptor-handler
-GO-GRPC-PROTO-GENERATED-IMMUTABLE-1	decision	yes	-	-	-	*proto-generated-immutable hand-edited-generated mixed-proto-and-hand-code
-GO-GRPC-STATUS-CODES-CORRECT-1	defect	yes	-	-	high	*status-codes-semantically-correct !status-all-internal !status-inconsistent
-GO-GRPC-STREAMING-CLEANUP-1	defect	yes	-	-	-	*streaming-context-cleanup !streaming-ignore-context !streaming-close-unchecked
-GO-HANDLER-SERVICE-REPOSITORY-1	default_with_exceptions	yes	-	-	high	*handler-service-repository-layers !logic-in-handlers package-by-domain-not-by-layer
-GO-LOGGING-STRUCTURED-1	defect	yes	-	-	-	*structured-logging !unstructured-printf-logging
-GO-NO-GOROUTINE-GLOBALS-1	defect	yes	-	-	-	*no-goroutine-unsafe-globals !sync-globals-minimally
-GO-PACKAGE-BOUNDARIES-CLEAR-1	defect	yes	-	-	-	*clear-boundaries-internal-packages !minimal-boundary-enforcement
-GO-SMALL-INTERFACES-1	decision	yes	-	-	-	*small-focused-interfaces god-interfaces
-GO-SQL-PARAMETERIZED-1	defect	yes	-	-	-	*bind-parameters-or-query-builder !interpolate-with-escaping
-GO-TESTING-BLACK-BOX-PKG-TEST-1	decision	yes	-	-	-	*black-box-by-default white-box-always
-GO-TESTING-COLOCATED-TEST-FILES-1	decision	yes	-	-	-	*colocated separate-test-directory
-GO-TESTING-DETERMINISTIC-NO-TIME-SLEEP-1	defect	yes	-	-	-	*deterministic-with-testing-helpers !sleep-based-timing
-GO-TESTING-HELPER-T-HELPER-1	defect	yes	-	-	-	*t-helper-always !no-t-helper
-GO-TESTING-INTEGRATION-BUILD-TAGS-1	default_with_exceptions	yes	-	-	-	*integration-build-tag testmain-flag testing-short-skip !no-separation
-GO-TESTING-MOCK-AT-INTERFACE-BOUNDARY-1	decision	yes	-	-	-	*interface-mock-at-injection-point global-variable-swap embed-real-dependency
-GO-TESTING-TABLE-DRIVEN-T-RUN-1	decision	yes	-	-	-	*table-driven-with-t-run one-function-per-case loop-without-subtests
-GO-WEB-GRACEFUL-SHUTDOWN-1	defect	yes	-	-	-	*graceful-shutdown-with-timeout !immediate-termination !shutdown-no-timeout
-GO-WEB-HANDLER-TIMEOUTS-1	default_with_exceptions	yes	-	-	-	*per-route-timeout-explicit-context global-timeout-only !no-timeouts
-GO-WEB-MIDDLEWARE-CROSS-CUTTING-1	default_with_exceptions	yes	-	-	-	*middleware-all-concerns !per-handler-inline decorator-pattern
-GO-WEB-REQUEST-BINDING-VALIDATION-1	default_with_exceptions	yes	-	-	-	*typed-struct-with-validation !raw-map-access string-based-parsing
-GO-WEB-STRUCTURED-ERROR-RESPONSES-1	default_with_exceptions	yes	-	-	high	*structured-error-format status-code-only !ad-hoc-error-format go-rfc9457-problem-details
-IAC-TERRAFORM-ACCESS-LOGGING-1	defect	yes	-	medium	-	*load-balancers-and-data-buckets-log-access !no-access-logs-on-load-balancers-or-data-buckets
-IAC-TERRAFORM-DATABASE-EXPOSURE-1	defect	yes	high	-	-	*databases-reachable-only-from-private-networks !database-has-a-public-address
-IAC-TERRAFORM-DELETION-PROTECTION-1	defect	yes	-	medium	-	*production-databases-protected-from-deletion !production-database-can-be-deleted-in-one-step
-IAC-TERRAFORM-ENCRYPTION-AT-REST-1	defect	yes	medium	high	-	*databases-and-volumes-encrypted-at-rest !database-or-volume-stored-unencrypted
-IAC-TERRAFORM-NETWORK-EXPOSURE-1	defect	yes	medium	-	-	*admin-and-database-ports-restricted-to-known-sources !admin-or-database-ports-open-to-the-internet
-IAC-TERRAFORM-PUBLIC-BUCKET-1	defect	yes	medium	-	-	*buckets-block-public-access !buckets-open-to-the-public
-IAC-TERRAFORM-REMOTE-STATE-1	defect	yes	medium	high	-	*state-in-a-locking-remote-backend !state-stored-locally-or-without-locking
-IAC-TERRAFORM-WILDCARD-IAM-POLICY-1	defect	yes	high	-	-	*policies-name-specific-actions-and-resources !policy-allows-every-action-on-every-resource
-JAVA-EXCEPTION-HANDLING-1	default_with_exceptions	yes	-	-	-	*log-or-rethrow-with-context !silent-catch-and-continue !catch-and-return-sentinel
-JAVA-IMMUTABILITY-FINAL-1	default_with_exceptions	yes	-	-	-	*final-by-default !mutable-by-default sealed-classes
-JAVA-LOGGING-STRUCTURED-1	default_with_exceptions	yes	-	-	-	*structured-logging-framework !system-print-statements !custom-string-concatenation
-JAVA-NO-HARDCODED-SECRETS-1	defect	yes	-	-	-	*environment-or-vault !hardcoded-in-source !hardcoded-in-config-files
-JAVA-OPTIONAL-OVER-NULL-1	default_with_exceptions	yes	-	-	-	*optional-return-types !return-null throw-exception nullness-static-analysis-jspecify-nullaway
-JAVA-PACKAGE-BY-FEATURE-1	decision	yes	-	-	-	package-by-feature package-by-layer no-hierarchy
-JAVA-RESOURCE-MANAGEMENT-1	defect	yes	-	-	-	*try-with-resources-or-finally !explicit-close-method-calls !garbage-collection-finalize
-JAVA-SMALL-INTERFACES-1	default_with_exceptions	yes	-	-	-	*small-focused-interfaces !god-interfaces !no-interfaces
-JAVA-SPRING-CONFIGURATION-PROPERTIES-1	decision	yes	-	-	-	*configuration-properties-for-grouped-config value-injection-only environment-direct
-JAVA-SPRING-CONSTRUCTOR-INJECTION-1	default_with_exceptions	yes	-	-	high	*constructor-injection-final-fields !field-injection-autowired !setter-injection
-JAVA-SPRING-DTO-BOUNDARY-1	default_with_exceptions	yes	-	-	-	*dtos-at-http-boundary !entities-as-api-objects !response-entity-map-inline
-JAVA-SPRING-LAYERED-ARCHITECTURE-1	default_with_exceptions	yes	-	-	high	*strict-layer-hierarchy !controller-accesses-repository-directly !no-formal-layering
-JAVA-SPRING-METHOD-SECURITY-1	default_with_exceptions	yes	-	-	-	*preauthorize-on-service-methods !preauthorize-on-controller-methods !manual-role-check-in-controller url-pattern-authorizehttprequests
-JAVA-SPRING-NO-NPLUS1-FETCH-JOIN-1	default_with_exceptions	yes	-	-	-	*fetch-join-or-entity-graph !eager-globally !lazy-with-open-session-in-view
-JAVA-SPRING-THIN-CONTROLLERS-1	default_with_exceptions	yes	-	-	high	*thin-controllers-delegate-to-service !fat-controllers-inline-logic command-handler-per-request
-JAVA-SPRING-TRANSACTIONAL-SERVICE-LAYER-1	default_with_exceptions	yes	-	-	high	*transactional-on-service transactional-on-repository !transactional-on-controller
-JAVA-SPRING-VALID-REQUEST-VALIDATION-1	decision	yes	-	-	-	*valid-annotation-on-request-body manual-validation-in-controller validation-in-service
-JAVA-SQL-PARAMETERIZED-1	defect	yes	-	-	-	*parameterized-queries !string-concatenation-with-escaping
-JAVA-TESTING-AAA-STRUCTURE-1	decision	yes	-	-	-	*arrange-act-assert given-when-then monolithic-scenario
-JAVA-TESTING-ASSERTIONS-ASSERTJ-1	decision	yes	-	-	-	*assertj-fluent junit-assertions hamcrest
-JAVA-TESTING-DETERMINISTIC-1	defect	yes	-	-	-	*no-sleep-no-clock-no-random !sleep-based-timing !static-shared-state
-JAVA-TESTING-INTEGRATION-TEST-LOCATION-1	decision	yes	-	-	-	*it-suffix-plus-tag separate-source-set
-JAVA-TESTING-MOCK-BOUNDARIES-1	decision	yes	-	-	-	*mock-only-external-boundaries mock-all-collaborators no-mocks-integration-style
-JAVA-TESTING-NAMING-1	decision	yes	-	-	-	*descriptive-snake-or-camel-with-display-name legacy-test-prefix display-name-only
-JAVA-TESTING-UNIT-TEST-LOCATION-1	defect	yes	-	-	-	*mirror-package-in-src-test-java !separate-test-package
-JAVASCRIPT-ANGULAR-AVOID-LOGIC-IN-TEMPLATES-1	decision_with_floor	yes	-	-	-	*templates-are-simple-and-logic-free templates-contain-complex-logic-ternary-operators !template-expression-sends-requests-or-changes-data
-JAVASCRIPT-ANGULAR-DI-CONSTRUCTOR-OR-INJECT-1	decision_with_floor	yes	-	medium	low	*inject-function-as-default services-are-injected-via-constructor-or-inject !services-are-manually-instantiated-with-new-where
-JAVASCRIPT-ANGULAR-LAZY-LOADING-ROUTES-1	decision	yes	-	-	-	*feature-routes-are-lazy-loaded-to-reduce-the-initial-bundle all-routes-are-eagerly-loaded-in-the-main-bundle
-JAVASCRIPT-ANGULAR-NO-DIRECT-DOM-MANIPULATION-1	default_with_exceptions	yes	-	medium	-	*dom-is-not-manipulated-directly-renderer2-and-bin !direct-dom-manipulation-using-documentqueryselec
-JAVASCRIPT-ANGULAR-ONPUSH-CHANGE-DETECTION-1	decision_with_floor	yes	-	medium	-	*components-use-onpush-change-detection-by-default components-use-default-change-detection-for-simpli !onpush-component-changes-a-value-angular-does-not-notice
-JAVASCRIPT-ANGULAR-REACTIVE-FORMS-1	decision	yes	-	-	-	complex-forms-use-reactive-forms-formbuilder-forma all-forms-use-template-driven-two-way-bindings-wi forms-use-signal-forms
-JAVASCRIPT-ANGULAR-ROUTE-GUARDS-1	defect	yes	-	medium	-	*protected-routes-are-guarded-by-canactivate-guards !authorization-is-checked-in-component-oninitonaf
-JAVASCRIPT-ANGULAR-SMART-PRESENTATIONAL-PATTERN-1	decision	yes	-	-	-	*components-follow-the-smart-container-vs-presentational-pattern components-mix-business-logic-state-and-presentat
-JAVASCRIPT-ANGULAR-STANDALONE-COMPONENTS-1	decision	yes	-	-	-	components-are-standalone-with-explicit-dependenc all-components-are-declared-in-ngmodules-with-tran
-JAVASCRIPT-ANGULAR-SUBSCRIPTION-CLEANUP-1	defect	yes	-	-	-	*subscriptions-are-cleaned-up-with-takeuntildestroy !manual-subscribe-calls-are-tracked-and-unsubscrib
-JAVASCRIPT-ANGULAR-TYPED-HTTPCLIENT-1	decision	yes	-	-	-	*http-requests-are-made-through-typed-services components-call-httpclient-directly-for-data-fetc
-JAVASCRIPT-ASYNC-REJECTION-HANDLED-1	defect	yes	medium	high	-	*async-handlers-catch-and-surface-rejections !async-handler-rejections-go-unhandled
-JAVASCRIPT-CONST-DEFAULT-1	decision	yes	-	low	-	*const-is-the-default-binding-let-only-when-the-binding-is-reassigned let-is-used-as-the-default-binding-keyword-for-u
-JAVASCRIPT-EXPRESS-CENTRAL-ERROR-HANDLER-1	default_with_exceptions	yes	-	-	high	*errors-flow-to-one-central-error-handling-middleware each-route-handles-its-own-errors-with-local-try !errors-in-a-route-leave-the-request-without-an-answer
-JAVASCRIPT-EXPRESS-SECURITY-HEADERS-1	defect	yes	-	medium	-	*a-security-headers-middleware-is-mounted-app-wide !protective-response-headers-are-set-ad-hoc-or-le
-JAVASCRIPT-NEST-DTOS-VALIDATION-PIPE-1	default_with_exceptions	yes	-	-	-	*dtos-with-validation-pipe manual-validation-in-controllers !request-values-are-used-without-a-check-that-runs
-JAVASCRIPT-NEST-GUARDS-FOR-AUTH-1	decision_with_floor	yes	-	-	-	*global-guard-with-public-decorator-opt-out guards-for-auth-and-authz auth-logic-in-controllers !a-route-that-is-not-public-has-no-check
-JAVASCRIPT-NEST-INTERCEPTORS-CROSS-CUTTING-1	decision_with_floor	yes	-	-	low	*interceptors-for-cross-cutting cross-cutting-logic-in-controllers !cached-answers-of-one-user-go-to-another
-JAVASCRIPT-NEST-MODULES-PROVIDERS-DI-1	default_with_exceptions	yes	-	medium	medium	*modules-providers-di !manual-service-instantiation
-JAVASCRIPT-NEXT-DUAL-API-1	default_with_exceptions	yes	-	low	-	*two-sanctioned-api-helpers-client-vs-server-only !a-single-isomorphic-api-helper-covers-both-brows !api-calls-are-made-via-raw-fetch-at-each-call-si client-code-calls-its-own-routes-with-nothing-to-add
-JAVASCRIPT-NEXT-ROUTE-PLACEMENT-1	decision_with_floor	yes	-	-	-	*app-router-pages-live-under-the-gated-route-grou pages-live-anywhere-under-app-that-is-convenient !private-pages-are-protected-only-by-a-layout-or-folder
-JAVASCRIPT-NO-VAR-1	default_with_exceptions	yes	-	low	-	*bindings-are-declared-with-const-or-let-var-is-forbidden !var-remains-permitted-alongside-const-and-let-le
-JAVASCRIPT-PUBLIC-ENV-PREFIX-SECRET-1	defect	yes	-	-	-	*public-prefix-reserved-for-non-secret-values !secret-shaped-value-assigned-a-public-prefixed-variable secret-correctly-un-prefixed-but-read-from-client-side-code-anyway
-JAVASCRIPT-REACT-EFFECT-CLEANUP-1	defect	yes	medium	medium	-	*effects-return-a-cleanup-for-what-they-start !effects-start-work-they-never-stop
-JAVASCRIPT-REACT-EXHAUSTIVE-DEPS-1	default_with_exceptions	yes	-	medium	-	*effect-and-memo-dependency-arrays-list-every-reactive-value-the-body-reads !dependency-arrays-are-trimmed-to-control-when-ef
-JAVASCRIPT-REACT-FUNCTION-COMPONENTS-1	decision	yes	-	-	-	components-are-functions-using-hooks-not-classes class-components-are-written-alongside-function
-JAVASCRIPT-REACT-KEYED-LISTS-1	defect	yes	-	medium	-	*rendered-lists-carry-a-stable-key-from-the-data !rendered-lists-use-the-array-index-as-the-key-re
-JAVASCRIPT-REACT-RULES-OF-HOOKS-1	defect	yes	-	-	-	*hooks-are-called-only-at-the-top-level-of-components-or-other-hooks !hooks-may-be-called-conditionally-or-inside-loop
-JAVASCRIPT-REDUX-NO-EFFECTS-IN-REDUCERS-1	defect	yes	-	-	-	*reducers-are-pure-side-effects-live-in-thunks-or !reducers-perform-side-effects-such-as-api-calls
-JAVASCRIPT-REDUX-NO-STATE-MUTATION-1	defect	yes	-	-	-	*reducers-never-mutate-existing-state-they-produce-a-new-state-value !reducers-mutate-the-existing-state-object-in-pla
-JAVASCRIPT-REDUX-SERIALIZABLE-STATE-1	default_with_exceptions	yes	-	medium	-	*only-plain-serializable-values-live-in-the-store non-serializable-values-stay-in-memory-only !non-serializable-values-such-as-dates-class-inst
-JAVASCRIPT-REDUX-TOOLKIT-DEFAULT-1	decision	yes	-	-	low	*state-is-built-with-redux-toolkit-not-hand-rolled state-is-built-with-hand-written-action-type-con
-JAVASCRIPT-STRICT-EQUALITY-1	default_with_exceptions	yes	-	medium	-	*comparisons-use-strict-equality-never-the-coercing !loose-equality-is-used-relying-on-javascripts-ty
-JAVASCRIPT-TESTING-AAA-STRUCTURE-1	decision_with_floor	yes	-	medium	low	*every-test-follows-arrange-act-assert-one-act-per-test test-body-is-free-form-no-required-structure !assertions-that-a-condition-can-skip
-JAVASCRIPT-TESTING-INTEGRATION-LOCATION-1	decision	yes	-	-	low	*integration-tests-live-in-dedicated-integration-directory integration-tests-co-located-with-test-suffix integration-tests-are-not-kept-apart-from-unit-tests
-JAVASCRIPT-TESTING-MOCK-AT-BOUNDARIES-1	decision	yes	-	-	low	*mocks-replace-external-boundaries-not-own-domain-logic mocks-used-liberally-for-any-dependency
-JAVASCRIPT-TESTING-NO-DISABLED-TESTS-1	decision_with_floor	yes	-	medium	-	*disabled-tests-are-forbidden-in-committed-code disabled-tests-are-allowed-with-a-tracking-comment !focused-tests-or-disabled-tests-without-a-reason
-JAVASCRIPT-TESTING-UNIT-COLOCATION-1	decision	yes	-	-	low	*unit-test-files-live-next-to-source-named-test-ts unit-test-files-live-in-remote-tests-tree
-JAVASCRIPT-TYPESCRIPT-NO-EXPLICIT-ANY-1	default_with_exceptions	yes	-	medium	-	*any-is-forbidden-unknown-is-the-typed-escape-hatch-at-boundaries !any-is-permitted-as-an-escape-hatch-wherever-a-t
-JAVASCRIPT-TYPESCRIPT-NO-FLOATING-PROMISES-1	defect	yes	-	-	-	*every-promise-is-awaited-returned-or-explicitly !promise-returning-calls-may-be-left-floating-whe
-JAVASCRIPT-TYPESCRIPT-NO-NON-NULL-ASSERTION-1	default_with_exceptions	yes	-	low	-	*the-non-null-assertion-operator-is-forbidden-narrow-instead !the-non-null-assertion-operator-is-permitted-to
-JAVASCRIPT-TYPESCRIPT-STRICT-MODE-1	default_with_exceptions	yes	-	medium	-	*the-compiler-runs-in-strict-mode !the-compiler-runs-with-strict-mode-off-or-with-i
-JAVASCRIPT-VUE-COMPOSITION-SCRIPT-SETUP-1	decision	yes	-	-	low	composition-api-script-setup options-api
-JAVASCRIPT-VUE-COMPUTED-OVER-METHODS-1	default_with_exceptions	yes	-	medium	-	*computed-for-derived-state !methods-for-derived-state !computed-properties-with-side-effects
-JAVASCRIPT-VUE-NO-DIRECT-DOM-1	default_with_exceptions	yes	-	medium	-	*declarative-rendering-no-direct-dom !direct-dom-manipulation
-JAVASCRIPT-VUE-PROPS-DOWN-EVENTS-UP-1	defect	yes	-	-	-	*props-down-events-up !direct-method-calls-and-shared-state
-JAVASCRIPT-VUE-SCOPED-STYLES-1	defect	yes	-	medium	-	*use-scoped-styles !use-global-css
-JAVASCRIPT-VUE-STORE-PINIA-SHARED-STATE-1	decision_with_floor	yes	-	-	low	use-pinia-for-shared-state prop-drilling-for-shared-state !user-state-is-shared-between-requests-on-the-server
-ORCH-AUTOCALLS-LEDGER-1	decision	yes	-	-	-	*auto-calls-ledger-periodic-judgment-review every-self-made-clear-winner-call-is-logged-with every-self-made-clear-winner-call-is-logged-with-2 every-self-made-clear-winner-call-is-logged-with-3
-ORCH-BUDGET-MONITOR-1	defect	yes	-	-	-	*rolling-window-plus-per-session-caps !per-session-cap-only !no-budget-caps
-ORCH-CLEAR-WINNER-1	decision	yes	-	-	-	*the-clear-winner-test-decide-vs-stop the-agent-stops-and-escalates-to-a-human-reviewe the-agent-auto-decides-on-every-multi-option-cho
-ORCH-CONFLICTING-ROBUSTNESS-1	default_with_exceptions	yes	-	-	-	*conflicting-robustness-is-a-real-tradeoff-not-a !when-options-are-each-robust-against-different-f when-options-are-each-robust-against-different-f-2 when-options-are-each-robust-against-different-f-3
-ORCH-CONFORMANCE-1	default_with_exceptions	yes	-	medium	-	*codified-architectural-commitments-are-enforced architectural-commitments-are-held-as-advisory-d architectural-commitments-are-mechanically-enfor !architectural-commitments-live-only-in-the-agent
-ORCH-CONTEXT-OVERRIDE-1	default_with_exceptions	yes	-	-	-	*rule-overrides-driven-by-project-context-require when-the-agent-identifies-that-applying-a-docume !documented-rules-are-absolute-the-agent-never-ov
-ORCH-ENV-GATED-QUALITY-1	decision_with_floor	yes	-	medium	-	*environment-gated-quality-nothing-ships-unverified !autonomously-generated-code-ships-directly-from autonomously-generated-code-passes-a-local-quali autonomously-generated-code-progresses-through-o
-ORCH-MODEL-TIERING-1	decision	yes	-	-	-	*tiered top-for-everything cheap-for-everything
-ORCH-NEW-PATH-TESTS-1	default_with_exceptions	yes	-	medium	-	*ai-authored-code-paths-carry-tests-not-just-a-passing-existing-suite !the-change-pipeline-requires-only-that-the-exist the-change-pipeline-requires-the-project-to-stay the-change-pipeline-ships-ai-authored-changes-on
-ORCH-NO-NATURAL-BREAK-1	decision	yes	-	-	-	*never-stop-on-a-natural-break the-routine-treats-milestones-completed-chunks-o stop-at-last-green-checkpoint-when-budget-insufficient
-ORCH-NOVELTY-1	default_with_exceptions	yes	-	-	-	*novelty-downgrades-authority !the-agent-treats-obvious-feeling-calls-as-settle !the-agent-applies-the-obvious-feeling-answer-imm !the-agent-searches-for-analogies-in-adjacent-cod
-ORCH-ONE-WAY-DOOR-1	default_with_exceptions	yes	-	-	-	*one-way-door-routing-blast-radius-gates-autonomy !the-agent-auto-decides-whenever-the-winner-feels !the-agent-gates-autonomy-on-the-size-of-the-chan
-ORCH-OUTPUT-DIGEST-1	decision	yes	-	-	-	*local-artifacts-a-single-consolidated-daily-digest per-routine-direct-notifications batch-everything
-ORCH-PRECISION-RECALL-1	defect	yes	-	-	-	*default-to-recall-opt-specific-signals-into-precision-tuning !default-to-precision-opt-specific-signals-into-broader-recall !no-tuning-accept-default-signal-sensitivity
-ORCH-PREREVIEW-1	decision_with_floor	yes	-	medium	-	*ai-pre-review-then-human-review human-only-review !ai-review-replaces-human-review
-ORCH-REVIEWER-SPLIT-1	decision	yes	-	-	-	*the-reviewer-agent-for-any-change-is-distinct-from-the-author-agent the-same-agent-that-authored-a-change-also-revie a-different-instance-of-the-same-model-with-the the-reviewer-agent-reads-the-author-agent-s-reas
-ORCH-TIERED-ESCALATION-1	default_with_exceptions	yes	-	-	-	*soft-flag-by-default-hard-pause-only-for-guard-areas !hard-pause-on-everything !never-pause
-ORCH-TRAINING-CUTOFF-1	decision	yes	-	-	-	*training-data-limited-decisions-route-to-human-review-by-category the-agent-auto-decides-on-dependency-api-or-late the-agent-routes-every-version-sensitive-questio the-agent-fetches-the-current-state-through-what
-PROC-AUTO-MERGE-1	decision	yes	-	-	-	tight-single-purpose-convention-following-non-hard-guard-prs-on-green-ci require-human-review-on-everything auto-merge-any-bot-pr-on-green-ci-unconditionally
-PROC-CI-MIGRATION-HYGIENE-1	default_with_exceptions	yes	-	-	-	*ci-hygiene-enforce-migration-idempotency-safety the-project-relies-on-human-code-review-alone-to !schema-changes-run-with-no-record-of-what-was-applied
-PROC-CITE-CONVENTION-ID-1	decision	yes	-	-	-	*cite-the-convention-id-in-commit-messages-and-pr commits-and-pr-descriptions-omit-any-reference-t commits-omit-the-convention-id-citation-and-only the-convention-id-is-cited-in-a-code-comment-nex
-PROC-FEATURE-FLAGS-1	decision	yes	-	-	-	feature-flags-via-env-var-or-runtime-config-no-long-lived-feature-branches incomplete-features-live-on-long-lived-feature-b features-ship-behind-a-flag-but-the-flag-default features-ship-conditionally-based-on-the-deploy
-PROC-HIDE-DEAD-END-1	decision_with_floor	yes	-	low	-	*hide-dead-end-affordances !the-ui-renders-every-action-regardless-of-the-cu render-disabled-with-a-reason-instead-of-hiding
-PROC-MIGRATION-ROLE-GRANTS-1	decision	yes	-	-	-	*adding-a-permission-seeds-its-role-grants-in-the migrations-that-introduce-a-new-permission-write the-permission-row-and-its-role-permission-grant the-permission-row-is-added-in-a-migration-and-t
-PROC-PERMISSION-CONFIG-1	defect	yes	-	-	-	*a-missing-grant-is-configuration-a-missing-permission-is-code
-PROC-PR-CONCURRENCY-1	decision	yes	-	low	-	*pr-template-forces-a-concurrency-story prs-touching-shared-mutable-state-are-reviewed-w automated-race-detection-in-ci
-PROC-REGRESSION-TEST-1	default_with_exceptions	yes	-	-	-	*every-bug-fix-ships-with-a-regression-test-that !the-bug-fix-lands-without-any-accompanying-test !the-bug-fix-lands-with-a-regression-test-only-wh !the-bug-fix-lands-without-a-regression-test-but !the-bug-fix-lands-without-a-regression-test-the
-PROC-STORY-DOCS-1	decision	yes	-	-	-	*per-story-docs living-central-docs adr-per-change mechanical-minimum
-PROCESS-ADO-LINK-1	decision	opt-in	-	-	-	require-work-item-reference no-work-item-reference-requirement
-PROCESS-BRANCH-NAMING-1	decision	opt-in	-	-	-	enforce-branch-prefix no-branch-naming-requirement
-PROCESS-COMMIT-DOC-1	decision	opt-in	-	-	-	require-substantive-commit-body no-commit-body-requirement
-PROCESS-CONVENTIONAL-COMMIT-1	decision	opt-in	-	-	-	enforce-conventional-commit-subject no-conventional-commit-requirement
-PYTHON-DJANGO-CSRF-AUTH-1	defect	yes	-	-	-	*login-required-plus-csrf-middleware !private-view-without-a-gate !remove-csrf-middleware permission-classes-drf login-required-middleware-django-5-1
-PYTHON-DJANGO-MIGRATIONS-CHECKED-IN-1	defect	yes	-	-	-	*makemigrations-committed !migrations-gitignored !manual-ddl
-PYTHON-EXPLICIT-IMPORTS-1	defect	yes	-	medium	-	*explicit-imports !permissive-imports
-PYTHON-FASTAPI-AUTH-DEPENDENCY-1	decision_with_floor	yes	-	-	-	*auth-dependency in-handler-auth-check !protected-endpoint-checks-nobody
-PYTHON-FASTAPI-DI-SESSION-1	decision_with_floor	yes	-	-	-	*inject-per-request-session session-in-handler !global-session !session-is-never-closed
-PYTHON-FASTAPI-PYDANTIC-MODELS-1	defect	yes	-	-	-	*explicit-pydantic-schemas !raw-dict-bodies
-PYTHON-FLASK-APP-FACTORY-1	decision	yes	-	-	-	*app-factory-plus-blueprints global-app-instance flask-class-based-views-only
-PYTHON-FLASK-AUTH-ON-PROTECTED-ROUTES-1	defect	yes	-	-	-	*decorator-or-before-request-hook !manual-check-in-route-body !no-auth-assumed-from-frontend
-PYTHON-FLASK-ERROR-HANDLERS-1	defect	yes	-	-	-	*registered-error-handlers !try-except-per-route !flask-default-error-pages
-PYTHON-NO-BARE-EXCEPT-1	default_with_exceptions	yes	-	-	-	*catch-specific !allow-broad-catch
-PYTHON-NO-BLOCKING-IO-ASYNC-1	default_with_exceptions	yes	-	medium	-	*async-or-offload !blocking-in-async
-PYTHON-TESTING-FILE-NAMING-1	decision_with_floor	yes	-	medium	-	*test-prefix-convention custom-naming !tests-that-are-never-collected
-PYTHON-TESTING-FIXTURES-CONFTEST-1	decision_with_floor	yes	-	medium	-	*fixtures-in-conftest setup-teardown-methods !module-globals
-PYTHON-TESTING-MOCK-BOUNDARIES-1	decision_with_floor	yes	-	medium	-	*patch-at-usage-namespace !patch-at-definition-site mock-internals
-PYTHON-TESTING-PARAMETRIZE-1	decision	yes	-	low	-	*parametrize-decorator copy-pasted-test-functions
-PYTHON-TESTING-UNIT-LAYOUT-1	decision	yes	-	low	-	*top-level-tests-dir inline-colocated scattered
-PYTHON-TYPE-HINTS-1	decision	yes	-	low	-	*annotate-and-check annotate-without-checker no-type-hints
-RUBY-AVOID-EVAL-SEND-1	defect	yes	-	-	-	*dispatch-table-or-case-statement permitted-symbols !eval-with-user-input
-RUBY-CONCERNS-JUDICIOUSLY-1	decision	yes	-	-	-	*concerns-for-true-cross-cutting concerns-liberally
-RUBY-FROZEN-STRING-LITERAL-1	decision	yes	-	-	-	*frozen-string-literal mutable-strings
-RUBY-RAILS-BACKGROUND-JOBS-1	default_with_exceptions	yes	-	-	-	*background-jobs !inline-in-request !thread-spawn
-RUBY-RAILS-CSRF-1	defect	yes	-	-	-	*csrf-on-with-selective-api-exemption !csrf-disabled-globally csrf-double-submit-cookie
-RUBY-RAILS-EAGER-LOAD-1	default_with_exceptions	yes	-	-	-	*includes-or-eager-load !select-n-plus-1-accepted manual-sql-join
-RUBY-RAILS-MODEL-VALIDATIONS-1	default_with_exceptions	yes	-	-	-	*model-validations !controller-validation-only !client-side-validation-only !database-constraints-only
-RUBY-RAILS-NO-SECRETS-IN-CODE-1	decision	yes	-	-	-	*credentials-yml-enc-or-env plain-config-files dotenv-committed
-RUBY-RAILS-NO-STRING-SQL-1	defect	yes	-	-	-	*placeholders-or-hash-conditions !sanitize-sql-for-conditions !string-interpolation
-RUBY-RAILS-SCOPES-1	default_with_exceptions	yes	-	-	-	*named-scopes-on-model !where-chains-at-call-site default-scope
-RUBY-RAILS-SKINNY-CONTROLLERS-1	default_with_exceptions	yes	-	-	high	*service-objects-or-fat-models !fat-controller fat-model-only
-RUBY-RAILS-STRONG-PARAMS-1	default_with_exceptions	yes	-	-	-	*strong-params-permit !attr-accessible-on-model !no-mass-assignment-protection
-RUBY-SMALL-METHODS-1	decision	yes	-	-	-	*small-focused-methods large-methods
-RUBY-TESTING-AAA-STRUCTURE-1	decision	yes	-	-	-	*aaa-with-let-before inline-setup
-RUBY-TESTING-DESCRIBE-NAMING-1	defect	yes	-	-	-	*class-and-method-naming !freeform-strings
-RUBY-TESTING-DETERMINISTIC-NO-FLAKY-1	defect	yes	-	-	-	*random-order-no-leakage !fixed-order-no-cleanup
-RUBY-TESTING-FACTORIES-OVER-FIXTURES-1	default_with_exceptions	yes	-	-	-	*factorybot-factories !rails-fixtures !bare-active-record-create
-RUBY-TESTING-INTEGRATION-LOCATION-1	decision	yes	-	-	-	*requests-and-system controller-specs
-RUBY-TESTING-MOCK-AT-BOUNDARY-1	defect	yes	-	-	-	*mock-at-boundary-verified-doubles !mock-freely-with-plain-doubles
-RUBY-TESTING-UNIT-FILE-LOCATION-1	decision	yes	-	-	-	*mirror-source-tree flat-spec-directory
-RUST-AXUM-EXTRACTORS-VALIDATE-1	decision	yes	-	-	-	*use-extractors-for-validation validation-happens-inside-handlers-or-services
-RUST-AXUM-HANDLERS-THIN-DELEGATE-1	decision	yes	-	-	high	*handlers-thin-delegate-to-services handlers-contain-business-logic-and-data-access
-RUST-AXUM-MIDDLEWARE-TOWER-1	defect	yes	-	-	-	*tower-middleware-for-cross-cutting-concerns !cross-cutting-concerns-inline-in-handlers
-RUST-AXUM-STATE-SHARED-DEPS-1	default_with_exceptions	yes	-	-	high	*use-state-for-shared-dependencies !use-global-statics-for-dependencies use-extension-for-shared-dependencies
-RUST-AXUM-TIMEOUT-LIMITS-1	defect	yes	-	-	-	*configure-timeouts-and-body-limits !no-timeout-or-limit-configuration
-RUST-AXUM-TYPED-ERROR-RESPONSE-1	decision	yes	-	-	high	*typed-errors-implement-intoresponse handlers-build-http-responses-directly
-RUST-DIOXUS-1	decision	yes	-	-	-	ui-crate-is-organized-by-file-role-views-components-hooks-contexts-services the-ui-crate-is-organized-into-feature-folders-w the-ui-crate-uses-a-flat-module-structure-with-e the-ui-crate-adopts-a-file-based-routing-convent
-RUST-DIOXUS-11	decision	yes	-	-	-	*single-binary-serves-server-rendered-html-and-server-functions the-ui-is-a-client-only-single-page-application the-frontend-runs-as-a-separate-process-under-a html-rendering-is-handled-by-a-separate-rust-bin
-RUST-DIOXUS-12	default_with_exceptions	yes	-	-	-	*icons-render-as-inline-svg-from-static-string-constants !icons-come-from-a-rust-icon-library-crate-that-b !icons-are-rendered-as-glyphs-from-a-web-font-con !icons-are-loaded-from-an-external-svg-sprite-she
-RUST-DIOXUS-13	default_with_exceptions	yes	-	-	-	*forms-display-errors-from-the-domain-newtype-constructors form-validation-runs-through-a-declarative-valid !each-form-component-re-implements-its-own-valida form-fields-are-validated-only-on-the-server-the
-RUST-DIOXUS-14	decision	yes	-	-	-	common-ui-elements-have-one-canonical-primitive-implementation the-ui-is-organized-into-feature-folders-where-e the-ui-adopts-a-pre-existing-third-party-compone the-ui-has-no-primitives-layer-views-inline-util
-RUST-DIOXUS-2	decision	yes	-	-	-	*components-are-free-functions-returning-element every-component-is-defined-as-a-struct-implement props-are-passed-to-components-as-untyped-value every-component-declares-its-props-inline-as-fun
-RUST-DIOXUS-3	default_with_exceptions	yes	-	-	-	*local-component-state-is-a-signal-read-via-call !local-component-state-uses-the-legacy-hook-based !local-component-state-is-held-in-a-lock-protecte !a-dummy-signal-is-incremented-manually-to-force
-RUST-DIOXUS-4	default_with_exceptions	yes	-	-	-	*cross-tree-state-lives-in-named-per-concern-contexts !cross-tree-state-is-held-in-global-statics-wrapp !every-cross-tree-concern-lives-on-a-single-super !cross-tree-state-is-threaded-through-props-at-ev
-RUST-DIOXUS-5	decision	yes	-	-	-	*side-effects-run-inside-use-effect-dependencies side-effects-use-the-framework-s-effect-hook-wit data-fetching-for-the-ui-runs-inside-an-effect-h side-effects-run-directly-in-the-component-body
-RUST-DIOXUS-6	default_with_exceptions	yes	-	-	-	*async-ui-data-goes-through-the-resource-hook !ui-data-fetching-is-expressed-as-a-manual-effect !ui-data-fetching-runs-directly-in-the-component !the-project-adopts-a-global-request-cache-librar
-RUST-DIOXUS-7	decision	yes	-	-	-	*event-handlers-are-move-closures-in-templates callback-props-are-typed-as-a-boxed-function-tra callbacks-are-passed-indirectly-the-prop-carries callback-props-are-typed-as-synchronous-function
-RUST-DIOXUS-8	default_with_exceptions	yes	-	-	-	*templates-use-native-control-flow-iterated-children-must-carry-a-stable-key iteration-in-templates-is-expressed-by-building !templates-are-rendered-as-concatenated-strings-t !lists-rendered-in-templates-omit-the-key-attribu
-RUST-DIOXUS-9	decision	yes	-	-	-	server-to-client-calls-use-server-functions-not server-to-client-calls-go-through-a-hand-rolled server-to-client-calls-go-through-a-typed-rpc-la the-server-exposes-a-graph-query-endpoint-with-c
-RUST-DOMAIN-1	decision	yes	-	-	-	single-domain-crate-modules-by-bounded-context the-project-starts-with-a-separate-crate-per-bou the-project-keeps-a-single-domain-crate-but-does
-RUST-DOMAIN-2	decision	yes	-	-	-	newtype-ids-every-id-is-a-wrapper-never-a-bare-uuid every-id-in-the-codebase-is-a-bare-uuid-with-no all-ids-use-a-single-generic-entityid-of-t-type
-RUST-DOMAIN-3	decision	yes	-	-	-	newtype-validated-strings-email-url-slug every-call-site-that-needs-a-validated-string-ru validation-status-is-recorded-as-a-metadata-tag the-codebase-makes-no-distinction-between-valida
-RUST-DOMAIN-4	decision	yes	-	-	-	*errors-via-thiserror-enums-per-crate the-workspace-defines-a-single-global-error-enum every-layer-uses-anyhow-for-its-error-type-rathe
-RUST-DOMAIN-5	decision	yes	-	-	-	*async-all-the-way-down the-project-s-i-o-functions-repo-traits-service the-project-exposes-both-sync-and-async-variants sync-first-domain-async-only-at-the-io-boundary
-RUST-DOMAIN-6	decision_with_floor	yes	-	-	high	errors-are-category-scoped-one-shared-enum-per-f each-function-or-aggregate-defines-its-own-error !the-crate-exposes-a-single-error-enum-that-mixes !the-crate-re-exports-the-underlying-framework-s !the-crate-s-public-functions-return-box-of-dyn-e
-RUST-DOMAIN-7	decision	yes	-	-	high	explicit-unitofwork-parameter-on-transactional-repository-methods repository-write-methods-take-a-generic-tx-param transactional-context-is-provided-as-a-closure-b repository-write-methods-take-a-parameter-typed
-RUST-ENTITIES-1	default_with_exceptions	yes	-	-	-	*use-the-deriveentitymodel-macro-path !entities-are-defined-with-hand-rolled-entity-col !entities-are-defined-with-a-project-specific-ent every-entity-is-generated-by-the-seaorm-cli-gene
-RUST-ENTITIES-10	default_with_exceptions	yes	-	-	-	*owner-audit-fks-to-the-same-parent-belongs-to-on !the-parent-entity-declares-a-reverse-has-many-va !the-entity-stores-its-audit-relationships-create
-RUST-ENTITIES-11	decision	yes	-	-	-	*two-or-more-business-fks-to-the-same-parent-both the-entity-declares-one-of-the-business-fks-as-b the-entity-declares-both-business-fk-belongs-to the-entity-declares-both-directions-but-routes-i
-RUST-ENTITIES-12	decision	yes	-	-	-	*postgres-pgenum-columns-map-to-typed-rust-enums columns-backed-by-a-postgres-pgenum-are-typed-as every-pgenum-lives-in-a-shared-enums-module-from
-RUST-ENTITIES-13	decision	yes	-	-	-	entities-live-in-their-own-crate-separate-from-infrastructure the-entities-live-in-the-infrastructure-crate-al repository-implementations-live-in-the-mapper-crate
-RUST-ENTITIES-2	decision	yes	-	-	-	*no-serde-derives-on-the-seaorm-model-load-bearing the-seaorm-entity-models-derive-serialize-and-de individual-entity-models-opt-in-to-deriving-seri
-RUST-ENTITIES-3	decision	yes	-	-	-	one-file-per-entity-under-entities-named-for-the entities-are-grouped-by-domain-concept-inside-th the-entities-crate-exposes-a-prelude-module-that multiple-small-related-entities-are-inlined-into
-RUST-ENTITIES-4	default_with_exceptions	yes	-	-	-	*fk-relations-declared-on-both-sides !foreign-key-relations-are-declared-only-on-the-c !the-entities-crate-declares-no-foreign-key-relat !foreign-key-relations-are-added-on-each-side-onl
-RUST-ENTITIES-5	decision	yes	-	-	-	*empty-activemodelbehavior-unless-a-hook-is-genuinely-needed every-entity-carries-stub-concrete-hook-bodies-o entities-without-hooks-omit-the-activemodelbehav
-RUST-ENTITIES-6	default_with_exceptions	yes	-	-	-	*module-level-doc-comment-citing-the-schema-source !entity-files-carry-no-citation-of-the-source-of !the-source-of-truth-schema-citation-lives-in-a-s !the-source-of-truth-schema-authority-is-traced-t
-RUST-ENTITIES-7	default_with_exceptions	yes	-	-	-	*unique-constraints-the-macro-cannot-express-live !one-column-on-the-entity-is-annotated-sea-orm-un !the-entity-carries-no-uniqueness-annotation-and !the-composite-or-partial-uniqueness-constraint-i
-RUST-ENTITIES-9	decision	yes	-	-	-	*self-referential-fks-single-belongs-to-impl-related-entity-for-entity the-self-referential-entity-declares-both-a-belo the-self-referential-entity-declares-the-belongs
-RUST-HEADLESS-CORE-1	decision	yes	-	-	-	headless-core-plus-adapters single-framework-build duplicate-per-framework
-RUST-MAPPER-1	decision	yes	-	-	-	mappers-live-in-their-own-crate the-project-s-mappers-live-in-the-persistence-en the-project-s-mappers-live-in-the-domain-crate-a
-RUST-NO-UNWRAP-1	default_with_exceptions	yes	-	-	-	*deny-unwrap-used-workspace-wide-via-clippy-lint !set-unwrap-used-to-warn-surfacing-without-blocki !discourage-unwrap-by-convention-and-code-review
-RUST-PURE-STATE-TRANSITIONS-1	decision	yes	-	-	-	*pure-transitions mutate-in-place effects-in-core
-RUST-SEAORM-INTRA-AGGREGATE-TX-1	decision	yes	-	-	high	repository-owns-intra-aggregate-transaction uniform-unit-of-work-parameter no-repository-transaction-boundaries
-RUST-SEAORM-RAW-SQL-ESCAPE-1	decision	yes	-	-	high	*typed-domain-projection-at-boundary return-raw-result-types ban-raw-sql-entirely
-RUST-SQLX-COMPILE-CHECKED-QUERIES-1	defect	yes	-	-	-	*use-sqlx-query-macro !use-format-or-string-interpolation
-RUST-SQLX-CONNECTION-POOL-SIZED-1	decision	yes	-	-	-	*configure-sized-connection-pool create-connection-per-query pool-use-defaults
-RUST-SQLX-MIGRATIONS-CHECKED-IN-1	decision	yes	-	-	-	*version-control-migrations-on-startup apply-migrations-manually
-RUST-SQLX-TRANSACTIONS-MULTI-WRITE-1	defect	yes	-	-	high	*use-explicit-transactions !no-explicit-transactions
-RUST-TESTING-1	decision	yes	-	-	-	*cfg-test-mod-tests-inline-in-source-file separate-unit-test-file-in-src unit-tests-in-tests-dir
-RUST-TESTING-2	decision	yes	-	-	-	*tests-dir-each-file-separate-crate integration-tests-in-cfg-test-mod integration-tests-in-separate-crate
-RUST-TESTING-3	decision	yes	-	-	-	*snake-case-scenario-description test-prefix-then-function-name bdd-style-it-should-prefix
-RUST-TESTING-4	default_with_exceptions	yes	-	-	-	*arrange-act-assert-in-order !free-form-test-body given-when-then-bdd
-RUST-TESTING-5	decision	yes	-	-	-	*mock-at-trait-boundaries-inject-via-generic-or-dyn cfg-flag-seam-for-substitution integration-tests-over-real-deps
-RUST-TESTING-6	defect	yes	-	-	-	*deterministic-no-global-state-no-wall-clock-no-unseeded-random !sequential-tests-with-global-state !per-test-cleanup-with-mutex
-RUST-TESTING-7	defect	yes	-	-	-	*doc-tests-on-public-api-items !examples-dir-only-no-doc-tests !no-examples-prose-doc-only
-RUST-TOKIO-BOUNDED-CHANNELS-1	defect	yes	-	-	-	*use-bounded-channels !use-unbounded-channels
-RUST-TOKIO-CANCELLATION-SAFE-SELECTS-1	defect	yes	-	-	-	*ensure-select-cancellation-safe !select-branches-not-validated
-RUST-TOKIO-NO-BLOCKING-IN-ASYNC-1	default_with_exceptions	yes	-	-	-	*use-spawn-blocking-for-blocking-calls use-block-in-place-when-already-on-a-worker-threa !blocking-calls-inline-in-async
-RUST-TOKIO-NO-STD-MUTEX-ACROSS-AWAIT-1	defect	yes	-	-	-	*use-tokio-mutex-for-async-code !use-std-mutex-in-async-code
-RUST-TOKIO-STRUCTURED-CONCURRENCY-JOINSET-1	default_with_exceptions	yes	-	-	-	*use-joinset-for-structured-concurrency !use-unstructured-spawn use-tasktracker-for-dynamic-graceful-shutdown
-SEC-CSRF-SERVER-RENDERED-FORMS-1	defect	yes	-	-	-	*cross-site-request-protection
-SEC-NO-AI-REVIEWER-INSTRUCTIONS-1	defect	yes	medium	high	-	*no-instructions-to-ai-reviewers-in-code !instructions-to-ai-reviewers-in-code
-SEC-NO-COMMAND-INJECTION-1	defect	yes	-	-	-	*fixed-argv-no-shell !shell-with-escaping
-SEC-NO-DISABLED-TLS-1	defect	yes	-	-	-	*never-in-production !disable-for-dev-convenience
-SEC-NO-END-OF-LIFE-RUNTIME-1	defect	yes	-	-	-	*supported-release-lines-only !stay-on-end-of-life-release-lines
-SEC-NO-HARDCODED-SECRETS-1	defect	yes	-	-	-	*env-or-secrets-manager !allow-hardcoded-for-internal-tools
-SEC-NO-KNOWN-VULNERABLE-RUNTIME-1	defect	yes	-	-	-	*patched-runtime-releases !pin-runtime-and-never-patch
-SEC-NO-OPEN-REDIRECT-1	defect	yes	-	-	-	*allowlist-redirect-targets
-SEC-NO-PERMISSIVE-CORS-CREDENTIALS-1	defect	yes	-	-	-	*never-combine-wildcard-or-reflected-origin-with-credentials
-SEC-NO-PRIVATE-KEY-1	defect	yes	-	-	-	*secrets-manager-or-generated !commit-keys-for-tests
-SEC-NO-QUERY-GRAMMAR-INJECTION-1	defect	yes	-	-	-	*bind-dont-concatenate-into-query-grammar
-SEC-NO-RAW-SQL-CONCAT-1	defect	yes	-	-	-	*parameterized-queries !escape-then-concatenate
-SEC-NO-SECRET-FILE-1	defect	yes	-	-	-	*deny-secret-file-types !allow-secret-files-with-gitignore
-SEC-NO-SENSITIVE-DATA-IN-LOGS-1	defect	yes	medium	-	-	*redact-sensitive-values-before-logging !log-values-as-is-rely-on-log-store-access-controls
-SEC-NO-UNSAFE-DESERIALIZATION-1	defect	yes	-	-	-	*never-in-production !allow-on-trusted-input
-SEC-NO-UNSAFE-HTML-SINK-1	defect	yes	-	-	-	*sanitize-before-raw-html-sink
-SEC-NO-VENDOR-TOKEN-1	defect	yes	-	-	-	*env-or-secrets-manager !commit-vendor-tokens-as-test-fixtures
-SEC-NO-WEAK-TOKEN-RANDOMNESS-1	defect	yes	-	-	-	*use-csprng-for-security-tokens
-SEC-SIGNIN-RETURN-ADDRESS-EXACT-1	defect	yes	-	-	-	*exact-return-addresses !return-address-pattern-in-the-live-app
-SPIRIT-DOC-DECISIONS-1	defect	yes	-	-	-	*document-decisions-immediately !decisions-accumulate-in-conversation-as-they-are
-SPIRIT-FILE-SIZE-1	default_with_exceptions	yes	-	low	-	*files-are-sized-for-human-reading-not-for-ai-write-cost !hand-maintained-files-are-allowed-to-grow-withou the-human-reading-size-guideline-applies-to-auto
-SPIRIT-OPTIMIZE-1	decision_with_floor	yes	-	low	-	*optimization-by-default performant-patterns-are-added-reactively-after-p !costly-step-is-repeated-for-each-item
-SPIRIT-ROBUSTNESS-1	decision	yes	-	-	-	*robustness-over-terseness-but-buy-complexity-only-against-a-named-threat the-more-terse-of-two-correct-implementations-is the-more-defensive-of-two-correct-implementation
-SQL-AUDIT-COLUMNS-1	decision	yes	-	-	-	*three-audit-column-strategies-pick-by-table-semantics every-table-carries-the-same-four-column-audit-q no-table-in-the-schema-carries-any-audit-columns the-audit-columns-are-written-by-orm-level-lifec
-SQL-DB-INDEX-1	default_with_exceptions	yes	-	medium	-	*every-foreign-key-column-gets-an-index-in-the-same-migration !the-project-relies-on-the-database-engine-to-aut fk-indexes-are-added-reactively-in-later-migrati fk-indexes-are-declared-in-a-follow-up-migration
-SQL-DB-INDEX-2	default_with_exceptions	yes	-	medium	-	*every-where-clause-column-has-a-supporting-index indexes-on-where-clause-order-by-and-join-key-co !a-frequent-query-reads-a-growing-table-with-no-index
-SQL-DB-NPLUSONE-1	defect	yes	-	-	-	*no-n-1-query-patterns !code-fetches-a-list-of-rows-and-then-loops-over
-SQL-ENUM-TEXT-CONSTRAINT-1	default_with_exceptions	yes	medium	medium	-	*pick-one-enum-strategy-by-volatility-and-cross-table-reuse !leave-closed-set-columns-as-unconstrained-text
-SQL-FK-CASCADE-FINANCIAL-1	defect	yes	high	-	-	*restrict-or-null-cascades-into-financial-records !cascade-deletes-uniformly-regardless-of-referenced-table-semantics
-SQL-INVARIANTS-CONSTRAINTS-1	defect	yes	-	-	-	*constraints-enforce-invariants-the-app-cannot-bypass !application-code-is-the-sole-enforcement-layer-for-invariants
-SQL-PRIVILEGED-WRITE-AUDIT-1	defect	yes	high	-	-	*privileged-writes-produce-an-append-only-audit-entry !rely-on-audit-columns-and-application-logs-for-privileged-actions
-SQL-SOFT-DELETE-PARTIAL-INDEX-1	defect	yes	medium	-	-	*partial-unique-constraints-and-default-filtered-reads !require-every-caller-to-filter-soft-deleted-rows-by-hand
-SQL-TIMESTAMPTZ-1	defect	yes	low	-	-	*event-timestamps-are-timestamptz !store-event-timestamps-as-zone-less-and-track-the-write-zone-separately
-STYLE-NEEDLESS-COMPLEXITY-1	default_with_exceptions	yes	-	low	-	*conditions-and-props-say-what-they-mean !conditions-and-props-carry-needless-indirection
-SUPABASE-AUTH-ANON-SIGNIN-1	defect	yes	high	-	-	*require-is-anonymous-exclusion-on-permanent-user-policies !enable-anonymous-signins-without-reviewing-existing-policies
-SUPABASE-AUTH-EDGE-JWT-1	defect	yes	-	high	-	*mechanical-flag-plus-prose-escalation !edge-function-disables-jwt-without-compensating-check
-SUPABASE-AUTH-EMAIL-CONFIRMATION-1	default_with_exceptions	yes	high	-	-	*require-email-confirmation-before-production-signin !leave-confirmations-off-matching-local-dev-default
-SUPABASE-AUTH-GETSESSION-SERVER-1	defect	yes	high	-	-	*server-identity-via-getclaims-or-getuser !server-trusts-getsession-for-identity
-SUPABASE-AUTH-MFA-PRIVILEGED-1	defect	yes	high	-	-	*require-aal2-on-privileged-actions !treat-mfa-enrollment-as-sufficient-without-enforcement
-SUPABASE-AUTH-PASSWORD-POLICY-1	defect	yes	medium	-	-	*set-minimum-length-and-character-requirements !accept-the-permissive-default-password-policy
-SUPABASE-AUTH-SERVICE-ROLE-BYPASS-1	defect	yes	high	-	-	*require-explicit-authz-on-service-role-paths !trust-service-role-usage-in-any-server-side-code
-SUPABASE-AUTH-SESSION-LIFETIME-1	defect	yes	medium	-	-	*rotate-refresh-tokens-and-bound-jwt-expiry !disable-rotation-or-extend-expiry-for-fewer-refreshes
-SUPABASE-AUTH-USERS-EXPOSED-1	defect	yes	medium	-	-	*flag-any-exposed-auth-users-reference !allow-column-restricted-views-over-auth-users
-SUPABASE-EXPOSURE-MATVIEW-1	defect	yes	medium	high	-	*flag-exposed-materialized-views
-SUPABASE-EXPOSURE-SCHEMAS-1	defect	yes	medium	-	-	*flag-non-default-exposed-schemas-and-feed-scope
-SUPABASE-FUNC-DEFINER-CROSS-TENANT-READ-1	defect	yes	high	-	-	*require-caller-identity-check-in-privileged-cross-tenant-reads !definer-read-trusts-caller-supplied-id
-SUPABASE-FUNC-DYNAMIC-SQL-INJECTION-1	defect	yes	medium	-	-	*require-escaping-or-bound-dynamic-sql !dynamic-sql-assembled-by-concatenation
-SUPABASE-FUNC-PRIVILEGED-NO-AUTHZ-1	defect	yes	high	-	-	*require-authz-predicate-in-privileged-mutating-functions !privileged-mutating-function-without-authz-check
-SUPABASE-FUNC-SEARCH-PATH-1	defect	yes	medium	-	-	*require-search-path-on-definer-functions !definer-function-without-pinned-search-path
-SUPABASE-KEY-SERVICE-ROLE-CLIENT-1	defect	yes	high	-	-	*flag-client-bundle-service-role-wiring !service-role-identity-in-client-bundle
-SUPABASE-REALTIME-AUTHORIZATION-1	defect	yes	medium	-	-	*require-private-channel-plus-realtime-messages-policy !treat-application-table-rls-as-sufficient-for-realtime-channels
-SUPABASE-REALTIME-CHANNEL-SCOPE-1	defect	yes	medium	-	-	*topics-are-unguessable-and-authorization-checked !treat-an-unguessable-topic-name-as-sufficient-access-control
-SUPABASE-REALTIME-PAYLOAD-EXPOSURE-1	defect	yes	high	-	-	*scope-sensitive-columns-out-of-realtime-payloads !broadcast-the-full-row-and-filter-sensitive-fields-client-side
-SUPABASE-REALTIME-PRESENCE-IDENTITY-1	defect	yes	medium	high	-	*presence-payload-scoped-to-what-the-feature-needs !pass-the-full-user-object-to-track-for-convenience
-SUPABASE-RLS-ENABLED-1	defect	yes	medium	-	-	*enforce-rls-enabled-replayed-end-state !table-without-row-level-security !flag-policy-exists-rls-disabled !table-rls-disabled-and-never-restored
-SUPABASE-RLS-INITPLAN-1	default_with_exceptions	opt-in	medium	medium	-	*auth-calls-wrapped-in-a-scalar-subselect bare-auth-calls-in-policy-predicates !bare-auth-calls-on-tables-that-grow
-SUPABASE-RLS-NO-POLICY-1	defect	yes	-	medium	-	*flag-zero-policy-as-medium !treat-zero-policy-as-non-finding
-SUPABASE-RLS-PERMISSIVE-TRUE-1	defect	yes	medium	high	-	*flag-true-predicate-severity-split !anon-or-public-policy-grants-write-via-true-predicate
-SUPABASE-RLS-USER-METADATA-1	defect	yes	high	-	-	*never-authorize-on-user-metadata !allow-with-additional-server-side-validation
-SUPABASE-RLS-VIEW-INVOKER-1	defect	yes	medium	-	-	*flag-views-without-security-invoker !allow-owner-privileged-views-for-convenience
-SUPABASE-STORAGE-DOWNLOAD-OWNERSHIP-1	defect	yes	high	-	-	*require-ownership-check-before-signing !trust-the-storage-objects-rls-policy-alone
-SUPABASE-STORAGE-KEY-SANITIZATION-1	defect	yes	medium	-	-	*server-generates-the-key-rejects-traversal !sanitize-but-keep-client-filename-as-the-key
-SUPABASE-STORAGE-OBJECT-POLICY-1	defect	yes	medium	high	-	*flag-unscoped-object-policies-by-bucket !unscoped-storage-write-policy-for-anon-or-public
-SUPABASE-STORAGE-PUBLIC-BUCKET-1	defect	yes	high	high	-	*flag-public-buckets-needs-review
-SUPABASE-STORAGE-SIGNED-URL-1	defect	yes	-	high	-	*short-ttl-never-persisted !cache-the-signed-url-in-a-column-for-reuse
-SUPABASE-STORAGE-UPLOAD-CONSTRAINTS-1	defect	yes	-	medium	-	*declare-both-constraints-at-bucket-creation !validate-size-and-type-in-application-code-only
-TESTING-ARRANGE-ACT-ASSERT-1	default_with_exceptions	yes	-	low	-	*arrange-act-assert-no-interleaving !freeform-no-required-structure !no-assertion-count-constraint
-TESTING-AS-DOCUMENTATION-1	decision_with_floor	yes	-	low	-	*tests-as-living-documentation test-names-reflect-method-under-test !test-names-say-nothing
-TESTING-BEHAVIOR-NOT-IMPLEMENTATION-1	default_with_exceptions	yes	-	low	-	*behavior-and-contracts !whitebox-internal-assertions
-TESTING-DETERMINISTIC-1	defect	yes	-	medium	-	*always-deterministic-no-flaky !retry-on-failure !quarantine-flaky !tests-depend-on-something-they-do-not-control
-TESTING-FAST-UNIT-TESTS-1	decision_with_floor	yes	-	low	-	*unit-tests-no-io-milliseconds unit-tests-may-use-real-io !unit-tests-wait-or-call-outside-services
-TESTING-MEANINGFUL-ASSERTION-1	defect	yes	-	medium	-	*every-test-asserts-on-real-behavior !tests-may-pass-without-checking
-TESTING-PYRAMID-1	decision_with_floor	yes	-	low	-	*pyramid-many-unit-fewer-integration-few-e2e !inverted-pyramid-heavy-e2e no-explicit-distribution-policy honeycomb-trophy-more-integration-fewer-unit
-UI-AUTH-TOKEN-STORAGE-1	defect	yes	-	-	-	*httponly-secure-samesite-cookie-only !store-token-in-local-or-session-storage !cookie-set-via-client-side-javascript-no-httponly
-UI-CONSENT-GATED-1	default_with_exceptions	yes	-	-	-	*no-client-side-storage-or-third-party-trackers-without-consent !third-party-analytics-and-tracking-scripts-initi !consent-is-checked-once-at-the-page-or-route-lev !consent-checks-run-inside-a-load-event-handler-t
-UI-IMAGE-COMPONENT-1	decision	yes	-	low	-	*images-render-through-a-single-project-level-component feature-code-renders-images-directly-through-the feature-code-renders-images-as-raw-html-img-elem the-project-provides-a-project-level-image-compo
-UI-QUERY-LIBRARY-1	decision	yes	-	-	-	all-ui-data-fetches-go-through-a-query-library-never-ad-hoc-fetch-and-store each-component-manages-its-own-fetch-and-store-c data-lives-in-a-global-store-with-imperative-loa the-ui-relies-on-server-side-rendering-for-all-d
-UI-REACT-HOOKS-LINT-1	defect	yes	-	low	-	*hooks-lint-rules-are-enabled !hooks-lint-rules-are-not-enabled
-UI-SHARED-PRIMITIVE-1	defect	yes	-	low	-	*repeated-ui-mechanisms-are-one-shared-component !ui-mechanisms-are-hand-written-per-component
-UI-STATE-SHAPE-1	defect	yes	-	low	-	*each-fact-is-stored-once !facts-are-stored-in-several-variables
-UI-UTC-DATES-1	decision_with_floor	yes	-	medium	-	*store-utc-render-local-centralized-formatting display-everything-in-utc feature-code-formats-dates-inline-at-each-call-s feature-code-renders-dates-only-on-the-client-vi !feature-code-calls-the-platform-s-date-formattin !a-plain-date-is-moved-by-a-time-zone !a-moment-is-sent-without-its-zone
+rule	kind	security	offered	min	max	deviation ceiling	options (* default, ! marked fault)
+AGENTIC-NO-TEST-TAMPER-1	default_with_exceptions	-	yes	-	-	-	*escalate-before-modifying-or-deleting-an-existin !allow-modifying-tests-within-the-same-change-when-justified !no-restriction-on-test-edits
+AI-APP-DELETED-CONTENT-LEAVES-INDEX-1	defect	-	yes	medium	high	-	*deletes-reach-the-search-index !deleted-content-stays-in-the-index
+AI-APP-ENDPOINT-CALLER-CHECK-1	defect	yes	yes	medium	high	-	*model-endpoints-check-the-caller !a-model-endpoint-checks-no-caller
+AI-APP-FAILURE-HANDLED-1	defect	-	yes	-	medium	-	*ai-failures-are-shown-and-models-are-fixed !ai-failures-go-unnoticed
+AI-APP-MODEL-OUTPUT-CHECKED-1	defect	yes	yes	high	critical	-	*model-answers-are-checked-before-use !model-answers-are-used-unchecked
+AI-APP-MODEL-USE-BOUNDED-1	defect	-	yes	-	high	-	*model-use-has-limits !model-use-has-no-limit
+AI-APP-NO-BROWSER-PROVIDER-CALLS-1	defect	yes	yes	high	critical	-	*model-calls-go-through-the-apps-server !browser-calls-the-model-provider
+AI-APP-NO-DANGEROUS-SETTINGS-1	defect	yes	yes	-	high	-	*ai-settings-keep-protection-on !ai-settings-switch-protection-off
+AI-APP-OUTSIDE-TEXT-IS-DATA-1	defect	yes	yes	medium	high	-	*outside-text-is-passed-as-content !outside-text-inside-the-instructions
+AI-APP-PRIVACY-NOTICE-NAMES-AI-1	defect	-	yes	medium	medium	-	*the-notice-names-ai-recipients !the-notice-does-not-mention-ai
+AI-APP-PROMPT-DATA-MINIMAL-1	defect	-	yes	medium	high	-	*prompts-carry-only-what-is-needed !prompts-carry-secrets-or-whole-records
+AI-APP-SEARCH-SCOPED-1	defect	yes	yes	high	critical	-	*searches-are-limited-to-the-asker !searches-reach-all-customers
+AI-APP-THREE-RISKS-APART-1	defect	yes	yes	high	critical	-	*the-three-risks-stay-apart !the-three-risks-meet
+AI-APP-TOOLS-ACT-AS-USER-1	defect	yes	yes	high	critical	-	*tools-check-the-users-own-rights !tools-run-with-full-rights
+AI-APP-TOOLS-ASK-FIRST-1	defect	yes	yes	medium	high	-	*risky-tools-wait-for-a-person !risky-tools-run-at-once
+ARCH-API-DTOS-1	decision_with_floor	-	yes	-	-	-	api-request-and-response-types-are-dtos-never-do endpoints-return-domain-types-directly-in-the-re the-project-uses-a-single-shared-model-type-acro !a-request-body-is-written-into-the-record-unfiltered
+ARCH-API-VERSIONING-1	decision	-	yes	-	-	-	api-versions-live-in-the-url-prefix-changes-within-a-version-are-additive-only the-api-version-is-selected-by-a-request-header the-api-version-is-selected-by-a-query-parameter clients-pin-to-a-release-date-via-a-version-header-date-pinned-versioning the-api-has-no-version-segment-at-all-and-evolves-in-place the-api-exposes-multiple-representations-of-each
+ARCH-APP-DATABASE-AGREE-1	defect	-	yes	-	high	-	*queries-match-the-schema !queries-name-what-the-schema-lacks !models-claim-rules-the-schema-lacks
+ARCH-APP-SERVER-AGREE-1	defect	-	yes	-	high	-	every-own-api-call-matches-its-route !call-without-a-matching-route-method-or-field
+ARCH-ATOMIC-UPDATE-1	defect	-	yes	medium	high	-	*shared-values-change-in-one-step !shared-values-are-read-then-written-separately
+ARCH-BOUNDARY-VALIDATION-1	defect	-	yes	-	-	-	*validate-every-request-at-the-boundary every-layer-controller-service-repository-re-val !no-validation-step-runs-at-the-controller-bounda
+ARCH-BOUNDED-LIST-READS-1	defect	-	yes	medium	medium	-	*list-reads-are-bounded-by-a-limit-or-page !list-reads-return-the-whole-collection
+ARCH-BOUNDED-WORK-1	defect	-	yes	-	medium	-	*work-and-data-in-memory-are-bounded !work-or-data-in-memory-can-grow-without-end
+ARCH-CACHE-REFRESH-1	default_with_exceptions	-	yes	-	medium	-	*a-save-refreshes-what-the-screen-shows !the-screen-keeps-the-old-state
+ARCH-CACHE-SCOPE-1	defect	yes	yes	high	-	-	*the-key-names-the-person-or-the-team !personal-answers-share-one-key
+ARCH-CANCEL-ABANDONED-WORK-1	defect	-	yes	-	medium	-	*work-ends-with-its-caller !work-goes-on-after-its-caller-has-gone
+ARCH-CONFIG-CHECKED-AT-START-1	default_with_exceptions	-	yes	-	medium	-	*needed-settings-are-checked-at-start !missing-settings-show-up-at-a-request
+ARCH-CURRENCY-CONSISTENCY-1	defect	-	yes	-	-	-	*single-consistent-denomination-end-to-end !assume-uniform-minor-unit-and-single-currency-throughout
+ARCH-CURSOR-PAGINATION-1	decision	-	yes	-	-	-	list-endpoints-paginate-by-cursor-not-by-offset list-endpoints-paginate-by-offset-page-n-page-size-k list-endpoints-return-the-full-result-set-in-a-s list-endpoints-expose-both-cursor-and-offset-pagination-shapes
+ARCH-DB-CONNECTION-REUSE-1	default_with_exceptions	-	yes	medium	high	-	*connections-come-from-one-limited-pool !connections-are-opened-per-request
+ARCH-DEAD-CODE-1	defect	-	yes	-	low	-	*every-source-file-is-reachable !unreachable-files-are-kept
+ARCH-DESTRUCTIVE-MIGRATION-1	default_with_exceptions	-	yes	medium	high	-	*data-is-kept-or-moved-first !changes-throw-data-away
+ARCH-ERROR-REPORTING-1	default_with_exceptions	-	yes	-	medium	-	*errors-reach-someone !errors-reach-nobody
+ARCH-EXACT-DECIMALS-1	defect	-	yes	-	-	-	*monetary-and-quantity-values-use-exact-decimal-types-in-code-never-floats !monetary-and-quantity-values-are-represented-in monetary-values-are-represented-in-code-as-integ !monetary-and-quantity-values-are-represented-as
+ARCH-EXPAND-CONTRACT-1	decision	-	yes	-	-	-	*expand-then-contract-for-breaking-schema-changes breaking-schema-changes-drop-rename-not-null-add
+ARCH-EXPLICIT-TX-1	default_with_exceptions	-	yes	-	-	high	*services-own-the-transaction-lifecycle-repositories-receive-the-handle the-transaction-handle-is-held-in-thread-local-o transactions-are-opened-by-framework-level-annot !each-repository-call-opens-and-commits-its-own-s
+ARCH-EXTERNAL-EFFECT-RECORDED-1	defect	-	yes	medium	high	-	*the-intent-is-saved-before-the-call !the-only-record-comes-after-the-call
+ARCH-EXTERNAL-SERVICE-ONE-PLACE-1	default_with_exceptions	-	yes	-	low	-	*each-service-is-set-up-in-one-place !the-same-service-is-set-up-in-many-ways
+ARCH-FAILED-CALL-HANDLED-1	defect	-	yes	-	high	-	*every-failed-call-is-noticed !failed-calls-go-unnoticed
+ARCH-FETCH-THEN-AUTHORIZE-1	defect	yes	yes	-	-	-	*fetch-then-authorize checks-in-business-logic !request-only-authz
+ARCH-FILTER-IN-DATABASE-1	default_with_exceptions	-	yes	-	high	-	*the-database-filters-and-adds-up !the-code-loads-the-rows-and-works-on-them
+ARCH-GENERATED-CODE-1	defect	-	yes	-	low	-	*generated-files-come-from-their-tool !generated-files-are-edited-or-out-of-date
+ARCH-GRACEFUL-SHUTDOWN-1	default_with_exceptions	-	yes	-	medium	-	*running-requests-finish-before-the-stop !the-server-stops-in-the-middle-of-its-work
+ARCH-HOT-READ-CACHE-1	defect	-	yes	-	-	-	*hot-reads-sit-behind-a-ttl-cache-with-explicit-write-side-invalidation hot-reads-run-directly-against-the-database-with hot-reads-sit-behind-a-ttl-cache-with-no-write-s hot-reads-sit-behind-a-cache-with-explicit-write !changing-data-is-cached-with-nothing-that-renews-it
+ARCH-IAC-1	defect	-	yes	-	-	-	*infrastructure-as-code-per-environment-isolation !infrastructure-is-provisioned-manually-through-a !secrets-committed-directly-into-iac-source-files
+ARCH-IDEMPOTENCY-KEYS-1	defect	-	yes	-	-	-	*non-get-writes-that-trigger-external-side-effects-require-an-idempotency-key !the-api-accepts-retries-without-any-idempotency the-api-deduplicates-requests-by-inspecting-natu !the-api-does-no-server-side-deduplication-at-all
+ARCH-INSTANCE-STATE-1	defect	-	yes	medium	high	-	*lasting-state-lives-in-a-shared-place !lasting-state-lives-in-one-instance
+ARCH-JOB-SAFE-RERUN-1	defect	-	yes	medium	high	-	*a-second-run-finds-nothing-left-to-do !a-second-run-repeats-the-work
+ARCH-LOAD-IN-STEPS-1	default_with_exceptions	-	yes	-	medium	-	*requests-start-together-and-are-shared !requests-wait-for-each-other-or-repeat
+ARCH-MAIN-PATH-COMPLETE-1	defect	-	yes	-	high	-	*main-paths-work-from-start-to-end !a-main-path-ends-nowhere-or-loses-data
+ARCH-MESSAGE-BOTH-ENDS-1	defect	-	yes	low	medium	-	*every-name-has-a-sender-and-a-handler !a-name-has-only-one-end
+ARCH-MIDDLEWARE-FIRST-1	default_with_exceptions	-	yes	-	medium	-	*if-a-cross-cutting-concern-can-be-expressed-as-middleware-it-must-be !cross-cutting-concerns-are-inlined-in-each-handl cross-cutting-concerns-are-extracted-into-helper middleware-is-used-only-for-universally-recogniz
+ARCH-MISSING-VALUE-1	defect	-	yes	-	medium	-	*missing-results-are-checked-before-use !missing-results-are-used-unchecked
+ARCH-MONOLITH-FIRST-1	decision	-	yes	-	-	-	monolith-first broker-up-front services-from-start
+ARCH-MULTI-WRITE-ATOMIC-1	default_with_exceptions	-	yes	medium	high	-	*related-writes-succeed-or-fail-together !related-writes-are-saved-in-separate-calls
+ARCH-NAMING-ONE-CONCEPT-1	defect	-	yes	-	low	-	*one-concept-has-one-name !the-same-helper-exists-under-several-names
+ARCH-NO-BLOCKING-IN-ASYNC-1	default_with_exceptions	-	yes	-	medium	-	*request-code-never-holds-a-shared-thread !blocking-work-on-a-shared-thread
+ARCH-NO-CROSS-BOUNDARY-IMPORTS-1	default_with_exceptions	-	yes	-	-	-	*modules-import-only-across-declared-allowed-boundaries modules-may-import-any-other-module !imports-break-a-declared-boundary
+ARCH-NO-IMPORT-CYCLES-1	defect	-	yes	-	medium	-	*imports-form-no-circle !some-files-import-each-other-in-a-circle
+ARCH-NO-LEAKY-ERROR-DETAILS-1	defect	-	yes	-	-	-	*sanitize-error-content-regardless-of-envelope-shape !forward-raw-exception-message-gated-by-environment-check !forward-raw-exception-message-unconditionally
+ARCH-NO-PAN-STORAGE-1	defect	yes	yes	high	-	-	*never-touch-raw-card-data-tokenize-at-the-provider !accept-raw-card-data-server-side-and-pass-through
+ARCH-NO-SECRETS-IN-URL-1	default_with_exceptions	yes	yes	-	-	-	*body-or-headers-and-forms-post !rely-on-client-js-to-intercept-the-submit !allow-secrets-in-url-for-convenience
+ARCH-NO-STORE-SENSITIVE-RESPONSES-1	defect	-	yes	-	high	-	*explicit-no-store-on-token-and-pii-responses !no-explicit-caching-header-rely-on-framework-default
+ARCH-NO-SURPRISE-MUTATION-1	defect	-	yes	-	medium	-	*shared-data-is-copied-before-a-change !shared-data-is-changed-in-place
+ARCH-NO-TEST-BRANCH-1	defect	yes	yes	-	-	-	*live-code-runs-the-same-steps-under-test !a-test-branch-skips-a-step-in-live-code
+ARCH-OBSERVABILITY-CORRELATION-ID-1	decision_with_floor	-	yes	-	low	-	*one-id-generated-at-the-edge-and-threaded-through correlate-after-the-fact-by-timestamp-and-content !the-request-id-is-lost-on-the-way
+ARCH-OBSERVABILITY-LOG-CONSISTENCY-1	defect	-	yes	-	low	-	*one-logger-for-the-whole-repo !allow-mixed-logging-styles
+ARCH-OBSERVABILITY-LOG-LEVELS-1	default_with_exceptions	-	yes	-	low	-	*errors-are-recorded-with-a-level !errors-are-recorded-as-loose-text
+ARCH-OBSERVABILITY-SILENT-FAILURE-1	defect	-	yes	-	low	-	*log-or-justify-every-caught-error !allow-silent-discards
+ARCH-ONE-IMPORT-PATH-1	default_with_exceptions	-	yes	-	low	-	*one-import-home-per-symbol !a-symbol-is-imported-from-both-its-barrel-and-its-defining-file
+ARCH-OPTIONAL-SERVICE-FAILURE-1	default_with_exceptions	-	yes	low	medium	-	*optional-work-fails-on-its-own !optional-work-can-stop-the-action
+ARCH-OUTBOUND-ADDRESS-CHECKED-1	defect	yes	yes	high	-	-	*an-outside-address-is-checked-before-the-call !the-server-opens-any-address-it-is-given
+ARCH-OUTBOUND-TIMEOUT-1	default_with_exceptions	-	yes	low	medium	-	*each-outside-call-ends-on-time !outside-calls-can-wait-forever
+ARCH-PARALLEL-INDEPENDENT-1	default_with_exceptions	-	yes	-	medium	-	*independent-concurrent-calls-in-any-code-path-run-in-parallel-not-sequentially !independent-concurrent-calls-in-any-code-path-ar
+ARCH-PATH-STAYS-IN-FOLDER-1	defect	yes	yes	high	-	-	*the-path-stays-inside-its-folder !a-path-from-outside-reaches-the-disk-unchecked
+ARCH-PAYMENT-MATCHES-ORDER-1	defect	yes	yes	high	-	-	*a-payment-is-tied-to-its-order !any-finished-payment-counts
+ARCH-PAYMENT-RECONCILIATION-1	defect	-	yes	-	-	-	*webhook-or-scheduled-reconciliation !trust-the-synchronous-response-as-final
+ARCH-PRIVILEGED-FIELD-WRITE-1	defect	yes	yes	high	-	-	*only-the-server-sets-rights-plans-and-owners !a-request-can-set-its-senders-rights
+ARCH-READ-NEEDED-COLUMNS-1	defect	-	yes	-	medium	-	*lists-load-no-unread-large-column !lists-load-large-columns-nobody-reads
+ARCH-REFUND-AUTHORIZATION-1	defect	yes	yes	-	-	-	*scoped-authorization-and-amount-bound !role-permission-check-only-no-amount-bound
+ARCH-REPO-PER-AGGREGATE-1	decision_with_floor	-	yes	-	low	-	*one-repository-abstraction-per-aggregate-declared-in-the-domain-layer the-domain-layer-declares-a-single-generic-repos the-domain-layer-declares-one-repository-abstrac the-domain-layer-declares-no-repository-abstract cqrs-read-model-queries-bypass-the-aggregate-rep !the-same-query-stands-in-several-repositories
+ARCH-REPO-RETURNS-DOMAIN-1	default_with_exceptions	-	yes	-	medium	-	*repositories-return-domain-types-never-persistence-representations !repository-methods-return-the-persistence-librar repository-methods-return-a-thin-wrapper-over-th repository-methods-return-persistence-types-from
+ARCH-REQUEST-DATA-ISOLATION-1	defect	-	yes	medium	high	-	*request-data-stays-with-its-request !request-data-is-kept-in-a-shared-place
+ARCH-REQUEST-LIMITS-1	default_with_exceptions	-	yes	-	medium	-	*incoming-requests-have-size-and-time-limits !incoming-requests-have-no-limit
+ARCH-RESOURCE-LIFECYCLE-1	defect	-	yes	-	-	-	*the-app-owns-its-subprocess-and-temp-artifact-lifecycle !subprocess-and-temp-lifecycle-are-left-implicit
+ARCH-RESPONSE-FIELD-PROJECTION-1	defect	-	yes	-	-	-	*explicit-allowlist-projection-not-default-serialize-all !default-serialize-whole-model-rely-on-client-to-not-use-extra-fields !strip-sensitive-fields-client-side-after-hydration
+ARCH-RETRY-BOUNDED-1	default_with_exceptions	-	yes	low	medium	-	*retries-end-and-wait-longer !retries-never-end-or-never-wait
+ARCH-SERVER-AUTHZ-1	defect	yes	yes	-	-	-	*authorization-on-the-server-ui-renders-permission-hints !the-ui-inspects-raw-permission-codes-or-role-mem
+ARCH-SERVER-COMPUTED-AMOUNT-1	defect	-	yes	high	-	-	*recompute-amount-server-side-from-authoritative-records !trust-client-supplied-amount-with-display-validation-only
+ARCH-SERVER-ENFORCED-RULES-1	defect	-	yes	medium	high	-	*rules-are-checked-on-the-server !rules-only-on-the-screen
+ARCH-SERVICE-DI-1	decision_with_floor	-	yes	-	low	-	*inject-abstractions import-a-shared-module !construct-concretes-inline global-service-locator !outside-client-set-up-in-several-ways
+ARCH-SHARED-CONSTANT-1	defect	-	yes	-	low	-	*domain-literals-have-one-exported-home !domain-literals-are-repeated-as-bare-values
+ARCH-SINGLE-SOURCE-LOGIC-1	defect	-	yes	-	high	-	*each-decision-is-implemented-once !the-same-decision-is-written-in-several-places
+ARCH-SLOW-WORK-OUT-OF-REQUEST-1	default_with_exceptions	-	yes	-	medium	-	*slow-work-runs-outside-the-request !slow-work-runs-before-the-answer
+ARCH-STATUS-TRANSITION-1	default_with_exceptions	-	yes	low	high	-	*status-changes-follow-listed-steps !any-status-can-be-set-from-any-other
+ARCH-STRICT-LAYERING-1	default_with_exceptions	-	yes	-	-	high	*strict-layering-services-orchestrate-repositories-own-data-access controllers-services-and-repositories-are-not-se !has-layers-and-goes-around-them vertical-slice-architecture-organize-by-feature
+ARCH-STRUCTURED-ERRORS-1	default_with_exceptions	-	yes	-	-	high	*error-responses-use-a-structured-envelope-with-stable-machine-readable-codes !error-responses-are-plain-strings-or-contain-onl !error-responses-use-only-the-http-status-code-wi !each-endpoint-defines-its-own-custom-error-respo rfc9457-problem-details !failures-are-answered-as-success
+ARCH-TOKEN-REFRESH-ROTATION-1	defect	yes	yes	-	-	-	*short-access-token-rotating-refresh-with-reuse-detection !single-long-lived-access-token-as-the-session !non-rotating-refresh-token-reused-indefinitely
+ARCH-TRIGGER-ENV-1	decision_with_floor	-	yes	-	medium	-	*git-ref-environment-immutable-prod-tags manual-environment-selection trunk-based-with-feature-flags !an-exact-version-tag-is-moved-or-used-again
+ARCH-TRUNK-SYNC-1	decision_with_floor	-	yes	-	medium	-	*one-merge-commit-after-the-release-ships continuous-cherry-pick trunk-only-no-release-branch fix-trunk-first-cherry-pick-to-release !release-fixes-stay-on-the-release-branch
+ARCH-TYPED-PATH-PARAMS-1	decision_with_floor	-	yes	-	medium	-	*typed-extraction parse-in-handler !raw-strings-throughout
+ARCH-TYPES-SAY-WHAT-1	defect	-	yes	-	high	-	*values-are-used-for-what-they-are !values-are-used-in-place-of-another-kind
+ARCH-UTC-TIMESTAMPS-1	decision_with_floor	-	yes	-	-	-	*domain-timestamps-are-anchored-to-utc the-domain-holds-timestamps-as-offset-bearing-va !the-domain-holds-timestamps-as-naive-timezone-le the-domain-holds-timestamps-as-raw-integers-epoc
+ARCH-WEBHOOK-EVENT-DEDUP-1	default_with_exceptions	-	yes	-	-	-	*dedupe-by-provider-event-id-before-applying-effect !apply-the-effect-unconditionally-on-every-delivery !non-atomic-check-then-insert-dedup
+ARCH-WEBHOOK-SIGNATURE-VERIFICATION-1	defect	yes	yes	high	-	-	*verify-signature-before-processing !trust-any-request-shaped-like-a-provider-event
+ARCH-WORKFLOW-ONE-PATH-1	decision_with_floor	-	yes	-	-	-	*workflows-live-in-functions-that-handlers-call logic-in-the-handlers logic-with-the-data !code-goes-around-the-workflow
+CICD-BUILD-PROVENANCE-1	decision	-	opt-in	-	-	-	signed-provenance-attestation-on-every-published-artifact publish-artifacts-with-no-provenance-attestation
+CICD-CODEQL-SECURITY-SCAN-1	decision	yes	opt-in	-	-	-	codeql-public-free codeql-ghas-paid
+CICD-DEPENDENCY-AUDIT-1	decision	-	opt-in	-	-	-	dep-audit-weekly-ci dep-audit-per-pr dep-audit-every-pass dep-audit-manual
+CICD-LEAST-PRIVILEGE-TOKEN-1	defect	yes	yes	-	-	-	*explicit-least-privilege-permissions-per-workflow !no-explicit-permissions-block-inherit-platform-default
+CICD-NO-SECRET-LOGGING-1	default_with_exceptions	yes	yes	-	-	-	*no-env-dumps-explicit-masking-no-debug-tracing-around-secrets !env-dumps-for-debugging-no-masking-no-trace-discipline !rely-on-automatic-platform-redaction-only
+CICD-NO-SECRETS-ON-FORK-PR-1	defect	yes	yes	-	-	-	*never-combine-fork-checkout-with-secrets-on-pull-request-target !pull-request-target-checks-out-and-executes-fork-head-with-secrets
+CICD-PIN-THIRD-PARTY-ACTIONS-1	defect	-	yes	-	-	-	*pin-third-party-actions-to-full-commit-sha !reference-actions-by-mutable-tag-or-branch
+CICD-PRIVILEGED-DEPLOY-GATE-1	decision_with_floor	yes	yes	-	-	-	*protected-environment-with-required-reviewers production-jobs-run-by-themselves-after-their-checks !privileged-job-runs-unconditionally-on-its-trigger
+CICD-SECRETS-VIA-SECRETS-STORE-1	defect	yes	yes	-	-	-	*secrets-store-reference-scoped-to-needing-jobs !secret-literal-in-workflow-yaml !secrets-store-reference-but-unscoped-workflow-wide
+CICD-SEMGREP-SECURITY-SCAN-1	decision	yes	opt-in	-	-	-	semgrep-community-edition semgrep-appsec-platform-pro
+CSHARP-ASPNETCORE-ASYNC-ACTIONS-1	default_with_exceptions	-	yes	-	-	-	*async-task-actions !sync-actions-blocking sync-actions-no-async-dependencies !async-void-handlers
+CSHARP-ASPNETCORE-AUTHORIZE-ATTRIBUTE-1	default_with_exceptions	yes	yes	-	-	-	*authorize-at-controller-or-group-level !authorize-per-action global-authorize-filter
+CSHARP-ASPNETCORE-CORS-EXPLICIT-1	default_with_exceptions	yes	yes	-	-	-	*explicit-named-origins !allow-any-origin no-cors-configured
+CSHARP-ASPNETCORE-MIDDLEWARE-ORDERING-1	defect	-	yes	-	-	-	*canonical-middleware-order !ad-hoc-middleware-order
+CSHARP-ASPNETCORE-MINIMAL-API-VS-CONTROLLERS-1	decision	-	yes	-	-	-	minimal-apis-throughout mvc-controllers-throughout mixed-minimal-and-controller
+CSHARP-ASPNETCORE-MODEL-VALIDATION-1	default_with_exceptions	-	yes	-	-	-	*apicontroller-auto-400 !manual-modelstate-guards !no-model-validation
+CSHARP-ASPNETCORE-OPTIONS-PATTERN-1	default_with_exceptions	-	yes	-	-	-	*options-pattern-ioptionst !raw-iconfiguration-injection !hardcoded-fallbacks
+CSHARP-ASPNETCORE-THIN-CONTROLLERS-1	default_with_exceptions	-	yes	-	-	high	*thin-controllers-service-layer !fat-controllers-inline-logic no-repository-over-ef-core
+CSHARP-DEPENDENCY-INJECTION-CONSTRUCTOR-1	default_with_exceptions	-	yes	-	-	high	*constructor-injection !property-injection !service-locator
+CSHARP-EFCORE-ASNOTRACKING-1	default_with_exceptions	-	yes	-	-	-	*asnotracking-for-read-only global-asnotracking-default !always-track
+CSHARP-EFCORE-DBCONTEXT-SCOPED-1	default_with_exceptions	-	yes	-	-	-	*scoped-per-request !singleton-dbcontext !transient-dbcontext
+CSHARP-EFCORE-EXPLICIT-TRANSACTIONS-1	default_with_exceptions	-	yes	-	-	high	*explicit-transaction-for-multi-write single-saveschanges-restructure !multiple-saveschanges-no-transaction
+CSHARP-EFCORE-MIGRATIONS-CHECKED-IN-1	default_with_exceptions	-	yes	-	-	-	*migrations-in-source-control migrate-on-startup !ensure-created-no-migrations
+CSHARP-EFCORE-NO-LAZY-LOADING-1	defect	-	yes	-	-	-	*lazy-loading-disabled !lazy-loading-enabled-proxies !lazy-loading-enabled-interfaces
+CSHARP-EFCORE-NO-NPLUS1-1	default_with_exceptions	-	yes	-	-	-	*eager-load-or-project !lazy-loading-via-proxies explicit-loading-via-context-entry-entity-collection-reference-load
+CSHARP-EFCORE-PARAMETERIZED-LINQ-1	default_with_exceptions	yes	yes	-	-	-	*linq-parameters-and-interpolated-sql sqlparameter-explicit !string-concatenation-raw-sql
+CSHARP-IDISPOSABLE-USING-1	default_with_exceptions	-	yes	-	-	-	*using-declarations using-statements !manual-dispose
+CSHARP-IENUMERABLE-COLLECTIONS-1	decision	-	yes	-	-	-	*return-abstract-collections return-list-array return-concrete-with-defensive-copy
+CSHARP-NO-HARDCODED-SECRETS-1	defect	yes	yes	-	-	-	*external-config !hardcoded-in-comments !hardcoded-in-source
+CSHARP-NO-SWALLOWED-EXCEPTIONS-1	defect	-	yes	-	-	-	*catch-specific-log-or-rethrow !swallow-broad-exceptions !catch-all-ignore
+CSHARP-NULLABLE-REFERENCE-TYPES-1	default_with_exceptions	-	yes	-	-	-	*nullable-ref-types-enabled !nullable-ref-types-disabled !partial-nrt
+CSHARP-RECORDS-IMMUTABILITY-1	decision	-	yes	-	-	-	*records-and-immutable-classes mutable-classes-everywhere immutable-with-manual-copy
+CSHARP-SMALL-FOCUSED-INTERFACES-1	decision	-	yes	-	-	-	*small-focused-interfaces fat-interfaces default-method-stubs
+CSHARP-SQL-PARAMETERIZED-1	defect	yes	yes	-	-	-	*parameterized-queries !string-concatenation-with-escaping
+CSHARP-TESTING-AAA-STRUCTURE-1	default_with_exceptions	-	yes	-	-	-	*aaa-one-act-one-assert !multi-act-per-test !logic-in-test
+CSHARP-TESTING-DETERMINISTIC-NO-FLAKY-1	default_with_exceptions	-	yes	-	-	-	*deterministic-by-design !sleep-based-timing !shared-static-state
+CSHARP-TESTING-INTEGRATION-WEBAPPLICATIONFACTORY-1	default_with_exceptions	-	yes	-	-	-	*webapplicationfactory-in-process !external-http-integration-tests !no-integration-tests
+CSHARP-TESTING-MOCK-AT-BOUNDARY-1	decision	-	yes	-	-	-	*mock-at-infrastructure-boundary mock-concrete-classes no-mocks-integration-style
+CSHARP-TESTING-NAMING-METHOD-SCENARIO-RESULT-1	default_with_exceptions	-	yes	-	-	-	*method-scenario-result given-when-then !no-convention
+CSHARP-TESTING-SEPARATE-UNIT-PROJECT-1	decision	-	yes	-	-	-	*separate-test-projects single-test-project-with-categories
+CSHARP-TESTING-XUNIT-CONSTRUCTOR-ISOLATION-1	default_with_exceptions	-	yes	-	-	-	*constructor-dispose-then-fixture !shared-constructor-setup !nunit-msstyle-setup-teardown
+FIREBASE-ADMIN-CLAIMS-1	defect	-	yes	high	high	-	*roles-come-from-claims-or-documents-no-client-can-write !a-role-is-stored-where-its-holder-can-write-it
+FIREBASE-ADMIN-SDK-CLIENT-1	defect	-	yes	high	high	-	*admin-sdk-stays-in-server-code !admin-sdk-imported-by-browser-code
+FIREBASE-APP-CHECK-1	default_with_exceptions	-	yes	-	low	-	*app-check-protects-the-backends-that-matter !no-app-check-anywhere
+FIREBASE-FUNCTIONS-AUTH-1	defect	yes	yes	medium	high	-	*functions-verify-the-caller-before-privileged-work !functions-act-for-unverified-callers
+FIREBASE-RTDB-RULES-OPEN-1	defect	yes	yes	medium	critical	-	*no-realtime-database-node-is-unconditionally-readable-or-writable !a-realtime-database-node-is-open
+FIREBASE-RULES-AUTH-ONLY-1	defect	yes	yes	medium	high	-	*signed-in-is-not-the-only-condition-on-private-data !any-signed-in-user-reaches-private-data
+FIREBASE-RULES-FIELD-VALIDATION-1	defect	-	yes	-	high	-	*write-rules-constrain-fields-and-types !write-rules-accept-any-fields
+FIREBASE-RULES-OPEN-1	defect	yes	yes	medium	critical	-	*no-unconditional-grant-on-private-data !unconditional-grant-on-user-data
+FIREBASE-RULES-OWNERSHIP-1	defect	-	yes	medium	high	-	*owner-compared-to-the-stored-document-on-update !ownership-taken-from-the-incoming-document
+FIREBASE-RULES-RECURSIVE-WILDCARD-1	defect	yes	yes	medium	critical	-	*broad-wildcard-grants-do-not-override-narrower-rules !a-broad-wildcard-grant-overrides-the-narrower-rules
+FIREBASE-RULES-TEST-MODE-1	defect	yes	yes	medium	critical	-	*no-test-mode-scaffold-in-deployed-rules !test-mode-scaffold-deployed
+FIREBASE-RULES-TESTS-1	defect	-	yes	-	low	-	*security-rules-have-unit-tests !security-rules-are-untested
+FIREBASE-STORAGE-RULES-OPEN-1	defect	yes	yes	medium	critical	-	*private-files-are-readable-only-by-authorized-users !private-files-are-publicly-readable-or-writable
+GO-ACCEPT-INTERFACES-RETURN-STRUCTS-1	decision	-	yes	-	-	-	*accept-interfaces-return-structs return-interfaces
+GO-CONTEXT-PROPAGATION-1	defect	-	yes	-	-	-	*context-propagation !context-optional background-context-in-services
+GO-ERROR-WRAPPING-WITH-FMT-W-1	decision	-	yes	-	-	-	*wrap-with-fmt-w stringify-with-fmt-v
+GO-ERRORS-MUST-BE-CHECKED-1	default_with_exceptions	-	yes	-	-	-	*check-every-error !ignore-low-consequence-errors
+GO-GORM-CONTEXT-QUERIES-1	defect	-	yes	-	-	-	*context-all-queries !no-context-in-queries !context-sometimes
+GO-GORM-MIGRATIONS-MANAGED-1	default_with_exceptions	-	yes	-	-	-	*migrations-all-changes !manual-sql-alters !autoversion-only
+GO-GORM-NO-N-PLUS-ONE-1	default_with_exceptions	-	yes	-	-	-	*preload-join-one-query !lazy-loading-in-loop manual-join-in-app
+GO-GORM-PARAMETERIZED-QUERIES-1	default_with_exceptions	yes	yes	-	-	-	*parameterized-queries !string-interpolation builder-no-raw-sql
+GO-GORM-TRANSACTIONS-MULTI-WRITE-1	default_with_exceptions	-	yes	-	-	high	*transactions-multi-write !no-transactions transaction-one-per-request
+GO-GOROUTINE-LEAKS-DEFER-CLEANUP-1	decision	-	yes	-	-	-	*defer-cleanup-and-context-cancellation explicit-cleanup-at-end
+GO-GRPC-CONTEXT-DEADLINES-1	default_with_exceptions	-	yes	-	-	-	*propagate-respect-deadlines !background-context-in-services !ignore-deadlines
+GO-GRPC-INTERCEPTORS-AUTH-LOGGING-1	defect	yes	yes	-	-	-	*interceptors-cross-cutting !per-handler-inline !hybrid-interceptor-handler
+GO-GRPC-PROTO-GENERATED-IMMUTABLE-1	decision	-	yes	-	-	-	*proto-generated-immutable hand-edited-generated mixed-proto-and-hand-code
+GO-GRPC-STATUS-CODES-CORRECT-1	defect	-	yes	-	-	high	*status-codes-semantically-correct !status-all-internal !status-inconsistent
+GO-GRPC-STREAMING-CLEANUP-1	defect	-	yes	-	-	-	*streaming-context-cleanup !streaming-ignore-context !streaming-close-unchecked
+GO-HANDLER-SERVICE-REPOSITORY-1	default_with_exceptions	-	yes	-	-	high	*handler-service-repository-layers !logic-in-handlers package-by-domain-not-by-layer
+GO-LOGGING-STRUCTURED-1	defect	-	yes	-	-	-	*structured-logging !unstructured-printf-logging
+GO-NO-GOROUTINE-GLOBALS-1	defect	-	yes	-	-	-	*no-goroutine-unsafe-globals !sync-globals-minimally
+GO-PACKAGE-BOUNDARIES-CLEAR-1	defect	-	yes	-	-	-	*clear-boundaries-internal-packages !minimal-boundary-enforcement
+GO-SMALL-INTERFACES-1	decision	-	yes	-	-	-	*small-focused-interfaces god-interfaces
+GO-SQL-PARAMETERIZED-1	defect	yes	yes	-	-	-	*bind-parameters-or-query-builder !interpolate-with-escaping
+GO-TESTING-BLACK-BOX-PKG-TEST-1	decision	-	yes	-	-	-	*black-box-by-default white-box-always
+GO-TESTING-COLOCATED-TEST-FILES-1	decision	-	yes	-	-	-	*colocated separate-test-directory
+GO-TESTING-DETERMINISTIC-NO-TIME-SLEEP-1	defect	-	yes	-	-	-	*deterministic-with-testing-helpers !sleep-based-timing
+GO-TESTING-HELPER-T-HELPER-1	defect	-	yes	-	-	-	*t-helper-always !no-t-helper
+GO-TESTING-INTEGRATION-BUILD-TAGS-1	default_with_exceptions	-	yes	-	-	-	*integration-build-tag testmain-flag testing-short-skip !no-separation
+GO-TESTING-MOCK-AT-INTERFACE-BOUNDARY-1	decision	-	yes	-	-	-	*interface-mock-at-injection-point global-variable-swap embed-real-dependency
+GO-TESTING-TABLE-DRIVEN-T-RUN-1	decision	-	yes	-	-	-	*table-driven-with-t-run one-function-per-case loop-without-subtests
+GO-WEB-GRACEFUL-SHUTDOWN-1	defect	-	yes	-	-	-	*graceful-shutdown-with-timeout !immediate-termination !shutdown-no-timeout
+GO-WEB-HANDLER-TIMEOUTS-1	default_with_exceptions	-	yes	-	-	-	*per-route-timeout-explicit-context global-timeout-only !no-timeouts
+GO-WEB-MIDDLEWARE-CROSS-CUTTING-1	default_with_exceptions	-	yes	-	-	-	*middleware-all-concerns !per-handler-inline decorator-pattern
+GO-WEB-REQUEST-BINDING-VALIDATION-1	default_with_exceptions	-	yes	-	-	-	*typed-struct-with-validation !raw-map-access string-based-parsing
+GO-WEB-STRUCTURED-ERROR-RESPONSES-1	default_with_exceptions	-	yes	-	-	high	*structured-error-format status-code-only !ad-hoc-error-format go-rfc9457-problem-details
+IAC-TERRAFORM-ACCESS-LOGGING-1	defect	-	yes	-	medium	-	*load-balancers-and-data-buckets-log-access !no-access-logs-on-load-balancers-or-data-buckets
+IAC-TERRAFORM-DATABASE-EXPOSURE-1	defect	yes	yes	high	-	-	*databases-reachable-only-from-private-networks !database-has-a-public-address
+IAC-TERRAFORM-DELETION-PROTECTION-1	defect	-	yes	-	medium	-	*production-databases-protected-from-deletion !production-database-can-be-deleted-in-one-step
+IAC-TERRAFORM-ENCRYPTION-AT-REST-1	defect	-	yes	medium	high	-	*databases-and-volumes-encrypted-at-rest !database-or-volume-stored-unencrypted
+IAC-TERRAFORM-NETWORK-EXPOSURE-1	defect	yes	yes	medium	-	-	*admin-and-database-ports-restricted-to-known-sources !admin-or-database-ports-open-to-the-internet
+IAC-TERRAFORM-PUBLIC-BUCKET-1	defect	yes	yes	medium	-	-	*buckets-block-public-access !buckets-open-to-the-public
+IAC-TERRAFORM-REMOTE-STATE-1	defect	-	yes	medium	high	-	*state-in-a-locking-remote-backend !state-stored-locally-or-without-locking
+IAC-TERRAFORM-WILDCARD-IAM-POLICY-1	defect	yes	yes	high	-	-	*policies-name-specific-actions-and-resources !policy-allows-every-action-on-every-resource
+JAVA-EXCEPTION-HANDLING-1	default_with_exceptions	-	yes	-	-	-	*log-or-rethrow-with-context !silent-catch-and-continue !catch-and-return-sentinel
+JAVA-IMMUTABILITY-FINAL-1	default_with_exceptions	-	yes	-	-	-	*final-by-default !mutable-by-default sealed-classes
+JAVA-LOGGING-STRUCTURED-1	default_with_exceptions	-	yes	-	-	-	*structured-logging-framework !system-print-statements !custom-string-concatenation
+JAVA-NO-HARDCODED-SECRETS-1	defect	yes	yes	-	-	-	*environment-or-vault !hardcoded-in-source !hardcoded-in-config-files
+JAVA-OPTIONAL-OVER-NULL-1	default_with_exceptions	-	yes	-	-	-	*optional-return-types !return-null throw-exception nullness-static-analysis-jspecify-nullaway
+JAVA-PACKAGE-BY-FEATURE-1	decision	-	yes	-	-	-	package-by-feature package-by-layer no-hierarchy
+JAVA-RESOURCE-MANAGEMENT-1	defect	-	yes	-	-	-	*try-with-resources-or-finally !explicit-close-method-calls !garbage-collection-finalize
+JAVA-SMALL-INTERFACES-1	default_with_exceptions	-	yes	-	-	-	*small-focused-interfaces !god-interfaces !no-interfaces
+JAVA-SPRING-CONFIGURATION-PROPERTIES-1	decision	-	yes	-	-	-	*configuration-properties-for-grouped-config value-injection-only environment-direct
+JAVA-SPRING-CONSTRUCTOR-INJECTION-1	default_with_exceptions	-	yes	-	-	high	*constructor-injection-final-fields !field-injection-autowired !setter-injection
+JAVA-SPRING-DTO-BOUNDARY-1	default_with_exceptions	-	yes	-	-	-	*dtos-at-http-boundary !entities-as-api-objects !response-entity-map-inline
+JAVA-SPRING-LAYERED-ARCHITECTURE-1	default_with_exceptions	-	yes	-	-	high	*strict-layer-hierarchy !controller-accesses-repository-directly !no-formal-layering
+JAVA-SPRING-METHOD-SECURITY-1	default_with_exceptions	yes	yes	-	-	-	*preauthorize-on-service-methods !preauthorize-on-controller-methods !manual-role-check-in-controller url-pattern-authorizehttprequests
+JAVA-SPRING-NO-NPLUS1-FETCH-JOIN-1	default_with_exceptions	-	yes	-	-	-	*fetch-join-or-entity-graph !eager-globally !lazy-with-open-session-in-view
+JAVA-SPRING-THIN-CONTROLLERS-1	default_with_exceptions	-	yes	-	-	high	*thin-controllers-delegate-to-service !fat-controllers-inline-logic command-handler-per-request
+JAVA-SPRING-TRANSACTIONAL-SERVICE-LAYER-1	default_with_exceptions	-	yes	-	-	high	*transactional-on-service transactional-on-repository !transactional-on-controller
+JAVA-SPRING-VALID-REQUEST-VALIDATION-1	decision	-	yes	-	-	-	*valid-annotation-on-request-body manual-validation-in-controller validation-in-service
+JAVA-SQL-PARAMETERIZED-1	defect	yes	yes	-	-	-	*parameterized-queries !string-concatenation-with-escaping
+JAVA-TESTING-AAA-STRUCTURE-1	decision	-	yes	-	-	-	*arrange-act-assert given-when-then monolithic-scenario
+JAVA-TESTING-ASSERTIONS-ASSERTJ-1	decision	-	yes	-	-	-	*assertj-fluent junit-assertions hamcrest
+JAVA-TESTING-DETERMINISTIC-1	defect	-	yes	-	-	-	*no-sleep-no-clock-no-random !sleep-based-timing !static-shared-state
+JAVA-TESTING-INTEGRATION-TEST-LOCATION-1	decision	-	yes	-	-	-	*it-suffix-plus-tag separate-source-set
+JAVA-TESTING-MOCK-BOUNDARIES-1	decision	-	yes	-	-	-	*mock-only-external-boundaries mock-all-collaborators no-mocks-integration-style
+JAVA-TESTING-NAMING-1	decision	-	yes	-	-	-	*descriptive-snake-or-camel-with-display-name legacy-test-prefix display-name-only
+JAVA-TESTING-UNIT-TEST-LOCATION-1	defect	-	yes	-	-	-	*mirror-package-in-src-test-java !separate-test-package
+JAVASCRIPT-ANGULAR-AVOID-LOGIC-IN-TEMPLATES-1	decision_with_floor	-	yes	-	-	-	*templates-are-simple-and-logic-free templates-contain-complex-logic-ternary-operators !template-expression-sends-requests-or-changes-data
+JAVASCRIPT-ANGULAR-DI-CONSTRUCTOR-OR-INJECT-1	decision_with_floor	-	yes	-	medium	low	*inject-function-as-default services-are-injected-via-constructor-or-inject !services-are-manually-instantiated-with-new-where
+JAVASCRIPT-ANGULAR-LAZY-LOADING-ROUTES-1	decision	-	yes	-	-	-	*feature-routes-are-lazy-loaded-to-reduce-the-initial-bundle all-routes-are-eagerly-loaded-in-the-main-bundle
+JAVASCRIPT-ANGULAR-NO-DIRECT-DOM-MANIPULATION-1	default_with_exceptions	-	yes	-	medium	-	*dom-is-not-manipulated-directly-renderer2-and-bin !direct-dom-manipulation-using-documentqueryselec
+JAVASCRIPT-ANGULAR-ONPUSH-CHANGE-DETECTION-1	decision_with_floor	-	yes	-	medium	-	*components-use-onpush-change-detection-by-default components-use-default-change-detection-for-simpli !onpush-component-changes-a-value-angular-does-not-notice
+JAVASCRIPT-ANGULAR-REACTIVE-FORMS-1	decision	-	yes	-	-	-	complex-forms-use-reactive-forms-formbuilder-forma all-forms-use-template-driven-two-way-bindings-wi forms-use-signal-forms
+JAVASCRIPT-ANGULAR-ROUTE-GUARDS-1	defect	-	yes	-	medium	-	*protected-routes-are-guarded-by-canactivate-guards !authorization-is-checked-in-component-oninitonaf
+JAVASCRIPT-ANGULAR-SMART-PRESENTATIONAL-PATTERN-1	decision	-	yes	-	-	-	*components-follow-the-smart-container-vs-presentational-pattern components-mix-business-logic-state-and-presentat
+JAVASCRIPT-ANGULAR-STANDALONE-COMPONENTS-1	decision	-	yes	-	-	-	components-are-standalone-with-explicit-dependenc all-components-are-declared-in-ngmodules-with-tran
+JAVASCRIPT-ANGULAR-SUBSCRIPTION-CLEANUP-1	defect	-	yes	-	-	-	*subscriptions-are-cleaned-up-with-takeuntildestroy !manual-subscribe-calls-are-tracked-and-unsubscrib
+JAVASCRIPT-ANGULAR-TYPED-HTTPCLIENT-1	decision	-	yes	-	-	-	*http-requests-are-made-through-typed-services components-call-httpclient-directly-for-data-fetc
+JAVASCRIPT-ASYNC-REJECTION-HANDLED-1	defect	-	yes	medium	high	-	*async-handlers-catch-and-surface-rejections !async-handler-rejections-go-unhandled
+JAVASCRIPT-CONST-DEFAULT-1	decision	-	yes	-	low	-	*const-is-the-default-binding-let-only-when-the-binding-is-reassigned let-is-used-as-the-default-binding-keyword-for-u
+JAVASCRIPT-EXPRESS-CENTRAL-ERROR-HANDLER-1	default_with_exceptions	-	yes	-	-	high	*errors-flow-to-one-central-error-handling-middleware each-route-handles-its-own-errors-with-local-try !errors-in-a-route-leave-the-request-without-an-answer
+JAVASCRIPT-EXPRESS-SECURITY-HEADERS-1	defect	yes	yes	-	medium	-	*a-security-headers-middleware-is-mounted-app-wide !protective-response-headers-are-set-ad-hoc-or-le
+JAVASCRIPT-NEST-DTOS-VALIDATION-PIPE-1	default_with_exceptions	-	yes	-	-	-	*dtos-with-validation-pipe manual-validation-in-controllers !request-values-are-used-without-a-check-that-runs
+JAVASCRIPT-NEST-GUARDS-FOR-AUTH-1	decision_with_floor	yes	yes	-	-	-	*global-guard-with-public-decorator-opt-out guards-for-auth-and-authz auth-logic-in-controllers !a-route-that-is-not-public-has-no-check
+JAVASCRIPT-NEST-INTERCEPTORS-CROSS-CUTTING-1	decision_with_floor	-	yes	-	-	low	*interceptors-for-cross-cutting cross-cutting-logic-in-controllers !cached-answers-of-one-user-go-to-another
+JAVASCRIPT-NEST-MODULES-PROVIDERS-DI-1	default_with_exceptions	-	yes	-	medium	medium	*modules-providers-di !manual-service-instantiation
+JAVASCRIPT-NEXT-DUAL-API-1	default_with_exceptions	-	yes	-	low	-	*two-sanctioned-api-helpers-client-vs-server-only !a-single-isomorphic-api-helper-covers-both-brows !api-calls-are-made-via-raw-fetch-at-each-call-si client-code-calls-its-own-routes-with-nothing-to-add
+JAVASCRIPT-NEXT-ROUTE-PLACEMENT-1	decision_with_floor	yes	yes	-	-	-	*app-router-pages-live-under-the-gated-route-grou pages-live-anywhere-under-app-that-is-convenient !private-pages-are-protected-only-by-a-layout-or-folder
+JAVASCRIPT-NO-VAR-1	default_with_exceptions	-	yes	-	low	-	*bindings-are-declared-with-const-or-let-var-is-forbidden !var-remains-permitted-alongside-const-and-let-le
+JAVASCRIPT-PUBLIC-ENV-PREFIX-SECRET-1	defect	yes	yes	-	-	-	*public-prefix-reserved-for-non-secret-values !secret-shaped-value-assigned-a-public-prefixed-variable secret-correctly-un-prefixed-but-read-from-client-side-code-anyway
+JAVASCRIPT-REACT-EFFECT-CLEANUP-1	defect	-	yes	medium	medium	-	*effects-return-a-cleanup-for-what-they-start !effects-start-work-they-never-stop
+JAVASCRIPT-REACT-EXHAUSTIVE-DEPS-1	default_with_exceptions	-	yes	-	medium	-	*effect-and-memo-dependency-arrays-list-every-reactive-value-the-body-reads !dependency-arrays-are-trimmed-to-control-when-ef
+JAVASCRIPT-REACT-FUNCTION-COMPONENTS-1	decision	-	yes	-	-	-	components-are-functions-using-hooks-not-classes class-components-are-written-alongside-function
+JAVASCRIPT-REACT-RULES-OF-HOOKS-1	defect	-	yes	-	-	-	*hooks-are-called-only-at-the-top-level-of-components-or-other-hooks !hooks-may-be-called-conditionally-or-inside-loop
+JAVASCRIPT-REDUX-NO-EFFECTS-IN-REDUCERS-1	defect	-	yes	-	-	-	*reducers-are-pure-side-effects-live-in-thunks-or !reducers-perform-side-effects-such-as-api-calls
+JAVASCRIPT-REDUX-NO-STATE-MUTATION-1	defect	-	yes	-	-	-	*reducers-never-mutate-existing-state-they-produce-a-new-state-value !reducers-mutate-the-existing-state-object-in-pla
+JAVASCRIPT-REDUX-SERIALIZABLE-STATE-1	default_with_exceptions	-	yes	-	medium	-	*only-plain-serializable-values-live-in-the-store non-serializable-values-stay-in-memory-only !non-serializable-values-such-as-dates-class-inst
+JAVASCRIPT-REDUX-TOOLKIT-DEFAULT-1	decision	-	yes	-	-	low	*state-is-built-with-redux-toolkit-not-hand-rolled state-is-built-with-hand-written-action-type-con
+JAVASCRIPT-STRICT-EQUALITY-1	default_with_exceptions	-	yes	-	medium	-	*comparisons-use-strict-equality-never-the-coercing !loose-equality-is-used-relying-on-javascripts-ty
+JAVASCRIPT-TESTING-AAA-STRUCTURE-1	decision_with_floor	-	yes	-	medium	low	*every-test-follows-arrange-act-assert-one-act-per-test test-body-is-free-form-no-required-structure !assertions-that-a-condition-can-skip
+JAVASCRIPT-TESTING-INTEGRATION-LOCATION-1	decision	-	yes	-	-	low	*integration-tests-live-in-dedicated-integration-directory integration-tests-co-located-with-test-suffix integration-tests-are-not-kept-apart-from-unit-tests
+JAVASCRIPT-TESTING-MOCK-AT-BOUNDARIES-1	decision	-	yes	-	-	low	*mocks-replace-external-boundaries-not-own-domain-logic mocks-used-liberally-for-any-dependency
+JAVASCRIPT-TESTING-NO-DISABLED-TESTS-1	decision_with_floor	-	yes	-	medium	-	*disabled-tests-are-forbidden-in-committed-code disabled-tests-are-allowed-with-a-tracking-comment !focused-tests-or-disabled-tests-without-a-reason
+JAVASCRIPT-TESTING-UNIT-COLOCATION-1	decision	-	yes	-	-	low	*unit-test-files-live-next-to-source-named-test-ts unit-test-files-live-in-remote-tests-tree
+JAVASCRIPT-TYPESCRIPT-NO-EXPLICIT-ANY-1	default_with_exceptions	-	yes	-	medium	-	*any-is-forbidden-unknown-is-the-typed-escape-hatch-at-boundaries !any-is-permitted-as-an-escape-hatch-wherever-a-t
+JAVASCRIPT-TYPESCRIPT-NO-FLOATING-PROMISES-1	defect	-	yes	-	-	-	*every-promise-is-awaited-returned-or-explicitly !promise-returning-calls-may-be-left-floating-whe
+JAVASCRIPT-TYPESCRIPT-NO-NON-NULL-ASSERTION-1	default_with_exceptions	-	yes	-	low	-	*the-non-null-assertion-operator-is-forbidden-narrow-instead !the-non-null-assertion-operator-is-permitted-to
+JAVASCRIPT-TYPESCRIPT-STRICT-MODE-1	default_with_exceptions	-	yes	-	medium	-	*the-compiler-runs-in-strict-mode !the-compiler-runs-with-strict-mode-off-or-with-i
+JAVASCRIPT-VUE-COMPOSITION-SCRIPT-SETUP-1	decision	-	yes	-	-	low	composition-api-script-setup options-api
+JAVASCRIPT-VUE-COMPUTED-OVER-METHODS-1	default_with_exceptions	-	yes	-	medium	-	*computed-for-derived-state !methods-for-derived-state !computed-properties-with-side-effects
+JAVASCRIPT-VUE-NO-DIRECT-DOM-1	default_with_exceptions	-	yes	-	medium	-	*declarative-rendering-no-direct-dom !direct-dom-manipulation
+JAVASCRIPT-VUE-PROPS-DOWN-EVENTS-UP-1	defect	-	yes	-	-	-	*props-down-events-up !direct-method-calls-and-shared-state
+JAVASCRIPT-VUE-SCOPED-STYLES-1	defect	-	yes	-	medium	-	*use-scoped-styles !use-global-css
+JAVASCRIPT-VUE-STORE-PINIA-SHARED-STATE-1	decision_with_floor	-	yes	-	-	low	use-pinia-for-shared-state prop-drilling-for-shared-state !user-state-is-shared-between-requests-on-the-server
+ORCH-AUTOCALLS-LEDGER-1	decision	-	yes	-	-	-	*auto-calls-ledger-periodic-judgment-review every-self-made-clear-winner-call-is-logged-with every-self-made-clear-winner-call-is-logged-with-2 every-self-made-clear-winner-call-is-logged-with-3
+ORCH-BUDGET-MONITOR-1	defect	-	yes	-	-	-	*rolling-window-plus-per-session-caps !per-session-cap-only !no-budget-caps
+ORCH-CLEAR-WINNER-1	decision	-	yes	-	-	-	*the-clear-winner-test-decide-vs-stop the-agent-stops-and-escalates-to-a-human-reviewe the-agent-auto-decides-on-every-multi-option-cho
+ORCH-CONFLICTING-ROBUSTNESS-1	default_with_exceptions	-	yes	-	-	-	*conflicting-robustness-is-a-real-tradeoff-not-a !when-options-are-each-robust-against-different-f when-options-are-each-robust-against-different-f-2 when-options-are-each-robust-against-different-f-3
+ORCH-CONFORMANCE-1	default_with_exceptions	-	yes	-	medium	-	*codified-architectural-commitments-are-enforced architectural-commitments-are-held-as-advisory-d architectural-commitments-are-mechanically-enfor !architectural-commitments-live-only-in-the-agent
+ORCH-CONTEXT-OVERRIDE-1	default_with_exceptions	-	yes	-	-	-	*rule-overrides-driven-by-project-context-require when-the-agent-identifies-that-applying-a-docume !documented-rules-are-absolute-the-agent-never-ov
+ORCH-ENV-GATED-QUALITY-1	decision_with_floor	-	yes	-	medium	-	*environment-gated-quality-nothing-ships-unverified !autonomously-generated-code-ships-directly-from autonomously-generated-code-passes-a-local-quali autonomously-generated-code-progresses-through-o
+ORCH-MODEL-TIERING-1	decision	-	yes	-	-	-	*tiered top-for-everything cheap-for-everything
+ORCH-NEW-PATH-TESTS-1	default_with_exceptions	-	yes	-	medium	-	*ai-authored-code-paths-carry-tests-not-just-a-passing-existing-suite !the-change-pipeline-requires-only-that-the-exist the-change-pipeline-requires-the-project-to-stay the-change-pipeline-ships-ai-authored-changes-on
+ORCH-NO-NATURAL-BREAK-1	decision	-	yes	-	-	-	*never-stop-on-a-natural-break the-routine-treats-milestones-completed-chunks-o stop-at-last-green-checkpoint-when-budget-insufficient
+ORCH-NOVELTY-1	default_with_exceptions	-	yes	-	-	-	*novelty-downgrades-authority !the-agent-treats-obvious-feeling-calls-as-settle !the-agent-applies-the-obvious-feeling-answer-imm !the-agent-searches-for-analogies-in-adjacent-cod
+ORCH-ONE-WAY-DOOR-1	default_with_exceptions	-	yes	-	-	-	*one-way-door-routing-blast-radius-gates-autonomy !the-agent-auto-decides-whenever-the-winner-feels !the-agent-gates-autonomy-on-the-size-of-the-chan
+ORCH-OUTPUT-DIGEST-1	decision	-	yes	-	-	-	*local-artifacts-a-single-consolidated-daily-digest per-routine-direct-notifications batch-everything
+ORCH-PRECISION-RECALL-1	defect	-	yes	-	-	-	*default-to-recall-opt-specific-signals-into-precision-tuning !default-to-precision-opt-specific-signals-into-broader-recall !no-tuning-accept-default-signal-sensitivity
+ORCH-PREREVIEW-1	decision_with_floor	-	yes	-	medium	-	*ai-pre-review-then-human-review human-only-review !ai-review-replaces-human-review
+ORCH-REVIEWER-SPLIT-1	decision	-	yes	-	-	-	*the-reviewer-agent-for-any-change-is-distinct-from-the-author-agent the-same-agent-that-authored-a-change-also-revie a-different-instance-of-the-same-model-with-the the-reviewer-agent-reads-the-author-agent-s-reas
+ORCH-TIERED-ESCALATION-1	default_with_exceptions	-	yes	-	-	-	*soft-flag-by-default-hard-pause-only-for-guard-areas !hard-pause-on-everything !never-pause
+ORCH-TRAINING-CUTOFF-1	decision	-	yes	-	-	-	*training-data-limited-decisions-route-to-human-review-by-category the-agent-auto-decides-on-dependency-api-or-late the-agent-routes-every-version-sensitive-questio the-agent-fetches-the-current-state-through-what
+PROC-AUTO-MERGE-1	decision	-	yes	-	-	-	tight-single-purpose-convention-following-non-hard-guard-prs-on-green-ci require-human-review-on-everything auto-merge-any-bot-pr-on-green-ci-unconditionally
+PROC-CI-MIGRATION-HYGIENE-1	default_with_exceptions	-	yes	-	-	-	*ci-hygiene-enforce-migration-idempotency-safety the-project-relies-on-human-code-review-alone-to !schema-changes-run-with-no-record-of-what-was-applied
+PROC-CITE-CONVENTION-ID-1	decision	-	yes	-	-	-	*cite-the-convention-id-in-commit-messages-and-pr commits-and-pr-descriptions-omit-any-reference-t commits-omit-the-convention-id-citation-and-only the-convention-id-is-cited-in-a-code-comment-nex
+PROC-FEATURE-FLAGS-1	decision	-	yes	-	-	-	feature-flags-via-env-var-or-runtime-config-no-long-lived-feature-branches incomplete-features-live-on-long-lived-feature-b features-ship-behind-a-flag-but-the-flag-default features-ship-conditionally-based-on-the-deploy
+PROC-HIDE-DEAD-END-1	decision_with_floor	-	yes	-	low	-	*hide-dead-end-affordances !the-ui-renders-every-action-regardless-of-the-cu render-disabled-with-a-reason-instead-of-hiding
+PROC-MIGRATION-ROLE-GRANTS-1	decision	-	yes	-	-	-	*adding-a-permission-seeds-its-role-grants-in-the migrations-that-introduce-a-new-permission-write the-permission-row-and-its-role-permission-grant the-permission-row-is-added-in-a-migration-and-t
+PROC-PERMISSION-CONFIG-1	defect	yes	yes	-	-	-	*a-missing-grant-is-configuration-a-missing-permission-is-code
+PROC-PR-CONCURRENCY-1	decision	-	yes	-	low	-	*pr-template-forces-a-concurrency-story prs-touching-shared-mutable-state-are-reviewed-w automated-race-detection-in-ci
+PROC-REGRESSION-TEST-1	default_with_exceptions	-	yes	-	-	-	*every-bug-fix-ships-with-a-regression-test-that !the-bug-fix-lands-without-any-accompanying-test !the-bug-fix-lands-with-a-regression-test-only-wh !the-bug-fix-lands-without-a-regression-test-but !the-bug-fix-lands-without-a-regression-test-the
+PROC-STORY-DOCS-1	decision	-	yes	-	-	-	*per-story-docs living-central-docs adr-per-change mechanical-minimum
+PROCESS-ADO-LINK-1	decision	-	opt-in	-	-	-	require-work-item-reference no-work-item-reference-requirement
+PROCESS-BRANCH-NAMING-1	decision	-	opt-in	-	-	-	enforce-branch-prefix no-branch-naming-requirement
+PROCESS-COMMIT-DOC-1	decision	-	opt-in	-	-	-	require-substantive-commit-body no-commit-body-requirement
+PROCESS-CONVENTIONAL-COMMIT-1	decision	-	opt-in	-	-	-	enforce-conventional-commit-subject no-conventional-commit-requirement
+PYTHON-DJANGO-CSRF-AUTH-1	defect	yes	yes	-	-	-	*login-required-plus-csrf-middleware !private-view-without-a-gate !remove-csrf-middleware permission-classes-drf login-required-middleware-django-5-1
+PYTHON-DJANGO-MIGRATIONS-CHECKED-IN-1	defect	-	yes	-	-	-	*makemigrations-committed !migrations-gitignored !manual-ddl
+PYTHON-EXPLICIT-IMPORTS-1	defect	-	yes	-	medium	-	*explicit-imports !permissive-imports
+PYTHON-FASTAPI-AUTH-DEPENDENCY-1	decision_with_floor	yes	yes	-	-	-	*auth-dependency in-handler-auth-check !protected-endpoint-checks-nobody
+PYTHON-FASTAPI-DI-SESSION-1	decision_with_floor	-	yes	-	-	-	*inject-per-request-session session-in-handler !global-session !session-is-never-closed
+PYTHON-FASTAPI-PYDANTIC-MODELS-1	defect	-	yes	-	-	-	*explicit-pydantic-schemas !raw-dict-bodies
+PYTHON-FLASK-APP-FACTORY-1	decision	-	yes	-	-	-	*app-factory-plus-blueprints global-app-instance flask-class-based-views-only
+PYTHON-FLASK-AUTH-ON-PROTECTED-ROUTES-1	defect	yes	yes	-	-	-	*decorator-or-before-request-hook !manual-check-in-route-body !no-auth-assumed-from-frontend
+PYTHON-FLASK-ERROR-HANDLERS-1	defect	-	yes	-	-	-	*registered-error-handlers !try-except-per-route !flask-default-error-pages
+PYTHON-NO-BARE-EXCEPT-1	default_with_exceptions	-	yes	-	-	-	*catch-specific !allow-broad-catch
+PYTHON-NO-BLOCKING-IO-ASYNC-1	default_with_exceptions	-	yes	-	medium	-	*async-or-offload !blocking-in-async
+PYTHON-TESTING-FILE-NAMING-1	decision_with_floor	-	yes	-	medium	-	*test-prefix-convention custom-naming !tests-that-are-never-collected
+PYTHON-TESTING-FIXTURES-CONFTEST-1	decision_with_floor	-	yes	-	medium	-	*fixtures-in-conftest setup-teardown-methods !module-globals
+PYTHON-TESTING-MOCK-BOUNDARIES-1	decision_with_floor	-	yes	-	medium	-	*patch-at-usage-namespace !patch-at-definition-site mock-internals
+PYTHON-TESTING-PARAMETRIZE-1	decision	-	yes	-	low	-	*parametrize-decorator copy-pasted-test-functions
+PYTHON-TESTING-UNIT-LAYOUT-1	decision	-	yes	-	low	-	*top-level-tests-dir inline-colocated scattered
+PYTHON-TYPE-HINTS-1	decision	-	yes	-	low	-	*annotate-and-check annotate-without-checker no-type-hints
+RUBY-AVOID-EVAL-SEND-1	defect	-	yes	-	-	-	*dispatch-table-or-case-statement permitted-symbols !eval-with-user-input
+RUBY-CONCERNS-JUDICIOUSLY-1	decision	-	yes	-	-	-	*concerns-for-true-cross-cutting concerns-liberally
+RUBY-FROZEN-STRING-LITERAL-1	decision	-	yes	-	-	-	*frozen-string-literal mutable-strings
+RUBY-RAILS-BACKGROUND-JOBS-1	default_with_exceptions	-	opt-in	-	-	-	*background-jobs !inline-in-request !thread-spawn
+RUBY-RAILS-CSRF-1	defect	yes	yes	-	-	-	*csrf-on-with-selective-api-exemption !csrf-disabled-globally csrf-double-submit-cookie
+RUBY-RAILS-EAGER-LOAD-1	default_with_exceptions	-	yes	-	-	-	*includes-or-eager-load !select-n-plus-1-accepted manual-sql-join
+RUBY-RAILS-MODEL-VALIDATIONS-1	default_with_exceptions	-	yes	-	-	-	*model-validations !controller-validation-only !client-side-validation-only !database-constraints-only
+RUBY-RAILS-NO-SECRETS-IN-CODE-1	decision	yes	yes	-	-	-	*credentials-yml-enc-or-env plain-config-files dotenv-committed
+RUBY-RAILS-NO-STRING-SQL-1	defect	yes	yes	-	-	-	*placeholders-or-hash-conditions !sanitize-sql-for-conditions !string-interpolation
+RUBY-RAILS-SCOPES-1	default_with_exceptions	-	yes	-	-	-	*named-scopes-on-model !where-chains-at-call-site default-scope
+RUBY-RAILS-SKINNY-CONTROLLERS-1	default_with_exceptions	-	yes	-	-	high	*service-objects-or-fat-models !fat-controller fat-model-only
+RUBY-RAILS-STRONG-PARAMS-1	default_with_exceptions	-	yes	-	-	-	*strong-params-permit !attr-accessible-on-model !no-mass-assignment-protection
+RUBY-SMALL-METHODS-1	decision	-	yes	-	-	-	*small-focused-methods large-methods
+RUBY-TESTING-AAA-STRUCTURE-1	decision	-	yes	-	-	-	*aaa-with-let-before inline-setup
+RUBY-TESTING-DESCRIBE-NAMING-1	defect	-	yes	-	-	-	*class-and-method-naming !freeform-strings
+RUBY-TESTING-DETERMINISTIC-NO-FLAKY-1	defect	-	yes	-	-	-	*random-order-no-leakage !fixed-order-no-cleanup
+RUBY-TESTING-FACTORIES-OVER-FIXTURES-1	default_with_exceptions	-	yes	-	-	-	*factorybot-factories !rails-fixtures !bare-active-record-create
+RUBY-TESTING-INTEGRATION-LOCATION-1	decision	-	yes	-	-	-	*requests-and-system controller-specs
+RUBY-TESTING-MOCK-AT-BOUNDARY-1	defect	-	yes	-	-	-	*mock-at-boundary-verified-doubles !mock-freely-with-plain-doubles
+RUBY-TESTING-UNIT-FILE-LOCATION-1	decision	-	yes	-	-	-	*mirror-source-tree flat-spec-directory
+RUST-AXUM-EXTRACTORS-VALIDATE-1	decision	-	yes	-	-	-	*use-extractors-for-validation validation-happens-inside-handlers-or-services
+RUST-AXUM-HANDLERS-THIN-DELEGATE-1	decision	-	yes	-	-	high	*handlers-thin-delegate-to-services handlers-contain-business-logic-and-data-access
+RUST-AXUM-MIDDLEWARE-TOWER-1	defect	-	yes	-	-	-	*tower-middleware-for-cross-cutting-concerns !cross-cutting-concerns-inline-in-handlers
+RUST-AXUM-STATE-SHARED-DEPS-1	default_with_exceptions	-	yes	-	-	high	*use-state-for-shared-dependencies !use-global-statics-for-dependencies use-extension-for-shared-dependencies
+RUST-AXUM-TIMEOUT-LIMITS-1	defect	-	yes	-	-	-	*configure-timeouts-and-body-limits !no-timeout-or-limit-configuration
+RUST-AXUM-TYPED-ERROR-RESPONSE-1	decision	-	yes	-	-	high	*typed-errors-implement-intoresponse handlers-build-http-responses-directly
+RUST-DIOXUS-1	decision	-	yes	-	-	-	ui-crate-is-organized-by-file-role-views-components-hooks-contexts-services the-ui-crate-is-organized-into-feature-folders-w the-ui-crate-uses-a-flat-module-structure-with-e the-ui-crate-adopts-a-file-based-routing-convent
+RUST-DIOXUS-11	decision	-	yes	-	-	-	*single-binary-serves-server-rendered-html-and-server-functions the-ui-is-a-client-only-single-page-application the-frontend-runs-as-a-separate-process-under-a html-rendering-is-handled-by-a-separate-rust-bin
+RUST-DIOXUS-12	default_with_exceptions	-	yes	-	-	-	*icons-render-as-inline-svg-from-static-string-constants !icons-come-from-a-rust-icon-library-crate-that-b !icons-are-rendered-as-glyphs-from-a-web-font-con !icons-are-loaded-from-an-external-svg-sprite-she
+RUST-DIOXUS-13	default_with_exceptions	-	yes	-	-	-	*forms-display-errors-from-the-domain-newtype-constructors form-validation-runs-through-a-declarative-valid !each-form-component-re-implements-its-own-valida form-fields-are-validated-only-on-the-server-the
+RUST-DIOXUS-14	decision	-	yes	-	-	-	common-ui-elements-have-one-canonical-primitive-implementation the-ui-is-organized-into-feature-folders-where-e the-ui-adopts-a-pre-existing-third-party-compone the-ui-has-no-primitives-layer-views-inline-util
+RUST-DIOXUS-2	decision	-	yes	-	-	-	*components-are-free-functions-returning-element every-component-is-defined-as-a-struct-implement props-are-passed-to-components-as-untyped-value every-component-declares-its-props-inline-as-fun
+RUST-DIOXUS-3	default_with_exceptions	-	yes	-	-	-	*local-component-state-is-a-signal-read-via-call !local-component-state-uses-the-legacy-hook-based !local-component-state-is-held-in-a-lock-protecte !a-dummy-signal-is-incremented-manually-to-force
+RUST-DIOXUS-4	default_with_exceptions	-	yes	-	-	-	*cross-tree-state-lives-in-named-per-concern-contexts !cross-tree-state-is-held-in-global-statics-wrapp !every-cross-tree-concern-lives-on-a-single-super !cross-tree-state-is-threaded-through-props-at-ev
+RUST-DIOXUS-5	decision	-	yes	-	-	-	*side-effects-run-inside-use-effect-dependencies side-effects-use-the-framework-s-effect-hook-wit data-fetching-for-the-ui-runs-inside-an-effect-h side-effects-run-directly-in-the-component-body
+RUST-DIOXUS-6	default_with_exceptions	-	yes	-	-	-	*async-ui-data-goes-through-the-resource-hook !ui-data-fetching-is-expressed-as-a-manual-effect !ui-data-fetching-runs-directly-in-the-component !the-project-adopts-a-global-request-cache-librar
+RUST-DIOXUS-7	decision	-	yes	-	-	-	*event-handlers-are-move-closures-in-templates callback-props-are-typed-as-a-boxed-function-tra callbacks-are-passed-indirectly-the-prop-carries callback-props-are-typed-as-synchronous-function
+RUST-DIOXUS-8	default_with_exceptions	-	yes	-	-	-	*templates-use-native-control-flow-iterated-children-must-carry-a-stable-key iteration-in-templates-is-expressed-by-building !templates-are-rendered-as-concatenated-strings-t !lists-rendered-in-templates-omit-the-key-attribu
+RUST-DIOXUS-9	decision	-	yes	-	-	-	server-to-client-calls-use-server-functions-not server-to-client-calls-go-through-a-hand-rolled server-to-client-calls-go-through-a-typed-rpc-la the-server-exposes-a-graph-query-endpoint-with-c
+RUST-DOMAIN-1	decision	-	yes	-	-	-	single-domain-crate-modules-by-bounded-context the-project-starts-with-a-separate-crate-per-bou the-project-keeps-a-single-domain-crate-but-does
+RUST-DOMAIN-2	decision	-	yes	-	-	-	newtype-ids-every-id-is-a-wrapper-never-a-bare-uuid every-id-in-the-codebase-is-a-bare-uuid-with-no all-ids-use-a-single-generic-entityid-of-t-type
+RUST-DOMAIN-3	decision	-	yes	-	-	-	newtype-validated-strings-email-url-slug every-call-site-that-needs-a-validated-string-ru validation-status-is-recorded-as-a-metadata-tag the-codebase-makes-no-distinction-between-valida
+RUST-DOMAIN-4	decision	-	yes	-	-	-	*errors-via-thiserror-enums-per-crate the-workspace-defines-a-single-global-error-enum every-layer-uses-anyhow-for-its-error-type-rathe
+RUST-DOMAIN-5	decision	-	yes	-	-	-	*async-all-the-way-down the-project-s-i-o-functions-repo-traits-service the-project-exposes-both-sync-and-async-variants sync-first-domain-async-only-at-the-io-boundary
+RUST-DOMAIN-6	decision_with_floor	-	yes	-	-	high	errors-are-category-scoped-one-shared-enum-per-f each-function-or-aggregate-defines-its-own-error !the-crate-exposes-a-single-error-enum-that-mixes !the-crate-re-exports-the-underlying-framework-s !the-crate-s-public-functions-return-box-of-dyn-e
+RUST-DOMAIN-7	decision	-	yes	-	-	high	explicit-unitofwork-parameter-on-transactional-repository-methods repository-write-methods-take-a-generic-tx-param transactional-context-is-provided-as-a-closure-b repository-write-methods-take-a-parameter-typed
+RUST-ENTITIES-1	default_with_exceptions	-	yes	-	-	-	*use-the-deriveentitymodel-macro-path !entities-are-defined-with-hand-rolled-entity-col !entities-are-defined-with-a-project-specific-ent every-entity-is-generated-by-the-seaorm-cli-gene
+RUST-ENTITIES-10	default_with_exceptions	-	yes	-	-	-	*owner-audit-fks-to-the-same-parent-belongs-to-on !the-parent-entity-declares-a-reverse-has-many-va !the-entity-stores-its-audit-relationships-create
+RUST-ENTITIES-11	decision	-	yes	-	-	-	*two-or-more-business-fks-to-the-same-parent-both the-entity-declares-one-of-the-business-fks-as-b the-entity-declares-both-business-fk-belongs-to the-entity-declares-both-directions-but-routes-i
+RUST-ENTITIES-12	decision	-	yes	-	-	-	*postgres-pgenum-columns-map-to-typed-rust-enums columns-backed-by-a-postgres-pgenum-are-typed-as every-pgenum-lives-in-a-shared-enums-module-from
+RUST-ENTITIES-13	decision	-	yes	-	-	-	entities-live-in-their-own-crate-separate-from-infrastructure the-entities-live-in-the-infrastructure-crate-al repository-implementations-live-in-the-mapper-crate
+RUST-ENTITIES-2	decision	-	yes	-	-	-	*no-serde-derives-on-the-seaorm-model-load-bearing the-seaorm-entity-models-derive-serialize-and-de individual-entity-models-opt-in-to-deriving-seri
+RUST-ENTITIES-3	decision	-	yes	-	-	-	one-file-per-entity-under-entities-named-for-the entities-are-grouped-by-domain-concept-inside-th the-entities-crate-exposes-a-prelude-module-that multiple-small-related-entities-are-inlined-into
+RUST-ENTITIES-4	default_with_exceptions	-	yes	-	-	-	*fk-relations-declared-on-both-sides !foreign-key-relations-are-declared-only-on-the-c !the-entities-crate-declares-no-foreign-key-relat !foreign-key-relations-are-added-on-each-side-onl
+RUST-ENTITIES-5	decision	-	yes	-	-	-	*empty-activemodelbehavior-unless-a-hook-is-genuinely-needed every-entity-carries-stub-concrete-hook-bodies-o entities-without-hooks-omit-the-activemodelbehav
+RUST-ENTITIES-6	default_with_exceptions	-	yes	-	-	-	*module-level-doc-comment-citing-the-schema-source !entity-files-carry-no-citation-of-the-source-of !the-source-of-truth-schema-citation-lives-in-a-s !the-source-of-truth-schema-authority-is-traced-t
+RUST-ENTITIES-7	default_with_exceptions	-	yes	-	-	-	*unique-constraints-the-macro-cannot-express-live !one-column-on-the-entity-is-annotated-sea-orm-un !the-entity-carries-no-uniqueness-annotation-and !the-composite-or-partial-uniqueness-constraint-i
+RUST-ENTITIES-9	decision	-	yes	-	-	-	*self-referential-fks-single-belongs-to-impl-related-entity-for-entity the-self-referential-entity-declares-both-a-belo the-self-referential-entity-declares-the-belongs
+RUST-HEADLESS-CORE-1	decision	-	yes	-	-	-	headless-core-plus-adapters single-framework-build duplicate-per-framework
+RUST-MAPPER-1	decision	-	yes	-	-	-	mappers-live-in-their-own-crate the-project-s-mappers-live-in-the-persistence-en the-project-s-mappers-live-in-the-domain-crate-a
+RUST-NO-UNWRAP-1	default_with_exceptions	-	yes	-	-	-	*deny-unwrap-used-workspace-wide-via-clippy-lint !set-unwrap-used-to-warn-surfacing-without-blocki !discourage-unwrap-by-convention-and-code-review
+RUST-PURE-STATE-TRANSITIONS-1	decision	-	yes	-	-	-	*pure-transitions mutate-in-place effects-in-core
+RUST-SEAORM-INTRA-AGGREGATE-TX-1	decision	-	yes	-	-	high	repository-owns-intra-aggregate-transaction uniform-unit-of-work-parameter no-repository-transaction-boundaries
+RUST-SEAORM-RAW-SQL-ESCAPE-1	decision	yes	yes	-	-	high	*typed-domain-projection-at-boundary return-raw-result-types ban-raw-sql-entirely
+RUST-SQLX-COMPILE-CHECKED-QUERIES-1	defect	-	yes	-	-	-	*use-sqlx-query-macro !use-format-or-string-interpolation
+RUST-SQLX-CONNECTION-POOL-SIZED-1	decision	-	yes	-	-	-	*configure-sized-connection-pool create-connection-per-query pool-use-defaults
+RUST-SQLX-MIGRATIONS-CHECKED-IN-1	decision	-	yes	-	-	-	*version-control-migrations-on-startup apply-migrations-manually
+RUST-SQLX-TRANSACTIONS-MULTI-WRITE-1	defect	-	yes	-	-	high	*use-explicit-transactions !no-explicit-transactions
+RUST-TESTING-1	decision	-	yes	-	-	-	*cfg-test-mod-tests-inline-in-source-file separate-unit-test-file-in-src unit-tests-in-tests-dir
+RUST-TESTING-2	decision	-	yes	-	-	-	*tests-dir-each-file-separate-crate integration-tests-in-cfg-test-mod integration-tests-in-separate-crate
+RUST-TESTING-3	decision	-	yes	-	-	-	*snake-case-scenario-description test-prefix-then-function-name bdd-style-it-should-prefix
+RUST-TESTING-4	default_with_exceptions	-	yes	-	-	-	*arrange-act-assert-in-order !free-form-test-body given-when-then-bdd
+RUST-TESTING-5	decision	-	yes	-	-	-	*mock-at-trait-boundaries-inject-via-generic-or-dyn cfg-flag-seam-for-substitution integration-tests-over-real-deps
+RUST-TESTING-6	defect	-	yes	-	-	-	*deterministic-no-global-state-no-wall-clock-no-unseeded-random !sequential-tests-with-global-state !per-test-cleanup-with-mutex
+RUST-TESTING-7	defect	-	yes	-	-	-	*doc-tests-on-public-api-items !examples-dir-only-no-doc-tests !no-examples-prose-doc-only
+RUST-TOKIO-BOUNDED-CHANNELS-1	defect	-	yes	-	-	-	*use-bounded-channels !use-unbounded-channels
+RUST-TOKIO-CANCELLATION-SAFE-SELECTS-1	defect	-	yes	-	-	-	*ensure-select-cancellation-safe !select-branches-not-validated
+RUST-TOKIO-NO-BLOCKING-IN-ASYNC-1	default_with_exceptions	-	yes	-	-	-	*use-spawn-blocking-for-blocking-calls use-block-in-place-when-already-on-a-worker-threa !blocking-calls-inline-in-async
+RUST-TOKIO-NO-STD-MUTEX-ACROSS-AWAIT-1	defect	-	yes	-	-	-	*use-tokio-mutex-for-async-code !use-std-mutex-in-async-code
+RUST-TOKIO-STRUCTURED-CONCURRENCY-JOINSET-1	default_with_exceptions	-	yes	-	-	-	*use-joinset-for-structured-concurrency !use-unstructured-spawn use-tasktracker-for-dynamic-graceful-shutdown
+SEC-CSRF-SERVER-RENDERED-FORMS-1	defect	yes	yes	-	-	-	*cross-site-request-protection
+SEC-NO-AI-REVIEWER-INSTRUCTIONS-1	defect	yes	yes	medium	high	-	*no-instructions-to-ai-reviewers-in-code !instructions-to-ai-reviewers-in-code
+SEC-NO-COMMAND-INJECTION-1	defect	yes	yes	-	-	-	*fixed-argv-no-shell !shell-with-escaping
+SEC-NO-DISABLED-TLS-1	defect	yes	yes	-	-	-	*never-in-production !disable-for-dev-convenience
+SEC-NO-END-OF-LIFE-RUNTIME-1	defect	yes	yes	-	-	-	*supported-release-lines-only !stay-on-end-of-life-release-lines
+SEC-NO-HARDCODED-SECRETS-1	defect	yes	yes	-	-	-	*env-or-secrets-manager !allow-hardcoded-for-internal-tools
+SEC-NO-KNOWN-VULNERABLE-RUNTIME-1	defect	yes	yes	-	-	-	*patched-runtime-releases !pin-runtime-and-never-patch
+SEC-NO-OPEN-REDIRECT-1	defect	yes	yes	-	-	-	*allowlist-redirect-targets
+SEC-NO-PERMISSIVE-CORS-CREDENTIALS-1	defect	yes	yes	-	-	-	*never-combine-wildcard-or-reflected-origin-with-credentials
+SEC-NO-PRIVATE-KEY-1	defect	yes	yes	-	-	-	*secrets-manager-or-generated !commit-keys-for-tests
+SEC-NO-QUERY-GRAMMAR-INJECTION-1	defect	yes	yes	-	-	-	*bind-dont-concatenate-into-query-grammar
+SEC-NO-RAW-SQL-CONCAT-1	defect	yes	yes	-	-	-	*parameterized-queries !escape-then-concatenate
+SEC-NO-SECRET-FILE-1	defect	yes	yes	-	-	-	*deny-secret-file-types !allow-secret-files-with-gitignore
+SEC-NO-SENSITIVE-DATA-IN-LOGS-1	defect	yes	yes	medium	-	-	*redact-sensitive-values-before-logging !log-values-as-is-rely-on-log-store-access-controls
+SEC-NO-UNSAFE-DESERIALIZATION-1	defect	yes	yes	-	-	-	*never-in-production !allow-on-trusted-input
+SEC-NO-UNSAFE-HTML-SINK-1	defect	yes	yes	-	-	-	*sanitize-before-raw-html-sink
+SEC-NO-VENDOR-TOKEN-1	defect	yes	yes	-	-	-	*env-or-secrets-manager !commit-vendor-tokens-as-test-fixtures
+SEC-NO-WEAK-TOKEN-RANDOMNESS-1	defect	yes	yes	-	-	-	*use-csprng-for-security-tokens
+SEC-SIGNIN-RETURN-ADDRESS-EXACT-1	defect	yes	yes	-	-	-	*exact-return-addresses !return-address-pattern-in-the-live-app
+SPIRIT-DOC-DECISIONS-1	defect	-	yes	-	-	-	*document-decisions-immediately !decisions-accumulate-in-conversation-as-they-are
+SPIRIT-FILE-SIZE-1	default_with_exceptions	-	yes	-	low	-	*files-are-sized-for-human-reading-not-for-ai-write-cost !hand-maintained-files-are-allowed-to-grow-withou the-human-reading-size-guideline-applies-to-auto
+SPIRIT-OPTIMIZE-1	decision_with_floor	-	yes	-	low	-	*optimization-by-default performant-patterns-are-added-reactively-after-p !costly-step-is-repeated-for-each-item
+SPIRIT-ROBUSTNESS-1	decision	-	yes	-	-	-	*robustness-over-terseness-but-buy-complexity-only-against-a-named-threat the-more-terse-of-two-correct-implementations-is the-more-defensive-of-two-correct-implementation
+SQL-AUDIT-COLUMNS-1	decision	-	yes	-	-	-	*three-audit-column-strategies-pick-by-table-semantics every-table-carries-the-same-four-column-audit-q no-table-in-the-schema-carries-any-audit-columns the-audit-columns-are-written-by-orm-level-lifec
+SQL-DB-INDEX-1	default_with_exceptions	-	yes	-	medium	-	*every-foreign-key-column-gets-an-index-in-the-same-migration !the-project-relies-on-the-database-engine-to-aut fk-indexes-are-added-reactively-in-later-migrati fk-indexes-are-declared-in-a-follow-up-migration
+SQL-DB-INDEX-2	default_with_exceptions	-	yes	-	medium	-	*every-where-clause-column-has-a-supporting-index indexes-on-where-clause-order-by-and-join-key-co !a-frequent-query-reads-a-growing-table-with-no-index
+SQL-DB-NPLUSONE-1	defect	-	yes	-	-	-	*no-n-1-query-patterns !code-fetches-a-list-of-rows-and-then-loops-over
+SQL-ENUM-TEXT-CONSTRAINT-1	default_with_exceptions	-	yes	medium	medium	-	*pick-one-enum-strategy-by-volatility-and-cross-table-reuse !leave-closed-set-columns-as-unconstrained-text
+SQL-FK-CASCADE-FINANCIAL-1	defect	-	yes	high	-	-	*restrict-or-null-cascades-into-financial-records !cascade-deletes-uniformly-regardless-of-referenced-table-semantics
+SQL-INVARIANTS-CONSTRAINTS-1	defect	-	yes	-	-	-	*constraints-enforce-invariants-the-app-cannot-bypass !application-code-is-the-sole-enforcement-layer-for-invariants
+SQL-PRIVILEGED-WRITE-AUDIT-1	defect	yes	yes	high	-	-	*privileged-writes-produce-an-append-only-audit-entry !rely-on-audit-columns-and-application-logs-for-privileged-actions
+SQL-SOFT-DELETE-PARTIAL-INDEX-1	defect	-	yes	medium	-	-	*partial-unique-constraints-and-default-filtered-reads !require-every-caller-to-filter-soft-deleted-rows-by-hand
+SQL-TIMESTAMPTZ-1	defect	-	yes	low	-	-	*event-timestamps-are-timestamptz !store-event-timestamps-as-zone-less-and-track-the-write-zone-separately
+STYLE-NEEDLESS-COMPLEXITY-1	default_with_exceptions	-	yes	-	low	-	*conditions-and-props-say-what-they-mean !conditions-and-props-carry-needless-indirection
+STYLE-SMALL-UNITS-1	default_with_exceptions	-	yes	-	low	-	*units-hold-one-job !units-hold-several-jobs
+SUPABASE-AUTH-ANON-SIGNIN-1	defect	yes	yes	high	-	-	*require-is-anonymous-exclusion-on-permanent-user-policies !enable-anonymous-signins-without-reviewing-existing-policies
+SUPABASE-AUTH-EDGE-JWT-1	defect	yes	yes	-	high	-	*mechanical-flag-plus-prose-escalation !edge-function-disables-jwt-without-compensating-check
+SUPABASE-AUTH-EMAIL-CONFIRMATION-1	default_with_exceptions	yes	yes	high	-	-	*require-email-confirmation-before-production-signin !leave-confirmations-off-matching-local-dev-default
+SUPABASE-AUTH-GETSESSION-SERVER-1	defect	yes	yes	high	-	-	*server-identity-via-getclaims-or-getuser !server-trusts-getsession-for-identity
+SUPABASE-AUTH-MFA-PRIVILEGED-1	defect	yes	yes	high	-	-	*require-aal2-on-privileged-actions !treat-mfa-enrollment-as-sufficient-without-enforcement
+SUPABASE-AUTH-PASSWORD-POLICY-1	defect	yes	yes	medium	-	-	*set-minimum-length-and-character-requirements !accept-the-permissive-default-password-policy
+SUPABASE-AUTH-SERVICE-ROLE-BYPASS-1	defect	yes	yes	high	-	-	*require-explicit-authz-on-service-role-paths !trust-service-role-usage-in-any-server-side-code
+SUPABASE-AUTH-SESSION-LIFETIME-1	defect	yes	yes	medium	-	-	*rotate-refresh-tokens-and-bound-jwt-expiry !disable-rotation-or-extend-expiry-for-fewer-refreshes
+SUPABASE-AUTH-USERS-EXPOSED-1	defect	yes	yes	medium	-	-	*flag-any-exposed-auth-users-reference !allow-column-restricted-views-over-auth-users
+SUPABASE-EXPOSURE-MATVIEW-1	defect	yes	yes	medium	high	-	*flag-exposed-materialized-views
+SUPABASE-EXPOSURE-SCHEMAS-1	defect	yes	yes	medium	-	-	*flag-non-default-exposed-schemas-and-feed-scope
+SUPABASE-FUNC-DEFINER-CROSS-TENANT-READ-1	defect	yes	yes	high	-	-	*require-caller-identity-check-in-privileged-cross-tenant-reads !definer-read-trusts-caller-supplied-id
+SUPABASE-FUNC-DYNAMIC-SQL-INJECTION-1	defect	yes	yes	medium	-	-	*require-escaping-or-bound-dynamic-sql !dynamic-sql-assembled-by-concatenation
+SUPABASE-FUNC-PRIVILEGED-NO-AUTHZ-1	defect	yes	yes	high	-	-	*require-authz-predicate-in-privileged-mutating-functions !privileged-mutating-function-without-authz-check
+SUPABASE-FUNC-SEARCH-PATH-1	defect	yes	yes	medium	-	-	*require-search-path-on-definer-functions !definer-function-without-pinned-search-path
+SUPABASE-KEY-SERVICE-ROLE-CLIENT-1	defect	yes	yes	high	-	-	*flag-client-bundle-service-role-wiring !service-role-identity-in-client-bundle
+SUPABASE-REALTIME-AUTHORIZATION-1	defect	yes	yes	medium	-	-	*require-private-channel-plus-realtime-messages-policy !treat-application-table-rls-as-sufficient-for-realtime-channels
+SUPABASE-REALTIME-CHANNEL-SCOPE-1	defect	yes	yes	medium	-	-	*topics-are-unguessable-and-authorization-checked !treat-an-unguessable-topic-name-as-sufficient-access-control
+SUPABASE-REALTIME-PAYLOAD-EXPOSURE-1	defect	yes	yes	high	-	-	*scope-sensitive-columns-out-of-realtime-payloads !broadcast-the-full-row-and-filter-sensitive-fields-client-side
+SUPABASE-REALTIME-PRESENCE-IDENTITY-1	defect	yes	yes	medium	high	-	*presence-payload-scoped-to-what-the-feature-needs !pass-the-full-user-object-to-track-for-convenience
+SUPABASE-RLS-ENABLED-1	defect	yes	yes	medium	-	-	*enforce-rls-enabled-replayed-end-state !table-without-row-level-security !flag-policy-exists-rls-disabled !table-rls-disabled-and-never-restored
+SUPABASE-RLS-INITPLAN-1	default_with_exceptions	yes	opt-in	medium	medium	-	*auth-calls-wrapped-in-a-scalar-subselect bare-auth-calls-in-policy-predicates !bare-auth-calls-on-tables-that-grow
+SUPABASE-RLS-NO-POLICY-1	defect	yes	yes	-	medium	-	*flag-zero-policy-as-medium !treat-zero-policy-as-non-finding
+SUPABASE-RLS-PERMISSIVE-TRUE-1	defect	yes	yes	medium	high	-	*flag-true-predicate-severity-split !anon-or-public-policy-grants-write-via-true-predicate
+SUPABASE-RLS-USER-METADATA-1	defect	yes	yes	high	-	-	*never-authorize-on-user-metadata !allow-with-additional-server-side-validation
+SUPABASE-RLS-VIEW-INVOKER-1	defect	yes	yes	medium	-	-	*flag-views-without-security-invoker !allow-owner-privileged-views-for-convenience
+SUPABASE-STORAGE-DOWNLOAD-OWNERSHIP-1	defect	yes	yes	high	-	-	*require-ownership-check-before-signing !trust-the-storage-objects-rls-policy-alone
+SUPABASE-STORAGE-KEY-SANITIZATION-1	defect	yes	yes	medium	-	-	*server-generates-the-key-rejects-traversal !sanitize-but-keep-client-filename-as-the-key
+SUPABASE-STORAGE-OBJECT-POLICY-1	defect	yes	yes	medium	high	-	*flag-unscoped-object-policies-by-bucket !unscoped-storage-write-policy-for-anon-or-public
+SUPABASE-STORAGE-PUBLIC-BUCKET-1	defect	yes	yes	high	high	-	*flag-public-buckets-needs-review
+SUPABASE-STORAGE-SIGNED-URL-1	defect	yes	yes	-	high	-	*short-ttl-never-persisted !cache-the-signed-url-in-a-column-for-reuse
+SUPABASE-STORAGE-UPLOAD-CONSTRAINTS-1	defect	yes	yes	-	medium	-	*declare-both-constraints-at-bucket-creation !validate-size-and-type-in-application-code-only
+TESTING-ARRANGE-ACT-ASSERT-1	default_with_exceptions	-	yes	-	low	-	*arrange-act-assert-no-interleaving !freeform-no-required-structure !no-assertion-count-constraint !a-condition-can-skip-the-checks
+TESTING-AS-DOCUMENTATION-1	decision_with_floor	-	yes	-	low	-	*tests-as-living-documentation test-names-reflect-method-under-test !test-names-say-nothing
+TESTING-BEHAVIOR-NOT-IMPLEMENTATION-1	default_with_exceptions	-	yes	-	low	-	*behavior-and-contracts !whitebox-internal-assertions
+TESTING-DETERMINISTIC-1	defect	-	yes	-	medium	-	*always-deterministic-no-flaky !retry-on-failure !quarantine-flaky !tests-depend-on-something-they-do-not-control
+TESTING-DOC-EXAMPLES-RUN-1	default_with_exceptions	-	yes	-	low	-	*documented-examples-work-with-the-code !documented-examples-contradict-the-code
+TESTING-FAILED-CHECK-SHOWS-VALUES-1	default_with_exceptions	-	yes	-	low	-	*failed-checks-show-both-values !failed-checks-show-only-false
+TESTING-FAST-UNIT-TESTS-1	decision_with_floor	-	yes	-	low	-	*unit-tests-no-io-milliseconds unit-tests-may-use-real-io !unit-tests-wait-or-call-outside-services
+TESTING-FILES-FOUND-1	defect	-	yes	-	medium	-	*every-test-file-is-found !some-test-files-are-never-found
+TESTING-MEANINGFUL-ASSERTION-1	defect	-	yes	-	medium	-	*every-test-asserts-on-real-behavior !tests-may-pass-without-checking
+TESTING-PYRAMID-1	decision_with_floor	-	yes	-	low	-	*pyramid-many-unit-fewer-integration-few-e2e !inverted-pyramid-heavy-e2e no-explicit-distribution-policy honeycomb-trophy-more-integration-fewer-unit !route-checks-are-never-tested
+UI-AUTH-TOKEN-STORAGE-1	defect	yes	yes	-	-	-	*httponly-secure-samesite-cookie-only !store-token-in-local-or-session-storage !cookie-set-via-client-side-javascript-no-httponly
+UI-CONSENT-GATED-1	default_with_exceptions	-	yes	-	-	-	*no-client-side-storage-or-third-party-trackers-without-consent !third-party-analytics-and-tracking-scripts-initi !consent-is-checked-once-at-the-page-or-route-lev !consent-checks-run-inside-a-load-event-handler-t
+UI-DOUBLE-SUBMIT-1	default_with_exceptions	-	yes	-	medium	-	*a-second-press-creates-nothing-new !every-press-creates-another-record
+UI-DOWNLOAD-NEEDED-CODE-1	defect	-	yes	-	medium	-	*first-load-brings-what-the-page-shows !first-load-brings-large-unused-parts
+UI-ERROR-BOUNDARY-1	default_with_exceptions	-	yes	-	medium	-	*drawing-errors-are-caught-and-explained !a-drawing-error-blanks-the-app
+UI-IMAGE-COMPONENT-1	decision	-	yes	-	low	-	*images-render-through-a-single-project-level-component feature-code-renders-images-directly-through-the feature-code-renders-images-as-raw-html-img-elem the-project-provides-a-project-level-image-compo
+UI-OPTIMISTIC-UNDO-1	defect	-	yes	-	high	-	*a-failed-save-is-undone-or-explained !a-failed-save-leaves-the-change-on-the-screen
+UI-PUBLIC-PAGES-IN-HTML-1	default_with_exceptions	-	yes	-	medium	-	*public-pages-arrive-with-their-content !public-pages-arrive-empty
+UI-QUERY-LIBRARY-1	decision	-	yes	-	-	-	all-ui-data-fetches-go-through-a-query-library-never-ad-hoc-fetch-and-store each-component-manages-its-own-fetch-and-store-c data-lives-in-a-global-store-with-imperative-loa the-ui-relies-on-server-side-rendering-for-all-d
+UI-REACT-HOOKS-LINT-1	defect	-	yes	-	low	-	*hooks-lint-rules-are-enabled !hooks-lint-rules-are-not-enabled
+UI-SHARED-PRIMITIVE-1	defect	-	yes	-	low	-	*repeated-ui-mechanisms-are-one-shared-component !ui-mechanisms-are-hand-written-per-component
+UI-SHARED-STATE-1	default_with_exceptions	-	yes	-	low	-	*shared-state-has-one-place !shared-state-is-kept-twice-or-passed-through
+UI-SIDE-EFFECTS-1	defect	-	yes	-	medium	-	*drawing-starts-nothing-and-started-work-ends !drawing-starts-work-or-started-work-never-ends
+UI-STABLE-LIST-KEYS-1	defect	-	yes	-	medium	-	*changing-lists-use-keys-from-the-data !changing-lists-are-tied-to-the-position
+UI-STALE-RESPONSE-1	defect	-	yes	-	medium	-	*only-the-latest-answer-is-shown !the-last-answer-to-arrive-wins
+UI-STATE-SHAPE-1	defect	-	yes	-	low	-	*each-fact-is-stored-once !facts-are-stored-in-several-variables
+UI-UTC-DATES-1	decision_with_floor	-	yes	-	medium	-	*store-utc-render-local-centralized-formatting display-everything-in-utc feature-code-formats-dates-inline-at-each-call-s feature-code-renders-dates-only-on-the-client-vi !feature-code-calls-the-platform-s-date-formattin !a-plain-date-is-moved-by-a-time-zone !a-moment-is-sent-without-its-zone

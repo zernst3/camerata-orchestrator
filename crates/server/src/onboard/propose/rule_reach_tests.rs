@@ -41,27 +41,37 @@ const RULES: &[&str] = &[
     "ARCH-APP-SERVER-AGREE-1",
     "ARCH-DESTRUCTIVE-MIGRATION-1",
     "ARCH-SERVER-ENFORCED-RULES-1",
+    "ARCH-CACHE-SCOPE-1",
+    "ARCH-ERROR-REPORTING-1",
+    "ARCH-EXTERNAL-SERVICE-ONE-PLACE-1",
+    "ARCH-FILTER-IN-DATABASE-1",
+    "ARCH-MAIN-PATH-COMPLETE-1",
+    "ARCH-OUTBOUND-ADDRESS-CHECKED-1",
+    "ARCH-PATH-STAYS-IN-FOLDER-1",
+    "ARCH-PAYMENT-MATCHES-ORDER-1",
+    "ARCH-PRIVILEGED-FIELD-WRITE-1",
+    "ARCH-BOUNDED-WORK-1",
+    "ARCH-CANCEL-ABANDONED-WORK-1",
+    "ARCH-CONFIG-CHECKED-AT-START-1",
+    "ARCH-GENERATED-CODE-1",
+    "ARCH-GRACEFUL-SHUTDOWN-1",
+    "ARCH-MISSING-VALUE-1",
+    "ARCH-NO-IMPORT-CYCLES-1",
+    "ARCH-NO-SURPRISE-MUTATION-1",
+    "ARCH-NO-TEST-BRANCH-1",
+    "ARCH-OBSERVABILITY-LOG-LEVELS-1",
+    "ARCH-READ-NEEDED-COLUMNS-1",
+    "ARCH-REQUEST-DATA-ISOLATION-1",
+    "ARCH-REQUEST-LIMITS-1",
+    "ARCH-TYPES-SAY-WHAT-1",
 ];
 
 /// The rules a language is not handed, each with the reason.
-const NOT_OFFERED: &[(&str, &str, &str)] = &[
-    (
-        "ARCH-SLOW-WORK-OUT-OF-REQUEST-1",
-        "Ruby",
-        "its `applies_to` leaves Ruby files out, because on Rails RUBY-RAILS-BACKGROUND-JOBS-1 \
-         reports it. A Ruby app without Rails gets neither",
-    ),
-    (
-        "ARCH-NO-BLOCKING-IN-ASYNC-1",
-        "Python",
-        "PYTHON-NO-BLOCKING-IO-ASYNC-1 reports it",
-    ),
-    (
-        "ARCH-NO-BLOCKING-IN-ASYNC-1",
-        "Go",
-        "the Go runtime runs other goroutines while one blocks",
-    ),
-];
+const NOT_OFFERED: &[(&str, &str, &str)] = &[(
+    "ARCH-NO-BLOCKING-IN-ASYNC-1",
+    "Go",
+    "the Go runtime runs other goroutines while one blocks",
+)];
 
 #[tokio::test]
 async fn each_language_is_handed_the_cross_language_rules_or_the_table_says_why_not() {
@@ -120,6 +130,10 @@ const DJANGO: Stack = ("shop/views.py", &[("requirements.txt", "Django==5.1\n")]
 const FLASK: Stack = ("app/views.py", &[("requirements.txt", "Flask==3.0\n")]);
 const PYTHON: Stack = ("app/main.py", &[("requirements.txt", "")]);
 const JAVASCRIPT: Stack = ("src/app.js", &[("package.json", "{}")]);
+const REACT: Stack = (
+    "src/App.jsx",
+    &[("package.json", r#"{"dependencies":{"react":"19.0.0"}}"#)],
+);
 const SUPABASE: Stack = (
     "supabase/migrations/0001_init.sql",
     &[("supabase/config.toml", "project_id = \"acme\"\n")],
@@ -137,6 +151,7 @@ const MERGED_REACH: &[(&str, Stack)] = &[
     ("JAVASCRIPT-EXPRESS-THIN-CONTROLLERS-1", EXPRESS),
     ("JAVASCRIPT-EXPRESS-VALIDATE-INPUT-1", EXPRESS),
     ("JAVASCRIPT-NEST-THIN-CONTROLLERS-DELEGATE-1", NEST),
+    ("JAVASCRIPT-REACT-KEYED-LISTS-1", REACT),
     ("JAVASCRIPT-TESTING-DETERMINISTIC-1", JAVASCRIPT),
     ("JAVASCRIPT-TESTING-NAMING-1", JAVASCRIPT),
     ("PYTHON-DJANGO-FAT-MODEL-SERVICE-1", DJANGO),
@@ -204,4 +219,88 @@ async fn a_stack_that_had_a_merged_rule_is_offered_the_rule_that_covers_it() {
         }
     }
     assert!(lost.is_empty(), "{lost:#?}");
+}
+
+/// The rules on how a page behaves. They need a frontend framework.
+const PAGE_RULES: &[&str] = &[
+    "ARCH-CACHE-REFRESH-1",
+    "ARCH-LOAD-IN-STEPS-1",
+    "UI-DOUBLE-SUBMIT-1",
+    "UI-OPTIMISTIC-UNDO-1",
+    "UI-STALE-RESPONSE-1",
+];
+
+/// Only React takes its whole page off the screen when nothing catches an error.
+const REACT_ONLY: &str = "UI-ERROR-BOUNDARY-1";
+
+/// One page, the manifest of its app and whether the app uses React.
+const PAGES: &[(&str, &str, bool)] = &[
+    (
+        "src/App.jsx",
+        r#"{"dependencies":{"react":"19.0.0"}}"#,
+        true,
+    ),
+    (
+        "src/App.tsx",
+        r#"{"dependencies":{"react":"19.0.0"}}"#,
+        true,
+    ),
+    (
+        "app/layout.tsx",
+        r#"{"dependencies":{"next":"16.0.0","react":"19.0.0"}}"#,
+        true,
+    ),
+    ("src/App.vue", r#"{"dependencies":{"vue":"3.5.0"}}"#, false),
+    (
+        "src/routes/+page.svelte",
+        r#"{"dependencies":{"svelte":"5.0.0"}}"#,
+        false,
+    ),
+];
+
+#[tokio::test]
+async fn a_repository_with_pages_is_offered_the_page_rules_and_a_plain_server_is_not() {
+    let (set, errors) = camerata_rules::load_corpus_lenient(&camerata_rules::corpus_path()).await;
+    assert!(errors.is_empty(), "{errors:?}");
+    // On by default for the repository, and the rule's scope lets the file through.
+    let handed = |id: &str, path: &str, manifest: (&str, &str)| {
+        let files = [
+            (path.to_string(), String::new()),
+            (manifest.0.to_string(), manifest.1.to_string()),
+        ];
+        let domains = domains_for_stack(&detect_stack("acme/app", &files));
+        let proposed = propose_rules_from_library(&set, &[("acme/app".to_string(), domains)]);
+        let scope = &set.get_by_id(id).expect(id).applies_to;
+        let admitted = scope.as_ref().is_none_or(|scope| {
+            scope.paths.iter().any(|glob| {
+                camerata_checks::arch_checker::glob_match(
+                    &glob.to_ascii_lowercase(),
+                    &path.to_ascii_lowercase(),
+                )
+            })
+        });
+        let on = proposed
+            .iter()
+            .any(|p| p.id == id && p.is_auto_recommended && !p.repos.is_empty());
+        (on, admitted)
+    };
+    for (path, manifest, react) in PAGES {
+        for id in PAGE_RULES {
+            assert_eq!(
+                handed(id, path, ("package.json", manifest)),
+                (true, true),
+                "{id} for {path}"
+            );
+        }
+        let (on, admitted) = handed(REACT_ONLY, path, ("package.json", manifest));
+        assert_eq!(on && admitted, *react, "{REACT_ONLY} for {path}");
+    }
+    for (path, manifest) in [
+        ("src/app.js", ("package.json", "{}")),
+        ("app/main.py", ("requirements.txt", "")),
+    ] {
+        for id in PAGE_RULES.iter().chain([&REACT_ONLY]) {
+            assert!(!handed(id, path, manifest).0, "{id} for {path}");
+        }
+    }
 }

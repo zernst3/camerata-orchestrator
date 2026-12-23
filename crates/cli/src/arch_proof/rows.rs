@@ -11,15 +11,12 @@ use std::path::{Path, PathBuf};
 use camerata_api_types::package_paths::{ALL_FINDINGS_JSON, INSPECTION_JSON, MANIFEST_JSON};
 use camerata_server::ai_audit::agent_finder::reply::FINDER_RULES_CAPTURE;
 use camerata_server::onboard::Finding;
+use camerata_server::rule_fit::unmarked_rule_id;
 use camerata_server::run_store::REPORT_FILE;
 use serde_json::Value;
 
 use super::proof::{Form, RunProof, STATE_BESIDE};
 use super::ProofError;
-
-/// The mark the export puts before a rule the finder named itself, one the library does not
-/// have. A rule of a key not yet in the library comes back under it in the playback.
-const FINDER_NAMED: &str = "AI-";
 
 /// The kinds of row that report no problem: the rule could not be assessed, the code follows a
 /// convention, or it follows none.
@@ -97,9 +94,11 @@ pub fn rows_from_json(text: &str, run: &str) -> Result<Vec<Row>, ProofError> {
         .collect()
 }
 
-/// A rule id without the export's mark of a rule the finder named itself.
+/// A rule id without the mark the export puts before a rule the finder named itself, one the
+/// library does not have. A rule of a key not yet in the library comes back under it in the
+/// playback. A library rule whose own id starts with `AI-` keeps its id.
 fn unmarked(id: &str) -> String {
-    id.strip_prefix(FINDER_NAMED).unwrap_or(id).to_string()
+    unmarked_rule_id(id).to_string()
 }
 
 /// One row, or the first field it lacks.

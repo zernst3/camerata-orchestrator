@@ -1,6 +1,6 @@
 id = "ARCH-BOUNDARY-VALIDATION-1"
-version = 7
-title = "A request value is checked before the app stores it, sends it on or decides by it"
+version = 9
+title = "A value from a request, a message, a job argument or an imported file is checked before the app stores it, sends it on or decides by it"
 domain = "api-layer"
 layer = "universal"
 enforcement = "structured"
@@ -8,7 +8,7 @@ kind = "defect"
 inspectable = true
 default = true
 verification = "grounded"
-qualifies = "Applies to code that takes values from a request (body, query, path, headers) and stores them, sends them on or decides by them. The fault is a value that gets there with no check of its type, shape or range. The check may stand in the handler, in the framework, in the model or in a service that every caller goes through, and a second check is no fault. When it may be in code that isn't there, the answer is \"not determined\". Coverage is by review of the code; there is no mechanical check."
+qualifies = "Applies to code that takes values from a request (body, query, path, headers), a queue message, an imported file or a job argument that comes from outside or from users, and stores them, sends them on or decides by them. The fault is a value that gets there with no check of its type, shape or range. The check may stand in the handler, in the framework, in the model or in a service that every caller goes through, and a second check is no fault. When it may be in code that isn't there, the answer is \"not determined\". Coverage is by review of the code; there is no mechanical check."
 
 [[sources]]
 url = "https://cheatsheetseries.owasp.org/cheatsheets/Input_Validation_Cheat_Sheet.html"
@@ -22,20 +22,32 @@ title = "Ruby on Rails Guides: Active Record Validations: model-level validation
 url = "https://learn.microsoft.com/en-us/dotnet/architecture/microservices/microservice-ddd-cqrs-patterns/domain-model-layer-validations"
 title = "Microsoft: Design validations in the domain model layer (a domain entity keeps itself valid)"
 
+[[sources]]
+url = "https://cwe.mitre.org/data/definitions/20.html"
+title = "CWE-20: Improper Input Validation: also names files, databases and external systems as sources of input"
+
+[[sources]]
+url = "https://docs.djangoproject.com/en/5.2/topics/forms/modelforms/"
+title = "Django documentation: Creating forms from models: a form that takes all fields can unexpectedly let a user set certain fields"
+
+[[sources]]
+url = "https://zod.dev/api"
+title = "Zod documentation: Defining schemas: looseObject lets unknown keys pass through"
+
 [decision]
-question = "Is every request value that the code uses checked before it is stored, sent on or used in a decision?"
+question = "Is every value from a request, a message or an imported file that the code uses checked before it is stored, sent on or used in a decision?"
 default = "validate-every-request-at-the-boundary"
 why = "A value from a request can be missing, of the wrong type or out of range, whatever the app's own form allows, because anyone can send a request without the form. When nothing checks it, a negative quantity becomes an order, a text lands where a number belongs or the request fails halfway with an error from the database that names no field. A check before the first write stops all of that at the start. Where the check stands is a choice: a schema in the handler, a validation in the model and a check in a shared service all do it, and a second check further down does no harm."
 
 [[option]]
 id = "validate-every-request-at-the-boundary"
-label = "A request value is checked before the app stores it, sends it on or decides by it"
-directive = "A value from a request that the code uses (body, query, path, a header it relies on) is checked before it is stored, sent on or used in a decision. The fault is a request value that reaches a write, an outside call or a decision with no check of its type, shape or range on the way, or with one that lets through a value the code can't handle, such as a negative quantity, `NaN` or a list where one value is expected: wrong data is saved or the work stops halfway. A type assertion such as `req.body as Transfer` and a TypeScript type check nothing at run time, and Django's `save()` and `objects.create()` run no validators. It is the same fault, and high, when the whole body is written to a record (`Order(**request.data)`, `create(req.body)`) that has fields the caller must not set, such as a role, an owner, a price or `is_paid`. It is the same fault, and high, when a text from the request becomes part of a file path on the server (`readFile(path.join(dir, req.params.name))`) or of an address that the server opens, with no comparison with a list and no check that the result stays inside the folder or on the intended host. One handler is one problem, not one for each field. These are correct and not a fault: a schema of any library, in the handler or in a middleware before it, a form class, a form request, a serializer or a typed parameter that the framework checks itself; a whole body written to a record after such a check has removed or refused every field that the caller must not set; a middleware that enforces an OpenAPI description; model validations that this write runs, behind a list of permitted fields as in Rails (`update_column` and `insert_all` skip them) or through `full_clean()` in Django; checks by hand that cover the values in use; a value that is converted and limited in place, such as `Math.max(1, Number(req.query.page) || 1)`, `request.args.get(\"page\", type=int)` or `int(...)` with its error handled; a check in a service or an entry function that every caller goes through, such as a route and a queue worker; a domain type that enforces its own business rules when it is created or changed; the same check made again further down; an id or a choice that only looks up a record, when a record that isn't found is handled; a search text or a filter value that is bound into a query; free text that may hold anything; an action with no body, such as logging out; a webhook that checks the signature first and then reads the fields it needs, also metadata that the app's own server set on its own checkout session, but not a field that a customer can fill (`client_reference_id` of a payment link, custom fields, metadata copied from a request unchecked), unless the handler looks the record up and compares the amount and the currency; a header or a field that the code doesn't use; browser code that writes straight to the database's API, when the table's own limits (`not null`, `check`) and policies refuse wrong values, because there is no handler in between (a table without such limits is a fault there, and so is one that lets the person set a column they must not set, such as `status: 'approved'`); any 4xx status for a refusal, a form shown again with its errors or the protocol's own form, such as GraphQL errors with status 200. When the check may stand in code that you can't see (a middleware, a gateway, a shared package), the answer is \"not determined\" and no fault is asserted."
+label = "A value from a request, a message, a job argument or an imported file is checked before the app stores it, sends it on or decides by it"
+directive = "A value from a request that the code uses (body, query, path, a header it relies on) is checked before it is stored, sent on or used in a decision. The fault is a request value that reaches a write, an outside call or a decision with no check of its type, shape or range on the way, or with one that lets through a value the code can't handle, such as a negative quantity, `NaN` or a list where one value is expected: wrong data is saved or the work stops halfway. A type assertion such as `req.body as Transfer` and a TypeScript type check nothing at run time, and Django's `save()` and `objects.create()` run no validators. The same holds for a message from a queue, a row of an imported file such as a CSV and an argument of a job, when the value comes from another system or from users and nothing has checked it on the way: `JSON.parse(message.body)` or `csv.DictReader` checks no field. It is the same fault, and high, when the whole body is written to a record (`Order(**request.data)`, `create(req.body)`) that has fields the caller must not set, such as a price or `is_paid`. It is the same fault when the check itself lets such a field through, such as `fields = \"__all__\"` in a Django form or serializer, a loose schema that keeps unknown fields (`z.looseObject`) or a schema that lists `price` or `is_paid` among the fields of the request. One handler is one problem, not one for each field. These are correct and not a fault: a schema of any library, in the handler or in a middleware before it, a form class, a form request, a serializer or a typed parameter that the framework checks itself; a whole body written to a record after such a check has removed or refused every field that the caller must not set; a middleware that enforces an OpenAPI description; model validations that this write runs, behind a list of permitted fields as in Rails (`update_column` and `insert_all` skip them) or through `full_clean()` in Django; checks by hand that cover the values in use; a value that is converted and limited in place, such as `Math.max(1, Number(req.query.page) || 1)`, `request.args.get(\"page\", type=int)` or `int(...)` with its error handled; a check in a service or an entry function that every caller goes through, such as a route and a queue worker; a message or a job argument that the app itself wrote from values it had checked; an argument that stands in the code or in a schedule; a data file that ships with the project; a command that only the developers run; an import that checks the fields of each row and skips or reports the rows that fail; a domain type that enforces its own business rules when it is created or changed; the same check made again further down; an id or a choice that only looks up a record, when a record that isn't found is handled; a search text or a filter value that is bound into a query; free text that may hold anything; an action with no body, such as logging out; a webhook that checks the signature first and then reads the fields it needs, also metadata that the app's own server set on its own checkout session; the question which order a payment belongs to, because only ARCH-PAYMENT-MATCHES-ORDER-1 judges it; a header or a field that the code doesn't use; browser code that writes straight to the database's API, when the table's own limits (`not null`, `check`) and policies refuse wrong values, because there is no handler in between (a table without such limits is a fault there, and so is one that lets the person set a column they must not set, such as a price); any 4xx status for a refusal, a form shown again with its errors or the protocol's own form, such as GraphQL errors with status 200. When the check may stand in code that you can't see (a middleware, a gateway, a shared package), the answer is \"not determined\" and no fault is asserted. A role, a plan, a balance, an approval or an owner that a request can set belongs to ARCH-PRIVILEGED-FIELD-WRITE-1, also when the same write leaves other fields open. A text in the path of a file on the server belongs to ARCH-PATH-STAYS-IN-FOLDER-1 or, in Supabase Storage, to SUPABASE-STORAGE-KEY-SANITIZATION-1. An address or a host that the server opens belongs to ARCH-OUTBOUND-ADDRESS-CHECKED-1."
 remediation = """
 List the values that the handler at <path> uses and what each may be. Check them before anything is
 stored or sent: with the schema library, form, serializer or model validation the app already has,
 or by hand for one or two values. Check the type, the range and the length or the allowed values.
-Values from the query and the path arrive as text, and in Express a repeated name gives a list, so convert numbers and dates in the check. For a file, take the path from a list or a record, or resolve it and refuse everything outside the folder. For an address that the server opens, compare the host with a fixed list. Where browser code writes straight to the database's API, put the limits into the table (`not null`, `check`) and its policies, after correcting the rows that break them. Then use only the checked values, and take what the caller must not set, such as a price, an owner or an admin flag, from the database or the session and not from the request.
+Values from the query and the path arrive as text, and in Express a repeated name gives a list, so convert numbers and dates in the check. Where browser code writes straight to the database's API, put the limits into the table (`not null`, `check`) and its policies, after correcting the rows that break them. Then use only the checked values, and take what the caller must not set, such as a price, an owner or an admin flag, from the database or the session and not from the request.
 
 For an update that sends only some fields, check the fields that are sent, don't require the others
 and change only those: `partial=True` in Django REST Framework and marshmallow,
@@ -49,6 +61,11 @@ ignore unknown fields rather than refuse them (marshmallow refuses them unless i
 wrong, because a record that breaks the new check can't be saved through the form until it is
 corrected. Checks further down can stay. Remove one only when every caller of that function, jobs
 and message handlers included, has already made it.
+
+For an import, check every row and report the refused ones with their row number, and decide with the owner
+whether the good rows are stored or none. For a message, check it before the work starts. A message that
+is wrong stays wrong however often it is tried, so log it without personal data and put it aside, for
+example in a dead letter queue, and don't let it hold up the others.
 
 Answer a bad value with a 4xx response (or the protocol's own error) that names the field, or show
 the form again with the error. Verify on a test copy: a wrong type, a missing field and a value out
@@ -66,14 +83,14 @@ why = "A function with several callers stays safe whichever of them forgets the 
 [[option]]
 id = "no-validation-step-runs-at-the-controller-bounda"
 violates = true
-label = "Request values are used without a check"
-directive = "The code stores a request value, sends it on or decides by it, and no validation step runs before that, or the checks leave out one of the values that matter. Bad data is found when the database or another service refuses it, or not at all."
+label = "Values from requests, messages, job arguments or imported files are used without a check"
+directive = "The code stores a value from a request, a message or an imported file, sends it on or decides by it, and no validation step runs before that, or the checks leave out one of the values that matter. Bad data is found when the database or another service refuses it, or not at all."
 why = "Wrong values are saved as if they were right, or the request fails after a part of its work is done, with an error that doesn't say which field was wrong. When the whole body is saved, the caller also changes fields that only the app should set. A field that was forgotten among checked ones is easy to overlook."
 remediation = """
 List the values that the handler at <path> uses and what each may be. Check them before anything is
 stored or sent: with the schema library, form, serializer or model validation the app already has,
 or by hand for one or two values. Check the type, the range and the length or the allowed values.
-Values from the query and the path arrive as text, and in Express a repeated name gives a list, so convert numbers and dates in the check. For a file, take the path from a list or a record, or resolve it and refuse everything outside the folder. For an address that the server opens, compare the host with a fixed list. Where browser code writes straight to the database's API, put the limits into the table (`not null`, `check`) and its policies, after correcting the rows that break them. Then use only the checked values, and take what the caller must not set, such as a price, an owner or an admin flag, from the database or the session and not from the request.
+Values from the query and the path arrive as text, and in Express a repeated name gives a list, so convert numbers and dates in the check. Where browser code writes straight to the database's API, put the limits into the table (`not null`, `check`) and its policies, after correcting the rows that break them. Then use only the checked values, and take what the caller must not set, such as a price, an owner or an admin flag, from the database or the session and not from the request.
 
 For an update that sends only some fields, check the fields that are sent, don't require the others
 and change only those: `partial=True` in Django REST Framework and marshmallow,
@@ -87,6 +104,11 @@ ignore unknown fields rather than refuse them (marshmallow refuses them unless i
 wrong, because a record that breaks the new check can't be saved through the form until it is
 corrected. Checks further down can stay. Remove one only when every caller of that function, jobs
 and message handlers included, has already made it.
+
+For an import, check every row and report the refused ones with their row number, and decide with the owner
+whether the good rows are stored or none. For a message, check it before the work starts. A message that
+is wrong stays wrong however often it is tried, so log it without personal data and put it aside, for
+example in a dead letter queue, and don't let it hold up the others.
 
 Answer a bad value with a 4xx response (or the protocol's own error) that names the field, or show
 the form again with the error. Verify on a test copy: a wrong type, a missing field and a value out

@@ -1,10 +1,11 @@
 id = "FIREBASE-RTDB-RULES-OPEN-1"
-version = 3
+version = 4
 title = "No Realtime Database node lets everyone write, open reads stand only on nodes meant to be public and no child rule tries to take back what a parent gives"
 domain = "firebase"
 layer = "platform"
 enforcement = "architectural"
 kind = "defect"
+security = true
 inspectable = true
 cwe = ["CWE-284"]
 max_severity = "critical"

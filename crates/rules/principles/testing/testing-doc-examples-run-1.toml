@@ -1,0 +1,73 @@
+id = "TESTING-DOC-EXAMPLES-RUN-1"
+version = 1
+title = "The examples in the documentation of a published package work with its code"
+domain = "testing"
+layer = "universal"
+enforcement = "prose"
+kind = "default_with_exceptions"
+inspectable = true
+# Low at most: the package works, but whoever copies the example gets an error.
+max_severity = "low"
+default = true
+verification = "grounded"
+qualifies = "Applies only to a repository that publishes a package for other developers, such as on npm or PyPI, and to the examples in its README, its documentation and the comments of its public functions. The fault is an example that no longer fits the package's own code, such as a call to a function that was renamed, and that no test runs. It is one remark for the whole project. An example that is right is correct also when no test runs it. An app that publishes nothing is out of scope. Coverage is by review of the code; there is no mechanical check."
+
+[[sources]]
+url = "https://docs.python.org/3/library/doctest.html"
+title = "Python documentation: doctest: runs the examples in docstrings and text files to check that they still work as documented"
+
+[[sources]]
+url = "https://docs.pytest.org/en/stable/how-to/doctest.html"
+title = "pytest documentation: How to run doctests: --doctest-modules and --doctest-glob"
+
+[decision]
+question = "Do the examples in the documentation of a published package still work with its code?"
+default = "documented-examples-work-with-the-code"
+why = "The first thing another developer does with a package is to copy the example. When a function was renamed and the example wasn't, the first try ends in an error, and nothing in the package's own tests shows it."
+
+[[option]]
+id = "documented-examples-work-with-the-code"
+label = "The examples in the documentation of a published package work with its code"
+directive = "The examples in the documentation of a published package work with the package's code. This applies only to a repository that visibly publishes a package for other developers: its README tells readers to install it from npm or PyPI, a workflow publishes it or `package.json` has `publishConfig` with public access and no `\"private\": true`. A name, a `main` entry or a missing `\"private\": true` shows nothing, because apps have them too. The fault is an example in the README, in the documentation or in the comment of a public function that can't work with the code in the same repository and that no test runs: it imports a name that the package doesn't export, calls a function that was renamed or removed, leaves out an argument that is required, passes one that doesn't exist or shows a result that the code can't give. Name the example and the line of the code that it contradicts. All such examples are one problem for the whole project, and it is low. These are correct and not a fault: an example that fits the code, also when no test runs it; examples that the tests run, which is the safest way, with `doctest`, `pytest --doctest-modules`, `--doctest-glob` or a folder of examples that CI builds or runs; an example that is shortened and says so, with `...` or a comment; made-up names, keys and addresses in it; an example for an older version that is named as such, such as in a changelog or a guide for changing over; an example that uses another package; an example of what not to do; notes on how to set up or release the project; an app, a website or an internal package that nobody outside installs, whatever its README shows. When the code doesn't show whether the package is published, or the function comes from a file you can't see, the answer is \"not determined\" and no fault is asserted. The names of tests are covered by TESTING-AS-DOCUMENTATION-1."
+remediation = """
+Correct the example at <path> so that it fits the code. If the function was renamed only a short time ago, look
+whether people still use the old name: keeping it for one more version, with a note that it will go, helps them
+more than a new README alone. Change the code itself only in a new version of the package.
+
+Then let the tests run the examples. In Python `pytest --doctest-modules src/<package>` runs the ones in
+docstrings. Give it the folder of the package and not the whole repository, because it imports every file and
+so runs scripts that do their work when they are loaded. `--doctest-glob='*.md'` runs lines with `>>>` in
+Markdown, where an empty line has to stand before the closing fence, or the fence counts as output. Examples
+without `>>>` aren't run and nothing says so: write a test that runs the same lines. In JavaScript or
+TypeScript move the example to a file in an `examples` folder that imports the package by its public name, and
+build or run it in CI. Leave out examples that call a paid service or change real data.
+
+Verify: rename the function on a branch and confirm that the tests fail, then install the package in an empty
+folder and run the example as a reader would.
+"""
+effort = "low"
+why = "Whoever copies the example gets a working start, and a rename shows up in the tests before a release."
+
+[[option]]
+id = "documented-examples-contradict-the-code"
+violates = true
+label = "An example in the documentation of a published package can't work with its code, and no test runs it"
+directive = "The documentation of a package that others install shows a call, an import or a result that the code in the same repository doesn't have, and no test runs the example."
+remediation = """
+Correct the example at <path> so that it fits the code. If the function was renamed only a short time ago, look
+whether people still use the old name: keeping it for one more version, with a note that it will go, helps them
+more than a new README alone. Change the code itself only in a new version of the package.
+
+Then let the tests run the examples. In Python `pytest --doctest-modules src/<package>` runs the ones in
+docstrings. Give it the folder of the package and not the whole repository, because it imports every file and
+so runs scripts that do their work when they are loaded. `--doctest-glob='*.md'` runs lines with `>>>` in
+Markdown, where an empty line has to stand before the closing fence, or the fence counts as output. Examples
+without `>>>` aren't run and nothing says so: write a test that runs the same lines. In JavaScript or
+TypeScript move the example to a file in an `examples` folder that imports the package by its public name, and
+build or run it in CI. Leave out examples that call a paid service or change real data.
+
+Verify: rename the function on a branch and confirm that the tests fail, then install the package in an empty
+folder and run the example as a reader would.
+"""
+effort = "low"
+why = "The first thing that another developer copies ends in an error. They take the package for broken and look for another one."

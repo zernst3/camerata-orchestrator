@@ -197,19 +197,6 @@ pub(crate) fn external_tool_floor_category(tool_rule_id: &str) -> Option<&'stati
     semgrep_floor_category(tool_rule_id).or_else(|| eslint_floor_category(tool_rule_id))
 }
 
-/// Rule-id prefix for the OBSERVABILITY/under-logging convention class (a swallowed error
-/// logged nowhere, inconsistent unstructured logging alongside an adopted structured
-/// logger, missing correlation/request id propagation — the three corpus rules under
-/// `crates/rules/principles/universal/arch-observability-*.toml`). Every rule in this
-/// class shares this prefix BY CONVENTION — deliberately a prefix check rather than a
-/// hand-maintained id list (the shape `semgrep_floor_category`/`eslint_floor_category`
-/// use for EXTERNAL tool ids, which we do not control and so must enumerate): these are
-/// OUR OWN authored corpus ids, so a shared naming convention we commit to at authoring
-/// time is sufficient, scales to a future fourth rule in the same class with zero code
-/// changes here, and is exercised directly by `observability_convention_class_matches_
-/// only_its_own_prefix` in this module's test suite below.
-pub(crate) const OBSERVABILITY_CONVENTION_RULE_PREFIX: &str = "ARCH-OBSERVABILITY-";
-
 /// Whether `rule_id` belongs to the owner-mandated, SEVERITY-CAPPED-AT-LOW observability
 /// convention class — the single source of truth both halves of that structural cap read
 /// from:
@@ -231,7 +218,7 @@ pub(crate) const OBSERVABILITY_CONVENTION_RULE_PREFIX: &str = "ARCH-OBSERVABILIT
 /// classification that decides how a SEMANTIC finding's severity and bucket get rendered
 /// once the model (or the deterministic floor, in principle) has already produced one.
 pub(crate) fn is_observability_convention_class(rule_id: &str) -> bool {
-    rule_id.starts_with(OBSERVABILITY_CONVENTION_RULE_PREFIX)
+    camerata_rules::rule_names::is_observability_rule(rule_id)
 }
 
 /// W24 — rules about TEST COVERAGE, identified by rule id rather than by prose.
@@ -249,11 +236,7 @@ pub(crate) fn is_observability_convention_class(rule_id: &str) -> bool {
 /// floor matched substrings and raised anything containing "urls" because it also contains
 /// "rls".
 pub(crate) fn is_test_coverage_class(rule_id: &str) -> bool {
-    // Segment-anchored, so `TESTING-` matches as a word and a hypothetical
-    // `SEC-NO-ATTESTING-TOKEN-1` does not.
-    rule_id
-        .split('-')
-        .any(|seg| seg.eq_ignore_ascii_case("TESTING"))
+    camerata_rules::rule_names::is_about_tests(rule_id)
 }
 
 /// Map ANY finding's rule id (floor OR any preview tool) to a normalized security

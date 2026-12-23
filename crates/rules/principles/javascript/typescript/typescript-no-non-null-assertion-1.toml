@@ -1,5 +1,5 @@
 id = "JAVASCRIPT-TYPESCRIPT-NO-NON-NULL-ASSERTION-1"
-version = 5
+version = 6
 title = "A value that can be missing is checked before use, not waved through with the ! operator"
 domain = "javascript:typescript"
 layer = "language"
@@ -30,7 +30,7 @@ why = "The ! operator tells the compiler that a value is there and does nothing 
 [[option]]
 id = "the-non-null-assertion-operator-is-forbidden-narrow-instead"
 label = "A value that can be missing is checked before use, not waved through with the ! operator"
-directive = "A value that can really be missing while the app runs (the result of a search or a query, the signed-in user, a parameter of the address, a field of an outside answer) is checked before it is used. The fault is the `!` operator on such a value when nothing before it makes sure that it is there: `!` only silences the compiler, so a missing value fails later with an error that doesn't name the cause. These are correct and not a fault: the root element of the page (`document.getElementById('root')!`); a required setting such as `process.env.NEXT_PUBLIC_SUPABASE_URL!`, when the app stops at once without it; a value that the code has just checked in a way the compiler can't follow, such as `map.get(key)!` after `map.has(key)`; a ref that is set when the code runs, such as in an effect or an event handler; a `!` with a comment that says why the value is always there; a class field that a framework fills (`name!: string`); test files and generated files. When the code doesn't show whether the value can be missing, the answer is \"not determined\" and no fault is asserted."
+directive = "A value that can really be missing while the app runs (the result of a search or a query, the signed-in user, a parameter of the address, a field of an outside answer) is checked before it is used. The fault is the `!` operator on such a value when nothing before it makes sure that it is there: `!` only silences the compiler, so a missing value fails later with an error that doesn't name the cause. These are correct and not a fault: the root element of the page (`document.getElementById('root')!`); `!` on a setting such as `process.env.NEXT_PUBLIC_SUPABASE_URL!`, which ARCH-CONFIG-CHECKED-AT-START-1 covers; a value that the code has just checked in a way the compiler can't follow, such as `map.get(key)!` after `map.has(key)`; a ref that is set when the code runs, such as in an effect or an event handler; a `!` with a comment that says why the value is always there; a class field that a framework fills (`name!: string`); test files and generated files. When the code doesn't show whether the value can be missing, the answer is \"not determined\" and no fault is asserted."
 remediation = """
 Check the value at <path> before it is used and decide what happens when it is missing: return
 early, answer with "not found" or show an empty state. The compiler then accepts the value without

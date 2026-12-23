@@ -1,10 +1,11 @@
 id = "SUPABASE-STORAGE-KEY-SANITIZATION-1"
-version = 6
+version = 7
 title = "One user's upload can't land in another user's files or replace them"
 domain = "supabase:storage"
 layer = "platform"
 enforcement = "structured"
 kind = "defect"
+security = true
 inspectable = true
 # Severity floor. A name collision only makes the second upload fail: medium. Writing into other
 # users' files through a server with a secret key, or replacing them with `upsert`, is high, which

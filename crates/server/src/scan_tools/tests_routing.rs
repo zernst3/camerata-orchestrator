@@ -52,6 +52,7 @@ pub(super) fn rule_with(
         verified: None,
         opt_in_only: false,
         layer3_only: layer3,
+        security: false,
         stack_exceptions: Vec::new(),
         extra_domains: Vec::new(),
         kind: None,

@@ -1,5 +1,5 @@
 id = "GO-GORM-PARAMETERIZED-QUERIES-1"
-version = 3
+version = 4
 title = "All SQL queries use parameterized arguments, never string interpolation or fmt.Sprintf; GORM query builder is preferred over raw SQL"
 domain = "go:gorm"
 layer = "library"
@@ -11,6 +11,7 @@ layer = "library"
 # detector is wired for GORM raw-SQL usage.
 enforcement = "structured"
 kind = "default_with_exceptions"
+security = true
 inspectable = true
 default = true
 verification = "grounded"

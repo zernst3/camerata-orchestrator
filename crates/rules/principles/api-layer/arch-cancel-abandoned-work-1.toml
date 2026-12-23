@@ -1,0 +1,86 @@
+id = "ARCH-CANCEL-ABANDONED-WORK-1"
+version = 1
+title = "Work for one caller ends when that caller has gone or its time is up"
+domain = "api-layer"
+layer = "universal"
+enforcement = "structured"
+kind = "defect"
+inspectable = true
+max_severity = "medium"
+default = true
+verification = "grounded"
+qualifies = "Applies to work on the server that goes on for one caller, such as an event stream, a live connection or a loop that waits for news, and to time limits on work that changes something. The fault is such work with nothing that ends it when the caller has gone, and a time limit that only stops the waiting while the write or the payment goes on and the code reports a failure or tries again. A short handler that finishes after the caller has left and work that is meant to finish are not a fault. Coverage is by review of the code; there is no mechanical check."
+
+[[sources]]
+url = "https://nodejs.org/api/http.html"
+title = "Node.js documentation: HTTP: the close event says that a response is completed or that its connection ended before that"
+
+[[sources]]
+url = "https://developer.mozilla.org/en-US/docs/Web/API/Server-sent_events/Using_server-sent_events"
+title = "MDN: Using server-sent events: a loop on the server keeps running after the page is closed unless it checks the connection"
+
+[[sources]]
+url = "https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Promise/race"
+title = "MDN: Promise.race(): settling the race doesn't cancel the operations that lost it"
+
+[[sources]]
+url = "https://developer.mozilla.org/en-US/docs/Web/API/AbortSignal/timeout_static"
+title = "MDN: AbortSignal.timeout(): a signal that aborts by itself after a given time"
+
+[[sources]]
+url = "https://docs.python.org/3/library/asyncio-task.html"
+title = "Python documentation: Coroutines and Tasks: wait_for cancels the work when the time is up, and a canceled task can clean up in finally"
+
+[[sources]]
+url = "https://fastapi.tiangolo.com/advanced/websockets/"
+title = "FastAPI documentation: WebSockets: a closed connection raises WebSocketDisconnect in the code that waits for a message"
+
+[decision]
+question = "When a visitor closes the page, does the server stop the work that it was doing only for that visitor?"
+default = "work-ends-with-its-caller"
+why = "A live page keeps a line open to the server, and the server looks for news every few seconds. When the visitor closes the page, that loop doesn't end by itself. A hundred visits later a hundred loops ask the database for people who left long ago, and the app gets slower until it is restarted. A time limit has a similar trap: it can end the waiting and not the work. The app then says \"failed\" while the payment still goes through. The second try charges again."
+
+[[option]]
+id = "work-ends-with-its-caller"
+label = "Work that the server does for one caller ends when the caller has gone or the time is up"
+directive = "Work that the server goes on doing for one caller ends when that caller has gone, and a time limit that is up doesn't leave a write or a payment running behind the back of the code. The fault has two forms. First, open-ended work for one connection that nothing ends when the connection closes: an endless loop that asks the database for news, a database channel or an event listener that feeds a server-sent event stream, a WebSocket or a long poll, with no `close` handler, abort signal or `finally` that stops it, or a list or a map of open connections from which a closed one is never removed. Each visit adds another one, until the server is restarted. Second, a time limit that only ends the waiting, such as `Promise.race([charge(order), timeout(5000)])`, around work that changes something, when the code then reports a failure, tries again or gives the item free while the first try goes on and may still succeed. The first form is medium. The second is medium when money or a customer's order is concerned and low otherwise. These are correct and not a fault: `req.on('close', ...)` or `res.on('close', ...)` that stops what was started; `request.signal`, or `cancel` in a `ReadableStream`, that ends the loop; a generator or a handler that ends by itself because the next read or write to the closed connection raises an error, such as `WebSocketDisconnect` (this doesn't hold for a listener, which goes on after such an error, or for `res.write()` in Node.js, which raises none); `while not await request.is_disconnected()`; an Observable that a NestJS handler with `@Sse()` returns, because NestJS unsubscribes from it when the connection closes; `asyncio.wait_for` around a coroutine, which it cancels (but not around `asyncio.to_thread` or `run_in_executor`, where the thread goes on); a limit that the call itself knows (`AbortSignal.timeout()` in `fetch`, `timeout` of a client); `Promise.race` around something that only reads; a time limit after which the record stays \"pending\" and is settled later; a normal handler that takes seconds and finishes although nobody waits any more; work that is meant to finish, such as a payment event, an import or an order that is being saved; one shared loop for all connections. When the code doesn't show whether the framework or a library ends the work with the connection, the answer is \"not determined\" and no fault is asserted. A repeating timer such as `setInterval`, a file, a borrowed database connection, a child process or a temporary file that is left behind is covered by ARCH-RESOURCE-LIFECYCLE-1, also when it serves one connection, a timer or a subscription in the browser by JAVASCRIPT-REACT-EFFECT-CLEANUP-1 and UI-SIDE-EFFECTS-1, a call to a service with no time limit at all by ARCH-OUTBOUND-TIMEOUT-1, records that are saved only in part by ARCH-MULTI-WRITE-ATOMIC-1 and a payment that is repeated without a key by ARCH-IDEMPOTENCY-KEYS-1. None of these is reported here."
+remediation = """
+For a stream, a live connection or a waiting loop at <path>, end the work where the connection ends:
+`res.on('close', ...)` in Express, the request's `signal` in a route handler, `cancel` of a
+`ReadableStream`, `finally` around the loop in Python. Stop everything that was started for this
+caller there: the timer, the subscription, the query. Give a waiting loop an upper time as well, for
+a connection that vanishes without a word. For a time limit, hand the limit to the call itself
+(`AbortSignal.timeout(...)`, the client's own time limit), so that the waiting and the call end
+together. A write or a payment at another service may still have happened when the time is up. Don't
+report it as failed and don't start it again: keep it as "not known yet", ask the service for its
+state and repeat it only with the same idempotency key. Never cut off work halfway that changes
+several records, unless a transaction undoes the first part. Verify in a test environment: open the
+page twenty times, close it and confirm in the log or the list of database queries that the loops
+have ended. Then let the other service answer too late and confirm that there is one payment and
+that its state is right in the end.
+"""
+effort = "medium"
+why = "The server works only for people who are still there, and what the app says about a payment is what happened."
+
+[[option]]
+id = "work-goes-on-after-its-caller-has-gone"
+violates = true
+label = "Work goes on for a caller who has left, or behind a time limit that only ended the waiting"
+directive = "A loop, a listener or a subscription that serves one connection has nothing that ends it when the connection closes, or a time limit stops the waiting for a write or a payment while the write itself goes on and the code treats it as failed."
+remediation = """
+For a stream, a live connection or a waiting loop at <path>, end the work where the connection ends:
+`res.on('close', ...)` in Express, the request's `signal` in a route handler, `cancel` of a
+`ReadableStream`, `finally` around the loop in Python. Stop everything that was started for this
+caller there: the timer, the subscription, the query. Give a waiting loop an upper time as well, for
+a connection that vanishes without a word. For a time limit, hand the limit to the call itself
+(`AbortSignal.timeout(...)`, the client's own time limit), so that the waiting and the call end
+together. A write or a payment at another service may still have happened when the time is up. Don't
+report it as failed and don't start it again: keep it as "not known yet", ask the service for its
+state and repeat it only with the same idempotency key. Never cut off work halfway that changes
+several records, unless a transaction undoes the first part. Verify in a test environment: open the
+page twenty times, close it and confirm in the log or the list of database queries that the loops
+have ended. Then let the other service answer too late and confirm that there is one payment and
+that its state is right in the end.
+"""
+effort = "medium"
+why = "Every visit leaves work behind that nobody needs, so the app gets slower until it is restarted. A payment that was reported as failed can still go through, and the second try charges the customer again."

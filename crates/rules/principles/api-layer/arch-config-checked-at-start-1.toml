@@ -1,0 +1,84 @@
+id = "ARCH-CONFIG-CHECKED-AT-START-1"
+version = 1
+title = "A setting that the app needs is checked when the app starts"
+domain = "api-layer"
+layer = "universal"
+enforcement = "structured"
+kind = "default_with_exceptions"
+inspectable = true
+max_severity = "medium"
+default = true
+verification = "grounded"
+qualifies = "Applies to settings that the app can't work without, such as the address of the database or the key of a payment provider. The fault is a needed setting whose absence shows only when a customer's request fails or never shows, because the code goes on with an empty or made-up value. Where settings are read is a free choice. Settings that switch a feature on, defaults for a port or a log level and clients that refuse a missing value while loading are not a fault. All places are one finding for the project. Coverage is by review of the code; there is no mechanical check."
+
+[[sources]]
+url = "https://12factor.net/config"
+title = "The Twelve-Factor App: Config: what differs between deploys is kept in environment variables"
+
+[[sources]]
+url = "https://fastapi.tiangolo.com/advanced/settings/"
+title = "FastAPI documentation: Settings and Environment Variables: a settings object reads the variables and validates them"
+
+[[sources]]
+url = "https://nextjs.org/docs/app/guides/environment-variables"
+title = "Next.js documentation: Environment Variables: a NEXT_PUBLIC_ value is written into the browser code at build time"
+
+[[sources]]
+url = "https://nextjs.org/docs/app/api-reference/file-conventions/instrumentation"
+title = "Next.js documentation: instrumentation.js: register runs once when a server starts and completes before it handles requests"
+
+[[sources]]
+url = "https://docs.python.org/3/library/os.html"
+title = "Python documentation: os: getenv returns None when the variable doesn't exist"
+
+[[sources]]
+url = "https://supabase.com/docs/guides/functions/secrets"
+title = "Supabase documentation: Environment variables: edge functions have SUPABASE_URL and SUPABASE_ANON_KEY by default"
+
+[[sources]]
+url = "https://zod.dev/basics"
+title = "Zod documentation: Basic usage: parse throws an error that names what is wrong"
+
+[decision]
+question = "If a needed setting is missing after a deployment, does the app refuse to start or does a customer find out?"
+default = "needed-settings-are-checked-at-start"
+why = "Each place where the app runs has its own settings: the address of the database, the keys of the payment and email services. One is easily forgotten when a new environment is set up. If the app checks them while it starts, the deployment fails and the old version goes on working. If it doesn't, the new version goes live and the first customer who pays or resets a password gets the error. It's worse when the code fills in a made-up value, because then nothing fails and emails carry links to `localhost`."
+
+[[option]]
+id = "needed-settings-are-checked-at-start"
+label = "The app refuses to start when a setting that it needs is missing"
+directive = "A setting that the app can't work without (the address of the database, the key of a payment or email service, the app's own public address) is checked while the app starts or loads, so that a missing one stops the deployment and not a customer. The fault is one of two. The setting is read inside a handler or a function that runs later, or at the top of a file without a check (`KEY = os.getenv(\"KEY\")`, `const KEY = process.env.KEY!`), so that its absence shows only when a request needs it. Or its absence never shows, because live code goes on with a made-up value, such as `process.env.APP_URL || 'http://localhost:3000'` for the links in emails or `process.env.MAIL_KEY ?? ''`. It is medium when a payment, a sign-in or a message to customers fails or goes wrong without any error, and low otherwise. All such settings are one finding for the project, with their names. These are correct and not a fault: `os.environ[\"NAME\"]` at the top of a module or in Django's `settings.py`, or a check such as `if (!url) throw` that runs while a module loads; a schema or a settings class with required fields (`envSchema.parse(process.env)`, `BaseSettings`, `validationSchema` of the NestJS config module); a client that is created while a module loads and refuses a missing value itself, such as `createClient(process.env.NEXT_PUBLIC_SUPABASE_URL!, ...)` of Supabase or, from version 17, `new Stripe(process.env.STRIPE_SECRET_KEY!)`; the same call inside a function that each request needs, such as a helper that makes the Supabase client, because the whole app fails at once and not one rare step; an optional setting whose absence switches a feature off (`if (process.env.SENTRY_DSN)`); a default that is right for the live app too, such as a port, a log level, a time limit or a region; a made-up value that only development or tests use; a setting that the platform itself always sets, such as `VERCEL_URL` or, in a Supabase edge function, `SUPABASE_URL` and `SUPABASE_ANON_KEY`, also when a fallback such as `?? ''` follows it; a check inside a handler that answers with a clear error and logs it, in a serverless function or an edge function that has no start of its own; settings that are read in several files. When the code doesn't show whether the app can work without the setting, or whether a client refuses a missing value, the answer is \"not determined\" and no fault is asserted. A password or a signing key with a fallback in the code is covered by SEC-NO-HARDCODED-SECRETS-1 and not by this one. Whether a `!` on a setting is a fault is decided by the sentences above and not by JAVASCRIPT-TYPESCRIPT-NO-NON-NULL-ASSERTION-1. A login, a signature or another check that is skipped when its setting is missing belongs to the convention on that check, such as ARCH-SERVER-AUTHZ-1, and an error about a missing setting that is caught and dropped to ARCH-OBSERVABILITY-SILENT-FAILURE-1."
+remediation = """
+List the settings that the app can't work without. Before you add a check, compare that list with
+what each environment really has set. Begin with the live one and add what is missing. Otherwise the
+check itself stops the next deployment. Then read the needed settings in one file that runs while
+the app starts, and stop with a message that names the missing setting and never prints a value: a
+schema with `parse` in TypeScript, `os.environ["NAME"]` or a settings class with required fields in
+Python, a call from `register` in `instrumentation.ts` in Next.js. Take away the made-up value at
+<path>, or keep it for development only. Leave optional settings optional, and give the build and
+the tests the values they need. A `NEXT_PUBLIC_` value is fixed when the app is built, so check it
+there. Verify in a test environment: take one needed setting away and confirm that the start fails
+with its name, then put it back and confirm that the app starts.
+"""
+effort = "low"
+why = "A forgotten setting stops the new version before it goes live, and the message says which one it is."
+
+[[option]]
+id = "missing-settings-show-up-at-a-request"
+violates = true
+label = "A missing setting shows up only when a request needs it, or a made-up value takes its place"
+directive = "A setting that the app needs is read in code that runs for a request with no check at the start, or live code goes on with an empty or made-up value when it is missing."
+remediation = """
+List the settings that the app can't work without. Before you add a check, compare that list with
+what each environment really has set. Begin with the live one and add what is missing. Otherwise the
+check itself stops the next deployment. Then read the needed settings in one file that runs while
+the app starts, and stop with a message that names the missing setting and never prints a value: a
+schema with `parse` in TypeScript, `os.environ["NAME"]` or a settings class with required fields in
+Python, a call from `register` in `instrumentation.ts` in Next.js. Take away the made-up value at
+<path>, or keep it for development only. Leave optional settings optional, and give the build and
+the tests the values they need. A `NEXT_PUBLIC_` value is fixed when the app is built, so check it
+there. Verify in a test environment: take one needed setting away and confirm that the start fails
+with its name, then put it back and confirm that the app starts.
+"""
+effort = "low"
+why = "A forgotten setting goes live unnoticed. The first customer who needs that function gets an error, or gets a wrong result such as an email with a link that leads nowhere."

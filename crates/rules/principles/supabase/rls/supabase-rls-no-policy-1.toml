@@ -1,10 +1,11 @@
 id = "SUPABASE-RLS-NO-POLICY-1"
-version = 6
+version = 7
 title = "A table that the app uses as anon or authenticated has a policy when Row Level Security is on"
 domain = "supabase:rls"
 layer = "platform"
 enforcement = "architectural"
 kind = "defect"
+security = true
 inspectable = true
 # Token-efficiency rank 7: where this rule can apply, so the scan sends it only with these files.
 # SQL statement rule: the subject is CREATE POLICY / FUNCTION / VIEW / TABLE statements. They live in

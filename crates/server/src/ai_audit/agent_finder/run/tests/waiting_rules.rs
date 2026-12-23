@@ -360,10 +360,16 @@ fn no_correct_case_is_reported_by_any_deterministic_check() {
 /// The two languages plant the same cases, so neither tests less than the other.
 #[test]
 fn both_languages_hold_the_same_cases() {
+    // One case rests on the way each language has to wait for all calls.
     let shape = |fixture: &str| -> Vec<(&'static str, bool, String)> {
         cases(fixture)
             .into_iter()
-            .map(|c| (c.rule, c.planted, c.phrase))
+            .map(|c| {
+                let phrase = c
+                    .phrase
+                    .replace("a TaskGroup in Python", "Promise.all in JavaScript");
+                (c.rule, c.planted, phrase)
+            })
             .collect()
     };
     assert_eq!(shape(JS), shape(PY));
@@ -557,7 +563,6 @@ async fn a_place_a_neighbor_covers_is_one_row_of_the_neighbor_in_either_order() 
     .into_iter()
     .chain(of_a_framework)
     {
-        // The marker file lets the general rule onto the checklist of the Rails sample too.
         let files = vec![
             (path.to_string(), text.to_string()),
             (
@@ -839,10 +844,10 @@ fn rails_files() -> Vec<(String, String)> {
     .collect()
 }
 
-/// Where the Rails rule applies, only the Rails rule reports: on a Rails sample the finder is not
-/// even asked the general one.
+/// The rules a project picks by itself hold the general rule and not the parked Rails one, so on a
+/// Rails sample the general rule is asked and reports.
 #[tokio::test]
-async fn on_a_rails_sample_only_the_rails_rule_is_asked_and_reports() {
+async fn on_a_rails_sample_the_general_rule_is_asked_and_reports() {
     let library = library().await;
     let files = rails_files();
     let paths: Vec<(&str, usize)> = files
@@ -858,35 +863,29 @@ async fn on_a_rails_sample_only_the_rails_rule_is_asked_and_reports() {
             "medium",
             "WelcomeMailer.with(user: user).welcome.deliver_now",
         )],
-        vec![json!({"n": 1, "rule": RAILS})],
-        vec![json!({"rule": RAILS, "answer": "problems", "problems": [1]})],
+        vec![json!({"n": 1, "rule": SLOW})],
+        vec![json!({"rule": SLOW, "answer": "problems", "problems": [1]})],
     ));
     let (rows, _, _, failed, _, _) = run_with(
         &spy,
         &files,
-        &asked(&library, &[SLOW, RAILS]),
+        &asked(&library, &[SLOW]),
         &library,
         &options(),
     )
     .await;
     assert!(failed.is_empty(), "{failed:?}");
     let checklist = spy.checklist();
-    assert!(listed(&checklist, RAILS), "{checklist}");
-    assert!(!listed(&checklist, SLOW), "{checklist}");
-    assert_eq!(problems_of(&rows, RAILS).len(), 1, "{rows:?}");
-    assert!(problems_of(&rows, SLOW).is_empty(), "{rows:?}");
+    assert!(listed(&checklist, SLOW), "{checklist}");
+    assert_eq!(problems_of(&rows, SLOW).len(), 1, "{rows:?}");
 }
 
-/// A Rails repository that also holds JavaScript is asked both, so the general rule's own text
-/// sends the Rails work to the Rails rule. A problem cited to both is one row, of the Rails rule.
+/// A project can still pick the parked Rails rule by hand. Both are asked then, and a problem cited
+/// to both is one row, of the Rails rule.
 #[tokio::test]
-async fn beside_other_code_the_general_rule_hands_rails_work_to_the_rails_rule() {
+async fn the_rails_rule_picked_by_hand_and_the_general_one_give_one_row() {
     let library = library().await;
-    let mut files = rails_files();
-    files.push((
-        "web/server.js".to_string(),
-        "app.get('/ok', (req, res) => res.send('ok'));\n".to_string(),
-    ));
+    let files = rails_files();
     let paths: Vec<(&str, usize)> = files
         .iter()
         .map(|(p, t)| (p.as_str(), t.lines().count()))
@@ -920,14 +919,14 @@ async fn beside_other_code_the_general_rule_hands_rails_work_to_the_rails_rule()
     assert!(failed.is_empty(), "{failed:?}");
     let checklist = spy.checklist();
     assert!(
-        block(&checklist, SLOW).contains(&format!("In a Ruby on Rails application {RAILS}")),
+        listed(&checklist, SLOW) && listed(&checklist, RAILS),
         "{checklist}"
     );
     assert_eq!(problems_of(&rows, RAILS).len(), 1, "{rows:?}");
     assert!(problems_of(&rows, SLOW).is_empty(), "{rows:?}");
 }
 
-/// Ruby without Rails has no rule of its own, so the general rule is asked there.
+/// Ruby without Rails is asked the general rule as well.
 #[tokio::test]
 async fn ruby_without_rails_is_asked_the_general_rule() {
     let library = library().await;

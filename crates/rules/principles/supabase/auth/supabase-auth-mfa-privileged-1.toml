@@ -1,10 +1,11 @@
 id = "SUPABASE-AUTH-MFA-PRIVILEGED-1"
-version = 5
+version = 6
 title = "Where the app offers a second factor, admin and payment actions ask for it"
 domain = "supabase:auth"
 layer = "platform"
 enforcement = "prose"
 kind = "defect"
+security = true
 inspectable = true
 min_severity = "high"
 default = true

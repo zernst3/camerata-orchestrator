@@ -1,0 +1,84 @@
+id = "ARCH-NO-SURPRISE-MUTATION-1"
+version = 1
+title = "Code does not change data behind the back of the code that still uses it"
+domain = "api-layer"
+layer = "universal"
+enforcement = "structured"
+kind = "defect"
+inspectable = true
+max_severity = "medium"
+default = true
+verification = "grounded"
+qualifies = "Applies to lists and objects that several places use. The fault is a change in place that another place doesn't expect: React state or props that are edited and not replaced, a function that sorts, removes or overwrites in data that its caller goes on using, and a shared default or constant that is handed out and then changed. A function whose name or job is to change what it gets, local copies, database records before they are saved and drafts are not a fault. Coverage is by review of the code; there is no mechanical check."
+
+[[sources]]
+url = "https://react.dev/learn/updating-arrays-in-state"
+title = "React documentation: Updating Arrays in State: an array in state is treated as read-only, and sort and reverse need a copy first"
+
+[[sources]]
+url = "https://react.dev/learn/updating-objects-in-state"
+title = "React documentation: Updating Objects in State: an object in state is replaced and not edited"
+
+[[sources]]
+url = "https://react.dev/learn/passing-props-to-a-component"
+title = "React documentation: Passing Props to a Component: props are read-only"
+
+[[sources]]
+url = "https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Array/sort"
+title = "MDN: Array.prototype.sort(): sorts in place and returns the same array, and toSorted leaves the original as it is"
+
+[[sources]]
+url = "https://docs.python.org/3/howto/sorting.html"
+title = "Python documentation: Sorting Techniques: list.sort changes the list in place, and sorted makes a new one"
+
+[[sources]]
+url = "https://docs.python.org/3/faq/programming.html"
+title = "Python documentation: Programming FAQ: a change to a default list or dictionary is there in all later calls"
+
+[[sources]]
+url = "https://cwe.mitre.org/data/definitions/375.html"
+title = "CWE-375: Returning a Mutable Object to an Untrusted Caller"
+
+[decision]
+question = "When a function gets a list or an object, can its caller rely on finding it unchanged afterwards?"
+default = "shared-data-is-copied-before-a-change"
+why = "A list that is handed from one part of the code to another stays one and the same list. If the second part sorts it or removes something, the first part sees that too, and it doesn't expect it. The mistake then shows in a place that is right by itself: a total that lacks a line, a screen that doesn't update after a click, a price that is lower on every call. Working on a copy avoids it."
+
+[[option]]
+id = "shared-data-is-copied-before-a-change"
+label = "Data that another place still uses is copied before it is changed"
+directive = "A list or an object that another place still uses isn't changed in place. The fault is one of three. First, React state or props that are edited and not replaced: `items.push(item); setItems(items)`, `user.name = value; setUser(user)`, `props.rows.sort(...)` or `rows.reverse()` on a prop, a state value or the data of `useQuery` or `useSWR` in the body of a component. React compares the old and the new object, finds the same one and doesn't draw again, or another component suddenly shows another order. Second, a function that sorts, shortens, empties or overwrites a list or an object that it was given, when its name doesn't say so and a caller goes on using the original in a way that comes out wrong. Third, a default, a constant or a cached object at module level that is handed out and then changed by whoever got it (`const cfg = DEFAULTS; cfg.limit = 5`), or a mutable default argument in Python that a function adds to (`def tags(x, out=[])`). Name the place that changes the data and the place that is surprised. It is medium when a wrong amount, a wrong record or a screen that doesn't update follows, and low otherwise. One function is one problem. These are correct and not a fault: a function that says by its name or its job that it changes what it gets, such as `applyDiscount(order)` whose caller expects it, `shuffleInPlace` or a visitor that fills a list; a middleware that sets `req.user`; a database object whose fields are set and that is then saved; a list or an object that the function has made itself, also after `map`, `filter` or a spread (but not the objects in the new list that are still those of the old one); `reduce` with an object of its own; a draft in Immer or a store that uses it; `ref.current`; state in Vue, Svelte, MobX or a signal that is meant to be changed in place; a change that no other place can notice, because the caller is done with the data; large data that is changed in place for speed with a comment. When the code doesn't show whether the caller uses the data again, the answer is \"not determined\" and no fault is asserted. Redux state is covered by JAVASCRIPT-REDUX-NO-STATE-MUTATION-1, props in Vue by JAVASCRIPT-VUE-PROPS-DOWN-EVENTS-UP-1, a computed property in Vue by JAVASCRIPT-VUE-COMPUTED-OVER-METHODS-1 and data of one person that others can see through a shared variable or default by ARCH-REQUEST-DATA-ISOLATION-1. None of these is reported here."
+remediation = """
+Make the change at <path> on a copy: `[...items].sort(...)` or `items.toSorted(...)`,
+`sorted(items)` in Python, `{ ...settings, theme }` for one field, `structuredClone(value)` or
+`copy.deepcopy(value)` when something deeper inside changes. In React give the setter the new list
+or object (`setItems([...items, item])`). A copy with `...` is only one level deep, so copy the
+inner object too when that one changes. Return the result from the function, then look at every
+caller: one that relied on the change in place has to use the returned value now. Create a shared
+default anew for each call. Before you correct a wrong calculation, check whether wrong totals were
+saved, and correct those records after a backup. Verify with a test that calls the function twice
+with the same input and confirms the same result and an unchanged input. For a screen, do the action
+and confirm that it updates at once.
+"""
+effort = "low"
+why = "Whoever hands data over can rely on it afterwards, so a function does the same thing each time it is called."
+
+[[option]]
+id = "shared-data-is-changed-in-place"
+violates = true
+label = "Data that another place still uses is changed in place"
+directive = "React state or props are edited in place, a function changes a list or an object that its caller goes on using, or a shared default is handed out and then changed."
+remediation = """
+Make the change at <path> on a copy: `[...items].sort(...)` or `items.toSorted(...)`,
+`sorted(items)` in Python, `{ ...settings, theme }` for one field, `structuredClone(value)` or
+`copy.deepcopy(value)` when something deeper inside changes. In React give the setter the new list
+or object (`setItems([...items, item])`). A copy with `...` is only one level deep, so copy the
+inner object too when that one changes. Return the result from the function, then look at every
+caller: one that relied on the change in place has to use the returned value now. Create a shared
+default anew for each call. Before you correct a wrong calculation, check whether wrong totals were
+saved, and correct those records after a backup. Verify with a test that calls the function twice
+with the same input and confirms the same result and an unchanged input. For a screen, do the action
+and confirm that it updates at once.
+"""
+effort = "low"
+why = "A screen doesn't show what was just added, a total lacks a line or a setting changes for everybody. The place that shows the mistake is right by itself, so it takes long to find."

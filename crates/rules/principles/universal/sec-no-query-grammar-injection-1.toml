@@ -1,15 +1,16 @@
 id = "SEC-NO-QUERY-GRAMMAR-INJECTION-1"
-version = 5
+version = 8
 title = "User input never changes the structure of a query or filter, such as a PostgREST or() string, a NoSQL condition or an LDAP filter"
 domain = "universal"
 layer = "universal"
 enforcement = "structured"
 kind = "defect"
+security = true
 inspectable = true
 cwe = ["CWE-943"]
 default = true
 verification = "grounded"
-qualifies = "Applies to filters and queries other than SQL text that contain user input: the or() string of Supabase and PostgREST, conditions of MongoDB and other NoSQL databases, LDAP filters. SQL text belongs to SEC-NO-RAW-SQL-CONCAT-1. The fault is input that can add a condition or an operator. Coverage is a review of the code; there is no mechanical check."
+qualifies = "Applies to filters and queries other than SQL text that contain user input: the or() string of Supabase and PostgREST, conditions of MongoDB and other NoSQL databases, LDAP filters. SQL text belongs to SEC-NO-RAW-SQL-CONCAT-1. The fault is input that can add a condition or an operator. A pattern check finds common shapes of this; the rest is by review of the code."
 
 [[sources]]
 url = "https://cwe.mitre.org/data/definitions/943.html"
@@ -67,7 +68,7 @@ check of its type or format, or quoted by the rules of the filter language.
 [[option]]
 id = "bind-dont-concatenate-into-query-grammar"
 label = "User input goes into queries and filters only as a plain value: passed separately, checked for its type or format, or quoted by the rules of the filter language"
-directive = "User input never changes the structure of a query or filter. The fault is unchecked input pasted into a filter string, such as a search text in Supabase's `.or(`name.ilike.%${q}%`)`, where a comma or a parenthesis adds another condition, or in an LDAP filter; input that chooses the column or the operator of a filter with no list of allowed names; and a request value handed to a NoSQL query without a check of its type, such as `User.findOne({ email: req.body.email })`, where a JSON body can send an operator like `{\"$ne\": null}` instead of a text. The query then returns or matches rows it should not. These are correct and not a fault: methods that take the value separately, such as `.eq(column, value)`, `.in(column, values)`, `.ilike(column, pattern)` and `.filter(column, operator, value)` with a fixed column and a fixed comparison operator; Firestore's `.where(field, '==', value)`; an `.or()` whose values can't contain special characters, because they are constants, ids from the verified session or values checked as a UUID, a number or one of a fixed list; an `.or()` whose text values stand in double quotes with inner quotes and backslashes escaped; a NoSQL query whose input passed a schema or type check, was converted with `String()`, stands behind `$eq` or is covered by Mongoose's `sanitizeFilter`; an LDAP filter built with the library's escape function. An `.or()` is not a fault by itself: Supabase has no other form for it. How serious it is depends on what the added condition reaches: high for a sign-in, a token check or a query that runs with a service key, low when the other filters and Row Level Security already limit the rows to those the user may see. When the code doesn't show whether the value was checked before, the answer is \"not determined\"."
+directive = "User input never changes the structure of a query or filter. The fault is unchecked input pasted into a filter string, such as a search text in Supabase's `.or(`name.ilike.%${q}%`)`, where a comma or a parenthesis adds another condition, or in an LDAP filter; input that chooses the column or the operator of a filter with no list of allowed names; and a request value handed to a NoSQL query without a check of its type, such as `User.findOne({ email: req.body.email })`, where a JSON body can send an operator like `{\"$ne\": null}` instead of a text. The query then returns or matches rows it should not. These are correct and not a fault: methods that take the value separately, such as `.eq(column, value)`, `.in(column, values)`, `.ilike(column, pattern)` and `.filter(column, operator, value)` with a fixed column and a fixed comparison operator; Firestore's `.where(field, '==', value)`; an `.or()` whose values can't contain special characters, because they are constants, ids from the verified session or values checked as a UUID, a number or one of a fixed list; an `.or()` whose text values stand in double quotes with inner quotes and backslashes escaped; a NoSQL query whose input passed a schema or type check, was converted with `String()`, stands behind `$eq` or is covered by Mongoose's `sanitizeFilter`; an LDAP filter built with the library's escape function. A value that a model writes or gives a tool counts as user input. An `.or()` is not a fault by itself: Supabase has no other form for it. How serious it is depends on what the added condition reaches: high for a sign-in, a token check or a query that runs with a service key, low when the other filters and Row Level Security already limit the rows to those the user may see. When the code doesn't show whether the value was checked before, the answer is \"not determined\"."
 remediation = """
 Keep the meaning of the query and change only how the value gets in. Where all conditions must hold,
 use the methods that take the value separately, such as `.eq(column, value)`. Don't turn an `.or()`

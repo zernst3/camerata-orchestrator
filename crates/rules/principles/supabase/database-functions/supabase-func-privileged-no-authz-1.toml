@@ -1,5 +1,5 @@
 id = "SUPABASE-FUNC-PRIVILEGED-NO-AUTHZ-1"
-version = 9
+version = 11
 title = "A SECURITY DEFINER function that outsiders can call changes data only after checking what the caller may do"
 domain = "supabase:database-functions"
 # General Postgres/PostgREST, not just Supabase: a SECURITY DEFINER function that performs a write
@@ -14,6 +14,7 @@ extra_domains = ["sql"]
 layer = "platform"
 enforcement = "architectural"
 kind = "defect"
+security = true
 inspectable = true
 # Token-efficiency rank 7: where this rule can apply, so the scan sends it only with these files.
 # SQL statement rule: the subject is CREATE POLICY / FUNCTION / VIEW / TABLE statements. They live in
@@ -37,6 +38,10 @@ qualifies = "Applies to SECURITY DEFINER functions that change data. The fault i
 [[sources]]
 url = "https://cwe.mitre.org/data/definitions/862.html"
 title = "CWE-862: Missing Authorization"
+
+[[sources]]
+url = "https://github.com/OWASP/ASVS/blob/v5.0.0/5.0/en/0x17-V8-Authorization.md"
+title = "OWASP ASVS 5.0.0: V8 Authorization, 8.3.1: authorization rules are enforced at a trusted service layer and not by controls an untrusted consumer could manipulate, such as client-side JavaScript"
 
 [[sources]]
 url = "https://supabase.com/docs/guides/database/functions"

@@ -1,10 +1,11 @@
 id = "SUPABASE-REALTIME-PRESENCE-IDENTITY-1"
-version = 5
+version = 6
 title = "A Presence payload carries no personal data that the feature doesn't use"
 domain = "supabase:realtime"
 layer = "platform"
 enforcement = "prose"
 kind = "defect"
+security = true
 inspectable = true
 # Severity bounds. The harm depends on which field rode along. An email address, a phone number or a
 # session's tokens sent to everyone in the room top out at high; a personal field with little value

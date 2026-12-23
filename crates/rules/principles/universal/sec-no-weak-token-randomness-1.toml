@@ -1,15 +1,16 @@
 id = "SEC-NO-WEAK-TOKEN-RANDOMNESS-1"
-version = 4
+version = 6
 title = "Values that grant access, such as session ids, reset tokens, API keys and sign-in codes, come from a cryptographically secure random source"
 domain = "universal"
 layer = "universal"
 enforcement = "structured"
 kind = "defect"
+security = true
 inspectable = true
 cwe = ["CWE-330"]
 default = true
 verification = "grounded"
-qualifies = "Applies to code that creates a value which grants access by itself: a session id, a password reset or invitation token, an API key, the secret part of a share link, a one-time code. The fault is a value that can be predicted because it comes from a general random function, the time or known data. Random values for other purposes are not a fault. Coverage is a review of the code; there is no mechanical check."
+qualifies = "Applies to code that creates a value which grants access by itself: a session id, a password reset or invitation token, an API key, the secret part of a share link, a one-time code. The fault is a value that can be predicted because it comes from a general random function, the time or known data. Random values for other purposes are not a fault. A pattern check finds common shapes of this; the rest is by review of the code."
 
 [[sources]]
 url = "https://cwe.mitre.org/data/definitions/330.html"

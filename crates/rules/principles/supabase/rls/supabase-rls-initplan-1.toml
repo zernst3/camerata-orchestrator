@@ -1,10 +1,11 @@
 id = "SUPABASE-RLS-INITPLAN-1"
-version = 7
+version = 8
 title = "RLS policies on tables that grow work out who is asking once per query, not once per row"
 domain = "supabase:rls"
 layer = "platform"
 enforcement = "structured"
 kind = "default_with_exceptions"
+security = true
 inspectable = true
 # Token-efficiency rank 7: where this rule can apply, so the scan sends it only with these files.
 # SQL statement rule: the subject is CREATE POLICY / FUNCTION / VIEW / TABLE statements. They live in

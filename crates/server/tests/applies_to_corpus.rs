@@ -30,8 +30,7 @@ enum Family {
     AsyncCode,
     /// Terraform and OpenTofu configuration files.
     Terraform,
-    /// Code that can answer a user over the web, in any server language. Ruby on Rails is left
-    /// out: its own rule reports there.
+    /// Code that can answer a user over the web, in any server language.
     ServerCode,
     /// Code in a language for which the parallel rule's fix names a way to run calls together.
     ConcurrentCode,
@@ -41,10 +40,15 @@ enum Family {
     Migrations,
     /// Code in any language that can call a service, a database or a file.
     CallingCode,
-    /// Code with an event loop or async handlers, in a language without a rule of its own for it.
+    /// Code with an event loop or async handlers. Python has a rule of its own for blocking calls
+    /// and is sent for the lock that all requests share.
     EventLoopCode,
     /// Pages, server code and database rules, where a check may stand only in the page.
     PageAndServer,
+    /// Code of a page in any of the frontend frameworks.
+    BrowserPages,
+    /// Code of a React app.
+    ReactApp,
 }
 
 impl Family {
@@ -266,6 +270,7 @@ impl Family {
                 ("supabase/functions/report/index.ts", ""),
                 ("Controllers/ReportController.cs", ""),
                 ("src/routes/report.rs", ""),
+                ("app/report.py", ""),
             ],
             Family::PageAndServer => vec![
                 ("app/checkout/page.tsx", ""),
@@ -276,6 +281,27 @@ impl Family {
                 ("src/routes/checkout/+page.svelte", ""),
                 ("app/checkout.py", ""),
                 ("supabase/migrations/0003_policies.sql", ""),
+            ],
+            Family::BrowserPages => vec![
+                ("src/pages/Orders.jsx", ""),
+                ("src/pages/Orders.tsx", ""),
+                ("src/hooks/useOrders.js", ""),
+                ("src/hooks/useOrders.ts", ""),
+                ("public/orders.mjs", ""),
+                ("app/orders/actions.ts", ""),
+                ("src/Orders.vue", ""),
+                ("src/routes/orders/+page.svelte", ""),
+                ("src/pages/orders.astro", ""),
+            ],
+            Family::ReactApp => vec![
+                ("src/main.jsx", ""),
+                ("src/main.tsx", ""),
+                ("src/index.js", ""),
+                ("src/router.ts", ""),
+                ("app/layout.tsx", ""),
+                ("app/global-error.tsx", ""),
+                ("app/root.tsx", ""),
+                ("pages/_app.js", ""),
             ],
             Family::ServerCode => vec![
                 ("app/api/signup/route.ts", ""),
@@ -295,9 +321,11 @@ impl Family {
                 ("app/Http/Controllers/SignupController.php", ""),
                 ("lib/web/signup_controller.ex", ""),
                 ("Sources/App/routes.swift", ""),
-                // Ruby that is not Rails has no rule of its own.
+                (
+                    "app/controllers/signups_controller.rb",
+                    "class SignupsController < ApplicationController\n  def create\n    WelcomeMailer.welcome.deliver_now\n  end\nend\n",
+                ),
                 ("app.rb", "require 'sinatra/base'"),
-                ("Gemfile", "gem \"sinatra\""),
                 ("api/signup.rb", "class Signup < Grape::API; end"),
                 ("actions/signup.rb", "class Signup < Hanami::Action; end"),
                 ("handler.rb", "def lambda_handler(event:, context:)\nend"),
@@ -342,6 +370,10 @@ impl Family {
             Family::AppAndSchema | Family::PageAndServer => {
                 ("infra/main.tf", "resource \"aws_sqs_queue\" \"orders\" {}")
             }
+            // A Python server draws no page in the browser.
+            Family::BrowserPages | Family::ReactApp => {
+                ("app/orders.py", "def orders():\n    return Order.objects.all()\n")
+            }
             // A page doesn't change the shape of the database.
             Family::Migrations => (
                 "src/components/OrderList.tsx",
@@ -352,15 +384,15 @@ impl Family {
                 "supabase/migrations/0001_orders.sql",
                 "create table orders (id uuid primary key);",
             ),
-            // Python has a rule of its own for this.
+            // The Go runtime runs other goroutines while one blocks.
             Family::EventLoopCode => (
-                "app/main.py",
-                "import time\n\nasync def report():\n    time.sleep(5)\n",
+                "internal/http/report.go",
+                "func report(w http.ResponseWriter, r *http.Request) {\n\ttime.Sleep(5 * time.Second)\n}\n",
             ),
-            // A Rails controller belongs to RUBY-RAILS-BACKGROUND-JOBS-1.
+            // A table definition answers nobody.
             Family::ServerCode => (
-                "app/controllers/signups_controller.rb",
-                "class SignupsController < ApplicationController\n  def create\n    WelcomeMailer.welcome.deliver_now\n  end\nend\n",
+                "db/migrations/0001_signups.sql",
+                "create table signups (id uuid primary key);",
             ),
             _ => (
                 "src/lib/format.ts",
@@ -404,6 +436,12 @@ const REVIEWED: &[(&str, Family)] = &[
     ("ARCH-FAILED-CALL-HANDLED-1", Family::CallingCode),
     ("ARCH-NO-BLOCKING-IN-ASYNC-1", Family::EventLoopCode),
     ("ARCH-SERVER-ENFORCED-RULES-1", Family::PageAndServer),
+    ("ARCH-CACHE-REFRESH-1", Family::BrowserPages),
+    ("ARCH-LOAD-IN-STEPS-1", Family::BrowserPages),
+    ("UI-DOUBLE-SUBMIT-1", Family::BrowserPages),
+    ("UI-OPTIMISTIC-UNDO-1", Family::BrowserPages),
+    ("UI-STALE-RESPONSE-1", Family::BrowserPages),
+    ("UI-ERROR-BOUNDARY-1", Family::ReactApp),
     ("JAVASCRIPT-REACT-EFFECT-CLEANUP-1", Family::ReactEffects),
     ("JAVASCRIPT-ASYNC-REJECTION-HANDLED-1", Family::AsyncCode),
     ("IAC-TERRAFORM-ENCRYPTION-AT-REST-1", Family::Terraform),

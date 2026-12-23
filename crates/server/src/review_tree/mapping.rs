@@ -129,8 +129,8 @@ pub fn is_external_tool_row(f: &Finding) -> bool {
 /// * A native id is its own family (the floor row and the model's row for the same rule share
 ///   it, R1B-5).
 /// * An external tool id is the native rule the mapping assigns it (R1-2), else its own id.
-/// * An `AI-` id is never in a native family: its family is the id itself, so only an identical
-///   `AI-` id shares it. The one exception is a row with a recorded rule fit (#616): its family
+/// * An `AI-` id the library has no rule for is never in a native family: its family is the id
+///   itself, so only an identical `AI-` id shares it. The one exception is a row with a recorded rule fit (#616): its family
 ///   is the library rule it fits.
 ///
 /// Typos the model made in a native id are canonicalised when its answer is parsed, long before
@@ -139,7 +139,7 @@ pub fn family_of(f: &Finding, tools: &ToolMap) -> String {
     if let Some(library) = crate::rule_fit::fitted_rule(f) {
         return library.to_string();
     }
-    if f.rule_id.starts_with("AI-") {
+    if crate::rule_fit::names_no_library_rule(&f.rule_id) {
         return format!("ai:{}", f.rule_id);
     }
     if is_external_tool_row(f) {
@@ -210,7 +210,7 @@ pub fn place_row(f: &Finding, tools: &ToolMap) -> RulePlacement {
 /// Design 3.4: the rule node for an id.
 ///
 /// `preview_tool` is the row's external tool, if any; `category` is the row's calibration
-/// category, used for an `AI-` id and for a native id the rule-id heuristic cannot classify.
+/// category, used for a made-up `AI-` id and for a native id the rule-id heuristic cannot classify.
 pub fn rule_node_for(
     rule_id: &str,
     preview_tool: Option<&str>,
@@ -218,7 +218,7 @@ pub fn rule_node_for(
     tools: &ToolMap,
 ) -> RulePlacement {
     let row_category = category.and_then(known_category);
-    if rule_id.starts_with("AI-") {
+    if crate::rule_fit::names_no_library_rule(rule_id) {
         return match row_category {
             Some(c) => RulePlacement {
                 category: category_node_id(c),

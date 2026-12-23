@@ -1,10 +1,11 @@
 id = "ARCH-REFUND-AUTHORIZATION-1"
-version = 6
+version = 8
 title = "A refund goes out only for a charge the caller may refund and never for more than is left on it"
 domain = "api-layer"
 layer = "universal"
 enforcement = "structured"
 kind = "defect"
+security = true
 inspectable = true
 default = true
 verification = "grounded"
@@ -30,7 +31,7 @@ why = "A refund request names a charge or an order, and anyone who can send the 
 [[option]]
 id = "scoped-authorization-and-amount-bound"
 label = "Each refund checks that the caller may refund this charge, and an amount beyond what is left is refused by the app or the provider"
-directive = "Server code that refunds a charge or gives a credit makes sure of two things before money moves. First, the caller may refund this one charge. The fault is a refund for whatever charge or order id the request names, with no check that it belongs to the caller, the caller's organization or the shop the caller works for: money of someone else moves. Second, no more goes back than is left. The fault is an amount that nothing limits: the app keeps the balance or the credit itself and doesn't check it, or it checks in one step and records in another, so two requests at the same moment both pass. These are correct and not a fault: an admin or staff role as the whole check in an app where all orders belong to one merchant and the role is meant for all of them; an id that is looked up together with the owner (`where: { id, userId }`); a database policy that returns only the caller's orders; an amount that the provider refuses itself when it goes beyond what is left, as Stripe does, with no comparison in the app; a full refund that takes no amount from the request; a refund started by a job, a webhook or a script that no user can call. A column such as `store_id`, `seller_id` or `org_id` on the order shows that there is more than one merchant, and then a general role alone is not enough. A refund that is sent twice because the caller tried again belongs to ARCH-IDEMPOTENCY-KEYS-1. When the code doesn't show who may call the endpoint, whether orders belong to several merchants or whether the provider refuses, the answer is \"not determined\" and no fault is asserted."
+directive = "Server code that refunds a charge or gives a credit makes sure of two things before money moves. First, the caller may refund this one charge. The fault is a refund for whatever charge or order id the request names, with no check that it belongs to the caller, the caller's organization or the shop the caller works for: money of someone else moves. Second, no more goes back than is left. The fault is an amount that nothing limits: the app keeps the balance or the credit itself and doesn't check it, or it checks in one step and records in another, so two requests at the same moment both pass. These are correct and not a fault: an admin or staff role as the whole check in an app where all orders belong to one merchant and the role is meant for all of them; an id that is looked up together with the owner (`where: { id, userId }`); a database policy that returns only the caller's orders; an amount that the provider refuses itself when it goes beyond what is left, as Stripe does, with no comparison in the app; a full refund that takes no amount from the request; a refund started by a job, a webhook or a script that no user can call. A column such as `store_id`, `seller_id` or `org_id` on the order shows that there is more than one merchant, and then a general role alone is not enough. A refund that is sent twice because the caller tried again belongs to ARCH-IDEMPOTENCY-KEYS-1. When a tool called by a model names the charge or the order, AI-APP-TOOLS-ACT-AS-USER-1 reports the missing check of the owner, and this rule reports only an amount that nothing limits. When the code doesn't show who may call the endpoint, whether orders belong to several merchants or whether the provider refuses, the answer is \"not determined\" and no fault is asserted."
 remediation = """
 At <path> load the order together with its owner, for example `where: { id, orgId }` with the
 organization taken from the caller's session and never from the request, and answer 404 when nothing

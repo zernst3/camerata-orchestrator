@@ -1,5 +1,5 @@
 id = "ARCH-STRICT-LAYERING-1"
-version = 9
+version = 10
 title = "An app that has a layer for its database does not go around it"
 domain = "api-layer"
 layer = "universal"
@@ -11,7 +11,7 @@ inspectable = true
 # half-adopted layering makes every new feature re-litigate where its data access goes.
 deviation_ceiling = "high"
 default = true
-qualifies = "Applies to an app that has a layer for its database, which means that at least two thirds of its database calls go through repositories, a data access module or services that own those calls. The fault is a call that reads or writes the app's tables past that layer. Not a fault: an app that calls its database directly from its pages and handlers everywhere, an app organized by feature, pages or actions that call one data module with no services between, browser code under row level security, sign-in and storage calls, migrations, seeds, scripts, tests, health checks and a separate query module for lists and reports. Each separately deployed program is judged on its own. No ready-made lint rule covers this, and a missing lint rule is no fault. Coverage is by review of the code."
+qualifies = "Applies to an app that has a layer for its database, which means that at least two thirds of its database calls go through repositories, a data access module or services that own those calls. The fault is a call that reads or writes the app's tables past that layer. Not a fault: an app that calls its database directly from its pages and handlers everywhere, an app organized by feature, pages or actions that call one data module with no services between, browser code under row level security, sign-in and storage calls, migrations, seeds, scripts, tests, health checks and a separate query module for lists and reports. Each separately deployed program is judged on its own. No ready-made lint rule covers this, and a missing lint rule is no fault. A pattern check finds table calls past a layer that it recognizes; the rest is by review of the code."
 verification = "grounded"
 
 [[sources]]

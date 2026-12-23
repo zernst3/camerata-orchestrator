@@ -1,5 +1,5 @@
 id = "PYTHON-DJANGO-CSRF-AUTH-1"
-version = 4
+version = 5
 title = "A Django view that isn't meant for everyone has a login gate, and a change made on the strength of a session cookie is checked for forgery"
 domain = "python:django"
 layer = "framework"
@@ -7,6 +7,7 @@ enforcement = "structured"
 # Was default_with_exceptions with only the CSRF fault marked. Both faults are never acceptable,
 # and all gates are forms of the first option, so none of them may count as a deviation.
 kind = "defect"
+security = true
 inspectable = true
 default = true
 verification = "grounded"

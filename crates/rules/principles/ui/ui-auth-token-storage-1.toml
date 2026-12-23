@@ -1,10 +1,11 @@
 id = "UI-AUTH-TOKEN-STORAGE-1"
-version = 7
+version = 8
 title = "The app's own code never puts a login token or a secret key where any script on the page can read it"
 domain = "ui"
 layer = "universal"
 enforcement = "structured"
 kind = "defect"
+security = true
 inspectable = true
 default = true
 verification = "grounded"

@@ -1411,7 +1411,7 @@ fn req_c4_genuinely_shared_object_still_merges() {
 }
 
 // ── P1: finding_class corpus-verified false-positive/negative regressions ──────────────
-// These pin the EXACT bugs found by cross-checking `SECURITY_RULE_TOKENS` against every
+// These pin the EXACT bugs found by cross-checking the words that say security against every
 // real rule id in `crates/rules/principles/**` (not a synthetic id) — a naive substring
 // scan misclassified real corpus rules in both directions. Real ids used deliberately: the
 // point is that THESE SPECIFIC ids, which exist in the corpus today, classify correctly.
@@ -1481,6 +1481,19 @@ fn p1_finding_class_real_security_rules_still_classify_security() {
         "ARCH-SERVER-AUTHZ-1",
         "JAVASCRIPT-NEXT-ROUTE-PLACEMENT-1",
         "SEC-SIGNIN-RETURN-ADDRESS-EXACT-1",
+        "ARCH-CACHE-SCOPE-1",
+        "ARCH-OUTBOUND-ADDRESS-CHECKED-1",
+        "ARCH-PATH-STAYS-IN-FOLDER-1",
+        "ARCH-PAYMENT-MATCHES-ORDER-1",
+        "ARCH-PRIVILEGED-FIELD-WRITE-1",
+        "FIREBASE-RTDB-RULES-OPEN-1",
+        "FIREBASE-RULES-OPEN-1",
+        "FIREBASE-RULES-RECURSIVE-WILDCARD-1",
+        "FIREBASE-RULES-TEST-MODE-1",
+        "FIREBASE-STORAGE-RULES-OPEN-1",
+        "ARCH-NO-PAN-STORAGE-1",
+        "ARCH-WEBHOOK-SIGNATURE-VERIFICATION-1",
+        "ARCH-NO-TEST-BRANCH-1",
         "CSHARP-ASPNETCORE-CORS-EXPLICIT-1",
         "GO-GRPC-INTERCEPTORS-AUTH-LOGGING-1",
         "JAVASCRIPT-EXPRESS-SECURITY-HEADERS-1",
@@ -1494,6 +1507,88 @@ fn p1_finding_class_real_security_rules_still_classify_security() {
             "{rule_id} must classify as Security"
         );
     }
+}
+
+/// Rules whose texts hold the word "critical" and whose files don't say `security = true`, each
+/// with the reason. The three at the end reach critical in one case of several and are about
+/// another subject: the finder can rate that case critical itself, and a verdict that would raise
+/// it to critical is held for the person who decides.
+const CRITICAL_AND_NOT_SECURITY: &[(&str, &str)] = &[
+    (
+        "ORCH-CONTEXT-OVERRIDE-1",
+        "speaks of safety-critical contexts, not of a severity",
+    ),
+    (
+        "ORCH-OUTPUT-DIGEST-1",
+        "speaks of critical items in a digest, not of a severity",
+    ),
+    (
+        "PROC-REGRESSION-TEST-1",
+        "speaks of less critical areas, not of a severity",
+    ),
+    (
+        "RUST-TOKIO-NO-BLOCKING-IN-ASYNC-1",
+        "speaks of the critical section of a lock",
+    ),
+    (
+        "RUST-TOKIO-NO-STD-MUTEX-ACROSS-AWAIT-1",
+        "speaks of the critical section of a lock",
+    ),
+    (
+        "ARCH-IAC-1",
+        "is about servers set up by hand, and in one case about a secret",
+    ),
+    (
+        "JAVASCRIPT-NEST-INTERCEPTORS-CROSS-CUTTING-1",
+        "is about where shared code stands, and in one case about an answer of another user",
+    ),
+    (
+        "JAVASCRIPT-VUE-STORE-PINIA-SHARED-STATE-1",
+        "is about where shared state lives, and in one case about the data of another user",
+    ),
+];
+
+/// A verdict never raises the row of a rule on another subject to critical. So a rule whose own
+/// text allows critical says `security = true` in its file, or stands on the list with a reason.
+#[tokio::test]
+async fn every_rule_whose_text_allows_critical_counts_as_security() {
+    let (corpus, errors) =
+        camerata_rules::load_corpus_lenient(&camerata_rules::corpus_path()).await;
+    assert!(errors.is_empty(), "{errors:?}");
+    // The word itself: "critically" speaks of no severity.
+    let says_critical = |text: &str| {
+        text.split(|c: char| !c.is_ascii_alphabetic())
+            .any(|word| word.eq_ignore_ascii_case("critical"))
+    };
+    let named = |id: &str| CRITICAL_AND_NOT_SECURITY.iter().any(|(n, _)| *n == id);
+    let (mut missing, mut stale, mut allowed) = (Vec::new(), Vec::new(), 0);
+    for rule in corpus.iter() {
+        let allows = match rule.max_severity.as_deref() {
+            Some(max) => max == "critical",
+            None => {
+                says_critical(&rule.summary)
+                    || says_critical(&rule.title)
+                    || rule.options.iter().any(|o| {
+                        [&o.label, &o.directive, &o.why]
+                            .into_iter()
+                            .any(|text| says_critical(text))
+                    })
+            }
+        };
+        let id = rule.id_str();
+        allowed += usize::from(allows);
+        match (allows && !rule.security, named(id)) {
+            (true, false) => missing.push(id),
+            (false, true) => stale.push(id),
+            _ => {}
+        }
+    }
+    assert!(allowed > 30, "anti-vacuity: {allowed}");
+    assert!(
+        missing.is_empty(),
+        "set `security = true` in the files of these rules: {missing:?}"
+    );
+    assert!(stale.is_empty(), "take these off the list: {stale:?}");
 }
 
 #[test]
@@ -1589,7 +1684,7 @@ fn floor_credential_rules_carry_no_secret_exposure_merge_category() {
 // ── D5 pt.2: categorize_rule_id word-boundary matching ────────────────────────────────
 //
 // Mirrors the p1_finding_class_* tests above: `categorize_rule_id` had the SAME raw-
-// substring bug `finding_class`'s `SECURITY_RULE_TOKENS` was fixed for (commit f80ad83),
+// substring bug `finding_class`'s word list was fixed for (commit f80ad83),
 // never propagated to this function. Cross-checked against every real rule id in
 // `crates/rules/principles/**`.
 

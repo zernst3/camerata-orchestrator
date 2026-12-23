@@ -1,5 +1,5 @@
 id = "TESTING-AS-DOCUMENTATION-1"
-version = 5
+version = 6
 title = "The name of a test says what it checks, and no two tests at one level share a name"
 domain = "testing"
 layer = "universal"
@@ -11,7 +11,7 @@ inspectable = true
 max_severity = "low"
 default = true
 verification = "grounded"
-qualifies = "Applies to the names of tests. How a name is built is a habit: sentences in nested blocks, short names of a behavior and names of the tested function are all accepted, also side by side in one project. The only remark is for a name that is empty or says nothing about what is tested, such as `test1`, and for two tests at the same level with the same title. The linter rules no-identical-title and valid-title find empty and repeated titles for Jest, Vitest and Playwright. Coverage is by review of the code; there is no mechanical check."
+qualifies = "Applies to the names of tests. How a name is built is a habit: sentences in nested blocks, short names of a behavior and names of the tested function are all accepted, also side by side in one project. The only remark is for a name that is empty or says nothing about what is tested, such as `test1`, and for two tests at the same level with the same title. The linter rules no-identical-title and valid-title find empty and repeated titles for Jest, Vitest and Playwright. For JavaScript tests a linter reports empty and repeated titles; the rest is by review of the code."
 
 [[sources]]
 url = "https://raw.githubusercontent.com/abseil/abseil.github.io/master/resources/swe-book/html/ch12.html"

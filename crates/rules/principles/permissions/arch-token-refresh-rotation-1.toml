@@ -1,10 +1,11 @@
 id = "ARCH-TOKEN-REFRESH-ROTATION-1"
-version = 8
+version = 9
 title = "A login can be ended on the server, and a stolen token doesn't keep working for weeks"
 domain = "permissions"
 layer = "universal"
 enforcement = "architectural"
 kind = "defect"
+security = true
 inspectable = true
 default = true
 verification = "grounded"

@@ -1,0 +1,93 @@
+id = "UI-OPTIMISTIC-UNDO-1"
+version = 1
+title = "A change that is shown before it is saved is taken back or explained when the save fails"
+domain = "ui"
+layer = "universal"
+enforcement = "structured"
+# A screen that shows a change that was never saved has no acceptable form, and the right ways
+# differ by library: `defect`.
+kind = "defect"
+inspectable = true
+# The stored data stays as it was, but the person believes in a save that never happened. The rules on
+# failed calls rate the same code high for an order or a delete, so the limit is the same here.
+max_severity = "high"
+default = true
+verification = "grounded"
+applies_to = { paths = ["**/*.js", "**/*.jsx", "**/*.mjs", "**/*.cjs", "**/*.ts", "**/*.tsx", "**/*.mts", "**/*.cts", "**/*.vue", "**/*.svelte", "**/*.astro"] }
+qualifies = "Applies to browser code that shows a change before the server has saved it. The fault is a failed save after which the change stays on the screen and nobody is told. Not a fault: a restore or a new load on failure, libraries that undo the change themselves, a message to the person, a save that is tried again and a change that is shown only after the save. When the code doesn't show what a shared client or store does on failure, the answer is \"not determined\". Coverage is by review of the code; there is no mechanical check."
+
+[[sources]]
+url = "https://tanstack.com/query/latest/docs/framework/react/guides/optimistic-updates"
+title = "TanStack Query documentation: Optimistic Updates: the change is undone in onError, or the data is loaded again"
+
+[[sources]]
+url = "https://swr.vercel.app/docs/mutation"
+title = "SWR documentation: Mutation and Revalidation: optimisticData with rollbackOnError, which is on by default"
+
+[[sources]]
+url = "https://react.dev/reference/react/useOptimistic"
+title = "React documentation: useOptimistic: when the action fails the screen shows the earlier value again, and a message needs a catch"
+
+[[sources]]
+url = "https://supabase.com/docs/reference/javascript/delete"
+title = "Supabase JavaScript reference: delete: a failure comes back in error, and the example checks it"
+
+[[sources]]
+url = "https://developer.mozilla.org/en-US/docs/Web/API/Window/fetch"
+title = "MDN: fetch: the promise does not reject for an HTTP error status such as 404 or 500"
+
+[[sources]]
+url = "https://www.postgresql.org/docs/current/sql-createpolicy.html"
+title = "PostgreSQL documentation: CREATE POLICY: rows that a policy hides aren't updated or deleted, and typically no error is reported"
+
+[decision]
+question = "When a save fails after the screen already shows the change, does the person find out?"
+default = "a-failed-save-is-undone-or-explained"
+why = "Showing a change at once makes an app feel fast. When the save then fails and nothing happens, the person sees a change that doesn't exist. They close the page and find the old state the next day, and then they no longer trust the app."
+
+[[option]]
+id = "a-failed-save-is-undone-or-explained"
+label = "A change that is shown before it is saved is undone or explained when the save fails"
+directive = "When the screen shows a change before the server has saved it, a failed save puts the old state back or tells the person that it wasn't saved. The fault is code that changes what is shown, starts the save and, when that fails, does neither: `setItems(items.filter(i => i.id !== id)); await supabase.from('items').delete().eq('id', id)` with nothing that looks at `error`, a TanStack `onMutate` that writes into the cache with no `onError` and no `onSettled`, or a like, a drag to another column or a switch whose request has no failure path. A `catch` is no failure path when the client returns its errors as a value, as Supabase does, or doesn't throw on an error status, as `fetch` does, and neither is a `catch` that only logs, because the person still sees the change. Show the change and the save. One action is one problem, high when the person relies on the save (an order, a delete, an upload or something they typed), medium for another change such as a setting or a moved task and low for a like, a mark as read or the order of a list. These are correct and not a fault: `onError` that restores the copy from `onMutate`; `onSettled` or `onError` that loads the data again; an entry shown from the mutation's `variables`; `mutate` in SWR with `optimisticData`, unless `rollbackOnError` is false, and `useOptimistic` in React, because both return to the real value by themselves; a message that the change wasn't saved, with or without an undo; a save that is kept and tried again later; a shared handler for mutations that shows a message or loads the data again; a change shown only after the save has succeeded; a state that lives only in the browser, such as an open menu or a draft. When the code doesn't show what a shared client, store or hook does when the save fails, the answer is \"not determined\". Such a change is reported only here. A failed call with nothing shown in advance belongs to JAVASCRIPT-ASYNC-REJECTION-HANDLED-1 or ARCH-FAILED-CALL-HANDLED-1."
+remediation = """
+At <path> decide what a failed save does, before the change is shown. The simplest way is to show
+the change only after the save has succeeded. When it has to appear at once, keep the old value of
+just that record and put it back on failure, or load the data again. Don't restore a copy of the
+whole list, because it wipes out other changes made in the meantime. With TanStack Query cancel
+running loads of the key in `onMutate`, return the old value, restore it in `onError` and invalidate
+the key in `onSettled`. With SWR use `optimisticData`. With React's `useOptimistic` catch the error
+to show a message. Check the `error` of a Supabase call and `response.ok` after fetch, because
+neither throws. A Supabase update or delete that a row policy blocks can change no row and still
+return no error, so ask for the changed rows with `.select()` and treat an empty answer as a
+failure, once you have checked that the person may read the changed row. Tell the person in one
+sentence what wasn't saved, keep what they typed and offer to try again. After a timeout the save
+may have worked, so load the state from the server before you say that it failed. Verify by making
+the server answer with a 500 and once with the network off: the old state comes back or a message
+appears, and after a reload the screen shows the same.
+"""
+effort = "medium"
+why = "What the screen shows is what is stored, or the person knows that it isn't."
+
+[[option]]
+id = "a-failed-save-leaves-the-change-on-the-screen"
+violates = true
+label = "The screen goes on showing a change whose save failed, and the person isn't told"
+directive = "Code shows a change before it is saved, and when the save fails it neither restores the old state nor tells the person."
+why = "The person sees a change that was never saved. They leave the page and later find the old data, without knowing when or why it came back."
+remediation = """
+At <path> decide what a failed save does, before the change is shown. The simplest way is to show
+the change only after the save has succeeded. When it has to appear at once, keep the old value of
+just that record and put it back on failure, or load the data again. Don't restore a copy of the
+whole list, because it wipes out other changes made in the meantime. With TanStack Query cancel
+running loads of the key in `onMutate`, return the old value, restore it in `onError` and invalidate
+the key in `onSettled`. With SWR use `optimisticData`. With React's `useOptimistic` catch the error
+to show a message. Check the `error` of a Supabase call and `response.ok` after fetch, because
+neither throws. A Supabase update or delete that a row policy blocks can change no row and still
+return no error, so ask for the changed rows with `.select()` and treat an empty answer as a
+failure, once you have checked that the person may read the changed row. Tell the person in one
+sentence what wasn't saved, keep what they typed and offer to try again. After a timeout the save
+may have worked, so load the state from the server before you say that it failed. Verify by making
+the server answer with a 500 and once with the network off: the old state comes back or a message
+appears, and after a reload the screen shows the same.
+"""
+effort = "medium"

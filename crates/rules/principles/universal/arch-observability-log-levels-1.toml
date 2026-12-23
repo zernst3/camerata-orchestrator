@@ -1,0 +1,93 @@
+id = "ARCH-OBSERVABILITY-LOG-LEVELS-1"
+version = 1
+title = "A larger server records its errors with a level that tells them from ordinary notices"
+domain = "universal"
+layer = "universal"
+enforcement = "structured"
+kind = "default_with_exceptions"
+inspectable = true
+# Low at most: the app works, but an outage takes longer to find.
+max_severity = "low"
+default = true
+verification = "grounded"
+qualifies = "Applies to a server program that runs all the time and has about ten request handlers or more, or a worker of that size. The fault is that its errors are recorded only as loose text, with `print` in Python or `console.log` in JavaScript, so nothing tells an error from a notice. It is one remark for the whole project. `console.error`, `console.warn`, Python's `logging`, the framework's logger, an error tracker, a small program, a script and edge or serverless functions are correct, and no particular logger is required. A bare call beside a structured logger that the program already uses belongs to ARCH-OBSERVABILITY-LOG-CONSISTENCY-1. Coverage is by review of the code; there is no mechanical check."
+
+[[sources]]
+url = "https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html"
+title = "OWASP Logging Cheat Sheet: each entry records when, where, who and what, with the severity of the event"
+
+[[sources]]
+url = "https://docs.python.org/3/howto/logging.html"
+title = "Python documentation: Logging HOWTO: print() is for the output of a script, and a logger's error() or exception() for an error that is handled"
+
+[[sources]]
+url = "https://nodejs.org/api/console.html"
+title = "Node.js documentation: Console: console.error() and console.warn() write to stderr, console.log() writes to stdout"
+
+[[sources]]
+url = "https://raw.githubusercontent.com/pinojs/pino/main/docs/api.md"
+title = "Pino documentation: API: levels and named fields"
+
+[[sources]]
+url = "https://supabase.com/docs/guides/functions/logging"
+title = "Supabase documentation: Logging: edge functions log through the console"
+
+[[sources]]
+url = "https://raw.githubusercontent.com/encode/httpx/master/docs/logging.md"
+title = "HTTPX documentation: Logging: each request is written with its address at INFO"
+
+[decision]
+question = "How does the server record an error so that somebody can find it among the ordinary lines?"
+default = "errors-are-recorded-with-a-level"
+why = "Among thousands of lines an error looks like any other line when it carries no level. An alert can't tell it from a notice, and whoever looks for the cause of an outage has to guess the words."
+
+[[option]]
+id = "errors-are-recorded-with-a-level"
+label = "A larger server records its errors with a level, so that they stand out from ordinary notices"
+directive = "A server program that runs all the time records its errors with a level and, where it helps, with named fields such as the id of the order or the request. The fault is such a program with about ten request handlers or more, or a worker of that size, whose errors go out only as loose text: `print(e)` or `print(f\"Error saving order: {e}\")` in an `except` block, `console.log(err)` or `console.log('Error saving order', err)` in a `catch` block, in most of the places that record an error. The word \"error\" somewhere in the text is no level. Nothing tells an error from a notice there, so an alert can't tell them apart and a search has to guess the words. It is one problem for the whole project, with two or three places as examples and never one for each place, and it is low. These are correct and not a fault: `console.error` and `console.warn`, also with loose text; Python's `logging` in any form, also without settings of its own; the logger of the framework (`app.logger`, `fastify.log`, the `Logger` of NestJS); any logging library, with or without fields; `traceback.print_exc()` and `print(..., file=sys.stderr)`, which write to the error output; a level that the program writes in the same form into each line, such as `[ERROR]` at its start or a JSON line with `level`; an error that goes to an error tracker such as Sentry, or that is raised on to a framework which logs it; `print` and `console.log` for notices, such as the port at the start; a few places among many that do it well; a small program with fewer handlers; edge functions and serverless functions, whose platform collects the console; a script, a command line tool, a notebook, a job that runs and ends, a seed, a test, a prototype or an example; code in the browser. Missing fields alone are no fault, and no particular logger is required. When the code doesn't show how the program is run or whether something around it adds the level, the answer is \"not determined\" and no fault is asserted. A program that has adopted a structured logger and still has bare calls beside it belongs to ARCH-OBSERVABILITY-LOG-CONSISTENCY-1 alone. An error that isn't recorded at all belongs to ARCH-OBSERVABILITY-SILENT-FAILURE-1; `print` and `console.log` do record it. What a line gives away is another fault and belongs to ARCH-NO-LEAKY-ERROR-DETAILS-1 and SEC-NO-SENSITIVE-DATA-IN-LOGS-1."
+remediation = """
+Take what the language brings along. In Python set `logging.basicConfig(level=logging.INFO)` once where the
+program starts, and with httpx also `logging.getLogger('httpx').setLevel(logging.WARNING)`, because it writes
+whole addresses at INFO, with any key that stands in them. Write `logger = logging.getLogger(__name__)` at the top of each file and replace `print(e)` in an
+`except` block at <path> with `logger.exception('Sending the receipt failed')`, which adds the stack. If the server
+or the framework already sets up logging, use its settings and add none. In Node.js replace
+`console.log(err)` with `console.error('Sending the receipt failed', { orderId }, err)`, or use the framework's logger. After a failed
+database call write only the error's code, the name of the constraint and the stack without its first line,
+because the message and the detail can repeat a customer's value.
+
+Start with the places that handle payments, sign-in and jobs; the others can follow. Keep passwords, tokens and
+whole request bodies out of the lines. Before you release, look for alerts, saved searches or scripts that read
+the old text or read only the normal output, because Python's `logging` and `console.error` write to the error
+output. If your host marks everything there as an error, hand `stream=sys.stdout` to `basicConfig` and put the
+level into its `format`.
+
+Verify on a test copy: cause one error and confirm that it appears once in the log, with its level and its stack.
+"""
+effort = "low"
+why = "An alert can wait for errors, and a search finds them without knowing their words."
+
+[[option]]
+id = "errors-are-recorded-as-loose-text"
+violates = true
+label = "A larger server records its errors only as loose text with `print` or `console.log`"
+directive = "A server program that runs all the time, with about ten request handlers or more, writes its errors with `print` or `console.log` and nothing marks them as errors."
+remediation = """
+Take what the language brings along. In Python set `logging.basicConfig(level=logging.INFO)` once where the
+program starts, and with httpx also `logging.getLogger('httpx').setLevel(logging.WARNING)`, because it writes
+whole addresses at INFO, with any key that stands in them. Write `logger = logging.getLogger(__name__)` at the top of each file and replace `print(e)` in an
+`except` block at <path> with `logger.exception('Sending the receipt failed')`, which adds the stack. If the server
+or the framework already sets up logging, use its settings and add none. In Node.js replace
+`console.log(err)` with `console.error('Sending the receipt failed', { orderId }, err)`, or use the framework's logger. After a failed
+database call write only the error's code, the name of the constraint and the stack without its first line,
+because the message and the detail can repeat a customer's value.
+
+Start with the places that handle payments, sign-in and jobs; the others can follow. Keep passwords, tokens and
+whole request bodies out of the lines. Before you release, look for alerts, saved searches or scripts that read
+the old text or read only the normal output, because Python's `logging` and `console.error` write to the error
+output. If your host marks everything there as an error, hand `stream=sys.stdout` to `basicConfig` and put the
+level into its `format`.
+
+Verify on a test copy: cause one error and confirm that it appears once in the log, with its level and its stack.
+"""
+effort = "low"
+why = "An error looks like any other line, so no alert notices it and it is hard to find among thousands of lines. Customers report the outage first."
