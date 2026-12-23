@@ -1940,7 +1940,7 @@ fn agent_for_run(
     };
     #[cfg(any(test, feature = "test-support"))]
     if let Ok(factory) = AGENT_FACTORY_OVERRIDE.try_with(std::sync::Arc::clone) {
-        return Ok(factory(shared_meter()).into());
+        return Ok(factory(shared_meter()));
     }
     let setup = FINDER_SETUP.try_with(std::sync::Arc::clone).ok();
     let llm_key = llm

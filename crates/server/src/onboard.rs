@@ -2949,11 +2949,11 @@ pub async fn audit_repos_with_llm_controlled(
                 // Opened for stack detection only (#370): never read, billed or counted.
                 let ai_manifests = files::read_for_ai_detection(&dir, &extracted.ai_detection_only);
                 // #1776: files left out for their name that may still hold an address.
-                let left_out = compares_app_and_server
-                    .then(|| {
-                        crate::app_server::left_out_by_name(&dir, &extracted.excluded_noise_paths)
-                    })
-                    .unwrap_or_default();
+                let left_out = if compares_app_and_server {
+                    crate::app_server::left_out_by_name(&dir, &extracted.excluded_noise_paths)
+                } else {
+                    Default::default()
+                };
                 (extracted, noise_lines, ai_manifests, left_out)
             })
         })
