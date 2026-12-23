@@ -139,11 +139,17 @@ pub enum ProvisionError {
 /// `tooling/` in the app's data folder ([`crate::app_dirs::camerata_dir`], #1068). Returns `None`
 /// when neither resolves (unusual; same condition under which the other stores fall back to
 /// in-memory).
+///
+/// Always absolute: a relative folder in either variable is read from Camerata's own working
+/// folder. The tools run in other folders (the scan mirror, Typst's own), where a relative program
+/// path names nothing.
 pub fn tooling_dir() -> Option<PathBuf> {
-    match std::env::var_os(TOOLING_DIR_ENV) {
-        Some(dir) if !dir.is_empty() => Some(PathBuf::from(dir)),
-        _ => crate::app_dirs::camerata_dir().map(|d| d.join("tooling")),
-    }
+    let dir = match std::env::var_os(TOOLING_DIR_ENV) {
+        // Blank is not set, as for the data folder.
+        Some(dir) if !dir.to_string_lossy().trim().is_empty() => PathBuf::from(dir),
+        _ => crate::app_dirs::camerata_dir()?.join("tooling"),
+    };
+    std::path::absolute(dir).ok()
 }
 
 /// This machine's own tooling folder, whatever [`TOOLING_DIR_ENV`] and the data folder switch

@@ -6306,8 +6306,9 @@ checkpoint but the finder's.
 
 Camerata is self-contained (#587): every scan tool, every runtime a tool needs and Typst are
 downloaded on first use into `<data dir>/camerata/tooling/`, where the data folder is the one every
-store shares (`CAMERATA_DATA_DIR` moves it, #1068; `CAMERATA_TOOLING_DIR` overrides the result),
-each at a pinned version, checked against a SHA-256 built into Camerata before it is unpacked, and
+store shares (`CAMERATA_DATA_DIR` moves it, #1068; `CAMERATA_TOOLING_DIR` overrides the result).
+`tooling_dir` makes the result absolute, because the tools run in other working folders. Each is
+at a pinned version, checked against a SHA-256 built into Camerata before it is unpacked, and
 started by absolute path with `ToolEnv::child_path` (Camerata's runtime folders, then
 `/usr/bin:/bin:/usr/sbin:/sbin`). Nothing is taken from or added to the user's `PATH`.
 

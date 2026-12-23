@@ -4,13 +4,13 @@
 use std::process::{Command, Stdio};
 use std::sync::atomic::Ordering;
 
-use camerata_server::llm::{Backend, Llm, LlmRequest};
+use camerata_server::llm::{Backend, Llm, LlmRequest, LlmResponse};
 use serde_json::json;
 use serial_test::serial;
 
 use super::app_server::AppServer;
 use super::full_app::INSPECTION;
-use super::support::{get_json, made_up_secret, serial, Seed, Stack};
+use super::support::{get_json, made_up_secret, post_json, serial, Seed, Stack};
 
 /// The Rule index row's select in Inspection settings (#787).
 const ROW: &str = "#is-model-finder_rule_index";
@@ -77,6 +77,67 @@ fn a_setting_saved_before_a_restart_is_read_back_from_a_new_server() {
     stack.assert_no_model_calls();
 }
 
+/// A server on empty stores of its own: what a test of the server alone needs.
+fn a_server() -> (tempfile::TempDir, AppServer) {
+    let dirs = tempfile::tempdir().expect("a temp folder");
+    let (data, state) = (dirs.path().join("seed"), dirs.path().join("state"));
+    for dir in [&data, &state] {
+        std::fs::create_dir_all(dir).expect("a folder");
+    }
+    let server = AppServer::start(&data, &state);
+    server.opened();
+    (dirs, server)
+}
+
+/// The new server holds nothing of the first one: a store that changed on disk while no server ran
+/// is what it answers with.
+#[test]
+#[serial(process_env)]
+fn a_new_server_answers_with_what_is_on_disk_when_it_starts() {
+    let _turn = serial();
+    let (_dirs, server) = a_server();
+    let api = format!("http://127.0.0.1:{}/api/projects", server.port);
+    let (status, answer) = post_json(&api, &json!({ "name": "Before the restart" }));
+    assert!((200..300).contains(&status), "{status}: {answer}");
+    server.restart_with(|stores| {
+        let file = stores.join("projects.json");
+        let text = std::fs::read_to_string(&file).expect("the projects are on disk");
+        let changed = text.replace("Before the restart", "Changed on disk");
+        assert_ne!(changed, text, "the file holds the project's name: {text}");
+        std::fs::write(&file, changed).expect("the file is written");
+    });
+    let projects = get_json(&api).to_string();
+    assert!(projects.contains("Changed on disk"), "{projects}");
+    assert!(!projects.contains("Before the restart"), "{projects}");
+}
+
+/// The first server's usage meter goes with it, so a call on it that no recorded answer gave is
+/// reported at the restart: after it nothing could tell.
+#[test]
+#[should_panic(expected = "a model was called before the restart (1 calls, 0 recorded answers)")]
+fn a_metered_call_no_recorded_answer_gave_is_reported_at_the_restart() {
+    let stack = Stack::open_app(Seed::Base);
+    stack.app_server().meter().record(
+        "a-model",
+        &LlmResponse {
+            reported_model: None,
+            cli_cost_usd: None,
+            elapsed_ms: None,
+            text: String::new(),
+            model: "a-model".to_string(),
+            backend: "api".to_string(),
+            cost_usd: None,
+            input_tokens: Some(1),
+            output_tokens: Some(1),
+            cache_read_input_tokens: 0,
+            cache_creation_input_tokens: 0,
+            or_cache_discount: None,
+            truncated: false,
+        },
+    );
+    stack.restart_app();
+}
+
 /// The new server's usage meter starts at zero, so the recorded answers of the first one are not
 /// expected on it.
 #[test]
@@ -99,13 +160,7 @@ fn recorded_answers_before_a_restart_are_not_expected_on_the_new_servers_meter()
 #[serial(process_env)]
 fn a_model_call_made_before_a_restart_is_still_reported_after_it() {
     let _turn = serial();
-    let dirs = tempfile::tempdir().expect("a temp folder");
-    let (data, state) = (dirs.path().join("seed"), dirs.path().join("state"));
-    for dir in [&data, &state] {
-        std::fs::create_dir_all(dir).expect("a folder");
-    }
-    let server = AppServer::start(&data, &state);
-    server.opened();
+    let (_dirs, server) = a_server();
     let llm = Llm::for_backend(Backend::Api, Some(made_up_secret(&["sk", "ant", "test"])));
     tokio::runtime::Runtime::new()
         .expect("a runtime")

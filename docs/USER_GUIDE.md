@@ -950,7 +950,8 @@ fresh scan starts a new session; a crash mid-scan just re-runs the scan).
    - **Licences:** [`docs/THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) lists every tool, runtime and
      package Camerata downloads, with its version, licence and source.
    - **Another folder, or no downloads at all:** the tooling folder follows `CAMERATA_DATA_DIR` when that
-     is set, and `CAMERATA_TOOLING_DIR=<folder>` puts it somewhere else whatever the data folder is. `CAMERATA_OFFLINE=1` makes Camerata download nothing: a tool that is not already in the
+     is set, and `CAMERATA_TOOLING_DIR=<folder>` puts it somewhere else whatever the data folder is. A relative folder in either is read from the folder
+     Camerata was started in. `CAMERATA_OFFLINE=1` makes Camerata download nothing: a tool that is not already in the
      folder is a refusal ("ruff is not installed in ... and Camerata is offline (CAMERATA_OFFLINE=1), so
      nothing was downloaded"). Every Camerata test runs this way; no test downloads anything.
    - **Isolated installs:** eslint installs with `npm ci --ignore-scripts` from the lockfile built into

@@ -46,6 +46,7 @@ use camerata_server::ai_audit::BatchSeam;
 use camerata_server::llm::LlmPort;
 use camerata_server::network_wait::with_app_run_model;
 use camerata_server::pinned_tools::fixtures::FakeTools;
+use camerata_server::usage_ledger::UsageLedger;
 use camerata_server::AppState;
 use camerata_test_env::EnvGuard;
 
@@ -85,6 +86,8 @@ type Replies = Arc<Mutex<HashMap<&'static str, String>>>;
 struct Running {
     runtime: tokio::runtime::Runtime,
     alive: Weak<()>,
+    /// What this server's usage meter reads.
+    meter: Arc<UsageLedger>,
 }
 
 /// How long a stopped server's last tasks may take to end.
@@ -574,6 +577,7 @@ fn serve(
         }
         None => state,
     };
+    let meter = state.usage_ledger.clone();
     let token = Arc::new(());
     let alive = Arc::downgrade(&token);
     let app = camerata_server::router(state)
@@ -604,7 +608,14 @@ fn serve(
             let _ = axum07::serve(listener, app).await;
         });
     }
-    (port, Running { runtime, alive })
+    (
+        port,
+        Running {
+            runtime,
+            alive,
+            meter,
+        },
+    )
 }
 
 impl AppServer {
@@ -628,6 +639,12 @@ impl AppServer {
     /// [`Self::provider_connections`] still covers everything since the stack opened. What the
     /// server code keeps in process statics carries over too: the test's process is the server's.
     pub fn restart(&self) {
+        self.restart_with(|_| {});
+    }
+
+    /// [`Self::restart`], running `between` on the stores' folder (`<data dir>/camerata`) while no
+    /// server runs: what it changes on disk is what the new server must read.
+    pub fn restart_with(&self, between: impl FnOnce(&Path)) {
         let mut running = lock(&self.running);
         let old = running.take().expect("the server is running");
         let started = Instant::now();
@@ -637,6 +654,7 @@ impl AppServer {
             "something of the stopped server still runs after {:?}",
             started.elapsed()
         );
+        between(&self.data_dir.join("camerata"));
         self.recorded_at_start
             .store(self.recorded_in_all(), Ordering::SeqCst);
         let (_, new) = serve(
@@ -658,6 +676,17 @@ impl AppServer {
             .as_ref()
             .map(|r| r.alive.clone())
             .unwrap_or_default()
+    }
+
+    /// The running server's usage meter. (Used by the restart test only.)
+    #[allow(dead_code)]
+    pub fn meter(&self) -> Arc<UsageLedger> {
+        let running = lock(&self.running);
+        running
+            .as_ref()
+            .expect("the server is running")
+            .meter
+            .clone()
     }
 
     /// The replies the recorded judgments gave since the running server started. Each is one call

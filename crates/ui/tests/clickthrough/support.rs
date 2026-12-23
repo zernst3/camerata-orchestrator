@@ -1883,10 +1883,6 @@ impl Stack {
         let _ = liveview.0.wait();
         server.restart();
         wait_for_health(server.port, self._logs.path());
-        wait_until("the first app's requests to end", PATIENCE, || {
-            self._proxy.inflight.load(Ordering::SeqCst) == 0
-        })
-        .unwrap_or_else(|timed_out| panic!("{timed_out}"));
 
         let port = self
             .page

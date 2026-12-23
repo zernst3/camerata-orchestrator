@@ -247,7 +247,8 @@ of those selectors or copies the `INSPECTION` screen, and says which helper to u
 **Restarting (#974).** `Stack::restart_app` quits a whole-app stack and starts it again on the same
 data folder: it leaves the page, kills the liveview build, stops the server and waits until nothing
 of it runs, then starts a new server from `AppState::from_data_dir` and a new liveview build and
-opens the Projects home. A reload proves only what the browser asks for again; a restart proves what
+opens the Projects home. `AppServer::restart_with` runs a step while no server runs, for a test that
+changes a store on disk. A reload proves only what the browser asks for again; a restart proves what
 the server kept on disk. The addresses, the request log, the undo clock, the recorded judgments and
 the record of what model providers were asked for carry over, so `assert_no_model_calls` still covers
 the whole test. The usage meter starts at zero with the new server; the first one's is checked before
