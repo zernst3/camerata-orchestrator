@@ -44,6 +44,8 @@ pub struct Row {
     pub severity: String,
     /// The row's kind: `defect`, `deviation`, `not_assessed` and so on.
     pub kind: String,
+    /// Why a not assessed row could not assess its place (its `reason_detail`); empty otherwise.
+    pub reason: String,
     pub also: Vec<AlsoAt>,
     /// Rules the finder cited for the row but did not file it under. A case of one of them
     /// that the row sits on is named as found under the row's rule, and still counts as missed.
@@ -139,6 +141,10 @@ fn row_of(item: &Value) -> Result<Row, &'static str> {
         rules,
         severity: text("severity")?.to_ascii_lowercase(),
         kind: text("kind")?,
+        reason: item["reason_detail"]
+            .as_str()
+            .unwrap_or_default()
+            .to_string(),
         also,
         // A findings file has no list of cited rules.
         cited: Vec::new(),
@@ -168,8 +174,33 @@ pub fn repos_from_inspection_json(text: &str, run: &str) -> Result<Vec<String>, 
 ///   decisions keeps although the release gate wrote no package; or the state folder the run
 ///   was saved under, when it holds that one run;
 /// - an `all-findings.json` on its own, whose repositories are then the ones its rows name (a
-///   clean repository is then not seen, which the compare says).
+///   clean repository is then not seen, which the compare says);
+/// - two or more of these joined by `+` (`app/state+twin/state`), read as one run: an app and
+///   its server are inspected as one project and their twins as another, so one run of such a
+///   key is two inspections. A path that exists is read as it is, even when it holds a `+`.
 pub fn run_from_path(path: &Path) -> Result<RunInput, ProofError> {
+    let whole = path.to_string_lossy();
+    if !path.exists() && whole.contains('+') {
+        let mut joined = RunInput::default();
+        let mut proofs = Vec::new();
+        for part in whole.split('+') {
+            let input = run_part(Path::new(part))?;
+            proofs.push(input.proof);
+            joined.rows.extend(input.rows);
+            for repo in input.repos {
+                if !joined.repos.contains(&repo) {
+                    joined.repos.push(repo);
+                }
+            }
+        }
+        joined.proof = RunProof::join(proofs, &whole)?;
+        return Ok(joined);
+    }
+    run_part(path)
+}
+
+/// One run in one of the forms [`run_from_path`] reads.
+fn run_part(path: &Path) -> Result<RunInput, ProofError> {
     let run = path.display().to_string();
     let fail = |problem: String| ProofError::Run {
         run: run.clone(),
@@ -320,11 +351,11 @@ fn saved_row(f: &Finding) -> Row {
             rules.push(id);
         }
     }
-    // The kind as the export writes it: its tag, and `defect` for a row with none.
-    let kind = f
-        .kind
+    // The kind as the export writes it: its tag, and `defect` for a row with none; and the
+    // reason a not assessed row gives.
+    let tagged = f.kind.as_ref().and_then(|k| serde_json::to_value(k).ok());
+    let kind = tagged
         .as_ref()
-        .and_then(|k| serde_json::to_value(k).ok())
         .and_then(|v| v["kind"].as_str().map(str::to_string))
         .unwrap_or_else(|| "defect".to_string());
     // The rules the finder cited, less those the row is filed under.
@@ -341,6 +372,10 @@ fn saved_row(f: &Finding) -> Row {
             }
             all
         });
+    let reason = tagged
+        .as_ref()
+        .and_then(|v| v["reason_detail"].as_str().map(str::to_string))
+        .unwrap_or_default();
     Row {
         repo: f.repo.clone(),
         path: f.path.clone(),
@@ -348,6 +383,7 @@ fn saved_row(f: &Finding) -> Row {
         rules,
         severity: f.severity.to_ascii_lowercase(),
         kind,
+        reason,
         also: f
             .also_locations
             .iter()

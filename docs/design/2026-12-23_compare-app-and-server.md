@@ -75,8 +75,10 @@ The flag is `CAMERATA_FEATURE_COMPARE_APP_AND_SERVER`. With it off, tests hold e
 
 **Six test this comparison, and they fit.** The other eight belong to other rules. Two of those also span both repositories (the role check and the discount), but comparing addresses doesn't find them. So #1776 is proven by 6 of the 14.
 
-- The six name `ARCH-CLIENT-SERVER-CONTRACT-1`, which doesn't exist: now `ARCH-APP-SERVER-AGREE-1`.
-- `invoice-due-date-never-sent` is medium in the key; the rule says low for a detail on the screen.
-- `invoice-read-from-any-account` now belongs to `ARCH-FETCH-THEN-AUTHORIZE-1`.
-- `discount-capped-only-in-the-editor` probably belongs to `ARCH-SERVER-COMPUTED-AMOUNT-1` now: the discount comes from the request and goes into the stored total.
-- The report page ("not followed") needs a "not assessed" row today. I would let the proof tool read the "not compared" list, so the client's table gets no extra row.
+The key was corrected before slice 1 landed and is closed since:
+
+- The six named `ARCH-CLIENT-SERVER-CONTRACT-1`, which doesn't exist: now `ARCH-APP-SERVER-AGREE-1`.
+- `invoice-due-date-never-sent` is low: a detail on the screen.
+- `invoice-read-from-any-account` moved to `ARCH-FETCH-THEN-AUTHORIZE-1`.
+- `discount-capped-only-in-the-editor` moved to `ARCH-SERVER-COMPUTED-AMOUNT-1`: the discount comes from the request and goes into the stored total. That left `ARCH-SERVER-ENFORCED-RULES-1` with a trap and no planted case in this key, so the rule would have passed without proving anything. It left the key with its trap; the shop's key still plants it.
+- The report page (`not followed`) needs no row for the client: the proof tool reads the "not compared" list.

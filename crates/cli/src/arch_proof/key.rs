@@ -99,6 +99,9 @@ pub enum Expect {
     Finding,
     /// A trap: code that looks wrong and is right. Nothing may be reported there.
     NoFinding,
+    /// A place the check cannot follow (an address put together while the app runs): the run
+    /// must say so there with a reason and report nothing (#1663, stricter point 6).
+    NotFollowed,
 }
 
 /// How a planted case is hidden: the six shapes of the same fault #1663 asks for, so that one
@@ -185,9 +188,20 @@ pub struct KeyRule {
 /// A file and a marker, as the key writes them.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Place {
+    /// The repository the place is in, when it is the key's server (`with`) or the server's
+    /// twin; the app (or the twin, for a twin place) when left out.
+    pub repo: Option<String>,
     pub file: String,
     pub marker: String,
     pub span: usize,
+}
+
+/// The second repository of a key whose app talks to a server kept in a repository of its own:
+/// the server and the server's twin.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Pair {
+    pub app: String,
+    pub twin: String,
 }
 
 /// One case of a key.
@@ -217,6 +231,8 @@ pub struct Key {
     pub app: String,
     /// The twin's folder name.
     pub twin: String,
+    /// The server in a repository of its own and its twin, for an app and its server.
+    pub with: Option<Pair>,
     pub rules: Vec<KeyRule>,
     pub cases: Vec<KeyCase>,
     /// A sealed key (`set = "sealed"`): its faults are kept from every developer and used once,
@@ -227,6 +243,8 @@ pub struct Key {
 /// The lines of one file a place covers, both ends included.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Lines {
+    /// The folder of the repository the lines are in.
+    pub app: String,
     pub file: String,
     pub first: usize,
     pub last: usize,
@@ -250,9 +268,26 @@ pub struct ResolvedCase {
 pub struct ResolvedKey {
     pub app: String,
     pub twin: String,
+    pub with: Option<Pair>,
     pub rules: Vec<KeyRule>,
     pub cases: Vec<ResolvedCase>,
     pub sealed: bool,
+}
+
+impl ResolvedKey {
+    /// The repositories that hold the faults: the app, then its server.
+    pub fn apps(&self) -> Vec<&str> {
+        let mut out = vec![self.app.as_str()];
+        out.extend(self.with.as_ref().map(|p| p.app.as_str()));
+        out
+    }
+
+    /// The repositories that hold none: the twin, then the server's twin.
+    pub fn twins(&self) -> Vec<&str> {
+        let mut out = vec![self.twin.as_str()];
+        out.extend(self.with.as_ref().map(|p| p.twin.as_str()));
+        out
+    }
 }
 
 // ── The key as written ───────────────────────────────────────────────────────────────────
@@ -264,6 +299,8 @@ struct RawKey {
     twin: String,
     #[serde(default)]
     set: Option<String>,
+    #[serde(default)]
+    with: Option<RawPair>,
     #[serde(default)]
     rule: Vec<RawRule>,
     #[serde(default)]
@@ -298,7 +335,16 @@ struct RawCase {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct RawPair {
+    app: String,
+    twin: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct RawPlace {
+    #[serde(default)]
+    repo: Option<String>,
     file: String,
     marker: String,
     #[serde(default = "one")]
@@ -324,6 +370,27 @@ pub fn parse_key(text: &str, source: &str) -> Result<Key, ProofError> {
     if raw.app == raw.twin {
         return Err(fail(format!("the twin of {} is the app itself", raw.app)));
     }
+    let with = match raw.with {
+        None => None,
+        Some(pair) => {
+            let names = [&raw.app, &raw.twin, &pair.app, &pair.twin];
+            if names.iter().any(|n| n.trim().is_empty())
+                || names
+                    .iter()
+                    .enumerate()
+                    .any(|(i, n)| names[..i].contains(n))
+            {
+                return Err(fail(
+                    "the app, its twin, the server and its twin must be four different repositories"
+                        .to_string(),
+                ));
+            }
+            Some(Pair {
+                app: pair.app,
+                twin: pair.twin,
+            })
+        }
+    };
     let sealed = match raw.set.as_deref() {
         None | Some("open") => false,
         Some("sealed") => true,
@@ -375,9 +442,10 @@ pub fn parse_key(text: &str, source: &str) -> Result<Key, ProofError> {
         let expect = match c.expect.as_str() {
             "finding" => Expect::Finding,
             "no finding" => Expect::NoFinding,
+            "not followed" => Expect::NotFollowed,
             other => {
                 return Err(problem(&format!(
-                    "expect {other} is neither \"finding\" nor \"no finding\""
+                    "expect {other} is not \"finding\", \"no finding\" or \"not followed\""
                 )))
             }
         };
@@ -387,10 +455,15 @@ pub fn parse_key(text: &str, source: &str) -> Result<Key, ProofError> {
         if expect == Expect::Finding && c.twin.is_empty() {
             return Err(problem("is planted and has no twin place"));
         }
-        if expect == Expect::NoFinding
+        if expect != Expect::Finding
             && (c.shape.is_some() || c.severity.is_some() || c.area.is_some())
         {
-            return Err(problem("is a trap: it has no shape, severity or area"));
+            return Err(problem(
+                "is a trap or a place not followed: it has no shape, severity or area",
+            ));
+        }
+        if expect == Expect::NotFollowed && !c.twin.is_empty() {
+            return Err(problem("is a place not followed: it has no twin place"));
         }
         let shape =
             match c.shape.as_deref() {
@@ -435,13 +508,29 @@ pub fn parse_key(text: &str, source: &str) -> Result<Key, ProofError> {
                 return Err(problem("a span counts at least one line"));
             }
             Ok(Place {
+                repo: p.repo,
                 file: p.file,
                 marker: p.marker,
                 span: p.span,
             })
         };
-        let places = c.places.into_iter().map(place).collect::<Result<_, _>>()?;
-        let twin = c.twin.into_iter().map(place).collect::<Result<_, _>>()?;
+        let places: Vec<Place> = c.places.into_iter().map(place).collect::<Result<_, _>>()?;
+        let twin: Vec<Place> = c.twin.into_iter().map(place).collect::<Result<_, _>>()?;
+        let pair = with.as_ref();
+        let app_side = [Some(&raw.app), pair.map(|p| &p.app)];
+        let twin_side = [Some(&raw.twin), pair.map(|p| &p.twin)];
+        for (list, allowed, side) in [
+            (&places, app_side, "the app or its server"),
+            (&twin, twin_side, "the twin or the server's twin"),
+        ] {
+            for repo in list.iter().filter_map(|p| p.repo.as_ref()) {
+                if !allowed.contains(&Some(repo)) {
+                    return Err(problem(&format!(
+                        "a place in {repo}, which is not {side} of the key"
+                    )));
+                }
+            }
+        }
         cases.push(KeyCase {
             id: c.id,
             rule: c.rule,
@@ -457,14 +546,16 @@ pub fn parse_key(text: &str, source: &str) -> Result<Key, ProofError> {
     Ok(Key {
         app: raw.app,
         twin: raw.twin,
+        with,
         rules,
         cases,
         sealed,
     })
 }
 
-/// The lines `place` covers in the app folder `root`, or why it cannot be found.
-fn find(root: &Path, place: &Place) -> Result<Lines, String> {
+/// The lines `place` covers in the folder of `app` under `apps`, or why it cannot be found.
+fn find(apps: &Path, app: &str, place: &Place) -> Result<Lines, String> {
+    let root = apps.join(app);
     let rel = Path::new(&place.file);
     if rel.is_absolute() || rel.components().any(|c| !matches!(c, Component::Normal(_))) {
         return Err(format!("{} is not a path inside the app", place.file));
@@ -503,6 +594,7 @@ fn find(root: &Path, place: &Place) -> Result<Lines, String> {
         ));
     }
     Ok(Lines {
+        app: app.to_string(),
         file: place.file.clone(),
         first,
         last,
@@ -512,8 +604,6 @@ fn find(root: &Path, place: &Place) -> Result<Lines, String> {
 /// Find every place of `key` in the app folders under `apps`: the marker must be on exactly one
 /// line of its file.
 pub fn resolve(key: &Key, apps: &Path) -> Result<ResolvedKey, ProofError> {
-    let app_root = apps.join(&key.app);
-    let twin_root = apps.join(&key.twin);
     let mut cases = Vec::new();
     for case in &key.cases {
         let fail = |problem: String| ProofError::Place {
@@ -523,12 +613,12 @@ pub fn resolve(key: &Key, apps: &Path) -> Result<ResolvedKey, ProofError> {
         let places = case
             .places
             .iter()
-            .map(|p| find(&app_root, p).map_err(fail))
+            .map(|p| find(apps, p.repo.as_deref().unwrap_or(&key.app), p).map_err(fail))
             .collect::<Result<Vec<_>, _>>()?;
         let twin = case
             .twin
             .iter()
-            .map(|p| find(&twin_root, p).map_err(fail))
+            .map(|p| find(apps, p.repo.as_deref().unwrap_or(&key.twin), p).map_err(fail))
             .collect::<Result<Vec<_>, _>>()?;
         cases.push(ResolvedCase {
             id: case.id.clone(),
@@ -544,6 +634,7 @@ pub fn resolve(key: &Key, apps: &Path) -> Result<ResolvedKey, ProofError> {
     Ok(ResolvedKey {
         app: key.app.clone(),
         twin: key.twin.clone(),
+        with: key.with.clone(),
         rules: key.rules.clone(),
         cases,
         sealed: key.sealed,
@@ -584,10 +675,20 @@ pub fn rules_of(keys: &[ResolvedKey]) -> BTreeMap<String, KeyRule> {
     out
 }
 
-/// The ids a set of keys reuses: a case id or a rule listed twice with different stories or
-/// ranges across keys. Each must be unique across every key, so a name in a report is one case.
+/// The ids a set of keys reuses: a case id, a repository two keys name (a row in it would count
+/// for both) or a rule listed twice with different stories or ranges across keys. Each must be
+/// unique across every key, so a name in a report is one case.
 pub fn clashes(keys: &[ResolvedKey]) -> BTreeSet<String> {
     let mut out = BTreeSet::new();
+    let mut repos = BTreeSet::new();
+    for repo in keys
+        .iter()
+        .flat_map(|k| k.apps().into_iter().chain(k.twins()))
+    {
+        if !repos.insert(repo) {
+            out.insert(repo.to_string());
+        }
+    }
     let mut cases = BTreeSet::new();
     for case in keys.iter().flat_map(|k| &k.cases) {
         if !cases.insert(case.id.as_str()) {

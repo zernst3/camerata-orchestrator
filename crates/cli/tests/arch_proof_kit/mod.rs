@@ -495,6 +495,14 @@ fn saved_run() -> PathBuf {
 /// Build `apps` into git repositories and inspect `app` and `twin` as one project, the finder
 /// answering from `answers`. Run it under [`rehearsal::zero_token_env`].
 pub async fn play(apps: &Path, app: &str, twin: &str, answers: Vec<Answer>) -> Played {
+    play_project(apps, &[app, twin], answers).await
+}
+
+/// Play one client inspection of `repos` as one project (the first is the main repository). A
+/// room is matched to an app among these repositories only: an app and its twin can have the
+/// same file list, and only one of them is in a project of an app and its server.
+pub async fn play_project(apps: &Path, repos: &[&str], answers: Vec<Answer>) -> Played {
+    let (app, others) = repos.split_first().expect("a project has a repository");
     let built = tempfile::tempdir().unwrap();
     camerata::arch_proof::build::build_apps(apps, built.path())
         .await
@@ -512,7 +520,12 @@ pub async fn play(apps: &Path, app: &str, twin: &str, answers: Vec<Answer>) -> P
     let fake = Arc::new(Batches::new(spend, &CALM));
     let seam = BatchSeam::new(fake.clone());
     let answers = Arc::new(answers);
-    let files = Arc::new(app_files(apps));
+    let files = Arc::new(
+        app_files(apps)
+            .into_iter()
+            .filter(|(name, _)| repos.contains(&name.as_str()))
+            .collect::<BTreeMap<_, _>>(),
+    );
     let factory: AgentFactoryOverride = {
         let seen = seen.clone();
         Arc::new(move |meter| {
@@ -529,11 +542,11 @@ pub async fn play(apps: &Path, app: &str, twin: &str, answers: Vec<Answer>) -> P
     let _dead_api = camerata_server::api_base::DeadApiGuard::set();
     let args = InspectArgs {
         repo: built.path().join(app),
-        also_repos: vec![built.path().join(twin)],
-        repo_names: vec![
-            format!("{}/{app}", camerata::arch_proof::cli::OWNER),
-            format!("{}/{twin}", camerata::arch_proof::cli::OWNER),
-        ],
+        also_repos: others.iter().map(|r| built.path().join(r)).collect(),
+        repo_names: repos
+            .iter()
+            .map(|r| format!("{}/{r}", camerata::arch_proof::cli::OWNER))
+            .collect(),
         export: export.clone(),
         backend: ProjectBackend::Api,
         batch: true,

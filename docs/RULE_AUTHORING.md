@@ -813,7 +813,10 @@ specifically "a human decides."
    `long file`), with no comment or name that gives one away; payments, sign in and the app against
    its server need twelve. Fix each in the app's twin and add the rule, each case with its `shape`
    and its twin place to the app's key (`crates/cli/tests/fixtures/arch-proof/keys/`); add a trap
-   where code that looks like the case is right. Take the rule off `unproven.txt` when it was on it,
+   where code that looks like the case is right. A rule that compares an app with its server is
+   planted in a pair of repositories (the key's `[with]` table, as `acme-arch-web` with
+   `acme-arch-api`), and a place the check cannot follow gets a `not followed` case: the check must
+   say so there with a reason. Take the rule off `unproven.txt` when it was on it,
    and update `shapes-to-plant.txt` to the shapes it still lacks.
    `cargo test -p camerata --test arch_proof_apps` fails while an architecture rule of the library is
    neither proven by a key nor on that list, and the list may only shrink. The rule lands only when
