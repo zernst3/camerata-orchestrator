@@ -55,12 +55,14 @@ fn every_screen_of_version_one_opens_and_an_inspection_reaches_review_with_nothi
     let _parts = camerata_test_env::EnvGuard::set(app_server::PARTS_AS_SHIPPED_ENV, "1");
     let stack = Stack::open_app(Seed::Inspect);
     stack.open_project("Acme Portal", &INSPECTION);
-    let tabs =
-        stack.js_string("T.all('.cockpit-nav-tab').map(e => e.textContent.trim()).join('|')");
     let expected: Vec<&str> = std::iter::once("\u{2190} Projects")
         .chain(VERSION_ONE.iter().map(|s| s.tab))
         .collect();
-    assert_eq!(tabs, expected.join("|"), "the nav's tabs, in order");
+    stack.wait_reads(
+        "the nav's tabs, in order",
+        "T.all('.cockpit-nav-tab').map(e => e.textContent.trim()).join('|')",
+        expected.join("|"),
+    );
 
     // Inspection is showing already, so it is opened last, where the inspection starts.
     for screen in VERSION_ONE[1..].iter().chain([&INSPECTION]) {
@@ -68,6 +70,7 @@ fn every_screen_of_version_one_opens_and_an_inspection_reaches_review_with_nothi
     }
 
     stack.propose_rules();
+    // read at once: the rules table is there, and these words were drawn in the same step
     let page = stack.page_text();
     for gone in ["wire CI rules into CI", "governance PR"] {
         assert!(!page.contains(gone), "{gone:?} is on the page: {page}");
@@ -79,6 +82,7 @@ fn every_screen_of_version_one_opens_and_an_inspection_reaches_review_with_nothi
 
     let refused = stack.app_server().screen.forbidden();
     assert!(refused.is_empty(), "the server refused: {refused:?}");
+    // read at once: the server's record above holds every refusal; this adds what the app said
     let errors = stack.error_toasts();
     assert!(errors.is_empty(), "the app said: {}", errors.join(" | "));
     stack.assert_no_model_calls();

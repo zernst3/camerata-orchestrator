@@ -115,6 +115,12 @@ pub(in crate::cockpit) const RULE_FILE_SHOW_ID: &str = "job-failed-show-rule-fil
 /// the mark is a dynamic attribute the click tests can find the button by.
 pub(in crate::cockpit) const CTRL_SHOW_RULE_FILE: &str = "show-rule-file";
 
+/// The `data-control` marks of the convention adoption: what opens its dialog and what commits it.
+pub(in crate::cockpit) const CTRL_ADOPT_OPEN: &str = "adopt-open-dialog";
+pub(in crate::cockpit) const CTRL_ADOPT_COMMIT: &str = "adopt-commit";
+/// The html id of the dialog's field for the repository's name.
+pub(in crate::cockpit) const ADOPT_CONFIRM_ID: &str = "adopt-dialog-confirm";
+
 /// What kind of stop a job failure message is, which decides the heading and the hint under it.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(in crate::cockpit) enum JobFailureKind {
@@ -871,7 +877,7 @@ pub(in crate::cockpit) fn AdoptCommitBar(
             }
             button {
                 class: "btn-primary adopt-commit-btn",
-                "data-control": "adopt-open-dialog",
+                "data-control": CTRL_ADOPT_OPEN,
                 disabled: n == 0 || busy,
                 onclick: move |_| on_commit.call(()),
                 if n == 0 && write_files {
@@ -976,7 +982,7 @@ pub(in crate::cockpit) fn ConventionCommitDialog(
                     }
                 }
                 input {
-                    id: "adopt-dialog-confirm",
+                    id: ADOPT_CONFIRM_ID,
                     class: "adopt-dialog-confirm-input",
                     r#type: "text",
                     autofocus: true,
@@ -1006,7 +1012,7 @@ pub(in crate::cockpit) fn ConventionCommitDialog(
                     }
                     button {
                         class: if armed { "btn-primary adopt-dialog-commit armed" } else { "btn-primary adopt-dialog-commit shut" },
-                        "data-control": "adopt-commit",
+                        "data-control": CTRL_ADOPT_COMMIT,
                         // The ONLY predicate. `commit_gate` is the same function the hint
                         // above reads, so a dialog that says "type the name" while offering a
                         // live button is unreachable.

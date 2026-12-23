@@ -39,6 +39,9 @@ impl SavedRuleView {
     }
 }
 
+/// The `data-control` mark of **Complete onboarding**.
+pub(super) const CTRL_COMPLETE: &str = "complete-onboarding";
+
 /// The key the ticks of `repo` are kept under in a scan of `repos`.
 fn ticks_key(repos: &[String], repo: &str) -> String {
     selection_key(if repos.len() > 1 { repo } else { "" })

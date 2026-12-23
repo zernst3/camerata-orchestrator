@@ -392,6 +392,10 @@ pub(in crate::cockpit) fn RuleOptionsHost(
     }
 }
 
+/// The `data-control` marks of the view button and of its **Accept alternatives**.
+pub(in crate::cockpit) const CTRL_RULE_OPTIONS_TAB: &str = "rule-options-tab";
+pub(in crate::cockpit) const CTRL_RULE_OPTIONS_ACCEPT: &str = "rule-options-accept";
+
 /// The **Rule options (n)** view button, drawn beside the Queue's other view buttons. Draws
 /// nothing when the inspection evaluated no multi-option rule.
 #[component]
@@ -406,7 +410,7 @@ pub(in crate::cockpit) fn RuleOptionsTab(active: bool, on_click: Callback<()>) -
     rsx! {
         button {
             class: if active { "triage-tab active rule-options-tab" } else { "triage-tab rule-options-tab" },
-            "data-control": "rule-options-tab",
+            "data-control": CTRL_RULE_OPTIONS_TAB,
             title: "Every rule with more than one adopted alternative, including rules with no violations: which option each was evaluated against, why, and a way to change it.",
             onclick: move |_| on_click.call(()),
             "Rule options "
@@ -875,7 +879,7 @@ pub(in crate::cockpit) fn RuleOptionsView() -> Element {
             div { class: "findings-toolbar",
                 button {
                     class: "btn-edit-sm",
-                    "data-control": "rule-options-accept",
+                    "data-control": CTRL_RULE_OPTIONS_ACCEPT,
                     disabled: accepting || pending > 0,
                     title: if pending > 0 { "Re-run the pending override(s) first." } else { "" },
                     onclick: move |_| ctx.on_accept.call(()),

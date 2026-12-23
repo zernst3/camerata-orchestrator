@@ -1435,7 +1435,7 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
                 }
                 button {
                     class: "btn-run",
-                    "data-control": "complete-onboarding",
+                    "data-control": CTRL_COMPLETE,
                     disabled: finishing(),
                     onclick: move |_| {
                         let saves = saves_complete.clone();

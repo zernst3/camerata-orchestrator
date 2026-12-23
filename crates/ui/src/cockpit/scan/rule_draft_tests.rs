@@ -80,7 +80,7 @@ async fn server(draft: Value) -> MockServer {
             "GET",
             "/api/projects/p-1/decisions",
             json!({ "decisions": [], "standings": [], "migrated_from_draft": true,
-                "latest_run_id": null }),
+                "latest_run_id": "" }),
         ),
         (
             "GET",
@@ -190,7 +190,8 @@ async fn a_new_scan_opens_with_the_rules_and_options_the_project_has_saved() {
     assert_eq!(draft["chosen"]["me/api\u{0}R-3"], "loose", "another repo's");
 }
 
-/// The saved draft of an inspected repository, with one convention that R-2 names.
+/// The saved draft of an inspected repository: one convention that R-2 names and one problem, which
+/// opens the Queue with its **Rule options** view.
 fn inspected() -> Value {
     json!({
         "scan": scan(&["me/api"]),
@@ -208,6 +209,10 @@ fn inspected() -> Value {
                 "severity": "info", "snippet": "s", "detail": "d", "status": "active",
                 "kind": "convention_observed", "convention_option_id": "strict",
                 "convention_label": "Strict",
+            }, {
+                "repo": "me/api", "path": "src/main.rs", "line": 3, "rule_id": "R-3",
+                "severity": "high", "snippet": "s", "detail": "d", "status": "active",
+                "kind": "defect",
             }],
         },
     })
@@ -225,21 +230,15 @@ async fn an_adopted_convention_is_ticked_with_its_option_in_the_draft() {
     })
     .await;
     screen.click_control(tab);
-    until(&mut screen, "the panel", |h| {
-        h.contains("adopt-open-dialog")
-    })
-    .await;
-    screen.click_control("adopt-open-dialog");
-    until(&mut screen, "the dialog", |h| {
-        h.contains("adopt-dialog-confirm")
-    })
-    .await;
-    screen.type_into("adopt-dialog-confirm", "me/api");
+    until(&mut screen, "the panel", |h| h.contains(CTRL_ADOPT_OPEN)).await;
+    screen.click_control(CTRL_ADOPT_OPEN);
+    until(&mut screen, "the dialog", |h| h.contains(ADOPT_CONFIRM_ID)).await;
+    screen.type_into(ADOPT_CONFIRM_ID, "me/api");
     until(&mut screen, "the armed button", |h| {
         h.contains("adopt-dialog-commit armed")
     })
     .await;
-    screen.click_control("adopt-commit");
+    screen.click_control(CTRL_ADOPT_COMMIT);
     let draft = saved_draft(&mut screen, &server, "the adoption", |d| {
         ids(&d["repo_selection"][ONE]).contains(&"R-2")
     })
@@ -262,15 +261,15 @@ async fn an_accepted_option_the_server_skipped_is_picked_in_the_draft_and_not_ma
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
     let mut screen = Screen::mount(one_repo);
     until(&mut screen, "the rule options tab", |h| {
-        h.contains("rule-options-tab")
+        h.contains(CTRL_RULE_OPTIONS_TAB)
     })
     .await;
-    screen.click_control("rule-options-tab");
+    screen.click_control(CTRL_RULE_OPTIONS_TAB);
     until(&mut screen, "the view", |h| {
-        h.contains("rule-options-accept")
+        h.contains(CTRL_RULE_OPTIONS_ACCEPT)
     })
     .await;
-    screen.click_control("rule-options-accept");
+    screen.click_control(CTRL_RULE_OPTIONS_ACCEPT);
     saved_draft(&mut screen, &server, "the pick", |d| {
         d["chosen"]["me/api\u{0}R-1"] == "strict"
     })
@@ -307,7 +306,7 @@ async fn complete_asks_which_option_to_keep_and_puts_the_choice_in_the_draft() {
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
     let mut screen = Screen::mount(two_repos);
     saved_draft(&mut screen, &server, "a first draft", |d| !d.is_null()).await;
-    screen.click_control("complete-onboarding");
+    screen.click_control(CTRL_COMPLETE);
     until(&mut screen, "the question", |h| {
         h.contains("Nothing was saved yet.") && h.contains("in every repository")
     })
@@ -353,7 +352,11 @@ async fn complete_waits_until_the_last_change_is_saved() {
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
     let mut screen = Screen::mount(one_repo);
     let start = Instant::now();
-    while !screen.html().contains("Title of R-2") {
+    while !screen
+        .html()
+        .split("<tr")
+        .any(|row| row.contains("data-chorale-index=") && row.contains("R-2"))
+    {
         assert!(start.elapsed() < PATIENCE, "the rules are never listed");
         if screen.html().contains("title=\"Expand all groups\"") {
             screen.click_title("Expand all groups");
@@ -364,7 +367,7 @@ async fn complete_waits_until_the_last_change_is_saved() {
         screen.click_row_box(rule);
         screen.pump(50).await;
     }
-    screen.click_control("complete-onboarding");
+    screen.click_control(CTRL_COMPLETE);
     let start = Instant::now();
     while requests_to(&server, COMPLETE).await.is_empty() {
         assert!(start.elapsed() < PATIENCE, "never completed");
