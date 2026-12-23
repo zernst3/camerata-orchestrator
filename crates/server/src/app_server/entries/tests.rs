@@ -18,6 +18,15 @@ fn files() -> Vec<(String, String)> {
         ),
         ("server/main.js", "app.use('/api/orders', orders);\n"),
         ("app/api/health/route.ts", "export async function GET() {\n  return ok();\n}\n"),
+        (
+            "server/rest.js",
+            "import * as all from './all';\nimport { orders } from '/orders';\napp.use(limit);\napp.all('*', all.handle);\nrouter.get('/', list);\nbox.use('/', orders);\n",
+        ),
+        (
+            "server/teams.js",
+            "router.post('/:teamId/members/:id', async (req, res) => {\n  const { orgId } = req.params;\n  const { email } = req.body;\n  await add(req.params.tenant, req.body.id);\n});\n",
+        ),
+        ("vite.config.ts", "export default {\n  server: { proxy: {\n    '/backend': 'http://localhost:4000',\n  } },\n};\n"),
     ]
     .map(|(p, t)| (p.to_string(), t.to_string()))
     .to_vec()
@@ -41,7 +50,7 @@ fn route() -> Value {
 
 fn mount() -> Value {
     json!({
-        "kind": "mount", "address": "/api/orders", "file": "server/orders.js",
+        "kind": "mount", "address": "/api/orders", "file": "server/orders.js", "on": "server",
         "path": "server/main.js", "line": 1,
     })
 }
@@ -327,4 +336,163 @@ fn the_parts_of_a_repository_are_joined_in_the_order_of_the_code() {
             reason: "it was not reviewed".into()
         }]
     );
+}
+
+fn plain(kind: &str, method: &str, address: &str, path: &str, line: usize) -> Value {
+    let names = json!({"names": [], "all": true});
+    let mut entry = json!({
+        "kind": kind, "method": method, "address": address, "path": path, "line": line,
+    });
+    let keys: [(&str, Value); 3] = match kind {
+        "route" => [
+            ("on", json!("router")),
+            ("needs", names.clone()),
+            ("gives", names),
+        ],
+        _ => [
+            ("base", json!("same_origin")),
+            ("sends", names.clone()),
+            ("reads", names),
+        ],
+    };
+    for (key, value) in keys {
+        entry[key] = value;
+    }
+    entry
+}
+
+#[test]
+fn an_address_without_a_word_is_kept_only_where_the_line_shows_it() {
+    for (method, address, line) in [("*", "/{*}", 1), ("*", "/{*}", 3), ("GET", "/{}", 2)] {
+        assert_eq!(
+            thrown_out(plain("route", method, address, "server/rest.js", line)).1,
+            LINE_SHOWS_NOTHING,
+            "line {line}"
+        );
+    }
+    for (method, address, line) in [("*", "/{*}", 4), ("GET", "/", 5), ("*", "/", 6)] {
+        let lists = read_one(plain("route", method, address, "server/rest.js", line));
+        assert_eq!(lists.entries.len(), 1, "line {line}: {:?}", lists.to_repair);
+    }
+    let mut by_file = plain("route", "GET", "/{}", "app/api/health/route.ts", 2);
+    by_file["end_line"] = json!(2);
+    assert_eq!(read_one(by_file).entries.len(), 1);
+}
+
+#[test]
+fn a_call_stands_where_its_address_or_a_name_that_leads_to_it_stands() {
+    let rest = |line| plain("call", "GET", "/orders", "server/rest.js", line);
+    assert_eq!(thrown_out(rest(2)).1, LINE_SHOWS_NOTHING, "an import");
+    assert_eq!(thrown_out(rest(4)).1, LINE_SHOWS_NOTHING, "another line");
+    // `ARCHIVE` is written with the address in another file.
+    let named = |line| {
+        plain(
+            "call",
+            "GET",
+            "/api/orders/{}/archive",
+            "src/orders.ts",
+            line,
+        )
+    };
+    assert_eq!(read_one(named(7)).entries.len(), 1);
+    assert_eq!(thrown_out(named(5)).1, LINE_SHOWS_NOTHING);
+}
+
+#[test]
+fn a_part_of_the_address_is_no_field_the_server_needs() {
+    let mut entry = plain(
+        "route",
+        "POST",
+        "/:teamId/members/:id",
+        "server/teams.js",
+        1,
+    );
+    entry["end_line"] = json!(5);
+    entry["needs"] = json!({
+        "names": ["teamId", "orgId", "tenant", "email", "id"], "all": true,
+    });
+    let lists = read_one(entry);
+    let Entry::Route(r) = &lists.entries[0] else {
+        panic!("{lists:?}");
+    };
+    // `id` is read from the body as well.
+    assert_eq!(r.needs.get().unwrap().names, ["email", "id"]);
+}
+
+#[test]
+fn a_rewrite_is_read_and_checked_like_the_others() {
+    let rule = json!({
+        "kind": "rewrite", "address": "/backend/{*}", "path": "vite.config.ts", "line": 3,
+        "base": {"host": "http://localhost:4000/api"}, "to": "/{*}",
+    });
+    let lists = read_one(rule.clone());
+    assert_eq!(lists.thrown_out, [], "{:?}", lists.to_repair);
+    let saved = serde_json::to_value(&lists.entries[0]).unwrap();
+    assert_eq!(saved["kind"], "rewrite");
+    assert_eq!(saved["base"], json!({"host": "http://localhost:4000"}));
+    assert_eq!(saved["to"], "/api/{*}");
+    assert_eq!(
+        thrown_out(with(rule.clone(), "line", json!(1))),
+        ("rewrite".to_string(), LINE_SHOWS_NOTHING.to_string())
+    );
+    assert_eq!(
+        thrown_out(with(rule, "address", json!("/other/{*}"))).1,
+        NOT_IN_CODE
+    );
+}
+
+#[test]
+fn what_code_asks_of_a_file_is_read_once() {
+    let files = files();
+    let code = Code::new(&files, files.iter().map(|(p, _)| p.as_str()));
+    let file = &code.files["src/orders.ts"];
+    let (first, again) = (file.words(), file.words());
+    assert!(std::ptr::eq(first, again));
+    assert!(std::ptr::eq(file.lines(), file.lines()));
+}
+
+#[test]
+fn a_call_may_reach_its_address_over_more_than_one_name() {
+    let text = "import { get } from '/orders/list';\n\
+        const BASE = '/orders';\n\
+        const url = `${BASE}?x=1`;\n\
+        const options = {\n  method: 'GET',\n};\n\
+        get(url, options);\n\
+        send(other);\n";
+    let files = vec![("src/a.ts".to_string(), text.to_string())];
+    let code = Code::new(&files, ["src/a.ts"]);
+    let at = |line: usize| {
+        let entry = plain("call", "GET", "/orders", "src/a.ts", line);
+        let outputs = [("app-server-1.json".to_string(), json!([entry]).to_string())].into();
+        read(&outputs, &code).entries.len()
+    };
+    assert_eq!([1, 3, 5, 7, 8].map(at), [0, 1, 0, 1, 0]);
+}
+
+#[test]
+fn a_line_that_only_imports_shows_nothing() {
+    for line in [
+        "import { orders } from '/orders';",
+        "} from \"./orders\";",
+        "export * from './orders';",
+        "export { orders } from './orders';",
+        "from app.orders import router",
+        "import app.orders",
+        "use crate::orders::router;",
+        "using Acme.Orders;",
+        "const orders = require('./orders');",
+        "require_relative 'orders'",
+    ] {
+        assert!(shown::imports_only(line), "{line}");
+    }
+    for line in [
+        "app.use('/orders', require('./orders'));",
+        "const { orders } = await load('/orders');",
+        "export const orders = api.get('/orders');",
+        "using var client = new HttpClient();",
+        "router.get('/orders', list);",
+        "import('/orders').then(run);",
+    ] {
+        assert!(!shown::imports_only(line), "{line}");
+    }
 }

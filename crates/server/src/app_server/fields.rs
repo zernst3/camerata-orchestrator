@@ -35,13 +35,16 @@ impl Compared {
         there: &Shown<Fields>,
         not_shown: &'static str,
     ) {
+        // A side that wants no name is content with whatever there is.
+        if matches!(wanted.get(), Some(wanted) if wanted.all && wanted.names.is_empty()) {
+            return;
+        }
         let (Some(wanted), Some(there)) = (wanted.get(), there.get()) else {
             self.left_out.push(not_shown);
             return;
         };
-        // A side that wants no name is content with any answer. One that may want more than it
-        // shows is compared as far as it goes, and says so.
-        if !wanted.all || (!there.all && !wanted.names.is_empty()) {
+        // One that may want more than it shows is compared as far as it goes, and says so.
+        if !wanted.all || !there.all {
             self.left_out.push(not_shown);
         }
         if !there.all {
@@ -144,6 +147,10 @@ mod tests {
     fn a_side_that_wants_nothing_is_content() {
         let none = fields(&[], true);
         assert_eq!(side(&none, &fields(&["id"], false)), (vec![], vec![]));
+        let hidden = Shown::NotShown {
+            not_shown: "a helper builds it".into(),
+        };
+        assert_eq!(side(&none, &hidden), (vec![], vec![]));
     }
 
     #[test]

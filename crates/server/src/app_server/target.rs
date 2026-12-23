@@ -4,21 +4,19 @@
 //! repository answers addresses. Every other base inside the app (a setting, a host of the
 //! developer's machine) says nothing about which repository answers there, so the calls decide:
 //! at least [`OTHERS`] other addresses on the same base fit one server, and they outnumber the
-//! ones that don't.
+//! ones that don't. An address in a full host is outside the app, unless the calls show in the same
+//! way that a server in the inspected code answers there.
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use camerata_api_types::app_server::Base;
 
-use super::fit::{fits, shares_a_word, Hole, Parts};
+use super::fit::Parts;
 use super::pair::{reasons, Asked};
 use super::servers::Server;
 
 /// How many other addresses on a base must fit a server.
 const OTHERS: usize = 3;
-
-/// How deep a prefix that belongs to the base is looked for (`/api`, `/api/v1`).
-const PREFIX_DEPTH: usize = 2;
 
 /// Where a call goes.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -40,13 +38,17 @@ pub enum Target {
 
 /// The server of each call, in the order of the calls.
 pub fn targets(calls: &[Asked<'_>], servers: &[Server<'_>]) -> Vec<Target> {
-    let mut on_base: BTreeMap<(&str, &Base), BTreeSet<&str>> = BTreeMap::new();
+    // Every address that shows a word, by the base it is called on.
+    let mut on_base: BTreeMap<(&str, &Base), BTreeSet<&Parts>> = BTreeMap::new();
     for asked in calls {
-        if let Some(address) = asked.call.address.get() {
-            let shown = asked.parts.shows_a_word();
-            let all = on_base.entry((asked.repo, &asked.call.base)).or_default();
-            if shown {
-                all.insert(address);
+        let also = asked.also.as_ref().map(|(base, parts)| (*base, parts));
+        for (base, parts) in [Some((asked.base, &asked.parts)), also]
+            .into_iter()
+            .flatten()
+        {
+            let all = on_base.entry((asked.repo, base)).or_default();
+            if parts.shows_a_word() {
+                all.insert(parts);
             }
         }
     }
@@ -54,128 +56,152 @@ pub fn targets(calls: &[Asked<'_>], servers: &[Server<'_>]) -> Vec<Target> {
     calls
         .iter()
         .map(|asked| {
-            let base = &asked.call.base;
-            if matches!(base, Base::Host(host) if !inside(host)) {
+            let away = matches!(asked.base, Base::Host(host) if !inside(host));
+            if servers.is_empty() && away {
                 return Target::Outside;
             }
             if servers.is_empty() {
                 return Target::NotKnown(reasons::NO_SERVER);
             }
-            if matches!(base, Base::NotShown(_)) {
+            if asked.lost {
+                return Target::NotKnown(reasons::REWRITTEN);
+            }
+            if matches!(asked.base, Base::NotShown(_)) {
                 return Target::NotKnown(reasons::BASE_AT_RUN_TIME);
             }
-            let Some(address) = asked.call.address.get() else {
-                return Target::NotKnown(reasons::ADDRESS_AT_RUN_TIME);
-            };
-            if address != "/" && !asked.parts.shows_a_word() {
-                return Target::NotKnown(reasons::ADDRESS_AT_RUN_TIME);
-            }
+            let shown = asked.call.address.get().is_some()
+                && (asked.parts.len() == 0 || asked.parts.shows_a_word());
             let own = servers
                 .iter()
                 .position(|s| s.repo == asked.repo && !s.answers.is_empty());
-            if let (Base::SameOrigin, Some(server)) = (base, own) {
+            if let (true, Base::SameOrigin, Some(server)) = (shown, asked.base, own) {
                 return Target::Server {
                     server,
                     prefixes: vec![Parts::of("")],
                     worked_out_from: None,
                 };
             }
-            let key = (asked.repo, base);
+            let key = (asked.repo, asked.base);
             let addresses = &on_base[&key];
             let sides = worked_out
                 .entry(key)
                 .or_insert_with(|| sides(addresses, servers));
-            pick(address, addresses, sides)
+            if away && !may_be_inside(&asked.parts, addresses, sides) {
+                return Target::Outside;
+            }
+            if !shown {
+                return Target::NotKnown(reasons::ADDRESS_AT_RUN_TIME);
+            }
+            match pick(&asked.parts, addresses, sides) {
+                Target::NotKnown(reasons::TOO_FEW_CALLS | reasons::CALLS_DO_NOT_SHOW_IT)
+                    if away =>
+                {
+                    Target::NotKnown(reasons::HOST_UNCLEAR)
+                }
+                target => target,
+            }
         })
         .collect()
 }
 
-/// One server, behind one prefix, with the addresses of a base that fit it and that don't.
+/// One server and what the addresses of a base say about it.
 struct Side<'a> {
     server: usize,
+    /// The addresses it knows, behind any of its beginnings.
+    fit: BTreeSet<&'a Parts>,
+    /// The same for each beginning, with the addresses it does not find there. The first
+    /// beginning is none.
+    behind: Vec<Behind<'a>>,
+}
+
+struct Behind<'a> {
     prefix: Parts,
-    fit: BTreeSet<&'a str>,
-    miss: BTreeSet<&'a str>,
+    fit: BTreeSet<&'a Parts>,
+    miss: BTreeSet<&'a Parts>,
 }
 
-fn sides<'a>(addresses: &BTreeSet<&'a str>, servers: &[Server<'_>]) -> Vec<Side<'a>> {
-    let calls: Vec<(&str, Parts)> = addresses.iter().map(|a| (*a, Parts::of(a))).collect();
-    let mut out = Vec::new();
-    for (server, side) in servers.iter().enumerate() {
-        for prefix in prefixes(side) {
-            let (mut fit, mut miss) = (BTreeSet::new(), BTreeSet::new());
-            for (address, parts) in &calls {
-                let whole = parts.below(&prefix);
-                // An address that fits only what answers everything, or only where the server
-                // takes any word, says nothing either way.
-                if side.answers.iter().any(|a| {
-                    !a.parts.is_catch_all()
-                        && shares_a_word(&whole, &a.parts, prefix.len())
-                        && fits(&whole, &a.parts, Hole::OneValue)
-                }) {
-                    fit.insert(*address);
-                } else if !side.finds(&whole) {
-                    miss.insert(*address);
-                }
-            }
-            out.push(Side {
-                server,
-                prefix,
-                fit,
-                miss,
-            });
-        }
-    }
-    out
-}
-
-/// What the base may add: nothing, or the first words that at least [`OTHERS`] addresses of the
-/// server share. The shortest first.
-fn prefixes(server: &Server<'_>) -> Vec<Parts> {
-    let mut counts: BTreeMap<(usize, Parts), usize> = BTreeMap::new();
-    for depth in 1..=PREFIX_DEPTH {
-        for prefix in server
-            .answers
+fn sides<'a>(addresses: &BTreeSet<&'a Parts>, servers: &[Server<'_>]) -> Vec<Side<'a>> {
+    let of = |(at, server): (usize, &Server<'_>)| {
+        let behind: Vec<Behind<'a>> = server
+            .prefixes
             .iter()
-            .filter_map(|a| a.parts.text_prefix(depth))
-        {
-            *counts.entry((depth, prefix)).or_default() += 1;
+            .map(|prefix| {
+                let (mut fit, mut miss) = (BTreeSet::new(), BTreeSet::new());
+                for &address in addresses {
+                    let whole = address.below(prefix);
+                    if server.knows(&whole) {
+                        fit.insert(address);
+                    } else if !server.finds(&whole) {
+                        miss.insert(address);
+                    }
+                }
+                Behind {
+                    prefix: prefix.clone(),
+                    fit,
+                    miss,
+                }
+            })
+            .collect();
+        Side {
+            server: at,
+            fit: behind.iter().flat_map(|b| b.fit.iter().copied()).collect(),
+            behind,
         }
-    }
-    let shared = counts.into_iter().filter(|(_, n)| *n >= OTHERS);
-    std::iter::once(Parts::of(""))
-        .chain(shared.map(|((_, prefix), _)| prefix))
-        .collect()
+    };
+    servers.iter().enumerate().map(of).collect()
 }
 
 /// The server the other addresses on the base point to. The call itself has no say: an address
 /// that is wrong must not choose the server it is compared with.
-fn pick(address: &str, addresses: &BTreeSet<&str>, sides: &[Side<'_>]) -> Target {
-    let others = |set: &BTreeSet<&str>| set.len() - usize::from(set.contains(address));
+///
+/// An address counts for a server behind any of its beginnings: one helper may add `/api` while
+/// another call is written with it.
+fn pick(address: &Parts, addresses: &BTreeSet<&Parts>, sides: &[Side<'_>]) -> Target {
+    let others = |set: &BTreeSet<&Parts>| set.len() - usize::from(set.contains(address));
     if others(addresses) < OTHERS {
         return Target::NotKnown(reasons::TOO_FEW_CALLS);
     }
-    let fitting: Vec<(usize, &Side<'_>)> = sides
-        .iter()
-        .map(|side| (others(&side.fit), side))
-        .filter(|(fit, side)| *fit >= OTHERS && *fit > others(&side.miss))
-        .collect();
-    let Some(most) = fitting.iter().map(|(fit, _)| *fit).max() else {
+    let mut fitting: Vec<(usize, &Side<'_>, Vec<&Behind<'_>>)> = Vec::new();
+    for side in sides {
+        let Some(most) = side.behind.iter().map(|b| others(&b.fit)).max() else {
+            continue;
+        };
+        let best: Vec<&Behind<'_>> = side
+            .behind
+            .iter()
+            .filter(|b| others(&b.fit) == most)
+            .collect();
+        let fit = others(&side.fit);
+        let miss = best
+            .iter()
+            .map(|b| others(&b.miss.difference(&side.fit).copied().collect()))
+            .min()
+            .unwrap_or(0);
+        if fit >= OTHERS && fit > miss {
+            fitting.push((fit, side, best));
+        }
+    }
+    let Some(most) = fitting.iter().map(|(fit, ..)| *fit).max() else {
         return Target::NotKnown(reasons::CALLS_DO_NOT_SHOW_IT);
     };
-    let best: Vec<&Side<'_>> = fitting
-        .iter()
-        .filter(|(fit, _)| *fit == most)
-        .map(|(_, side)| *side)
-        .collect();
-    if best.iter().any(|side| side.server != best[0].server) {
+    fitting.retain(|(fit, ..)| *fit == most);
+    let [(_, side, best)] = &fitting[..] else {
         return Target::NotKnown(reasons::TWO_SERVERS);
-    }
+    };
     Target::Server {
-        server: best[0].server,
-        prefixes: best.iter().map(|side| side.prefix.clone()).collect(),
+        server: side.server,
+        prefixes: best.iter().map(|b| b.prefix.clone()).collect(),
         worked_out_from: Some(most),
     }
+}
+
+/// Whether a server in the inspected code may answer at a full host: it knows this address as it
+/// is written, or most of at least two addresses there.
+fn may_be_inside(address: &Parts, addresses: &BTreeSet<&Parts>, sides: &[Side<'_>]) -> bool {
+    sides.iter().any(|side| {
+        side.behind.first().is_some_and(|b| b.fit.contains(address))
+            || (side.fit.len() >= 2 && side.fit.len() * 2 > addresses.len())
+    })
 }
 
 /// Whether a host the code names may be a server of this app: the developer's own machine, or a

@@ -30,33 +30,36 @@ pub fn normal(written: &str) -> Result<String, String> {
     let mut out = String::with_capacity(written.len() + 1);
     let mut at = 0;
     while at < chars.len() {
+        let c = chars[at];
         let start = out.is_empty() || out.ends_with('/');
-        let (text, next) = match chars[at] {
+        let inside = |open: usize, opens, closes| -> Result<(String, usize), String> {
+            let end = closing(&chars, open, opens, closes)?;
+            Ok((chars[open + 1..end - 1].iter().collect(), end))
+        };
+        let (text, next) = match c {
+            '$' | '#' if chars.get(at + 1) == Some(&'{') => (ONE, inside(at + 1, '{', '}')?.1),
             '?' | '#' => break,
-            '$' if chars.get(at + 1) == Some(&'{') => (ONE, closing(&chars, at + 1, '{', '}')?),
+            '$' => dollar(&chars, at, start)?,
             '{' => {
-                let end = closing(&chars, at, '{', '}')?;
-                let inner: String = chars[at + 1..end - 1].iter().collect();
+                let (inner, end) = inside(at, '{', '}')?;
                 (braces(inner.trim())?, end)
             }
             '[' => {
-                let end = closing(&chars, at, '[', ']')?;
-                let inner: String = chars[at + 1..end - 1].iter().collect();
-                (if inner.contains("...") { REST } else { ONE }, end)
+                let (inner, end) = inside(at, '[', ']')?;
+                (square(inner.trim())?, end)
             }
             '<' => {
-                let end = closing(&chars, at, '<', '>')?;
-                let inner: String = chars[at + 1..end - 1].iter().collect();
-                (
-                    if inner.starts_with("path:") {
-                        REST
-                    } else {
-                        ONE
-                    },
-                    end,
-                )
+                let (inner, end) = inside(at, '<', '>')?;
+                (angle(inner.trim())?, end)
             }
-            ':' if chars.get(at + 1).is_some_and(|c| is_name(*c)) => named(&chars, at + 1)?,
+            ':' => {
+                // `/orders/7:cancel` names an action, and `{id}:cancel` does too.
+                let behind_a_word = out.ends_with(|c: char| c.is_alphanumeric() || c == '}');
+                if behind_a_word || !chars.get(at + 1).is_some_and(|c| is_name(*c)) {
+                    return Err(NO_WORD.to_string());
+                }
+                named(&chars, at + 1)?
+            }
             '*' => {
                 let mut end = at + 1;
                 while chars.get(end).is_some_and(|c| *c == '*' || is_name(*c)) {
@@ -64,9 +67,7 @@ pub fn normal(written: &str) -> Result<String, String> {
                 }
                 (REST, end)
             }
-            '(' | ')' | '|' | '^' | '\\' => {
-                return Err("is a pattern this list has no word for".to_string());
-            }
+            '(' | ')' | '|' | '^' | '\\' | '}' | ']' | '>' => return Err(NO_WORD.to_string()),
             c => {
                 if start && c == '/' && out.ends_with('/') {
                     at += 1;
@@ -80,7 +81,7 @@ pub fn normal(written: &str) -> Result<String, String> {
                 continue;
             }
         };
-        if out.is_empty() {
+        if out.is_empty() && !text.starts_with('/') {
             out.push('/');
         }
         out.push_str(text);
@@ -93,23 +94,241 @@ pub fn normal(written: &str) -> Result<String, String> {
         }
         if segment != REST && segment.contains(REST) || segment != MAYBE && segment.contains(MAYBE)
         {
-            return Err("is a pattern this list has no word for".to_string());
+            return Err(NO_WORD.to_string());
         }
         segments.push(decoded(segment).ok_or("holds a % sign that is no encoded character")?);
     }
     Ok(format!("/{}", segments.join("/")))
 }
 
+const NO_WORD: &str = "is a pattern this list has no word for";
+/// The same two as a group that brings its own slash.
+const SLASH_MAYBE: &str = "/{?}";
+const SLASH_REST: &str = "/{*}";
+
+type Read = Result<&'static str, String>;
+
 /// What a pair of braces with `inner` between them stands for.
-fn braces(inner: &str) -> Result<&'static str, String> {
-    Ok(match inner {
-        "?" => MAYBE,
-        _ if inner.starts_with('*') || inner.ends_with(":path") => REST,
-        _ if inner.contains('/') => {
-            return Err("is a pattern this list has no word for".to_string())
+fn braces(inner: &str) -> Read {
+    match inner {
+        "" => return Ok(ONE),
+        "?" => return Ok(MAYBE),
+        _ => {}
+    }
+    // `{/:id}`, a group that may be left out.
+    if let Some(group) = inner.strip_prefix('/') {
+        return match group.split_at_checked(1) {
+            Some((":", name)) if all_name(name) => Ok(SLASH_MAYBE),
+            Some(("*", name)) if all_name(name) => Ok(SLASH_REST),
+            _ => Err(NO_WORD.to_string()),
+        };
+    }
+    if let Some(name) = inner.strip_prefix('*') {
+        let name = name.trim_start_matches('*');
+        return if name.is_empty() || all_name(name) {
+            Ok(REST)
+        } else {
+            Err(NO_WORD.to_string())
+        };
+    }
+    let end = inner
+        .find(|c: char| !(is_name(c) || c == '.' || c == '-'))
+        .unwrap_or(inner.len());
+    let (name, behind) = inner.split_at(end);
+    if name.is_empty() {
+        return Err(NO_WORD.to_string());
+    }
+    let known = |limit: &str| limit.is_empty() || limit.strip_prefix(':').is_some_and(is_kind);
+    let (behind, may_miss) = match behind.strip_suffix('?') {
+        // In a pattern a last `?` may belong to the pattern (`[0-9]?`).
+        Some(short) if known(short) => (short, true),
+        _ => (behind, false),
+    };
+    // `{page=1}` and `{page:int=1}` have a value of their own.
+    let (behind, may_miss) = match behind.split_once('=') {
+        Some((short, _)) if known(short) => (short, true),
+        _ => (behind, may_miss),
+    };
+    let read = match behind.strip_prefix(':') {
+        None if behind.is_empty() => ONE,
+        None => return Err(NO_WORD.to_string()),
+        Some(limit) => limited(limit.trim())?,
+    };
+    Ok(if may_miss && read == ONE { MAYBE } else { read })
+}
+
+/// A parameter whose value is limited by `limit`: a kind with a name or a pattern.
+fn limited(limit: &str) -> Read {
+    if let Some(read) = kind_of(limit) {
+        return Ok(read);
+    }
+    match limit {
+        ".*" | ".+" | "**" | "*" => return Ok(REST),
+        _ => {}
+    }
+    // A name this build does not know may stand for anything.
+    if all_name(limit) || !never_a_slash(limit) {
+        return Err(NO_WORD.to_string());
+    }
+    let empty = regex::Regex::new(&format!("^(?:{limit})$"))
+        .map_err(|_| NO_WORD.to_string())?
+        .is_match("");
+    Ok(if empty { MAYBE } else { ONE })
+}
+
+/// The kinds frameworks give a name, also several (`int:min(1)`).
+fn kind_of(limit: &str) -> Option<&'static str> {
+    const ONE_VALUE: &[&str] = &[
+        "alpha",
+        "bool",
+        "boolean",
+        "datetime",
+        "decimal",
+        "double",
+        "float",
+        "guid",
+        "hex",
+        "i32",
+        "i64",
+        "int",
+        "integer",
+        "long",
+        "max",
+        "maxlength",
+        "length",
+        "min",
+        "minlength",
+        "number",
+        "range",
+        "slug",
+        "str",
+        "string",
+        "u32",
+        "u64",
+        "ulid",
+        "uuid",
+    ];
+    if limit == "path" {
+        return Some(REST);
+    }
+    limit
+        .split(':')
+        .all(|kind| {
+            let (name, values) = kind.split_once('(').unwrap_or((kind, ")"));
+            ONE_VALUE.contains(&name)
+                && values.strip_suffix(')').is_some_and(|v| {
+                    v.chars()
+                        .all(|c| c.is_ascii_digit() || matches!(c, ',' | '.' | '-' | ' '))
+                })
+        })
+        .then_some(ONE)
+}
+
+fn is_kind(limit: &str) -> bool {
+    kind_of(limit).is_some()
+}
+
+/// Whether a pattern shows that its value holds no slash. In doubt it may.
+fn never_a_slash(pattern: &str) -> bool {
+    let mut chars = pattern.chars();
+    // Inside `[...]`: whether it began with `^`, and whether it names the slash.
+    let mut class: Option<(bool, bool)> = None;
+    while let Some(c) = chars.next() {
+        match (c, &mut class) {
+            ('\\', class) => match (chars.next(), class) {
+                (Some('d' | 'w' | '-' | '.' | '_'), _) => {}
+                (Some('/'), Some((true, slash))) => *slash = true,
+                _ => return false,
+            },
+            ('[', None) => {
+                let rest = chars.as_str();
+                let not = rest.starts_with('^');
+                if not {
+                    chars.next();
+                }
+                class = Some((not, false));
+            }
+            (']', Some((not, slash))) => {
+                if *not && !*slash {
+                    return false;
+                }
+                class = None;
+            }
+            ('/', Some((true, slash))) => *slash = true,
+            ('/', _) | ('.', None) => return false,
+            _ => {}
         }
-        _ => ONE,
+    }
+    class.is_none()
+}
+
+/// What stands between square brackets: a folder's name (`[id]`), or a part that may be left out
+/// (`[/{id}]`).
+fn square(inner: &str) -> Read {
+    if let Some(part) = inner.strip_prefix('/') {
+        let read = part
+            .strip_prefix('{')
+            .and_then(|p| p.strip_suffix('}'))
+            .filter(|p| !p.contains(['{', '}', '[']) || p.contains(':'))
+            .map(braces);
+        return match read {
+            Some(Ok(ONE | MAYBE)) => Ok(SLASH_MAYBE),
+            Some(Ok(REST)) => Ok(SLASH_REST),
+            _ => Err(NO_WORD.to_string()),
+        };
+    }
+    let (inner, may_miss) = match inner.strip_prefix('[').and_then(|i| i.strip_suffix(']')) {
+        Some(inner) => (inner, true),
+        None => (inner, false),
+    };
+    let (inner, below) = match inner.strip_prefix("...") {
+        Some(inner) => (inner, true),
+        None => (inner, false),
+    };
+    // `[id=integer]` names what checks the value.
+    let (name, check) = inner.split_once('=').unwrap_or((inner, "x"));
+    // These three stand for the name of the class, which another line shows.
+    let of_the_class = matches!(name, "controller" | "action" | "area");
+    if name.is_empty() || !all_name(name) || !all_name(check) || of_the_class {
+        return Err(NO_WORD.to_string());
+    }
+    Ok(match (below, may_miss) {
+        (true, _) => REST,
+        (false, true) => MAYBE,
+        (false, false) => ONE,
     })
+}
+
+/// What stands between angle brackets: `<id>`, `<int:id>`, `<path:name>` or `<path..>`.
+fn angle(inner: &str) -> Read {
+    if let Some(name) = inner.strip_suffix("..") {
+        return if all_name(name) {
+            Ok(REST)
+        } else {
+            Err(NO_WORD.to_string())
+        };
+    }
+    match inner.split_once(':') {
+        None if !inner.is_empty() && all_name(inner) => Ok(ONE),
+        Some((kind, name)) if !name.is_empty() && all_name(name) => {
+            kind_of(kind).ok_or_else(|| NO_WORD.to_string())
+        }
+        _ => Err(NO_WORD.to_string()),
+    }
+}
+
+/// `$id`, or a `$` alone at the end, which takes everything below.
+fn dollar(chars: &[char], at: usize, start: bool) -> Result<(&'static str, usize), String> {
+    let mut end = at + 1;
+    while chars.get(end).is_some_and(|c| is_name(*c)) {
+        end += 1;
+    }
+    let closes = chars.get(end).is_none_or(|c| matches!(c, '?' | '#'));
+    match end - at {
+        1 if start && closes => Ok((REST, end)),
+        1 => Err(NO_WORD.to_string()),
+        _ => Ok((ONE, end)),
+    }
 }
 
 /// `:name` with what may follow it: a pattern in brackets and `?`, `*` or `+`.
@@ -118,24 +337,44 @@ fn named(chars: &[char], start: usize) -> Result<(&'static str, usize), String> 
     while chars.get(end).is_some_and(|c| is_name(*c)) {
         end += 1;
     }
-    let mut below = false;
+    let mut read = ONE;
     if chars.get(end) == Some(&'(') {
         let close = closing(chars, end, '(', ')')?;
-        below = chars[end + 1..close - 1] == ['.', '*'];
+        let limit: String = chars[end + 1..close - 1].iter().collect();
+        read = limited(&limit)?;
         end = close;
     }
     Ok(match chars.get(end) {
         // A `?` that starts a query is followed by a name; one that says "may be left out" ends
         // the segment.
-        Some('?') if matches!(chars.get(end + 1), None | Some('/')) => (MAYBE, end + 1),
+        Some('?') if matches!(chars.get(end + 1), None | Some('/')) => {
+            (if read == ONE { MAYBE } else { read }, end + 1)
+        }
         Some('*' | '+') => (REST, end + 1),
-        _ if below => (REST, end),
-        _ => (ONE, end),
+        _ => (read, end),
     })
+}
+
+/// The names of the parts of an address as it was written (`id` in `/orders/:id`).
+pub fn parameters(written: &str) -> Vec<&str> {
+    let mut out = Vec::new();
+    for (at, _) in written.match_indices([':', '{', '[', '<', '$', '*']) {
+        let behind = written[at + 1..].trim_start_matches(['.', '*', '/', ':', '{', '[']);
+        let end = behind.find(|c| !is_name(c)).unwrap_or(behind.len());
+        let name = &behind[..end];
+        if !name.is_empty() && !out.contains(&name) {
+            out.push(name);
+        }
+    }
+    out
 }
 
 fn is_name(c: char) -> bool {
     c.is_ascii_alphanumeric() || c == '_'
+}
+
+fn all_name(text: &str) -> bool {
+    text.chars().all(|c| is_name(c) || c == '-')
 }
 
 /// The place behind the bracket that closes the one at `open`.
@@ -212,6 +451,31 @@ mod tests {
             ("/files/<path:name>", "/files/{*}"),
             ("/files/:rest(.*)", "/files/{*}"),
             ("/files/:rest+", "/files/{*}"),
+            ("/files/:rest(.+)", "/files/{*}"),
+            ("/files/{tail:.*}", "/files/{*}"),
+            ("/files/{path:.+}", "/files/{*}"),
+            ("/files/{**slug}", "/files/{*}"),
+            ("/files/<path..>", "/files/{*}"),
+            ("/files/$", "/files/{*}"),
+            ("/tickets/{id?}", "/tickets/{?}"),
+            ("/tickets/{id:int?}", "/tickets/{?}"),
+            ("/tickets/{page:int=1}", "/tickets/{?}"),
+            ("/tickets/{id=5}", "/tickets/{?}"),
+            ("/tickets/:id(\\d+)?", "/tickets/{?}"),
+            ("/[[lang]]/tickets", "/{?}/tickets"),
+            ("/[[lang=locale]]/tickets", "/{?}/tickets"),
+            ("/tickets[/{id}]", "/tickets/{?}"),
+            ("/tickets{/:id}", "/tickets/{?}"),
+            ("/files{/*rest}", "/files/{*}"),
+            ("/tickets/$id/notes", "/tickets/{}/notes"),
+            ("/tickets/#{ticket.id}/notes", "/tickets/{}/notes"),
+            ("/tickets/{id:int}", "/tickets/{}"),
+            ("/tickets/{id:int:min(1)}", "/tickets/{}"),
+            ("/tickets/{id:[0-9]+}", "/tickets/{}"),
+            ("/tickets/{id:\\d{4}}", "/tickets/{}"),
+            ("/tickets/{id:[^/]+}", "/tickets/{}"),
+            ("/tickets/{order.id}", "/tickets/{}"),
+            ("/tickets/[id=integer]", "/tickets/{}"),
         ] {
             assert_eq!(normal(written).as_deref(), Ok(want), "{written}");
         }
@@ -242,7 +506,19 @@ mod tests {
             ("//api.example.com/x", "holds its base"),
             ("/^\\/api$/", "pattern"),
             ("/(a|b)", "pattern"),
-            ("/users{/:id}", "pattern"),
+            ("/users{/:id/edit}", "pattern"),
+            ("/users{/edit}", "pattern"),
+            ("/users[/{id}[/{tab}]]", "pattern"),
+            ("/users/{id:.*x}", "pattern"),
+            ("/users/{id:\\S+}", "pattern"),
+            ("/users/{id:(a|b/c)}", "pattern"),
+            ("/users/{{id}}", "pattern"),
+            ("/users/<regex('a.b'):id>", "pattern"),
+            ("/users/<%= id %>", "pattern"),
+            ("/api/[controller]", "pattern"),
+            ("/users/:id(.*x)", "pattern"),
+            ("/orders/7:cancel", "pattern"),
+            ("/orders/$/x$", "pattern"),
             ("/a/x-:id?", "pattern"),
             ("/a/${id", "never closed"),
             ("/a/:id(\\d+", "never closed"),
@@ -262,6 +538,19 @@ mod tests {
         for written in ["/a/{}/b", "/a/{?}", "/a/{*}", "/", "/report-{}.pdf"] {
             let once = normal(written).unwrap();
             assert_eq!(normal(&once).as_deref(), Ok(once.as_str()), "{written}");
+        }
+    }
+
+    #[test]
+    fn the_parts_of_an_address_keep_their_names_for_who_asks() {
+        for (written, want) in [
+            ("/:teamId/members/:id?", vec!["teamId", "id"]),
+            ("/{team_id}/x/{path:.*}", vec!["team_id", "path"]),
+            ("/[team]/[[...rest]]", vec!["team", "rest"]),
+            ("/<int:order_id>", vec!["int", "order_id"]),
+            ("/orders", vec![]),
+        ] {
+            assert_eq!(parameters(written), want, "{written}");
         }
     }
 

@@ -2984,6 +2984,22 @@ pub async fn audit_repos_with_llm_controlled(
                     + unrecognized.len()
                     + names_not_text.len()
                     + symlinks.len();
+                // #1776: the same files as a gap in the list of the server's addresses.
+                let mut not_listed = crate::app_server::NotListed::default();
+                if app_server.is_some() {
+                    not_listed.add("too large to read", &skipped_oversize);
+                    not_listed.add("over the limit on the number of files", &skipped_beyond_cap);
+                    not_listed.add("they could not be read as text", &skipped_unreadable);
+                    not_listed.add("a line in them is too long", &skipped_long_line);
+                    not_listed.add("too deeply nested to read", &skipped_too_deep);
+                    not_listed.add("too deeply nested to read", &too_deep_on_disk);
+                    not_listed.add("excluded by agreement", &excluded_by_agreement);
+                    not_listed.add("they say that they are generated", &generated);
+                    not_listed.add("a type the inspection does not read yet", &not_inspected);
+                    not_listed.add("their name cannot be read", &names_not_text);
+                    not_listed.add("links are not followed", &symlinks);
+                    not_listed.count("a submodule that was not fetched", submodules.len());
+                }
                 // #924: every file read for the inspection, the reference files and the long-line
                 // files: what a model can be shown.
                 key_values.record_files(spec, &files);
@@ -4273,10 +4289,11 @@ pub async fn audit_repos_with_llm_controlled(
                     manifest_builder.record_commit(spec, sha);
                 }
                 if let Some(lists) = &mut app_server {
-                    let not_read = files.len().saturating_sub(part.changed.len());
+                    let unchanged = files.len().saturating_sub(part.changed.len());
+                    not_listed.count("unchanged since the last inspection", unchanged);
                     lists.repos.insert(
                         spec.to_string(),
-                        crate::app_server::of_repo(repo_lists, not_read, commit),
+                        crate::app_server::of_repo(repo_lists, &not_listed, commit),
                     );
                 }
 

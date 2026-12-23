@@ -28,6 +28,7 @@ fn mount(address: &str, file: &str, path: &str) -> Entry {
     Entry::Mount(Mount {
         address: Shown::Shown(address.into()),
         file: Shown::Shown(file.into()),
+        on: On::Server,
         place: place(path),
     })
 }
@@ -55,7 +56,7 @@ fn a_router_answers_under_every_prefix_it_is_put_under() {
         route(On::Server, "/health", "server.js"),
         route(On::Router, "/", "orders.js"),
         route(On::Router, "/{}", "orders.js"),
-        mount("/orders", "orders.js", "api.js"),
+        mount_on_router("/orders", "orders.js", "api.js"),
         mount("/api", "api.js", "server.js"),
         mount("/v2", "api.js", "server.js"),
     ]);
@@ -104,8 +105,8 @@ fn a_router_without_a_known_prefix_leaves_a_gap() {
 fn routers_that_name_each_other_end_and_leave_a_gap() {
     let (_, gap) = of(vec![
         route(On::Router, "/{}", "a.js"),
-        mount("/a", "a.js", "b.js"),
-        mount("/b", "b.js", "a.js"),
+        mount_on_router("/a", "a.js", "b.js"),
+        mount_on_router("/b", "b.js", "a.js"),
     ]);
     assert_eq!(gap, Some(NO_PREFIX));
 }
@@ -167,4 +168,67 @@ fn a_repository_that_answers_nothing_is_no_server_unless_its_list_has_a_gap() {
     let all = servers(&repos);
     assert_eq!(all.len(), 1);
     assert_eq!((all[0].repo, all[0].gap), ("acme/api", Some(NO_WHOLE_LIST)));
+}
+
+// ── A list that contradicts itself has a gap ───────────────────────────────────────────────
+
+fn mount_on_router(address: &str, file: &str, path: &str) -> Entry {
+    let mut entry = serde_json::to_value(mount(address, file, path)).unwrap();
+    entry["on"] = serde_json::json!("router");
+    serde_json::from_value(entry).unwrap()
+}
+
+#[test]
+fn an_address_marked_whole_in_a_file_that_is_put_under_a_prefix_leaves_a_gap() {
+    let (_, gap) = of(vec![
+        route(On::Server, "/{}", "orders.js"),
+        mount("/api/orders", "orders.js", "server.js"),
+    ]);
+    assert_eq!(gap, Some(CONTRADICTS));
+    // A server file that also holds a router of its own is no contradiction.
+    let (answers, gap) = of(vec![
+        route(On::Server, "/health", "server.js"),
+        route(On::Router, "/{}", "server.js"),
+        mount("/orders", "server.js", "server.js"),
+    ]);
+    assert_eq!((answers.len(), gap), (2, None));
+}
+
+#[test]
+fn a_router_that_answers_nothing_leaves_a_gap() {
+    let (_, gap) = of(vec![
+        route(On::Server, "/health", "server.js"),
+        mount("/api/orders", "orders.js", "server.js"),
+    ]);
+    assert_eq!(gap, Some(EMPTY_ROUTER));
+}
+
+#[test]
+fn routers_put_on_a_router_nobody_puts_in_place_leave_a_gap() {
+    let (_, gap) = of(vec![
+        route(On::Router, "/{}", "orders.js"),
+        mount_on_router("/orders", "orders.js", "routes/index.js"),
+    ]);
+    assert_eq!(gap, Some(NO_PREFIX));
+    let (answers, gap) = of(vec![
+        route(On::Router, "/{}", "orders.js"),
+        mount_on_router("/orders", "orders.js", "routes/index.js"),
+        mount("/api", "routes/index.js", "server.js"),
+    ]);
+    assert_eq!((answers, gap), (vec!["/api/orders/{}".to_string()], None));
+}
+
+/// A router put on another one of its own file, which a second file puts in place.
+#[test]
+fn a_router_on_a_router_of_the_same_file_answers_under_both_prefixes() {
+    let (answers, gap) = of(vec![
+        route(On::Router, "/{}", "orders.js"),
+        mount_on_router("/lines", "orders.js", "orders.js"),
+        mount("/api/orders", "orders.js", "server.js"),
+    ]);
+    assert_eq!(gap, None);
+    assert!(
+        answers.contains(&"/api/orders/lines/{}".to_string()),
+        "{answers:?}"
+    );
 }

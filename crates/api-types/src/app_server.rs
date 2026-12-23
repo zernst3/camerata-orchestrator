@@ -17,7 +17,7 @@
 //! as an empty list.
 
 mod comparison;
-pub use comparison::{Comparison, Counted, Difference, NotCompared, ServerPlace, What};
+pub use comparison::{Comparison, Difference, NotCompared, ServerPlace, What};
 
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
@@ -118,7 +118,7 @@ impl Default for RepoLists {
 /// How many entries of one kind were thrown out for one reason.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct ThrownOut {
-    /// `call`, `route`, `mount`, or `entry` when the kind cannot be told.
+    /// `call`, `route`, `mount`, `rewrite`, or `entry` when the kind cannot be told.
     pub kind: String,
     pub reason: String,
     pub count: usize,
@@ -141,6 +141,8 @@ pub enum Entry {
     Route(Route),
     /// The server puts a router that stands in another file under a prefix.
     Mount(Mount),
+    /// A setting sends the requests to an address on to another one.
+    Rewrite(Rewrite),
 }
 
 impl Entry {
@@ -150,6 +152,7 @@ impl Entry {
             Entry::Call(_) => "call",
             Entry::Route(_) => "route",
             Entry::Mount(_) => "mount",
+            Entry::Rewrite(_) => "rewrite",
         }
     }
 
@@ -158,6 +161,7 @@ impl Entry {
             Entry::Call(call) => &call.place,
             Entry::Route(route) => &route.place,
             Entry::Mount(mount) => &mount.place,
+            Entry::Rewrite(rewrite) => &rewrite.place,
         }
     }
 }
@@ -252,6 +256,21 @@ pub struct Mount {
     pub address: Shown<String>,
     /// The file the router stands in.
     pub file: Shown<String>,
+    /// What it is put on: the server itself, or a router that another line puts in place.
+    pub on: On,
+    #[serde(flatten)]
+    pub place: Place,
+}
+
+/// A rewrite or a proxy rule: whoever asks for `address` is answered from `to` behind `base`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Rewrite {
+    /// The addresses it takes, written like the address of a [`Route`].
+    pub address: Shown<String>,
+    /// Where it sends them.
+    pub base: Base,
+    /// The address there. A `{}` or `{*}` stands for what stood in `address`.
+    pub to: Shown<String>,
     #[serde(flatten)]
     pub place: Place,
 }

@@ -73,7 +73,7 @@ fn a_call_that_is_left_over_or_differs_keeps_the_rule_from_reading_clean() {
     for (called, words) in [
         (vec!["/a", "/b"], "2 calls could not be compared"),
         (
-            vec!["/a", "/b", "/c", "/nothing"],
+            vec!["/a", "/b", "/c", "/a/nothing"],
             "1 difference between the app and its server is not checked yet",
         ),
     ] {
@@ -93,6 +93,38 @@ fn a_call_that_is_left_over_or_differs_keeps_the_rule_from_reading_clean() {
         );
         assert_eq!(comparison(&r).calls, called.len());
     }
+}
+
+#[test]
+fn names_that_were_not_compared_keep_the_rule_from_reading_clean() {
+    let mut r = report(&["/a", "/b", "/c", "/d"]);
+    let mut lists = serde_json::to_value(r.app_server.take().unwrap()).unwrap();
+    for entry in lists["repos"][WEB]["entries"].as_array_mut().unwrap() {
+        entry["sends"] = json!({ "not_shown": "a helper adds them" });
+        entry["reads"] = json!({ "not_shown": "a helper reads them" });
+    }
+    r.app_server = Some(serde_json::from_value(lists).unwrap());
+    compare_in_scan(&mut r);
+    let CellState::NotReviewed { reason } = state(&r, WEB) else {
+        panic!("it reads clean");
+    };
+    assert_eq!(reason, "4 calls have names that could not all be compared");
+    assert_eq!(state(&r, API), CellState::Clean);
+}
+
+#[test]
+fn a_repository_without_lists_has_a_gap() {
+    let mut r = report(&["/a", "/b", "/c", "/a/nothing"]);
+    r.app_server.as_mut().unwrap().repos.insert(
+        "acme/other".to_string(),
+        serde_json::from_value(json!({ "format": 1, "entries": [] })).unwrap(),
+    );
+    r.repos.push("acme/jobs".to_string());
+    compare_in_scan(&mut r);
+    assert!(
+        comparison(&r).differences.is_empty(),
+        "the address may stand there"
+    );
 }
 
 #[test]
@@ -117,7 +149,7 @@ fn a_gap_and_a_list_that_cannot_be_read_stay_open_on_their_own_repository() {
 
 #[test]
 fn an_inspection_with_a_missing_part_is_not_compared() {
-    let mut r = report(&["/a", "/b", "/c", "/nothing"]);
+    let mut r = report(&["/a", "/b", "/c", "/a/nothing"]);
     r.failed_passes.push(crate::ai_audit::FailedPass {
         repo: API.to_string(),
         pass: "agent finder, part 1 of 1".to_string(),

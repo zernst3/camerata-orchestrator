@@ -13,19 +13,23 @@ pub mod address;
 pub mod entries;
 mod fields;
 mod fit;
+mod not_listed;
 pub mod pair;
+mod rewrites;
 mod servers;
 pub mod stage;
 mod target;
 
+pub(crate) use not_listed::NotListed;
+
 use camerata_api_types::app_server::{Gap, RepoLists, Saved};
 
 /// The block an inspection saves for one repository. `lists` is `None` when its review did not
-/// run to an end; `not_read` files kept their findings from an earlier inspection and were not
-/// listed again.
+/// run to an end. `not_listed` are the files no agent listed: each may hold an address the server
+/// answers.
 pub(crate) fn of_repo(
     lists: Option<RepoLists>,
-    not_read: usize,
+    not_listed: &NotListed,
     commit: Option<&str>,
 ) -> Saved<RepoLists> {
     let whole = |reason: String| Gap {
@@ -36,10 +40,12 @@ pub(crate) fn of_repo(
         gaps: vec![whole("it was not reviewed".to_string())],
         ..RepoLists::default()
     });
-    if not_read > 0 {
-        lists.gaps.push(whole(format!(
-            "{not_read} unchanged files were not listed in this inspection"
-        )));
+    for (files, why) in not_listed.reasons() {
+        let files = match files {
+            1 => "1 file was".to_string(),
+            n => format!("{n} files were"),
+        };
+        lists.gaps.push(whole(format!("{files} not listed: {why}")));
     }
     lists.commit = commit.map(str::to_string);
     Saved::Read(lists)

@@ -304,5 +304,5 @@ fn every_example_of_the_lists_is_read_as_written() {
         let entry: camerata_api_types::app_server::Entry = serde_json::from_str(&json).unwrap();
         kinds.push(entry.kind());
     }
-    assert_eq!(kinds, ["call", "route", "mount"]);
+    assert_eq!(kinds, ["call", "route", "mount", "rewrite"]);
 }

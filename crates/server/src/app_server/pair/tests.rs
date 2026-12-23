@@ -176,7 +176,11 @@ fn calls_that_fit_no_server_show_none() {
 
 #[test]
 fn the_calls_that_fit_must_outnumber_the_others() {
-    let wrong = |n: usize| (0..n).map(|i| call("GET", &format!("/v1/{i}"))).collect();
+    let wrong = |n: usize| {
+        (0..n)
+            .map(|i| call("GET", &format!("/api/x{i}/a")))
+            .collect()
+    };
     // For a call that fits, three others fit and three do not.
     let out = shop_with(wrong(3));
     assert_eq!(why(&out), [reasons::CALLS_DO_NOT_SHOW_IT; 4]);
@@ -352,7 +356,8 @@ fn an_address_that_takes_every_method_and_the_browsers_own_methods_are_never_wro
     }
     let out = compared(&[("acme/web", calls), ("acme/api", routes)]);
     assert_eq!(found(&out), []);
-    assert_eq!(out.compared, 7);
+    assert_eq!(out.compared, 6);
+    assert_eq!(why(&out), [reasons::ANSWERED_BY_ITSELF]);
 }
 
 #[test]
@@ -373,5 +378,293 @@ fn a_name_the_server_needs_and_the_app_leaves_out_is_named() {
     assert_eq!(found(&out), [(What::NotSent, "/api/invites")]);
     assert_eq!(out.differences[0].names, ["role"]);
     assert_eq!(out.fields_compared, 4, "the server may need more");
-    assert_eq!(out.fields_not_compared[0].count, 1);
+    assert_eq!(out.fields_not_compared.len(), 1);
+}
+
+// ── Nothing is lost and nothing is missing without proof ───────────────────────────────────
+
+fn own(method: &str, address: &str) -> Value {
+    with(call(method, address), "base", json!("same_origin"))
+}
+
+fn at_host(address: &str) -> Value {
+    with(
+        call("GET", address),
+        "base",
+        json!({ "host": "https://api.acme.example.com" }),
+    )
+}
+
+fn rewrite(address: Value, base: Value, to: Value) -> Value {
+    json!({
+        "kind": "rewrite", "address": address, "base": base, "to": to,
+        "path": "vite.config.ts", "line": 1, "end_line": 1,
+    })
+}
+
+#[test]
+fn a_method_only_a_longer_address_takes_never_ends_as_compared() {
+    let entries = vec![
+        route("GET", "/api/members/{}"),
+        route("DELETE", "/api/members/{}/roles/{}"),
+        own("DELETE", "/api/members/{}"),
+    ];
+    let out = compared(&[("acme/shop", entries)]);
+    assert_eq!((out.compared, found(&out)), (0, vec![]));
+    assert_eq!(why(&out), [reasons::PARTLY_AT_RUN_TIME]);
+
+    let entries = vec![
+        route("GET", "/api/members"),
+        own("OPTIONS", "/api/members"),
+        own("HEAD", "/api/members"),
+    ];
+    let out = compared(&[("acme/shop", entries)]);
+    assert_eq!(why(&out), [reasons::ANSWERED_BY_ITSELF]);
+    assert_eq!(out.compared, 1, "a GET address answers HEAD");
+}
+
+#[test]
+fn an_address_in_a_part_the_server_does_not_own_is_not_missing() {
+    for (address, reason) in [
+        ("/data/countries.json", reasons::NAMES_A_FILE),
+        ("/api/export-{}.csv", reasons::NAMES_A_FILE),
+        ("/backend/invoices", reasons::NOT_ITS_PART),
+        ("/{}/invoices", reasons::NOT_ITS_PART),
+    ] {
+        let out = compared(&[(
+            "acme/shop",
+            vec![route("GET", "/api/orders"), own("GET", address)],
+        )]);
+        assert_eq!(found(&out), [], "{address}");
+        assert_eq!(why(&out), [reason], "{address}");
+    }
+    // A version is no file ending.
+    let out = compared(&[(
+        "acme/shop",
+        vec![route("GET", "/api/orders"), own("GET", "/api/v1.2")],
+    )]);
+    assert_eq!(found(&out), [(What::MissingAddress, "/api/v1.2")]);
+}
+
+#[test]
+fn files_beside_the_app_do_not_stop_the_comparison() {
+    let mut entries = vec![route("GET", "/api/orders"), own("GET", "/api/orders")];
+    entries.extend((0..4).map(|n| own("GET", &format!("/data/{n}.json"))));
+    let out = compared(&[("acme/shop", entries)]);
+    assert_eq!(out.compared, 1);
+    assert_eq!(why(&out), [reasons::NAMES_A_FILE; 4]);
+}
+
+#[test]
+fn a_rewrite_says_where_a_call_goes() {
+    // Handed on as it is: the calls show which server answers, as for a setting.
+    let web = |to: &str, last: &str| {
+        let mut entries = vec![rewrite(
+            json!("/backend/{*}"),
+            json!({ "host": "http://localhost:4000" }),
+            json!(to),
+        )];
+        entries.extend(
+            ["/orders", "/orders/{}", "/customers", "/invoices", last]
+                .map(|a| own("GET", &format!("/backend{a}"))),
+        );
+        compared(&[("acme/web", entries), ("acme/api", shop().1)])
+    };
+    let out = web("/api/{*}", "/nothing");
+    assert_eq!(found(&out), [(What::MissingAddress, "/backend/nothing")]);
+    assert_eq!(out.compared, 5);
+    assert_eq!(out.differences[0].worked_out_from, Some(4));
+    // It leads outside, or nobody can say where.
+    for (base, to, outside, reason) in [
+        (
+            json!({ "host": "https://api.example.com" }),
+            json!("/{*}"),
+            1,
+            None,
+        ),
+        (
+            json!({ "not_shown": "read from a file" }),
+            json!("/{*}"),
+            0,
+            Some(reasons::BASE_AT_RUN_TIME),
+        ),
+        (
+            json!({ "setting": "API_URL" }),
+            json!({ "not_shown": "a function writes it" }),
+            0,
+            Some(reasons::REWRITTEN),
+        ),
+    ] {
+        let web = vec![
+            rewrite(json!("/backend/{*}"), base, to),
+            own("GET", "/backend/orders"),
+        ];
+        let out = compared(&[("acme/web", web), ("acme/api", shop().1)]);
+        assert_eq!(out.outside, outside);
+        assert_eq!(why(&out), Vec::from_iter(reason));
+    }
+}
+
+#[test]
+fn a_rewrite_nobody_can_follow_leaves_no_address_missing() {
+    let hidden = json!({ "not_shown": "a plugin adds them" });
+    // Beside the app's own server: what is found is compared, what is not is left open.
+    let shop_entries = vec![
+        route("GET", "/api/orders"),
+        own("GET", "/api/orders"),
+        own("GET", "/api/nothing"),
+        rewrite(hidden.clone(), json!("same_origin"), hidden),
+    ];
+    let out = compared(&[("acme/shop", shop_entries)]);
+    assert_eq!((out.compared, found(&out)), (1, vec![]));
+    assert_eq!(why(&out), [servers::RUN_TIME]);
+    // On the server: an address it hands on is not missing there.
+    let (calls, mut routes) = shop();
+    let mut calls = calls;
+    calls.push(call("GET", "/api/billing/plans"));
+    routes.push(rewrite(
+        json!("/api/billing/{*}"),
+        json!({ "setting": "BILLING_URL" }),
+        json!("/{*}"),
+    ));
+    let out = compared(&[("acme/web", calls), ("acme/api", routes)]);
+    assert_eq!(found(&out), []);
+    assert_eq!(why(&out), [reasons::REWRITTEN]);
+}
+
+#[test]
+fn an_address_that_fits_under_another_beginning_is_not_missing() {
+    // A helper adds /api to most calls, and one is written with it.
+    let calls = ["/orders", "/customers", "/invoices", "/api/orders"]
+        .map(|a| call("GET", a))
+        .to_vec();
+    let out = compared(&[("acme/web", calls), ("acme/api", shop().1)]);
+    assert_eq!(found(&out), []);
+    assert_eq!(why(&out), [reasons::OTHER_PREFIX]);
+    // The app's own server, where the helper's /api was left out.
+    let mut entries = shop().1;
+    entries.push(own("GET", "/customers"));
+    let out = compared(&[("acme/shop", entries)]);
+    assert_eq!(found(&out), []);
+}
+
+#[test]
+fn a_gap_anywhere_leaves_no_address_missing_and_no_method_wrong() {
+    let (mut calls, routes) = shop();
+    calls.push(call("GET", "/api/nothing"));
+    calls.push(call("DELETE", "/api/orders"));
+    let repos = [
+        ("acme/web", calls),
+        ("acme/api", routes),
+        ("acme/jobs", vec![]),
+    ];
+    let out = compared_with_gaps(&repos, &["acme/jobs"]);
+    assert_eq!(found(&out), []);
+    assert_eq!(why(&out), [reasons::GAP_ELSEWHERE; 2]);
+    assert_eq!(found(&compared(&repos)).len(), 2);
+}
+
+#[test]
+fn a_method_another_server_takes_is_not_wrong() {
+    let entries = vec![route("GET", "/api/orders"), own("DELETE", "/api/orders")];
+    let other = |method| vec![route(method, "/api/orders")];
+    let out = compared(&[
+        ("acme/shop", entries.clone()),
+        ("acme/api", other("DELETE")),
+    ]);
+    assert_eq!(found(&out), []);
+    assert_eq!(why(&out), [reasons::AT_ANOTHER_SERVER]);
+    let out = compared(&[("acme/shop", entries), ("acme/api", other("GET"))]);
+    assert_eq!(found(&out), [(What::WrongMethod, "/api/orders")]);
+}
+
+#[test]
+fn a_part_that_may_be_left_out_may_be_left_out_in_the_middle() {
+    let entries = vec![
+        route("GET", "/api/members/export"),
+        own("GET", "/api/members/{?}/export"),
+    ];
+    let out = compared(&[("acme/shop", entries)]);
+    assert_eq!((out.compared, found(&out)), (1, vec![]));
+}
+
+#[test]
+fn a_hole_at_the_start_may_be_empty_behind_a_beginning_too() {
+    let mut calls = ["/orders", "/orders/{}", "/customers", "/invoices"]
+        .map(|a| call("GET", a))
+        .to_vec();
+    calls.push(call("GET", "/{}/orders"));
+    let out = compared(&[("acme/web", calls), ("acme/api", shop().1)]);
+    assert_eq!(found(&out), []);
+    assert_eq!(why(&out), [reasons::PARTLY_AT_RUN_TIME]);
+}
+
+#[test]
+fn the_word_api_alone_proves_no_server() {
+    // Four different calls fit only because the server's address may begin with any word.
+    let calls = ["/api/a", "/api/b", "/api/c", "/api/d", "/api/e/f"]
+        .map(|a| call("GET", a))
+        .to_vec();
+    let routes = vec![route("GET", "/api/{}"), route("GET", "/api/v1/{}/x")];
+    let out = compared(&[("acme/web", calls), ("acme/api", routes)]);
+    assert_eq!(found(&out), []);
+    assert_eq!(why(&out), [reasons::CALLS_DO_NOT_SHOW_IT; 5]);
+}
+
+#[test]
+fn fields_are_not_compared_with_a_parameter_that_may_hide_an_unlisted_address() {
+    let (mut calls, routes) = shop();
+    calls.push(with(
+        call("GET", "/api/orders/summary"),
+        "reads",
+        json!({ "names": ["total"], "all": true }),
+    ));
+    let repos = [("acme/web", calls), ("acme/api", routes)];
+    let whole = compared(&repos);
+    assert_eq!(found(&whole), [(What::NotGiven, "/api/orders/summary")]);
+    let out = compared_with_gaps(&repos, &["acme/api"]);
+    assert_eq!(found(&out), []);
+    assert_eq!(out.fields_not_compared.len(), 1);
+    assert_eq!(out.fields_not_compared[0].reason, servers::NO_WHOLE_LIST);
+}
+
+#[test]
+fn a_full_address_of_an_inspected_server_is_inside() {
+    let calls = |list: &[&str]| list.iter().map(|a| at_host(a)).collect::<Vec<_>>();
+    let all = calls(&[
+        "/api/orders",
+        "/api/orders/{}",
+        "/api/customers",
+        "/api/invoices",
+        "/api/nothing",
+    ]);
+    let out = compared(&[("acme/web", all), ("acme/api", shop().1)]);
+    assert_eq!((out.outside, out.compared), (0, 5));
+    assert_eq!(found(&out), [(What::MissingAddress, "/api/nothing")]);
+    assert_eq!(out.differences[0].worked_out_from, Some(4));
+    // Too few to say so: they are not silently outside.
+    let two = calls(&["/api/orders", "/api/customers"]);
+    let out = compared(&[("acme/web", two), ("acme/api", shop().1)]);
+    assert_eq!(out.outside, 0);
+    assert_eq!(why(&out), [reasons::HOST_UNCLEAR; 2]);
+    // None fits: another company's.
+    let away = calls(&["/v1/rates", "/v1/charges", "/v1/refunds", "/v1/payouts"]);
+    let out = compared(&[("acme/web", away), ("acme/api", shop().1)]);
+    assert_eq!(out.outside, 4);
+}
+
+#[test]
+fn names_that_could_not_be_compared_are_listed_with_their_call() {
+    let hidden = json!({ "not_shown": "a helper reads it" });
+    let vague = with(
+        with(call("GET", "/api/orders"), "sends", hidden.clone()),
+        "reads",
+        hidden,
+    );
+    let out = shop_with(vec![vague]);
+    assert_eq!((out.compared, out.fields_compared), (5, 4));
+    let [left] = &out.fields_not_compared[..] else {
+        panic!("{:?}", out.fields_not_compared)
+    };
+    assert_eq!((left.repo.as_str(), left.place.line), ("acme/web", 5));
 }

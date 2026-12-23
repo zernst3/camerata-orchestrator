@@ -2,6 +2,8 @@
 //! before the stages that read all rows. It spends nothing and adds no row. What it could not
 //! settle stays on the rule's record, so the rule never reads as clean.
 
+use std::collections::BTreeSet;
+
 use camerata_api_types::app_server::{AppServer, Comparison, RepoLists, Saved};
 
 use super::entries::OTHER_PART;
@@ -20,6 +22,11 @@ pub const RULE: &str = "ARCH-APP-SERVER-AGREE-1";
 pub fn compare_in_scan(report: &mut ScanReport) -> Option<String> {
     let refusal = report.cross_repo_stage_refusal();
     let lists = report.app_server.as_mut()?;
+    // A repository that gave nothing at all may hold the server a call goes to.
+    for repo in &report.repos {
+        let nothing = || super::of_repo(None, &super::NotListed::default(), None);
+        lists.repos.entry(repo.clone()).or_insert_with(nothing);
+    }
     lists.comparison = match refusal {
         Some(_) => None,
         None => Some(Saved::Read(pair::compare(&lists.repos))),
@@ -69,6 +76,17 @@ fn left_open(
                 "call could not be compared with the server",
                 "calls could not be compared with the server",
             );
+            // Two calls on one line are one place.
+            let names: BTreeSet<_> = done
+                .fields_not_compared
+                .iter()
+                .filter(|n| n.repo == repo)
+                .collect();
+            say(
+                names.len(),
+                "call has names that could not all be compared",
+                "calls have names that could not all be compared",
+            );
             say(
                 done.differences.iter().filter(|d| d.repo == repo).count(),
                 "difference between the app and its server is not checked yet",
@@ -87,12 +105,13 @@ fn summary(lists: &AppServer, done: &Comparison) -> String {
         .map(|saved| saved.read().map_or(1, |l| l.gaps.len()))
         .sum();
     format!(
-        "App and server: {} calls listed, {} compared, {} outside the app, {} not compared; {} \
-         differences found, not reported as problems yet; {gaps} parts without a whole list.",
+        "App and server: {} calls listed, {} compared, {} outside the app, {} not compared; the \
+         names of {} were not all compared; {} differences found, not reported as problems yet; {gaps} parts without a whole list.",
         done.calls,
         done.compared,
         done.outside,
         done.not_compared.len(),
+        done.fields_not_compared.len(),
         done.differences.len(),
     )
 }

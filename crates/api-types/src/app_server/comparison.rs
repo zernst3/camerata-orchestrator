@@ -19,9 +19,8 @@ pub struct Comparison {
     pub not_compared: Vec<NotCompared>,
     /// The compared calls whose names were all compared too.
     pub fields_compared: usize,
-    /// Why names were left out, and at how many compared calls. A call counts once for each
-    /// reason.
-    pub fields_not_compared: Vec<Counted>,
+    /// The compared calls with names that could not be compared, each once with its reasons.
+    pub fields_not_compared: Vec<NotCompared>,
     /// Where the two sides differ. Each is checked by the reviewer before it is a problem.
     pub differences: Vec<Difference>,
 }
@@ -41,7 +40,7 @@ impl Default for Comparison {
     }
 }
 
-/// A call that could not be compared.
+/// A call that could not be compared, or not all of its names.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct NotCompared {
     pub repo: String,
@@ -49,13 +48,6 @@ pub struct NotCompared {
     pub place: Place,
     /// In plain words.
     pub reason: String,
-}
-
-/// How often a reason came up.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
-pub struct Counted {
-    pub reason: String,
-    pub count: usize,
 }
 
 /// One place where the app and its server do not agree. The first ones count most.

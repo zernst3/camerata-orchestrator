@@ -9,12 +9,13 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use camerata_api_types::app_server::{
-    Base, Call, Comparison, Counted, Difference, Entry, NotCompared, RepoLists, Saved, ServerPlace,
+    Base, Call, Comparison, Difference, Entry, NotCompared, RepoLists, Rewrite, Saved, ServerPlace,
     What,
 };
 
 use super::fields;
-use super::fit::{fits, most_exact, shows_it_means, Hole, Parts};
+use super::fit::{fits, meets_a_parameter, most_exact, shows_it_means, Hole, Parts};
+use super::rewrites::{self, lead, Leads, Rule};
 use super::servers::{servers, Answer, Server};
 use super::target::{targets, Target};
 
@@ -46,19 +47,88 @@ pub mod reasons {
     pub const AT_ANOTHER_SERVER: &str =
         "another server in the inspected code has this address and the code does not show that \
          the app reaches it";
+    pub const NAMES_A_FILE: &str = "the address names a file, which something else may serve";
+    pub const NOT_ITS_PART: &str =
+        "no address of the server starts the same way, so something else may answer it";
+    pub const REWRITTEN: &str =
+        "a rewrite or proxy rule stands in between and the code does not show where it leads";
+    pub const OTHER_PREFIX: &str =
+        "the address fits the server only with another beginning than the other calls have";
+    pub const HOST_UNCLEAR: &str =
+        "some calls to this host fit a server in the inspected code, and too few to say that it is \
+         the one";
+    pub const ANSWERED_BY_ITSELF: &str =
+        "servers answer this method by themselves, and the code does not show how";
+    pub const GAP_ELSEWHERE: &str =
+        "part of another repository gave no whole list of its addresses, and the address may stand \
+         there";
     pub const CATCH_ALL: &str = "an address of the server that answers everything below it fits";
     pub const SEVERAL_FIT: &str = "more than one address of the server fits";
     pub const PARTLY_AT_RUN_TIME: &str =
         "which address of the server it is depends on a part the code does not show";
 }
 
-/// One call with where it stands.
+/// One call with where it stands and where it goes.
 #[derive(Debug, Clone)]
 pub struct Asked<'a> {
     pub repo: &'a str,
     pub call: &'a Call,
-    /// Empty when the address is not shown.
+    /// Where it is sent: its own base, or the one a rewrite of its repository leads to.
+    pub base: &'a Base,
+    /// The address there. Empty when the address is not shown.
     pub parts: Parts,
+    /// The rule that sent it on.
+    pub through: Option<&'a Rewrite>,
+    /// Where a rule would send it that its own server answers itself. It helps to show which
+    /// server is there.
+    pub also: Option<(&'a Base, Parts)>,
+    /// A rule takes it and does not show where it leads.
+    pub lost: bool,
+    /// A rule nobody can read may take it.
+    pub may_be_sent_on: bool,
+}
+
+impl<'a> Asked<'a> {
+    /// `call` after the `rules` of its repository, of which `whole` says whether all can be read.
+    /// `own` is the repository's own server.
+    fn of(
+        repo: &'a str,
+        call: &'a Call,
+        own: Option<&Server<'_>>,
+        rules: &[Rule<'a>],
+        whole: bool,
+    ) -> Self {
+        let mut asked = Asked {
+            repo,
+            call,
+            base: &call.base,
+            parts: Parts::of(call.address.get().map_or("", String::as_str)),
+            through: None,
+            also: None,
+            lost: false,
+            may_be_sent_on: false,
+        };
+        if call.base != Base::SameOrigin || call.address.get().is_none() {
+            return asked;
+        }
+        asked.may_be_sent_on = !whole;
+        let answered = own.is_some_and(|server| server.knows(&asked.parts));
+        match lead(rules, &asked.parts) {
+            Leads::Nowhere => {}
+            Leads::NotShown => asked.lost = !answered,
+            Leads::To { address, base, .. } if answered => asked.also = Some((base, address)),
+            Leads::To {
+                address,
+                base,
+                rule,
+            } => {
+                asked.base = base;
+                asked.parts = address;
+                asked.through = Some(rule);
+            }
+        }
+        asked
+    }
 }
 
 /// How a call ended.
@@ -71,20 +141,16 @@ enum Ended {
 /// Compare the lists of every repository.
 pub fn compare(repos: &BTreeMap<String, Saved<RepoLists>>) -> Comparison {
     let servers = servers(repos);
-    let calls: Vec<Asked<'_>> = repos
-        .iter()
-        .filter_map(|(repo, saved)| Some((repo, saved.read()?)))
-        .flat_map(|(repo, lists)| {
-            lists.entries.iter().filter_map(move |entry| match entry {
-                Entry::Call(call) => Some(Asked {
-                    repo,
-                    call,
-                    parts: Parts::of(call.address.get().map_or("", String::as_str)),
-                }),
-                _ => None,
-            })
-        })
-        .collect();
+    let mut calls: Vec<Asked<'_>> = Vec::new();
+    for (repo, saved) in repos {
+        let Some(lists) = saved.read() else { continue };
+        let own = servers.iter().find(|s| s.repo == repo);
+        let (rules, whole) = rewrites::rules(lists);
+        calls.extend(lists.entries.iter().filter_map(|entry| match entry {
+            Entry::Call(call) => Some(Asked::of(repo, call, own, &rules, whole)),
+            _ => None,
+        }));
+    }
     let targets = targets(&calls, &servers);
     let stopped = stopped_bases(&calls, &servers, &targets);
 
@@ -92,12 +158,11 @@ pub fn compare(repos: &BTreeMap<String, Saved<RepoLists>>) -> Comparison {
         calls: calls.len(),
         ..Comparison::default()
     };
-    let mut left_out: BTreeMap<&'static str, usize> = BTreeMap::new();
     for (asked, target) in calls.iter().zip(&targets) {
         let ended = match target {
             Target::Outside => Ended::Outside,
             Target::NotKnown(reason) => Ended::NotCompared(reason),
-            Target::Server { .. } if stopped.contains(&(asked.repo, &asked.call.base)) => {
+            Target::Server { .. } if stopped.contains(&(asked.repo, asked.base)) => {
                 Ended::NotCompared(reasons::MOST_FIND_NOTHING)
             }
             Target::Server {
@@ -110,32 +175,33 @@ pub fn compare(repos: &BTreeMap<String, Saved<RepoLists>>) -> Comparison {
                 server: &servers[*server],
                 worked_out_from: *worked_out_from,
             }
-            .compare(prefixes, &mut out, &mut left_out),
+            .compare(prefixes, &mut out),
         };
         match ended {
             Ended::Compared => out.compared += 1,
             Ended::Outside => out.outside += 1,
-            Ended::NotCompared(reason) => out.not_compared.push(NotCompared {
-                repo: asked.repo.to_string(),
-                place: asked.call.place.clone(),
-                reason: reason.to_string(),
-            }),
+            Ended::NotCompared(reason) => out.not_compared.push(asked.left(reason.to_string())),
         }
     }
-    out.fields_not_compared = left_out
-        .into_iter()
-        .map(|(reason, count)| Counted {
-            reason: reason.to_string(),
-            count,
-        })
-        .collect();
     out.differences
         .sort_by(|a, b| (a.what, &a.repo, &a.place).cmp(&(b.what, &b.repo, &b.place)));
     out
 }
 
+impl Asked<'_> {
+    /// This call as one that is left over, for a reason.
+    fn left(&self, reason: String) -> NotCompared {
+        NotCompared {
+            repo: self.repo.to_string(),
+            place: self.call.place.clone(),
+            reason,
+        }
+    }
+}
+
 /// The bases on which more than half of at least [`STOP_FROM`] calls find no address. None of the
-/// calls there is believed, the ones that fit neither: the app is likely pointed elsewhere.
+/// calls there is believed, the ones that fit neither: the app is likely pointed elsewhere. A
+/// file, and an address the server hands on, say nothing about that.
 fn stopped_bases<'a>(
     calls: &[Asked<'a>],
     servers: &[Server<'_>],
@@ -143,14 +209,24 @@ fn stopped_bases<'a>(
 ) -> BTreeSet<(&'a str, &'a Base)> {
     let mut counts: BTreeMap<(&str, &Base), (usize, usize)> = BTreeMap::new();
     for (asked, target) in calls.iter().zip(targets) {
-        if let Target::Server {
+        let Target::Server {
             server, prefixes, ..
         } = target
-        {
-            let found = prefixes
-                .iter()
-                .any(|p| servers[*server].finds(&asked.parts.below(p)));
-            let (all, missing) = counts.entry((asked.repo, &asked.call.base)).or_default();
+        else {
+            continue;
+        };
+        let server = &servers[*server];
+        let through = asked.through.map(|rule| &rule.place);
+        let wholes: Vec<Parts> = prefixes.iter().map(|p| asked.parts.below(p)).collect();
+        let found =
+            wholes.iter().any(|w| server.finds(w)) || server.knows_behind_a_prefix(&asked.parts);
+        let handed_on = wholes.iter().any(|w| server.hands_on(w, through));
+        if !found && (asked.parts.names_a_file() || handed_on) {
+            continue;
+        }
+        let also = asked.also.as_ref().map(|(base, _)| *base);
+        for base in [Some(asked.base), also].into_iter().flatten() {
+            let (all, missing) = counts.entry((asked.repo, base)).or_default();
             *all += 1;
             *missing += usize::from(!found);
         }
@@ -171,12 +247,7 @@ struct Pair<'a> {
 }
 
 impl Pair<'_> {
-    fn compare(
-        &self,
-        prefixes: &[Parts],
-        out: &mut Comparison,
-        left_out: &mut BTreeMap<&'static str, usize>,
-    ) -> Ended {
+    fn compare(&self, prefixes: &[Parts], out: &mut Comparison) -> Ended {
         let mut wholes = prefixes.iter().map(|p| self.asked.parts.below(p));
         let Some(whole) = wholes.find(|w| self.server.finds(w)) else {
             return self.missing(prefixes, out);
@@ -184,85 +255,160 @@ impl Pair<'_> {
         let Some(method) = self.asked.call.method.get() else {
             return Ended::NotCompared(reasons::METHOD_AT_RUN_TIME);
         };
-        let takes = |a: &Answer<'_>| answers_method(a, method);
-        let fitting = |hole| {
-            let whole = &whole;
-            self.server
-                .answers
-                .iter()
-                .filter(move |a| fits(whole, &a.parts, hole))
-        };
-        let exact: Vec<&Answer<'_>> = fitting(Hole::OneValue).collect();
+        let exact: Vec<&Answer<'_>> = self
+            .server
+            .answers
+            .iter()
+            .filter(|a| fits(&whole, &a.parts, Hole::OneValue))
+            .collect();
         if exact.is_empty() {
             return Ended::NotCompared(reasons::PARTLY_AT_RUN_TIME);
         }
-        // Browsers and frameworks answer these two by themselves.
-        let never_reported = matches!(method.as_str(), "HEAD" | "OPTIONS");
-        if !never_reported && !fitting(Hole::Anything).any(takes) {
-            if fitting(Hole::Anything).any(|a| a.parts.is_catch_all()) {
-                return Ended::NotCompared(reasons::CATCH_ALL);
-            }
-            if let Some(gap) = self.server.gap {
-                return Ended::NotCompared(gap);
-            }
-            let meant: Vec<&Answer<'_>> = exact
-                .into_iter()
-                .filter(|a| shows_it_means(&whole, &a.parts))
-                .collect();
-            let Some(first) = meant.first() else {
-                return Ended::NotCompared(reasons::PARTLY_AT_RUN_TIME);
-            };
-            let methods: BTreeSet<&String> =
-                meant.iter().filter_map(|a| a.route.method.get()).collect();
-            out.differences.push(self.difference(
-                What::WrongMethod,
-                Some(first),
-                methods.into_iter().cloned().collect(),
-            ));
-            return Ended::Compared;
+        let answering: Vec<(Parts, &Answer<'_>)> = exact
+            .iter()
+            .filter(|a| answers_method(a, method))
+            .map(|a| (a.parts.clone(), *a))
+            .collect();
+        if answering.is_empty() {
+            return self.other_method(&whole, method, &exact, out);
         }
 
-        let answering: Vec<(Parts, &Answer<'_>)> = exact
-            .into_iter()
-            .filter(|a| takes(a))
-            .map(|a| (a.parts.clone(), a))
-            .collect();
-        let mut leave_out = |why| *left_out.entry(why).or_default() += 1;
+        // `/{}/orders` fits `/orders/{}`, and nothing says that it is that one.
+        if !answering.iter().any(|(own, _)| shows_it_means(&whole, own)) {
+            return Ended::NotCompared(reasons::PARTLY_AT_RUN_TIME);
+        }
+
+        let mut left_out: Vec<&'static str> = Vec::new();
         match most_exact(&whole, &answering) {
-            None if answering.is_empty() => leave_out(reasons::PARTLY_AT_RUN_TIME),
-            None => leave_out(reasons::SEVERAL_FIT),
-            Some(answer) if answer.parts.is_catch_all() => leave_out(reasons::CATCH_ALL),
+            None => left_out.push(reasons::SEVERAL_FIT),
+            Some(answer) if answer.parts.is_catch_all() => left_out.push(reasons::CATCH_ALL),
             Some(answer) => {
-                let names = fields::compare(self.asked.call, answer.route);
-                if names.left_out.is_empty() {
-                    out.fields_compared += 1;
-                }
-                names.left_out.into_iter().for_each(leave_out);
-                for (what, names) in names.lacking {
-                    out.differences
-                        .push(self.difference(what, Some(answer), names));
+                // The address the call means may be one the list does not hold.
+                match self.server.gap {
+                    Some(gap) if meets_a_parameter(&whole, &answer.parts) => left_out.push(gap),
+                    _ => {
+                        let names = fields::compare(self.asked.call, answer.route);
+                        left_out = names.left_out;
+                        for (what, names) in names.lacking {
+                            out.differences
+                                .push(self.difference(what, Some(answer), names));
+                        }
+                    }
                 }
             }
+        }
+        if left_out.is_empty() {
+            out.fields_compared += 1;
+        } else {
+            out.fields_not_compared
+                .push(self.asked.left(left_out.join("; ")));
         }
         Ended::Compared
     }
 
-    fn missing(&self, prefixes: &[Parts], out: &mut Comparison) -> Ended {
+    /// The server has the address, and none of the `exact` ones takes the method.
+    fn other_method(
+        &self,
+        whole: &Parts,
+        method: &str,
+        exact: &[&Answer<'_>],
+        out: &mut Comparison,
+    ) -> Ended {
+        if matches!(method, "HEAD" | "OPTIONS") {
+            return Ended::NotCompared(reasons::ANSWERED_BY_ITSELF);
+        }
+        let mut may_mean = self
+            .server
+            .answers
+            .iter()
+            .filter(|a| fits(whole, &a.parts, Hole::Anything));
+        if may_mean.any(|a| answers_method(a, method)) {
+            return Ended::NotCompared(reasons::PARTLY_AT_RUN_TIME);
+        }
+        if exact.iter().any(|a| a.parts.is_catch_all()) {
+            return Ended::NotCompared(reasons::CATCH_ALL);
+        }
+        if let Some(why) = self
+            .may_be_answered_elsewhere(std::slice::from_ref(whole), |a| answers_method(a, method))
+        {
+            return Ended::NotCompared(why);
+        }
+        let meant: Vec<&Answer<'_>> = exact
+            .iter()
+            .filter(|a| shows_it_means(whole, &a.parts))
+            .copied()
+            .collect();
+        let Some(first) = meant.first() else {
+            return Ended::NotCompared(reasons::PARTLY_AT_RUN_TIME);
+        };
+        let methods: BTreeSet<&String> =
+            meant.iter().filter_map(|a| a.route.method.get()).collect();
+        out.differences.push(self.difference(
+            What::WrongMethod,
+            Some(first),
+            methods.into_iter().cloned().collect(),
+        ));
+        Ended::Compared
+    }
+
+    /// Why something the lists do not show may answer the call, for an address that seems missing
+    /// or a method that seems wrong. `takes` says which address of another server would do.
+    fn may_be_answered_elsewhere(
+        &self,
+        wholes: &[Parts],
+        takes: impl Fn(&Answer<'_>) -> bool,
+    ) -> Option<&'static str> {
         if let Some(gap) = self.server.gap {
-            return Ended::NotCompared(gap);
+            return Some(gap);
         }
-        let elsewhere = self.servers.iter().any(|other| {
-            other.repo != self.server.repo
-                && other.answers.iter().any(|a| {
-                    a.parts.shows_a_word() && fits(&self.asked.parts, &a.parts, Hole::OneValue)
-                })
-        });
-        if elsewhere {
-            return Ended::NotCompared(reasons::AT_ANOTHER_SERVER);
+        let through = self.asked.through.map(|rule| &rule.place);
+        if self.asked.may_be_sent_on || wholes.iter().any(|w| self.server.hands_on(w, through)) {
+            return Some(reasons::REWRITTEN);
         }
-        let closest = prefixes
-            .first()
-            .and_then(|p| closest(&self.asked.parts.below(p), self.server));
+        let own = &self.asked.parts;
+        let mut others = self.servers.iter().filter(|s| s.repo != self.server.repo);
+        let has_it = |other: &Server<'_>| {
+            other.answers.iter().filter(|a| takes(a)).any(|a| {
+                let fits_it = |whole: &Parts| fits(whole, &a.parts, Hole::OneValue);
+                a.parts.shows_a_word() && (fits_it(own) || wholes.iter().any(fits_it))
+            }) || other.prefixes.iter().any(|p| {
+                let whole = own.below(p);
+                other.knows(&whole)
+                    && other
+                        .answers
+                        .iter()
+                        .any(|a| takes(a) && fits(&whole, &a.parts, Hole::OneValue))
+            })
+        };
+        if others.clone().any(has_it) {
+            return Some(reasons::AT_ANOTHER_SERVER);
+        }
+        others
+            .any(|s| s.gap.is_some())
+            .then_some(reasons::GAP_ELSEWHERE)
+    }
+
+    /// The server has no such address. It is reported only when the address lies in a part this
+    /// server owns and nothing else in the lists may answer it.
+    fn missing(&self, prefixes: &[Parts], out: &mut Comparison) -> Ended {
+        let wholes: Vec<Parts> = prefixes.iter().map(|p| self.asked.parts.below(p)).collect();
+        if let Some(why) = self.may_be_answered_elsewhere(&wholes, |_| true) {
+            return Ended::NotCompared(why);
+        }
+        if self.asked.parts.names_a_file() {
+            return Ended::NotCompared(reasons::NAMES_A_FILE);
+        }
+        if self.server.knows_behind_a_prefix(&self.asked.parts) {
+            return Ended::NotCompared(reasons::OTHER_PREFIX);
+        }
+        let owned = |whole: &Parts| {
+            let mut answers = self.server.answers.iter();
+            answers.any(|a| whole.begins_like(&a.parts))
+        };
+        if !wholes.iter().all(owned) {
+            return Ended::NotCompared(reasons::NOT_ITS_PART);
+        }
+        let closest = wholes.first().and_then(|w| closest(w, self.server));
         out.differences
             .push(self.difference(What::MissingAddress, closest, Vec::new()));
         Ended::Compared

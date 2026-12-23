@@ -6,13 +6,16 @@
 //! leaves a gap: whatever it was, a call may be meant for it.
 
 use std::cell::OnceCell;
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use camerata_api_types::app_server::{
-    Base, Entry, Fields, Gap, Place, RepoLists, Shown, ThrownOut,
+    Base, Entry, Fields, Gap, Place, RepoLists, Route, Shown, ThrownOut,
 };
 
 use super::address;
+use shown::{address_names, address_words, is_route_file, File, Lines};
+
+mod shown;
 
 /// The most entries kept for one part. A part is a few hundred kilobytes of code, so one that
 /// goes over it is no list of its calls any more.
@@ -70,38 +73,48 @@ pub fn is_list_file(path: &str) -> bool {
 /// The code an entry is checked against.
 pub struct Code<'a> {
     /// The repository's files as the agents see them: secret values replaced, lines unchanged.
-    files: &'a [(String, String)],
+    files: HashMap<&'a str, File<'a>>,
     /// The paths of the part the entries are for.
     part: HashSet<&'a str>,
     /// Every word of the repository, read when the first entry needs it.
     all_words: OnceCell<HashSet<&'a str>>,
+    /// The names that stand for an address, read when the first entry needs them.
+    names: OnceCell<HashMap<&'a str, HashSet<&'a str>>>,
 }
 
 impl<'a> Code<'a> {
     pub fn new(files: &'a [(String, String)], part: impl IntoIterator<Item = &'a str>) -> Self {
         Code {
-            files,
+            files: files
+                .iter()
+                .map(|(path, text)| (path.as_str(), File::new(path, text)))
+                .collect(),
             part: part.into_iter().collect(),
             all_words: OnceCell::new(),
+            names: OnceCell::new(),
         }
-    }
-
-    fn text(&self, path: &str) -> Option<&'a str> {
-        self.files
-            .iter()
-            .find(|(p, _)| p == path)
-            .map(|(_, text)| text.as_str())
     }
 
     fn holds(&self, word: &str) -> bool {
         self.all_words
             .get_or_init(|| {
                 self.files
-                    .iter()
-                    .flat_map(|(path, text)| words_of(path).chain(words_of(text)))
+                    .values()
+                    .flat_map(|f| words_of(f.path).chain(words_of(f.text)))
                     .collect()
             })
             .contains(word)
+    }
+
+    fn names(&self) -> &HashMap<&'a str, HashSet<&'a str>> {
+        self.names
+            .get_or_init(|| address_names(self.files.values()))
+    }
+
+    /// The lines a place names, when they are there and say something.
+    fn lines(&self, place: &Place) -> Option<Lines<'a>> {
+        let all = self.files.get(place.path.as_str())?.lines();
+        Lines::of(all.get(place.line.checked_sub(1)?..place.end_line)?)
     }
 }
 
@@ -229,6 +242,7 @@ fn kind_of(item: &serde_json::Value) -> &'static str {
         Some("call") => "call",
         Some("route") => "route",
         Some("mount") => "mount",
+        Some("rewrite") => "rewrite",
         _ => "entry",
     }
 }
@@ -265,6 +279,9 @@ fn one(item: &serde_json::Value, code: &Code<'_>) -> Result<Entry, Refused> {
         }
     }
     let mut entry: Entry = serde_json::from_value(item).map_err(|e| broken(e.to_string()))?;
+    if let Entry::Route(route) = &mut entry {
+        leave_out_path_parameters(route, code);
+    }
     tidy(&mut entry)?;
     check(&entry, code)?;
     Ok(entry)
@@ -289,6 +306,12 @@ fn tidy(entry: &mut Entry) -> Result<(), Refused> {
             tidy_fields(&mut route.needs)?;
             tidy_fields(&mut route.gives)
         }
+        Entry::Rewrite(rewrite) => {
+            tidy_place(&mut rewrite.place);
+            tidy_address(&mut rewrite.address)?;
+            tidy_address(&mut rewrite.to)?;
+            tidy_base(&mut rewrite.base, &mut rewrite.to)
+        }
         Entry::Mount(mount) => {
             tidy_place(&mut mount.place);
             tidy_address(&mut mount.address)?;
@@ -301,6 +324,28 @@ fn tidy(entry: &mut Entry) -> Result<(), Refused> {
             }
         }
     }
+}
+
+/// A part of the address is no field: the call gives it by its address. The ones a prefix brings
+/// are known by where the lines read them.
+fn leave_out_path_parameters(route: &mut Route, code: &Code<'_>) {
+    let Shown::Shown(needs) = &mut route.needs else {
+        return;
+    };
+    let own = route
+        .address
+        .get()
+        .map_or_else(Vec::new, |a| address::parameters(a));
+    let place = Place {
+        path: plain_path(&route.place.path),
+        ..route.place.clone()
+    };
+    let lines = code.lines(&place);
+    let (path, body) = lines.map_or_else(Default::default, |l| l.read_from_path_and_body());
+    needs.names.retain(|name| {
+        let name = name.trim().trim_end_matches('?');
+        body.contains(name) || !(own.contains(&name) || path.contains(name))
+    });
 }
 
 fn plain_path(path: &str) -> String {
@@ -413,57 +458,63 @@ fn tidy_fields(fields: &mut Shown<Fields>) -> Result<(), Refused> {
 /// Check an entry against the file and the lines it names.
 fn check(entry: &Entry, code: &Code<'_>) -> Result<(), Refused> {
     let place = entry.place();
-    let Some(text) = code.text(&place.path) else {
+    let Some(file) = code.files.get(place.path.as_str()) else {
         return Err(refused(NO_FILE));
     };
     if !code.part.contains(place.path.as_str()) {
         return Err(refused(OTHER_PART));
     }
-    if place.line == 0 || place.end_line < place.line || place.end_line > text.lines().count() {
+    if place.line == 0 || place.end_line < place.line || place.end_line > file.lines().len() {
         return Err(refused(NO_LINE));
     }
-    let lines: Vec<&str> = text
-        .lines()
-        .skip(place.line - 1)
-        .take(place.end_line - place.line + 1)
-        .collect();
-    let shown: HashSet<&str> = lines.iter().flat_map(|l| words_of(l)).collect();
-    if lines.iter().all(|l| l.trim().is_empty()) {
+    let Some(lines) = code.lines(place) else {
+        return Err(refused(LINE_SHOWS_NOTHING));
+    };
+    let address = match entry {
+        Entry::Call(call) => &call.address,
+        Entry::Route(route) => &route.address,
+        Entry::Mount(mount) => &mount.address,
+        Entry::Rewrite(rewrite) => &rewrite.address,
+    }
+    .get();
+    let words = address_words(address);
+    let in_file = |w: &&str| file.words().contains(*w);
+    // An address the app calls may be put together from a constant of another file. A server
+    // writes its address where it answers, or its file's own path is the address.
+    let may_be_elsewhere = matches!(entry, Entry::Call(_));
+    if !words
+        .iter()
+        .all(|w| in_file(w) || (may_be_elsewhere && code.holds(w)))
+    {
+        return Err(refused(NOT_IN_CODE));
+    }
+    let in_path = || words.iter().any(|w| file.path_words().contains(w));
+    let shown = match (entry, address) {
+        // What the code does not show cannot be looked for.
+        (Entry::Call(_) | Entry::Mount(_) | Entry::Rewrite(_), _) if words.is_empty() => true,
+        (Entry::Call(_), _) => {
+            lines.show_one_of(&words) || lines.lead_to(&words, file, code.names())
+        }
+        (Entry::Mount(_), _) => lines.show_one_of(&words) || in_path(),
+        (Entry::Rewrite(_), _) => lines.show_one_of(&words),
+        (Entry::Route(route), address) => {
+            lines.show_one_of(&words)
+                || (!words.is_empty() && in_path())
+                || route.method.get().is_some_and(|m| lines.show_method(m))
+                || address.is_none_or(|a| {
+                    lines.quote(a) || (words.is_empty() && is_route_file(file.path))
+                })
+        }
+    };
+    if !shown {
         return Err(refused(LINE_SHOWS_NOTHING));
     }
-    let (address, method) = match entry {
-        Entry::Call(call) => (&call.address, None),
-        Entry::Route(route) => (&route.address, route.method.get()),
-        Entry::Mount(mount) => (&mount.address, None),
-    };
-    let words: Vec<&str> = address
-        .get()
-        .map_or_else(Vec::new, |a| address::words(a).collect());
-    let in_file: HashSet<&str> = words_of(text).chain(words_of(&place.path)).collect();
-    match entry {
-        // An address the app calls may be put together from a constant of another file.
-        Entry::Call(_) => {
-            if !words.iter().all(|w| in_file.contains(w) || code.holds(w)) {
-                return Err(refused(NOT_IN_CODE));
-            }
-        }
-        // A server writes its address where it answers, or its file's own path is the address.
-        Entry::Route(_) | Entry::Mount(_) => {
-            if !words.iter().all(|w| in_file.contains(w)) {
-                return Err(refused(NOT_IN_CODE));
-            }
-            let in_path: HashSet<&str> = words_of(&place.path).collect();
-            let named = words
-                .iter()
-                .any(|w| shown.contains(w) || in_path.contains(w));
-            let by_method = method.is_some_and(|m| shown.iter().any(|w| w.eq_ignore_ascii_case(m)));
-            if !words.is_empty() && !named && !by_method {
-                return Err(refused(LINE_SHOWS_NOTHING));
-            }
-        }
-    }
     if let Entry::Mount(mount) = entry {
-        if mount.file.get().is_some_and(|f| code.text(f).is_none()) {
+        if mount
+            .file
+            .get()
+            .is_some_and(|f| !code.files.contains_key(f.as_str()))
+        {
             return Err(refused(NO_ROUTER_FILE));
         }
     }

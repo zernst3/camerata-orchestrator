@@ -22,7 +22,14 @@ fn route() -> Value {
 fn mount() -> Value {
     json!({
         "kind": "mount", "address": "/api/tickets", "file": "src/routes/tickets.js",
-        "path": "src/server.js", "line": 30, "end_line": 30,
+        "on": "server", "path": "src/server.js", "line": 30, "end_line": 30,
+    })
+}
+
+fn rewrite() -> Value {
+    json!({
+        "kind": "rewrite", "address": "/backend/{*}", "base": {"setting": "API_URL"},
+        "to": "/api/{*}", "path": "vite.config.ts", "line": 8, "end_line": 9,
     })
 }
 
@@ -33,7 +40,7 @@ fn saved(block: Value) -> AppServer {
 #[test]
 fn every_kind_of_entry_is_saved_and_read_back_as_written() {
     let block = json!({
-        "format": 1, "commit": "abc", "entries": [call(), route(), mount()],
+        "format": 1, "commit": "abc", "entries": [call(), route(), mount(), rewrite()],
         "thrown_out": [{"kind": "route", "reason": "the line is not in the file", "count": 2}],
         "gaps": [{"part": "p1", "reason": "it gave no list"}],
     });
@@ -41,7 +48,7 @@ fn every_kind_of_entry_is_saved_and_read_back_as_written() {
     let lists = read.repos["acme/web"].read().expect("a known format");
     assert_eq!(
         lists.entries.iter().map(Entry::kind).collect::<Vec<_>>(),
-        ["call", "route", "mount"]
+        ["call", "route", "mount", "rewrite"]
     );
     assert_eq!(
         serde_json::to_value(&read).unwrap()["repos"]["acme/web"],
@@ -84,7 +91,8 @@ fn a_missing_key_is_never_read_as_none() {
             route(),
             vec!["method", "address", "on", "path", "line", "needs", "gives"],
         ),
-        (mount(), vec!["address", "file", "path", "line"]),
+        (mount(), vec!["address", "file", "on", "path", "line"]),
+        (rewrite(), vec!["address", "base", "to", "path", "line"]),
     ] {
         for key in keys {
             let mut without = entry.clone();
@@ -144,7 +152,9 @@ fn the_comparison_loads_as_it_was_saved_and_an_unread_one_is_no_result() {
         "format": 1, "calls": 3, "compared": 1, "outside": 1,
         "not_compared": [with(json!({ "repo": "acme/web", "reason": "no server" }))],
         "fields_compared": 0,
-        "fields_not_compared": [{ "reason": "a list is not shown", "count": 1 }],
+        "fields_not_compared": [
+            with(json!({ "repo": "acme/web", "reason": "a list is not shown" })),
+        ],
         "differences": [with(json!({
             "what": "wrong_method", "repo": "acme/web", "method": "PATCH", "address": "/orders/{}",
             "server": "acme/api", "names": ["PUT"], "worked_out_from": 4,
