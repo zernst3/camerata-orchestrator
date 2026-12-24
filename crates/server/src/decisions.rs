@@ -52,6 +52,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::stamped::{Stamp, Stamped, StampedGuard};
 
+pub(crate) use apply::made_last;
 pub use apply::{
     apply_decisions, apply_to, effective_dispositions, read_key_links, wire_dispositions,
     AppliedDecisions, DispositionDisagreement, EffectiveDispositions, StoreDecisions,

@@ -7837,6 +7837,10 @@ and the code in the site key (`Finding::key_parts`), so the rest is the way ever
   that moved. Nothing is applied until a person asks for it.
 * `MovedFromView::calls` says which calls are new since then, and the decision line names them.
 
+When a row had a decision under more than one earlier key, the one made last is shown (`decisions/apply.rs::made_last`),
+and where the row was and which calls are new are worked out from the run of that decision
+(`review_view/rows.rs::moved_from`). This holds for every row that moved, not for these alone.
+
 `review/settle.rs` puts what the reviewer read in place of the entry,
 holds it against the code (`entries::reread`) and runs the same pairing again: a difference is
 confirmed only when that shows it and the reviewer says so. Where the reviewer read other code than the

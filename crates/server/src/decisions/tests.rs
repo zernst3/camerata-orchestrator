@@ -1280,6 +1280,45 @@ async fn the_standings_route_shows_a_moved_site_stale_against_the_run_it_was_dec
     assert_eq!(s.stale.as_ref().unwrap().reason, "behind the gateway");
 }
 
+/// A row that moved in every run and was ruled in two of them: the ruling made last waits on it,
+/// whichever run links it first.
+#[tokio::test]
+async fn a_moved_row_shows_the_decision_that_was_made_last() {
+    let (state, app, pid) = app_with_project();
+    let uri = format!("/api/projects/{pid}/decisions");
+    let inspect = |day: usize, line: usize, snippet: &str| {
+        let at = format!("2026-11-0{day}T10:00:00Z");
+        let entry = entry_of(&pid, vec![row("SEC-2", "src/b.rs", line, snippet)], &at);
+        let entry = crate::export_rules::test_support::with_bundled_rules(&state, entry);
+        state.inspections.append(entry).unwrap()
+    };
+    let mut ruled = Vec::new();
+    for (day, reason) in [(2, "behind the gateway"), (3, "the input is checked")] {
+        let run = inspect(day, 38 + day, &format!("run(shape_{day})"));
+        let key = run.report.findings[0].site_key.clone();
+        let rule = site_req(&key, DecisionState::Ignored, reason);
+        let body = to_json(&PostDecisionsReq::Decide(Box::new(rule)));
+        let (status, _) = call(&app, "POST", &uri, Some(body)).await;
+        assert_eq!(status, StatusCode::OK);
+        ruled.push(key);
+    }
+    let last = inspect(4, 42, "run(shape_4)");
+    let key = &last.report.findings[0].site_key;
+    let (_, body) = call(&app, "GET", &uri, None).await;
+    let got: DecisionsResp = serde_json::from_value(body).unwrap();
+    let standing = got.standings.iter().find(|s| s.key == *key).unwrap();
+    let stale = standing.stale.as_ref().unwrap();
+    assert_eq!(stale.reason, "the input is checked");
+    assert_eq!(stale.from_key, ruled[1]);
+    // Every reader says the same one, and where that one stood.
+    let waiting = crate::kept_review::stale_waiting_on(&state, &pid, &last.id, key);
+    assert_eq!(waiting.as_ref(), Some(&stale.decision_id));
+    let shown = crate::kept_review::review(&state, &pid, &last.id).unwrap();
+    let page = shown.compose(|c| c.sites_page("rule:SEC-2", None, 500).unwrap());
+    let moved = page.rows[0].moved_from.as_ref().unwrap();
+    assert_eq!((&moved.key, moved.line), (&ruled[1], Some(41)));
+}
+
 #[tokio::test]
 async fn draft_dispositions_migrate_once_and_the_draft_is_blanked() {
     let (state, app, pid) = app_with_project();

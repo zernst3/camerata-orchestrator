@@ -45,16 +45,17 @@ fn by_key(findings: &[Finding]) -> HashMap<&str, &Finding> {
 }
 
 /// The sites that moved between each of `runs` (the [`earlier_runs`]) and `latest` (the inspection
-/// served, by id): the key links the stale standing reads, and where each moved site was. The one
-/// place the links are built. An old key is linked once, from the first run (by id) that links it.
+/// served, by id): the key links the stale standing reads, and where each moved site was, the newest
+/// run first. The one place the links are built. An old key is linked once, from the newest run (by
+/// id) that links it.
 pub(crate) fn moved_between(
     state: &AppState,
     id: &str,
     latest: &str,
     runs: &[String],
-) -> (Vec<KeyLink>, HashMap<String, MovedFromView>) {
+) -> (Vec<KeyLink>, HashMap<String, Vec<MovedFromView>>) {
     let mut links: Vec<KeyLink> = Vec::new();
-    let mut moved: HashMap<String, MovedFromView> = HashMap::new();
+    let mut moved: HashMap<String, Vec<MovedFromView>> = HashMap::new();
     if runs.is_empty() {
         return (links, moved);
     }
@@ -63,7 +64,7 @@ pub(crate) fn moved_between(
     };
     let new = by_key(&latest.report.findings);
     let mut linked: HashSet<String> = HashSet::new();
-    for run in runs {
+    for run in runs.iter().rev() {
         let Some(prev) = state.inspections.get(id, run) else {
             continue;
         };
@@ -74,18 +75,17 @@ pub(crate) fn moved_between(
             if !linked.insert(link.old_key.clone()) {
                 continue;
             }
-            moved
-                .entry(link.new_key.clone())
-                .or_insert_with(|| MovedFromView {
-                    key: link.old_key.clone(),
-                    line: old.get(link.old_key.as_str()).map(|f| f.line),
-                    calls: old
-                        .get(link.old_key.as_str())
-                        .zip(new.get(link.new_key.as_str()))
-                        .and_then(|(old, new)| {
-                            Some(new.all_calls.as_ref()?.since(old.all_calls.as_ref()?))
-                        }),
-                });
+            let was = old.get(link.old_key.as_str());
+            let calls = was.zip(new.get(link.new_key.as_str()));
+            let calls = calls.and_then(|(old, new)| {
+                Some(new.all_calls.as_ref()?.since(old.all_calls.as_ref()?))
+            });
+            let from = moved.entry(link.new_key.clone()).or_default();
+            from.push(MovedFromView {
+                key: link.old_key.clone(),
+                line: was.map(|f| f.line),
+                calls,
+            });
             links.push(link);
         }
     }
