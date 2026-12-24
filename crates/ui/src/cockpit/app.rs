@@ -643,7 +643,7 @@ pub(super) fn CockpitNotice(kind: String) -> Element {
         ),
         "error" => (
             "Can't reach the engine",
-            "The Camerata server isn't responding on localhost:8787. It starts with the app; if this persists, restart the app.",
+            "The Camerata server isn't responding. The app starts it again when it has stopped; a line at the bottom of the window says what to do when that does not help.",
         ),
         _ => (
             "No stories yet — clean slate",

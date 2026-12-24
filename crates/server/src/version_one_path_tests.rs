@@ -196,7 +196,7 @@ async fn version_one_runs_from_a_new_project_to_the_client_package_with_every_pa
     }
     post(
         &state,
-        "/api/onboard/draft",
+        &format!("/api/onboard/draft?project_id={id}"),
         json!({ "scan": scan, "audit": null, "repo_selection": ticks, "chosen": picks }),
     )
     .await;

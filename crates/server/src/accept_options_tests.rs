@@ -184,7 +184,12 @@ async fn before_complete(
         }] },
         "repo_selection": ticks, "chosen": chosen,
     });
-    let answer = post(&state, "/api/onboard/draft", draft).await;
+    let answer = post(
+        &state,
+        &format!("/api/onboard/draft?project_id={id}"),
+        draft,
+    )
+    .await;
     assert_eq!(answer["ok"], true, "{answer}");
     let mut report = state.get_last_scan(&id).expect("the inspection");
     // Only an inspection that read a repository is kept, and only a kept one can be ruled on.
@@ -298,7 +303,12 @@ async fn an_option_set_with_change_is_accepted_in_place_of_the_recommendation() 
     for repo in both {
         draft["chosen"][format!("{repo}\u{0}{RULE}")] = answer["options"][RULE].clone();
     }
-    post(&state, "/api/onboard/draft", draft).await;
+    post(
+        &state,
+        &format!("/api/onboard/draft?project_id={id}"),
+        draft,
+    )
+    .await;
     let answer = post(&state, "/api/onboard/complete", json!({})).await;
     assert_eq!(answer["ok"], true, "{answer}");
     assert_eq!(saved(&state, &id).as_deref(), Some("c"));
@@ -355,7 +365,12 @@ async fn a_pick_that_differs_from_the_recommendation_is_asked_about_in_one_repos
         assert_eq!(answer["options"], json!({ RULE: chosen }), "{answer}");
         let mut draft = state.draft.load(&id).expect("the draft");
         draft["chosen"][format!("me/one\u{0}{RULE}")] = answer["options"][RULE].clone();
-        post(&state, "/api/onboard/draft", draft).await;
+        post(
+            &state,
+            &format!("/api/onboard/draft?project_id={id}"),
+            draft,
+        )
+        .await;
         let answer = post(&state, "/api/onboard/complete", json!({})).await;
         assert_eq!(answer["ok"], true, "{answer}");
         assert_eq!(saved(&state, &id).as_deref(), Some(chosen));

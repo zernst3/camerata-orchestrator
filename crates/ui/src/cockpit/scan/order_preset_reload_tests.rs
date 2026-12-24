@@ -289,12 +289,13 @@ async fn queued_saves_reach_the_server_in_order_and_the_newest_wins() {
     let queue = Rc::new(RefCell::new(camerata_ui_core::save_queue::SaveQueue::<
         OnboardingDraft,
     >::default()));
-    let first = save_onboarding_draft_ordered(&queue, draft("first"), |_| {});
+    let p1 = async || "p1".to_string();
+    let first = save_onboarding_draft_ordered(&queue, p1, draft("first"), |_| {});
     let later = async {
         tokio::time::sleep(Duration::from_millis(50)).await;
         // Both arrive while the first is still in flight; the second is superseded.
-        save_onboarding_draft_ordered(&queue, draft("second"), |_| {}).await;
-        save_onboarding_draft_ordered(&queue, draft("third"), |_| {}).await;
+        save_onboarding_draft_ordered(&queue, p1, draft("second"), |_| {}).await;
+        save_onboarding_draft_ordered(&queue, p1, draft("third"), |_| {}).await;
     };
     tokio::join!(first, later);
 

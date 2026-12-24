@@ -1260,7 +1260,7 @@ async fn save_onboarding_draft_posts_the_draft_body() {
     .unwrap();
 
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-    super::save_onboarding_draft(&draft)
+    super::save_onboarding_draft("p1", &draft)
         .await
         .expect("a 200 with ok: true is a saved draft");
     // .expect(1) on the mock verifies (on server drop) the POST was issued once.
@@ -1288,13 +1288,13 @@ async fn save_onboarding_draft_returns_the_servers_refusal() {
     .unwrap();
 
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-    let refused = super::save_onboarding_draft(&draft).await;
+    let refused = super::save_onboarding_draft("p1", &draft).await;
     assert_eq!(
         refused,
-        Err(
+        Err(super::DraftNotSaved::Refused(
             "The review draft is 101 MB, over the limit of 96 MB for one save. It was not saved."
                 .to_string()
-        )
+        ))
     );
 }
 

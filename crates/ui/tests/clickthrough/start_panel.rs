@@ -79,7 +79,7 @@ fn save_two_repo_rules(project: &SeededProject) {
     };
     project.post("/api/projects/active", &json!({ "id": project.project }));
     project.post(
-        "/api/onboard/draft",
+        &project.draft_path(),
         &json!({
             "scan": {
                 "repos": ["acme/portal", "acme/api"],
@@ -109,7 +109,7 @@ fn save_one_repo_rules(project: &SeededProject) {
         })
     };
     project.post(
-        "/api/onboard/draft",
+        &project.draft_path(),
         &json!({
             "scan": {
                 "repos": ["acme/portal"], "files_scanned": 4, "findings": [], "gated": false,

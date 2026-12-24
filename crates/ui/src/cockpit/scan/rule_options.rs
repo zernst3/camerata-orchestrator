@@ -105,6 +105,8 @@ pub(in crate::cockpit) struct RuleOptionsCtx {
     /// Persist the current picks of every rule in scope.
     pub on_accept: Callback<()>,
     pub accepting: Signal<bool>,
+    /// Accepting waits for the draft, and that takes long.
+    pub accept_waits: Signal<bool>,
     /// Which option to keep, for the rules whose option differs between repositories.
     pub question: Signal<Option<CompleteRefusal>>,
     /// The answer: rule id and option id.
@@ -154,6 +156,7 @@ pub(in crate::cockpit) fn RuleOptionsHost(
     let mut why_open = use_signal(|| Option::<String>::None);
     let mut rescanning = use_signal(|| false);
     let mut accepting = use_signal(|| false);
+    let accept_waits = use_signal(|| false);
     let saves = try_use_context::<DraftSaves>();
     let mut question = use_signal(|| Option::<CompleteRefusal>::None);
     let mut answers = use_signal(std::collections::HashMap::<String, String>::new);
@@ -244,7 +247,7 @@ pub(in crate::cockpit) fn RuleOptionsHost(
         let saves = saves.clone();
         spawn(async move {
             if let Some(saves) = saves {
-                draft_is_saved(&saves).await;
+                draft_is_saved(&saves, accept_waits).await;
             }
             match accept_alternatives(&pid, None, &choices).await {
                 Some(resp) if resp.ok => {
@@ -318,6 +321,7 @@ pub(in crate::cockpit) fn RuleOptionsHost(
         on_why,
         on_accept,
         accepting,
+        accept_waits,
         question,
         on_choose,
         pending_count,
@@ -922,6 +926,9 @@ pub(in crate::cockpit) fn RuleOptionsView() -> Element {
                     title: if pending > 0 { "Re-run the pending override(s) first." } else { "" },
                     onclick: move |_| ctx.on_accept.call(()),
                     if accepting { "Accepting\u{2026}" } else { "Accept alternatives" }
+                }
+                if (ctx.accept_waits)() {
+                    span { class: "onboard-save-error", role: "status", {WAITS_FOR_THE_DRAFT} }
                 }
             }
             if let Some(refusal) = (ctx.question)() {
