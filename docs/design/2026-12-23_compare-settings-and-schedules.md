@@ -40,7 +40,7 @@ No entry has a field for a value.
 - **Matching** an address with a route: it exists only in `crates/server/src/app_server/fit.rs`, for saved entries. A schedule's address is plain text, so ours is short.
 - **Supabase functions:** each folder in `supabase/functions` but `_shared` is a route for every method.
 - **Rewrites, redirects and `routes` in `vercel.json`:** where one may take the address, it is not compared.
-- **Python servers:** none is read, and FastAPI isn't on the list of servers that can't be read (`client_server/server/others.rs`). Until there is a reader, a Python file that imports a web framework makes the routes not whole. #1776 has the same gap.
+- **Python servers:** none is read, and FastAPI isn't on the list of servers that can't be read (`client_server/server/others.rs`). Until there is a reader, a Python file that imports a web framework makes the routes not whole. The map check of #1776, for the operator only, has the same gap.
 
 ## 3. Fault, correct, not compared
 
