@@ -67,7 +67,7 @@ The files for tools keep their own field names (`severity`, `rule_id`, `site_id`
 
 ## The workbook, sheet by sheet
 
-The sheets are in reading order and in four colour groups. Every table has its header on row 1 with filters, a frozen header row and a link back to Start here. The columns at the right edge, headed "Technical (ids for tooling)", hold ids for tools and are collapsed until opened.
+The sheets are in reading order and in four colour groups. Every table has a frozen header row with filters and a link back to Start here. The header is on row 1, or below the fixed lines of a sheet that has some (All source rows, Not checked, and All problems and Framework items when they carry a disclaimer). The columns at the right edge, headed "Technical (ids for tooling)", hold ids for tools and are collapsed until opened.
 
 **Start (dark tabs)**
 
@@ -90,7 +90,7 @@ The sheets are in reading order and in four colour groups. Every table has its h
 11. **Framework items.** Only in a package where a problem relates to a published framework item: one row for each such item (Framework, Reference, Title, Relation), with how many problems relate to it and their Row ids on All problems. A problem counts once; a ruled-out problem does not count. An item no problem relates to is not listed, so the sheet says nothing about the rest of a framework. The disclaimer and the limits note sit in two rows above the header. The Glossary defines Framework references and Framework items in such a package only.
 12. **Patterns across services.** Only in a project of several repos: how each service follows each rule. An observation with no severity, in no count.
 13. **Ruled out.** What was looked at and is not a problem, with the reason.
-14. **Not checked.** The rules that did not run, ran on part of the files or could not finish, the files that were not read and the dependency manifests that could not be checked, so nothing is dropped silently.
+14. **Not checked.** The rules that did not run, ran on part of the files or could not finish, the files that were not read and the dependency manifests that could not be checked, so nothing is dropped silently. Two lines above the table say, in the words of the PDF, that no penetration test was done and that legal and regulatory requirements, such as HIPAA, were not assessed. They are not rows, so the number on Start here counts only what this inspection left out.
 
 **For reviewers (light tabs)**
 
