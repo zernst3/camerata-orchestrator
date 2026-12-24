@@ -1,0 +1,152 @@
+//! #1789: each of the nine areas, clicked through from the finding to the exported package.
+//!
+//! The app starts once, on an inspection with two findings in every area
+//! (`tests/fixtures/nine-areas`), and is exported once: starting it and making the PDF take most of
+//! the time. For each area the test picks the area above the table, sees its two findings alone,
+//! confirms one of them and sees the number of open findings go down by one. Then the package must
+//! hold both findings, the confirmed one with its decision, under the same words in the workbook,
+//! the data file and the coverage table, and the PDF names every area.
+
+use std::collections::BTreeMap;
+
+use super::framework_refs::zip_json;
+use super::review_queue_parity::{pick_order, wait_flat};
+use super::support::{js_str, Seed, Stack};
+use super::{export_zip, pdf_text, workbook_sheet_rows};
+
+/// Node id, words and rule of each area, in the order of the one list.
+const AREAS: [(&str, &str, &str); 9] = [
+    ("security", "Security", "ARCH-NO-SECRETS-IN-URL-1"),
+    ("sign-in", "Sign-in and permissions", "ARCH-SERVER-AUTHZ-1"),
+    ("database", "Database", "SQL-DB-INDEX-1"),
+    ("api-server", "API and server", "ARCH-BOUNDED-LIST-READS-1"),
+    ("architecture", "Architecture", "ARCH-DEAD-CODE-1"),
+    ("ai", "AI", "AI-APP-DELETED-CONTENT-LEAVES-INDEX-1"),
+    ("interface", "Interface", "UI-DOWNLOAD-NEEDED-CODE-1"),
+    ("tests", "Tests", "TESTING-DETERMINISTIC-1"),
+    ("build", "Build and delivery", "ARCH-IAC-1"),
+];
+
+/// How the button of an area above the table is found.
+fn button(area: &str) -> String {
+    format!(".review-area[data-area=\"cat:{area}\"]")
+}
+
+/// Wait until the button of `area` says that `open` findings are open.
+fn says_open(stack: &Stack, area: &str, open: usize) {
+    let sel = format!("{} .review-area-open", button(area));
+    stack.wait_for(
+        &format!("{area} to have {open} open findings"),
+        &format!("T.has({}, '{open}')", js_str(&sel)),
+    );
+}
+
+/// The place of every row in the table, sorted.
+fn places(stack: &Stack) -> Vec<String> {
+    let text = "T.all('.site-row .col-loc').map(e => e.textContent.trim())";
+    let shown = stack.js(&format!("JSON.stringify({text}.sort())"));
+    serde_json::from_str(shown.as_str().expect("a list")).expect("valid JSON")
+}
+
+/// Pick `area`, confirm the first of its two findings and return its place and the other's.
+fn decide_one_in(stack: &Stack, area: &str) -> [String; 2] {
+    says_open(stack, area, 2);
+    stack.click(&button(area), "");
+    stack.wait_for(
+        "the area picked and its two findings alone",
+        &format!(
+            "T.count('.review-area.active') === 1 && T.count({}) === 1 && T.count('.site-row') === 2",
+            js_str(&format!("{}.active", button(area)))
+        ),
+    );
+    let [first, second]: [String; 2] = places(stack).try_into().expect("two findings");
+    stack.click(".site-row .col-loc", &first);
+    stack.wait_for(
+        "the finding's pane",
+        &format!(
+            "T.has('.site-detail .site-detail-where', {})",
+            js_str(&first)
+        ),
+    );
+    stack.click("#site-detail-decide-confirmed", "Confirmed");
+    says_open(stack, area, 1);
+    // The Unresolved tab and the area narrow together.
+    stack.click(".review-tab[data-tab=\"unresolved\"]", "Unresolved");
+    stack.wait_for("the open finding alone", "T.count('.site-row') === 1");
+    assert_eq!(places(stack), [second.clone()], "{area}");
+    stack.click(".review-tab[data-tab=\"all\"]", "All");
+    stack.wait_for("both findings again", "T.count('.site-row') === 2");
+    [first, second]
+}
+
+/// Rule id to the areas a worksheet names beside it.
+fn areas_by_rule(zip: &[u8], sheet: &str) -> BTreeMap<String, Vec<String>> {
+    let rows = workbook_sheet_rows(zip, sheet);
+    let header = rows.iter().position(|r| r.iter().any(|c| c == "Area"));
+    let header = header.unwrap_or_else(|| panic!("{sheet} has an Area column"));
+    let area = rows[header].iter().position(|c| c == "Area").unwrap();
+    let mut out: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for row in &rows[header + 1..] {
+        for (_, _, rule) in AREAS {
+            if row.iter().any(|c| c.contains(rule)) {
+                out.entry(rule.to_string())
+                    .or_default()
+                    .push(row[area].clone());
+            }
+        }
+    }
+    out
+}
+
+#[test]
+fn a_finding_of_each_area_goes_from_the_area_filter_to_the_exported_package() {
+    let stack = Stack::open(Seed::variant("base").with_fixture("nine-areas"));
+    stack.wait_for("the areas", "T.count('.review-area') === 10");
+    let shown = "JSON.stringify(T.all('.review-area').map(e => e.dataset.area))";
+    let shown: Vec<String> = serde_json::from_str(stack.js(shown).as_str().unwrap()).unwrap();
+    let expected = AREAS.iter().map(|(id, _, _)| format!("cat:{id}"));
+    let expected: Vec<String> = std::iter::once("all".to_string()).chain(expected).collect();
+    assert_eq!(shown, expected, "every area, in the order of the one list");
+
+    // In the flat order every row shows without opening its groups.
+    pick_order(&stack, "flat");
+    wait_flat(&stack);
+    let mut decided = BTreeMap::new();
+    for (id, words, rule) in AREAS {
+        assert!(stack.text(&button(id)).starts_with(words), "{id}");
+        decided.insert(rule, decide_one_in(&stack, id));
+    }
+    // Clear filters brings every finding back.
+    stack.click(".review-clear", "Clear filters");
+    stack.wait_for(
+        "every finding again",
+        "T.has('.review-shown', '18 of 18 rows shown')",
+    );
+
+    let zip = export_zip(&stack);
+    let problems = areas_by_rule(&zip, "All problems");
+    let coverage = areas_by_rule(&zip, "Rules checked");
+    let listed = zip_json(&zip, "json/all-findings.json");
+    let pdf = pdf_text(&zip);
+    let pdf = pdf.split_whitespace().collect::<Vec<_>>().join(" ");
+    for (_, words, rule) in AREAS {
+        assert_eq!(problems[rule], [words, words], "{rule} in the workbook");
+        assert_eq!(coverage[rule], [words], "{rule} in the coverage table");
+        let rows = listed.as_array().expect("the findings").iter();
+        let rows: Vec<_> = rows.filter(|r| r["rule_id"] == rule).collect();
+        assert_eq!(rows.len(), 2, "{rule} in the data file");
+        assert!(
+            rows.iter().all(|r| r["category"] == words),
+            "{rule}: {rows:?}"
+        );
+        let place = &decided[rule][0];
+        let of_place = rows.iter().find(|r| {
+            let at = format!("{}:{}", r["path"].as_str().unwrap(), r["line"]);
+            place.ends_with(&at)
+        });
+        let of_place = of_place.unwrap_or_else(|| panic!("{place} is in the package"));
+        assert_eq!(of_place["disposition_kind"], "Confirmed", "{place}");
+        assert!(pdf.contains(words), "the PDF names {words}");
+    }
+    stack.assert_no_model_calls();
+}

@@ -16778,7 +16778,7 @@ set, the ticks, the decisions and the pages; the table draws it and reports clic
   a hidden row) to that node's first row instead of the top. `TreeScreen` mounts one
   `ReviewTable` per order (keyed by the slug), because chorale groups a table once, when it
   mounts: `Flat` mounts with no `group_by` and `load_all`, and skips `open_sync` (it has no groups
-  to agree on, so the tree's open set is left for `Category first`).
+  to agree on, so the tree's open set is left for `Area first`).
 - **Saved order.** No new draft field: the order is read from and written to the draft's
   `order_preset`, which the Queue already saves. `ReviewOrder::from_preset` reads `CriticalFirst`
   as `Flat` and the other three as `CategoryFirst`; `saved_as` keeps a saved preset that already

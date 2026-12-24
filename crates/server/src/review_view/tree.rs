@@ -6,7 +6,7 @@
 
 use std::collections::HashMap;
 
-use camerata_api_types::decisions::Scope;
+use camerata_api_types::decisions::{DecisionState, Scope};
 use camerata_api_types::edits::EditField;
 use camerata_api_types::review_view::{
     EditView, NodeCountsView, NodeDecisionSummary, SitesPage, SummarySource, TreeLevel,
@@ -142,7 +142,11 @@ impl<'a> ReviewComposer<'a> {
                 let stale_edit = self.edits_of(key).any(|e| self.stale_edit(&e.id).is_some());
                 t.stale += usize::from(standing.is_some_and(|s| s.stale.is_some()) || stale_edit);
                 t.held += usize::from(self.hold_of(key).is_some());
-                t.decided += usize::from(standing.is_some_and(|s| s.decision.is_some()));
+                let decision = standing.and_then(|s| s.decision.as_ref());
+                t.decided += usize::from(decision.is_some());
+                t.open += usize::from(
+                    decision.is_none_or(|d| matches!(d.state, DecisionState::EngineRestored)),
+                );
             }
             if node.id.ends_with("/unplaced") {
                 t.unplaced = node.members.len();
@@ -168,6 +172,7 @@ impl<'a> ReviewComposer<'a> {
                 sum.0.stale += tally.0.stale;
                 sum.0.held += tally.0.held;
                 sum.0.decided += tally.0.decided;
+                sum.0.open += tally.0.open;
                 sum.0.unplaced += tally.0.unplaced;
                 at = self
                     .index

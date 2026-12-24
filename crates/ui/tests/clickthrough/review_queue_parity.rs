@@ -58,14 +58,14 @@ const GROUP_ROWS: &str = "T.count('.review-table tr.chorale-group-header')";
 const ORDER: &str = "document.querySelector('[data-control=\"review-order\"]').value";
 
 /// Pick `slug` in the Order select, as a person picking an option does (the select's change).
-fn pick_order(stack: &Stack, slug: &str) {
+pub(super) fn pick_order(stack: &Stack, slug: &str) {
     stack.js(&format!(
         "(() => {{ const s = document.querySelector('[data-control=\"review-order\"]'); \
          s.value = '{slug}'; s.dispatchEvent(new Event('change', {{ bubbles: true }})); }})()"
     ));
 }
 
-fn wait_flat(stack: &Stack) {
+pub(super) fn wait_flat(stack: &Stack) {
     stack.wait_for(
         "the flat table",
         &format!(
@@ -100,7 +100,7 @@ fn the_flat_order_holds_over_a_reload_and_category_first_brings_the_groups_back(
     let stack = Stack::open_app(PARITY);
     reach_review(&stack);
     stack.wait_for(
-        "Category first with its group rows",
+        "Area first with its group rows",
         &format!("{ORDER} === 'category-first' && {GROUP_ROWS} > 0"),
     );
 
@@ -221,7 +221,7 @@ fn the_palette_sets_the_order_and_the_flat_view_lane_shows_the_flat_order() {
     stack.type_into(".pal-input", "", "order the table");
     stack.wait_for(
         "the other order",
-        "T.count('.pal-row') === 1 && T.has('.pal-row', 'Category first')",
+        "T.count('.pal-row') === 1 && T.has('.pal-row', 'Area first')",
     );
     stack.key("Enter");
     stack.wait_for(

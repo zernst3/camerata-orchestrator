@@ -402,6 +402,12 @@ project with the key-value record taken out of its saved inspection file, as a b
 saved it: every export is refused until **Check this inspection for key values** makes the record
 from the seeded clone (`clickthrough/key_value_check.rs`).
 
+**A story with an inspection of its own (#1789).** `Seed::variant("base").with_fixture("nine-areas")`
+seeds the server from `crates/ui/tests/fixtures/<folder>` instead of the review demo; the folder holds
+the same four files (`run.json`, `overlays.json`, `moved.json`, `clean.json`). `run.rules_checked` in
+`run.json` names the rules the run checked, for a story that reads "Rules checked" in the package.
+`clickthrough/nine_areas.rs` uses it: one start of the app and one export for all nine areas.
+
 **A lane with its own test binary: the Agent Pack (#773).** The pack's tests live in
 `crates/ui/tests/clickthrough_pack.rs` (target `clickthrough_pack`), which links the same harness
 (`support.rs`, `app_server.rs`, the rehearsal kit) and none of the other lanes' tests, so the

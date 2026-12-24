@@ -512,6 +512,12 @@ pub fn place_sentence(plan: &BatchPlan) -> String {
             list(&plan.written.iter().collect::<Vec<_>>())
         )
     };
+    if plan.hidden_by_view > 0 {
+        s.push_str(&format!(
+            " The view hides {} of them.",
+            thousands(plan.hidden_by_view)
+        ));
+    }
     if plan.by_name.is_some() {
         s.push_str(" It is a ruling on that rule by name, the ruling its hold needs.");
     }

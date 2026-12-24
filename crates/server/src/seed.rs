@@ -101,6 +101,9 @@ pub struct RunSpec {
     pub started_at: String,
     pub finished_at: String,
     pub code_lines: usize,
+    /// The rules the run checked, for a story that reads the list of rules in the package.
+    #[serde(default)]
+    pub rules_checked: Vec<String>,
 }
 
 /// One site of the run. Its `id` is how the overlays and the moved variant name it.
@@ -751,6 +754,7 @@ impl Seeding {
         report.gated = false;
         let all_sites: Vec<&SiteSpec> = sites.iter().chain(thrown.iter()).collect();
         report.provenance.audited_refs = self.commit_clone(&all_sites, &started_at)?;
+        report.provenance.audited_rule_ids = run.run.rules_checked.clone();
         report.code_lines = run.run.code_lines;
         report.provenance.started_at = started_at;
         report.provenance.finished_at = finished_at;

@@ -845,6 +845,30 @@ mod tests {
         assert!(!plan_sentence(&plan).contains("the view hides"));
     }
 
+    /// A Fix can hold rows of two areas. With one of them picked, the prompt says how many rows of
+    /// the other the decision also writes (#1789).
+    #[test]
+    fn a_batch_over_two_areas_says_how_many_rows_the_picked_area_hides() {
+        use super::super::views::ViewState;
+        let mut rows: Vec<SiteRow> = (0..5).map(plain).collect();
+        for (n, r) in rows.iter_mut().enumerate() {
+            let area = if n < 2 { "cat:ai" } else { "cat:interface" };
+            r.group_path[0] = area.to_string();
+        }
+        let mut plan = batch_plan("fix:x", &DecisionState::Confirmed, &rows, &BTreeSet::new());
+        let view = ViewState {
+            area: Some("cat:ai".to_string()),
+            ..ViewState::default()
+        };
+        note_hidden_by_view(&mut plan, &rows, &view);
+        assert_eq!(plan.hidden_by_view, 3);
+        let said = plan_sentence(&plan);
+        assert!(
+            said.contains("5 site records, including 3 the view hides."),
+            "{said}"
+        );
+    }
+
     fn plain(n: usize) -> SiteRow {
         let mut r = data()
             .rows

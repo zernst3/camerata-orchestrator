@@ -42,6 +42,17 @@ fn only_this_rule_on_a_held_carrier_is_a_ruling_on_that_row_by_name() {
     }
 }
 
+/// The prompt of a place says how many of its records the tab, the picked area or the search hides
+/// (#1789), as the prompt of a group does.
+#[test]
+fn a_place_says_how_many_of_its_records_the_view_hides() {
+    let (mut plan, _) = place_ruling(&carrier(), &DecisionState::FalsePositive, &BTreeSet::new());
+    assert!(!place_sentence(&plan).contains("The view hides"));
+    plan.hidden_by_view = 1;
+    let sentence = place_sentence(&plan);
+    assert!(sentence.contains("The view hides 1 of them."), "{sentence}");
+}
+
 /// A carrier the gate does not hold keeps the place record, as before: the server's refusal of a
 /// place ruling over several rules and the gate's check of what it closed read it.
 #[test]

@@ -85,7 +85,7 @@ fn render(index: Rc<TreeIndex>, state: TreeState) -> String {
     .replace(GLOBAL_CSS, "")
 }
 
-/// The toolbar has the Order select, Category first by default, and Export CSV.
+/// The toolbar has the Order select, Area first by default, and Export CSV.
 #[test]
 fn the_toolbar_has_the_order_select_and_export_csv() {
     let (index, state) = read();
@@ -114,6 +114,41 @@ fn the_toolbar_has_the_order_select_and_export_csv() {
     );
 }
 
+/// The toolbar has a button for every area of the inspection with how many of its findings are open,
+/// and the picked one shows its own rows alone (#1789).
+#[test]
+fn the_toolbar_has_every_area_with_its_open_findings_and_filters_by_the_picked_one() {
+    use camerata_ui_core::tree::views::{area_choices, ViewState};
+    let (index, mut state) = read();
+    let choices = area_choices(&index);
+    assert!(choices.len() > 1);
+    let html = render(index.clone(), state.clone());
+    for c in &choices {
+        let button = html
+            .split("<button")
+            .find(|b| b.contains(&format!("data-area=\"{}\"", c.node)))
+            .unwrap_or_else(|| panic!("no button for {}", c.label));
+        assert!(button.contains("aria-pressed=\"false\""), "{button}");
+        let open = camerata_ui_core::tree::thousands(c.open);
+        assert!(button.contains(&format!(">{open}</span>")), "{button}");
+    }
+
+    let picked = choices.iter().find(|c| c.sites > 0).expect("an area");
+    let before = mounted(index.clone(), state.clone()).1;
+    state.set_view(ViewState {
+        area: Some(picked.node.clone()),
+        ..ViewState::default()
+    });
+    let (_, shown, _, html) = mounted(index, state);
+    assert!(shown > 0 && shown < before, "{shown} of {before}");
+    let button = html
+        .split("<button")
+        .find(|b| b.contains(&format!("data-area=\"{}\"", picked.node)))
+        .expect("the picked area");
+    assert!(button.contains("aria-pressed=\"true\""), "{button}");
+    assert!(html.contains("data-control=\"review-clear\""));
+}
+
 /// The table `state` mounts: how it groups, how many rows it holds, how many its one view holds,
 /// and the page it draws.
 fn mounted(index: Rc<TreeIndex>, state: TreeState) -> (usize, usize, usize, String) {
@@ -136,7 +171,7 @@ fn mounted(index: Rc<TreeIndex>, state: TreeState) -> (usize, usize, usize, Stri
     (levels, rows, page, dioxus_ssr::render(&vdom))
 }
 
-/// The flat order holds every row read in one view with no group row; Category first groups the
+/// The flat order holds every row read in one view with no group row; Area first groups the
 /// same rows under three levels.
 #[test]
 fn the_flat_order_draws_every_row_read_and_no_group_row() {
@@ -149,12 +184,9 @@ fn the_flat_order_draws_every_row_read_and_no_group_row() {
     assert_eq!(
         (levels, rows),
         (3, read),
-        "Category first: three levels over every row read"
+        "Area first: three levels over every row read"
     );
-    assert!(
-        group_rows(&grouped) > 0,
-        "Category first draws its group rows"
-    );
+    assert!(group_rows(&grouped) > 0, "Area first draws its group rows");
     assert_eq!(
         grouped.matches("class=\"site-row").count(),
         0,

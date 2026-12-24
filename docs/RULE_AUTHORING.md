@@ -681,7 +681,41 @@ Stated here as authoring rules; mechanics and citations in the reference.
   every role's subset). If you add a floor rule, it must have a real layer-1 detector (see below) —
   a floor rule with no detector denies nothing.
 - **`GOV-1`** is the governance meta-rule, always in scope.
-- Domain prefixes (`AGENTIC-`, `RUST-`, `ORCH-`, `CICD-`, `UI-`, …) group by area + map to the folder.
+- Domain prefixes (`AGENTIC-`, `RUST-`, `ORCH-`, `CICD-`, `UI-`, …) say which folder a rule is in, for
+  people who read a list of ids. No area is worked out from them (see "The area a finding stands in").
+
+---
+
+## The area a finding stands in
+
+Every finding stands in one of nine areas, and the review screen, the PDF, the workbook, the files for
+tools and the coverage table all use the same words for it: Security, Sign-in and permissions, Database,
+API and server, Architecture, AI, Interface, Tests, Build and delivery.
+
+**The area comes from the rule file, from two values it already has:**
+
+- `domain`: the folder. For example `sql` is Database, `ui` is Interface, `ci-cd` is Build and delivery
+  and `ai-app` is AI. A folder of tests for a language (`rust:testing`) is Tests.
+- `security = true` puts the rule in Security, whatever its folder. Four kinds of folder keep their own
+  area even then, because it says more: AI in the client's app (`ai-app`), sign-in and permissions
+  (`permissions`, `supabase:auth`, `supabase:rls`) and `firebase`.
+
+The words in a rule's id, title or text never decide it. `crates/rules/src/areas.rs` has the one table of
+folders, and `crates/api-types/src/areas.rs` the one list of areas with their words and order.
+
+**A new rule in a folder that exists needs no change to the engine.** Write the file, then run
+`camerata corpus lock`, as for every rule: `CORPUS_LOCK.toml` also keeps each rule's folder, so the screens
+know the area of a rule without reading the library. Two tests watch over this: one fails, with the name
+of the rule, when a rule has no area (`crates/rules/tests/areas.rs`), and one takes a finding of every rule
+from the reviewer's answer to the package (`crates/server/tests/every_rule_path_e2e.rs`).
+
+**A new folder is a new language or framework, and that is a change in code on purpose:** one line in the
+selection table (`crates/server/src/onboard/propose.rs`) and one in the table of folders above. A test
+fails for each one that is forgotten.
+
+**A name the model made up** has no rule file. It keeps its own group, "Model-named", and stands in the area
+of the problem category the model gave it, or of the words in the name. Only when neither says anything,
+or for a tool's own check that no rule covers, does a finding stand under **Other**.
 
 ---
 
@@ -773,6 +807,8 @@ specifically "a human decides."
    in prose the pipeline cannot read. The corpus went through a transcription pass for exactly this
    reason: the bounds had been authored all along, in sentences no code could parse. Which field,
    and which direction a named severity binds in, is in `docs/RULES_REFERENCE.md`.
+1c. **Check the area** its findings will stand in: it follows from `domain` and `security` (see "The area
+   a finding stands in"). When it reads wrong for a client, one of the two values is wrong.
 2. **Decide the channel:**
    - Guidance only → prose/structured, write the TOML, done (channel A).
    - Must be mechanically blocked → write + wire a layer-1/2 detector (channel B). The TOML alone does

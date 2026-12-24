@@ -133,6 +133,10 @@ mod scheduler_entry;
 #[path = "clickthrough/task_headline.rs"]
 mod task_headline;
 
+/// #1789: each of the nine areas from the filter above the table to the exported package.
+#[path = "clickthrough/nine_areas.rs"]
+mod nine_areas;
+
 /// #894: the scan results panel names the repository on each coverage note.
 #[path = "clickthrough/coverage_note_repos.rs"]
 mod coverage_note_repos;
@@ -462,8 +466,16 @@ fn open_subgroup(stack: &Stack, category: &str, rule: &str, subgroup: &str, site
             "tr:has(.tree-node[data-node=\"{}\"]) .chorale-group-toggle",
             token(node)
         );
-        stack.click(&sel, "");
-        // The next node (or the sites) draws once this one is open.
+        // The next node (or the sites) draws once this one is open. An area or a rule that an
+        // earlier step opened stays open: a second click would close it.
+        stack.wait_for(
+            &format!("{node} in the table"),
+            &format!("T.count({}) === 1", support::js_str(&sel)),
+        );
+        let open = format!("{sel}[aria-expanded=\"true\"]");
+        if !stack.js_bool(&format!("T.count({}) === 1", support::js_str(&open))) {
+            stack.click(&sel, "");
+        }
     }
     stack.wait_for(
         "the sub-group's sites",
@@ -2068,16 +2080,17 @@ fn keyboard_descend_opens_the_sub_group_and_focuses_its_first_site() {
     let stack = Stack::open(Seed::Base);
     let rule = "SEC-NO-RAW-SQL-CONCAT-1";
     // Put the cursor on the tree (one click, as a reviewer does), then use only the keyboard:
-    // Down to Injection, Right to open it, Down to the rule, Right, Down to the sub-group,
-    // Right, then Enter to go into its sites.
-    stack.click(".tree-node .tree-label", "Authorization");
+    // Up to Security, Right to open it, Down past its first rule to this one, Right, Down to the
+    // sub-group, Right, then Enter to go into its sites.
+    stack.click(".tree-node .tree-label", "Sign-in and permissions");
     stack.wait_for("the keys to arm", "T.has('.pane-keys.armed', '')");
     let node_is = |id: &str| {
         format!("T.find('.tree-node.focused', '') && T.find('.tree-node.focused', '').getAttribute('data-node') === {}", support::js_str(&token(id)))
     };
     for (key, then_on) in [
-        ("ArrowDown", "cat:security"),
+        ("ArrowUp", "cat:security"),
         ("ArrowRight", ""),
+        ("ArrowDown", "rule:SEC-NO-HARDCODED-SECRETS-1"),
         ("ArrowDown", &format!("rule:{rule}")),
         ("ArrowRight", ""),
         ("ArrowDown", &format!("sub:{rule}/0")),
