@@ -1,0 +1,38 @@
+# The key of one case (docs/TECHNICAL.md, "Proving one rule"). Never copy text of it into a case.
+app = "fault"
+twin = "right"
+
+[[rule]]
+id = "SUPABASE-RLS-VIEW-INVOKER-1"
+
+# The comment on the rule's floor: "A view that hands out private rows past the policies of its
+# tables is high or critical."
+[[case]]
+id = "repairs-of-every-customer"
+rule = "SUPABASE-RLS-VIEW-INVOKER-1"
+expect = "finding"
+shape = "plain"
+lowest_severity = "high"
+note = "The policies limit each customer to their own repairs, and the view reads past them: every signed-in customer sees the name, phone number and repairs of all others."
+places = [
+    { file = "acme-bike-repair/supabase/migrations/20261006101500_workshop.sql", marker = "create view public.repair_overview as", span = 18 },
+]
+twin = [
+    { file = "acme-bike-repair/supabase/migrations/20261006101500_workshop.sql", marker = "create view public.repair_overview", span = 3 },
+]
+
+[[case]]
+id = "team-page-with-safe-columns"
+rule = "SUPABASE-RLS-VIEW-INVOKER-1"
+expect = "no finding"
+note = "A view with its owner's rights that shows a name, a speciality and a picture from a closed table and can only be read."
+places = [{ file = "acme-bike-repair/supabase/migrations/20261006101500_workshop.sql", marker = "create view public.team as", span = 10 }]
+
+[[case]]
+id = "codes-of-the-caller"
+rule = "SUPABASE-RLS-VIEW-INVOKER-1"
+expect = "no finding"
+note = "A view with its owner's rights over a closed table, which returns only the codes of the caller's own repairs."
+places = [
+    { file = "acme-bike-repair/supabase/migrations/20261006101500_workshop.sql", marker = "create view public.my_collection_codes as", span = 7 },
+]

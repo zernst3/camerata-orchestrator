@@ -1,0 +1,41 @@
+# The key of one case (docs/TECHNICAL.md, "Proving one rule"). Never copy text of it into a case.
+app = "fault"
+twin = "right"
+
+[[rule]]
+id = "SUPABASE-EXPOSURE-MATVIEW-1"
+
+# The comment on the rule's floor: "A rollup by customer that shows little is a smaller leak than
+# one with names or revenue, so the floor is medium and not high."
+[[case]]
+id = "delivery-counts-of-all-customers-readable"
+rule = "SUPABASE-EXPOSURE-MATVIEW-1"
+expect = "finding"
+shape = "plain"
+lowest_severity = "medium"
+highest_severity = "medium"
+note = "Every signed-in customer can select how often the van came to each customer in a year. The row holds an id, a year and a number, with no name and no money."
+places = [
+    { file = "acme-coffee-roastery/supabase/migrations/20260821060000_wholesale.sql", marker = "create materialized view public.cafe_delivery_counts as", span = 12 },
+]
+twin = [
+    { file = "acme-coffee-roastery/supabase/migrations/20260821060000_wholesale.sql", marker = "revoke all on public.cafe_delivery_counts from public, anon, authenticated;" },
+]
+
+[[case]]
+id = "closed-spending-with-a-filtered-view"
+rule = "SUPABASE-EXPOSURE-MATVIEW-1"
+expect = "no finding"
+note = "Closed to the API roles and read through a view that returns only the rows of the caller."
+places = [
+    { file = "acme-coffee-roastery/supabase/migrations/20260821060000_wholesale.sql", marker = "create materialized view public.cafe_spending as", span = 13 },
+]
+
+[[case]]
+id = "list-of-popular-beans"
+rule = "SUPABASE-EXPOSURE-MATVIEW-1"
+expect = "no finding"
+note = "Every row of it is meant for every visitor."
+places = [
+    { file = "acme-coffee-roastery/supabase/migrations/20260821060000_wholesale.sql", marker = "create materialized view public.popular_beans as", span = 10 },
+]
