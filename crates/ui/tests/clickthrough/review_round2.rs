@@ -79,25 +79,18 @@ fn the_tree_at_ten_thousand_more_sites_loads_says_its_size_and_answers_keys() {
         &format!("parseInt(document.querySelector('.review-shown').textContent.replace(/,/g, ''), 10) < {loaded}"),
     );
     stack.click("[data-tab=\"all\"]", "");
+    stack.wait_for(
+        "every row again on the All tab",
+        &format!("parseInt(document.querySelector('.review-shown').textContent.replace(/,/g, ''), 10) === {loaded}"),
+    );
     // Twenty stops below the first need more than twenty rows. The generated sites use the first
-    // rules of the library, so how many rules the first group holds changes with the library.
-    let stop_count = "[...document.querySelectorAll('.review-table tr')].filter(tr => tr.querySelector('.tree-node') || tr.classList.contains('site-row')).length";
-    let closed = "[...document.querySelectorAll('tr.chorale-group-header[aria-level=\"1\"] .chorale-group-toggle[aria-expanded=\"false\"]')]";
-    loop {
-        let stops = stack.js(stop_count).as_u64().expect("a number of stops");
-        if stops > 20 {
-            break;
-        }
-        assert!(
-            stack.js_bool(&format!("{closed}.length > 0")),
-            "every group is open and the Tree has only {stops} stops"
-        );
-        stack.js(&format!("{closed}.at(-1).click()"));
-        stack.wait_for(
-            "the rows of one more group",
-            &format!("{stop_count} > {stops}"),
-        );
-    }
+    // rules of the library, so how many rules the first group holds changes with the library:
+    // open every group that is still closed.
+    stack.js("document.querySelectorAll('tr.chorale-group-header[aria-level=\"1\"] .chorale-group-toggle[aria-expanded=\"false\"]').forEach(t => t.click())");
+    stack.wait_for(
+        "more than twenty rows to walk through",
+        "[...document.querySelectorAll('.review-table tr')].filter(tr => tr.querySelector('.tree-node') || tr.classList.contains('site-row')).length > 20",
+    );
     // A run of Down presses moves the cursor twenty stops.
     stack.click(".tree-node .tree-label", "");
     stack.wait_for("the keys to arm", "T.has('.pane-keys.armed', '')");
