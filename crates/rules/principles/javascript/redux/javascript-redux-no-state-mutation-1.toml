@@ -1,5 +1,5 @@
 id = "JAVASCRIPT-REDUX-NO-STATE-MUTATION-1"
-version = 5
+version = 6
 title = "Redux state is never changed in place, except through the drafts that Redux Toolkit and Immer provide"
 domain = "javascript:redux"
 layer = "library"
@@ -16,6 +16,10 @@ title = "Redux Style Guide: Do Not Mutate State (Priority A: Essential), inside 
 [[sources]]
 url = "https://redux.js.org/toolkit/usage/immer-reducers"
 title = "Redux Toolkit: Writing Reducers with Immer: createSlice and createReducer make changes to the draft safe, and assigning to state itself has no effect"
+
+[[sources]]
+url = "https://immerjs.github.io/immer/complex-objects/"
+title = "Immer: Classes: only plain objects, arrays, Maps and Sets are drafted, other objects need the immerable symbol"
 
 [decision]
 question = "How do Redux reducers produce the next state from the current state?"

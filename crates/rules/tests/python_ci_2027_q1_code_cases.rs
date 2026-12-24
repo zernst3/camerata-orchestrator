@@ -36,7 +36,7 @@ const CASES: &[Case] = &[
         ext: "py",
         allowed: "def order_list(request):",
         fault: "class OrderList(ListAPIView):",
-        named: "Django REST Framework views are exempt from it and keep their permission classes",
+        named: "except for Django REST Framework views, which it leaves out and which keep their own permission classes",
     },
     Case {
         rule: "PYTHON-TESTING-MOCK-BOUNDARIES-1",

@@ -1,10 +1,10 @@
 id = "ARCH-EXPAND-CONTRACT-1"
-version = 5
+version = 6
 title = "A schema change that would break the running app is split over releases"
 domain = "sql"
 layer = "universal"
 enforcement = "prose"
-kind = "decision"
+kind = "decision_with_floor"
 inspectable = true
 default = true
 verification = "grounded"
@@ -41,8 +41,10 @@ rows and the running code can do without, and write to the old and the new shape
 existing rows in small batches, outside the schema change, without overwriting rows that already
 have the new value, and check that none is left and that both shapes agree. Then move the reads.
 Drop the old shape in a later release, after a backup, when no running version reads or writes it.
-Don't put customer or test data in a migration. Verify on a copy of the production schema that the
-old and the new version of the app both work after each step.
+Don't put customer or test data in a migration. Verify on a copy of the production schema that,
+after each step, the version of the app that ran before it and the one that runs after it both work.
+Before you drop the old shape, confirm that no running version, and no older version that you may go
+back to, still reads or writes it.
 """
 effort = "medium"
 why = "Every step works with the version before it and the version after it, so no request fails during the rollout and each step can be undone."
@@ -52,3 +54,22 @@ id = "breaking-schema-changes-drop-rename-not-null-add"
 label = "Breaking schema changes ship in one release with the code that needs them"
 directive = "A schema change that the running version can't work with ships in the same release as the code that needs it, and the app is not in use yet or is interrupted for the time of the change."
 why = "A legitimate choice for an app that isn't in use yet or that can stop for the change: one migration and one release. With people using the app, requests fail until the rollout is over."
+
+[[option]]
+id = "a-breaking-schema-change-ships-in-one-release-while-the-app-is-in-use"
+violates = true
+label = "A schema change that the running version can't work with ships in one release while the app is in use"
+directive = "A change to a table in use that the running version of the app can't work with ships in the same release as the code that needs it, while people use the app and it isn't stopped for the change."
+remediation = """
+Split the change at <path> over several releases. First add the new column or table, which existing
+rows and the running code can do without, and write to the old and the new shape. Then copy the
+existing rows in small batches, outside the schema change, without overwriting rows that already
+have the new value, and check that none is left and that both shapes agree. Then move the reads.
+Drop the old shape in a later release, after a backup, when no running version reads or writes it.
+Don't put customer or test data in a migration. Verify on a copy of the production schema that,
+after each step, the version of the app that ran before it and the one that runs after it both work.
+Before you drop the old shape, confirm that no running version, and no older version that you may go
+back to, still reads or writes it.
+"""
+effort = "medium"
+why = "While the new version rolls out, the old and the new code run against one database, and one of them fails."

@@ -7,6 +7,7 @@
 //! Extraction from `camerata-ui` is incremental (see the UI-core extraction notes);
 //! modules are added here as each surface's logic moves over.
 
+pub mod add_by_address;
 pub mod adopt;
 pub mod backend;
 pub mod chat_router;
@@ -14,6 +15,7 @@ pub mod console_nav;
 pub mod convention_view;
 pub mod csv_cell;
 pub mod decision_memory;
+pub mod decision_queue;
 pub mod decision_sync;
 pub mod decisions;
 pub mod designs;
@@ -23,8 +25,10 @@ pub mod export_panel;
 pub mod framework_refs;
 pub mod git;
 pub mod govdev;
+pub mod headline;
 pub mod held_tree;
 pub mod help;
+pub mod inspection_history;
 pub mod inspection_settings;
 pub mod latest_read;
 pub mod lenient;
@@ -36,6 +40,7 @@ pub mod pane_context;
 pub mod patterns;
 pub mod product_export;
 pub mod progress;
+pub mod propose_failure;
 pub mod provider_safety;
 pub mod queue;
 pub mod readiness;

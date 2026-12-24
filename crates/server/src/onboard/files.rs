@@ -2066,7 +2066,7 @@ fn comment_body(line: &str) -> Option<(&'static str, &str)> {
 
 /// The text in `bytes`: UTF-8, or UTF-16 announced by a byte order mark. `None` for anything else
 /// (binary, or a legacy code page), which the caller names as unreadable rather than guessing.
-fn decode_text(bytes: &[u8]) -> Option<String> {
+pub(crate) fn decode_text(bytes: &[u8]) -> Option<String> {
     if let Ok(text) = std::str::from_utf8(bytes) {
         return Some(text.to_string());
     }

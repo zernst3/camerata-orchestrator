@@ -132,6 +132,19 @@ async fn guessed_spellings_of_a_switched_off_address_run_nothing() {
     }
 }
 
+/// The saved inspections, and adding a repository by its URL, are steps of version 1.
+#[tokio::test]
+async fn saved_inspections_and_add_by_url_are_not_refused_with_every_part_off() {
+    for (method, path) in [
+        (Method::GET, "/api/projects/none/inspection-history"),
+        (Method::POST, "/api/git/clone"),
+        (Method::GET, "/api/git/clone/none"),
+    ] {
+        let (status, body) = send(off_state(), method.clone(), path).await;
+        assert_ne!(status, SWITCHED_OFF_STATUS, "{method} {path}: {body}");
+    }
+}
+
 #[tokio::test]
 async fn version_one_addresses_answer_with_every_part_off() {
     for path in [

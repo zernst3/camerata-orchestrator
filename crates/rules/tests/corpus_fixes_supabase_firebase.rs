@@ -434,7 +434,7 @@ async fn redirect_allowlist_reports_any_wildcard_in_the_host() {
     // Planted: exact addresses and a local development URL conform.
     assert_says(&required, &[
         "any number of full addresses",
-        "in Supabase an open path on the host of `site_url`, because Supabase accepts every path of that host anyway",
+        "in Supabase an open path with the same scheme, host and port as `site_url`, because Supabase already accepts every path there",
         "patterns for `localhost` or `127.0.0.1`",
         "patterns in a project, a tenant or a client that only serves previews or tests",
     ]);

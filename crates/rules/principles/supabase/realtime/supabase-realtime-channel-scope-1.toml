@@ -1,5 +1,5 @@
 id = "SUPABASE-REALTIME-CHANNEL-SCOPE-1"
-version = 6
+version = 7
 title = "A private Realtime topic lets in only the people it belongs to"
 domain = "supabase:realtime"
 layer = "platform"
@@ -51,8 +51,9 @@ m.room_id::text = split_part((select realtime.topic()), ':', 2))`. For a user's 
 the whole name with `'user:' || (select auth.uid())::text || ':notifications'`. Users must be able
 to read their own rows in the membership table, or the policy refuses everybody. Where a channel
 uses both Broadcast and Presence, cover both. People who are connected keep their access until they
-reconnect or their sign-in token is renewed. Verify with two test users: each one can join and send
-on their own topics, and both are refused on the other's.
+reconnect or their sign-in token is renewed. Verify with two test users: on their own topics each one
+receives, and can send where the policies are meant to allow it. On the other's topics neither
+receives anything or gets a message through.
 """
 effort = "medium"
 why = "The policy is asked about exactly the topic the caller wants, so a check of membership there holds for every topic name, guessed or not."
@@ -73,8 +74,9 @@ m.room_id::text = split_part((select realtime.topic()), ':', 2))`. For a user's 
 the whole name with `'user:' || (select auth.uid())::text || ':notifications'`. Users must be able
 to read their own rows in the membership table, or the policy refuses everybody. Where a channel
 uses both Broadcast and Presence, cover both. People who are connected keep their access until they
-reconnect or their sign-in token is renewed. Verify with two test users: each one can join and send
-on their own topics, and both are refused on the other's.
+reconnect or their sign-in token is renewed. Verify with two test users: on their own topics each one
+receives, and can send where the policies are meant to allow it. On the other's topics neither
+receives anything or gets a message through.
 """
 effort = "medium"
 why = "Anyone with an account can join the private topics of other users, rooms or teams, read what is sent there and, where the send policy is open too, send messages in them. Knowing the topic's name is enough, and names are easy to guess when they hold a running number and leak through shared links, logs and screenshots when they don't."

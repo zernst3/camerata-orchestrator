@@ -1,18 +1,18 @@
 id = "ARCH-WEBHOOK-SIGNATURE-VERIFICATION-1"
-version = 8
-title = "A payment-provider webhook handler proves that an event is genuine, in the way the provider documents, before it acts on it"
+version = 9
+title = "A webhook handler proves that an event is genuine, in the way the provider documents, before it acts on it"
 domain = "api-layer"
 layer = "universal"
 enforcement = "structured"
 kind = "defect"
 security = true
 inspectable = true
-# Severity floor: high. A forged event that marks something as paid is critical, and the directive
-# says so. A forged event that only changes a contact detail or sends a notice is not.
+# Severity floor: high. A forged event that marks something as paid or makes an account is critical,
+# and the directive says so. A forged event that only changes a contact detail or sends a notice is not.
 min_severity = "high"
 default = true
 verification = "grounded"
-qualifies = "Applies to handlers that receive events from a payment provider. The fault is a handler that changes something because of an event without proof that the provider sent it. Not a fault: every way of proof that the provider documents, in the handler, in shared middleware, in a payment library or in the platform in front, and any 4xx status for a refused event. When the check may happen in code that was not seen, the answer is \"not determined\". Coverage is by review of the code; there is no mechanical check."
+qualifies = "Applies to handlers that receive events from an outside service, such as a payment provider, a sign-in service, a shop system or a code host. The fault is a handler that changes something because of an event without proof that the service sent it. Not a fault: every way of proof that the provider documents, in the handler, in shared middleware, in a library or in the platform in front, a fresh look at the provider that uses nothing from the event, and any 4xx status for a refused event. When the check may happen in code that was not seen, or the provider documents no way of proof, the answer is \"not determined\". Coverage is by review of the code; there is no mechanical check."
 
 [[sources]]
 url = "https://docs.stripe.com/webhooks"
@@ -34,15 +34,35 @@ title = "Mollie documentation: Webhooks: the webhook carries only an id, and the
 url = "https://docs.adyen.com/development-resources/webhooks/secure-webhooks/verify-hmac-signatures"
 title = "Adyen documentation: Verify HMAC signatures: the signature covers named fields of the event and stands inside the event"
 
+[[sources]]
+url = "https://docs.github.com/en/webhooks/using-webhooks/validating-webhook-deliveries"
+title = "GitHub documentation: Validating webhook deliveries: validate the signature before the delivery is processed further"
+
+[[sources]]
+url = "https://shopify.dev/docs/apps/build/webhooks/verify-deliveries"
+title = "Shopify documentation: Verify webhook deliveries: each HTTPS delivery carries an HMAC signature that is checked before the delivery is processed"
+
+[[sources]]
+url = "https://docs.aws.amazon.com/sns/latest/dg/sns-verify-signature-of-message.html"
+title = "Amazon SNS documentation: Verifying the signatures of Amazon SNS messages: verify the signature before a message is processed"
+
+[[sources]]
+url = "https://docs.cloud.google.com/pubsub/docs/authenticate-push-subscriptions"
+title = "Google Cloud documentation: Authentication for push subscriptions: Pub/Sub sends a signed JSON Web Token in the authorization header"
+
+[[sources]]
+url = "https://core.telegram.org/bots/api"
+title = "Telegram Bot API: setWebhook: a secret token that the app sets comes back in a header of every webhook request"
+
 [decision]
-question = "Before the webhook handler acts on a payment event, does it know that the provider sent it?"
+question = "Before the webhook handler acts on an event, does it know that the provider sent it?"
 default = "verify-signature-before-processing"
-why = "A webhook address is a public address. Anyone who finds or guesses it can send a request that looks like a payment event. If the handler believes it, an order counts as paid, a subscription becomes active or a credit is given without any money. Providers therefore give the app a way to tell a real event from a forged one. Many sign the exact bytes of the request, others sign certain fields, offer an address that checks the event or send only an id, so that the app has to ask them for the payment. Any of these is enough when it happens before anything is changed."
+why = "A webhook address is a public address. Anyone who finds or guesses it can send a request that looks like a real event. If the handler believes it, an order counts as paid without any money, an account gets a role or a record is deleted. Providers therefore give the app a way to tell a real event from a forged one. Many sign the exact bytes of the request, others sign certain fields, offer an address that checks the event or send only an id, so that the app has to ask them for the rest. Any of these is enough when it happens before anything is changed."
 
 [[option]]
 id = "verify-signature-before-processing"
-label = "Each payment webhook is checked in the way the provider documents before anything is changed, and an event that fails the check is refused"
-directive = "A handler for payment-provider webhooks proves that the event comes from the provider before it changes anything, and refuses it otherwise. The fault is a handler that marks something as paid, gives access or credit, changes a subscription or records a refund because of a request that nobody checked, or that checks only after it has done so. It is critical when a forged event can bring a product, access, credit or money and high otherwise. Any way that the provider documents is correct: a signature over the raw request body, checked with the provider's helper (Stripe's `constructEvent`) or with an HMAC of the app's own; a signature over named fields of the event (Adyen); a call to the provider's verification address (PayPal); a secret in a header, where the provider offers that, compared with the configured value; or, where the event carries only an id, fetching the object from the provider with the app's own key and using nothing but that answer (Mollie). These are correct as well and not a fault: a check in shared middleware, in a payment library or in the platform in front of the handler; reading or parsing the event before the check, as long as nothing is changed; any 4xx status for a refused event; an event that is stored unchecked and checked before it is used; a handler that ignores the content and only triggers a fresh look at the provider. An HMAC compared with `==` and a missing check of the time stamp are weaknesses, but not this fault. A list of the provider's addresses alone is no proof. When the check is skipped only while no signing secret is configured, or when the check may happen in code that you can't see, the answer is \"not determined\" and no fault is asserted. A branch for tests that skips the check belongs to ARCH-NO-TEST-BRANCH-1 alone."
+label = "Each webhook is checked in the way the provider documents before anything is changed, and an event that fails the check is refused"
+directive = "A handler for webhooks from an outside service (Stripe, Clerk, GitHub, Shopify) proves that the event comes from that service before its content changes anything, and refuses it otherwise. The fault is a handler that marks something as paid, gives access or credit, creates, changes or deletes an account or another record, starts a job or records a refund because of a request that nobody checked, or that checks only after it has done so. It is critical when a forged event can bring a product, access, credit, money or an account and high otherwise. Any way that the provider documents is correct: a signature over the raw request body, checked with the provider's helper (Stripe's `constructEvent`) or with an HMAC of the app's own; a signature over named fields of the event (Adyen); a signature that is checked with the provider's public key (Discord, SendGrid, Amazon SNS); a signed token in the header (Google Pub/Sub, QStash); a call to the provider's verification address (PayPal); a secret in a header, where the provider offers that or lets the app set the header itself, compared with the configured value (Telegram, database webhooks in Supabase); Basic auth or a secret in the registered address, where the provider offers nothing else; or, where the event carries only an id, fetching the object from the provider with the app's own key and using nothing but that answer (Mollie). These are correct as well and not a fault: a check in shared middleware, in a library or in the platform in front of the handler; reading or parsing the event before the check, as long as nothing is changed; any 4xx status for a refused event; an event that is stored unchecked and checked before it is used; a handler that ignores the content and only starts a fresh look at the provider, such as a cache that is built again. An HMAC compared with `==` and a missing check of the time stamp are weaknesses, but not this fault. A list of the provider's addresses alone is no proof. It is the same fault when the handler acts on unchecked events while no signing secret is configured, because a missing setting then opens it to everyone. When the check may happen in code that you can't see, or the provider documents no way of proof at all, the answer is \"not determined\" and no fault is asserted. A branch for tests that skips the check is the same fault when the live app can reach it, and belongs to ARCH-NO-TEST-BRANCH-1 alone where that rule is in your list."
 remediation = """
 In the handler at <path> add the check that the provider documents, in front of everything that
 changes data. For Stripe that is `constructEvent` with the raw request body, the `Stripe-Signature`
@@ -52,9 +72,10 @@ of `express.json()`) and leave the other routes as they are. If you compute the 
 compare it in constant time and refuse old time stamps. Answer 400 or 401 when the check fails, and
 also when the signing secret is missing. Put the signing secret into the live environment before the
 release, or every real event is refused and paying customers get nothing. Watch the provider's list
-of deliveries after the release and send refused events again from there. Then compare what counts as
-paid with the provider's records to find events that were forged before. Verify in the provider's
-test mode: an event you made up is refused and changes nothing, and a real test event still works.
+of deliveries after the release and send refused events again from there. Then compare what the
+events changed, such as what counts as paid, with the provider's records to find events that were
+forged before. Verify in the provider's test mode: an event you made up is refused and changes
+nothing, and a real test event still works.
 """
 effort = "low"
 why = "The provider already offers the check, and only the provider can produce an event that passes it."
@@ -62,9 +83,9 @@ why = "The provider already offers the check, and only the provider can produce 
 [[option]]
 id = "trust-any-request-shaped-like-a-provider-event"
 violates = true
-label = "The webhook handler acts on any request that looks like a payment event, with no check that the provider sent it"
-directive = "The handler reads the event from the request and changes orders, subscriptions, credit or refunds with no proof that the payment provider sent it."
-why = "Anyone who finds the address can send a made-up event. The handler can't tell it from a real one, so an order is delivered or a subscription starts with no payment behind it."
+label = "The webhook handler acts on any request that looks like a provider's event, with no check that the provider sent it"
+directive = "The handler reads the event from the request and changes orders, subscriptions, credit, accounts or other records with no proof that the provider sent it."
+why = "Anyone who finds the address can send a made-up event. The handler can't tell it from a real one, so an order is delivered with no payment behind it, or an account is changed that nobody asked to change."
 remediation = """
 In the handler at <path> add the check that the provider documents, in front of everything that
 changes data. For Stripe that is `constructEvent` with the raw request body, the `Stripe-Signature`
@@ -74,8 +95,9 @@ of `express.json()`) and leave the other routes as they are. If you compute the 
 compare it in constant time and refuse old time stamps. Answer 400 or 401 when the check fails, and
 also when the signing secret is missing. Put the signing secret into the live environment before the
 release, or every real event is refused and paying customers get nothing. Watch the provider's list
-of deliveries after the release and send refused events again from there. Then compare what counts as
-paid with the provider's records to find events that were forged before. Verify in the provider's
-test mode: an event you made up is refused and changes nothing, and a real test event still works.
+of deliveries after the release and send refused events again from there. Then compare what the
+events changed, such as what counts as paid, with the provider's records to find events that were
+forged before. Verify in the provider's test mode: an event you made up is refused and changes
+nothing, and a real test event still works.
 """
 effort = "low"

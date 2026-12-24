@@ -1,5 +1,5 @@
 id = "SUPABASE-AUTH-MFA-PRIVILEGED-1"
-version = 6
+version = 7
 title = "Where the app offers a second factor, admin and payment actions ask for it"
 domain = "supabase:auth"
 layer = "platform"
@@ -39,11 +39,12 @@ set one up. Then check that each admin has a second factor and a way back when t
 the change locks them out. Have a second admin or access to the Supabase dashboard ready on the day
 of the change.
 
-In the database, add a policy with `as restrictive` to the tables behind the action, for exactly the command that the action uses: `for update` or `for delete` with `using ((select auth.jwt()->>'aal') = 'aal2')`, or `for insert` with the same condition in `with check`. Without the word `restrictive` another policy still lets the session in. Without `for` the policy covers reading too, and every user without a second factor sees an empty table. When ordinary users use the same command on the same table, for example to change their own profile, a policy like this locks them out as well: then ask for the second factor only where the row or the role is one that only admins may change, or check it in the function or the handler. A `security definer` function passes by the policies and needs the check inside. In a handler, compare the `aal` claim that `getClaims()` returns, before anything is
+In the database, add a policy with `as restrictive` to the tables behind the action, for exactly the command that the action uses: `for update` or `for delete` with `using ((select auth.jwt()->>'aal') = 'aal2')`, or `for insert` with the same condition in `with check`. That condition refuses everyone without a second factor. If you chose to ask only people who have set one up, use the condition from Supabase's page "Enforce only for users that have opted-in", which looks in `auth.mfa_factors` and asks for `aal2` only from users with a verified factor. Without the word `restrictive` another policy still lets the session in. Without `for` the policy covers reading too, and every user without a second factor sees an empty table. When ordinary users use the same command on the same table, for example to change their own profile, a policy like this locks them out as well: then ask for the second factor only where the row or the role is one that only admins may change, or check it in the function or the handler. A `security definer` function passes by the policies and needs the check inside. In a handler, compare the `aal` claim that `getClaims()` returns, before anything is
 changed. A handler with a secret key passes by all policies, so it needs the check in the code.
 
-Send a user who hasn't done the second step to the page for it, in place of an error. Verify in a test project: an ordinary user without a second factor can do everything as before, a session of an admin with only the password is refused and sent to that page, one with the second
-step gets through, and an admin without a second factor is led to set one up.
+Send a user who hasn't done the second step to the page for it, in place of an error. Verify in a test project: an ordinary user without a second factor can do everything as before, an admin who has a second factor is refused with only the password and sent to that page, and gets
+through after the second step. An admin without a second factor is led to set one up if you ask it
+of all admins, and gets through as before if you ask only people who have one.
 """
 effort = "medium"
 why = "The second factor then protects what it was set up for, also when the password is known."
@@ -59,11 +60,12 @@ set one up. Then check that each admin has a second factor and a way back when t
 the change locks them out. Have a second admin or access to the Supabase dashboard ready on the day
 of the change.
 
-In the database, add a policy with `as restrictive` to the tables behind the action, for exactly the command that the action uses: `for update` or `for delete` with `using ((select auth.jwt()->>'aal') = 'aal2')`, or `for insert` with the same condition in `with check`. Without the word `restrictive` another policy still lets the session in. Without `for` the policy covers reading too, and every user without a second factor sees an empty table. When ordinary users use the same command on the same table, for example to change their own profile, a policy like this locks them out as well: then ask for the second factor only where the row or the role is one that only admins may change, or check it in the function or the handler. A `security definer` function passes by the policies and needs the check inside. In a handler, compare the `aal` claim that `getClaims()` returns, before anything is
+In the database, add a policy with `as restrictive` to the tables behind the action, for exactly the command that the action uses: `for update` or `for delete` with `using ((select auth.jwt()->>'aal') = 'aal2')`, or `for insert` with the same condition in `with check`. That condition refuses everyone without a second factor. If you chose to ask only people who have set one up, use the condition from Supabase's page "Enforce only for users that have opted-in", which looks in `auth.mfa_factors` and asks for `aal2` only from users with a verified factor. Without the word `restrictive` another policy still lets the session in. Without `for` the policy covers reading too, and every user without a second factor sees an empty table. When ordinary users use the same command on the same table, for example to change their own profile, a policy like this locks them out as well: then ask for the second factor only where the row or the role is one that only admins may change, or check it in the function or the handler. A `security definer` function passes by the policies and needs the check inside. In a handler, compare the `aal` claim that `getClaims()` returns, before anything is
 changed. A handler with a secret key passes by all policies, so it needs the check in the code.
 
-Send a user who hasn't done the second step to the page for it, in place of an error. Verify in a test project: an ordinary user without a second factor can do everything as before, a session of an admin with only the password is refused and sent to that page, one with the second
-step gets through, and an admin without a second factor is led to set one up.
+Send a user who hasn't done the second step to the page for it, in place of an error. Verify in a test project: an ordinary user without a second factor can do everything as before, an admin who has a second factor is refused with only the password and sent to that page, and gets
+through after the second step. An admin without a second factor is led to set one up if you ask it
+of all admins, and gets through as before if you ask only people who have one.
 """
 effort = "medium"
 why = "Whoever has an admin's password can do everything the admin can. The admin believes that the second factor protects the account."

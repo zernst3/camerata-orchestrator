@@ -1,15 +1,16 @@
 id = "ARCH-REFUND-AUTHORIZATION-1"
-version = 8
+version = 9
 title = "A refund goes out only for a charge the caller may refund and never for more than is left on it"
 domain = "api-layer"
 layer = "universal"
 enforcement = "structured"
 kind = "defect"
 security = true
+min_severity = "high"
 inspectable = true
 default = true
 verification = "grounded"
-qualifies = "Applies to server code that starts a refund or gives a credit. The fault is a refund for any charge or order id the request names, with no check that the caller may refund this one, or an amount beyond what is left that nobody refuses. Not a fault: an admin role in an app of one merchant, a full refund with no amount in the request, an amount limit that the provider enforces itself. When the code doesn't show whether the provider or a shared check refuses, the answer is \"not determined\". Coverage is by review of the code; there is no mechanical check."
+qualifies = "Applies to server code that starts a refund or gives a credit. The fault is a refund for any charge or order id the request names, with no check that the caller may refund this one, or an amount beyond what is left that nobody refuses. The first is reported by ARCH-FETCH-THEN-AUTHORIZE-1 where that rule is in the list. Not a fault: an admin role in an app of one merchant, a full refund with no amount in the request, an amount limit that the provider enforces itself. When the code doesn't show whether the provider or a shared check refuses, the answer is \"not determined\". Coverage is by review of the code; there is no mechanical check."
 
 [[sources]]
 url = "https://docs.stripe.com/api/refunds/create"
@@ -31,20 +32,22 @@ why = "A refund request names a charge or an order, and anyone who can send the 
 [[option]]
 id = "scoped-authorization-and-amount-bound"
 label = "Each refund checks that the caller may refund this charge, and an amount beyond what is left is refused by the app or the provider"
-directive = "Server code that refunds a charge or gives a credit makes sure of two things before money moves. First, the caller may refund this one charge. The fault is a refund for whatever charge or order id the request names, with no check that it belongs to the caller, the caller's organization or the shop the caller works for: money of someone else moves. Second, no more goes back than is left. The fault is an amount that nothing limits: the app keeps the balance or the credit itself and doesn't check it, or it checks in one step and records in another, so two requests at the same moment both pass. These are correct and not a fault: an admin or staff role as the whole check in an app where all orders belong to one merchant and the role is meant for all of them; an id that is looked up together with the owner (`where: { id, userId }`); a database policy that returns only the caller's orders; an amount that the provider refuses itself when it goes beyond what is left, as Stripe does, with no comparison in the app; a full refund that takes no amount from the request; a refund started by a job, a webhook or a script that no user can call. A column such as `store_id`, `seller_id` or `org_id` on the order shows that there is more than one merchant, and then a general role alone is not enough. A refund that is sent twice because the caller tried again belongs to ARCH-IDEMPOTENCY-KEYS-1. When a tool called by a model names the charge or the order, AI-APP-TOOLS-ACT-AS-USER-1 reports the missing check of the owner, and this rule reports only an amount that nothing limits. When the code doesn't show who may call the endpoint, whether orders belong to several merchants or whether the provider refuses, the answer is \"not determined\" and no fault is asserted."
+directive = "Server code that refunds a charge or gives a credit makes sure of two things before money moves. First, the caller may refund this one charge. The fault is a refund for whatever charge or order id the request names, with no check that it belongs to the caller, the caller's organization or the shop the caller works for: money of someone else moves. This first fault belongs to ARCH-FETCH-THEN-AUTHORIZE-1 alone where that rule is in your list. Second, no more goes back than is left. The fault is an amount that nothing limits: the app keeps the balance or the credit itself and doesn't check it, or it checks in one step and records in another, so two requests at the same moment both pass. These are correct and not a fault: an admin or staff role as the whole check in an app where all orders belong to one merchant and the role is meant for all of them; an id that is looked up together with the owner (`where: { id, userId }`); a database policy that returns only the caller's orders; an amount that the provider refuses itself when it goes beyond what is left, as Stripe does, with no comparison in the app; a full refund that takes no amount from the request; a refund started by a job, a webhook or a script that no user can call. A column such as `seller_id` or `org_id` on the order shows that there is more than one merchant, and then a general role alone is not enough. A `store_id` alone doesn't show it, because one merchant can have several stores: that is \"not determined\" unless the code shows that the stores have different owners. A refund that is sent twice because the caller tried again belongs to ARCH-IDEMPOTENCY-KEYS-1. A charge or an order that a model names through a tool counts like one from the request, and AI-APP-TOOLS-ACT-AS-USER-1 alone reports its missing check of the owner where that rule is in your list. An amount that nothing limits is always reported here, and an endpoint that asks for no login at all belongs to ARCH-SERVER-AUTHZ-1 where that rule is in your list. When the code doesn't show who may call the endpoint, whether orders belong to several merchants or whether the provider refuses, the answer is \"not determined\" and no fault is asserted."
 remediation = """
 At <path> load the order together with its owner, for example `where: { id, orgId }` with the
 organization taken from the caller's session and never from the request, and answer 404 when nothing
 is found. If the provider refuses a refund beyond what is left, as Stripe does, pass the amount on
 and handle that error: show it and don't mark the order as refunded. If the app keeps the balance or
-the credit itself, record the refund before the money moves, in one conditional update
+the credit itself, refuse an amount of zero or less first. Then record the refund before the money
+moves, in one conditional update
 (`SET refunded = refunded + 500 WHERE id = ... AND refunded + 500 <= amount`), and treat zero changed
 rows as a refusal. Before this check goes live, fill the refunded amount of old orders from the
 provider's records, after a backup, or an order that was already refunded can be refunded again.
+Only then make the column `NOT NULL DEFAULT 0`, because an empty value refuses every refund.
 Give the call a key made from the refund's own id. When the provider clearly refuses, undo the
 record. When there is no answer, ask the provider first and don't undo it. Verify in the provider's
-test mode with two test accounts: refunding the other account's order is refused, and so are two
-refunds at the same moment that together go beyond the amount.
+test mode with two test accounts: refunding the other account's order is refused, and with 100
+left, only one of two refunds of 60 at the same moment goes through.
 """
 effort = "medium"
 why = "The order that the refund needs anyway also shows whose it is, so the check costs one condition."
@@ -60,13 +63,15 @@ At <path> load the order together with its owner, for example `where: { id, orgI
 organization taken from the caller's session and never from the request, and answer 404 when nothing
 is found. If the provider refuses a refund beyond what is left, as Stripe does, pass the amount on
 and handle that error: show it and don't mark the order as refunded. If the app keeps the balance or
-the credit itself, record the refund before the money moves, in one conditional update
+the credit itself, refuse an amount of zero or less first. Then record the refund before the money
+moves, in one conditional update
 (`SET refunded = refunded + 500 WHERE id = ... AND refunded + 500 <= amount`), and treat zero changed
 rows as a refusal. Before this check goes live, fill the refunded amount of old orders from the
 provider's records, after a backup, or an order that was already refunded can be refunded again.
+Only then make the column `NOT NULL DEFAULT 0`, because an empty value refuses every refund.
 Give the call a key made from the refund's own id. When the provider clearly refuses, undo the
 record. When there is no answer, ask the provider first and don't undo it. Verify in the provider's
-test mode with two test accounts: refunding the other account's order is refused, and so are two
-refunds at the same moment that together go beyond the amount.
+test mode with two test accounts: refunding the other account's order is refused, and with 100
+left, only one of two refunds of 60 at the same moment goes through.
 """
 effort = "medium"

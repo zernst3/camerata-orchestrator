@@ -1,5 +1,5 @@
 id = "JAVASCRIPT-ANGULAR-LAZY-LOADING-ROUTES-1"
-version = 6
+version = 7
 title = "Angular feature routes: loaded on first visit, or bundled with the app"
 domain = "javascript:angular"
 layer = "framework"
@@ -42,7 +42,8 @@ the app that are bundled; an app with a few small pages and no lazy loading; laz
 routes side by side; small child routes bundled within a lazy feature; heavy parts of a page
 loaded with `@defer`; an internal tool where the first load hardly matters; preloading of lazy
 routes after the start.
-When the code doesn't show how large a feature is, no fault is asserted.
+When the code doesn't show how large a feature is or how its routes load, the answer is "not
+determined" and no fault is asserted.
 """
 remediation = """
 Pick the largest pages that few users open first. Replace `component` in the route with

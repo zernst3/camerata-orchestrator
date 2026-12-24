@@ -1,5 +1,5 @@
 id = "ARCH-MISSING-VALUE-1"
-version = 1
+version = 2
 title = "A result that can be missing is checked before it is used"
 domain = "api-layer"
 layer = "universal"
@@ -29,7 +29,7 @@ url = "https://docs.python.org/3/library/re.html"
 title = "Python documentation: re: match and search return None when nothing matches"
 
 [[sources]]
-url = "https://docs.djangoproject.com/en/5.2/ref/models/querysets/"
+url = "https://docs.djangoproject.com/en/6.1/ref/models/querysets/"
 title = "Django documentation: QuerySet API: first returns None and get raises DoesNotExist when there is no record"
 
 [[sources]]

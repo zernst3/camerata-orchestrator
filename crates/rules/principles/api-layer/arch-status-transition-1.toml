@@ -1,10 +1,11 @@
 id = "ARCH-STATUS-TRANSITION-1"
-version = 2
+version = 3
 title = "A record with a life cycle only moves along the steps the business allows"
 domain = "api-layer"
 layer = "universal"
 enforcement = "structured"
 kind = "default_with_exceptions"
+security = true
 inspectable = true
 # Low to high, from the work order (#1664): a status that moves money or access is at the top, a
 # status that only sorts a list is at the bottom.

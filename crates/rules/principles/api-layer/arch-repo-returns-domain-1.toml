@@ -1,10 +1,10 @@
 id = "ARCH-REPO-RETURNS-DOMAIN-1"
-version = 7
+version = 8
 title = "Repositories hand back data that the caller can use"
 domain = "api-layer"
 layer = "universal"
 enforcement = "structured"
-kind = "default_with_exceptions"
+kind = "decision_with_floor"
 inspectable = true
 # Medium at most: the fault breaks a page or a job at run time and exposes nothing. The earlier
 # `deviation_ceiling` of high was for mixed return types, which are no fault any more.

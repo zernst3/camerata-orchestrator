@@ -1044,6 +1044,7 @@ fn decide(app: &App, key: &str, state: crate::decisions::DecisionState) {
         .record_site(
             &app.project_id,
             &crate::decisions::NewDecisionReq {
+                seen_decision: None,
                 seen_members: None,
                 replaces: None,
                 ruling_scope: None,
@@ -1232,7 +1233,8 @@ fn a_rechecked_run_is_imported_beside_an_inspection_already_exported_from_the_ap
         &app.project_id,
         &sealed,
         &std::collections::HashMap::new(),
-    );
+    )
+    .expect("the latest inspection has no cutoff");
     let held: Vec<&str> =
         crate::release_gate::needs_decision::undecided(&sealed.findings, &reviewed)
             .map(|(f, _)| f.path.as_str())

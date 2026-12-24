@@ -9,6 +9,7 @@
 
 /// `(old id, id of the rule that covers it now)`, sorted by the old id.
 pub const MERGED: &[(&str, &str)] = &[
+    ("ARCH-EXPLICIT-TX-1", "ARCH-MULTI-WRITE-ATOMIC-1"),
     ("ARCH-HANDLER-NO-DB-1", "ARCH-STRICT-LAYERING-1"),
     (
         "ARCH-SERVER-CLIENT-PROJECTION-1",
@@ -30,6 +31,10 @@ pub const MERGED: &[(&str, &str)] = &[
         "ARCH-WORKFLOW-ONE-PATH-1",
     ),
     ("JAVASCRIPT-REACT-KEYED-LISTS-1", "UI-STABLE-LIST-KEYS-1"),
+    (
+        "JAVASCRIPT-TESTING-AAA-STRUCTURE-1",
+        "TESTING-ARRANGE-ACT-ASSERT-1",
+    ),
     (
         "JAVASCRIPT-TESTING-DETERMINISTIC-1",
         "TESTING-DETERMINISTIC-1",
@@ -128,7 +133,7 @@ mod tests {
         let set = crate::load_corpus(std::path::Path::new(crate::DEFAULT_CORPUS_PATH))
             .await
             .expect("corpus loads");
-        assert_eq!(MERGED.len(), 31);
+        assert_eq!(MERGED.len(), 33);
         for (old, new) in MERGED {
             assert!(
                 !set.iter().any(|r| r.id_str() == *old),

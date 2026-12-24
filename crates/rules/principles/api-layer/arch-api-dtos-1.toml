@@ -1,11 +1,13 @@
 id = "ARCH-API-DTOS-1"
-version = 7
+version = 8
 title = "The types of the API are chosen on purpose (separate request and response types, the app's own types or one shared model), and a request can't set internal fields"
 domain = "api-layer"
 layer = "universal"
 enforcement = "architectural"
 # Three equal ways and one named fault: a request body written into the record unfiltered.
 kind = "decision_with_floor"
+security = true
+min_severity = "medium"
 inspectable = true
 default = false
 qualifies = "Applies to code that reads request bodies and builds responses. Three ways are equal: separate request and response types, the app's own types used directly and one model shared by the wire and the app. Different ways side by side are fine where the endpoints have different callers. The fault is a request body that is written into a record as it came, so a caller can set a field that is meant to stay internal. Fields that a response shows but shouldn't are covered by ARCH-RESPONSE-FIELD-PROJECTION-1. Coverage is by review of the code."
@@ -33,7 +35,8 @@ label = "Endpoints use separate request and response types that are mapped to an
 directive = "Endpoints take a request type and return a response type of their own, and the code maps them to and from the app's own types. The mapping may stand in the handler, in a mapper or in a service. A handler that maps has to import both types, so that import is correct. The wire format and the inner model can then change separately. The one fault here is a request body that is written into a record as it came (`update({ data: req.body })`, `Object.assign(user, body)`, `User(**payload)`), when the record has a field that the caller must not set, such as a price or the status of an order. These are correct and not a fault: a type that is inferred from a schema (Zod, Pydantic); a response built inline from named fields, with no class or type name of its own; an endpoint for the app's own front end that returns the app's own type; a schema or a list of allowed fields that drops everything else before the write; different ways for endpoints with different callers. When a schema, a database policy or a column permission that isn't in the code may refuse the internal fields, the answer is \"not determined\" and no fault is asserted. A request body that is written to a record unchecked is reported by ARCH-BOUNDARY-VALIDATION-1 where that rule is in your list, and not again here. Internal fields that a response shows are covered by the convention on response fields and not by this one. A role, a plan, a balance, an approval or an owner that a request can set belongs to ARCH-PRIVILEGED-FIELD-WRITE-1."
 remediation = """
 Add a request type and a response type for the endpoint at <path> that name exactly the fields the
-callers use today, and map them to and from the app's own type. Keep the field names, the types and
+callers use today, and map them to and from the app's own type. A type alone removes nothing when the
+code runs, so copy the fields by name or use a schema that drops the others. Keep the field names, the types and
 the empty values of the current answer, so existing clients see no difference. Before you leave a
 field out of the answer or refuse one in the request, check who uses it. Move one endpoint at a time.
 Verify in a test environment that the answer is the same as before, field by field, and that an

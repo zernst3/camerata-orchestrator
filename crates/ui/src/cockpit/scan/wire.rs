@@ -827,21 +827,6 @@ pub(in crate::cockpit) async fn post_ruling(
     }
 }
 
-pub(in crate::cockpit) async fn scan_repos(repos: &[String]) -> Option<ScanReportView> {
-    // Hold a loading guard for the full duration of the scan request so the
-    // background Bombe machine runs while the server is scanning.
-    let _guard = crate::loading::LoadingGuard::new();
-    reqwest::Client::new()
-        .post(format!("{}/api/onboard/scan", crate::bff_base()))
-        .json(&serde_json::json!({ "repos": repos }))
-        .send()
-        .await
-        .ok()?
-        .json::<ScanReportView>()
-        .await
-        .ok()
-}
-
 /// The persisted in-flight onboarding state (issue #27). Saved continuously so a brownfield
 /// onboarding survives an app restart — the architect doesn't re-scan to keep testing the
 /// post-scan features. The scan + audit (the expensive artifacts) plus the per-repo rule
@@ -875,6 +860,14 @@ pub(in crate::cockpit) struct OnboardingDraft {
     /// change stored late still carries its own run and moment.
     #[serde(default)]
     pub pending_stamps: std::collections::HashMap<String, camerata_ui_core::decisions::Stamp>,
+    /// Requests to the decision store nobody knows the outcome of yet, by row. After a restart the
+    /// store is asked, so a decision it took is not mistaken for one made elsewhere. Read
+    /// leniently: what a newer build wrote here must not fail the whole draft.
+    #[serde(
+        default,
+        deserialize_with = "camerata_ui_core::lenient::deserialize_or_default"
+    )]
+    pub unanswered: std::collections::HashMap<String, Vec<camerata_ui_core::decisions::Unanswered>>,
     #[serde(default)]
     pub viewed_repo: String,
     // Read leniently: a view setting a newer build wrote must not fail the whole draft.
@@ -976,6 +969,14 @@ pub(super) struct HttpDecisions {
 }
 
 impl HttpDecisions {
+    /// A server that takes the request and never answers counts as one that is away.
+    fn client() -> reqwest::Client {
+        reqwest::Client::builder()
+            .timeout(std::time::Duration::from_secs(60))
+            .build()
+            .unwrap_or_default()
+    }
+
     fn url(&self, tail: &str) -> String {
         format!(
             "{}/api/projects/{}/decisions{}",
@@ -999,6 +1000,12 @@ pub(super) async fn refusal_of(
         .json::<camerata_api_types::decisions::DecisionError>()
         .await
         .ok();
+    if body
+        .as_ref()
+        .is_some_and(|e| e.code == camerata_api_types::decisions::DECISION_CHANGED_CODE)
+    {
+        return OpError::Changed;
+    }
     if status == reqwest::StatusCode::CONFLICT && body.as_ref().is_some_and(|e| e.code == "no_rows")
     {
         return OpError::NoRows(body.map(|e| e.message).unwrap_or_default());
@@ -1014,7 +1021,7 @@ pub(super) async fn refusal_of(
 
 impl camerata_ui_core::decision_sync::DecisionTransport for HttpDecisions {
     async fn fetch(&self) -> Option<camerata_api_types::decisions::DecisionsResp> {
-        let resp = reqwest::Client::new().get(self.url("")).send().await.ok()?;
+        let resp = Self::client().get(self.url("")).send().await.ok()?;
         if !resp.status().is_success() {
             return None;
         }
@@ -1026,7 +1033,7 @@ impl camerata_ui_core::decision_sync::DecisionTransport for HttpDecisions {
         req: &camerata_api_types::decisions::MigrateDraftReq,
     ) -> Result<(), camerata_ui_core::decision_sync::OpError> {
         use camerata_ui_core::decision_sync::OpError;
-        let resp = reqwest::Client::new()
+        let resp = Self::client()
             .post(self.url(""))
             .json(req)
             .send()
@@ -1045,7 +1052,7 @@ impl camerata_ui_core::decision_sync::DecisionTransport for HttpDecisions {
     ) -> Result<camerata_ui_core::decision_sync::Stored, camerata_ui_core::decision_sync::OpError>
     {
         use camerata_ui_core::decision_sync::OpError;
-        let resp = reqwest::Client::new()
+        let resp = Self::client()
             .post(self.url(""))
             .json(req)
             .send()
@@ -1070,7 +1077,7 @@ impl camerata_ui_core::decision_sync::DecisionTransport for HttpDecisions {
         decision_id: &str,
     ) -> Result<(), camerata_ui_core::decision_sync::OpError> {
         use camerata_ui_core::decision_sync::OpError;
-        let resp = reqwest::Client::new()
+        let resp = Self::client()
             .post(self.url(&format!("/{decision_id}/revoke")))
             .send()
             .await
@@ -1086,7 +1093,7 @@ impl camerata_ui_core::decision_sync::DecisionTransport for HttpDecisions {
 /// The sites whose decision, as the store last recorded it from this screen, replaced a stale
 /// decision that was waiting on the row (#1007). The results screen keeps it from each sync; the
 /// Queue table's undo bar reads it to say how many of the rows it decided replaced one.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 pub(in crate::cockpit) struct ReplacedKeys(pub Signal<std::collections::HashSet<String>>);
 
 impl ReplacedKeys {
@@ -1109,82 +1116,14 @@ impl ReplacedKeys {
     }
 }
 
-/// What the review screen holds of the decision store: the write-through bridge and whether the
-/// store could be read. Provided to the results subtree so the export panel can flush it.
-#[derive(Clone)]
-pub(super) struct DecisionSync {
-    pub(super) bridge: std::rc::Rc<std::cell::RefCell<camerata_ui_core::decisions::DecisionBridge>>,
-    pub(super) project_id: Signal<String>,
-    /// The sites in words, for an error that names one (`path:line`).
-    pub(super) sites: Signal<std::collections::HashMap<String, String>>,
-}
+/// Shown while a decision could not be stored because the server does not answer.
+pub(in crate::cockpit) const UNSENT_DECISIONS: &str =
+    "Your last decisions are not stored yet: the Camerata server does not answer. Keep the app \
+open. Camerata sends them again every few seconds.";
 
-impl DecisionSync {
-    /// Store what the screen has changed, and say what was refused. Errors are returned as the
-    /// text the reviewer reads.
-    pub(super) async fn flush(
-        &self,
-        dispositions: Signal<std::collections::HashMap<String, Disposition>>,
-    ) -> camerata_ui_core::decision_sync::SyncOutcome {
-        let transport = HttpDecisions {
-            project_id: self.project_id.peek().clone(),
-        };
-        let sites = self.sites;
-        camerata_ui_core::decision_sync::sync_decisions(
-            &self.bridge,
-            &transport,
-            || dispositions.peek().clone(),
-            |key| {
-                sites
-                    .peek()
-                    .get(key)
-                    .cloned()
-                    .unwrap_or_else(|| key.to_string())
-            },
-        )
-        .await
-    }
-}
-
-/// Read the decision store into the screen: migrate an old draft's dispositions once the server
-/// can, show the decisions with the queued changes over them, and set the banner when the store
-/// could not be read. `queue` is the draft's (first load) or the live bridge's (a retry).
-///
-/// A decision made on the screen while the store is being read stays: it goes over what was read,
-/// and the write-through stores it like any other.
-pub(super) async fn apply_decision_load(
-    queue: camerata_ui_core::decisions::DraftQueue,
-    bridge: std::rc::Rc<std::cell::RefCell<camerata_ui_core::decisions::DecisionBridge>>,
-    mut dispositions: Signal<std::collections::HashMap<String, Disposition>>,
-    mut availability: Signal<Option<camerata_ui_core::decisions::Availability>>,
-    mut banner: Signal<Option<&'static str>>,
-    mut project_id: Signal<String>,
-) {
-    let before = dispositions.peek().clone();
-    let pid = fetch_active_project()
-        .await
-        .map(|p| p.id)
-        .unwrap_or_default();
-    project_id.set(pid.clone());
-    let mut loaded = if pid.is_empty() {
-        camerata_ui_core::decision_sync::load_decisions(&NoProject, &queue).await
-    } else {
-        camerata_ui_core::decision_sync::load_decisions(&HttpDecisions { project_id: pid }, &queue)
-            .await
-    };
-    let now = dispositions.peek().clone();
-    let made = camerata_ui_core::decisions::changes_since(&before, &now);
-    // Each keeps the moment and the run it was made on.
-    let stamps = bridge.borrow().draft_queue(&now).stamps;
-    loaded.bridge.restore_stamps(&stamps, &made);
-    dispositions.set(camerata_ui_core::decisions::overlay_pending(
-        loaded.shown,
-        &made,
-    ));
-    availability.set(Some(loaded.bridge.availability()));
-    banner.set(loaded.banner);
-    *bridge.borrow_mut() = loaded.bridge;
-}
+/// How long an unsent decision waits before it is sent again (short under test).
+pub(super) const DECISION_RETRY: std::time::Duration =
+    std::time::Duration::from_millis(if cfg!(test) { 200 } else { 3_000 });
 
 /// The store when there is no active project: it cannot be reached.
 pub(super) struct NoProject;

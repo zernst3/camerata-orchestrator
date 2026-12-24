@@ -1,5 +1,5 @@
 id = "ARCH-API-VERSIONING-1"
-version = 5
+version = 6
 title = "How the API is versioned: in the URL, in a header, in a query parameter, by date, by content negotiation or not at all"
 domain = "api-layer"
 layer = "universal"
@@ -106,7 +106,7 @@ why = "There is nothing to maintain. It fits an app whose server and only client
 [[option]]
 id = "the-api-exposes-multiple-representations-of-each"
 label = "Clients choose the format and version of an answer by content negotiation"
-directive = "Each resource has several representations, and the client chooses one with the standard `Accept` header, for example JSON or CSV or a version of a media type. These are correct and not a fault: a default for a client that sends no `Accept` header or `*/*`; endpoints with one format only; routes that only the app's own front end calls. This is a choice and not a fault. Worth a note is only that endpoints of the same published API carry their version in different ways. When the code doesn't show who calls an endpoint, the answer is \"not determined\"."
+directive = "Each resource has several representations, and the client chooses one with the standard `Accept` header, for example JSON or CSV or a version of a media type. A choice of format alone beside a version that stands elsewhere, as with `/v1/reports` in JSON or CSV, isn't a second way of carrying the version. These are correct and not a fault: a default for a client that sends no `Accept` header or `*/*`; endpoints with one format only; routes that only the app's own front end calls. This is a choice and not a fault. Worth a note is only that endpoints of the same published API carry their version in different ways. When the code doesn't show who calls an endpoint, the answer is \"not determined\"."
 remediation = """
 Read the `Accept` header at <path> and give a client that sends none, or `*/*`, the same answer as
 today. Add `Vary: Accept` when answers are cached, or one format is served to clients of another.

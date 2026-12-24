@@ -1,5 +1,5 @@
 id = "ARCH-NO-PAN-STORAGE-1"
-version = 8
+version = 9
 title = "Full card numbers, security codes and track data are never stored or logged, and the app's server doesn't receive them"
 domain = "api-layer"
 layer = "universal"
@@ -49,14 +49,17 @@ customer's browser and give the app a token, so an ordinary app has no need for 
 [[option]]
 id = "never-touch-raw-card-data-tokenize-at-the-provider"
 label = "Card details go straight to the payment provider, and the app's server gets only a token"
-directive = "Card details go from the customer's browser or phone to the payment provider, and the app's server gets only a token or a payment method id. The fault is a full card number, a security code (CVV, CVC) or raw track data that the app's server stores, logs or receives, in a request body, a database column, a log statement or a variable: whoever reads it can use the card. Storing or logging it is critical. Only passing it on to the provider is high. These are correct and not a fault: the provider's hosted fields (Stripe Elements, Braintree Drop-in); a form in the browser or the mobile app that hands the card to the provider's script or library and never sends it to the app's server, its logs or its analytics; the last four digits, the brand, the expiry date and a masked number; the provider's published test numbers (`4242 4242 4242 4242`) in tests, seeds and documentation; a number of another kind of card, such as a gift or loyalty card; an encrypted card number, but never a security code or track data kept after the payment is authorized, in a system whose own files show that it is run as a card data environment under PCI DSS. A field name alone (`card_number`) doesn't show which kind of card it is. When the code doesn't settle that, or doesn't show where a form sends the card, the answer is \"not determined\" and no fault is asserted."
+directive = "Card details go from the customer's browser or phone to the payment provider, and the app's server gets only a token or a payment method id. The fault is a full card number, a security code (CVV, CVC) or raw track data that the app's server stores, logs or receives, in a request body, a database column, a log statement or a variable: whoever reads it can use the card. Storing or logging it is critical. Only passing it on to the provider is high. These are correct and not a fault: the provider's hosted fields (Stripe Elements, Braintree Drop-in); a form in the browser or the mobile app that hands the card to the provider's script or library and never sends it to the app's server, its logs or its analytics; the last four digits, the brand, the expiry date and a masked number that shows at most the BIN (the first six to eight digits) and the last four, or more where the files show a documented business need; the provider's published test numbers (`4242 4242 4242 4242`) in tests, seeds and documentation; a number of another kind of card, such as a gift or loyalty card; in a system whose own files show that it is run as a card data environment under PCI DSS, a card that the server receives and passes on and an encrypted card number, but never a security code or track data kept after the payment is authorized and never any of them in a log. A field name alone (`card_number`) doesn't show which kind of card it is. When the code doesn't settle that, or doesn't show where a form sends the card, the answer is \"not determined\" and no fault is asserted."
 remediation = """
 Take the card at <path> through the payment provider's own fields (such as Stripe Elements) or its
 script in the browser, so that the server gets only a token or a payment method id for the charge.
-Stop logging request bodies on every address that a card form can reach. Then remove what is
-already there: stored security codes and track data, also from logs and backups. For stored card
-numbers, first move the cards to the provider (it can take them over in a protected transfer),
-switch renewals to its tokens and then delete the numbers, or running subscriptions stop. Verify
+Stop logging request bodies on every address that a card form can reach. Then remove the
+security codes and track data that are already stored, from tables and logs. Take a new backup and
+check that it can be restored. Only then delete the older backups that still hold them, and until
+then limit who can reach those. For stored card
+numbers, first move the cards to the provider (ask it for a protected transfer) and switch renewals
+to its tokens. Confirm that every running subscription has a token and that a renewal works with it.
+Only then delete the numbers, or running subscriptions stop. Verify
 with the provider's test card that a payment and a renewal work and that no log, column or request
 to the app's server holds the full number or the code.
 """
@@ -72,10 +75,13 @@ why = "One leaked log, backup or error report is enough to expose cards that can
 remediation = """
 Take the card at <path> through the payment provider's own fields (such as Stripe Elements) or its
 script in the browser, so that the server gets only a token or a payment method id for the charge.
-Stop logging request bodies on every address that a card form can reach. Then remove what is
-already there: stored security codes and track data, also from logs and backups. For stored card
-numbers, first move the cards to the provider (it can take them over in a protected transfer),
-switch renewals to its tokens and then delete the numbers, or running subscriptions stop. Verify
+Stop logging request bodies on every address that a card form can reach. Then remove the
+security codes and track data that are already stored, from tables and logs. Take a new backup and
+check that it can be restored. Only then delete the older backups that still hold them, and until
+then limit who can reach those. For stored card
+numbers, first move the cards to the provider (ask it for a protected transfer) and switch renewals
+to its tokens. Confirm that every running subscription has a token and that a renewal works with it.
+Only then delete the numbers, or running subscriptions stop. Verify
 with the provider's test card that a payment and a renewal work and that no log, column or request
 to the app's server holds the full number or the code.
 """

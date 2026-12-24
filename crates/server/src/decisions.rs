@@ -57,6 +57,7 @@ pub use apply::{
 pub use camerata_api_types::decisions::*;
 pub use migrate::{
     disposition_state, legacy_finding_key, translate_draft, DraftTranslation, MIGRATED_BY,
+    MIGRATED_DATED_BY,
 };
 
 /// On-disk schema version of one project's decision file.
@@ -92,6 +93,8 @@ pub enum DecisionStoreError {
     EmptyNode(String),
     #[error("there is no decision {0}")]
     NotFound(String),
+    #[error("{DECISION_CHANGED_MESSAGE}")]
+    DecisionChanged,
     #[error("decision {0} is already revoked")]
     AlreadyRevoked(String),
     #[error("only an Ignored decision can be acknowledged by the client, and {0} is not one")]
@@ -121,6 +124,7 @@ impl DecisionStoreError {
             Self::UnknownNode(_) => "unknown_node",
             Self::EmptyNode(_) => "empty_node",
             Self::NotFound(_) => "not_found",
+            Self::DecisionChanged => DECISION_CHANGED_CODE,
             Self::AlreadyRevoked(_) => "already_revoked",
             Self::AckNeedsIgnored(_) => "ack_needs_ignored",
             Self::AckNeedsWho => "ack_needs_who",
@@ -146,6 +150,15 @@ struct ProjectDecisions {
     /// 2026-11-20, section 5). No file version bump: an older file reads with none.
     #[serde(default)]
     standards: Vec<camerata_api_types::decisions::StandardRuling>,
+}
+
+/// Whether `d` is the record of `req` itself: the same decision made at the same moment.
+fn is_this_decision(d: &Decision, req: &NewDecisionReq) -> bool {
+    d.inherited_from.is_none()
+        && d.state == req.state
+        && d.reason == req.reason.trim()
+        && !req.decided_at.trim().is_empty()
+        && d.decided_at == stamp_time(&req.decided_at, "")
 }
 
 /// File-backed store of decisions, one file per project. `Clone` is a shallow handle.
@@ -312,6 +325,16 @@ impl DecisionStore {
             .filter(|r| !r.is_empty())
             .map(str::to_string);
         self.mutate(project_id, |pd| {
+            if let Some(seen) = &req.seen_decision {
+                let live = latest_on_row(&pd.decisions, key);
+                if live.map_or("", |d| d.id.as_str()) != seen.trim() {
+                    // The answer to the first try was lost: this decision is the live one.
+                    return live
+                        .filter(|d| is_this_decision(d, req))
+                        .cloned()
+                        .ok_or(DecisionStoreError::DecisionChanged);
+                }
+            }
             if let Some(earlier) = &replaces {
                 if !pd
                     .decisions

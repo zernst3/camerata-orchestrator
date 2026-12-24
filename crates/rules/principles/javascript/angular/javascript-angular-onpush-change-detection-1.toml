@@ -1,6 +1,6 @@
 id = "JAVASCRIPT-ANGULAR-ONPUSH-CHANGE-DETECTION-1"
-version = 7
-title = "Angular change detection: OnPush or Eager, with every change of an OnPush component visible to Angular"
+version = 8
+title = "Angular change detection: OnPush or Eager, with every change visible to Angular"
 domain = "javascript:angular"
 layer = "framework"
 enforcement = "structured"
@@ -10,7 +10,7 @@ inspectable = true
 max_severity = "medium"
 default = true
 verification = "grounded"
-qualifies = "Applies to Angular components. OnPush is the default from Angular 22. Before that the default was Eager, which was then named Default. Both strategies are correct. Upgrading to Angular 22 writes `ChangeDetectionStrategy.Eager` into existing components on purpose. The fault is an OnPush component that changes a value in a way Angular doesn't notice, so the screen stays old."
+qualifies = "Applies to Angular components. OnPush is the default from Angular 22. Before that the default was Eager, which was then named Default. Both strategies are correct. Upgrading to Angular 22 writes `ChangeDetectionStrategy.Eager` into existing components on purpose. The fault is a component that changes a value in a way Angular doesn't notice, so the screen stays old: an OnPush component, or an Eager one in an app with zoneless change detection."
 
 [[sources]]
 url = "https://angular.dev/best-practices/skipping-subtrees"
@@ -34,7 +34,7 @@ title = "angular-eslint: prefer-on-push-component-change-detection"
 linter = "@angular-eslint/prefer-on-push-component-change-detection"
 
 [decision]
-question = "Which change detection strategy do Angular components use, and does Angular notice every change in the OnPush ones?"
+question = "Which change detection strategy do Angular components use, and does Angular notice every change?"
 default = "components-use-onpush-change-detection-by-default"
 why = """
 With OnPush, Angular checks a component only when an input gets a new value, an event is handled
@@ -54,9 +54,11 @@ Components use OnPush: before Angular 22 with `changeDetection: ChangeDetectionS
 from Angular 22 without a line because it is the default. The strategy is a choice and an Eager
 component is no fault, at most a low note when it departs from the rest of the app for no reason
 and draws a large list.
-One thing is a fault wherever OnPush is in force: the component changes a value its template shows
-in a way Angular doesn't notice. That is a plain field set in a `subscribe` callback, a timer, a
-promise or after an `await`, or an array or object changed in place and passed on as an input,
+One thing is a fault wherever OnPush is in force, and for an Eager component too when the app uses
+zoneless change detection (the default from Angular 21 unless `provideZoneChangeDetection()` is set,
+before that only by choice): the component changes a value its template shows in a way Angular
+doesn't notice. That is a plain field set or changed in a `subscribe` callback, a timer, a
+promise or after an `await`, or an array or object changed in place and passed to an OnPush component as an input,
 with no signal, no `async` pipe and no `markForCheck()` or `detectChanges()`. The screen then
 stays old until something else happens, for example a spinner that never ends. It is medium when a
 user meets it and low otherwise.
@@ -68,7 +70,8 @@ template doesn't show; a field set before the first drawing, such as in the cons
 directly in `ngOnInit`; signals, `async` and `markForCheck()`; Angular forms and router state read
 through their own directives.
 When the Angular version can't be seen and the component has no line, its strategy is "not
-determined" and no fault is asserted.
+determined" and no fault is asserted. The same holds for an Eager component when the code doesn't show
+whether the app uses zoneless change detection.
 """
 remediation = """
 Change one component at a time and never all at once. First move every value the template shows
@@ -86,17 +89,19 @@ id = "components-use-default-change-detection-for-simpli"
 label = "Components use Eager change detection, named Default before Angular 22"
 directive = """
 Components are checked on every pass, through `ChangeDetectionStrategy.Eager` or, before Angular
-22, through the default. This is a supported choice and no fault.
+22, through the default. This is a supported choice and no fault. In an app with zoneless change
+detection the fault of the first option holds for these components too.
 """
 why = "Changes to plain fields show up without signals or extra calls when zone.js runs the app, which is simple and fast enough for most apps. The price is more work on each pass in pages with many components."
 
 [[option]]
 id = "onpush-component-changes-a-value-angular-does-not-notice"
 violates = true
-label = "An OnPush component changes a value its template shows without Angular noticing"
+label = "A component changes a value its template shows without Angular noticing"
 directive = """
-A component with OnPush in force sets a plain field its template shows in a `subscribe` callback,
-a timer, a promise or after an `await`, or an input array or object is changed in place, with no
+A component with OnPush in force, or an Eager one in an app with zoneless change detection, sets or
+changes a plain field its template shows in a `subscribe` callback, a timer, a promise or after an
+`await`, or an input array or object of an OnPush component is changed in place, with no
 signal, `async` pipe, `markForCheck()` or `detectChanges()`.
 """
 remediation = """

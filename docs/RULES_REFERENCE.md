@@ -281,10 +281,12 @@ fastest way to predict what changing it does.
   - **Semantic prompt.** NOT consulted. Since W4, CI-tier enforcement does NOT keep a rule
     out of the AI prompt (`onboard.rs:975-1048`); the model is a deliberate second pair of
     eyes over deterministic rules too.
-  - **Informational stance demotion.** `Structured` + a domain in `STANCE_LAYER_DOMAINS`
-    (`universal`, `api-layer`, `fullstack`, `ui`, `javascript`, `integration`) + an
+  - **Informational stance demotion.** `Structured` + the kind `decision` + a domain in
+    `STANCE_LAYER_DOMAINS` (`universal`, `api-layer`, `fullstack`, `ui`, `javascript`) + an
     absence-type finding (`located == false`) at medium-or-below routes the finding to the
-    informational appendix (`report_export.rs:2871-2872, 2959-2968`).
+    informational appendix (`is_informational` in `report_export/classification.rs`). Every other
+    kind names a fault, so what is missing in the whole app stays an action item. The
+    `ARCH-OBSERVABILITY-*` rules stay informational by their own cap, whatever their kind.
   - **Build gates.** `mechanical_rules_missing_detector` only inspects `Mechanical` rules
     (`mechanical_gate.rs:144-157`); the effort-band gate only inspects CI-tier rules
     (`lib.rs:4270-4300`).
@@ -1224,7 +1226,7 @@ confirmed = "2026-12-01"           # when a person last checked it against the p
 ### 3.25 `security`
 
 - **Type / default.** Boolean, absent -> `false`; anything but `true` or `false` stops the load.
-  116 of 496 rules on 2026-12-22. Write it only when it is true.
+  139 of 494 rules on 2026-12-23. Write it only when it is true.
 - **What it says.** The rule is about security: its fault lets somebody read, change or start what
   they must not.
 - **What the engine does with it.** A finding of a security rule leads when two rules report one
@@ -1626,7 +1628,7 @@ the PDF matrix, the curated findings, and the xlsx partition. Order of gates:
    `ARCH-OBSERVABILITY-*` rule identity FIRST (before the hard invariant; gotcha 7); then the
    hard "critical/high is never informational" invariant; then `info` severity; then
    testing-style with fewer than 3 test files; then absence-type `structured` stance-layer
-   rules at medium or below.
+   rules of the kind `decision` at medium or below.
 4. `matrix_bucket` (`report_export.rs:2526-2545`): dispositions map directly
    (accepted / do_now / plan); open rows: critical -> `do_now`; high + low effort ->
    `do_now`; high otherwise -> `do_next`; everything else -> `plan`.

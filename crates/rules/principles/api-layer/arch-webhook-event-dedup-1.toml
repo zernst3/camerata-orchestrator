@@ -1,6 +1,6 @@
 id = "ARCH-WEBHOOK-EVENT-DEDUP-1"
-version = 7
-title = "An event from the payment provider that arrives twice has its effect once"
+version = 8
+title = "A webhook event that arrives twice has its effect once"
 domain = "api-layer"
 layer = "universal"
 enforcement = "structured"
@@ -8,7 +8,7 @@ kind = "default_with_exceptions"
 inspectable = true
 default = true
 verification = "grounded"
-qualifies = "Applies to handlers of a payment provider's webhook. The fault is an effect that adds up or goes out again on each delivery (credit, a longer term, usage, a payout, a shipment) with nothing that recognizes the repeat, a look for the event's id followed by a separate save, and an id that is saved before the effect while nothing finishes the work after a stop. Not a fault: an effect that ends the same however often it runs, with no table of events; the id saved in one transaction with the effect; a step that only one delivery can win; a unique key on the payment; a stored event that the app's own worker finishes. When the code doesn't show whether a constraint or a called function stops the repeat, the answer is \"not determined\". Coverage is by review of the code; there is no mechanical check."
+qualifies = "Applies to handlers of webhooks from an outside service, such as a payment provider, a sign-in service or a shop system. The fault is an effect that adds up or goes out again on each delivery (credit, a longer term, usage, a payout, a shipment, a second order or account) with nothing that recognizes the repeat, a look for the event's id followed by a separate save, and an id that is saved before the effect while nothing finishes the work after a stop. Not a fault: an effect that ends the same however often it runs, with no table of events; the id saved in one transaction with the effect; a step that only one delivery can win; a unique key on the payment; a stored event that the app's own worker finishes. When the code doesn't show whether a constraint or a called function stops the repeat, the answer is \"not determined\". Coverage is by review of the code; there is no mechanical check."
 
 [[sources]]
 url = "https://docs.stripe.com/webhooks#handle-duplicate-events"
@@ -34,15 +34,19 @@ title = "Azure Architecture Center: Idempotent Consumer pattern: prefer operatio
 url = "https://supabase.com/docs/guides/api/securing-your-api"
 title = "Supabase documentation: Securing your API: new functions are callable by every role, and automatic grants are being taken back"
 
+[[sources]]
+url = "https://shopify.dev/docs/apps/build/webhooks/verify-deliveries"
+title = "Shopify documentation: Verify webhook deliveries: an app might receive the same webhook more than once, and a retry keeps the same id"
+
 [decision]
-question = "When the payment provider sends the same event twice, is the customer credited twice?"
+question = "When a provider sends the same event twice, does its effect come twice, such as a credit for the customer?"
 default = "dedupe-by-provider-event-id-before-applying-effect"
 why = "A provider sends an event again until it gets a 2xx answer, and sometimes after that. Each copy carries a valid signature. A handler that sets a state isn't hurt by this, because the second run ends the same. A handler that adds something is: the credit, the longer term or the payout comes twice. Saving the event's id in one transaction with the effect closes it, because the database refuses the second copy and a stop in between leaves neither. An effect outside the database can't join that transaction, so there the first try has to be looked up before it is repeated."
 
 [[option]]
 id = "dedupe-by-provider-event-id-before-applying-effect"
-label = "A repeated payment event changes nothing: its id is saved together with the effect, or the effect ends the same each time"
-directive = "A payment provider can send the same event more than once, also twice at the same moment, and what the handler does is still right after the second one. The fault is a handler that adds or sends something on each delivery (adds credit, makes a term longer, counts usage, pays out, refunds, ships) with nothing that recognizes the repeat. It is the same fault when the handler first looks for the event's id and saves it later in a separate step with no unique constraint that stops the second one before the effect, because two deliveries can both find nothing. It is also a fault when the handler saves the id before the effect in a step of its own and nothing finishes the work after a stop in between: the next delivery then looks like a repeat and the customer never gets what they paid for. An email or a notice that may go out twice is at low. One handler is one problem. These are correct and not a fault: the event's id saved under a unique constraint in one transaction with the effect; an effect that ends the same however often it runs, with no table of events (setting a status, an upsert by the provider's id, reading the current state from the provider's API and saving it); a step that only one delivery can win (`UPDATE orders SET status = 'paid' WHERE id = ... AND status = 'pending'`), when the rest happens only if a row changed; a unique key on the payment, the invoice or the checkout session instead of the event; an idempotency key made from the event or the payment and handed to the service that does the effect; an id saved as in progress first, when a later delivery or a job looks at entries that stay open; a handler that stores the whole event under its id, answers 2xx and lets its own worker do the work until it is complete; an event that the handler ignores or only logs. An older event that overwrites a newer status belongs to the convention on status changes. When the code doesn't show whether a unique constraint or a called function stops the repeat, the answer is \"not determined\" and no fault is asserted."
+label = "A repeated event changes nothing: its id is saved together with the effect, or the effect ends the same each time"
+directive = "An outside service can send the same webhook event more than once, also twice at the same moment, and what the handler does is still right after the second one. The fault is a handler that adds or sends something on each delivery (adds credit, makes a term longer, counts usage, pays out, refunds, ships, creates another order or record) with nothing that recognizes the repeat. It is the same fault when the handler first looks for the event's id and saves it later in a separate step with no unique constraint that stops the second one before the effect, because two deliveries can both find nothing. It is also a fault when the handler saves the id before the effect in a step of its own and nothing finishes the work after a stop in between: the next delivery then looks like a repeat and the customer never gets what they paid for. It is high when money, credit, a longer term or goods go out twice, or when a customer never gets what they paid for. Another record that is there twice or is lost for good is medium. An email or a notice that may go out twice is at low. One handler is one problem. These are correct and not a fault: the event's id saved under a unique constraint in one transaction with the effect; an effect that ends the same however often it runs, with no table of events (setting a status, an upsert by the provider's id for the object, reading the current state from the provider's API and saving it); a step that only one delivery can win (`UPDATE orders SET status = 'paid' WHERE id = ... AND status = 'pending'`), when the rest happens only if a row changed; a unique key on the payment, the invoice or the checkout session instead of the event; an idempotency key made from the event or the payment and handed to the service that does the effect; an id saved as in progress first, when a later delivery or a job looks at entries that stay open; a handler that stores the whole event under its id, answers 2xx and lets its own worker do the work until it is complete; an event that the handler ignores or only logs, also in a log that keeps one line for each delivery on purpose. The id is the one that the provider keeps the same when it sends the event again, or the id of the object. An older event that overwrites a newer status belongs to the convention on status changes. When the code doesn't show whether a unique constraint or a called function stops the repeat, the answer is \"not determined\" and no fault is asserted."
 remediation = """
 Look first at what the handler at <path> does. When it only sets a state, let it set the same state
 each time: an update or an upsert by the provider's id, with the state read from the provider's API,
@@ -82,8 +86,8 @@ why = "The provider decides how often it sends an event. The handler decides tha
 [[option]]
 id = "apply-the-effect-unconditionally-on-every-delivery"
 violates = true
-label = "Each delivery of a payment event adds credit, pays out or ships again"
-directive = "The handler checks the signature and then adds credit, makes a term longer, counts usage, pays out or ships, with nothing that recognizes an event it has already handled."
+label = "Each delivery of an event adds credit, pays out, ships or creates a record again"
+directive = "The handler checks the signature and then adds credit, makes a term longer, counts usage, pays out, ships or creates a record, with nothing that recognizes an event it has already handled."
 why = "A provider that sends an event twice is normal and needs no attacker. The customer is then credited, extended or paid out twice, and nothing in the log looks wrong."
 remediation = """
 Look first at what the handler at <path> does. When it only sets a state, let it set the same state
@@ -123,7 +127,7 @@ effort = "medium"
 [[option]]
 id = "non-atomic-check-then-insert-dedup"
 violates = true
-label = "The handler looks whether the payment event is known and saves its id in a separate step"
+label = "The handler looks whether the event is known and saves its id in a separate step"
 directive = "The handler reads whether the event's id is already stored, applies the effect and saves the id afterwards, or saves the id first in a step of its own, with no transaction around both and no unique constraint that stops a second delivery before the effect."
 why = "Two deliveries that arrive together both find nothing and both apply the effect. When the handler stops between the two steps, the effect is applied again or is lost, depending on which step came first."
 remediation = """

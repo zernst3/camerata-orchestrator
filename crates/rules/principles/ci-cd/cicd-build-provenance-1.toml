@@ -1,5 +1,5 @@
 id = "CICD-BUILD-PROVENANCE-1"
-version = 7
+version = 8
 title = "Packages, images and programs that others install or deploy carry a signed statement of how they were built"
 domain = "ci-cd"
 layer = "universal"
@@ -12,8 +12,8 @@ verification = "grounded"
 qualifies = "A choice and not a requirement. It fits a project that publishes packages, container images or programs which other people install or a deployment fetches from a registry. A project whose host builds and runs the app straight from the repository publishes no such artifact and has nothing to do here. Not every plan and registry supports signed build statements: GitHub offers them for private repositories only on Enterprise Cloud, and npm makes none for packages built from a private repository. Coverage is by review of the build files; there is no mechanical check."
 
 [[sources]]
-url = "https://slsa.dev/spec/v1.0/provenance"
-title = "SLSA v1.0: Provenance: information that lets consumers verify how and from what an artifact was built"
+url = "https://slsa.dev/spec/v1.2/build-provenance"
+title = "SLSA v1.2: Build: Provenance: information that lets consumers verify how and from what an artifact was built"
 
 [[sources]]
 url = "https://docs.github.com/en/actions/how-tos/secure-your-work/use-artifact-attestations/use-artifact-attestations"
@@ -53,7 +53,7 @@ extra step. Then add the check where the artifact is used, for example `gh attes
 deployment. Let it only warn at first. Older images have no statement, so a check that refuses them would
 block a rollback in an emergency. Let it refuse once every version you may go back to has one. Verify with a
 test artifact, not with a production deployment: the command accepts the file from the build and refuses a
-file you built on your own machine.
+copy of it in which you changed one byte.
 """
 effort = "medium"
 why = "A file that was put into the registry in another way has no matching statement, so whoever checks it notices before the file runs."

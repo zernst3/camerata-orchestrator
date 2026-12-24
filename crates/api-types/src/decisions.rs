@@ -259,8 +259,9 @@ pub fn live_by_key(decisions: &[Decision]) -> HashMap<&str, Vec<&Decision>> {
 /// The members of the group decision `node` that an apply-to-kept would still change: each is in
 /// [`Decision::kept_own`], still carries the reviewer's own decision as its latest live record, that
 /// record is older than the group decision (the reviewer has not decided the row again since), and
-/// it is not a merge or a restore (those stand on their own). The tree counts these, the offer
-/// names them, and the server applies to no others, so the three always agree.
+/// it is not a merge or a restore (those stand on their own). This function applies no hold
+/// check; the tree applies the current holds to its result, the offer names them at the decision,
+/// and the server applies to no others, so the three agree.
 ///
 /// A closing ruling on a place applies to none of them (#333): it is about the rules it names, so
 /// "apply to kept" would close another rule under its ruling.
@@ -304,8 +305,27 @@ pub fn effective_by_key(decisions: &[Decision]) -> HashMap<&str, &Decision> {
         .collect()
 }
 
+/// The LATEST live record of one key, whatever its state: what [`latest_by_key`] holds for it, for
+/// a caller that asks about a single row.
+pub fn latest_on_row<'a>(decisions: &'a [Decision], key: &str) -> Option<&'a Decision> {
+    decisions
+        .iter()
+        .rev()
+        .filter(|d| d.is_active() && !d.is_node_record() && d.key == key)
+        .find(|d| {
+            d.inherited_from.as_deref().is_none_or(|parent| {
+                decisions.iter().any(|n| {
+                    n.id == parent
+                        && n.is_active()
+                        && n.is_node_record()
+                        && n.applies_to.iter().any(|k| k == key)
+                })
+            })
+        })
+}
+
 /// The LATEST live record of each key, whatever its state (a restore included).
-fn latest_by_key(decisions: &[Decision]) -> HashMap<&str, &Decision> {
+pub fn latest_by_key(decisions: &[Decision]) -> HashMap<&str, &Decision> {
     live_by_key(decisions)
         .into_iter()
         .filter_map(|(key, records)| records.last().map(|d| (key, *d)))
@@ -400,6 +420,13 @@ pub struct NewDecisionReq {
     /// again. Required on a node decision: absent is refused. Not read on a site decision.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub seen_members: Option<Vec<SeenMember>>,
+    /// Site scope: the live decision the screen last saw on the row (its id, see
+    /// [`latest_on_row`]), blank for a row it showed undecided. When another decision is live the
+    /// request is refused (`decision_changed`), so a decision sent late, or from a screen that is
+    /// out of date, never takes the place of a newer one (#1713). Absent is not checked. Not read
+    /// on a node decision.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seen_decision: Option<String>,
 }
 
 /// One row of a node the screen showed when the reviewer decided it (#1215): the row's site key
@@ -423,6 +450,10 @@ pub struct DraftDisposition {
     pub reason: String,
     #[serde(default)]
     pub bucket: String,
+    /// When the reviewer decided (RFC3339), when the draft kept it. Blank when it did not: the
+    /// migration then cannot say when the decision was made (#559).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub decided_at: String,
 }
 
 /// `POST /api/projects/:id/decisions` with the dispositions the UI draft held, once, on the first
@@ -590,6 +621,14 @@ pub const REPLACES_CHANGED_CODE: &str = "replaces_changed";
 /// The words of that refusal, the same on the server and in the app.
 pub const REPLACES_CHANGED_MESSAGE: &str = "The earlier decision this row showed is no longer the \
      one waiting on it. Nothing was recorded. Read the row again and decide.";
+
+/// The code of the refusal of a decision on a row that was decided again since the screen read it
+/// (`NewDecisionReq::seen_decision`).
+pub const DECISION_CHANGED_CODE: &str = "decision_changed";
+
+/// The words of that refusal, the same on the server and in the app.
+pub const DECISION_CHANGED_MESSAGE: &str =
+    "Another decision was made on this row meanwhile. It stands and this one was not recorded.";
 
 /// The body of every refusal from the decision routes.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -773,6 +812,7 @@ mod tests {
     fn the_route_bodies_wire_shapes_are_pinned() {
         let new = NewDecisionReq {
             seen_members: None,
+            seen_decision: None,
             replaces: None,
             ruling_scope: None,
             scope: Scope::Node("rule:SEC-1".into()),
@@ -809,6 +849,7 @@ mod tests {
                 state: "Ignored".into(),
                 reason: "r".into(),
                 bucket: "Later".into(),
+                decided_at: String::new(),
             },
         );
         assert_eq!(

@@ -41,7 +41,7 @@ const SAMPLES: [Samples; 3] = [
         rule: MULTI_WRITE,
         bundles: [bundle!("multi_write.ts.txt"), bundle!("multi_write.py.txt")],
         settled_by: &[
-            ("separate-calls", "no transaction, no single database function and no step that repairs the rest"),
+            ("separate-calls", "such a group of writes with no transaction and no single database function"),
             ("supabase-calls", "several Supabase client calls in a row"),
             ("single-write", "a single write"),
             ("nested-write", "a nested write, a single save or a batch that the library or the database commits as one"),
@@ -257,7 +257,9 @@ async fn the_finder_is_sent_the_words_that_settle_each_case_by_default() {
                     let armed = armed_by_default(&corpus, files);
                     let list = checklist::build(&armed, &corpus, files, true);
                     let block = block_of(&list, s.rule);
-                    assert!(block.contains(words), "{case}: missing: {words}\n{block}");
+                    // A long directive is wrapped, so the words may stand on two lines.
+                    let flat = block.split_whitespace().collect::<Vec<_>>().join(" ");
+                    assert!(flat.contains(words), "{case}: missing: {words}\n{block}");
                     assert!(
                         block.contains("the answer is \"not determined\""),
                         "{case}: what to do when the code does not settle it\n{block}"
@@ -633,5 +635,5 @@ async fn the_three_rules_stay_short_enough_to_send_with_every_part() {
     let files: Files = vec![("src/a.ts".into(), "export {};\n".into())];
     let list = checklist::build(&rules_named(&corpus, &NEW_RULES), &corpus, &files, true);
     let size: usize = NEW_RULES.iter().map(|r| block_of(&list, r).len()).sum();
-    assert!(size <= 7_600, "{size} characters");
+    assert!(size <= 8_100, "{size} characters");
 }

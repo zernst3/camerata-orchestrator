@@ -1,5 +1,5 @@
 id = "IAC-TERRAFORM-NETWORK-EXPOSURE-1"
-version = 3
+version = 4
 title = "Network rules defined in Terraform don't open administration, database or all ports to the whole internet"
 domain = "iac:terraform"
 layer = "platform"
@@ -35,6 +35,10 @@ url = "https://github.com/hashicorp/terraform-provider-google/blob/main/website/
 title = "Terraform Google provider: google_compute_firewall (direction and source ranges)"
 
 [[sources]]
+url = "https://github.com/hashicorp/terraform-provider-azurerm/blob/main/website/docs/r/network_security_rule.html.markdown"
+title = "Terraform Azure provider: azurerm_network_security_rule (source_address_prefix: a range, * or a tag such as Internet)"
+
+[[sources]]
 url = "https://cwe.mitre.org/data/definitions/284.html"
 title = "CWE-284: Improper Access Control"
 
@@ -55,7 +59,7 @@ label = "Administration and database ports admit only named networks or security
 directive = """
 No inbound network rule in Terraform opens an administration port, a database or cache port or all
 ports to the whole internet. The fault is an allow rule for incoming traffic with the source
-`0.0.0.0/0`, `::/0` or on Azure `*`, `Internet` or `Any`, that covers SSH (22), Remote Desktop
+`0.0.0.0/0`, `::/0` or on Azure `*` or `Internet`, that covers SSH (22), Remote Desktop
 (3389), a database or cache port such as 3306, 5432, 1433, 1521, 27017 or 6379, a range that
 includes one of them or all ports. Everyone can then try passwords and known holes against it. A
 bastion host whose SSH port is open to everyone is the same fault. It is critical when a database,

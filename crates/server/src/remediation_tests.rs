@@ -687,6 +687,7 @@ fn site_decision(
     reason: &str,
 ) -> crate::decisions::NewDecisionReq {
     crate::decisions::NewDecisionReq {
+        seen_decision: None,
         seen_members: None,
         replaces: None,
         ruling_scope: None,
@@ -801,5 +802,139 @@ async fn a_junk_marked_row_and_a_row_the_seal_throws_out_are_not_work() {
     assert_eq!(
         body["skipped"]["unresolved"], 1,
         "the junk row waits for a ruling and is counted as such: {body}"
+    );
+}
+
+/// The remediation work set refuses a corpus it cannot trust in its own words: not the decision
+/// route's "Nothing was recorded" and not "decide the rows one at a time".
+#[tokio::test]
+async fn the_work_set_refuses_a_bad_corpus_in_its_own_words() {
+    let findings = three_findings();
+    // A corpus that did not load in full when the inspection started (a rule file does not parse).
+    let root = tempfile::tempdir().unwrap();
+    let dir = root.path().join("principles");
+    std::fs::create_dir_all(dir.join("made-up")).unwrap();
+    std::fs::write(
+        dir.join("made-up/made-up-plain-1.toml"),
+        "id = \"MADE-UP-PLAIN-1\"\ntitle = \"T\"\nenforcement = \"prose\"\n\
+         directive = \"Do it.\"\n",
+    )
+    .unwrap();
+    let broken = dir.join("made-up/made-up-raised-1.toml");
+    std::fs::write(
+        &broken,
+        "id = \"MADE-UP-RAISED-1\"\ntitle = \"T\nenforcement = \"prose\"\n\
+         directive = \"Do it.\"\nmin_severity = \"critical\"\n",
+    )
+    .unwrap();
+    let (rules, failures) = crate::load_corpus_for_scan(&dir).await;
+    let state = AppState::new(Arc::new(InMemoryStoryStore::new()));
+    let project = state
+        .projects
+        .create("P", vec!["acme/api".to_string()])
+        .expect("project");
+    let mut report = ScanReport::gated(&["acme/api".to_string()]);
+    report.gated = false;
+    report.findings = findings.clone();
+    crate::record_corpus_load_failures(&mut report, &failures);
+    state
+        .inspections
+        .append(InspectionEntry::from_report(
+            &project.id,
+            report,
+            InspectionKind::Full,
+        ))
+        .expect("inspection appended");
+    assert!(state
+        .inspections
+        .attach_rule_snapshot(&project.id, rules.as_ref().expect("short rules kept"))
+        .unwrap());
+    let app = router(state.clone());
+    for route in ["plan", "create"] {
+        let (status, body) = send(
+            &app,
+            &format!("/api/projects/{}/remediation/{route}", project.id),
+            serde_json::json!({ "dispositions": confirmed(&findings) }),
+        )
+        .await;
+        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{route}: {body}");
+        let message = body["error"].as_str().unwrap_or_default();
+        assert!(
+            message.contains(&broken.display().to_string()),
+            "{route}: names the file: {message}"
+        );
+        assert!(
+            message.contains("No remediation work was planned."),
+            "{route}: says the work was not planned: {message}"
+        );
+        assert!(
+            message.contains("run the inspection again"),
+            "{route}: keeps the snapshot's own remedy: {message}"
+        );
+        assert!(
+            !message.contains("Nothing was recorded"),
+            "{route}: not the decision route's words: {message}"
+        );
+        assert!(
+            !message.contains("decide the rows one at a time"),
+            "{route}: not the decision route's words: {message}"
+        );
+        assert!(
+            !message.contains("Restore the rules"),
+            "{route}: intact but short rules are not restored: {message}"
+        );
+    }
+    assert!(
+        state.uow.list().is_empty(),
+        "a refused work set creates nothing"
+    );
+
+    // Rules that could not be read at all: restoring them is the remedy, then plan again.
+    let state = AppState::new(Arc::new(InMemoryStoryStore::new()));
+    let project = state
+        .projects
+        .create("P", vec!["acme/api".to_string()])
+        .expect("project");
+    let mut report = ScanReport::gated(&["acme/api".to_string()]);
+    report.gated = false;
+    report.findings = findings.clone();
+    state
+        .inspections
+        .append(InspectionEntry::from_report(
+            &project.id,
+            report,
+            InspectionKind::Full,
+        ))
+        .expect("inspection appended");
+    let app = router(state.clone());
+    for route in ["plan", "create"] {
+        let (status, body) = send(
+            &app,
+            &format!("/api/projects/{}/remediation/{route}", project.id),
+            serde_json::json!({ "dispositions": confirmed(&findings) }),
+        )
+        .await;
+        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{route}: {body}");
+        let message = body["error"].as_str().unwrap_or_default();
+        assert!(
+            message.contains("No remediation work was planned."),
+            "{route}: {message}"
+        );
+        assert!(
+            message.contains("Restore the rules the inspection ran with"),
+            "{route}: {message}"
+        );
+        assert!(
+            !message.contains("Nothing was recorded"),
+            "{route}: {message}"
+        );
+        assert!(
+            !message.contains("decide the rows one at a time"),
+            "{route}: {message}"
+        );
+    }
+    assert!(
+        state.uow.list().is_empty(),
+        "a refused work set creates nothing"
     );
 }

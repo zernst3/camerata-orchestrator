@@ -1,5 +1,5 @@
 id = "ARCH-APP-DATABASE-AGREE-1"
-version = 3
+version = 4
 title = "Queries ask the database only for what its schema holds, and models claim only rules that the schema has"
 domain = "api-layer"
 layer = "universal"
@@ -39,7 +39,7 @@ title = "Supabase documentation: Managing JSON and unstructured data: JSON paths
 
 [[sources]]
 url = "https://raw.githubusercontent.com/sqlalchemy/alembic/main/docs/build/autogenerate.rst"
-title = "Alembic documentation: Auto generating migrations: detects a changed nullable and named unique constraints, and not constraints without a name"
+title = "Alembic documentation: Auto generating migrations: detects a changed nullable and named unique constraints, compares unnamed unique constraints by their columns and skips unnamed check constraints"
 
 [[sources]]
 url = "https://docs.sqlalchemy.org/en/20/core/metadata.html"
@@ -57,18 +57,20 @@ why = "A query for a column that does not exist fails when it runs. In an app th
 [[option]]
 id = "queries-match-the-schema"
 label = "Each table, column, function and argument that a query names exists in the schema, and so does each unique field, required field and foreign key that a model claims"
-directive = "What the queries ask for exists in the final state of the schema after all migrations. The fault is a query, insert or update that names a table or column that no migration or schema file creates, or one that a later migration renamed or removed. It is the same fault when a call names a database function that doesn't exist, uses an argument name the function doesn't have or leaves out an argument that has no default (rpc in Supabase). It is also a fault when a model claims a rule that no migration creates for that column, such as `unique=True`, `nullable=False` or `ForeignKey` in SQLAlchemy, `@unique` or a field without `?` in Prisma or `.notNull()` and `.unique()` in Drizzle: the code relies on it, and the database accepts a duplicate, an empty value or an id that leads to nothing. A rule that only the model claims is low, and medium when a write that the project really makes can break it; a query for a name that doesn't exist keeps its own severity. This covers supabase-js, supabase-py, Prisma, Drizzle and SQL written in the code. Each finding names the place in the app and the schema file of the table, and says that the repository's schema doesn't create the name, because the live database may differ. These are correct and not a fault: an argument that is left out and has a `DEFAULT` in the function; inside a Supabase `select()` a related table (`customers(name)`), a relation hint (`customers!fk_name`), an alias (`customer:customers(name)`), a JSON path (`meta->>tier`), a cast, `count` and a function that works as a computed column, while the real table and column names in them are still compared; `supabase.storage.from('avatars')`, which names a file bucket and not a table; names that are built at run time; views, and tables of an extension or of the platform (such as the auth and storage schemas); names that the client maps to others (`@map`, a column name given to a Drizzle field); names made by a query itself, such as an alias or a `WITH` table; queries whose types are generated from the schema and checked by the compiler; a name that stands in type files generated from the live database; a model that is itself the source of the schema, with no migrations beside it (`prisma db push`, `drizzle-kit push`, `create_all` for new tables); a rule that another migration or a unique index adds; a relation in Prisma with `relationMode = \"prisma\"`, which asks for no foreign key; a rule for some rows only, which a comment or a partial index shows; a check of the input and not of the column, such as `blank` in Django or a Zod or Pydantic schema; a database that is stricter than the model. In Django a rule that the model claims and no migration creates belongs to PYTHON-DJANGO-MIGRATIONS-CHECKED-IN-1 where that rule is in your list, while a query that names a column no migration creates is still reported here. A value that code relies on while neither the model nor the schema says so belongs to SQL-INVARIANTS-CONSTRAINTS-1. When the repository holds no schema files, or several tables the app uses are created by none of them, the database is changed outside the repository: the answer is \"not determined\" and no single column is reported. When you have not seen the schema of a table or the definition of a function, the answer is \"not determined\"."
+directive = "What the queries ask for exists in the final state of the schema after all migrations. The fault is a query, insert or update that names a table or column that no migration or schema file creates, or one that a later migration renamed or removed. It is the same fault when a call names a database function that doesn't exist, uses an argument name the function doesn't have or leaves out an argument that has no default (rpc in Supabase). It is also a fault when a model claims a rule that no migration creates for that column, such as `unique=True`, `nullable=False` or `ForeignKey` in SQLAlchemy, `@unique` or a field without `?` in Prisma or `.notNull()` and `.unique()` in Drizzle: the code relies on it, and the database accepts a duplicate, an empty value or an id that leads to nothing. A rule that only the model claims is low, and medium when a write that the project really makes can break it; a query for a name that doesn't exist keeps its own severity. This covers supabase-js, supabase-py, Prisma, Drizzle and SQL written in the code. Each finding names the place in the app and the schema file of the table, and says that the repository's schema doesn't create the name, because the live database may differ. These are correct and not a fault: an argument that is left out and has a `DEFAULT` in the function; inside a Supabase `select()` a related table (`customers(name)`), a relation hint (`customers!fk_name`), an alias (`customer:customers(name)`), a JSON path (`meta->>tier`), a cast, `count` and a function that works as a computed column, while the real table and column names in them are still compared; `supabase.storage.from('avatars')`, which names a file bucket and not a table; names that are built at run time; views, and tables of an extension or of the platform (such as the auth and storage schemas); names that the client maps to others (`@map`, a column name given to a Drizzle field); names made by a query itself, such as an alias or a `WITH` table; queries whose types are generated from the schema and checked by the compiler (a name that stands neither in the generated types nor in the schema is a difference all the same); a name that stands in type files generated from the live database; a model that is itself the source of the schema, with no migrations beside it (`prisma db push`, `drizzle-kit push`, `create_all` for new tables); a rule that another migration or a unique index adds; a relation in Prisma with `relationMode = \"prisma\"`, which asks for no foreign key; a rule for some rows only, which a comment or a partial index shows; a check of the input and not of the column, such as `blank` in Django or a Zod or Pydantic schema; a database that is stricter than the model. In Django a rule that the model claims and no migration creates belongs to PYTHON-DJANGO-MIGRATIONS-CHECKED-IN-1 where that rule is in your list, while a query that names a column no migration creates is still reported here. A value that code relies on while neither the model nor the schema says so belongs to SQL-INVARIANTS-CONSTRAINTS-1. When the repository holds no schema files, or several tables the app uses are created by none of them, the database is changed outside the repository: the answer is \"not determined\" and no single column is reported. When you have not seen the schema of a table or the definition of a function, the answer is \"not determined\"."
 remediation = """
 First look whether the live database has the name that the query at <path> uses. If it doesn't, the
-query is wrong or a migration is missing: use the name that the schema holds, or add a migration that
-creates what the query needs and run it before the code that uses it is released. A new column on a
-table with rows allows null or has a default. If the live database has the name, someone added it by
-hand: write that change down as a migration that doesn't fail where it already exists
-(`ADD COLUMN IF NOT EXISTS`), with the type the live column really has. Never reset the live database
-to test the migrations, because a reset deletes all its data. For a unique or required field that only the model
-claims, look for rows that break the rule first, correct them and then add it in a migration, or take the
-claim out of the model when the rule isn't meant. Verify by building an empty local or
-test database from the migrations alone and running the query against it.
+query is wrong or a migration is missing: use the name that the schema holds, or add a migration
+that creates what the query needs and run it before the code that uses it is released. A new column
+on a table with rows allows null or has a default. If the live database has the name, someone added
+it by hand: write that change down as a migration that doesn't fail where it already exists (`ADD
+COLUMN IF NOT EXISTS`), with the type the live column really has. Never reset the live database to
+test the migrations, because a reset deletes all its data. For a rule that only the model claims,
+such as a unique or required field, first decide whether it is meant. If it isn't, take the claim
+out of the model. If it is, stop new writes that break it, or pause those writes during the change.
+Take a backup, agree with the owner of the data how to correct the rows that break the rule, correct
+them and look once more. Then add the rule in a migration before the writes go on. Verify by
+building an empty local or test database from the migrations alone and running the query against it.
 """
 effort = "medium"
 why = "Every query names things that exist, so no screen fails on a missing column, and a rule in a model is one that the database keeps."
@@ -97,16 +99,20 @@ violates = true
 label = "A model claims a unique field, a required field or a foreign key that no migration creates"
 directive = "A model in the code marks a column as unique, as required or as a foreign key, and the final state of the migrations in the repository creates no such constraint."
 remediation = """
-Look first in the live database whether the constraint is there, because somebody may have added it by hand. If
-it is, write it down as a migration that doesn't fail where it exists already. If it isn't, decide whether the
-rule is meant. When it is, find the rows that break it (duplicates, empty values, ids that lead to nothing), correct them after a backup and
-add the constraint in a migration. On a large PostgreSQL table in use, build a unique index with CREATE UNIQUE
-INDEX CONCURRENTLY outside a transaction. Add a foreign key with NOT VALID and validate it in a separate step. For a
-required column do the same with `CHECK (<column> IS NOT NULL)` and then run SET NOT NULL. Never reset the live
-database for this, because a reset deletes all its data. Handle the database's error in the app with a clear message. When the
-rule isn't meant, take the claim out of the model. With Alembic give each constraint a name, because it doesn't
-notice one without a name.
-Verify in a test database that is built from the migrations alone: a write that breaks the rule is refused.
+Look first in the live database whether the constraint is there, because somebody may have added it
+by hand. If it is, write it down as a migration that doesn't fail where it exists already. If it
+isn't, decide whether the rule is meant. When it is, stop new writes that break it, or pause those
+writes during the change. Find the rows that break it (duplicates, empty values, ids that lead to
+nothing), agree with the owner of the data how to correct them, correct them after a backup and look
+once more. Then add the constraint in a migration before the writes go on. On a large PostgreSQL
+table in use, build a unique index with CREATE UNIQUE INDEX CONCURRENTLY outside a transaction. Add
+a foreign key with NOT VALID and validate it in a separate step. For a required column do the same
+with `CHECK (<column> IS NOT NULL)` and then run SET NOT NULL. Never reset the live database for
+this, because a reset deletes all its data. Handle the database's error in the app with a clear
+message. When the rule isn't meant, take the claim out of the model. With Alembic give each
+constraint a name, because it skips a check constraint without a name and compares a unique
+constraint without a name only by its columns. Verify in a test database that is built from the
+migrations alone: a write that breaks the rule is refused.
 """
 effort = "medium"
 why = "Whoever reads the model believes that the database refuses a duplicate, an empty value or an id that leads to nothing, and leaves out a check of their own. The database takes it, and the error shows later in another place."

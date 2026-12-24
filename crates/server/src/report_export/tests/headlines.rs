@@ -81,7 +81,7 @@ fn each_waiting_reason_is_plain_and_ends_in_the_call_to_the_reviewer() {
 
 #[test]
 fn the_evidence_gate_row_reads_plainly_and_is_held_for_a_decision() {
-    let rule = "ARCH-EXPLICIT-TX-1";
+    let rule = "ARCH-MULTI-WRITE-ATOMIC-1";
     let mut report = report_with(Vec::new(), vec![rule]);
     let mut ledger = crate::scan_ledger::ScanLedger::new();
     ledger.record_rule(

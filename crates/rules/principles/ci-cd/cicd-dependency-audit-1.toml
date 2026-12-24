@@ -1,5 +1,5 @@
 id = "CICD-DEPENDENCY-AUDIT-1"
-version = 6
+version = 7
 title = "The project's packages are compared with the list of known security problems"
 domain = "ci-cd"
 layer = "universal"
@@ -75,8 +75,9 @@ languages, in a fixed version. A schedule on GitHub runs only on the default bra
 repository it stops after 60 days without activity. The first run often finds many old problems. Go through
 them one package at a time, on a branch and with your tests. Don't run `npm audit fix --force` on the app that
 is live, because it can install new major versions. Write down an accepted finding with a reason and a date.
-Verify in an empty test folder with one package version that has a known problem: the command ends with an
-error there. Then delete the folder.
+Verify in an empty test folder with one package version that has a known problem of high severity: a command
+that is meant to block ends with an error there, and a check that only reports delivers its message. Then
+delete the folder. For the alerts of the code host, confirm in the settings that they are on and who gets them.
 """
 effort = "low"
 why = "Finds new problems in packages that are already in use, without slowing down the daily work."
@@ -91,7 +92,7 @@ Add the check to the workflow for pull requests, in a fixed version: `npm audit 
 you make it required, go through the problems that exist already, or every pull request is blocked from the
 first day, an urgent fix included. A pull request check says nothing while no code changes, so switch on a
 weekly run or the alerts of your code host as well. Verify with a pull request on a test branch that adds a
-package version with a known problem: the check fails. Close it without merging.
+package version with a known problem of high severity: the check fails. Close it without merging.
 """
 effort = "low"
 why = "Stops a package with a known problem on the day somebody adds it."

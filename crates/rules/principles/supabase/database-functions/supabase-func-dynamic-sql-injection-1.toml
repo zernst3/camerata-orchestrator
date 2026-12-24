@@ -1,5 +1,5 @@
 id = "SUPABASE-FUNC-DYNAMIC-SQL-INJECTION-1"
-version = 12
+version = 13
 title = "A database function runs only SQL that it writes itself, with values from outside quoted or bound"
 domain = "supabase:database-functions"
 # General Postgres, not just Supabase: a plpgsql function that EXECUTEs a dynamically-built query
@@ -68,7 +68,7 @@ why = "`EXECUTE` turns a string into SQL. PostgreSQL's documentation says how a 
 [[option]]
 id = "require-escaping-or-bound-dynamic-sql"
 label = "Functions run only their own SQL, and every value from outside is quoted, bound or checked against a list"
-directive = "`EXECUTE` in a database function runs a string as SQL. The fault is a string that someone outside can shape: a function that runs a whole statement its caller sends (`EXECUTE p_sql`), or one that puts text from a parameter, a request or a table that users fill into the string with `||` or `format()`'s `%s` and without quoting. The sender can add SQL of their own, which runs with the caller's rights or, in a SECURITY DEFINER function, with those of its owner. It is the same fault when a SECURITY DEFINER function that `anon` or `authenticated` can call takes the name of a table from its caller and doesn't compare it with a list: `%I` stops added SQL, but the caller still picks any table. These are correct and not a fault: `%L`, `quote_literal` and `quote_nullable` around a value, and `%I` and `quote_ident` around a name (around a value they are a fault: `' where team = ' || quote_ident(team)` returns every row when the caller sends `team`); `EXECUTE ... USING`; a value whose type can't carry SQL, such as a number, boolean, uuid, date or `regclass` (once it is cast to text and changed, it counts as text again); text that the function writes itself, joined with `||` or `%s`, such as `asc` or `desc` chosen by a `CASE` or a `WHERE` clause made of fixed pieces and quoted values; a value that was compared with a fixed list before; a name that PostgreSQL supplies, such as `object_identity` in an event trigger or `TG_TABLE_NAME`; a migration or `DO` block that loops over table names from the system catalog. One unquoted value from outside in the same string is still a fault. When the code doesn't show where a value comes from, the answer is \"not determined\" and no fault is asserted. A function that only the server may call has the same fault with less weight. A function that only the server may call and that runs a statement written by a model belongs to AI-APP-MODEL-OUTPUT-CHECKED-1, which reports it alone; one that `anon` or `authenticated` can call stays here."
+directive = "`EXECUTE` in a database function runs a string as SQL. The fault is a string that someone outside can shape: a function that runs a whole statement its caller sends (`EXECUTE p_sql`), or one that puts text from a parameter, a request or a table that users fill into the string with `||` or `format()`'s `%s` and without quoting. The sender can add SQL of their own, which runs with the caller's rights or, in a SECURITY DEFINER function, with those of its owner. It is the same fault when a SECURITY DEFINER function that `anon` or `authenticated` can call takes the name of a table from its caller and doesn't compare it with a list: `%I` stops added SQL, but the caller still picks any table. These are correct and not a fault: `%L`, `quote_literal` and `quote_nullable` around a value, and `%I` and `quote_ident` around a name (around a value they are a fault: `' where team = ' || quote_ident(team)` returns every row when the caller sends `team`); `EXECUTE ... USING`; a value whose type can't carry SQL, such as a number, boolean, uuid, date or `regclass` (once it is cast to text and changed, it counts as text again); text that the function writes itself, joined with `||` or `%s`, such as `asc` or `desc` chosen by a `CASE` or a `WHERE` clause made of fixed pieces and quoted values; a value that was compared with a fixed list before; a name that PostgreSQL supplies, such as `object_identity` in an event trigger or `TG_TABLE_NAME`; a migration or `DO` block that loops over table names from the system catalog. One unquoted value from outside in the same string is still a fault. When the code doesn't show where a value comes from, the answer is \"not determined\" and no fault is asserted. A function that only the server may call has the same fault with less weight. A function that only the server may call and that runs a statement written by a model belongs to AI-APP-MODEL-OUTPUT-CHECKED-1 alone where that rule is in your list; one that `anon` or `authenticated` can call stays here."
 remediation = """
 If `<function-name>` runs a statement that its caller sends, quoting doesn't help. Find out who
 calls it, write one function per job that takes only the values the job needs, and move the callers.
@@ -76,14 +76,14 @@ Then run `revoke execute on function <function-name>(<argument-types>) from publ
 authenticated;` and drop the function once nothing uses it. If visitors or users can call it today,
 revoke first, even though pages that use it stop working until they are moved. In all other cases
 change only the string. Bind a value with `EXECUTE '... $1 ...' USING value` or quote it with `%L`.
-Never put `%I` or `quote_ident` around a value. Quote the name of a column or table with `%I`, and compare it with a fixed list first. A schema and
-a table each need a `%I` of their own (`%I.%I`). A quoted name has to match exactly, capital letters
-included, so check what the callers send. For a sort direction or a similar keyword let the function
-choose the text: `case when p_desc then 'desc' else 'asc' end`. Replace the function with `create or
-replace function` and the same parameters, and repeat `security definer` and `set search_path` if it
-has them, because a replace drops the settings it doesn't name. Verify on a test copy that every
-normal call gives the same result as before and that a value with a single quote or a double quote
-in it is treated as a value or refused.
+Never put `%I` or `quote_ident` around a value. Quote the name of a column or table with `%I`, and
+compare it with a fixed list first. A schema and a table each need a `%I` of their own (`%I.%I`). A
+quoted name has to match exactly, capital letters included, so check what the callers send. For a
+sort direction or a similar keyword let the function choose the text: `case when p_desc then 'desc'
+else 'asc' end`. Replace the function with `create or replace function` and the same parameters, and
+repeat `security definer` and `set search_path` if it has them, because a replace drops the settings
+it doesn't name. Verify on a test copy that every normal call gives the same result as before and
+that a value with a single quote or a double quote in it is treated as a value or refused.
 """
 effort = "medium"
 why = "A quoted or bound value stays a value whatever it contains, and text that the function writes itself can't be changed from outside."
@@ -101,13 +101,13 @@ Then run `revoke execute on function <function-name>(<argument-types>) from publ
 authenticated;` and drop the function once nothing uses it. If visitors or users can call it today,
 revoke first, even though pages that use it stop working until they are moved. In all other cases
 change only the string. Bind a value with `EXECUTE '... $1 ...' USING value` or quote it with `%L`.
-Never put `%I` or `quote_ident` around a value. Quote the name of a column or table with `%I`, and compare it with a fixed list first. A schema and
-a table each need a `%I` of their own (`%I.%I`). A quoted name has to match exactly, capital letters
-included, so check what the callers send. For a sort direction or a similar keyword let the function
-choose the text: `case when p_desc then 'desc' else 'asc' end`. Replace the function with `create or
-replace function` and the same parameters, and repeat `security definer` and `set search_path` if it
-has them, because a replace drops the settings it doesn't name. Verify on a test copy that every
-normal call gives the same result as before and that a value with a single quote or a double quote
-in it is treated as a value or refused.
+Never put `%I` or `quote_ident` around a value. Quote the name of a column or table with `%I`, and
+compare it with a fixed list first. A schema and a table each need a `%I` of their own (`%I.%I`). A
+quoted name has to match exactly, capital letters included, so check what the callers send. For a
+sort direction or a similar keyword let the function choose the text: `case when p_desc then 'desc'
+else 'asc' end`. Replace the function with `create or replace function` and the same parameters, and
+repeat `security definer` and `set search_path` if it has them, because a replace drops the settings
+it doesn't name. Verify on a test copy that every normal call gives the same result as before and
+that a value with a single quote or a double quote in it is treated as a value or refused.
 """
 effort = "medium"

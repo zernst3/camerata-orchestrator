@@ -161,12 +161,15 @@ struct Probe {
     door: Signal<Option<Door>>,
     rule_filter: Signal<Option<String>>,
     table_key: Signal<u32>,
+    toasts: Signal<Vec<crate::toast::Toast>>,
 }
 
 thread_local! {
     static PROBE: RefCell<Option<Probe>> = const { RefCell::new(None) };
     static SERVER: RefCell<Option<Server>> = const { RefCell::new(None) };
     static WITH_TABLE: Cell<bool> = const { Cell::new(true) };
+    /// The table is the Confirmed view, and every held row was confirmed before it was held.
+    static CONFIRMED: Cell<bool> = const { Cell::new(false) };
     /// Every event listener the screen has drawn, by render batch, in order.
     static LISTENERS: RefCell<Vec<Vec<(String, ElementId)>>> = const { RefCell::new(Vec::new()) };
     /// The element each dynamic `id` attribute landed on, newest last.
@@ -177,7 +180,7 @@ thread_local! {
 /// shared held rows, the shell's refresh counter, and a review server behind the gate read. The
 /// table is keyed, so a test can remount it as a triage-view switch does.
 fn app() -> Element {
-    use_context_provider(|| Signal::new(Vec::<crate::toast::Toast>::new()));
+    let toasts = use_context_provider(|| Signal::new(Vec::<crate::toast::Toast>::new()));
     use_context_provider(|| Signal::new(None::<FindingView>));
     let request = use_signal(|| Option::<String>::None);
     use_context_provider(|| super::super::viewer::ViewerRequest(request));
@@ -194,7 +197,19 @@ fn app() -> Element {
         }),
         writes: Rc::new(RecordingWrites::default()),
     });
-    let dispositions = use_signal(std::collections::HashMap::<String, Disposition>::new);
+    let confirmed = CONFIRMED.with(Cell::get);
+    let dispositions = use_signal(|| {
+        let decided = if confirmed { HELD } else { 0 };
+        (0..decided)
+            .map(|i| {
+                let d = Disposition {
+                    state: TriageState::Confirmed,
+                    ..Disposition::default()
+                };
+                (key_of(i), d)
+            })
+            .collect::<std::collections::HashMap<String, Disposition>>()
+    });
     let order_preset = use_signal(|| OrderPreset::CriticalFirst);
     let rule_filter = use_signal(|| Option::<String>::None);
     let table_key = use_signal(|| 0u32);
@@ -206,6 +221,7 @@ fn app() -> Element {
             door,
             rule_filter,
             table_key,
+            toasts,
         });
     });
     let key = table_key();
@@ -218,7 +234,7 @@ fn app() -> Element {
                     findings: findings(),
                     repos: vec!["acme/portal".to_string()],
                     descriptions: std::collections::HashMap::new(),
-                    triage_view: TriageState::Unresolved,
+                    triage_view: if confirmed { TriageState::Confirmed } else { TriageState::Unresolved },
                     dispositions,
                     order_preset,
                     queue_rule_filter: rule_filter,
@@ -731,6 +747,51 @@ async fn deciding_the_last_held_row_brings_the_export_button_back() {
         "the export button is back: {html}"
     );
     assert_eq!(count(&html, "class=\"held-status\""), 0, "no red mark left");
+}
+
+/// #559: a row confirmed before the export found its evidence missing is held until it is decided
+/// again. The same answer changes nothing on the screen, so nothing would be stored: the table
+/// says so and how to decide it again, and never says "Confirmed" over a hold that stands.
+#[tokio::test(flavor = "current_thread")]
+async fn the_same_answer_on_a_held_row_is_refused_and_says_how_to_decide_it_again() {
+    CONFIRMED.with(|c| c.set(true));
+    let (mut vdom, _) = mount(gate_of(&[0], 0), true);
+    pump(&mut vdom, 150).await;
+    let request = probe().request;
+    confirm_in_the_table(&mut vdom, request, key_of(0)).await;
+    CONFIRMED.with(|c| c.set(false));
+    let html = rendered(&vdom);
+    assert!(
+        !html.contains("camerata-pane-undo"),
+        "nothing was decided, so there is nothing to undo"
+    );
+    assert!(html.contains("held_call_0()"), "the row stays in the table");
+    let said: Vec<String> = vdom.in_runtime(|| {
+        probe()
+            .toasts
+            .peek()
+            .iter()
+            .map(|t| t.message.clone())
+            .collect()
+    });
+    assert!(
+        said.iter()
+            .any(|m| m.contains("was already Confirmed when it was held")
+                && m.contains("Move it to Unresolved, then decide it again")),
+        "{said:?}"
+    );
+}
+
+/// The same press on a row nothing holds stays what it was: it is not refused.
+#[tokio::test(flavor = "current_thread")]
+async fn the_same_answer_on_a_row_nothing_holds_is_not_refused() {
+    CONFIRMED.with(|c| c.set(true));
+    let (mut vdom, _) = mount(gate_of(&[1], 0), true);
+    pump(&mut vdom, 150).await;
+    let request = probe().request;
+    confirm_in_the_table(&mut vdom, request, key_of(0)).await;
+    CONFIRMED.with(|c| c.set(false));
+    assert!(rendered(&vdom).contains("camerata-pane-undo"));
 }
 
 // ── The gate read fails ───────────────────────────────────────────────────────────────────

@@ -50,8 +50,8 @@ const FIXES: &[Fix] = &[
         ],
         reported: &[
             "a private view with no check on any way to it",
-            "because `CsrfViewMiddleware` was taken out of `MIDDLEWARE` or the view carries `@csrf_exempt`",
-            "Django REST Framework views are exempt from it and keep their permission classes",
+            "`CsrfViewMiddleware` was taken out of `MIDDLEWARE`, the view carries `@csrf_exempt`, or it is a Django Ninja operation",
+            "except for Django REST Framework views, which it leaves out and which keep their own permission classes",
         ],
         gone: &[
             "Any view that neither declares `@login_required` / `LoginRequiredMixin` nor is explicitly intended to be public",
@@ -416,7 +416,7 @@ const FIXES: &[Fix] = &[
     Fix {
         rule: "IAC-TERRAFORM-DATABASE-EXPOSURE-1",
         silent: &[
-            "`publicly_accessible = false` or not set on RDS and Aurora",
+            "`publicly_accessible = false`, or not set on RDS and Aurora",
         ],
         reported: &[
             "`publicly_accessible` not set on `aws_redshift_cluster` with an AWS provider below version 6",

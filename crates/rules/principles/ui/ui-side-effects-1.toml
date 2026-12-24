@@ -1,5 +1,5 @@
 id = "UI-SIDE-EFFECTS-1"
-version = 1
+version = 2
 title = "Drawing a component starts nothing, and what a component starts ends with it"
 domain = "ui"
 layer = "universal"
@@ -68,6 +68,7 @@ time to show a missing cleanup. Look for damage from the old code too, such as v
 several times. In Vue stop a timer, a listener or a connection in `onUnmounted`, in Angular in
 `ngOnDestroy` or through `DestroyRef`. Verify in the browser's network panel: open the page, type in
 a field and change a filter, and confirm that each request goes out once and only when it should.
+Count in a production build, because in development React runs each effect one extra time.
 Then leave the page and confirm that nothing goes on.
 """
 effort = "low"
@@ -90,6 +91,7 @@ time to show a missing cleanup. Look for damage from the old code too, such as v
 several times. In Vue stop a timer, a listener or a connection in `onUnmounted`, in Angular in
 `ngOnDestroy` or through `DestroyRef`. Verify in the browser's network panel: open the page, type in
 a field and change a filter, and confirm that each request goes out once and only when it should.
+Count in a production build, because in development React runs each effect one extra time.
 Then leave the page and confirm that nothing goes on.
 """
 effort = "low"

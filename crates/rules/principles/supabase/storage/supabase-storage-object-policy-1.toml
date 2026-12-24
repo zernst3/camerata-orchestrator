@@ -1,5 +1,5 @@
 id = "SUPABASE-STORAGE-OBJECT-POLICY-1"
-version = 9
+version = 10
 title = "Storage policies let people add, read, change and delete only the files meant for them"
 domain = "supabase:storage"
 layer = "platform"
@@ -73,8 +73,9 @@ through its membership table, or they lose them. Older files outside the user's 
 read and deleted by their owner but no longer overwritten: store the new version in the user's
 folder and save its path. On a public bucket the open select policy can go, because public links
 work without it. If the app lists, overwrites or deletes files there, put a select policy for the
-user's own files in its place. Verify with two test users that each can upload, overwrite and delete
-their own files and neither can do so with the other's.
+user's own files in its place. Verify with two test users that each can do what the app
+allows (upload, read, overwrite or delete) with the files meant for them, and that everything else
+is refused, also with files that are only the other's.
 """
 effort = "medium"
 why = "A policy that compares the file with the caller holds for every client, also for calls made without the app."
@@ -102,8 +103,9 @@ through its membership table, or they lose them. Older files outside the user's 
 read and deleted by their owner but no longer overwritten: store the new version in the user's
 folder and save its path. On a public bucket the open select policy can go, because public links
 work without it. If the app lists, overwrites or deletes files there, put a select policy for the
-user's own files in its place. Verify with two test users that each can upload, overwrite and delete
-their own files and neither can do so with the other's.
+user's own files in its place. Verify with two test users that each can do what the app
+allows (upload, read, overwrite or delete) with the files meant for them, and that everything else
+is refused, also with files that are only the other's.
 """
 effort = "medium"
 why = "Whoever the policy names can do what it covers with every file in the bucket, not only with their own, and can do it with a direct call that never passes through the app. Depending on the policy they add files, overwrite or delete those of other users, read them or list them all."

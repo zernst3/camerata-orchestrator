@@ -836,6 +836,7 @@ pub fn correction_request(
     };
     let decision = |state: DecisionState, needed_me: Option<bool>, reason: &str| {
         CorrectionRequest::Decision(NewDecisionReq {
+            seen_decision: None,
             seen_members: None,
             replaces: None,
             ruling_scope: None,
@@ -1265,6 +1266,20 @@ pub fn keys_hint(armed: bool, phase: KeyPhase) -> &'static str {
         }
         KeyPhase::Correcting => "Keys: Enter commit the correction \u{b7} Esc leave it uncorrected",
     }
+}
+
+/// Every text [`keys_hint`] can show, each with whether it is drawn armed (#1550, see
+/// [`crate::tree::keys::keys_hint_texts`]).
+pub fn keys_hint_texts() -> Vec<(bool, &'static str)> {
+    [KeyPhase::Viewing, KeyPhase::Picking, KeyPhase::Correcting]
+        .into_iter()
+        .flat_map(|phase| {
+            [
+                (true, keys_hint(true, phase)),
+                (false, keys_hint(false, phase)),
+            ]
+        })
+        .collect()
 }
 
 // ── The key in the address ────────────────────────────────────────────────────────────────

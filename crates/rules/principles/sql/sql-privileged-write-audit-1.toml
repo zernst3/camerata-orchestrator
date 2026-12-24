@@ -1,5 +1,5 @@
 id = "SQL-PRIVILEGED-WRITE-AUDIT-1"
-version = 7
+version = 8
 title = "A privileged change (a role, a permission, a balance, an action on somebody else's account) leaves a lasting record of who did it"
 domain = "sql"
 layer = "universal"
@@ -7,9 +7,9 @@ enforcement = "prose"
 kind = "defect"
 security = true
 inspectable = true
-# High as the lowest severity: without a record nobody can clear up who gave somebody rights or
-# money. Code that has a record gets no finding.
-min_severity = "high"
+# Medium as the lowest severity: a missing record opens no data and loses no money by itself, but
+# nobody can clear up later who gave somebody rights or money. Code that has a record gets no finding.
+min_severity = "medium"
 default = true
 verification = "grounded"
 qualifies = "Applies to granting a role or a permission, staff changing a balance or a charge, and an admin acting on another person's account. The fault is that nothing lasting says who did it, to whom or what, when and with which change. Not a fault: an entry in an audit, history, event or ledger table written by the code, a database function or a trigger, a separate audit log, a role kept at an identity provider that logs changes, a seed or a migration and users changing their own data. When triggers or an outside log can't be seen in the repository, the answer is \"not determined\". Coverage is by review of the code; there is no mechanical check."
@@ -43,7 +43,7 @@ other sensitive data. Write it in the code or the database function that makes t
 trigger that gets the acting user's id from the app, for example through a setting that is local to
 the transaction: in an app with one database user, `current_user` names the same user every time.
 Let the app's database role insert into this table but not change or delete its rows, limit who can
-read it, and with Supabase turn on row level security for it. The Supabase client can't hold a transaction over two calls, so there both steps go into one database function that only the server calls: take the right to call it from `public`, `anon` and `authenticated`, set its `search_path`, grant it to the server's own role, such as `service_role`, and confirm that a call with the public key is refused. The history before this change can't be restored. Verify in a test database by performing the action and confirming that the entry names
+read it, and with Supabase turn on row level security for it. The Supabase client can't hold a transaction over two calls, so there both steps go into one database function that only the server calls: take the right to call it from `public`, `anon` and `authenticated`, set its `search_path`, grant it to the server's own role, such as `service_role`, and confirm that a call with the public key is refused. The new table only records changes from now on. Don't guess missing history from the present rows, and keep older backups, database logs and provider records that still exist. Verify in a test database by performing the action and confirming that the entry names
 the right person and the old value, and that a rollback leaves neither the change nor the entry.
 """
 effort = "medium"
@@ -62,7 +62,7 @@ other sensitive data. Write it in the code or the database function that makes t
 trigger that gets the acting user's id from the app, for example through a setting that is local to
 the transaction: in an app with one database user, `current_user` names the same user every time.
 Let the app's database role insert into this table but not change or delete its rows, limit who can
-read it, and with Supabase turn on row level security for it. The Supabase client can't hold a transaction over two calls, so there both steps go into one database function that only the server calls: take the right to call it from `public`, `anon` and `authenticated`, set its `search_path`, grant it to the server's own role, such as `service_role`, and confirm that a call with the public key is refused. The history before this change can't be restored. Verify in a test database by performing the action and confirming that the entry names
+read it, and with Supabase turn on row level security for it. The Supabase client can't hold a transaction over two calls, so there both steps go into one database function that only the server calls: take the right to call it from `public`, `anon` and `authenticated`, set its `search_path`, grant it to the server's own role, such as `service_role`, and confirm that a call with the public key is refused. The new table only records changes from now on. Don't guess missing history from the present rows, and keep older backups, database logs and provider records that still exist. Verify in a test database by performing the action and confirming that the entry names
 the right person and the old value, and that a rollback leaves neither the change nor the entry.
 """
 effort = "medium"

@@ -1,5 +1,5 @@
 id = "JAVASCRIPT-TESTING-INTEGRATION-LOCATION-1"
-version = 6
+version = 7
 title = "Integration tests of one project are placed and named in one way"
 domain = "javascript:testing"
 layer = "language"
@@ -40,7 +40,8 @@ integration tests already follow and change the others. After moving a file, cor
 imports, the relative paths in `jest.mock` or `vi.mock` and its fixtures, and move its `.snap` file
 along. If you separate the integration tests from the fast run, first add their own command to the
 CI pipeline and only then exclude them from the fast one, or nobody runs them any more. Verify
-that both commands together run as many tests as before.
+that both commands together run every test that ran before, each of them once. Compare the lists and
+not only the numbers.
 """
 effort = "low"
 why = "A folder shows at once which tests need more than the code itself, and one path in the settings selects them."

@@ -182,6 +182,13 @@ fn an_export_before_and_after_the_list_differs_only_by_the_new_section() {
                 pattern["fix"] = "".into();
             }
         }
+        // The owner's line of 2026-12-23: what was not done names legal requirements, right after
+        // the penetration test.
+        let [_, legal] = crate::report_export::OUTSIDE_THE_INSPECTION;
+        let not_done = after["pdf"]["methodology"]["not_done"]
+            .as_array_mut()
+            .expect("what was not done");
+        assert_eq!(not_done.remove(1), legal, "{name}: the legal line");
         assert_eq!(after["pdf"], was["pdf"], "{name}: the rest of the PDF data");
 
         // json/inspection.json's provenance gains the same list; nothing else changes.
@@ -265,6 +272,24 @@ fn an_export_before_and_after_the_list_differs_only_by_the_new_section() {
             "{name}: the Dependencies header"
         );
         *header = before_header.clone();
+
+        // The same day: Not checked says above its table what no inspection covers.
+        let not_checked = after["workbook"]
+            .as_array_mut()
+            .and_then(|sheets| {
+                sheets
+                    .iter_mut()
+                    .find(|s| s["name"] == crate::xlsx_export::vocabulary::NOT_CHECKED)
+            })
+            .and_then(|s| s["rows"].as_array_mut())
+            .expect("the Not checked rows");
+        let above: Vec<Value> = not_checked.drain(..2).collect();
+        assert_eq!(
+            above,
+            crate::report_export::OUTSIDE_THE_INSPECTION
+                .map(|line| serde_json::json!([["A", line]])),
+            "{name}: the lines above Not checked"
+        );
 
         // The one Key terms row on the Glossary sheet: in its Key terms block and in the full
         // list, so the Glossary's row count on Start here grows by two.

@@ -1,5 +1,5 @@
 id = "ORCH-NEW-PATH-TESTS-1"
-version = 6
+version = 7
 title = "Logic that handles money, access or stored data comes with a test that runs it"
 domain = "agentic"
 layer = "universal"
@@ -67,11 +67,37 @@ why = "A mistake in this code passes every check, because nothing runs it before
 [[option]]
 id = "the-change-pipeline-requires-the-project-to-stay"
 label = "The project keeps the test coverage of its whole code above a set percentage"
-directive = "The checks require a coverage percentage for the whole project. New logic about money, access or stored data still has a test of its own."
+directive = "The checks require a coverage percentage for the whole project. New logic about money, access or stored data still has a test of its own. The fault is logic about money, access or stored data (a price, a limit, a permission check, a rule for what may be changed or deleted) that no test in the repository reaches: a mistake in it reaches the users with every check green. A project without any tests has this fault once and not once for each function. These are correct and not a fault: a test at any level that runs the path, such as a request to the route or a browser test of the flow; code with no decision of its own, such as configuration, types, copy, markup, wiring, generated code and a call passed on to a library; logic outside money, access and stored data that has no test; a prototype, an example or a script for one use; a project without a coverage tool or one with a coverage number for the whole project only. A check of the coverage of changed lines helps and isn't required. The files don't show which lines are new or whether an agent wrote them, so neither is claimed. When tests may live in another repository or only a part of the code can be seen, the answer is \"not determined\"."
+remediation = """
+Write a test for the code at <path> that fails when its decision is wrong: the right result, a
+refused case and the values at the edge, such as zero, the limit or another user's record. When the
+logic stands inside a handler or a component and can only be tested with a running server, first move
+it into a function of its own that takes values and returns a result, and test that function. When
+the project has no tests yet, begin with the paths that take money, grant access or delete data.
+Run the tests against a test database and use fakes for payment, mail and other outside services,
+never live data, a real card or a real key. When a new test shows that the code is wrong today,
+treat the repair as a change of its own: customers may rely on the present result, and rows that
+were stored with it may need a correction after a backup. A check of the coverage of changed lines
+can follow later, first as a warning. Verify on your own machine by turning the decision around
+(such as `<` into `>`), confirming that the new test fails and undoing the change.
+"""
 why = "A legitimate and simple measure that keeps the number of tests from falling. One untested new branch hardly moves the percentage, so it doesn't replace a look at the important paths."
 
 [[option]]
 id = "the-change-pipeline-ships-ai-authored-changes-on"
 label = "New code is also tried out in a staging or canary environment after the merge"
-directive = "After the merge, a staging or canary environment shows problems that tests don't. New logic about money, access or stored data still has a test of its own."
+directive = "After the merge, a staging or canary environment shows problems that tests don't. New logic about money, access or stored data still has a test of its own. The fault is logic about money, access or stored data (a price, a limit, a permission check, a rule for what may be changed or deleted) that no test in the repository reaches: a mistake in it reaches the users with every check green. A project without any tests has this fault once and not once for each function. These are correct and not a fault: a test at any level that runs the path, such as a request to the route or a browser test of the flow; code with no decision of its own, such as configuration, types, copy, markup, wiring, generated code and a call passed on to a library; logic outside money, access and stored data that has no test; a prototype, an example or a script for one use; a project without a coverage tool or one with a coverage number for the whole project only. A check of the coverage of changed lines helps and isn't required. The files don't show which lines are new or whether an agent wrote them, so neither is claimed. When tests may live in another repository or only a part of the code can be seen, the answer is \"not determined\"."
+remediation = """
+Write a test for the code at <path> that fails when its decision is wrong: the right result, a
+refused case and the values at the edge, such as zero, the limit or another user's record. When the
+logic stands inside a handler or a component and can only be tested with a running server, first move
+it into a function of its own that takes values and returns a result, and test that function. When
+the project has no tests yet, begin with the paths that take money, grant access or delete data.
+Run the tests against a test database and use fakes for payment, mail and other outside services,
+never live data, a real card or a real key. When a new test shows that the code is wrong today,
+treat the repair as a change of its own: customers may rely on the present result, and rows that
+were stored with it may need a correction after a backup. A check of the coverage of changed lines
+can follow later, first as a warning. Verify on your own machine by turning the decision around
+(such as `<` into `>`), confirming that the new test fails and undoing the change.
+"""
 why = "A legitimate addition, because some problems appear only with real configuration and load. They are found later than by a test and take longer to trace."

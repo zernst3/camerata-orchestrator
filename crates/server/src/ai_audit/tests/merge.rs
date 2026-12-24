@@ -14,7 +14,7 @@ fn p1_security_row_heads_the_pair_at_one_location_regardless_of_severity() {
     // and the structural row links to it.
     let code = "app.use(cors())";
     let files = vec![("middleware.ts".to_string(), code.to_string())];
-    let structural = site_finding("ARCH-MIDDLEWARE-FIRST-1", "middleware.ts", 12, "high", code);
+    let structural = site_finding("ARCH-SERVICE-DI-1", "middleware.ts", 12, "high", code);
     let security = site_finding(
         "AI-CORS-REFLECTED-ORIGIN-CREDENTIALS",
         "middleware.ts",
@@ -36,7 +36,7 @@ fn p1_security_row_heads_the_pair_at_one_location_regardless_of_severity() {
     assert_eq!(
         crate::review_tree::test_support::link_pairs(&rows),
         vec![(
-            "ARCH-MIDDLEWARE-FIRST-1".to_string(),
+            "ARCH-SERVICE-DI-1".to_string(),
             "AI-CORS-REFLECTED-ORIGIN-CREDENTIALS".to_string(),
             "same_line".to_string()
         )]
@@ -49,7 +49,7 @@ fn p1_semantic_group_shared_object_security_heads_the_cluster() {
     // finding and a Security finding both name the SAME table, in different files.
     // Security heads the cluster even though the structural finding is deterministic AND
     // more severe, and each row keeps its own severity.
-    let mut structural = site_finding("ARCH-MIDDLEWARE-FIRST-1", "router.ts", 5, "critical", "");
+    let mut structural = site_finding("ARCH-SERVICE-DI-1", "router.ts", 5, "critical", "");
     structural
         .captures
         .insert("table".to_string(), "profiles".to_string());
@@ -712,7 +712,7 @@ fn merge_c4_same_rule_same_severity_in_different_files_stays_two_rows() {
 
 #[test]
 fn p1_c4_same_sink_security_clusters_despite_different_categories() {
-    // Design point 1: a boundary-validation rule and a privileged-key-bypass rule flagged on
+    // Design point 1: a rule on missing values and a privileged-key-bypass rule flagged on
     // the SAME handler body, with DIFFERENT categories — signal (a) alone would never fire.
     // REG-3 tightened the same-construct-security override to additionally require the pair
     // be about the SAME defect (same category class, or a shared captured object) — so this
@@ -726,7 +726,7 @@ fn p1_c4_same_sink_security_clusters_despite_different_categories() {
     // they must still merge into one row with the security rule as primary.
     let content = "fn handler() {\n let x = input();\n if debug_mode {\n return bypass_check(x);\n }\n ok(x)\n}\n";
     let files = vec![("h.rs".to_string(), content.to_string())];
-    let mut validation = site_finding("ARCH-BOUNDARY-VALIDATION-1", "h.rs", 2, "high", "");
+    let mut validation = site_finding("ARCH-MISSING-VALUE-1", "h.rs", 2, "high", "");
     validation.category = Some("error-handling".to_string());
     validation
         .captures
@@ -739,7 +739,7 @@ fn p1_c4_same_sink_security_clusters_despite_different_categories() {
     assert_eq!(
         finding_class(&validation),
         FindingClass::Hygiene,
-        "sanity: the plain validation rule is not itself security-tier"
+        "sanity: the plain rule on missing values is not itself security-tier"
     );
     assert_eq!(
         finding_class(&bypass),
@@ -1424,13 +1424,9 @@ fn p1_finding_class_rce_substring_inside_resource_is_not_security() {
     assert_eq!(finding_class(&f), FindingClass::Hygiene);
     let f2 = site_finding("JAVA-RESOURCE-MANAGEMENT-1", "a.java", 1, "medium", "");
     assert_eq!(finding_class(&f2), FindingClass::Hygiene);
-    let f3 = site_finding(
-        "JAVASCRIPT-NEST-INTERCEPTORS-CROSS-CUTTING-1",
-        "a.ts",
-        1,
-        "medium",
-        "",
-    );
+    // An id that no library rule has, because a library rule says itself whether it is about
+    // security.
+    let f3 = site_finding("NEST-INTERCEPTORS-SHAPE-1", "a.ts", 1, "medium", "");
     assert_eq!(finding_class(&f3), FindingClass::Hygiene);
 }
 
@@ -1498,7 +1494,7 @@ fn p1_finding_class_real_security_rules_still_classify_security() {
         "GO-GRPC-INTERCEPTORS-AUTH-LOGGING-1",
         "JAVASCRIPT-EXPRESS-SECURITY-HEADERS-1",
         "JAVA-SPRING-METHOD-SECURITY-1",
-        "CICD-CODEQL-SECURITY-SCAN-1",
+        "ARCH-MIDDLEWARE-FIRST-1",
     ] {
         let f = site_finding(rule_id, "a.rs", 1, "medium", "");
         assert_eq!(
@@ -1510,9 +1506,7 @@ fn p1_finding_class_real_security_rules_still_classify_security() {
 }
 
 /// Rules whose texts hold the word "critical" and whose files don't say `security = true`, each
-/// with the reason. The three at the end reach critical in one case of several and are about
-/// another subject: the finder can rate that case critical itself, and a verdict that would raise
-/// it to critical is held for the person who decides.
+/// with the reason.
 const CRITICAL_AND_NOT_SECURITY: &[(&str, &str)] = &[
     (
         "ORCH-CONTEXT-OVERRIDE-1",
@@ -1533,18 +1527,6 @@ const CRITICAL_AND_NOT_SECURITY: &[(&str, &str)] = &[
     (
         "RUST-TOKIO-NO-STD-MUTEX-ACROSS-AWAIT-1",
         "speaks of the critical section of a lock",
-    ),
-    (
-        "ARCH-IAC-1",
-        "is about servers set up by hand, and in one case about a secret",
-    ),
-    (
-        "JAVASCRIPT-NEST-INTERCEPTORS-CROSS-CUTTING-1",
-        "is about where shared code stands, and in one case about an answer of another user",
-    ),
-    (
-        "JAVASCRIPT-VUE-STORE-PINIA-SHARED-STATE-1",
-        "is about where shared state lives, and in one case about the data of another user",
     ),
 ];
 
@@ -1596,7 +1578,8 @@ fn p1_finding_class_generic_hygiene_rules_stay_hygiene() {
     // A spot check of genuinely structural/style/testing/process rules across several
     // stacks — none of these should ever classify as Security.
     for rule_id in [
-        "ARCH-MIDDLEWARE-FIRST-1",
+        "ARCH-SERVICE-DI-1",
+        "CICD-CODEQL-SECURITY-SCAN-1",
         "ARCH-CURSOR-PAGINATION-1",
         "ARCH-MONOLITH-FIRST-1",
         "RUST-TESTING-1",

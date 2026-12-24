@@ -150,12 +150,12 @@ pub(crate) fn semgrep_floor_category(semgrep_rule_id: &str) -> Option<&'static s
 /// the class of gap a benchmark scoring near-zero on planted mechanical defects exposed.
 ///
 /// One ambiguity: `jest/no-conditional-expect` is cited by TWO corpus rules
-/// (`JAVASCRIPT-TESTING-AAA-STRUCTURE-1` and `TESTING-DETERMINISTIC-1`). This
+/// (`TESTING-ARRANGE-ACT-ASSERT-1` and `TESTING-DETERMINISTIC-1`). This
 /// table grounds that one raw id to `TESTING-DETERMINISTIC-1` only — its
 /// authored rationale is specifically about a conditional assert undermining a test's
 /// deterministic pass/fail behavior, the tighter semantic fit — rather than crediting
 /// both (which would double-count a single tool finding across two ledger rows).
-/// `JAVASCRIPT-TESTING-AAA-STRUCTURE-1` is NOT "no detector" as a result: `tool_for_linter`
+/// `TESTING-ARRANGE-ACT-ASSERT-1` is NOT "no detector" as a result: `tool_for_linter`
 /// still recognizes its `jest: no-conditional-expect` source and routes it to Eslint for
 /// the scan-preview pass and the `detector_channel`/ledger "has a detector" check; this
 /// table just isn't the one that credits ITS corpus id when the raw finding arrives.

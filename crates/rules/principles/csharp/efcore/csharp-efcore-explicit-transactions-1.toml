@@ -6,10 +6,10 @@ layer = "library"
 enforcement = "structured"
 kind = "default_with_exceptions"
 inspectable = true
-# Deviation-ceiling escape hatch, INHERITED from ARCH-EXPLICIT-TX-1: severity must describe the
+# Deviation-ceiling escape hatch, INHERITED from ARCH-MULTI-WRITE-ATOMIC-1: severity must describe the
 # PROBLEM, not which rule happened to fire. Without this, a repo on this stack caps the identical
 # architectural defect at medium while an unmirrored stack reaches high under the general rule.
-# This rule mirrors ARCH-EXPLICIT-TX-1 because it re-litigates the same transactional-ownership
+# This rule mirrors ARCH-MULTI-WRITE-ATOMIC-1 because it re-litigates the same transactional-ownership
 # contract: the SERVICE method that spans multiple SaveChanges opens, commits, and rolls back the
 # explicit transaction, and its violating option (multiple SaveChanges calls each riding its own
 # implicit per-call transaction) is the spine rule's own rejected "per-call short transactions"

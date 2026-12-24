@@ -1,6 +1,6 @@
 id = "SUPABASE-STORAGE-DOWNLOAD-OWNERSHIP-1"
-version = 7
-title = "A server that hands out files with a secret key first checks that the caller may have that file"
+version = 8
+title = "A server that reads, writes, lists or deletes files with a secret key first checks that the caller may do that with this file"
 domain = "supabase:storage"
 layer = "platform"
 enforcement = "prose"
@@ -9,11 +9,11 @@ security = true
 inspectable = true
 # Severity floor. The rule reports only handlers whose key skips every Storage policy and that check
 # nothing themselves: changing the id or the path in the request returns someone else's file
-# (CWE-639). High.
+# (CWE-639), or writes or deletes it. High.
 min_severity = "high"
 default = true
 verification = "grounded"
-qualifies = "Applies to handlers that sign or download Storage files with a secret key or the legacy service_role key. The fault is such a handler that takes the file from the request, by path or by an id whose row it looks up with the same key, and doesn't check that the caller may have it. Not a fault: a call with the user's own session, because Storage then checks the SELECT policy; a lookup tied to the caller; a row read under the user's own session whose path is then signed; an admin route with a role check; a public file. A policy that is too wide is SUPABASE-STORAGE-OBJECT-POLICY-1. The general rule for handlers with such a key is SUPABASE-AUTH-SERVICE-ROLE-BYPASS-1."
+qualifies = "Applies to handlers that sign, download, upload, move, copy, list or delete Storage files with a secret key or the legacy service_role key. The fault is such a handler that takes the file or the folder from the request, by path or by an id whose row it looks up with the same key, and doesn't check that the caller may do this there. Not a fault: a call with the user's own session, because Storage then checks its policies; a lookup tied to the caller; a row read under the user's own session whose path is then used; an admin route with a role check; reading a public file; an upload to a place that belongs to the caller. Names of uploads that clash are SUPABASE-STORAGE-KEY-SANITIZATION-1, and a policy that is too wide is SUPABASE-STORAGE-OBJECT-POLICY-1. The general rule for handlers with such a key is SUPABASE-AUTH-SERVICE-ROLE-BYPASS-1."
 
 [[sources]]
 url = "https://supabase.com/docs/guides/storage/security/access-control"
@@ -36,23 +36,25 @@ url = "https://owasp.org/Top10/2025/A01_2025-Broken_Access_Control/"
 title = "OWASP Top 10:2025: A01 Broken Access Control"
 
 [decision]
-question = "Does every handler that signs or downloads a file with a secret key check that the caller may have that file?"
+question = "Does every handler that works on files with a secret key check that the caller may do that with this file?"
 default = "require-ownership-check-before-signing"
 why = "With the user's own session Storage asks the policies before it signs or serves a file, so a good policy is a complete check. A secret key skips all policies. A handler that uses one is then the only check there is, and many of them check only that someone is signed in: the id in the address is changed from 41 to 42 and the next customer's invoice opens."
 
 [[option]]
 id = "require-ownership-check-before-signing"
-label = "Handlers with a secret key check that the caller may have a file before they sign or download it"
-directive = "A secret key and the legacy service_role key skip every Storage policy, so a handler that uses one is the only check on a file. The fault is such a handler that signs or downloads the file a request names (`createSignedUrl`, `createSignedUrls`, `download`, in Python `create_signed_url`) and doesn't check that this caller may have it. The request can name the file by its path or by an id whose row is looked up with the same key and whose stored path is then signed. That someone is signed in is not that check. A path put together from the caller's own id and text from the request is the same fault when `..` in that text isn't refused, because the client library resolves `me/../other/file.pdf` to `other/file.pdf`. These are correct and not a fault: a call on a client with the user's own session or the public key, in the browser or on a server, because Storage then checks the SELECT policies and the handler needs no second check when each of them that matches the bucket ties the file to the person (a policy that lets in too many is covered by the convention on Storage policies); a lookup before the call that ties the file to the caller by user id, team or role; a row that is read with the user's own session under Row Level Security and whose path is then signed with the secret key; a route for admins that checks the role; a share link that carries a secret of its own; a file that anyone may have; a path that the code itself sets; a background job that answers no user. A file whose path or id comes from a model through a tool belongs to AI-APP-TOOLS-ACT-AS-USER-1, which reports it alone. When a private file is handed out with the user's session and the repository holds no SELECT policy for the bucket, or when the code doesn't show which key the client uses, or whether a check runs earlier, such as in a middleware or a wrapper, the answer is \"not determined\" and no fault is asserted."
+label = "Handlers with a secret key check that the caller may use a file before they read, write, list or delete it"
+directive = "A secret key and the legacy service_role key skip every Storage policy, so a handler that uses one is the only check on a file. The fault is such a handler that takes the bucket, the folder or the file from the request and doesn't check that this caller may do the operation there: read or sign (`download`, `createSignedUrl`, `createSignedUrls`), write (`upload`, `update`, `move`, `copy`, `createSignedUploadUrl`), `remove` or `list`, or the same call in another library, such as `create_signed_url` in Python. The request can name the file by its path or by an id whose row is looked up with the same key and whose stored path is then used. In a list of files each one needs the check, and with `move` and `copy` the source and the target. It is critical when private files can be read or changed with no login, and high otherwise. That someone is signed in is not that check. A path put together from the caller's own id and text from the request is the same fault when `..` in that text isn't refused, because the client library resolves `me/../other/file.pdf` to `other/file.pdf` (`request.formData()` in Node.js keeps such a name, and Multer strips the folders unless `preservePath` is set). These are correct and not a fault: a call on a client with the user's own session or the public key, in the browser or on a server, because Storage then checks the policies for that operation and the handler needs no second check when each of them that matches the bucket ties the file to the person (a policy that lets in too many is covered by the convention on Storage policies); a lookup before the call that ties the file to the caller by user id, team or role; a row that is read with the user's own session under Row Level Security and whose path is then signed with the secret key; a route for admins that checks the role; a share link that carries a secret of its own, or a signed upload address that was made after such a check; reading a file that anyone may have; an upload to a place that belongs to the caller, such as a generated name in the folder of the user from the session; a path that the code itself sets (when it holds private files and nobody checks the caller, SUPABASE-AUTH-SERVICE-ROLE-BYPASS-1 covers it); a background job that answers no user. A file whose path or id comes from a model through a tool counts like one from the request and belongs to AI-APP-TOOLS-ACT-AS-USER-1 alone where that rule is in your list. Uploads whose names clash belong to SUPABASE-STORAGE-KEY-SANITIZATION-1. When a private file is handed out with the user's session and the repository holds no SELECT policy for the bucket, or when the code doesn't show which key the client uses, or whether a check runs earlier, such as in a middleware or a wrapper, the answer is \"not determined\" and no fault is asserted."
 remediation = """
 In `<file>` take the user from the verified session and never from the request. Load the file's
 record by its id together with the caller's right to it, such as `user_id` or a membership in the
-team it belongs to, and answer 404 when there is none. Sign or download only the path from that
-record. First find out who else uses this route, such as support staff, a share link or a job, and
+team it belongs to, and answer 404 when there is none. Use only the path from that record. For an
+upload let the code choose the path in the caller's own folder, such as
+`${user.id}/${crypto.randomUUID()}.${ext}`, and for a move or a copy check the source and the target.
+First find out who else uses this route, such as support staff, a share link or a job, and
 give each a check of its own, so that they aren't locked out. The other way is to drop the secret
-key here and use a client with the caller's own session, so that the SELECT policy on
-`storage.objects` decides. Create and test that policy before the switch, because without one every
-download fails. Files that a server uploaded with a secret key have no `owner_id`, so a policy on
+key here and use a client with the caller's own session, so that the policies on `storage.objects`
+decide. Create and test the policy for this operation before the switch, because without one every
+call fails. Files that a server uploaded with a secret key have no `owner_id`, so a policy on
 the owner doesn't find them: decide by the folder or by your own table for those. Signed links that
 were already handed out work until they expire. Verify on a test project with two users: each opens
 their own file, and a request with the other one's id or path is refused.
@@ -63,20 +65,22 @@ why = "With a secret key no policy is asked, so the check in the handler is the 
 [[option]]
 id = "trust-the-storage-objects-rls-policy-alone"
 violates = true
-label = "A handler with a secret key signs or downloads the file that the request names, without a check that the caller may have it"
-directive = "A handler passes the requested path, or the path found by a requested id, to `createSignedUrl`, `createSignedUrls` or `download` on a client with a secret or service_role key and never checks that the caller may read that file."
+label = "A handler with a secret key reads, writes, lists or deletes the file that the request names, without a check that the caller may do that"
+directive = "A handler passes the requested path, or the path found by a requested id, to a storage call on a client with a secret or service_role key (`download`, `createSignedUrl`, `upload`, `move`, `copy`, `remove`, `list` and the like) and never checks that the caller may do that with this file."
 remediation = """
 In `<file>` take the user from the verified session and never from the request. Load the file's
 record by its id together with the caller's right to it, such as `user_id` or a membership in the
-team it belongs to, and answer 404 when there is none. Sign or download only the path from that
-record. First find out who else uses this route, such as support staff, a share link or a job, and
+team it belongs to, and answer 404 when there is none. Use only the path from that record. For an
+upload let the code choose the path in the caller's own folder, such as
+`${user.id}/${crypto.randomUUID()}.${ext}`, and for a move or a copy check the source and the target.
+First find out who else uses this route, such as support staff, a share link or a job, and
 give each a check of its own, so that they aren't locked out. The other way is to drop the secret
-key here and use a client with the caller's own session, so that the SELECT policy on
-`storage.objects` decides. Create and test that policy before the switch, because without one every
-download fails. Files that a server uploaded with a secret key have no `owner_id`, so a policy on
+key here and use a client with the caller's own session, so that the policies on `storage.objects`
+decide. Create and test the policy for this operation before the switch, because without one every
+call fails. Files that a server uploaded with a secret key have no `owner_id`, so a policy on
 the owner doesn't find them: decide by the folder or by your own table for those. Signed links that
 were already handed out work until they expire. Verify on a test project with two users: each opens
 their own file, and a request with the other one's id or path is refused.
 """
 effort = "medium"
-why = "Anyone who can call the route gets another user's file by changing the id or the path in the request. The secret key skips the Storage policies, so nothing behind the handler stops it."
+why = "Anyone who can call the route gets, replaces or deletes another user's file by changing the id or the path in the request. The secret key skips the Storage policies, so nothing behind the handler stops it."

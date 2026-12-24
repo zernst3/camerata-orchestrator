@@ -1,14 +1,15 @@
 id = "PYTHON-FASTAPI-PYDANTIC-MODELS-1"
-version = 8
+version = 9
 title = "An endpoint checks the body it takes in and returns only fields meant for the caller"
 domain = "python:fastapi"
 layer = "framework"
 enforcement = "structured"
 kind = "defect"
 inspectable = true
+security = true
 default = true
 verification = "grounded"
-qualifies = "Applies to FastAPI endpoints that use a JSON body or return stored records. The faults are a body whose values are used with no check and a database object that goes out whole although it has a field the caller shouldn't see. A dict that the code writes out itself, a typed form and a raw body for a webhook signature are correct. Coverage is by review of the code."
+qualifies = "Applies to FastAPI endpoints that use a JSON body or return stored records. The faults are a body whose values are used with no check and a database object that goes out whole although it has a field the caller shouldn't see. A dict that the code writes out itself, a typed form and a raw body for a webhook signature are correct. A body written whole to a record is reported by ARCH-BOUNDARY-VALIDATION-1 and an answer with a private field by ARCH-RESPONSE-FIELD-PROJECTION-1, where those rules are in the list. Coverage is by review of the code."
 
 [[sources]]
 url = "https://fastapi.tiangolo.com/tutorial/body/"
@@ -42,7 +43,7 @@ why = "A declared model lets FastAPI refuse wrong input before the function runs
 [[option]]
 id = "explicit-pydantic-schemas"
 label = "Bodies are checked by a model, and answers hold only fields that were chosen for the caller"
-directive = "A JSON body that an endpoint uses is checked, normally by a Pydantic model as the parameter type, and an answer holds only fields meant for the caller. There are two faults. First, an endpoint takes an untyped body (`dict`, `Any`, `await request.json()`) and uses its values with no check: wrong input is saved or the work fails halfway, and a body that is passed on whole (`User(**payload)`, a loop with `setattr`, `.insert(payload)`) lets the caller set fields that the code should set, such as a price. It is the same fault when the body is the database model itself and has such a field, or when it is an SQLModel class with `table=True`, which doesn't check the types of its fields. Second, an endpoint returns a whole database object or row that has a field the caller shouldn't see (a password hash, a token, another person's private data, an internal note), and no schema leaves that field out: FastAPI then sends each loaded column. The annotation `Response`, `response_model=None` and a schema that contains the secret field itself leave nothing out. These are correct and not a fault: a schema as the return type or as `response_model`, `list[Item]`, `dict[str, int]`, a dataclass and a `TypedDict` included; a database object returned under such a schema, with or without `from_attributes`; a dict or a `JSONResponse` whose fields the code writes out itself, with no schema; a database object whose fields the caller may all see; typed `Form`, `File`, `UploadFile`, `Body`, query and path values; a body that the code checks itself, for example with `Model.model_validate(...)`; a raw body that is read to verify a webhook's signature; free JSON that is stored or passed on as such on purpose; a redirect, a file, a stream, a page and an answer with status 204. A body that is written whole to a record is reported by ARCH-BOUNDARY-VALIDATION-1 where that rule is in your list, and not again here. Any other place reported here is not reported again by ARCH-BOUNDARY-VALIDATION-1. When the fields of the model aren't in the code you see, or the check may stand elsewhere, the answer is \"not determined\" and no fault is asserted. A role, a plan, a balance, an approval or an owner that a body can set belongs to ARCH-PRIVILEGED-FIELD-WRITE-1."
+directive = "A JSON body that an endpoint uses is checked, normally by a Pydantic model as the parameter type, and an answer holds only fields meant for the caller. There are two faults. First, an endpoint takes an untyped body (`dict`, `Any`, `await request.json()`) and uses its values with no check: wrong input is saved or the work fails halfway, and a body that is passed on whole (`User(**payload)`, a loop with `setattr`, `.insert(payload)`) lets the caller set fields that the code should set, such as a price. It is the same fault when the body is the database model itself and has such a field, or when it is an SQLModel class with `table=True`, which doesn't check the types of its fields. Second, an endpoint returns a whole database object or row that has a field the caller shouldn't see (a password hash, a token, another person's private data, an internal note), and no schema leaves that field out: FastAPI then sends each loaded column. It is high or critical when the answer gives the caller a password hash, a token, another secret or private data they must not see, or when the body lets the caller set a price or another protected field. The annotation `Response`, `response_model=None` and a schema that contains the secret field itself leave nothing out. These are correct and not a fault: a schema as the return type or as `response_model`, `list[Item]`, `dict[str, int]`, a dataclass and a `TypedDict` included; a database object returned under such a schema, with or without `from_attributes`; a dict or a `JSONResponse` whose fields the code writes out itself, with no schema; a database object whose fields the caller may all see; typed `Form`, `File`, `UploadFile`, `Body`, query and path values; a body that the code checks itself, for example with `Model.model_validate(...)`; a raw body that is read to verify a webhook's signature; free JSON that is stored or passed on as such on purpose; a redirect, a file, a stream, a page and an answer with status 204. A body that is written whole to a record is reported by ARCH-BOUNDARY-VALIDATION-1 where that rule is in your list, and not again here. Any other place where a body is reported here is not reported again by ARCH-BOUNDARY-VALIDATION-1. An answer that carries a field the caller shouldn't see is reported by ARCH-RESPONSE-FIELD-PROJECTION-1 where that rule is in your list, and not again here. When the fields of the model aren't in the code you see, or the check may stand elsewhere, the answer is \"not determined\" and no fault is asserted. A role, a plan, a balance, an approval or an owner that a body can set belongs to ARCH-PRIVILEGED-FIELD-WRITE-1."
 remediation = """
 For the input at <path>, declare a Pydantic model with the fields that the caller may set. Leave out
 the id, the owner, the role and the like and set those in the code. Build the model from what your
@@ -51,8 +52,10 @@ each client that doesn't fit, old versions of a mobile app included. Start with 
 optional and tighten them later. Fields that the model doesn't name are ignored.
 
 For the answer, declare a second model with the fields that your clients read and set it as the
-return type or as `response_model`. FastAPI checks the answer too, so a required field that is empty
-in older rows turns into an error 500: make it optional. Take secret fields out right away. For any
+return type or as `response_model`. FastAPI checks the answer too, so a required field that is
+missing or null in older rows turns into an error 500. Allow null (`name: str | None`) where your
+clients can handle it, and give a default only to a field that may be missing. Otherwise correct the
+rows first. Take secret fields out right away. For any
 other field that disappears, first make sure that no client reads it. If password hashes, tokens or
 keys have been sent out, replace the tokens and keys and have the affected people set a new
 password.
@@ -77,8 +80,10 @@ each client that doesn't fit, old versions of a mobile app included. Start with 
 optional and tighten them later. Fields that the model doesn't name are ignored.
 
 For the answer, declare a second model with the fields that your clients read and set it as the
-return type or as `response_model`. FastAPI checks the answer too, so a required field that is empty
-in older rows turns into an error 500: make it optional. Take secret fields out right away. For any
+return type or as `response_model`. FastAPI checks the answer too, so a required field that is
+missing or null in older rows turns into an error 500. Allow null (`name: str | None`) where your
+clients can handle it, and give a default only to a field that may be missing. Otherwise correct the
+rows first. Take secret fields out right away. For any
 other field that disappears, first make sure that no client reads it. If password hashes, tokens or
 keys have been sent out, replace the tokens and keys and have the affected people set a new
 password.

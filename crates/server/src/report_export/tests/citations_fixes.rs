@@ -263,13 +263,13 @@ async fn resolve_fix_falls_back_to_the_chosen_option_param_when_the_finding_has_
         errors.is_empty(),
         "corpus must load cleanly, got errors: {errors:?}"
     );
-    let f = finding("SQL-DB-INDEX-1", "supabase/migrations/1.sql", 1, "critical");
+    let f = finding("ARCH-SERVICE-DI-1", "src/orders/service.ts", 1, "critical");
     assert!(f.evaluated_option_id.is_none());
     let fix = resolve_fix(
-        "SQL-DB-INDEX-1",
+        "ARCH-SERVICE-DI-1",
         Some(&corpus),
         &f,
-        Some("fk-indexes-are-added-reactively-in-later-migrati"),
+        Some("import-a-shared-module"),
     );
     assert_eq!(
         fix, None,

@@ -1,5 +1,5 @@
 id = "SQL-AUDIT-COLUMNS-1"
-version = 3
+version = 4
 title = "The columns that say who changed a row and when fit what the table holds"
 domain = "sql"
 layer = "universal"
@@ -20,7 +20,7 @@ url = "https://www.postgresql.org/docs/current/sql-altertable.html"
 title = "PostgreSQL: ALTER TABLE: a new column with a default gives existing rows the value from the time of the statement, and NULL without a default"
 
 [[sources]]
-url = "https://docs.djangoproject.com/en/5.2/ref/models/fields/"
+url = "https://docs.djangoproject.com/en/6.1/ref/models/fields/"
 title = "Django documentation: Model field reference: auto_now_add and auto_now set the time of creation and of the last change"
 
 [decision]

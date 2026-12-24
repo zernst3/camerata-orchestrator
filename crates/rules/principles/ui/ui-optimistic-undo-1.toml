@@ -1,5 +1,5 @@
 id = "UI-OPTIMISTIC-UNDO-1"
-version = 1
+version = 2
 title = "A change that is shown before it is saved is taken back or explained when the save fails"
 domain = "ui"
 layer = "universal"
@@ -52,12 +52,15 @@ directive = "When the screen shows a change before the server has saved it, a fa
 remediation = """
 At <path> decide what a failed save does, before the change is shown. The simplest way is to show
 the change only after the save has succeeded. When it has to appear at once, keep the old value of
-just that record and put it back on failure, or load the data again. Don't restore a copy of the
+just that record. On failure put it back only if the record hasn't been changed again since.
+Otherwise load it again once its other saves have finished. Don't restore a copy of the
 whole list, because it wipes out other changes made in the meantime. With TanStack Query cancel
-running loads of the key in `onMutate`, return the old value, restore it in `onError` and invalidate
+running loads of the key in `onMutate`, return the old value, restore it in `onError`
+under the same condition and invalidate
 the key in `onSettled`. With SWR use `optimisticData`. With React's `useOptimistic` catch the error
 to show a message. Check the `error` of a Supabase call and `response.ok` after fetch, because
-neither throws. A Supabase update or delete that a row policy blocks can change no row and still
+neither throws when the server answers with an error. Also catch a call that throws, such as when
+the network fails. A Supabase update or delete that a row policy blocks can change no row and still
 return no error, so ask for the changed rows with `.select()` and treat an empty answer as a
 failure, once you have checked that the person may read the changed row. Tell the person in one
 sentence what wasn't saved, keep what they typed and offer to try again. After a timeout the save
@@ -77,12 +80,15 @@ why = "The person sees a change that was never saved. They leave the page and la
 remediation = """
 At <path> decide what a failed save does, before the change is shown. The simplest way is to show
 the change only after the save has succeeded. When it has to appear at once, keep the old value of
-just that record and put it back on failure, or load the data again. Don't restore a copy of the
+just that record. On failure put it back only if the record hasn't been changed again since.
+Otherwise load it again once its other saves have finished. Don't restore a copy of the
 whole list, because it wipes out other changes made in the meantime. With TanStack Query cancel
-running loads of the key in `onMutate`, return the old value, restore it in `onError` and invalidate
+running loads of the key in `onMutate`, return the old value, restore it in `onError`
+under the same condition and invalidate
 the key in `onSettled`. With SWR use `optimisticData`. With React's `useOptimistic` catch the error
 to show a message. Check the `error` of a Supabase call and `response.ok` after fetch, because
-neither throws. A Supabase update or delete that a row policy blocks can change no row and still
+neither throws when the server answers with an error. Also catch a call that throws, such as when
+the network fails. A Supabase update or delete that a row policy blocks can change no row and still
 return no error, so ask for the changed rows with `.select()` and treat an empty answer as a
 failure, once you have checked that the person may read the changed row. Tell the person in one
 sentence what wasn't saved, keep what they typed and offer to try again. After a timeout the save

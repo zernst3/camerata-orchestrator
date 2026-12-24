@@ -1,10 +1,11 @@
 id = "ARCH-SERVER-ENFORCED-RULES-1"
-version = 2
+version = 3
 title = "Limits and business rules hold on the server, not only on the screen"
 domain = "api-layer"
 layer = "universal"
 enforcement = "structured"
 kind = "defect"
+security = true
 inspectable = true
 min_severity = "medium"
 max_severity = "high"
@@ -32,7 +33,7 @@ why = "Anyone can send a request to the server without using the page. A limit t
 [[option]]
 id = "rules-are-checked-on-the-server"
 label = "Each business rule that matters is checked on the server, in the database or by the provider that carries out the action"
-directive = "A business rule that matters is checked where the user cannot skip it. The fault is a plan limit, a deadline, an eligibility rule or an allowed step that the front end checks and that the server or the database accepts with no check of its own: whoever sends the request without the page gets more than was paid for, acts too late or skips a step. In an app that writes to Supabase or Firebase straight from the page, the policies and rules of the database are the server; a policy that checks only whose row it is does not check a plan limit. Each finding names the check on the screen and the code or policy that accepts the request. It is high when the skipped rule is worth money or harms other users, and medium otherwise. These are correct and not a fault: a check in both places; a check in shared middleware, in a function the handler calls, in a database constraint, trigger, function or row level security policy, in Firebase security rules or at the provider that carries out the action; a hint, a warning, a confirmation or a disabled button that is only about comfort; a rule whose skipping touches nobody but the user, such as the order of the steps of a welcome tour; hiding an unfinished feature; a limit on how often a button can be pressed. Prices and amounts belong to ARCH-SERVER-COMPUTED-AMOUNT-1, the shape of input to ARCH-BOUNDARY-VALIDATION-1, two requests that pass a server check at the same moment to ARCH-ATOMIC-UPDATE-1 and who may do an action to ARCH-SERVER-AUTHZ-1 and the other authorization rules, which report alone. When you have not seen the server code, function or policy that receives the request, the answer is \"not determined\"."
+directive = "A business rule that matters is checked where the user cannot skip it. The fault is a plan limit, a deadline, an eligibility rule or an allowed step that the front end checks and that the server or the database accepts with no check of its own: whoever sends the request without the page gets more than was paid for, acts too late or skips a step. In an app that writes to Supabase or Firebase straight from the page, the policies and rules of the database are the server; a policy that checks only whose row it is does not check a plan limit. Each finding names the check on the screen and the code or policy that accepts the request. It is high when the skipped rule is worth money or harms other users, and medium otherwise. These are correct and not a fault: a check in both places; a check in shared middleware, in a function the handler calls, in a database constraint, trigger, function or row level security policy, in Firebase security rules or at the provider that carries out the action; a hint, a warning, a confirmation or a disabled button that is only about comfort; a rule whose skipping touches nobody but the user, such as the order of the steps of a welcome tour; hiding an unfinished feature; a limit on how often a button can be pressed. Prices and amounts belong to ARCH-SERVER-COMPUTED-AMOUNT-1, the shape of input to ARCH-BOUNDARY-VALIDATION-1, two requests that pass a server check at the same moment to ARCH-ATOMIC-UPDATE-1 and who may do an action to ARCH-SERVER-AUTHZ-1 and the other authorization rules, which report alone where they are in your list. When you have not seen the server code, function or policy that receives the request, the answer is \"not determined\"."
 remediation = """
 At <path> check the same rule on the server or in the database before the change is saved, with the
 plan, the counts and the time taken from the server and not from the request. Keep the check on the

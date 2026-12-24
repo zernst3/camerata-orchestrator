@@ -232,10 +232,11 @@ a story that moves something changes that helper only.
 |---|---|
 | go to a place of the page (`Main`, `ReviewFindings`, `ClientPackage`, `SavedInspections`, `Schedule`, `ChooseRules`, `InspectionSettings`, `ProjectSettings`) | `Stack::open_inspection(InspectionPlace::Schedule)`; `Main` also leaves the place that shows |
 | open a project on the tab | `Stack::open_project(name, &INSPECTION)`, the one copy of that screen |
-| add the seeded repository and propose rules | `Stack::propose_rules` |
+| add the seeded repository and propose rules | `Stack::propose_rules`; its halves are `add_repository` and `press_propose_rules` (waits for nothing, for a proposal that fails), with `wait_for_propose_on` and `rules_are_proposed` |
 | press **Inspect code against selected rules** | `Stack::press_inspect` (waits for the figures), `press_inspect_button` (waits for nothing), `open_preflight` (from the empty page) and `inspect_is_on` |
 | start the inspection | `Stack::start_and_finish` (waits for the end) or `wait_for_start_on` with `press_start`; `support::PREFLIGHT_START` to read the button |
-| see the results | `Stack::open_review` (waits for the tree's rows), `open_review_even_empty` (a run that may find nothing), `wait_for_review_reporting`, `open_queue_tab` |
+| press the findings table's **Export CSV** | `Stack::mark_findings_export`, which tells it from the proposed rules' one, then a click on the mark |
+| see the results | `Stack::open_review` (waits for the tree's rows), `open_review_even_empty` (a run that may find nothing), `wait_for_review_reporting`, `open_queue_tab`; the first and the last also `_by_keyboard`, and `open_review_without_the_server` |
 
 `scripts/check-clickthrough-nav-seam.sh` fails when any other file under `crates/ui/tests` names one
 of those selectors or copies the `INSPECTION` screen, and says which helper to use. Its own test,
@@ -256,6 +257,11 @@ press it as `[data-control="queue-hdr-confirm-all"]:not([disabled])`. To make a 
 purpose, open the stack with `Stack::open_holding` (the review lanes) or `Stack::open_app_holding`
 (the whole app); `Stack::wait_for_store` waits until the server's own file holds what the screen
 already shows.
+
+**A server that goes away.** `Stack::server_away(true)` cuts the app off from the server until
+`server_away(false)`; the test's own reads of the store go on. `Stack::lose_answer("/decisions")`
+loses the answer of the next write to a path with that ending: the server does it and the app never
+hears of it. `clickthrough/queue_store.rs` uses both.
 
 **Pressing (#917).** A press is never blind. Before the pointer moves, and again once it is on the
 target (its arrival can re-draw the page), the page must hold still: the target's box, the point to
@@ -481,6 +487,36 @@ test, `crates/ui/tests/clickthrough_fix_tier.rs` (target `clickthrough_fix_tier`
   On Linux, point `CAMERATA_CHROME` at the Chrome binary first (`/usr/bin/google-chrome`); on a Mac
   the script finds Chrome in `/Applications`.
 
+- **The key hint keeps its height (#1550).** `clickthrough/key_hint_height.rs` takes the focus off the
+  Escalations queue and off the Engine Check card at six window widths and requires the key hint to
+  be as tall as it was. The Review tree's own case is `pane_holds_still`.
+
+- **Inspection ready: the steps that work today (#1193, epic #1190).** One file per step in
+  `crates/ui/tests/clickthrough/inspection_ready/`, each walked as the operator does in the whole
+  app, with the recorded judgments (no model is called), asserting the text, the counts and the
+  buttons the operator sees. Navigation they share lives in `clickthrough/support.rs` (see
+  "Reaching the inspection" above), `clickthrough/inspection_steps.rs` (`Stack::create_project`,
+  `inspect_with_limit` and `set_spend_limit`) and `clickthrough/site_detail.rs`
+  (`open_site_detail`), not copied into the tests. The export check needs Typst on the path, as the
+  other export tests do (`scripts/ci-install-typst.sh`).
+
+  | Step | Test | What it proves |
+  |---|---|---|
+  | A2 | `create_project` | A new project is made from the Projects home, opens on the brownfield inspection, with client engagement on and its blank client name said to be required before export. |
+  | A5 | `settings` | Every inspection setting (models, where it runs, client engagement, exclusions, client name, checks, run mode, spend limit) saves, says so (the "Client name saved." toast), and is still there after a reload. No field promises a later story. |
+  | A6 | `preflight` | The estimate shows before Start; the pre-flight shows its figures and the Spend limit line, and every refusal (a limit under the projection, no limit on a client inspection, an exclusion that matches no file) shows before Start with Start switched off. |
+  | A6 | `suggested_limit` | The spend limit the pre-flight suggests is one it accepts: typed into the Spend limit field, it shows no refusal and leaves Start on (#1202). |
+  | A7 (part) | `stop_resume` | A run stopped by its spend limit shows what was left; Run what remains pressed at once shows the plan, with its limit field and Confirm, and never says the run is being worked on. A crash is #1188. |
+  | A8 (part) | `triage` | After a real inspection: keep, ignore, tech debt, false positive and merge a duplicate each show on the site's detail, move the strip's counts by exactly one, and are on file with their reason; the palette filter narrows its lines and writes nothing. |
+  | A9 (part) | `export` | The nav meter, Actual cost and Spent are the same dollars once the meter has heard of every call; the gate says how many rows it holds; the export package is saved at the path the operator chose, as a zip with the workbook and the data, listing the findings. |
+  | A9 (part) | `export_after_run` | Every row the gate holds after a run can be decided in the tree so the export clears. A held row at a shared place opens the place question, which names the held rule and commits with a typed reason, and Held falls by one each time. |
+  | A8 and A9 (support) | `detail_settle` | The press on a decision waits for the page to have followed the cursor to its row: the tree scrolls the focused row into view after the pane is drawn, which on a slow machine moved the pane under the pointer. The test runs that scroll 1.5 seconds late and checks `Stack::open_site_detail` does not return before it. |
+  | A8 (#1550) | `pane_holds_still` | The key hint under the tree is as tall once a press on the pane takes the focus away as it was while the tree held it, so the sticky pane does not slide under the press. Every other test here opens its row with `Stack::open_site_detail`, which takes the focus off the tree first. |
+
+  ```bash
+  scripts/clickthrough.sh inspection_ready::
+  ```
+
 **Nothing is left running.** Every process a stack starts (the server when it is a process, the
 liveview build) is killed by the stack's drop, which also runs on a panic, and its browser context
 is disposed of. The run's scratch folder holds Chrome's profile, the kept seeds and every test's
@@ -502,6 +538,23 @@ gate's screenshot Chromes (`scripts/visual-check.sh`, one per worker for its who
 by the same watchdog (`crates/ui/tests/common/watchdog.rs`). Each of their screenshots runs in a
 browser context of its own, disposed of after it even when the shot fails, so no page sees the
 storage, history or cache an earlier one left (`crates/ui/tests/visual/capture.rs`).
+
+**Killing the app and opening it again (#1188).** `Stack::open_app_process(seed)` serves the whole
+app from a server that is a process of its own: the test binary started again
+(`clickthrough/app_process.rs`), because the recorded judgments exist only in a test build. The
+binary defines a `#[test]` named `serve_the_app_as_a_process` that calls `app_process::serve_if_asked()`
+(run on its own it checks the harness piece). The test's hand on that server is
+`stack.app_process()`: `hold_after(n)` lets `n` finder pieces send and holds the rest until
+`open_gate()`, `piece_runs()` counts the pieces sent, `fail_next_propose(status)` forces one failed
+Propose rules. `Stack::crash()` sends the server SIGKILL (no destructor runs) and `Stack::close()`
+lets it exit on its own; both end the page, the liveview build and the proxy too, and return a
+`Crashed`, which keeps the data and state folders. Read what the end left under
+`<state>/camerata/runs/<id>/` (`run.json`, `lock.json`, `checkpoints/`) before opening the app
+again. `Crashed::reopen()` starts a new server process, liveview build and Chrome over the same
+folders, with no seed or setup run again, and saves the made-up Anthropic key once more, because a
+server under the no-keychain switch keeps credentials in memory and a real app's keychain keeps them
+across a restart. The harness lock is held between the two, so no other test runs in between.
+`crates/ui/tests/clickthrough_crash_resume.rs` is the worked example.
 
 **A visual page is hidden until it is ready, then drawn once (#1145).** `queue/30k @1440` once failed
 the gate with no change to it: about 300 pixels at the edges of rounded boxes differed by a few

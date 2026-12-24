@@ -1,5 +1,5 @@
 id = "SUPABASE-FUNC-SEARCH-PATH-1"
-version = 9
+version = 10
 title = "A SECURITY DEFINER function has a fixed search_path"
 domain = "supabase:database-functions"
 # General Postgres, not just Supabase: a SECURITY DEFINER function without a pinned search_path is
@@ -33,7 +33,7 @@ candidates = { locator = "sql_routines" }
 min_severity = "medium"
 default = true
 verification = "grounded"
-qualifies = "Applies to functions and procedures declared SECURITY DEFINER, in any PostgreSQL database. The fault is one with no fixed `search_path` at the end of the migrations. Not a fault: an empty path, a list of trusted schemas such as `public`, with or without `pg_temp`, a path set later with `ALTER FUNCTION` and a function without SECURITY DEFINER. Whether a function needs SECURITY DEFINER at all isn't judged here. A `CREATE OR REPLACE` without the setting removes it again, so the last statement counts."
+qualifies = "Applies to functions and procedures declared SECURITY DEFINER, in any PostgreSQL database. The fault is one with no fixed `search_path` at the end of the migrations. Not a fault: an empty path, a list of trusted schemas such as `public`, with or without `pg_temp` unless untrusted callers have an SQL session, a path set later with `ALTER FUNCTION` and a function without SECURITY DEFINER. Whether a function needs SECURITY DEFINER at all isn't judged here. A `CREATE OR REPLACE` without the setting removes it again, so the last statement counts."
 
 [[sources]]
 url = "https://www.postgresql.org/docs/current/sql-createfunction.html#SQL-CREATEFUNCTION-SECURITY"
@@ -68,7 +68,7 @@ why = "A SECURITY DEFINER function runs with its owner's rights. When it has no 
 [[option]]
 id = "require-search-path-on-definer-functions"
 label = "SECURITY DEFINER functions run with a fixed search_path"
-directive = "The fault is a SECURITY DEFINER function with no fixed `search_path`. It runs with its owner's rights but finds tables and functions through the caller's path, so someone who can create an object in a schema on that path can have it used instead of the real one. These are correct and not a fault: `SET search_path = ''`; a list of trusted schemas such as `SET search_path = public`, with or without `pg_temp` at the end; a path that a later migration sets with `ALTER FUNCTION ... SET search_path`; a function without SECURITY DEFINER; a function that a later migration drops or replaces with a fixed one. The state at the end of the migrations counts, and a later `CREATE OR REPLACE FUNCTION` without the setting removes it again. PostgreSQL advises to put `pg_temp` last, which matters where untrusted people have an SQL session of their own; leaving it out isn't reported. Whether the function needs SECURITY DEFINER at all isn't judged by this convention."
+directive = "The fault is a SECURITY DEFINER function with no fixed `search_path`. It runs with its owner's rights but finds tables and functions through the caller's path, so someone who can create an object in a schema on that path can have it used instead of the real one. These are correct and not a fault: `SET search_path = ''`; a list of trusted schemas such as `SET search_path = public`, with or without `pg_temp` at the end, except in the case below; a path that a later migration sets with `ALTER FUNCTION ... SET search_path`; a function without SECURITY DEFINER; a function that a later migration drops or replaces with a fixed one. The state at the end of the migrations counts, and a later `CREATE OR REPLACE FUNCTION` without the setting removes it again. Without `pg_temp` in the path, PostgreSQL looks for tables and types in the temporary schema first. Leaving it out is a fault only when the function names a table or type without its schema and the code shows that untrusted callers have an SQL session in which they can create temporary tables. Where they reach the database only through an API, as on Supabase, it isn't reported. Whether the function needs SECURITY DEFINER at all isn't judged by this convention."
 remediation = """
 For a function that is in use, the smallest change is a new migration with `alter function
 <function-name>(<argument-types>) set search_path = public, extensions, pg_temp;`. List the schemas

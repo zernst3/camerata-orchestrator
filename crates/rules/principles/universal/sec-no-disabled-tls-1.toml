@@ -1,5 +1,5 @@
 id = "SEC-NO-DISABLED-TLS-1"
-version = 5
+version = 6
 title = "TLS certificate verification is not turned off in code that can run in production"
 domain = "universal"
 layer = "universal"
@@ -44,7 +44,7 @@ why = "A connection without certificate verification is encrypted, but to whoeve
 [[option]]
 id = "never-in-production"
 label = "Certificate verification stays on wherever the code can run in production"
-directive = "Code that can run in production checks the certificate of the server it connects to. The fault is a client that accepts any certificate there: `verify=False` or `ssl.CERT_NONE` in Python, `rejectUnauthorized: false` or `NODE_TLS_REJECT_UNAUTHORIZED=0` in Node.js, the same kind of switch in another library or a callback that approves every certificate. It counts for database, mail and queue connections as well as for HTTPS requests. Anyone on the network path can then read and change the traffic, passwords included and nobody notices. These are correct and not a fault: verification that is off only in development or in tests and on in production (`rejectUnauthorized: process.env.NODE_ENV === 'production'`); a connection to the developer's own machine; a certificate or certificate authority named in the code (`ca`, `verify='/path/ca.pem'`, `NODE_EXTRA_CA_CERTS`); code that switches the default check off and does its own check of the certificate, for example against a pinned one; a tool that only reads a certificate to show it or to watch its expiry date; `rejectUnauthorized: false` on a server that asks clients for a certificate, which concerns the clients; a database connection string with `sslmode=require`, which many providers hand out. Test code and local scripts are not reported. When the code doesn't show whether it can run in production or what a custom check accepts, the answer is \"not determined\"."
+directive = "Code that can run in production checks the certificate of the server it connects to. The fault is a client that accepts any certificate there: `verify=False` or `ssl.CERT_NONE` in Python, `rejectUnauthorized: false` or `NODE_TLS_REJECT_UNAUTHORIZED=0` in Node.js, the same kind of switch in another library or a callback that approves every certificate. It counts for database, mail and queue connections as well as for HTTPS requests. Anyone on the network path can then read and change the traffic, passwords included and nobody notices. That is high when the connection carries passwords or private data, otherwise medium. These are correct and not a fault: verification that is off only in development or in tests and on in production (`rejectUnauthorized: process.env.NODE_ENV === 'production'`); a connection to the developer's own machine; a certificate or certificate authority named in the code (`ca`, `verify='/path/ca.pem'`, `NODE_EXTRA_CA_CERTS`); code that switches the default check off and does its own check of the certificate, for example against a pinned one; a tool that only reads a certificate to show it or to watch its expiry date; `rejectUnauthorized: false` on a server that asks clients for a certificate, which concerns the clients; a PostgreSQL connection with `sslmode=verify-full` or `sslmode=verify-ca`, and in node-postgres 8 also with `sslmode=require` unless `uselibpqcompat=true` is set. In PostgreSQL's own client library and the drivers that follow it, such as psycopg and asyncpg, and in node-postgres with that setting, `sslmode=require` encrypts without checking the certificate unless a root certificate file is set (`sslrootcert`). That is a fault too, but medium, because many providers hand it out, and the fix is `verify-full` with the provider's certificate. For another driver or version the answer is \"not determined\". Test code and local scripts are not reported. When the code doesn't show whether it can run in production or what a custom check accepts, the answer is \"not determined\"."
 remediation = """
 Don't just delete the setting: if the other server uses a certificate from its own authority, the
 connection fails and your app with it. First find out who signed that server's certificate. If it is
@@ -52,13 +52,14 @@ a public authority, the setting isn't needed. If it is the provider's own, as wi
 databases, download the authority's certificate from the provider. It is public and may be stored in
 the repository.
 Then name that certificate and keep verification on: `ssl: { ca: ... }` in Node.js,
-`verify='/path/ca.pem'` in Python requests or the variable NODE_EXTRA_CA_CERTS, set before the
+`verify='/path/ca.pem'` in Python requests, `sslmode=verify-full&sslrootcert=/path/ca.pem` in a
+PostgreSQL connection string or the variable NODE_EXTRA_CA_CERTS, set before the
 process starts. With node-postgres, take `sslmode` and similar settings out of the connection
 string, because they replace the `ssl` object. Remove NODE_TLS_REJECT_UNAUTHORIZED from every
 production setting only after each connection it covered has its certificate.
 Try it in a test environment that connects to the same kind of server, then release it, watch the
 connection errors and keep the previous release ready. Verify that the normal connection works and
-that a connection to a test server with a self-made certificate is refused.
+that a connection to a test server with a certificate from an authority you don't trust is refused.
 """
 effort = "medium"
 finding_headline = "Your `<path>` file disables TLS certificate verification."

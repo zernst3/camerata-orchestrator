@@ -1,5 +1,5 @@
 id = "ARCH-NO-BLOCKING-IN-ASYNC-1"
-version = 3
+version = 4
 title = "Work done while a request is served does not stop an async server from serving others"
 domain = "api-layer"
 layer = "universal"
@@ -35,8 +35,8 @@ url = "https://projectreactor.io/docs/core/release/reference/faq.html"
 title = "Reactor reference FAQ: a synchronous blocking call is run on a scheduler made for blocking work"
 
 [[sources]]
-url = "https://docs.ruby-lang.org/en/3.4/Fiber/Scheduler.html"
-title = "Ruby documentation: Fiber::Scheduler: waiting on input and output gives way to other fibers, work that does not wait cannot be interrupted"
+url = "https://docs.ruby-lang.org/en/4.0/Fiber/Scheduler.html"
+title = "Ruby documentation: Fiber::Scheduler: waiting on input and output gives way to other fibers, and timeout_after cannot interrupt a block that invokes no non-blocking operations"
 
 [[sources]]
 url = "https://cwe.mitre.org/data/definitions/1322.html"
@@ -63,22 +63,23 @@ why = "An async server serves many requests with very few threads. While one of 
 [[option]]
 id = "request-code-never-holds-a-shared-thread"
 label = "Code that serves a request never holds up the thread, or a lock, that the other requests need"
-directive = "In a server that handles many requests on one thread or on a few threads that must not wait, code that runs while a request is served does not hold such a thread for a noticeable time. The fault is one of these in a request handler or in code that a handler calls. In JavaScript and TypeScript: a synchronous file or process call (readFileSync, writeFileSync, execSync, spawnSync), synchronous compression (gzipSync), synchronous password hashing or key generation (pbkdf2Sync, scryptSync, generateKeyPairSync, bcrypt's hashSync and compareSync) or a long loop, a hash or a JSON conversion over data that grows with use and has no limit. In C#: a wait on a task that may not be finished with .Result, .Wait() or GetAwaiter().GetResult(). In Rust: a blocking call or heavy computation directly inside an async function, without spawn_blocking or block_in_place. In Java reactive code (WebFlux, Reactor or an event loop): a blocking call or block() on a thread that must not wait, with no scheduler made for blocking work. In Ruby served by an async server such as Falcon: long computation or a library call that waits without giving way to other requests. In each of these languages and in Python: one lock that all requests share and that is held while the code waits for something slow, such as `mutex.runExclusive(async () => { await fetch(url) })` or `async with lock:` around an outside call, a long query or a `sleep`. The requests then go through one after the other, and one call that hangs stops them all. These are correct and not a fault: crypto calls that take microseconds on a small input, which in Node.js are written without await (`randomUUID`, `timingSafeEqual`, `randomBytes(32)`, `createHash` or `createHmac` over a token or a webhook body); JSON.parse of an ordinary request body; a check such as existsSync, or a small local file read once and then kept; start-up code and code that runs once when a module is loaded; command line tools, scripts, build steps, tests and code that runs in the browser; a separate worker process that serves no requests; servers that give each request its own thread (a servlet container with Spring MVC, Puma or Unicorn); functions on a platform that gives each request its own instance; Go code (its runtime moves other work to other threads) and Python code apart from such a lock (PYTHON-NO-BLOCKING-IO-ASYNC-1 covers the rest); reading .Result of a task that was already awaited and a lock that is held for a moment with no waiting inside it; a lock for each record, user or key; a lock under which one request renews or fetches something that all of them then use, such as a token or a cache entry, so that they don't all fetch it; a semaphore that lets several through to protect an outside service; a lock around something that can do only one thing at a time, such as a local model, a device or a file that is being written; a lock in a scheduled job or a script. Where one of these rules is in your list, it alone reports its place: RUST-TOKIO-NO-BLOCKING-IN-ASYNC-1, and CSHARP-ASPNETCORE-ASYNC-ACTIONS-1 for controller actions and endpoint handlers. Slow work whose result the user does not need in the answer is reported by ARCH-SLOW-WORK-OUT-OF-REQUEST-1 alone. When the code does not show how the server runs the code, how large the data can be or what a lock covers, the answer is \"not determined\" and no fault is asserted."
+directive = "In a server that handles many requests on one thread or on a few threads that must not wait, code that runs while a request is served does not hold such a thread for a noticeable time. The fault is one of these in a request handler or in code that a handler calls. In JavaScript and TypeScript: a synchronous file or process call (readFileSync, writeFileSync, execSync, spawnSync), synchronous compression (gzipSync), synchronous password hashing or key generation (pbkdf2Sync, scryptSync, generateKeyPairSync, bcrypt's hashSync and compareSync) or a long loop, a hash or a JSON conversion over data that grows with use and has no limit. In C#: a wait on a task that may not be finished with .Result, .Wait() or GetAwaiter().GetResult(). In Rust: a blocking call or heavy computation directly inside an async function, without spawn_blocking or block_in_place. In Java reactive code (WebFlux, Reactor or an event loop): a blocking call or block() on a thread that must not wait, with no scheduler made for blocking work. In Ruby served by an async server such as Falcon: long computation or a library call that waits without giving way to other requests. In each of these languages and in Python: one lock that all requests share and that is held while the code waits for something slow, such as `mutex.runExclusive(async () => { await fetch(url) })` or `async with lock:` around an outside call, a long query or a `sleep`. The requests then go through one after the other, and one call that hangs stops them all. These are correct and not a fault: crypto calls that take microseconds on a small input, which in Node.js are written without await (`randomUUID`, `timingSafeEqual`, `randomBytes(32)`, `createHash` or `createHmac` over a token or a webhook body); JSON.parse of an ordinary request body; a check such as existsSync, or a small local file read once and then kept; start-up code and code that runs once when a module is loaded; command line tools, scripts, build steps, tests and code that runs in the browser; a separate worker process that serves no requests; servers that give each request its own thread (a servlet container with Spring MVC, Puma or Unicorn); functions on a platform that gives each request its own instance; Go code (its runtime moves other work to other threads) and Python code apart from such a lock (PYTHON-NO-BLOCKING-IO-ASYNC-1 covers the rest); reading .Result of a task that was already awaited and a lock that is held for a moment with no waiting inside it; a lock for each record, user or key; a lock under which one request renews or fetches something that all of them then use, such as a token or a cache entry, so that they don't all fetch it; a semaphore that lets several through to protect an outside service; a lock around something that can do only one thing at a time, such as a local model, a device or a file that is being written; a lock in a scheduled job or a script. Where one of these rules is in your list, it alone reports its place: RUST-TOKIO-NO-BLOCKING-IN-ASYNC-1, and CSHARP-ASPNETCORE-ASYNC-ACTIONS-1 for controller actions and endpoint handlers. Slow work whose result the user does not need in the answer is reported by ARCH-SLOW-WORK-OUT-OF-REQUEST-1 alone where that rule is in your list. When the code does not show how the server runs the code, how large the data can be or what a lock covers, the answer is \"not determined\" and no fault is asserted."
 remediation = """
 At <path> use the asynchronous form of the call: fs/promises for files, execFile with a list of
 arguments for programs (exec starts a shell, so text from a request must never reach it), the
 callback or promise form of scrypt, pbkdf2 and bcrypt, await instead of .Result or .Wait() in C#,
-spawn_blocking for blocking work in Rust, subscribeOn with Schedulers.boundedElastic in Reactor. Every
-caller must then await the result, up to the handler. This matters most for a password check:
+spawn_blocking for blocking work in Rust, subscribeOn with Schedulers.boundedElastic in Reactor.
+Every caller must then await the result, up to the handler. This matters most for a password check:
 `if (compare(password, hash))` without await is always true, because a promise counts as true, and
-lets everyone in. Search for all callers and let the type check or the lint rule for floating promises
-confirm it. Existing password hashes stay valid, so keep the algorithm and its settings. Move long
-computation to a worker thread, a separate process or a job queue, and limit the size of the input. For a lock that all requests share, make the slow
-call before or after the locked part and hold the lock only while the shared value is read or changed. Look
-inside it whether the value is still what you expect, because another request may have changed it meanwhile.
-Where the call has to stay inside, use one lock for each record or user, and give the call a time limit.
-Verify in a test environment that a wrong password is still refused, and that a second request is
-answered at once while the first is inside this code.
+lets everyone in. Search for all callers and let the type check or the lint rule for floating
+promises confirm it. Existing password hashes stay valid, so keep the algorithm and its settings.
+Move long computation to a worker thread, a separate process or a job queue, and limit the size of
+the input. For a lock that all requests share, make the slow call before or after the locked part
+and hold the lock only while the shared value is read or changed. Look inside it whether the value
+is still what you expect, because another request may have changed it meanwhile. Where the call has
+to stay inside, use one lock for each record or user, and give the call a time limit. Verify in a
+test environment that a wrong password is still refused, and that a second request is answered at
+once while the first is inside this code.
 """
 effort = "medium"
 why = "The server keeps serving other requests while one request waits or computes."
@@ -93,16 +94,17 @@ remediation = """
 At <path> use the asynchronous form of the call: fs/promises for files, execFile with a list of
 arguments for programs (exec starts a shell, so text from a request must never reach it), the
 callback or promise form of scrypt, pbkdf2 and bcrypt, await instead of .Result or .Wait() in C#,
-spawn_blocking for blocking work in Rust, subscribeOn with Schedulers.boundedElastic in Reactor. Every
-caller must then await the result, up to the handler. This matters most for a password check:
+spawn_blocking for blocking work in Rust, subscribeOn with Schedulers.boundedElastic in Reactor.
+Every caller must then await the result, up to the handler. This matters most for a password check:
 `if (compare(password, hash))` without await is always true, because a promise counts as true, and
-lets everyone in. Search for all callers and let the type check or the lint rule for floating promises
-confirm it. Existing password hashes stay valid, so keep the algorithm and its settings. Move long
-computation to a worker thread, a separate process or a job queue, and limit the size of the input. For a lock that all requests share, make the slow
-call before or after the locked part and hold the lock only while the shared value is read or changed. Look
-inside it whether the value is still what you expect, because another request may have changed it meanwhile.
-Where the call has to stay inside, use one lock for each record or user, and give the call a time limit.
-Verify in a test environment that a wrong password is still refused, and that a second request is
-answered at once while the first is inside this code.
+lets everyone in. Search for all callers and let the type check or the lint rule for floating
+promises confirm it. Existing password hashes stay valid, so keep the algorithm and its settings.
+Move long computation to a worker thread, a separate process or a job queue, and limit the size of
+the input. For a lock that all requests share, make the slow call before or after the locked part
+and hold the lock only while the shared value is read or changed. Look inside it whether the value
+is still what you expect, because another request may have changed it meanwhile. Where the call has
+to stay inside, use one lock for each record or user, and give the call a time limit. Verify in a
+test environment that a wrong password is still refused, and that a second request is answered at
+once while the first is inside this code.
 """
 effort = "medium"

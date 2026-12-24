@@ -186,6 +186,16 @@ on its address use different data folders** (or **state folders**, or **This app
 come from different builds**) names both sides. Quit the other server, or start the app on its
 own address and folders with the command above.
 
+**What the app does when its address is not free.** A line at the bottom of the window says what is
+going on:
+
+- **Another program uses the address.** The line names it. The app never stops another program: quit
+  it, then open Camerata again, or start the app on another address with `CAMERATA_SERVER_ADDR`.
+- **A Camerata server is there and does not answer.** It may be busy with an inspection, so the app
+  waits. It stops that server by itself only when it was silent and did nothing for a whole minute.
+- **Another Camerata server uses the same data folder** on another address. A data folder has one
+  server at a time. Quit the other one, then open Camerata again.
+
 ### Backend: CLI vs API (per project)
 
 Every project-scoped AI call, including the brownfield scan, the alternative-recommendation pass,
@@ -523,12 +533,39 @@ architectural problems, and more), so the operator starts governed development f
 Onboarding state **auto-saves** continuously, so the operator can quit and reopen without re-scanning (a
 fresh scan starts a new session; a crash mid-scan just re-runs the scan).
 
-1. **Point at the repo(s)**: **browse to each repo's local folder.** Onboarding is **local-first**:
-   it reads the code on disk, so a repo must already be cloned locally. Camerata derives the
+1. **Point at the repo(s)**: **browse to each repo's local folder, or clone it from its GitHub
+   address.** Onboarding is **local-first**: it reads the code on disk, so a repo must be on this
+   machine before it is read. Camerata derives the
    `owner/repo` from the folder's git origin (used later only for push / PR) and **records the local
    path**, which makes it a workspace repo immediately, "add a repo to onboard" and "add a repo to
-   the workspace" are the same act. **No GitHub connection is needed to onboard**; a token is only
-   used later, to push the governance branch and open a PR.
+   the workspace" are the same act. **No GitHub connection is needed to onboard a folder**; a token is only
+   used later, to push the governance branch and open a PR (and to clone a private repository by its
+   address, below).
+
+   **Add a repository by its GitHub address.** Under the folder picker, type the repository's https
+   address (`https://github.com/acme/widgets`, with or without `.git`) and press **Clone from GitHub**.
+   Camerata clones it in the app (no `git` program is needed), into the workspace folder as
+   `<workspace folder>/acme/widgets`, and lists it like a repository picked by folder. A line under the
+   field says what it is doing (Contacting GitHub, Downloading the repository, Unpacking, Writing the
+   files, Finishing) and a message names the folder when it is done.
+
+   - **A private repository needs the GitHub token saved in Settings first** (the GitHub Token row).
+     Camerata uses it only for this clone, holds it in memory while the clone runs and never writes it
+     into the clone, a message or a log. Without it a public repository still clones.
+   - **No workspace folder yet?** Camerata does not open an empty folder picker. It says no workspace
+     folder is set and offers one, `<your home folder>/Camerata/repos` by default. **Use this folder**
+     saves it as the workspace folder and starts the clone; **Choose another folder…** opens the picker
+     instead. Nothing is made or saved until you accept.
+   - **A clone that fails leaves nothing of itself behind**, and each failure says what to do. The
+     workspace folder you accepted stays, so when the reason is fixed press **Clone from GitHub** again:
+     a wrong address ("Only https addresses can be added…", or a repository on another host, or an
+     address that does not name one repository); no token saved for a private repository ("no GitHub
+     token is saved…"); a token GitHub did not accept ("Replace it in
+     Settings"); both come with a **Go to the GitHub Token** button that opens Settings with that row in view and its field focused; a repository that is not there or that the saved token cannot see; a destination
+     folder that already exists (it is never changed or replaced; "nothing was changed"); the network
+     failing ("The connection to GitHub failed…"); and a repository with no commits.
+   - An address with a user name or a password in it is refused without repeating it. Remove that part
+     and save the token in Settings instead.
 
    **Pick the repository's own folder.** A folder inside a repository (say `src/api` inside a clone of
    `acme/widgets`) is refused, because a repository's history, branches and commits belong to its root.
@@ -589,6 +626,20 @@ fresh scan starts a new session; a crash mid-scan just re-runs the scan).
    manifests, **IaC** (Terraform, Terragrunt, Bicep, Pulumi, CloudFormation) and **CI/CD** (GitHub
    Actions, GitLab CI, CircleCI, Azure Pipelines, Travis, Bitbucket, Drone, Jenkins). It proposes a
    starter ruleset **per repo**.
+
+   **A failed Propose rules says why and offers Retry.** When Propose rules cannot finish, a red
+   notice appears under the button with one plain sentence for the cause and a **Retry** button. The
+   causes are: no model key ("Add an Anthropic key in Settings, then press Retry"), the model
+   refused the request, the service could not be reached, the attempt took too long and no
+   repository could be read (the sentence names it and says to check that its folder is still
+   there). A failure Camerata cannot place still shows a sentence with what it saw, and Retry. The
+   rules you had chosen before the failure stay chosen: a failed attempt changes nothing on the
+   screen or in the saved draft, and **Retry** proposes again without clearing your choices. The
+   same notice shows when you press **Run what remains** on a saved inspection and its report cannot
+   be fetched, so a refusal is never silent there either. When you ask for several repositories and
+   some cannot be read, the rules still appear for the others and an amber note under the button
+   names each repository that was left out and why; fix its folder and press **Propose rules** again
+   to include it.
 
    **AI app.** A repo that builds on a model API (an AI library in a dependency file, a Deno
    import of a model SDK such as `npm:openai` or a string in the code naming a model provider's
@@ -1538,9 +1589,9 @@ fresh scan starts a new session; a crash mid-scan just re-runs the scan).
    not record reads "not recorded". It holds counts and timings only, never code, paths or findings,
    and it is never part of the client package.
 
-   **Stop button and stall warning during the scan.** A **Stop** button is always visible while the
-   scan is running; the operator does not have to wait for a stall to stop it. Clicking Stop ends the scan in a
-   **Cancelled** state. Separately, if the scan makes no progress for approximately 2 minutes, an
+   **Stop button and stall warning during the inspection.** A **■ Stop inspection** button is always
+   visible while the inspection is running; the operator does not have to wait for a stall to stop
+   it. Clicking it ends the inspection in a **Cancelled** state, with **Run what remains** offered. Separately, if the scan makes no progress for approximately 2 minutes, an
    amber warning that the scan has made no progress and may be stalled appears above the progress indicator. The warning
    is informational; the scan continues until the operator clicks Stop or it finishes normally.
    Progress is any model call that starts or comes back, a model writing its answer (each part of
@@ -1701,13 +1752,11 @@ shows the groups the engine made, with no summaries or stage 2 columns."
 can show any of them, not only the latest. An earlier one opens with a banner: "This is an earlier
 inspection. It is read only." and an **Open latest** button. It shows that inspection's own places,
 with the decisions and edits in force now. Nothing on it can be changed: a decision, an edit, an
-Engine Check verdict, a settings change or a product export is refused with the same sentence, and
+Engine Check verdict or a settings change is refused with the same sentence, and
 nothing is recorded. The export panel under the lanes acts on the inspection on screen, never on
-the latest: its export gate is the earlier inspection's, **Export product** is refused with the
-read only sentence and no package is recorded, and **Download triage log** saves the earlier
-inspection's own log. Its audit report (the PDF on its own) is refused: "A client report is built
-from the latest inspection only: this earlier inspection's report would carry today's decisions,
-not what was delivered then." Its deep report cannot be shown either, because only the latest
+the latest: its export gate is the earlier inspection's, **Export product** builds that inspection's
+package again with the decisions it had then ("Opening an earlier inspection") and **Download triage
+log** saves its own log. Its deep report cannot be shown, because only the latest
 inspection's deep report is kept. The rewrite advisory, too, is the earlier inspection's own.
 **Open latest** shows the latest inspection, where review and export go on as usual. An inspection
 id the project does not hold is refused with "This project has no inspection <id>." and nothing
@@ -1928,7 +1977,7 @@ reason."). Commit with **Commit →** or Enter, cancel with **Cancel** or Esc. W
   package agrees with the screen: a rule ruled out by name, a False positive or an Ignored, carries
   nothing in `json/inspection.json`, and the promoted row stands for the place on the workbook's All
   problems sheet.
-- **Rows you already decided yourself** are never changed by a group or Fix decision, whatever their severity. The prompt says "N rows kept their own decision", and after the decision the app offers **Apply to them too** for the ones it may change: a row you decided on the row itself that is still decided that way (not merged, not held again, not decided again since). Only that button changes them; each row's earlier decision stays in the record. When none of them can be changed any more (you decided them again, merged them or they were held since), it says "Nothing was applied" instead of a count. A critical or unsure row stays out of a rule, an area or a place decision for good, and a critical or unsure outlier stays out of a Fix decision, so they already hold your decision and no offer is made for them. **Keep their own** dismisses the offer.
+- **Rows you already decided yourself** are never changed by a group or Fix decision, whatever their severity. The prompt says "N rows kept their own decision", and after the decision the app offers **Apply to them too** for the ones it may change: a row you decided on the row itself that is still decided that way (not merged, not held again, not decided again since). Only that button changes them; each row's earlier decision stays in the record. When none of them can be changed any more (you decided them again, merged them or they were held since), it says "Nothing was applied" instead of a count. The tree counts only the rows the current holds still leave open, so a row held since (an Engine Check No, for example) drops out of the count. A row you decided only by a severity edit has no earlier decision record: the prompt says it is left as it is and no **Apply to them too** is offered for it. A critical or unsure row stays out of a rule, an area or a place decision for good, and a critical or unsure outlier stays out of a Fix decision, so they already hold your decision and no offer is made for them. **Keep their own** dismisses the offer.
 - **Rows carried by another row** are decided at their carrier.
 - A place that already holds this very decision is left as it is ("N already hold this decision and
   are left as they are").
@@ -2110,6 +2159,23 @@ Review** opens the group), and a rule split between options with no ruling (**Op
 review tree has that rule). Press **Held work by Fix** again to fold it. If the tree cannot be read, the
 panel says so instead of showing an old one. When the inspection did not run to completion, the panel
 says a client package cannot be built and lists each reason in its own words.
+
+**A client export checks the evidence again.** Before it writes a client file, the export checks every
+row against each repository's code at the inspected commit. A row whose cited file is not there, or
+whose quoted code is not near its line, is held and nothing is written: "the evidence re-check held N
+finding(s) for review: ... Decide each one, then export again". Only a decision made on that row by
+name after the hold was found releases it; an earlier one does not. A row you had already decided needs
+the decision again: in Review, press the same button on the row. In the Queue table, use **Move to
+Unresolved** first, then decide it; pressing the same answer there says so and records nothing. The export is also refused, with
+the reason, when the code cannot be read at that commit: the inspection recorded no commit, it read
+uncommitted changes, the repository has no folder on this machine or its folder is at another commit.
+A new file that git does not track and the inspection did not read is not an uncommitted change here.
+In an inspection saved by an older build that does not record which files the finder reviewed, every
+finding a model wrote is held and needs its own decision, so a new inspection can be quicker.
+Check out the inspected commit or inspect again, then export. An internal export is not checked again.
+An earlier inspection is checked at its own commit. The repository's folder may stand at a newer one,
+as long as it holds the earlier commit. A row held there refuses that export for good, because an
+earlier inspection cannot be decided any more; the holds of the latest inspection stay as they are.
 
 **Rows the engine threw out.** The engine drops some rows (for example a duplicate it folded away).
 They are in no package. They appear in the tree under a node labelled "Thrown out by the engine", and the detail says why.
@@ -2732,14 +2798,27 @@ limit of at least $318.20." Two buttons:
   up to the cent.
 - **Stop here.** "The run stays paused. It can be resumed later." with a **Back** button.
 
-**6. During the run.** "Camerata is auditing your code..." with a **■ Stop scan** button (it ends the
-scan as Cancelled). A job shows a progress bar and `done/total passes · N finding(s) so far` (with
+**6. During the run.** "Camerata is auditing your code..." with a **■ Stop inspection** button (it ends
+the inspection as Cancelled). A job shows a progress bar and `done/total passes · N finding(s) so far` (with
 `· M NOT RUN (spend limit)` when the limit stopped some). A multi-repo run lists the repos in scope,
 scanned one at a time. The **Deterministic scan** box shows per-tool progress. After about two
-minutes with no progress an amber warning reads "No progress for 2m ... scan may be stalled" with its
-own **■ Stop scan**; it is informational and the scan continues until stopped or finished. An **Agent
+minutes with no progress an amber warning reads "No progress for 2m ...: the inspection may be stalled" with
+its own **■ Stop inspection**; it is informational and the inspection continues until stopped or finished. An **Agent
 activity** drawer shows the AI's live prompt and output. The background animation (the Bombe) runs
 while the scan runs (the Bombe toggle is in Settings, §17).
+
+**6a. After a crash or a Stop: open the app again and Run what remains (#1188).** Every inspection is
+saved as it runs. If the app is killed, the machine loses power or the operator presses **■ Stop
+inspection**, the next time the app opens nothing is lost: open the project, press **Continue where
+you left off** on "Onboarding in progress" (the rules proposed before the stop come back as they were)
+and the Inspection screen offers "This inspection was interrupted" with **Run what remains** above
+them, even though the restored rules are open. Press it, read the plan and its estimate, press
+**Start: run only these parts**, and the inspection finishes on the parts that did not run. No finding
+is lost and none is counted twice: the findings are the ones an uninterrupted inspection of the same
+code gives. The offer is shown once: when the screen already holds an inspection's own results, the
+**Run what remains** in their **Incomplete** banner is the one to use. If proposing the rules again on
+the way back in fails (the service cannot be reached, a repository folder is gone), the screen says why
+in a red notice with a **Retry** and the inspection keeps running; **Retry** brings the results.
 
 **7. If a part fails: run to completion.** A client deliverable never carries a failed portion.
 Every inspection is saved part by part; failed or unrun parts are retried, not skipped. The rules:
@@ -3064,7 +3143,7 @@ Two tables:
 - **Project rules**: the rules the project has selected, in one table, **filterable by repo** (a repo
   single-select), with project-level rules shown too. Click a rule to switch its chosen option; remove
   a rule from a repo. Edits persist to the project's ruleset.
-- **All rules**: the full corpus (**496 rules across 22 domains** as of 2026-12-22: Rust,
+- **All rules**: the full corpus (**494 rules across 22 domains** as of 2026-12-23: Rust,
   Python, Go, JS/TS and its frameworks, Java/Spring, C#/ASP.NET, Ruby/Rails, SQL, fullstack, plus the
   always-on security floor, the agentic governance rules and the AI built into a client app), viewable even when unassigned. The rules of a language that is switched off (see "Languages with rules of their own") are left out, and a line above the table names those languages. Each row
   shows **which repos it's applied to**, with **"Add to repo"** (add a rule to any repo it's not yet
@@ -3107,7 +3186,7 @@ meant a client report could open its healthy list with a rule about how *Camerat
 agents, presented as a verified property of *their* codebase.
 
 Those rules now carry a flag (`inspectable = false`) that separates the two roles. **28 of the
-496 corpus rules are emit-only.** For the operator, that means:
+494 corpus rules are emit-only.** For the operator, that means:
 
 - They are still proposed, still selectable and still written verbatim into the repo's
   `AGENTS.md` / `CONVENTIONS.md`. As governance directives they are unchanged.
@@ -4917,6 +4996,30 @@ is sent again, so the cost is minutes and the findings are the ones an uninterru
 When several saved inspections are unfinished, the newest is offered and the others are listed
 below it. An inspection that is running right now is listed as running and is never offered.
 
+**Opening an earlier inspection.** Under the saved inspections panel, the Inspection page lists every
+inspection of the project, complete ones included, newest first, so any of them can be opened again
+after the app was closed and opened. The list says how many inspections there are ("3 inspections",
+or "1 of 3 inspections match" while a search or filter is on) and has a search box (it matches a
+repository, a state word or a date), a state filter, a repository filter and **Previous** and
+**Next** (20 to a page). Each row shows the date the inspection started, its state, its repositories
+and its count of major problems (a problem rated critical or high; a dash when it saved no
+findings). The states are **Complete**, **Stopped** (the spend limit or an outage ended it, or its
+process went away), **Failed** (a part failed or a repository could not be inspected) and **Running
+now**. An inspection that stopped before it saved any findings is listed too, with a line saying there
+is nothing to open, and its **Open** button is off.
+
+**Open** shows that inspection's findings in the review lanes. The newest one is the latest, the one
+the review shows by default. An earlier one is read only: "This is an earlier inspection. It is read
+only." No decision, edit or export setting changes on it, and **Open latest** goes to the newest.
+The export panel under it builds the package of that inspection again: its own findings, the rules
+it ran with (kept with it, never today's rules) and the decisions, edits and added findings it had
+when the next inspection replaced it. A ruling made after that is not in it. If the project has
+gained a repository since, the export of an earlier inspection says it covers fewer repositories
+than the project holds and writes nothing. **Back to saved inspections** returns to the list.
+
+Proposing rules again never removes an inspection from the list and never replaces the inspection
+the review and the exports use.
+
 A run is resumed in the place that started it. A run started from the app is resumed in the app;
 `camerata inspect --resume` refuses it and says so, and `--resume latest` skips it. A run started
 with `camerata inspect` is resumed with `camerata inspect --resume`; the app lists it with that
@@ -5966,7 +6069,8 @@ Rules that hold everywhere:
 - **Keys fire only while the region they belong to has the keyboard** (the tree, the queue, the detail
   pane, a card). Each region shows an indicator: "Keys: ..." when armed, "Keys are off. Click the tree
   (or Tab into it) to arm them." when not, and "Keys are off while you type. Enter commits, Esc
-  cancels." while a reason field is open.
+  cancels." while a reason field is open. The indicator keeps one height whatever it says, so nothing
+  below it or beside it moves when you press a button and the region loses the keyboard.
 - **While any text field has the keyboard, every key is text.** A letter typed in a reason box is
   never read as a decision.
 - **Keys that hold Ctrl, Alt or Cmd are left alone** (so Cmd-C copies), except the ones listed with
@@ -6081,6 +6185,8 @@ example and a diagram, is in the [key to the grouping words](GROUPING_KEY.md).
 - **Authority**: who produced a row and how much it counts. **Rule · enforced** (deterministic floor),
   **Preview · not enforced until wired** (a linter run at scan time), **AI · advisory** (model-found).
 - **Enforcement**: **Enforced**, **Preview**, **Baseline debt**, **Waived**, **Self-referential**.
+  The line above the results counts them: **enforced (new)**, **preview (not enforced yet)** when there
+  is any and **suppressed (debt/waived)**, which counts only baseline debt, waivers and self-references.
 - **Self-referential**: a row on Camerata's own rule text in a governance file; suppressed and not
   counted.
 
@@ -6108,7 +6214,7 @@ example and a diagram, is in the [key to the grouping words](GROUPING_KEY.md).
 - **Candidate** (**below the line**): wanted by the group reviewer but not reached by the budget.
 - **Needed me**: the reviewer's note on whether an escalated row needed a person.
 - **Outlier**: a place that does not share its group's cause (reason from a closed list). A group decision leaves it out unless you tick it, and a major or unsure outlier is always left out.
-- **Kept their own decision** ("N rows kept their own decision"): rows you decided on the row itself, whatever their severity. A group or Fix decision never changes them. The tree and the bar after a decision say how many, and **Apply to them too** is the one action that applies the group decision to them; each row's earlier decision stays in the record.
+- **Kept their own decision** ("N rows kept their own decision"): rows you decided on the row itself, whatever their severity, with a decision record of their own. A group or Fix decision never changes them. The tree and the bar after a decision say how many, and **Apply to them too** is the one action that applies the group decision to them; each row's earlier decision stays in the record. A row decided only by a severity edit has no record to replace, so it is left as it is and no apply is offered for it.
 - **New since decision**: a member the group decision did not cover.
 - **Stale**: a decision or edit that no longer applies because the code under it changed.
 - **Carried by** / **Also matches**: a rule that fires at a place where another row already stands;
@@ -6170,7 +6276,7 @@ example and a diagram, is in the [key to the grouping words](GROUPING_KEY.md).
 | Choose the agent finder | Review > Settings > **Finder** (§3b). |
 | Run Opus 5.5 as finder and group reviewer | §3b, "How to run a project with Opus 5.5". |
 | Change a stage's model | Review > Settings > **Stage models** (§3b), or Settings > **Helper-agent models** (§17). |
-| Stop a scan | **■ Stop scan** (§3c). |
+| Stop an inspection | **■ Stop inspection** (§3c). |
 | Limit what a scan can spend | **Spend limit (USD)** on the scan screen, or `--max-cost-usd` (§3c). |
 | Keep going after a cost pause | **Approve and continue**, then **Confirm and resume** (§3c). |
 | Finish a scan that failed or was interrupted | **Run what remains** (§3c, §11a). |
@@ -6233,18 +6339,21 @@ Each entry is a message or symptom the app can show, with its meaning and the ne
 | "Source for <repo> was deleted. Re-fetch source from the Workspace tab to rescan." | The client's source was deleted from this machine (§5a). | Re-fetch it, then rescan. |
 | "Paused" (a dash on screen) "link this project's repo before you can run it." or "...N repos still need a local clone before this project can run." | A repo has no local folder. | Use **Link repo** or clone it (§5). |
 | "Can't reach the engine" | The local server is not answering on its port. | Restart the app. |
+| "Proposing rules could not start: no model key is set..." / "The model refused the request..." / "...the service could not be reached..." / "...took too long and was stopped..." / "No repository could be read..." (a red notice under **Propose rules**) | Propose rules failed for the cause the sentence names (§3). Nothing you chose was changed. | Do what the sentence says (add a key in Settings, check the connection, check the repository folder), then press **Retry**. A failure marked "does not recognise" shows what Camerata saw; send that to support if Retry fails again. |
+| "These rules come from the repositories that could be read. Not read: ..." (an amber note under **Propose rules**) | Some of the repositories you asked for could not be read; the rules shown are for the others. | Fix the folder of each repository the note names, then press **Propose rules** again. |
 | An amber pulsing "rate-limiting" badge on the usage meter | The provider is throttling; the request retries. | Wait; it clears when a request succeeds. |
 
 ### During and after a run
 
 | Message or symptom | What it means | What to do |
 |---|---|---|
-| "No progress for 2m ... scan may be stalled" | No progress for about two minutes. Informational. | Wait, or press **■ Stop scan**. |
+| "No progress for 2m ...: the inspection may be stalled" | No progress for about two minutes. Informational. | Wait, or press **■ Stop inspection**. |
 | "Paused before going over the approved amount..." | The cost projection passed the spend limit (§3c). | **Approve and continue** then **Confirm and resume**; or **Stop here**. |
 | "Incomplete: N pass(es) or stage(s) did not run" | A part failed or the spend limit stopped it. | Read the list, then **Run what remains**. Do not give a client the result. |
 | "Cannot resume now: <why>" | The saved run no longer fits (the repo moved; a file changed; the models or rules differ; **another version of Camerata** made it; another process works on it), or the spend limit cannot count what it already spent (a stored reply recorded no cost and its model has no list price). **Start: run only these parts** stays on screen but is switched off; hovering over it or focusing it gives the same reason, and pressing it sends nothing. | Read the reason. For a different version, open the build the reason names, or use **Start again on this build** (§3c) to start a new run. When the spend limit cannot count the run, start the inspection again from the Inspection setup to run it under a limit. |
 | "This scan was not saved, so it cannot be resumed. Run it again." | The run was never saved. | Run it again. |
-| "This inspection was interrupted" / "did not finish" | The app closed or the run ended with parts left. | **Run what remains**. |
+| "This inspection was interrupted" / "did not finish" | The app closed or the run ended with parts left. | **Run what remains**; it is offered after a restart too, above the restored rules (§3c, 6a). |
+| "Proposing rules could not be completed ..." after **Run what remains** | The rules the results are drawn over could not be proposed again; the inspection keeps running. | Press **Retry** in the red notice. |
 | Exit code 4 / 6 / 130 / 143 / 129 / 3 (command line) | Spend limit / incomplete, resume it (a failed part or the AI service unreachable; the reason is in `run.json`) / stopped by the operator with Ctrl+C / stopped with SIGTERM / stopped by SIGHUP (the terminal was closed) / release gate refused (§11a). | See the table in §11a. |
 | "Pipeline bug: N rule(s) reached more than one kind surface in this scan" | A rule emitted two kinds, which it must never do. The counts are not trustworthy for it. | Report it; it is an upstream bug, not something to triage. |
 | "N unspecified" chip on the Queue tab | Rows reached the screen with no kind. | Report it (a gap in Camerata); the rows are in the Queue, never silently a defect. |
@@ -6256,11 +6365,18 @@ Each entry is a message or symptom the app can show, with its meaning and the ne
 | "No inspection to review. Run a scan or open a saved inspection." | There is nothing to review yet. | Run a scan. |
 | "This project has no completed inspection to review. Run an audit first." | The server refused the review read: the project has no completed inspection. | Run an audit first. |
 | "Loading the review" that does not end, or a red banner with **Retry** | The read failed or is slow. | Press **Retry**. |
+| "Your last decisions are not stored yet: the Camerata server does not answer..." | A decision was made after the server stopped answering. Camerata holds it and sends it again every few seconds, also while you are on another screen. | Keep the app open until the line leaves. |
+| "src/app.rs:12 was decided again elsewhere and is Confirmed now. Your earlier decision on it was not stored." | The decision had to wait and the row was decided in Review or in another window meanwhile. The newer decision stands. | Open the row and decide it again if you do not agree. |
+| "Reading the decisions made in Review" | The Queue reads your decisions again each time you come back from Review, so both show the same. | Wait a moment. |
 | "This inspection was not reviewed by the group reviewer..." | An old inspection with no stage 2. | Re-run the scan to get the summaries. |
 | "Reading your decisions" in place of the Queue | The screen has just opened and your earlier decisions are still being read. The Queue shows once they are. | Wait a moment. If they cannot be read, one of the next two messages says so. |
 | "Decisions not loaded: the decision store could not be reached... You are seeing your decisions as of the last time it could be..." | The server cannot be reached; changes are saved here and stored when it is reachable. **An export waits until they are.** | Wait for the server; the export button works again afterwards. |
 | "Decisions not loaded: ... so what you have decided on these findings is unknown. It is not shown as Unresolved." | Nothing earlier to show. | Retry once the server is reachable. |
 | "Export blocked: N held rows need a decision." | The release gate refuses held rows (a row a rule raises to critical at export counts) or group decisions with missing records. | Open **Held work by Fix** under the line and work it Fix by Fix: **Go to row** and decide the row, or **Open Fix** and decide its rule groups (§3a). |
+| "the evidence re-check held N finding(s) for review: ..." | The cited file or the quoted code of these rows is not in the code at the inspected commit. | Decide each row by name, then export again (§3a). |
+| "This finding was already ... when it was held, so the same answer records nothing and the hold stands..." | You gave a held row in the Queue table the answer it already had. | Press **Move to Unresolved**, then decide it again. |
+| "the export was refused because the evidence in the findings could not be re-checked against the inspected code: ..." | A repository's code could not be read at the inspected commit; the message names each one and why. | Check out that commit in the repository's folder, or inspect again, then export. For an earlier inspection ("does not hold the commit ... that the inspection read") the folder only has to hold that commit: fetch it, then export. |
+| "the re-check at export held this finding: ... It cannot be released: an earlier inspection cannot be decided any more. Export the latest inspection instead" | A row of the earlier inspection cites a file or quotes code that is not in the code at its commit. Nothing was written, and the latest inspection's holds are unchanged. | Export the latest inspection. |
 | "A reason is required to move 1 site to “X”." (the Escalations lane says "this place" or "1 site") / "A group decision needs a reason." / "A reason is required to ..." | Ignore, False positive, every batch decision and every correction need a reason. | Type one and commit. |
 | "Nothing to write: every site here is held, an outlier you did not tick, already recorded or kept its own decision." | The batch has nothing it may write. | Tick outliers or decide held rows by name. A row that kept its own decision changes only through **Apply to them too**, which is offered after a group decision that wrote something. |
 | "These rows were thrown out by the engine. Put one back from the Engine Check; a batch decision does not apply." | A batch on a thrown-out node. | Use the Engine Check. |
@@ -6298,6 +6414,8 @@ Each entry is a message or symptom the app can show, with its meaning and the ne
 | "The project's exclusion list now leaves out <file>, and the inspection named only N of the M files it left out, so the check cannot tell whether the inspection read it. If the exclusion list changed since the inspection, put it back as it was and try again. If it did not change, this inspection cannot be checked; a new inspection can be, and it costs model calls." | The inspection left out more files than it could name, so its record does not say whether it read the named file. The inspection saved the names of the files it left out, not the exclusion list itself, so the check cannot tell a changed list from an unchanged one. Nothing was written. | If the exclusion list changed since the inspection, put it back as it was (Settings, This project) and click **Check this inspection for key values** again. If it did not change, run a new inspection: it makes the record, and it costs model calls. |
 | "The project's exclusion list or CAMERATA_SCAN_EXCLUDE_DIRS now leaves out N files of build output, vendored code or lockfiles, and the inspection saved no count of such files, so the check cannot tell whether the inspection read them. If the exclusion list or CAMERATA_SCAN_EXCLUDE_DIRS changed since the inspection, put it back as it was and try again. If it did not change, this inspection cannot be checked; a new inspection can be, and it costs model calls." | The inspection was run without the deterministic pass (AI review only) or by an older build, so it saved no count of these files, and its model could still open them. The exclusion list or `CAMERATA_SCAN_EXCLUDE_DIRS` now leaves some out, so the check cannot show it reads everything the inspection could. Nothing was written. | If the exclusion list or `CAMERATA_SCAN_EXCLUDE_DIRS` changed since the inspection, put it back as it was (Settings, This project) and click **Check this inspection for key values** again. If it did not change, run a new inspection: it makes the record, and it costs model calls. |
 | "This inspection cannot be checked for key values: it saved no commit for <repo>, so Camerata cannot prove the code here is the code it read. A new inspection of <repo> is the only way to make the record, and it costs model calls." The same sentence with "it read <repo> with uncommitted changes" in place of "it saved no commit for <repo>". | The inspection read a folder with no commit, or read changes that were never committed. What it read cannot be read again, so nothing can show the code here is the code it read. This is the one case the free check cannot cover. | Run a new inspection of the repository. It makes the record, and it costs model calls. |
+| "This earlier inspection cannot be exported again: a <record> is dated \"<value>\", which is not a date, so what stood at the time is not known." | A stamp on the later inspection, a decision, an edit or an added finding cannot be read as a date, so the export cannot tell what was in force at that inspection. Nothing was written. | Repair the record's date, or start a new inspection; the export never guesses. |
+| "This earlier inspection cannot be exported again: a decision, an edit or an added finding changed after the next inspection finished, and that inspection was saved by an older Camerata that did not keep when it was recorded, so what stood at the time is not known." | The next inspection was saved before Camerata kept the moment an inspection is recorded, and something was changed after it finished. It cannot tell which of the two inspections the change belongs to. Nothing was written. | Export the latest inspection. An inspection recorded from now on keeps the moment. |
 | "... the word \"certified\" (a form of \"certified\") in a client file; the package never implies that a client is compliant or certified with a framework (the framework wording contract)" or "\"meets\" (a form of \"meets\") in a sentence that names EU AI Act ..." (on an export, the PDF or `camerata inspect --export`) | Text in the export says a client is compliant, certified, conformant or accredited. Or a sentence that names a framework says the code meets, satisfies, fulfills, passes, adheres to or is aligned with it or that it was approved or audited against it (#487). The client's own names, file paths and quoted code are not held to this. Nothing was written. The message names the file, the row, cell or line and the word. | Edit the named row's text (or rule the row out), then export again. |
 | "Product export failed." / "Export failed." / "Could not export the project JSON." | The export did not complete. | Read the cause in the message; fix and retry. |
 | "Import failed." (project) / "Import failed" (a dash on screen) "check the JSON shape." (ruleset) / "Overwrite project?" | A bad file, or a project of the same name exists. | Check the file; confirm **Overwrite** only if intended. |
@@ -6381,7 +6499,7 @@ above. A control not listed has its own heading in the section named for its scr
 | Scan screen | **Client name** | 3c, 11a |
 | Scan screen | **Audit model**, **Calibration model**, **What to scan**, **Scan mode**, **Full scan**, **Spend limit (USD)**, **Deep security review (opt-in)** | 3c |
 | Scan screen | Estimated cost, **Actual cost** | 3c |
-| Scan screen | **■ Stop scan**, stall warning, progress bar | 3c |
+| Inspection screen | **■ Stop inspection**, stall warning, progress bar | 3c |
 | Scan screen | **Cost** panel, **Approve and continue**, **Confirm and resume**, **Stop here**, **Back** | 3c |
 | Scan screen | **Incomplete** banner, **Copy as JSON**, **Run what remains**, **Start: run only these parts** | 3c, 11a |
 | Scan screen | "This inspection was interrupted" | 3c, 11a |

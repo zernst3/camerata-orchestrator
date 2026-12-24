@@ -1,10 +1,10 @@
 id = "JAVASCRIPT-REDUX-SERIALIZABLE-STATE-1"
-version = 7
+version = 8
 title = "Redux state that is saved, restored or sent from the server holds only values that survive as JSON"
 domain = "javascript:redux"
 layer = "library"
 enforcement = "prose"
-kind = "default_with_exceptions"
+kind = "decision_with_floor"
 inspectable = true
 # The worst case is a screen that fails or shows wrong data after a reload. See the record of
 # group S-03.
@@ -39,8 +39,9 @@ id = "only-plain-serializable-values-live-in-the-store"
 label = "The store holds plain values: texts, numbers, booleans, lists and plain objects"
 directive = "Redux state that is saved, restored or sent from the server holds only values that survive as JSON. The fault is a Date, Map, Set, class instance, function or promise in a part of the state that is saved and restored (redux-persist, localStorage) or sent from the server to the browser: after a reload the Date is a text and the Map is empty, and code such as `date.getTime()` fails. These are correct and not a fault: times as ISO texts or numbers; actions that a middleware takes before they reach a reducer, such as thunks; the actions of redux-persist listed in ignoredActions; exceptions named in ignoredActionPaths or ignoredPaths; the entries that RTK Query keeps itself; a saved part that leaves the value out (a whitelist or blacklist) or converts it back when it is restored (a transform); an isSerializable option of the app's own; a File or a Date in component state or in a form library; `undefined` in the state. A Date or another such value in state that stays in memory is a habit that the Redux guide advises against. It is at most a low note and no fault. A switched-off check alone is no fault either. A value that is changed in place belongs to JAVASCRIPT-REDUX-NO-STATE-MUTATION-1. When you can't see whether the state is saved or sent from the server, the answer is \"not determined\"."
 remediation = """
-Store the plain form of the value at <path>: an ISO text for a time, a list or a plain object for a Map or
-a Set, an id or the fields for a class instance. Make the rich value again where it is used, for
+Store the plain form of the value at <path>: an ISO text for a time, a list for a Set, a list of
+`[key, value]` pairs for a Map, an id or the fields for a class instance. A plain object fits a Map only
+when all its keys are texts and their order doesn't matter. Make the rich value again where it is used, for
 example in a selector. Change every place that reads it in the same step, because a text has no
 getTime(). People who use the app already have saved state in the old form in their browser. A Date
 was saved as an ISO text and still fits. For any other change of the form, raise the version of the
@@ -65,7 +66,8 @@ label = "Dates, Maps, class instances or functions are in state that is saved, r
 directive = "A part of the state that passes through JSON, because it is saved and restored or comes from the server, holds a Date, a Map, a Set, a class instance, a function or a promise and nothing converts it back."
 why = "After a reload the value isn't what it was: a date has become a text, and a list kept in a Map or Set is empty. Screens that worked before the reload then show wrong data or fail. It only happens to people who come back, so it is easy to miss while testing."
 remediation = """
-Store the plain form of the value at <path>, such as an ISO text for a time or a list for a Set, and make
+Store the plain form of the value at <path>, such as an ISO text for a time, a list for a Set or a list of
+`[key, value]` pairs for a Map, and make
 the rich value again where it is used. Change every place that reads it in the same step. State that
 people already have saved in their browser must still load: raise the version of the saved state and
 convert it, or drop only that part. Verify on a test copy: save state with the old version of the

@@ -41,7 +41,7 @@ use camerata_ui_core::tree::batch::{
 };
 use camerata_ui_core::tree::export::Door;
 use camerata_ui_core::tree::keys::{
-    claimed_keys, keys_hint, tree_command, tree_keys_armed, TreeCommand,
+    claimed_keys, keys_hint, keys_hint_texts, tree_command, tree_keys_armed, TreeCommand,
 };
 use camerata_ui_core::tree::shell::{lane_for_key, NOT_GROUP_REVIEWED, NO_INSPECTION};
 use camerata_ui_core::tree::state::{SitesRequest, TreeIndex, TreeRef, TreeState};
@@ -56,6 +56,8 @@ use camerata_ui::review_io::{fetch_page, read_all_sites, ReviewApi};
 
 /// The DOM id of the tree's focusable region. Tabbing into it arms the keys.
 pub(crate) const TREE_REGION_ID: &str = "camerata-tree-region";
+/// The `data-control` mark of the undo bar's **Undo** button.
+const UNDO_CONTROL: &str = "tree-undo";
 
 /// The row the cursor is on, node or site, for the follow-scroll.
 pub(crate) const FOCUSED_ROW_SELECTOR: &str =
@@ -384,12 +386,7 @@ pub(crate) fn TreeScreen(
                         }
                         }
                     }
-                    div { class: "pane-actions tree-keys",
-                        span {
-                            class: if armed { "pane-keys armed" } else { "pane-keys off" },
-                            "{keys_hint(armed, prompt_open)}"
-                        }
-                    }
+                    super::keys_hint::KeysHint { armed, text: keys_hint(armed, prompt_open), texts: keys_hint_texts() }
                 }
             }
             div { class: "tree-right",
@@ -989,6 +986,7 @@ pub(super) fn TreeUndoBar(banner: UndoBanner, on_undo: Callback<()>) -> Element 
                 }
             }
             button {
+                "data-control": UNDO_CONTROL,
                 class: "btn-edit-sm pane-undo-btn",
                 disabled: !live,
                 onclick: move |_| on_undo.call(()),
@@ -1016,7 +1014,8 @@ pub(crate) fn dock_banner(undo: Option<&TreeUndo>, now_ms: u64) -> Option<UndoBa
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) struct DoorRequest(pub Signal<Option<Door>>);
 
-/// A counter the tree bumps after every write, so the shell re-reads its counts and its gate.
+/// A counter raised after every write, and by an export that was refused: the shell re-reads its
+/// counts and its gate, and the tree lane its rows.
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) struct ShellRefresh(pub Signal<u32>);
 
@@ -1133,8 +1132,8 @@ pub(crate) fn TreeHost(
         }
     });
 
-    // After a write: the tree counts, the open sub-groups' sites and the shell's counts.
-    let after_write = use_callback(move |()| {
+    // The tree counts and the open sub-groups' sites, read again.
+    let reread = use_callback(move |()| {
         reload_tree.call(());
         let idx = index.peek().clone();
         let roots: Vec<String> = idx.roots().map(|n| n.id.clone()).collect();
@@ -1143,8 +1142,27 @@ pub(crate) fn TreeHost(
             requests.extend(state.write().reload_under(&idx, &root));
         }
         fetch.call(requests);
+    });
+    // The shell's count of writes as this lane last answered it.
+    let mut answered = use_signal(|| refresh.map_or(0, |r| *r.0.peek()));
+    // After a write of this lane: its own reads and the shell's counts.
+    let after_write = use_callback(move |()| {
+        reread.call(());
         if let Some(mut r) = refresh {
-            *r.0.write() += 1;
+            let next = *r.0.peek() + 1;
+            answered.set(next);
+            r.0.set(next);
+        }
+    });
+    // A change made outside the lane (an export that was refused may have recorded holds, #559):
+    // the rows held here were read before it, so they are read again too.
+    use_effect(move || {
+        let Some(now) = refresh.map(|r| *r.0.read()) else {
+            return;
+        };
+        if now != *answered.peek() {
+            answered.set(now);
+            reread.call(());
         }
     });
 
@@ -1181,6 +1199,18 @@ pub(crate) fn TreeHost(
                 now_ms.set(crate::cockpit::undo_clock::now_ms(epoch));
             }
         }
+    });
+
+    // The prompt held the keyboard. However it closes (cancelled, written or refused), the tree
+    // gets it back: the next key is the next row's decision, with no click in between.
+    let prompt_open = use_memo(move || prompt.read().is_some());
+    let mut prompt_was_open = use_signal(|| false);
+    use_effect(move || {
+        let open = prompt_open();
+        if *prompt_was_open.peek() && !open {
+            super::viewer::focus_element(TREE_REGION_ID);
+        }
+        prompt_was_open.set(open);
     });
 
     // The site detail: the open form, its undo bar and its writes. A write reloads the tree and
@@ -1978,6 +2008,8 @@ pub(crate) fn TreeHost(
             let mut spent = entry.clone();
             spent.spend();
             undo.set(Some(spent));
+            // The pressed button is off now and would hold the keyboard.
+            super::viewer::focus_element(TREE_REGION_ID);
             let armed = entry.armed_at_ms;
             let api = api.clone();
             let review = review.clone();
@@ -2254,10 +2286,7 @@ pub(crate) fn TreeHost(
                     r.pick(plan, whole_place);
                 }
             },
-            on_prompt_cancel: move |()| {
-                prompt.set(None);
-                super::viewer::focus_element(TREE_REGION_ID);
-            },
+            on_prompt_cancel: move |()| prompt.set(None),
             on_undo,
         }
     }
