@@ -132,9 +132,10 @@ fn gives_another_row(words: &[String]) -> bool {
 }
 
 /// A trigger that a script makes, as far as its text shows its names.
+#[derive(Debug, Clone)]
 pub(super) struct ByScript {
     pub(super) name: Option<String>,
-    pub(super) function: Option<String>,
+    pub(super) function: Called,
 }
 
 /// The code in small letters, without comments and with one blank between two words.
@@ -144,20 +145,36 @@ fn in_one_line(code: &str) -> String {
     code.join(" ")
 }
 
-/// The last part of the name that `text` starts with. `None` when it is put together.
-fn name_at(text: &str) -> Option<String> {
+/// The last part of the name that `text` starts with. `None` when it is put together, and for one in
+/// quotes that `code`, as it was written, does not have in small letters.
+fn name_at(code: &str, text: &str) -> Option<String> {
     let is_name = |c: char| c.is_alphanumeric() || matches!(c, '_' | '$' | '.' | '"');
     let end = text.find(|c| !is_name(c)).unwrap_or(text.len());
     let after = text[end..].trim_start_matches('\'').trim_start();
     let goes_on = after.starts_with("||") || text[end..].starts_with(['%', '{']);
     let name = text[..end].rsplit('.').next().unwrap_or_default();
+    let is_as_written = !name.contains('"') || code.contains(name);
     let name = name.trim_matches('"');
-    (!goes_on && !name.is_empty()).then(|| name.to_string())
+    (!goes_on && is_as_written && !name.is_empty()).then(|| name.to_string())
 }
 
-/// The triggers that `code` makes while it runs and that act before a new row is written.
-pub(super) fn triggers_in(code: &str) -> Vec<ByScript> {
-    let code = in_one_line(code);
+/// The function that `text` starts with. One without a schema is of `schema`, when that is known.
+fn function_at(code: &str, text: &str, schema: Option<&str>) -> Called {
+    let Some(name) = name_at(code, text) else {
+        return Called::part(None);
+    };
+    let before = text.split('(').next().unwrap_or_default();
+    match before.trim().rsplit_once('.') {
+        None => Called::of(schema.map(str::to_string), name),
+        Some((before, _)) => Called::of(name_at(code, before), name),
+    }
+}
+
+/// The triggers that `code` makes while it runs and that act before a new row is written. `schema`:
+/// the one of a name that says none, `None` when that is not known.
+pub(super) fn triggers_in(written: &str, schema: Option<&str>) -> Vec<ByScript> {
+    let code = in_one_line(written);
+    let schema = schema.filter(|_| !code.contains("search_path"));
     let mut found = Vec::new();
     for (at, word) in code.match_indices("trigger ") {
         let before = code[..at].trim_end();
@@ -165,17 +182,17 @@ pub(super) fn triggers_in(code: &str) -> Vec<ByScript> {
             continue;
         }
         let made = &code[at..];
-        let name = name_at(&made[word.len()..]);
+        let name = name_at(written, &made[word.len()..]);
         let runs = ["execute function ", "execute procedure "];
         let runs = runs.iter().filter_map(|w| Some((made.find(w)?, w.len())));
         let Some((until, length)) = runs.min() else {
             // How it goes on is put together somewhere else.
-            let function = None;
+            let function = Called::part(None);
             found.push(ByScript { name, function });
             continue;
         };
         if acts_on_new_rows(&made[..until]) {
-            let function = name_at(&made[until + length..]);
+            let function = function_at(written, &made[until + length..], schema);
             found.push(ByScript { name, function });
         }
     }
@@ -183,8 +200,8 @@ pub(super) fn triggers_in(code: &str) -> Vec<ByScript> {
 }
 
 /// What `code` takes away or switches off while it runs, and does not switch on again.
-pub(super) fn taken_in(code: &str) -> Vec<Take> {
-    let code = in_one_line(code);
+pub(super) fn taken_in(written: &str) -> Vec<Take> {
+    let code = in_one_line(written);
     let skip = |text: &str, words: &[&str]| -> usize {
         let start = text.len();
         let left = words
@@ -193,14 +210,14 @@ pub(super) fn taken_in(code: &str) -> Vec<Take> {
         start - left.len()
     };
     let after = |at: usize| &code[at + skip(&code[at..], &["if exists ", "only "])..];
-    let named = |at: usize| Called::part(name_at(after(at)));
+    let named = |at: usize| Called::part(name_at(written, after(at)));
     let mut found = Vec::new();
     for (at, word) in code.match_indices("drop trigger ") {
         let rest = after(at + word.len());
         let table = rest.find(" on ").map(|on| &rest[on + " on ".len()..]);
         found.push(Take::Trigger {
-            name: name_at(rest),
-            table: Called::part(table.and_then(name_at)),
+            name: name_at(written, rest),
+            table: Called::part(table.and_then(|t| name_at(written, t))),
         });
     }
     for word in ["drop function ", "drop procedure ", "drop routine "] {
@@ -210,7 +227,7 @@ pub(super) fn taken_in(code: &str) -> Vec<Take> {
     let switched = |word: &'static str| {
         let (code, named) = (&code, &named);
         code.match_indices(word).map(move |(at, _)| {
-            let name = name_at(&code[at + word.len()..]);
+            let name = name_at(written, &code[at + word.len()..]);
             let table = code[..at].rfind("alter table ");
             Take::Off {
                 name: name.filter(|name| !matches!(&**name, "all" | "user")),

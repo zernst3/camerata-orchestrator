@@ -97,6 +97,7 @@ fn schema(database: String, mut own: Vec<&File>, loose: &[&File]) -> Schema {
     let sure = if is_clear { Sure::Yes } else { Sure::No };
     let mut state = State::default();
     state.order_is_clear = sure == Sure::Yes;
+    state.triggers.order_is_clear = state.order_is_clear;
     if let Some(first) = own.first().filter(|f| f.0.contains("supabase/")) {
         for name in extensions::ALWAYS_THERE {
             extension(&mut state, name, top(&first.0));
@@ -105,6 +106,7 @@ fn schema(database: String, mut own: Vec<&File>, loose: &[&File]) -> Schema {
     for file in &own {
         replay(&mut state, file, sure);
     }
+    state.triggers.order_is_clear = false;
     for file in loose {
         replay(&mut state, file, Sure::No);
     }
@@ -238,7 +240,7 @@ impl One<'_> {
                 state.take(&Take::trigger(Some(name), &table), place, self.sure);
             }
             Change::RenameTrigger { table, from, to } => {
-                state.triggers.rename(&table, &from, to, self.sure);
+                state.triggers.rename(&table, (&from, to), place, self.sure);
             }
             Change::TypeWithDefault(name) => state.type_with_default(name),
             Change::Runs(names) => self.runs(state, &names),
@@ -262,7 +264,8 @@ impl One<'_> {
     fn runs(&self, state: &mut State, names: &[Name]) {
         let texts: Vec<String> = state.texts_of(names).map(str::to_string).collect();
         for text in &texts {
-            state.triggers.script(text, &self.place);
+            // Which schema a name in a function is of depends on who runs it.
+            state.triggers.script(text, &self.place, None);
             let why = "it runs a function that makes something in the database";
             state.not_read(self.place.clone(), why, risk::hides(text));
         }
@@ -300,7 +303,9 @@ impl One<'_> {
         }
         // `execute query` twice gives the whole block twice.
         code.dedup();
-        state.triggers.script(&code.join("; "), &self.place);
+        state
+            .triggers
+            .script(&code.join("; "), &self.place, Some(schema));
     }
 
     /// The line on which the statement writes the name, looked for from the last one on.

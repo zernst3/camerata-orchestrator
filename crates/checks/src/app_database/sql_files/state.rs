@@ -80,7 +80,7 @@ impl State {
 
     /// Triggers go, or are switched off.
     pub(super) fn take(&mut self, take: &Take, place: &Place, sure: Sure) {
-        self.triggers.take(take, place, sure, self.order_is_clear);
+        self.triggers.take(take, place, sure);
     }
 
     pub(super) fn not_read(&mut self, place: Place, reason: &str, hides: Hides) {

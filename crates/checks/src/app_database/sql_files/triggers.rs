@@ -21,6 +21,11 @@ impl Called {
         Called { schema: None, name }
     }
 
+    pub(super) fn of(schema: Option<String>, name: String) -> Self {
+        let name = Some(name);
+        Called { schema, name }
+    }
+
     fn may_be(&self, other: &Called) -> bool {
         let fits = |a: &Option<String>, b: &Option<String>| a.is_none() || b.is_none() || a == b;
         fits(&self.name, &other.name) && fits(&self.schema, &other.schema)
@@ -109,6 +114,15 @@ impl Trigger {
         name.is_none_or(|name| self.names == [name])
     }
 
+    /// Whether a script that takes it away makes it again.
+    fn is_made_by(&self, script: &[fills::ByScript]) -> bool {
+        script.iter().any(|new| {
+            new.function.name.is_some()
+                && new.function.may_be(&self.function)
+                && self.is_called(new.name.as_deref())
+        })
+    }
+
     /// What leaves open whether it still acts.
     fn doubt(&self) -> Option<&Place> {
         self.may_be_gone.as_ref().or(match &self.runs {
@@ -118,11 +132,31 @@ impl Trigger {
     }
 }
 
+/// What was taken away. A file that is read later may have run before.
+struct Taken {
+    take: Take,
+    place: Place,
+    /// The triggers that were there again after it, by their name and their table.
+    but: Vec<(String, Called)>,
+    /// The ones that the same script makes again.
+    made: Vec<fills::ByScript>,
+}
+
+impl Taken {
+    fn may_hit(&self, one: &Trigger) -> bool {
+        let is_back =
+            |(name, table): &(String, Called)| one.names == [&**name] && one.table == *table;
+        self.take.may_hit(one) && !self.but.iter().any(is_back) && !one.is_made_by(&self.made)
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Triggers {
     all: Vec<Trigger>,
-    /// What was taken away in files whose order is not clear, so that it may have run last.
-    taken: Vec<(Take, Place)>,
+    taken: Vec<Taken>,
+    /// Whether what runs later is also read later. Not so for files outside the folder of the
+    /// migrations.
+    pub(super) order_is_clear: bool,
 }
 
 impl Triggers {
@@ -144,10 +178,14 @@ impl Triggers {
             runs: Runs::Yes,
             may_be_gone: None,
         };
-        self.taken
-            .retain(|(take, at)| !(take.may_hit(&new) && at.path == new.place.path));
-        let mut last = self.taken.iter().filter(|(take, _)| take.may_hit(&new));
-        new.may_be_gone = last.next().map(|(_, at)| at.clone());
+        for taken in &mut self.taken {
+            let is_before = self.order_is_clear || taken.place.path == new.place.path;
+            if is_before && taken.may_hit(&new) {
+                taken.but.push((new.names[0].clone(), new.table.clone()));
+            }
+        }
+        let mut last = self.taken.iter().filter(|taken| taken.may_hit(&new));
+        new.may_be_gone = last.next().map(|taken| taken.place.clone());
         self.all.retain_mut(|old| {
             if old.table != new.table || !old.may_be_called(new.names.first().map(|n| &**n)) {
                 return true;
@@ -162,18 +200,23 @@ impl Triggers {
         self.all.push(new);
     }
 
-    /// `order_is_clear`: whether what runs later is also read later.
-    pub(super) fn take(&mut self, take: &Take, place: &Place, sure: Sure, order_is_clear: bool) {
-        if !order_is_clear {
-            self.taken.push((take.clone(), place.clone()));
-        }
+    pub(super) fn take(&mut self, take: &Take, place: &Place, sure: Sure) {
+        self.taken.push(Taken {
+            take: take.clone(),
+            place: place.clone(),
+            but: Vec::new(),
+            made: Vec::new(),
+        });
         self.all.retain_mut(|one| {
             if !take.may_hit(one) {
                 return true;
             }
             let is_sure = sure == Sure::Yes;
             match take {
-                Take::Function(_) if is_sure => return false,
+                // A script may put the trigger on a function that its text does not name.
+                Take::Function(gone) if is_sure && gone.is_whole() && one.function == *gone => {
+                    return false;
+                }
                 Take::Trigger { name, table } | Take::Off { name, table }
                     if !one.table.is_whole() =>
                 {
@@ -210,8 +253,27 @@ impl Triggers {
             name: name.map(str::to_string),
             table: table.clone(),
         };
-        self.taken
-            .retain(|(take, at)| !(*take == off && at.path == place.path));
+        let order_is_clear = self.order_is_clear;
+        self.taken.retain_mut(|taken| {
+            let Take::Off {
+                name: was,
+                table: of,
+            } = &taken.take
+            else {
+                return true;
+            };
+            if *of != table || !(order_is_clear || taken.place.path == place.path) {
+                return true;
+            }
+            match name {
+                Some(name) if was.is_none() => {
+                    taken.but.push((name.to_string(), table.clone()));
+                    true
+                }
+                Some(_) => was.as_deref() != name,
+                None => false,
+            }
+        });
         for one in self.all.iter_mut().filter(|one| off.may_hit(one)) {
             one.not_on.retain(|t| *t != table);
             one.runs = match &one.runs {
@@ -224,7 +286,13 @@ impl Triggers {
         }
     }
 
-    pub(super) fn rename(&mut self, table: &Name, from: &str, to: String, sure: Sure) {
+    pub(super) fn rename(
+        &mut self,
+        table: &Name,
+        (from, to): (&str, String),
+        place: &Place,
+        sure: Sure,
+    ) {
         let table = Called::from(table);
         let own = |one: &&mut Trigger| one.table == table && one.names.iter().any(|n| n == from);
         for one in self.all.iter_mut().filter(own) {
@@ -232,6 +300,13 @@ impl Triggers {
                 one.names.retain(|n| n != from);
             }
             one.names.push(to.clone());
+            // Another file may take it away by its new name, and that one may run last.
+            let others = self.taken.iter().filter(|taken| {
+                !self.order_is_clear && taken.place.path != place.path && taken.may_hit(one)
+            });
+            if one.may_be_gone.is_none() {
+                one.may_be_gone = others.map(|taken| taken.place.clone()).next();
+            }
         }
     }
 
@@ -257,17 +332,19 @@ impl Triggers {
         }
     }
 
-    /// Code that a migration runs, and that may make triggers and take them away.
-    pub(super) fn script(&mut self, code: &str, place: &Place) {
-        let made = fills::triggers_in(code);
+    /// Code that a migration runs, and that may make triggers and take them away. `schema`: the one
+    /// of a name that says none, `None` when that is not known.
+    pub(super) fn script(&mut self, code: &str, place: &Place, schema: Option<&str>) {
+        let made = fills::triggers_in(code, schema);
         for take in fills::taken_in(code) {
+            self.taken.push(Taken {
+                take: take.clone(),
+                place: place.clone(),
+                but: Vec::new(),
+                made: made.clone(),
+            });
             for one in &mut self.all {
-                let is_back = made.iter().any(|m| {
-                    m.function.is_some()
-                        && m.function == one.function.name
-                        && one.is_called(m.name.as_deref())
-                });
-                if is_back || !one.table.is_whole() || !take.may_hit(one) {
+                if one.is_made_by(&made) || !one.table.is_whole() || !take.may_hit(one) {
                     continue;
                 }
                 match take {
@@ -286,7 +363,7 @@ impl Triggers {
                 names: new.name.into_iter().collect(),
                 table: Called::part(None),
                 not_on: Vec::new(),
-                function: Called::part(new.function),
+                function: new.function,
                 on_new_rows: true,
                 place: place.clone(),
                 runs: Runs::Yes,
