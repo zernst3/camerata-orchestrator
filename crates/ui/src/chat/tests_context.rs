@@ -92,6 +92,7 @@ async fn send_chat_posts_prompt_model_system_and_history() {
         },
     ];
     let res = super::send_chat(
+        &camerata_ui::app_folder::AppFolder::default(),
         "What is CAM-1 blocked on?",
         "claude-opus-5",
         "SYS PROMPT",
@@ -124,7 +125,15 @@ async fn send_chat_surfaces_backend_error_body() {
         .await;
 
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-    let res = super::send_chat("hi", "m", "s", None, Vec::new()).await;
+    let res = super::send_chat(
+        &camerata_ui::app_folder::AppFolder::default(),
+        "hi",
+        "m",
+        "s",
+        None,
+        Vec::new(),
+    )
+    .await;
 
     let err = res.expect_err("a 500 must be an Err");
     assert!(

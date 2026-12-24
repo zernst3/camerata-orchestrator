@@ -139,9 +139,10 @@ impl Line {
 /// Why nothing is sent while [`Line::holds`].
 const NOT_KNOWN: &str = "the app has no server yet that it knows to be its own";
 
-/// Send `request`, which changes or reads what belongs to `folder`, and name the folder in it. Nothing goes to a server that is
-/// not known to be this app's: it may be one of another build on the same address, or one the app
-/// has just started. `Err` says why no server took it.
+/// Send `request`, which changes or reads what belongs to `folder`, or starts paid work in it, and
+/// name the folder in it. Nothing goes to a server that is not known to be this app's: it may be one
+/// of another build on the same address, or one the app has just started. `Err` says why no server
+/// took it.
 pub async fn sent(
     folder: &AppFolder,
     request: reqwest::RequestBuilder,
@@ -157,6 +158,13 @@ pub async fn sent(
         LINE.lost_a_request();
         format!("the server could not be reached ({e}).")
     })
+}
+
+/// Why the server refused, from its answer: the routes do not all use the same field.
+pub fn refusal(answer: &serde_json::Value) -> Option<&str> {
+    ["reason", "error", "message"]
+        .iter()
+        .find_map(|field| answer[*field].as_str())
 }
 
 #[component]

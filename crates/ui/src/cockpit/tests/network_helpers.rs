@@ -1,4 +1,5 @@
 use super::*;
+use camerata_ui::app_folder::AppFolder;
 
 // ══════════════════════════════════════════════════════════════════════════
 // Tier 2 — network-helper tests (wiremock against a mock BFF).
@@ -137,9 +138,7 @@ async fn set_active_project_posts_id() {
         .await;
 
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-    let ok =
-        super::super::set_active_project(&camerata_ui::app_folder::AppFolder::default(), "p-7")
-            .await;
+    let ok = super::super::set_active_project(&AppFolder::default(), "p-7").await;
 
     assert!(ok, "2xx maps to true");
 }
@@ -610,8 +609,7 @@ async fn delete_project_sends_delete() {
         .await;
 
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-    let ok =
-        super::super::delete_project(&camerata_ui::app_folder::AppFolder::default(), "p-9").await;
+    let ok = super::super::delete_project(&AppFolder::default(), "p-9").await;
 
     assert!(ok.is_ok());
 }
@@ -985,7 +983,7 @@ async fn start_dev_run_started_returns_run_id() {
 
     let tm = TierMapView::default();
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-    let outcome = super::super::start_dev_run("CAM-7", &tm, false).await;
+    let outcome = super::super::start_dev_run(&AppFolder::default(), "CAM-7", &tm, false).await;
 
     match outcome {
         StartRunOutcome::Started(id) => assert_eq!(id, "run-7"),
@@ -1021,7 +1019,7 @@ async fn start_dev_run_409_is_blocked_with_reason() {
 
     let tm = TierMapView::default();
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-    let outcome = super::super::start_dev_run("s-1", &tm, false).await;
+    let outcome = super::super::start_dev_run(&AppFolder::default(), "s-1", &tm, false).await;
 
     match outcome {
         StartRunOutcome::Blocked(reason) => {
@@ -1087,7 +1085,9 @@ async fn start_dev_run_records_the_intake_branch_before_starting() {
         .await;
 
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-    let outcome = super::super::start_dev_run("s-9", &TierMapView::default(), false).await;
+    let outcome =
+        super::super::start_dev_run(&AppFolder::default(), "s-9", &TierMapView::default(), false)
+            .await;
 
     assert!(matches!(outcome, StartRunOutcome::Started(ref id) if id == "run-9"));
 }
@@ -1118,7 +1118,13 @@ async fn start_dev_run_without_an_intake_repo_surfaces_the_no_repository_reason(
         .await;
 
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-    let outcome = super::super::start_dev_run("s-10", &TierMapView::default(), false).await;
+    let outcome = super::super::start_dev_run(
+        &AppFolder::default(),
+        "s-10",
+        &TierMapView::default(),
+        false,
+    )
+    .await;
 
     match outcome {
         StartRunOutcome::Blocked(reason) => assert!(reason.contains("no repository")),
@@ -1157,7 +1163,13 @@ async fn start_dev_run_keeps_an_already_recorded_branch() {
         .await;
 
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-    let _ = super::super::start_dev_run("s-11", &TierMapView::default(), false).await;
+    let _ = super::super::start_dev_run(
+        &AppFolder::default(),
+        "s-11",
+        &TierMapView::default(),
+        false,
+    )
+    .await;
 }
 
 /// When the server refuses the branch record (400 invalid name, 409 repo outside the
@@ -1205,7 +1217,7 @@ async fn start_dev_run_surfaces_the_servers_branch_refusal_and_starts_no_run() {
                 .await;
 
             let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-            let outcome = super::super::start_dev_run("s-12", &TierMapView::default(), false).await;
+            let outcome = super::super::start_dev_run(&AppFolder::default(), "s-12", &TierMapView::default(), false).await;
 
             match outcome {
                 StartRunOutcome::Blocked(message) => assert_eq!(message, reason),
@@ -1234,7 +1246,8 @@ async fn begin_investigation_run_started_posts_model() {
         .await;
 
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-    let outcome = super::super::begin_investigation_run("s-1", "claude-opus-5").await;
+    let outcome =
+        super::super::begin_investigation_run(&AppFolder::default(), "s-1", "claude-opus-5").await;
 
     match outcome {
         BeginInvestigationOutcome::Started(id) => assert_eq!(id, "run-3"),
@@ -1260,7 +1273,7 @@ async fn begin_investigation_run_409_is_blocked() {
         .await;
 
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-    let outcome = super::super::begin_investigation_run("s-1", "m").await;
+    let outcome = super::super::begin_investigation_run(&AppFolder::default(), "s-1", "m").await;
 
     match outcome {
         BeginInvestigationOutcome::Blocked(reason) => assert_eq!(reason, "Not at intake."),
@@ -1292,12 +1305,9 @@ async fn import_project_payload_imported() {
         .await;
 
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-    let res = super::super::import_project_payload(
-        &camerata_ui::app_folder::AppFolder::default(),
-        r#"{"name":"Imp"}"#,
-        true,
-    )
-    .await;
+    let res =
+        super::super::import_project_payload(&AppFolder::default(), r#"{"name":"Imp"}"#, true)
+            .await;
 
     match res {
         ImportResult::Imported(p, _) => assert_eq!(p.id, "p-imp"),
@@ -1324,7 +1334,7 @@ async fn import_project_payload_conflict() {
 
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
     let res = super::super::import_project_payload(
-        &camerata_ui::app_folder::AppFolder::default(),
+        &AppFolder::default(),
         r#"{"name":"Existing"}"#,
         false,
     )

@@ -4,6 +4,7 @@
 //! Backend APIs are under `/api/designs/*`; all nodes are `UnitOfWork`s linked by
 //! `draft_parent_id` (draft story_id). The root node has no `draft_parent_id`.
 
+use camerata_ui::app_folder::{use_app_folder_copy, AppFolder};
 use camerata_ui_core::designs::{short_updated, DesignSummary};
 use dioxus::prelude::*;
 
@@ -155,20 +156,22 @@ async fn api_fetch_design_nodes(root_id: &str) -> Vec<DesignNode> {
         .unwrap_or_default()
 }
 
-async fn api_design_author(node_id: &str, message: &str) -> Option<DesignNode> {
-    reqwest::Client::new()
-        .post(format!(
-            "{}/api/designs/{}/author",
-            crate::bff_base(),
-            node_id
-        ))
-        .json(&serde_json::json!({ "message": message }))
-        .send()
-        .await
-        .ok()?
-        .json()
-        .await
-        .ok()
+async fn api_design_author(folder: &AppFolder, node_id: &str, message: &str) -> Option<DesignNode> {
+    crate::server_line::sent(
+        folder,
+        reqwest::Client::new()
+            .post(format!(
+                "{}/api/designs/{}/author",
+                crate::bff_base(),
+                node_id
+            ))
+            .json(&serde_json::json!({ "message": message })),
+    )
+    .await
+    .ok()?
+    .json()
+    .await
+    .ok()
 }
 
 async fn api_design_materialize(
@@ -771,6 +774,7 @@ fn DesignNodeAuthorPanel(
     // ("Publishes N nodes across…") re-fetches the tree instead of showing a stale count.
     #[props(default)] refresh: Signal<u32>,
 ) -> Element {
+    let app_folder = use_app_folder_copy();
     let node_id = node.story_id.clone();
     let node_type = node.node_type.clone().unwrap_or_else(|| "Node".to_string());
     let authoring = node.authoring.clone().unwrap_or_default();
@@ -890,7 +894,7 @@ fn DesignNodeAuthorPanel(
                             sending.set(true);
                             spawn(async move {
                                 let _guard = crate::loading::LoadingGuard::new();
-                                match api_design_author(&nid, &msg).await {
+                                match api_design_author(&app_folder(), &nid, &msg).await {
                                     Some(_) => {
                                         message.set(String::new());
                                         on_refresh.call(());
@@ -918,7 +922,7 @@ fn DesignNodeAuthorPanel(
                         sending.set(true);
                         spawn(async move {
                             let _guard = crate::loading::LoadingGuard::new();
-                            match api_design_author(&nid, &msg).await {
+                            match api_design_author(&app_folder(), &nid, &msg).await {
                                 Some(_) => {
                                     message.set(String::new());
                                     on_refresh.call(());
@@ -1192,16 +1196,18 @@ fn DesignNodeAuthorPanel(
 
 /// `POST /api/uow/:id/mockup` — generate HTML + save as mockup.html attachment.
 /// Returns `{ html, uow }`.
-async fn api_generate_mockup(uow_id: &str, message: &str) -> Option<String> {
-    let v: serde_json::Value = reqwest::Client::new()
-        .post(format!("{}/api/uow/{}/mockup", crate::bff_base(), uow_id))
-        .json(&serde_json::json!({ "message": message }))
-        .send()
-        .await
-        .ok()?
-        .json()
-        .await
-        .ok()?;
+async fn api_generate_mockup(folder: &AppFolder, uow_id: &str, message: &str) -> Option<String> {
+    let v: serde_json::Value = crate::server_line::sent(
+        folder,
+        reqwest::Client::new()
+            .post(format!("{}/api/uow/{}/mockup", crate::bff_base(), uow_id))
+            .json(&serde_json::json!({ "message": message })),
+    )
+    .await
+    .ok()?
+    .json()
+    .await
+    .ok()?;
     v.get("html").and_then(|h| h.as_str()).map(String::from)
 }
 
@@ -1210,6 +1216,7 @@ async fn api_generate_mockup(uow_id: &str, message: &str) -> Option<String> {
 /// as a `mockup.html` attachment on the UoW.
 #[component]
 fn MockupPanel(uow_id: String) -> Element {
+    let app_folder = use_app_folder_copy();
     let mut expanded = use_signal(|| false);
     let mut mockup_html: Signal<Option<String>> = use_signal(|| None);
     let mut message = use_signal(String::new);
@@ -1254,7 +1261,7 @@ fn MockupPanel(uow_id: String) -> Element {
                                     error_msg.set(String::new());
                                     spawn(async move {
                                         let _guard = crate::loading::LoadingGuard::new();
-                                        match api_generate_mockup(&uid, &msg).await {
+                                        match api_generate_mockup(&app_folder(), &uid, &msg).await {
                                             Some(html) => mockup_html.set(Some(html)),
                                             None => error_msg.set("AI generation failed or no token configured.".to_string()),
                                         }

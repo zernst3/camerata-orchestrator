@@ -10,6 +10,7 @@
 //! Zach's rule: any interruption should cost minutes, never the run.
 
 use super::scan::{audit_job_poll, ResumePlanView};
+use camerata_ui::app_folder::AppFolder;
 use camerata_ui_core::saved_inspections::{Offer, SavedInspection, SavedInspections, StateFolder};
 use dioxus::prelude::*;
 
@@ -101,19 +102,21 @@ pub(super) struct StartAgain {
 /// server starts it again from scratch on this build, as a new run, and answers with the job id;
 /// or the plain reason it cannot.
 pub(super) async fn start_again_on_this_build(
+    folder: &AppFolder,
     run_id: &str,
     max_cost_usd: Option<f64>,
 ) -> Result<String, String> {
     // The limit always goes with the restart: empty is no limit (#927).
     let limit = max_cost_usd.map(|usd| usd.to_string()).unwrap_or_default();
-    let resp = reqwest::Client::new()
-        .post(format!(
+    let resp = crate::server_line::sent(
+        folder,
+        reqwest::Client::new().post(format!(
             "{}/api/inspections/{run_id}/restart?max_cost_usd={limit}",
             crate::bff_base()
-        ))
-        .send()
-        .await
-        .map_err(|e| format!("could not reach the app's server: {e}"))?;
+        )),
+    )
+    .await
+    .map_err(|e| format!("could not reach the app's server: {e}"))?;
     let ok = resp.status().is_success();
     let body: serde_json::Value = resp.json().await.unwrap_or_default();
     if ok {
@@ -122,8 +125,7 @@ pub(super) async fn start_again_on_this_build(
             .map(str::to_string)
             .ok_or_else(|| "the server did not return a job".to_string())
     } else {
-        Err(body["error"]
-            .as_str()
+        Err(crate::server_line::refusal(&body)
             .unwrap_or("the inspection could not be started again")
             .to_string())
     }
@@ -792,12 +794,12 @@ mod tests {
                 }),
                 on_resume: EventHandler::new(|id: String| {
                     spawn(async move {
-                        let _ = super::super::scan::resume_start(&id).await;
+                        let _ = super::super::scan::resume_start(&AppFolder::default(), &id).await;
                     });
                 }),
                 on_restart: EventHandler::new(|again: StartAgain| {
                     spawn(async move {
-                        let _ = start_again_on_this_build(&again.run_id, again.max_cost_usd).await;
+                        let _ = start_again_on_this_build(&AppFolder::default(), &again.run_id, again.max_cost_usd).await;
                     });
                 }),
             }
@@ -855,7 +857,8 @@ mod tests {
             let _ = vdom.render_immediate_to_vec();
         }
         let requests = server.received_requests().await.unwrap_or_default();
-        let paths: Vec<String> = requests.iter().map(|r| r.url.path().to_string()).collect();
+        let mut paths: Vec<String> = requests.iter().map(|r| r.url.path().to_string()).collect();
+        paths.retain(|path| path != "/api/health"); // Where the window learns its folder.
         assert_eq!(paths, vec!["/api/inspections/r1/restart".to_string()]);
     }
 

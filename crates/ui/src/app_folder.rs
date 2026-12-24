@@ -49,3 +49,9 @@ impl AppFolder {
 pub fn use_app_folder() -> AppFolder {
     use_hook(|| try_consume_context().unwrap_or_default())
 }
+
+/// [`use_app_folder`] in a form every handler of a screen can copy.
+pub fn use_app_folder_copy() -> Signal<AppFolder> {
+    let folder = use_app_folder();
+    use_signal(|| folder)
+}

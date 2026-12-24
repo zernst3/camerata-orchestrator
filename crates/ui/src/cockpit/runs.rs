@@ -117,6 +117,7 @@ pub(super) fn enc_seg(s: &str) -> String {
 }
 
 pub(super) async fn start_dev_run(
+    folder: &AppFolder,
     story_id: &str,
     tier_map: &TierMapView,
     skip_layer2: bool,
@@ -127,15 +128,17 @@ pub(super) async fn start_dev_run(
         return StartRunOutcome::Blocked(message);
     }
     let body = dev_run_body(tier_map, skip_layer2);
-    let resp = match reqwest::Client::new()
-        .post(format!(
-            "{}/api/stories/{}/run",
-            crate::bff_base(),
-            enc_seg(story_id)
-        ))
-        .json(&body)
-        .send()
-        .await
+    let resp = match crate::server_line::sent(
+        folder,
+        reqwest::Client::new()
+            .post(format!(
+                "{}/api/stories/{}/run",
+                crate::bff_base(),
+                enc_seg(story_id)
+            ))
+            .json(&body),
+    )
+    .await
     {
         Ok(r) => r,
         Err(_) => return StartRunOutcome::Failed,
@@ -145,7 +148,7 @@ pub(super) async fn start_dev_run(
             .json::<serde_json::Value>()
             .await
             .ok()
-            .and_then(|v| v.get("reason").and_then(|r| r.as_str().map(String::from)))
+            .and_then(|v| crate::server_line::refusal(&v).map(String::from))
             .unwrap_or_else(|| "The development gate blocked this run.".to_string());
         return StartRunOutcome::Blocked(reason);
     }
@@ -190,12 +193,18 @@ pub(crate) enum BeginInvestigationOutcome {
 /// return the identical shape (2xx `{run_id, story_id}`; 409 `{reason}`; anything else is a
 /// transport/decode failure), so [`begin_investigation_run`] and (BUG B)
 /// [`rerun_investigation_run`] both funnel through this.
-async fn post_investigation_run(url: String, model: &str) -> BeginInvestigationOutcome {
-    let resp = match reqwest::Client::new()
-        .post(url)
-        .json(&serde_json::json!({ "model": model }))
-        .send()
-        .await
+async fn post_investigation_run(
+    folder: &AppFolder,
+    url: String,
+    model: &str,
+) -> BeginInvestigationOutcome {
+    let resp = match crate::server_line::sent(
+        folder,
+        reqwest::Client::new()
+            .post(url)
+            .json(&serde_json::json!({ "model": model })),
+    )
+    .await
     {
         Ok(r) => r,
         Err(_) => return BeginInvestigationOutcome::Failed,
@@ -207,9 +216,8 @@ async fn post_investigation_run(url: String, model: &str) -> BeginInvestigationO
             return BeginInvestigationOutcome::Refused(notice);
         }
         // The server returns { "reason": "<why>" } for a blocked transition.
-        let reason = body
-            .get("reason")
-            .and_then(|r| r.as_str().map(String::from))
+        let reason = crate::server_line::refusal(&body)
+            .map(String::from)
             .unwrap_or_else(|| {
                 "The investigation could not begin from the current stage.".to_string()
             });
@@ -230,10 +238,12 @@ async fn post_investigation_run(url: String, model: &str) -> BeginInvestigationO
 }
 
 pub(super) async fn begin_investigation_run(
+    folder: &AppFolder,
     story_id: &str,
     model: &str,
 ) -> BeginInvestigationOutcome {
     post_investigation_run(
+        folder,
         format!(
             "{}/api/uow/{}/begin-investigation",
             crate::bff_base(),
@@ -251,10 +261,12 @@ pub(super) async fn begin_investigation_run(
 /// so this is safe to call any time the UoW is in the Investigation & Refinement phase —
 /// including right after a run that produced no output, or one that failed.
 pub(crate) async fn rerun_investigation_run(
+    folder: &AppFolder,
     story_id: &str,
     model: &str,
 ) -> BeginInvestigationOutcome {
     post_investigation_run(
+        folder,
         format!(
             "{}/api/uow/{}/rerun-investigation",
             crate::bff_base(),

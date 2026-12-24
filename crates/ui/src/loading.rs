@@ -478,7 +478,7 @@ mod tests {
     fn the_routine_escalation_answer_holds_the_bombe() {
         assert!(spawn_body_starts_with_guard(
             include_str!("routines.rs"),
-            "answer_escalation(&id, &text, \"approve\")"
+            "answer_escalation(&app_folder(), &id, &text, \"approve\")"
         ));
     }
 

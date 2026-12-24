@@ -2,6 +2,7 @@
 
 use super::OnboardingDraft;
 use crate::cockpit::rules::SINGLE_REPO_SELECTION_KEY;
+use camerata_ui::app_folder::AppFolder;
 
 fn minimal_scan_json() -> &'static str {
     r#"{"files_scanned":0,"findings":[],"proposed_rules":[],"gated":false}"#
@@ -1207,7 +1208,7 @@ async fn load_onboarding_draft_parses_present_draft() {
         .await;
 
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-    let draft = super::load_onboarding_draft(&camerata_ui::app_folder::AppFolder::default()).await;
+    let draft = super::load_onboarding_draft(&AppFolder::default()).await;
 
     let draft = draft
         .expect("a present draft loads")
@@ -1230,7 +1231,7 @@ async fn load_onboarding_draft_none_when_null() {
         .await;
 
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-    let draft = super::load_onboarding_draft(&camerata_ui::app_folder::AppFolder::default()).await;
+    let draft = super::load_onboarding_draft(&AppFolder::default()).await;
 
     assert!(
         draft.expect("a null body loads").is_none(),
@@ -1260,7 +1261,7 @@ async fn save_onboarding_draft_posts_the_draft_body() {
     .unwrap();
 
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-    super::save_onboarding_draft(&camerata_ui::app_folder::AppFolder::default(), "p1", &draft)
+    super::save_onboarding_draft(&AppFolder::default(), "p1", &draft)
         .await
         .expect("a 200 with ok: true is a saved draft");
     // .expect(1) on the mock verifies (on server drop) the POST was issued once.
@@ -1288,9 +1289,7 @@ async fn save_onboarding_draft_returns_the_servers_refusal() {
     .unwrap();
 
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-    let refused =
-        super::save_onboarding_draft(&camerata_ui::app_folder::AppFolder::default(), "p1", &draft)
-            .await;
+    let refused = super::save_onboarding_draft(&AppFolder::default(), "p1", &draft).await;
     assert_eq!(
         refused,
         Err(super::DraftNotSaved::Refused(
@@ -1316,8 +1315,7 @@ async fn clear_onboarding_draft_posts_clear() {
         .await;
 
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-    let cleared =
-        super::clear_onboarding_draft(&camerata_ui::app_folder::AppFolder::default(), "p1").await;
+    let cleared = super::clear_onboarding_draft(&AppFolder::default(), "p1").await;
     assert_eq!(cleared, Ok(()));
 }
 
@@ -1335,7 +1333,7 @@ async fn complete_onboarding_reads_the_answer() {
         .await;
 
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-    let done = super::complete_onboarding(&camerata_ui::app_folder::AppFolder::default()).await;
+    let done = super::complete_onboarding(&AppFolder::default()).await;
     assert_eq!(done, Ok(()), "ok:true means onboarding completed");
 
     server.reset().await;
@@ -1347,7 +1345,7 @@ async fn complete_onboarding_reads_the_answer() {
         )
         .mount(&server)
         .await;
-    let refused = super::complete_onboarding(&camerata_ui::app_folder::AppFolder::default())
+    let refused = super::complete_onboarding(&AppFolder::default())
         .await
         .expect_err("refused");
     assert_eq!(refused.message, "no active project");
@@ -1430,6 +1428,7 @@ async fn audit_job_start_returns_job_id() {
 
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
     let jid = super::audit_job_start(
+        &AppFolder::default(),
         &["owner/a".to_string()],
         &rules,
         "job",
@@ -1441,7 +1440,7 @@ async fn audit_job_start_returns_job_id() {
     )
     .await;
 
-    assert_eq!(jid.as_deref(), Some("job-123"));
+    assert_eq!(jid.as_deref(), Ok("job-123"));
 }
 
 #[tokio::test]
@@ -1659,6 +1658,7 @@ async fn rescan_alternatives_posts_the_overrides_payload() {
 
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
     let resp = super::rescan_alternatives(
+        &AppFolder::default(),
         "proj-1",
         &[super::AlternativeOverride {
             rule_id: "ARCH-1".to_string(),
@@ -1694,6 +1694,7 @@ async fn rescan_alternatives_surfaces_ok_false_message_instead_of_failing_silent
 
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
     let resp = super::rescan_alternatives(
+        &AppFolder::default(),
         "proj-1",
         &[super::AlternativeOverride {
             rule_id: "ARCH-1".to_string(),
@@ -1715,6 +1716,7 @@ async fn rescan_alternatives_surfaces_ok_false_message_instead_of_failing_silent
 async fn rescan_alternatives_returns_none_on_network_failure() {
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", "http://127.0.0.1:9");
     let resp = super::rescan_alternatives(
+        &AppFolder::default(),
         "proj-1",
         &[super::AlternativeOverride {
             rule_id: "ARCH-1".to_string(),

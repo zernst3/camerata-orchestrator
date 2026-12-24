@@ -45,6 +45,7 @@ pub(in crate::cockpit) fn DevelopmentPhaseView(
     #[props(default = OversightMode::Interactive)]
     oversight: OversightMode,
 ) -> Element {
+    let app_folder = use_app_folder_copy();
     let toasts = use_context::<Signal<Vec<crate::toast::Toast>>>();
 
     // story_id clone for the dev-run button (must be captured by value in the closure).
@@ -395,7 +396,7 @@ pub(in crate::cockpit) fn DevelopmentPhaseView(
                                 dev_starting.set(true);
                                 spawn(async move {
                                     let _guard = crate::loading::LoadingGuard::new();
-                                    match start_dev_run(&sid, &tm, skip_l2).await {
+                                    match start_dev_run(&app_folder(), &sid, &tm, skip_l2).await {
                                         StartRunOutcome::Started(rid) => {
                                             // BUG C: the server transitions DecisionsApproved →
                                             // Development immediately, so bump the LEFT-NAV list
@@ -516,7 +517,7 @@ pub(in crate::cockpit) fn DevelopmentPhaseView(
                                                     .map(|r| approved_decision_lines(&r))
                                                     .unwrap_or_default();
                                                 let system = development_chat_system_prompt(&sid, &decisions);
-                                                match phase_chat_turn(&msg, &model, &system, history).await {
+                                                match phase_chat_turn(&app_folder(), &msg, &model, &system, history).await {
                                                     Ok(reply) => {
                                                         // Persist the REAL AI turn so the chat round-trips.
                                                         let _ = append_development_chat(&sid, "agent", &reply).await;
@@ -616,7 +617,7 @@ pub(in crate::cockpit) fn DevelopmentPhaseView(
                                             return;
                                         }
                                         bug_report.set(String::new());
-                                        match start_dev_run(&sid, &tm, false).await {
+                                        match start_dev_run(&app_folder(), &sid, &tm, false).await {
                                             StartRunOutcome::Started(rid) => {
                                                 poll_run_to_done(rid, active_run, uow_refresh, Some(toasts)).await;
                                             }

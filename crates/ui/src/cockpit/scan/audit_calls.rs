@@ -87,23 +87,26 @@ pub(in crate::cockpit) struct RescanAlternativesResp {
 /// server-reported `{ ok: false, message }` still deserializes into `Some(..)` so the caller
 /// can read `message` (see this type's doc comment).
 pub(in crate::cockpit) async fn rescan_alternatives(
+    folder: &AppFolder,
     project_id: &str,
     overrides: &[AlternativeOverride],
 ) -> Option<RescanAlternativesResp> {
     let _guard = crate::loading::LoadingGuard::new();
-    reqwest::Client::new()
-        .post(format!(
-            "{}/api/projects/{}/rescan-alternatives",
-            crate::bff_base(),
-            project_id
-        ))
-        .json(&serde_json::json!({ "overrides": overrides }))
-        .send()
-        .await
-        .ok()?
-        .json::<RescanAlternativesResp>()
-        .await
-        .ok()
+    crate::server_line::sent(
+        folder,
+        reqwest::Client::new()
+            .post(format!(
+                "{}/api/projects/{}/rescan-alternatives",
+                crate::bff_base(),
+                project_id
+            ))
+            .json(&serde_json::json!({ "overrides": overrides })),
+    )
+    .await
+    .ok()?
+    .json::<RescanAlternativesResp>()
+    .await
+    .ok()
 }
 
 /// Response body of `POST /api/projects/:id/accept-alternatives`: `{ ok, message?, accepted,
@@ -1050,12 +1053,14 @@ pub(in crate::cockpit) fn job_exec_mode(picked: &str) -> String {
     }
 }
 
-/// Mode 3: START an async audit job, returning its id (the request returns immediately).
+/// Mode 3: START an async audit job, returning its id (the request returns immediately), or why it
+/// did not start.
 /// `deep` forwards the opt-in deep compliance & security tier (#55); the server
 /// runs the three lenses after the standard audit completes and attaches the result
 /// to the final job report's `deep` field.
 #[allow(clippy::too_many_arguments)]
 pub(in crate::cockpit) async fn audit_job_start(
+    folder: &AppFolder,
     repos: &[String],
     rules: &[SelectedAuditRule],
     exec_mode: &str,
@@ -1064,7 +1069,7 @@ pub(in crate::cockpit) async fn audit_job_start(
     run_ai_review: bool,
     run_deterministic: bool,
     max_cost_usd: Option<f64>,
-) -> Option<String> {
+) -> Result<String, String> {
     let body = audit_request_json(
         repos,
         rules,
@@ -1075,16 +1080,17 @@ pub(in crate::cockpit) async fn audit_job_start(
         run_deterministic,
         max_cost_usd,
     );
-    let v: serde_json::Value = reqwest::Client::new()
+    let request = reqwest::Client::new()
         .post(format!("{}/api/onboard/audit/start", crate::bff_base()))
-        .json(&body)
-        .send()
-        .await
-        .ok()?
-        .json()
-        .await
-        .ok()?;
-    v.get("job_id").and_then(|j| j.as_str()).map(String::from)
+        .json(&body);
+    let resp = crate::server_line::sent(folder, request).await?;
+    let answer: serde_json::Value = resp.json().await.unwrap_or_default();
+    match answer["job_id"].as_str() {
+        Some(id) => Ok(id.to_string()),
+        None => Err(crate::server_line::refusal(&answer)
+            .unwrap_or("the request to submit it failed.")
+            .to_string()),
+    }
 }
 
 /// Recommend a scan mode by the scanned codebase's SCALE (the design's auto-select):
@@ -1146,20 +1152,25 @@ pub(in crate::cockpit) fn resume_url(base: &str, run_id: &str, limit: Option<f64
 }
 
 /// Start the resume of a saved run as a background job; returns the job id, or the plain reason.
-pub(in crate::cockpit) async fn resume_start(run_id: &str) -> Result<String, String> {
-    resume_start_at(run_id, None).await
+pub(in crate::cockpit) async fn resume_start(
+    folder: &AppFolder,
+    run_id: &str,
+) -> Result<String, String> {
+    resume_start_at(folder, run_id, None).await
 }
 
 /// [`resume_start`] at a raised spend limit (the operator approved a paused run's new estimate).
 pub(in crate::cockpit) async fn resume_start_at(
+    folder: &AppFolder,
     run_id: &str,
     limit: Option<f64>,
 ) -> Result<String, String> {
-    let resp = reqwest::Client::new()
-        .post(resume_url(&crate::bff_base(), run_id, limit))
-        .send()
-        .await
-        .map_err(|e| format!("could not reach the app's server: {e}"))?;
+    let resp = crate::server_line::sent(
+        folder,
+        reqwest::Client::new().post(resume_url(&crate::bff_base(), run_id, limit)),
+    )
+    .await
+    .map_err(|e| format!("could not reach the app's server: {e}"))?;
     let ok = resp.status().is_success();
     let body: serde_json::Value = resp.json().await.unwrap_or_default();
     if ok {
@@ -1168,8 +1179,7 @@ pub(in crate::cockpit) async fn resume_start_at(
             .map(str::to_string)
             .ok_or_else(|| "the server did not return a job".to_string())
     } else {
-        Err(body["error"]
-            .as_str()
+        Err(crate::server_line::refusal(&body)
             .unwrap_or("the run could not be resumed")
             .to_string())
     }
@@ -1417,7 +1427,7 @@ pub(in crate::cockpit) async fn poll_job(
 pub(in crate::cockpit) const JOB_GONE_MESSAGE: &str = "The scan is no longer running: the server was restarted and lost the job. It is saved. Open it from the saved inspections and use Run what remains.";
 
 /// After how many polls in a row without an answer the screen says so.
-const LOST_AFTER: u32 = 3;
+pub(super) const LOST_AFTER: u32 = 3;
 
 /// What the screen says when the scan's status cannot be read [`LOST_AFTER`] times in a row. The
 /// scan is saved and may still be running on the server, so it must not be started again.

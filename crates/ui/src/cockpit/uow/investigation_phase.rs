@@ -34,6 +34,7 @@ pub(in crate::cockpit) fn InvestigationPhaseView(
     #[props(default = OversightMode::Interactive)]
     oversight: OversightMode,
 ) -> Element {
+    let app_folder = use_app_folder_copy();
     let toasts_inv = use_context::<Signal<Vec<crate::toast::Toast>>>();
 
     // Clarification refresh counter, shared with the NEEDS-YOU queue via context so an answer
@@ -280,7 +281,7 @@ pub(in crate::cockpit) fn InvestigationPhaseView(
                                     note.as_deref(),
                                     &decisions,
                                 );
-                                match phase_chat_turn(&msg, &model, &system, history).await {
+                                match phase_chat_turn(&app_folder(), &msg, &model, &system, history).await {
                                     Ok(reply) => {
                                         // Persist the REAL AI turn (role "agent") so the
                                         // transcript round-trips on reload.

@@ -1,4 +1,5 @@
 use super::*;
+use camerata_ui::app_folder::AppFolder;
 
 // ── wire types ────────────────────────────────────────────────────────────────
 
@@ -289,6 +290,7 @@ pub(super) fn turns_to_history(turns: &[Turn]) -> Vec<ChatHistoryTurn> {
 /// question through the directory and send only the picked pieces, naming the same project. Both
 /// send paths call this.
 pub(super) async fn run_turn(
+    folder: AppFolder,
     project_open: bool,
     catalog: String,
     finding: Option<FindingContext>,
@@ -298,8 +300,10 @@ pub(super) async fn run_turn(
 ) -> TurnRun {
     let ctx = build_send_context(project_open, catalog, finding).await;
     let settings = fetch_router_settings().await;
-    let reply = routed_turn(&HttpCaller, &ctx, &settings, &choice, prompt, history).await;
+    let caller = HttpCaller(folder);
+    let reply = routed_turn(&caller, &ctx, &settings, &choice, prompt, history).await;
     TurnRun {
+        caller,
         reply,
         ctx,
         settings,
@@ -309,6 +313,7 @@ pub(super) async fn run_turn(
 /// What one chat turn leaves behind: the reply, and the context and settings it ran with (the
 /// summary call that follows reuses them instead of fetching again).
 pub(super) struct TurnRun {
+    caller: HttpCaller,
     pub(super) reply: Result<ChatResp, String>,
     ctx: ChatContext,
     settings: RouterSettings,
@@ -332,11 +337,12 @@ impl TurnRun {
         if self.reply.is_err() {
             return super::turn_summary::fallback_summary(&turn);
         }
-        super::turn_summary::summary_for(&HttpCaller, &self.ctx, &self.settings, &turn).await
+        super::turn_summary::summary_for(&self.caller, &self.ctx, &self.settings, &turn).await
     }
 }
 
 pub(super) async fn send_chat(
+    folder: &camerata_ui::app_folder::AppFolder,
     prompt: &str,
     model: &str,
     system: &str,
@@ -352,12 +358,14 @@ pub(super) async fn send_chat(
         "project_id": project_id,
         "history": history,
     });
-    let resp = reqwest::Client::new()
-        .post(format!("{}/api/chat", crate::bff_base()))
-        .json(&body)
-        .send()
-        .await
-        .map_err(|e| format!("request to /api/chat failed: {e}"))?;
+    let resp = crate::server_line::sent(
+        folder,
+        reqwest::Client::new()
+            .post(format!("{}/api/chat", crate::bff_base()))
+            .json(&body),
+    )
+    .await
+    .map_err(|e| format!("request to /api/chat failed: {e}"))?;
     let status = resp.status();
     // Read the body as text first so a non-2xx error body (e.g. the real `claude`
     // CLI failure the server surfaces) is preserved instead of being swallowed by

@@ -193,7 +193,9 @@ When you run `cargo run -p camerata-ui`:
    path. The window learns it once, from the server it opens on (`AppFolder`), and sends it
    (`server_line::sent`) with every read, save and clearing of the draft, every read and write of the
    review, every write of a decision or a ruling, **Complete onboarding**, **Reset onboarding**,
-   opening, importing and removing a project, and the two deletions. The server answers 409
+   opening, importing and removing a project, the two deletions, and whatever starts paid work now or
+   on a schedule (an inspection, a resume, a run, a chat, a routine, the scheduler entry). The server
+   answers 409
    `other_data_folder` to any request that names another folder, before its handler runs. The other
    changes the window sends name no folder yet: `crates/ui/tests/requests_without_a_folder.txt` lists
    them, and a new one fails `requests_name_the_folder`. A request that names none is served, so
@@ -211,7 +213,8 @@ When you run `cargo run -p camerata-ui`:
    (`save_onboarding_draft_ordered`), and a scan's status is asked for until a server answers
    (`poll_job`). The draft is read the same way when a screen opens (`read_onboarding_draft`): until a
    server has said what is saved, the results are not shown, nothing is saved, and **Propose rules**,
-   which clears the draft, waits.
+   which clears the draft, waits. A running inspection, its cost and **Stop inspection** stay on the
+   screen, and a report that arrives meanwhile is kept over the older one in the draft.
    **Identity before reuse (#566).** `/api/health` reports `commit`, `dirty`,
    `data_dir` (`app_dirs::camerata_dir()`) and `state_dir`
    (`scan_cache::state_dir::dir()`). Before reusing a healthy server, the launcher

@@ -79,7 +79,14 @@ async fn start_update_branch_run_sends_body_and_returns_run_id() {
         .await;
 
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-    let out = super::start_update_branch_run("CAM-9", "main", "origin", "claude-opus-5").await;
+    let out = super::start_update_branch_run(
+        &AppFolder::default(),
+        "CAM-9",
+        "main",
+        "origin",
+        "claude-opus-5",
+    )
+    .await;
 
     match out {
         StartRunOutcome::Started(id) => assert_eq!(id, "run-42"),
@@ -104,7 +111,8 @@ async fn start_update_branch_run_maps_400_to_blocked_reason() {
         .await;
 
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-    let out = super::start_update_branch_run("CAM-9", "main", "origin", "m").await;
+    let out =
+        super::start_update_branch_run(&AppFolder::default(), "CAM-9", "main", "origin", "m").await;
 
     match out {
         StartRunOutcome::Blocked(reason) => assert_eq!(reason, "no branch yet"),
@@ -546,7 +554,8 @@ async fn send_phase_chat_posts_to_api_chat_and_returns_text() {
         .await;
 
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-    let out = super::send_phase_chat("hi", "m", "SYS", Some("p-1"), hist).await;
+    let out =
+        super::send_phase_chat(&AppFolder::default(), "hi", "m", "SYS", Some("p-1"), hist).await;
 
     assert_eq!(out.unwrap(), "grounded reply");
 }
@@ -566,7 +575,7 @@ async fn send_phase_chat_surfaces_backend_error() {
         .await;
 
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-    let out = super::send_phase_chat("hi", "m", "SYS", None, vec![]).await;
+    let out = super::send_phase_chat(&AppFolder::default(), "hi", "m", "SYS", None, vec![]).await;
 
     let err = out.unwrap_err();
     assert!(err.contains("500"), "status surfaced: {err}");
@@ -588,7 +597,7 @@ async fn send_phase_chat_rejects_empty_model_reply() {
         .await;
 
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-    let out = super::send_phase_chat("hi", "m", "SYS", None, vec![]).await;
+    let out = super::send_phase_chat(&AppFolder::default(), "hi", "m", "SYS", None, vec![]).await;
 
     assert!(out.unwrap_err().contains("empty response"));
 }
@@ -700,7 +709,7 @@ async fn start_pr_resolve_run_sends_model_and_returns_started() {
         .await;
 
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-    let out = super::start_pr_resolve_run("CAM-1", "claude-sonnet-4").await;
+    let out = super::start_pr_resolve_run(&AppFolder::default(), "CAM-1", "claude-sonnet-4").await;
 
     match out {
         StartRunOutcome::Started(id) => assert_eq!(id, "run-7"),

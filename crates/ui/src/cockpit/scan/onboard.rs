@@ -208,6 +208,7 @@ const MARK_SCHEDULE_HEALTH: &str = "inspection-view-schedule-health";
 
 #[component]
 pub(in crate::cockpit) fn OnboardView(connection: Option<ProviderView>) -> Element {
+    let app_folder = use_app_folder_copy();
     let toasts = use_context::<Signal<Vec<crate::toast::Toast>>>();
     let mut path = use_signal(|| OnboardPath::Brownfield);
     // The Schedule health view (#505, #794): shown under the heading while its button is on.
@@ -374,10 +375,14 @@ pub(in crate::cockpit) fn OnboardView(connection: Option<ProviderView>) -> Eleme
                 || async {
                     match restart {
                         Some(limit) => {
-                            super::saved_inspections::start_again_on_this_build(&run_id, limit)
-                                .await
+                            super::saved_inspections::start_again_on_this_build(
+                                &app_folder(),
+                                &run_id,
+                                limit,
+                            )
+                            .await
                         }
-                        None => resume_start(&run_id).await,
+                        None => resume_start(&app_folder(), &run_id).await,
                     }
                 },
                 |jid| async move {
@@ -661,6 +666,9 @@ pub(in crate::cockpit) fn OnboardView(connection: Option<ProviderView>) -> Eleme
         .copied()
         .collect();
 
+    let results_shown = path() == OnboardPath::Brownfield
+        && project_known()
+        && scan.read().as_ref().is_some_and(|s| !s.gated);
     rsx! {
         div { class: "onboard",
             div { class: "onboard-head",
@@ -668,6 +676,12 @@ pub(in crate::cockpit) fn OnboardView(connection: Option<ProviderView>) -> Eleme
                 p { class: "onboard-sub", "Choose rules, inspect, then review and export." }
                 if let Some(why) = draft_waits() {
                     DraftWaits { why }
+                }
+                // The results follow the run they show. Without them it is followed here.
+                if !results_shown {
+                    if let Some(job) = active_audit_job() {
+                        RunningInspection { key: "{job}", job }
+                    }
                 }
                 // The inspection's start screen carries the "Guided inspection" switch.
                 crate::walkthrough::GuidedSwitch {}

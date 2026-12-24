@@ -5,18 +5,21 @@ use super::*;
 
 /// Start the gated "resolve PR feedback" run for a UoW. Mirrors `start_update_branch_run`.
 pub(in crate::cockpit) async fn start_pr_resolve_run(
+    folder: &AppFolder,
     story_id: &str,
     model: &str,
 ) -> StartRunOutcome {
-    let resp = match reqwest::Client::new()
-        .post(format!(
-            "{}/api/uow/{}/pr/resolve",
-            crate::bff_base(),
-            enc_seg(story_id)
-        ))
-        .json(&serde_json::json!({ "model": model }))
-        .send()
-        .await
+    let resp = match crate::server_line::sent(
+        folder,
+        reqwest::Client::new()
+            .post(format!(
+                "{}/api/uow/{}/pr/resolve",
+                crate::bff_base(),
+                enc_seg(story_id)
+            ))
+            .json(&serde_json::json!({ "model": model })),
+    )
+    .await
     {
         Ok(r) => r,
         Err(_) => return StartRunOutcome::Failed,
@@ -26,7 +29,10 @@ pub(in crate::cockpit) async fn start_pr_resolve_run(
         let body = resp.json::<serde_json::Value>().await.unwrap_or_default();
         return match crate::run_hold_notice::refusal_notice(&body) {
             Some(notice) => StartRunOutcome::Refused(notice),
-            None => StartRunOutcome::Failed,
+            None => match crate::server_line::refusal(&body) {
+                Some(why) => StartRunOutcome::Blocked(why.to_string()),
+                None => StartRunOutcome::Failed,
+            },
         };
     }
     if resp.status().as_u16() == 400 {

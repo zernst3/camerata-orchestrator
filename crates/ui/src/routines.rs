@@ -4,6 +4,7 @@
 //! run-now, and a create form. Run-now executes a governed run (real gate verdicts)
 //! and records the summary. The auto-fire scheduler is the remaining wiring.
 
+use camerata_ui::app_folder::{use_app_folder_copy, AppFolder};
 use dioxus::prelude::*;
 
 use crate::md::md_to_html;
@@ -305,19 +306,20 @@ async fn fetch_routine_templates() -> Option<Vec<RoutineTemplate>> {
 
 /// Instantiate a routine from a template. Returns the routine prefilled with the
 /// template's defaults, ready for the architect to review and customize before saving.
-async fn instantiate_from_template(template_id: &str) -> Option<RoutineView> {
-    reqwest::Client::new()
-        .post(format!(
+async fn instantiate_from_template(folder: &AppFolder, template_id: &str) -> Option<RoutineView> {
+    crate::server_line::sent(
+        folder,
+        reqwest::Client::new().post(format!(
             "{}/api/routines/templates/{}/instantiate",
             crate::bff_base(),
             template_id
-        ))
-        .send()
-        .await
-        .ok()?
-        .json::<RoutineView>()
-        .await
-        .ok()
+        )),
+    )
+    .await
+    .ok()?
+    .json::<RoutineView>()
+    .await
+    .ok()
 }
 
 fn default_true() -> bool {
@@ -416,46 +418,62 @@ async fn fetch_open_escalations() -> Option<Vec<EscalationView>> {
 /// Send one message in the escalation review conversation; the lead-engineer agent
 /// replies (it never unblocks — only `answer_escalation` does). Returns the updated
 /// escalation with both turns appended.
-async fn chat_escalation(id: &str, message: &str, model: &str) -> Option<EscalationView> {
-    reqwest::Client::new()
-        .post(format!("{}/api/escalations/{}/chat", crate::bff_base(), id))
-        .json(&serde_json::json!({ "message": message, "model": model }))
-        .send()
-        .await
-        .ok()?
-        .json::<EscalationView>()
-        .await
-        .ok()
+async fn chat_escalation(
+    folder: &AppFolder,
+    id: &str,
+    message: &str,
+    model: &str,
+) -> Option<EscalationView> {
+    crate::server_line::sent(
+        folder,
+        reqwest::Client::new()
+            .post(format!("{}/api/escalations/{}/chat", crate::bff_base(), id))
+            .json(&serde_json::json!({ "message": message, "model": model })),
+    )
+    .await
+    .ok()?
+    .json::<EscalationView>()
+    .await
+    .ok()
 }
 
 /// Submit the architect's authorization to an escalation. Returns the resolved
 /// escalation (including the server's `translated_directive`) on success.
-async fn answer_escalation(id: &str, answer: &str, action: &str) -> Option<EscalationView> {
-    reqwest::Client::new()
-        .post(format!(
-            "{}/api/escalations/{}/answer",
-            crate::bff_base(),
-            id
-        ))
-        .json(&serde_json::json!({ "answer": answer, "action": action }))
-        .send()
-        .await
-        .ok()?
-        .json::<EscalationView>()
-        .await
-        .ok()
+async fn answer_escalation(
+    folder: &AppFolder,
+    id: &str,
+    answer: &str,
+    action: &str,
+) -> Option<EscalationView> {
+    crate::server_line::sent(
+        folder,
+        reqwest::Client::new()
+            .post(format!(
+                "{}/api/escalations/{}/answer",
+                crate::bff_base(),
+                id
+            ))
+            .json(&serde_json::json!({ "answer": answer, "action": action })),
+    )
+    .await
+    .ok()?
+    .json::<EscalationView>()
+    .await
+    .ok()
 }
 
-async fn set_enabled(id: &str, enabled: bool) -> Option<RoutineView> {
-    reqwest::Client::new()
-        .post(format!("{}/api/routines/{}/enable", crate::bff_base(), id))
-        .json(&serde_json::json!({ "enabled": enabled }))
-        .send()
-        .await
-        .ok()?
-        .json::<RoutineView>()
-        .await
-        .ok()
+async fn set_enabled(folder: &AppFolder, id: &str, enabled: bool) -> Option<RoutineView> {
+    crate::server_line::sent(
+        folder,
+        reqwest::Client::new()
+            .post(format!("{}/api/routines/{}/enable", crate::bff_base(), id))
+            .json(&serde_json::json!({ "enabled": enabled })),
+    )
+    .await
+    .ok()?
+    .json::<RoutineView>()
+    .await
+    .ok()
 }
 
 /// Provision an imported routine on this backend (the "Set up" action). Returns the
@@ -475,18 +493,21 @@ async fn provision(id: &str) -> Option<RoutineView> {
         .ok()
 }
 
-async fn run_now(id: &str) -> Option<RoutineView> {
-    reqwest::Client::new()
-        .post(format!("{}/api/routines/{}/run", crate::bff_base(), id))
-        .send()
-        .await
-        .ok()?
-        .json::<RoutineView>()
-        .await
-        .ok()
+async fn run_now(folder: &AppFolder, id: &str) -> Option<RoutineView> {
+    crate::server_line::sent(
+        folder,
+        reqwest::Client::new().post(format!("{}/api/routines/{}/run", crate::bff_base(), id)),
+    )
+    .await
+    .ok()?
+    .json::<RoutineView>()
+    .await
+    .ok()
 }
 
+#[allow(clippy::too_many_arguments)] // see `update_routine`
 async fn create_routine(
+    folder: &AppFolder,
     name: &str,
     schedule: &str,
     intent: &str,
@@ -495,22 +516,25 @@ async fn create_routine(
     project_id: Option<&str>,
     model: &str,
 ) -> Option<RoutineView> {
-    reqwest::Client::new()
-        .post(format!("{}/api/routines", crate::bff_base()))
-        .json(&serde_json::json!({
-            "name": name, "schedule": schedule, "intent": intent, "prompt": prompt,
-            "scope": scope, "project_id": project_id, "model": model
-        }))
-        .send()
-        .await
-        .ok()?
-        .json::<RoutineView>()
-        .await
-        .ok()
+    crate::server_line::sent(
+        folder,
+        reqwest::Client::new()
+            .post(format!("{}/api/routines", crate::bff_base()))
+            .json(&serde_json::json!({
+                "name": name, "schedule": schedule, "intent": intent, "prompt": prompt,
+                "scope": scope, "project_id": project_id, "model": model
+            })),
+    )
+    .await
+    .ok()?
+    .json::<RoutineView>()
+    .await
+    .ok()
 }
 
 #[allow(clippy::too_many_arguments)] // a flat routine payload reads clearer than a struct here
 async fn update_routine(
+    folder: &AppFolder,
     id: &str,
     name: &str,
     schedule: &str,
@@ -520,18 +544,20 @@ async fn update_routine(
     project_id: Option<&str>,
     model: &str,
 ) -> Option<RoutineView> {
-    reqwest::Client::new()
-        .put(format!("{}/api/routines/{}", crate::bff_base(), id))
-        .json(&serde_json::json!({
-            "name": name, "schedule": schedule, "intent": intent, "prompt": prompt,
-            "scope": scope, "project_id": project_id, "model": model
-        }))
-        .send()
-        .await
-        .ok()?
-        .json::<RoutineView>()
-        .await
-        .ok()
+    crate::server_line::sent(
+        folder,
+        reqwest::Client::new()
+            .put(format!("{}/api/routines/{}", crate::bff_base(), id))
+            .json(&serde_json::json!({
+                "name": name, "schedule": schedule, "intent": intent, "prompt": prompt,
+                "scope": scope, "project_id": project_id, "model": model
+            })),
+    )
+    .await
+    .ok()?
+    .json::<RoutineView>()
+    .await
+    .ok()
 }
 
 async fn delete_routine(id: &str) -> bool {
@@ -544,16 +570,23 @@ async fn delete_routine(id: &str) -> bool {
 }
 
 /// Draft the operational prompt from the user's intent. Returns (prompt, authored_by).
-async fn draft_prompt(intent: &str, scope: &str, model: &str) -> Option<(String, String)> {
-    let v: serde_json::Value = reqwest::Client::new()
-        .post(format!("{}/api/routines/draft-prompt", crate::bff_base()))
-        .json(&serde_json::json!({ "intent": intent, "scope": scope, "model": model }))
-        .send()
-        .await
-        .ok()?
-        .json()
-        .await
-        .ok()?;
+async fn draft_prompt(
+    folder: &AppFolder,
+    intent: &str,
+    scope: &str,
+    model: &str,
+) -> Option<(String, String)> {
+    let v: serde_json::Value = crate::server_line::sent(
+        folder,
+        reqwest::Client::new()
+            .post(format!("{}/api/routines/draft-prompt", crate::bff_base()))
+            .json(&serde_json::json!({ "intent": intent, "scope": scope, "model": model })),
+    )
+    .await
+    .ok()?
+    .json()
+    .await
+    .ok()?;
     let prompt = v.get("prompt")?.as_str()?.to_string();
     let authored_by = v
         .get("authored_by")
@@ -575,6 +608,7 @@ enum RoutineFilter {
 
 #[component]
 pub fn RoutineDashboard() -> Element {
+    let app_folder = use_app_folder_copy();
     let mut refresh = use_signal(|| 0u32);
     let routines_res = use_resource(move || {
         let _dep = refresh();
@@ -882,7 +916,7 @@ pub fn RoutineDashboard() -> Element {
                                             onclick: move |_| {
                                                 let id = id_toggle.clone();
                                                 spawn(async move {
-                                                    if set_enabled(&id, !enabled).await.is_some() {
+                                                    if set_enabled(&app_folder(), &id, !enabled).await.is_some() {
                                                         refresh += 1;
                                                     }
                                                 });
@@ -910,7 +944,7 @@ pub fn RoutineDashboard() -> Element {
                                             let id = id_run.clone();
                                             spawn(async move {
                                                 let _guard = crate::loading::LoadingGuard::new();
-                                                if run_now(&id).await.is_some() {
+                                                if run_now(&app_folder(), &id).await.is_some() {
                                                     refresh += 1;
                                                 }
                                             });
@@ -1044,7 +1078,7 @@ pub fn RoutineDashboard() -> Element {
                                                         chatting.set(true);
                                                         spawn(async move {
                                                             let _guard = crate::loading::LoadingGuard::new();
-                                                            if chat_escalation(&id, &msg, &md).await.is_some() {
+                                                            if chat_escalation(&app_folder(), &id, &msg, &md).await.is_some() {
                                                                 chat_input.set(String::new());
                                                                 refresh += 1;
                                                             }
@@ -1092,7 +1126,7 @@ pub fn RoutineDashboard() -> Element {
                                                             spawn(async move {
                                                                 // The answer is translated by a model: hold the Bombe for it.
                                                                 let _guard = crate::loading::LoadingGuard::new();
-                                                                if let Some(resolved) = answer_escalation(&id, &text, "approve").await {
+                                                                if let Some(resolved) = answer_escalation(&app_folder(), &id, &text, "approve").await {
                                                                     if let Some(directive) = resolved.translated_directive {
                                                                         last_directive.set(Some(directive));
                                                                     }
@@ -1161,7 +1195,7 @@ pub fn RoutineDashboard() -> Element {
                                                     onclick: move |_| {
                                                         let id = tmpl_id.clone();
                                                         spawn(async move {
-                                                            if let Some(rt) = instantiate_from_template(&id).await {
+                                                            if let Some(rt) = instantiate_from_template(&app_folder(), &id).await {
                                                                 name.set(rt.name.clone());
                                                                 intent.set(rt.intent.clone());
                                                                 prompt.set(rt.prompt.clone());
@@ -1356,7 +1390,7 @@ pub fn RoutineDashboard() -> Element {
                             drafting.set(true);
                             spawn(async move {
                                 let _guard = crate::loading::LoadingGuard::new();
-                                if let Some((p, by)) = draft_prompt(&i, &sc, &md).await {
+                                if let Some((p, by)) = draft_prompt(&app_folder(), &i, &sc, &md).await {
                                     prompt.set(p);
                                     authored_by.set(by);
                                 }
@@ -1400,8 +1434,8 @@ pub fn RoutineDashboard() -> Element {
                             spawn(async move {
                                 let pid = pid.as_deref();
                                 let ok = match &edit_id {
-                                    Some(id) => update_routine(id, &n, &s, &i, &p, &sc, pid, &md).await.is_some(),
-                                    None => create_routine(&n, &s, &i, &p, &sc, pid, &md).await.is_some(),
+                                    Some(id) => update_routine(&app_folder(), id, &n, &s, &i, &p, &sc, pid, &md).await.is_some(),
+                                    None => create_routine(&app_folder(), &n, &s, &i, &p, &sc, pid, &md).await.is_some(),
                                 };
                                 if ok {
                                     refresh += 1;
@@ -1743,7 +1777,7 @@ mod tests {
             .await;
 
         let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-        let rt = super::instantiate_from_template("t1").await;
+        let rt = super::instantiate_from_template(&AppFolder::default(), "t1").await;
 
         let rt = rt.expect("instantiate returns a RoutineView");
         assert_eq!(rt.id, "r-new");
@@ -1774,6 +1808,7 @@ mod tests {
 
         let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
         let created = super::create_routine(
+            &AppFolder::default(),
             "Nightly",
             "daily 09:00",
             "scan deps",
@@ -1812,6 +1847,7 @@ mod tests {
 
         let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
         let updated = super::update_routine(
+            &AppFolder::default(),
             "r1",
             "Renamed",
             "weekly Mon 08:00",
@@ -1846,7 +1882,7 @@ mod tests {
             .await;
 
         let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-        let r = super::set_enabled("r1", true).await;
+        let r = super::set_enabled(&AppFolder::default(), "r1", true).await;
 
         let r = r.expect("returns the updated routine");
         assert!(r.enabled);
@@ -1896,7 +1932,7 @@ mod tests {
             .await;
 
         let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-        let r = super::run_now("r1").await;
+        let r = super::run_now(&AppFolder::default(), "r1").await;
 
         let r = r.expect("returns the routine with a last_run summary");
         let last = r.last_run.expect("run_now records a summary");
@@ -1969,7 +2005,9 @@ mod tests {
             .await;
 
         let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-        let esc = super::chat_escalation("e1", "why did you stop?", "claude-x").await;
+        let esc =
+            super::chat_escalation(&AppFolder::default(), "e1", "why did you stop?", "claude-x")
+                .await;
 
         let esc = esc.expect("returns the escalation with the conversation appended");
         assert_eq!(esc.conversation.len(), 2);
@@ -1999,7 +2037,9 @@ mod tests {
             .await;
 
         let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-        let esc = super::answer_escalation("e1", "go with option B", "approve").await;
+        let esc =
+            super::answer_escalation(&AppFolder::default(), "e1", "go with option B", "approve")
+                .await;
 
         let esc = esc.expect("returns the resolved escalation");
         assert_eq!(esc.status, "resolved");
@@ -2026,7 +2066,13 @@ mod tests {
             .await;
 
         let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-        let drafted = super::draft_prompt("scan deps nightly", "read-only", "claude-x").await;
+        let drafted = super::draft_prompt(
+            &AppFolder::default(),
+            "scan deps nightly",
+            "read-only",
+            "claude-x",
+        )
+        .await;
 
         let (prompt, authored_by) = drafted.expect("draft returns (prompt, authored_by)");
         assert_eq!(prompt, "You are a dependency scanner...");
@@ -2049,7 +2095,7 @@ mod tests {
             .await;
 
         let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-        let drafted = super::draft_prompt("x", "read-only", "m").await;
+        let drafted = super::draft_prompt(&AppFolder::default(), "x", "read-only", "m").await;
 
         let (prompt, authored_by) = drafted.expect("draft returns a tuple");
         assert_eq!(prompt, "scaffolded prompt");

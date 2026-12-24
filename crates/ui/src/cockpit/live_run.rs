@@ -99,42 +99,48 @@ pub(super) async fn fetch_open_uow_escalations() -> Vec<crate::routines::Escalat
 /// (`"approve"` | `"amend"` | `"reject"`). Approve/Amend resume the paused run from its checkpoint;
 /// Reject reverts the worktree and stops it. Returns the resolved escalation.
 pub(super) async fn answer_uow_escalation(
+    folder: &AppFolder,
     id: &str,
     answer: &str,
     action: &str,
 ) -> Option<crate::routines::EscalationView> {
-    reqwest::Client::new()
-        .post(format!(
-            "{}/api/escalations/{}/answer",
-            crate::bff_base(),
-            id
-        ))
-        .json(&serde_json::json!({ "answer": answer, "action": action }))
-        .send()
-        .await
-        .ok()?
-        .json::<crate::routines::EscalationView>()
-        .await
-        .ok()
+    crate::server_line::sent(
+        folder,
+        reqwest::Client::new()
+            .post(format!(
+                "{}/api/escalations/{}/answer",
+                crate::bff_base(),
+                id
+            ))
+            .json(&serde_json::json!({ "answer": answer, "action": action })),
+    )
+    .await
+    .ok()?
+    .json::<crate::routines::EscalationView>()
+    .await
+    .ok()
 }
 
 /// Discuss a UoW review with the lead-engineer agent (`POST /api/escalations/:id/chat`). Chatting
 /// NEVER decides the review (only Approve/Amend/Reject does); it returns the escalation with the
 /// human turn + the agent's reply appended, so the panel can show the thread.
 pub(super) async fn chat_uow_escalation(
+    folder: &AppFolder,
     id: &str,
     message: &str,
     model: &str,
 ) -> Option<crate::routines::EscalationView> {
-    reqwest::Client::new()
-        .post(format!("{}/api/escalations/{}/chat", crate::bff_base(), id))
-        .json(&serde_json::json!({ "message": message, "model": model }))
-        .send()
-        .await
-        .ok()?
-        .json::<crate::routines::EscalationView>()
-        .await
-        .ok()
+    crate::server_line::sent(
+        folder,
+        reqwest::Client::new()
+            .post(format!("{}/api/escalations/{}/chat", crate::bff_base(), id))
+            .json(&serde_json::json!({ "message": message, "model": model })),
+    )
+    .await
+    .ok()?
+    .json::<crate::routines::EscalationView>()
+    .await
+    .ok()
 }
 
 /// Resolve a UoW review (free fn so each action button can call it without moving a shared
@@ -150,6 +156,7 @@ pub(super) async fn chat_uow_escalation(
 /// see its doc comment) signals for that poll loop.
 #[allow(clippy::too_many_arguments)]
 fn submit_uow_review(
+    app_folder: Signal<AppFolder>,
     esc_id: String,
     decision_text: String,
     action: &'static str,
@@ -177,7 +184,7 @@ fn submit_uow_review(
         } else {
             decision_text
         };
-        let resolved = answer_uow_escalation(&esc_id, &answer, action).await;
+        let resolved = answer_uow_escalation(&app_folder(), &esc_id, &answer, action).await;
         submitting.set(false);
         match resolved {
             Some(esc) => {
@@ -212,6 +219,7 @@ pub(super) fn UowReviewPanel(
     esc: crate::routines::EscalationView,
     on_resolved: EventHandler<()>,
 ) -> Element {
+    let app_folder = use_app_folder_copy();
     // Optional so isolated render tests (no app root) don't panic on a missing provider.
     let toasts = try_consume_context::<Signal<Vec<crate::toast::Toast>>>();
     // Local copy so a chat reply updates the displayed thread immediately (the prop is immutable).
@@ -290,7 +298,7 @@ pub(super) fn UowReviewPanel(
                         chatting.set(true);
                         spawn(async move {
                             let _guard = crate::loading::LoadingGuard::new();
-                            if let Some(updated) = chat_uow_escalation(&id, &msg, &md).await {
+                            if let Some(updated) = chat_uow_escalation(&app_folder(), &id, &msg, &md).await {
                                 esc_view.set(updated);
                                 chat_input.set(String::new());
                             }
@@ -313,19 +321,19 @@ pub(super) fn UowReviewPanel(
                 button {
                     class: "btn-run uow-review-approve",
                     disabled: submitting(),
-                    onclick: move |_| submit_uow_review(id_approve.clone(), decision(), "approve", submitting, on_resolved, toasts, review_active_run, review_uow_refresh),
+                    onclick: move |_| submit_uow_review(app_folder, id_approve.clone(), decision(), "approve", submitting, on_resolved, toasts, review_active_run, review_uow_refresh),
                     "Approve & resume"
                 }
                 button {
                     class: "btn-run uow-review-amend",
                     disabled: submitting() || decision().trim().is_empty(),
-                    onclick: move |_| submit_uow_review(id_amend.clone(), decision(), "amend", submitting, on_resolved, toasts, review_active_run, review_uow_refresh),
+                    onclick: move |_| submit_uow_review(app_folder, id_amend.clone(), decision(), "amend", submitting, on_resolved, toasts, review_active_run, review_uow_refresh),
                     "Amend & resume"
                 }
                 button {
                     class: "btn-stop uow-review-reject",
                     disabled: submitting(),
-                    onclick: move |_| submit_uow_review(id_reject.clone(), decision(), "reject", submitting, on_resolved, toasts, review_active_run, review_uow_refresh),
+                    onclick: move |_| submit_uow_review(app_folder, id_reject.clone(), decision(), "reject", submitting, on_resolved, toasts, review_active_run, review_uow_refresh),
                     "Reject & revert"
                 }
             }
@@ -339,26 +347,29 @@ pub(super) fn UowReviewPanel(
 /// Submit a structured answer to a clarification (`POST /api/clarifications/:cid/answer`).
 /// Posts `{ selected, free_text, answered_by }`. Returns true on success.
 pub(super) async fn answer_clarification(
+    folder: &AppFolder,
     cid: &str,
     selected: Vec<String>,
     free_text: Option<String>,
 ) -> bool {
-    reqwest::Client::new()
-        .post(format!(
-            "{}/api/clarifications/{}/answer",
-            crate::bff_base(),
-            enc_seg(cid)
-        ))
-        .json(&serde_json::json!({
-            "selected": selected,
-            "free_text": free_text,
-            "answered_by": "you",
-        }))
-        .send()
-        .await
-        .ok()
-        .map(|r| r.status().is_success())
-        .unwrap_or(false)
+    crate::server_line::sent(
+        folder,
+        reqwest::Client::new()
+            .post(format!(
+                "{}/api/clarifications/{}/answer",
+                crate::bff_base(),
+                enc_seg(cid)
+            ))
+            .json(&serde_json::json!({
+                "selected": selected,
+                "free_text": free_text,
+                "answered_by": "you",
+            })),
+    )
+    .await
+    .ok()
+    .map(|r| r.status().is_success())
+    .unwrap_or(false)
 }
 
 /// A reusable AskUserQuestion-style panel for one clarification: renders the question,
@@ -371,6 +382,7 @@ pub(super) async fn answer_clarification(
 /// `allow_free_text`) renders just the "Other" box, so it stays back-compatible.
 #[component]
 pub(super) fn ClarifyQuestion(clar: ClarificationView, on_answered: EventHandler<()>) -> Element {
+    let app_folder = use_app_folder_copy();
     // Optional so isolated render tests (no app root) don't panic on a missing provider.
     let toasts = try_consume_context::<Signal<Vec<crate::toast::Toast>>>();
     // Selected option labels (one for single-select, many for multi-select).
@@ -474,7 +486,7 @@ pub(super) fn ClarifyQuestion(clar: ClarificationView, on_answered: EventHandler
                             submitting.set(true);
                             spawn(async move {
                                 let _guard = crate::loading::LoadingGuard::new();
-                                let ok = answer_clarification(&cid, sel, ft).await;
+                                let ok = answer_clarification(&app_folder(), &cid, sel, ft).await;
                                 submitting.set(false);
                                 if ok {
                                     on_answered.call(());
@@ -1194,6 +1206,7 @@ mod render_tests {
 
 #[cfg(test)]
 mod tests {
+    use camerata_ui::app_folder::AppFolder;
     // `CAMERATA_BFF_URL` is a process-global env override (see crate::bff_base()). `cargo test` runs
     // tests on parallel threads, so every Tier-2 test below that sets it carries
     // `#[serial_test::serial(process_env)]`, which serializes them crate-wide (and, unlike a std mutex
@@ -1386,7 +1399,13 @@ mod tests {
             .await;
 
         let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-        let out = super::answer_uow_escalation("esc-7", "Approved: proceed.", "approve").await;
+        let out = super::answer_uow_escalation(
+            &AppFolder::default(),
+            "esc-7",
+            "Approved: proceed.",
+            "approve",
+        )
+        .await;
 
         let out = out.expect("the resolved escalation parses");
         assert_eq!(out.id, "esc-7");
@@ -1427,7 +1446,13 @@ mod tests {
             .await;
 
         let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-        let out = super::answer_uow_escalation("esc-8", "Approved: proceed.", "approve").await;
+        let out = super::answer_uow_escalation(
+            &AppFolder::default(),
+            "esc-8",
+            "Approved: proceed.",
+            "approve",
+        )
+        .await;
 
         let out = out.expect("the resolved escalation parses");
         assert_eq!(
@@ -1466,8 +1491,13 @@ mod tests {
             .await;
 
         let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-        let out =
-            super::chat_uow_escalation("esc-3", "Why did this stop?", "claude-sonnet-5").await;
+        let out = super::chat_uow_escalation(
+            &AppFolder::default(),
+            "esc-3",
+            "Why did this stop?",
+            "claude-sonnet-5",
+        )
+        .await;
 
         let out = out.expect("the escalation with the appended turns parses");
         assert_eq!(out.conversation.len(), 2);
@@ -1499,6 +1529,7 @@ mod tests {
 
         let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
         let ok = super::answer_clarification(
+            &AppFolder::default(),
             "clar-2",
             vec!["Postgres".to_string()],
             Some("lean toward managed".to_string()),
@@ -1532,7 +1563,13 @@ mod tests {
             .await;
 
         let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-        let ok = super::answer_clarification("clar-5", vec!["Yes".to_string()], None).await;
+        let ok = super::answer_clarification(
+            &AppFolder::default(),
+            "clar-5",
+            vec!["Yes".to_string()],
+            None,
+        )
+        .await;
 
         assert!(
             ok,
@@ -1555,7 +1592,13 @@ mod tests {
             .await;
 
         let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-        let ok = super::answer_clarification("clar-9", vec!["X".to_string()], None).await;
+        let ok = super::answer_clarification(
+            &AppFolder::default(),
+            "clar-9",
+            vec!["X".to_string()],
+            None,
+        )
+        .await;
 
         assert!(!ok, "a 500 from the answer endpoint is reported as failure");
     }

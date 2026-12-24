@@ -38,6 +38,7 @@ pub(in crate::cockpit) fn DecisionsReviewPanel(
     models: Option<AuditModelsResp>,
     invest_model: Signal<String>,
 ) -> Element {
+    let app_folder = use_app_folder_copy();
     let toasts = use_context::<Signal<Vec<crate::toast::Toast>>>();
 
     // Local refresh tick so an approve/reject/add re-reads without bouncing the whole UoW.
@@ -183,7 +184,7 @@ pub(in crate::cockpit) fn DecisionsReviewPanel(
                                 let toasts = toasts;
                                 spawn(async move {
                                     let _guard = crate::loading::LoadingGuard::new();
-                                    match rerun_investigation_run(&sid, &md).await {
+                                    match rerun_investigation_run(&app_folder(), &sid, &md).await {
                                         crate::cockpit::BeginInvestigationOutcome::Started(rid) => {
                                             // `poll_run_to_done` bumps `uow_refresh` itself once the
                                             // run reaches a terminal state, which re-triggers this

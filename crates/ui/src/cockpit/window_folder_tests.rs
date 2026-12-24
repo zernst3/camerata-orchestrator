@@ -379,3 +379,150 @@ async fn results_whose_draft_the_server_could_not_give_never_replace_it() {
     assert_eq!(saved(&server).await.len(), 0);
     shows_and_saves_the_stored_review(&mut screen, &server).await;
 }
+
+thread_local! {
+    /// Whether the scan is on the screen, or still waits for the draft like the results do.
+    static WITH_RESULTS: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
+}
+
+/// The Inspection screen while `job-1` runs.
+fn inspection_with_a_run() -> Element {
+    use_context_provider(|| Signal::new(Vec::<crate::toast::Toast>::new()));
+    use_context_provider(|| {
+        let shown = WITH_RESULTS.get().then(|| stored_draft()["scan"].take());
+        Signal::new(shown.map(|scan| serde_json::from_value::<ScanReportView>(scan).unwrap()))
+    });
+    use_context_provider(|| Signal::new(CockpitView::Onboard));
+    use_context_provider(|| Signal::new(Some("job-1".to_string())));
+    use_context_provider(|| Signal::new(0_usize) as crate::loading::LoadingCount);
+    rsx! { OnboardView { connection: None } }
+}
+
+/// `server` answers for `job-1` with `status` and `report`, ahead of what it answered before.
+async fn mount_run(server: &MockServer, status: &str, report: serde_json::Value, before: u8) {
+    let job = json!({
+        "status": status, "done": 2, "total": 7, "findings": [], "report": report, "message": null
+    });
+    let answer = json!({ "job": job, "idle_ms": null, "cancel_requested": false });
+    Mock::given(path("/api/onboard/audit/job/job-1"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(answer))
+        .with_priority(before)
+        .mount(server)
+        .await;
+}
+
+/// The server works and only the draft is broken. The inspection that runs costs money all the
+/// while: how far it is and **Stop inspection** are on the screen, with its results and without.
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn a_running_inspection_can_be_stopped_while_the_draft_cannot_be_read() {
+    for with_results in [true, false] {
+        WITH_RESULTS.set(with_results);
+        let server = server_with_the_draft(500, u64::MAX).await;
+        mount_run(&server, "running", json!(null), 5).await;
+        let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
+        let mut screen = Mounted::mount_app(inspection_with_a_run);
+        let html = screen
+            .until("the run", |html| {
+                html.contains(SAYS) && html.contains("2/7 passes")
+            })
+            .await;
+        assert_eq!(html.matches("Stop inspection").count(), 1, "{html}");
+        assert!(!html.contains("Start over"), "nothing to work on: {html}");
+        screen.click("stop-inspection");
+        screen.pump(300).await;
+        let stops = changes(&server).await;
+        let stop = "POST /api/onboard/audit/job/job-1/cancel";
+        assert!(stops.iter().any(|(what, _)| what == stop), "{stops:?}");
+        assert!(saved(&server).await.is_empty());
+    }
+}
+
+/// The inspection ends before the draft could be read. Its report is the newer one: the older one
+/// of the draft does not take its place, on the screen or in what is saved.
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn a_report_that_came_while_the_draft_waited_is_not_replaced_by_the_older_one() {
+    WITH_RESULTS.set(true);
+    let server = server_with_the_draft(500, 25).await;
+    let mut report = stored_draft()["audit"].take();
+    report["findings"][0]["path"] = json!("src/new_finding.rs");
+    mount_run(&server, "done", report, 5).await;
+    let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
+    let mut screen = Mounted::mount_app(inspection_with_a_run);
+    screen
+        .until("the end of the run", |html| {
+            html.contains(SAYS) && html.contains("The inspection has ended.")
+        })
+        .await;
+    screen
+        .until("a save", |html| html.contains("Auto-saved at"))
+        .await;
+    for draft in saved(&server).await {
+        let kept = &draft["audit"]["findings"][0]["path"];
+        assert_eq!(kept, "src/new_finding.rs", "{draft}");
+    }
+}
+
+/// Whatever starts paid work names the folder, so a server on another one starts nothing.
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn nothing_that_costs_money_starts_in_another_folder() {
+    opened_on_ours().await;
+    let other = MockServer::start().await;
+    Mock::given(method("POST"))
+        .respond_with(of_another_folder(
+            json!({ "ok": true, "job_id": "j", "run_id": "r" }),
+        ))
+        .mount(&other)
+        .await;
+    let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", other.uri());
+    let ours = &window();
+
+    let repos = ["me/api".to_string()];
+    let started = audit_job_start(
+        ours,
+        &repos,
+        &[],
+        "auto",
+        true,
+        false,
+        true,
+        true,
+        Some(5.0),
+    )
+    .await;
+    assert_eq!(started.unwrap_err(), REFUSAL);
+    assert_eq!(resume_start(ours, "r1").await.unwrap_err(), REFUSAL);
+    let raised = resume_start_at(ours, "r1", Some(9.0)).await;
+    assert_eq!(raised.unwrap_err(), REFUSAL);
+    let again = saved_inspections::start_again_on_this_build(ours, "r1", None).await;
+    assert_eq!(again.unwrap_err(), REFUSAL);
+    assert!(rescan_alternatives(ours, "proj-1", &[])
+        .await
+        .is_none_or(|answer| !answer.ok));
+    for run in [
+        uow::start_update_branch_run(ours, "s1", "main", "origin", "m").await,
+        uow::start_pr_resolve_run(ours, "s1", "m").await,
+    ] {
+        assert!(matches!(run, StartRunOutcome::Blocked(why) if why == REFUSAL));
+    }
+    for run in [
+        begin_investigation_run(ours, "s1", "m").await,
+        rerun_investigation_run(ours, "s1", "m").await,
+    ] {
+        assert!(matches!(run, BeginInvestigationOutcome::Blocked(why) if why == REFUSAL));
+    }
+    assert!(
+        live_run::answer_uow_escalation(ours, "e1", "yes", "approve")
+            .await
+            .is_none()
+    );
+    assert!(!live_run::answer_clarification(ours, "c1", Vec::new(), None).await);
+
+    let asked = changes(&other).await;
+    assert_eq!(asked.len(), 11);
+    for (what, named) in asked {
+        assert_eq!(named.as_deref(), Some("ours"), "{what}");
+    }
+}

@@ -25,6 +25,7 @@ pub(in crate::cockpit) const DECISIONS_RETRY_CONTROL: &str = "decisions-retry";
 /// chorale tables with fresh rows.
 #[component]
 pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
+    let app_folder = use_app_folder_copy();
     // What is saved is the report as it came; `report` is what this version shows of it.
     let scan = report;
     let report = scan.clone().without_switched_off_proposals();
@@ -191,7 +192,7 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
                 loading_count,
                 || async move {
                     match resume_on_approval(step, &cp, &run_id, |id, usd| async move {
-                        resume_start_at(&id, Some(usd)).await
+                        resume_start_at(&app_folder(), &id, Some(usd)).await
                     })
                     .await
                     {
@@ -236,7 +237,7 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
         spawn(async move {
             let result = run_what_remains(
                 loading_count,
-                || async move { resume_start_at(&run_id, limit).await },
+                || async move { resume_start_at(&app_folder(), &run_id, limit).await },
                 |jid| async move {
                     active_audit_job.set(Some(jid.clone()));
                     poll_job(
@@ -702,7 +703,8 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
                             );
                         }
                         review_restore.restore(d.review_log.clone());
-                        if d.audit.is_some() {
+                        // A run may have ended while the draft waited: its result is the newer one.
+                        if d.audit.is_some() && audit_w.peek().is_none() {
                             audit_w.set(d.audit);
                         }
                         if !d.repo_selection.is_empty() {
@@ -946,8 +948,109 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
             ))
         });
 
+    // The run this screen follows: its progress, Stop, a wait, its cost and why it failed. It costs
+    // money whatever else is on the screen, so it is drawn while the saved draft waits too.
+    let running = rsx! {
+        // Live progress for an async job: a determinate bar (it grows as repos are
+        // discovered) + a findings-so-far count, so a walk-away scan shows life.
+        if let Some((done, total, nf, not_run)) = job_progress() {
+            {
+                let not_run_cause = if cost_checkpoint().is_some_and(|c| c.stopped) {
+                    NotRunCause::Checkpoint
+                } else {
+                    NotRunCause::Unknown
+                };
+                let pct = (done * 100).checked_div(total).unwrap_or(0).min(100);
+                let n_repos = report.repos.len();
+                rsx! {
+                    div { class: "job-progress",
+                        div { class: "job-progress-track",
+                            div { class: "job-progress-fill", style: "width: {pct}%" }
+                        }
+                        span { class: "job-progress-label", "{job_progress_label_for(done, total, nf, not_run, not_run_cause)}" }
+                        // Multi-repo scans run ONE repo at a time, and the pass
+                        // denominator grows as each repo is reached — so the agent
+                        // activity below shows only the repo currently running, not all
+                        // of them. Make the full scope explicit so it doesn't look like
+                        // only one repo is being scanned.
+                        if n_repos > 1 {
+                            div { class: "job-progress-scope",
+                                span { class: "job-progress-scope-h", "{n_repos} repos in scope, scanned one at a time:" }
+                                for repo in report.repos.iter() {
+                                    span { key: "{repo}", class: "job-progress-repo", "{repo}" }
+                                }
+                                span { class: "job-progress-scope-note", "The pass count climbs as each repo is reached; agent activity shows the repo running now." }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        // While the audit runs the background Bombe machine activates via
+        // the global loading guard — just show the text label inline.
+        if auditing() {
+            div { class: "audit-thinking",
+                span { class: "audit-thinking-label", "Camerata is inspecting your code\u{2026}" }
+                StopInspection { job: active_audit_job().unwrap_or_default() }
+            }
+        }
+        // A wait the provider asked for (#948): the scan is waiting out a rate limit or an
+        // overload, which is not a stall; say so and when it retries, in place of the
+        // stall warning. Otherwise the stall warning: shown when the job has been idle
+        // above the threshold. The server sends idle_ms; we show a warning if it's over 2
+        // minutes (120s).
+        if auditing() {
+            if let Some(wait) = scan_provider_wait() {
+                div { class: "scan-provider-wait",
+                    span { class: "scan-provider-wait-icon", "\u{23f3}" }
+                    span { class: "scan-provider-wait-text", "{provider_wait_line(&wait)}" }
+                }
+            } else if let Some(idle) = scan_idle_ms() {
+                if idle > 120_000 {
+                    div { class: "run-stall-warning scan-stall-warning",
+                        div { class: "run-stall-warning-head",
+                            span { class: "run-stall-icon", "\u{26a0}" }
+                            span { class: "run-stall-title", "No progress for {format_idle(idle)}: the inspection may be stalled" }
+                            StopInspection { job: active_audit_job().unwrap_or_default(), stalled: true }
+                        }
+                    }
+                }
+            }
+        }
+        // Deterministic-scan PROGRESS — rendered ABOVE the AI agent-activity drawer.
+        // Shows the deterministic pass's per-tool start/run/done + findings count and
+        // an overall done/total. It's the PRIMARY progress view in deterministic-only
+        // mode (where the AI drawer below is empty).
+        if let Some(dp) = det_progress() {
+            DeterministicProgress { progress: dp }
+        }
+        // Background-job FAILURE banner (silent-death fix): rendered UNCONDITIONALLY,
+        // not gated on `audited.is_some()` below — a failed or vanished job never
+        // produces a report, so this is the only place a failure would ever surface.
+        // The run's cost against the amount approved, live and after it ends; a pause
+        // before going over offers the one-click approval. Nothing without a spend limit.
+        CostCheckpointPanel {
+            checkpoint: cost_checkpoint(),
+            run_id: audit().as_ref().and_then(|a| a.run_id.clone()),
+            step: approve_step(),
+            busy: auditing(),
+            on_ask: Some(EventHandler::new(move |()| { let next = approve_step.peek().ask(); approve_step.set(next); })),
+            on_back: Some(EventHandler::new(move |()| { let next = approve_step.peek().back(); approve_step.set(next); })),
+            on_stop: Some(EventHandler::new(move |()| { let next = approve_step.peek().stop(); approve_step.set(next); })),
+            on_confirm: Some(on_approve_confirm),
+        }
+        ScanJobFailedBanner { message: job_failed_message(), rule_file: job_failed_rule_file() }
+    };
     if let Some(why) = draft_waits() {
-        return rsx! { DraftWaits { why } };
+        return rsx! {
+            DraftWaits { why }
+            {running}
+            if !auditing() && audited.is_some() {
+                p { class: "scan-section-sub",
+                    "The inspection has ended. Its result shows as soon as the saved draft is read."
+                }
+            }
+        };
     }
     rsx! {
         // The saved draft cannot be read: this screen saves nothing over it. A banner, not a
@@ -1819,14 +1922,16 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
                                 let loading_count = loading_count;
                                 spawn(async move {
                                     let _guard = crate::loading::LoadingGuard::from_count(loading_count);
-                                    let Some(jid) = audit_job_start(&p.repos, &p.rules, &p.exec_mode, p.incremental, p.deep, p.run_ai_review, p.run_deterministic, p.max_cost_usd).await else {
-                                        auditing.set(false);
-                                        job_failed_message.set(Some(
-                                            "Could not start the background scan (the request \
-                                             to submit it failed). Please retry."
-                                                .to_string(),
-                                        ));
-                                        return;
+                                    let started = audit_job_start(&app_folder(), &p.repos, &p.rules, &p.exec_mode, p.incremental, p.deep, p.run_ai_review, p.run_deterministic, p.max_cost_usd).await;
+                                    let jid = match started {
+                                        Ok(jid) => jid,
+                                        Err(why) => {
+                                            auditing.set(false);
+                                            job_failed_message.set(Some(format!(
+                                                "The inspection was not started: {why}"
+                                            )));
+                                            return;
+                                        }
                                     };
                                     active_audit_job.set(Some(jid.clone()));
                                     poll_job(
@@ -1945,109 +2050,7 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
                         }
                     }
                 }
-                // Live progress for an async job: a determinate bar (it grows as repos are
-                // discovered) + a findings-so-far count, so a walk-away scan shows life.
-                if let Some((done, total, nf, not_run)) = job_progress() {
-                    {
-                        let not_run_cause = if cost_checkpoint().is_some_and(|c| c.stopped) {
-                            NotRunCause::Checkpoint
-                        } else {
-                            NotRunCause::Unknown
-                        };
-                        let pct = (done * 100).checked_div(total).unwrap_or(0).min(100);
-                        let n_repos = report.repos.len();
-                        rsx! {
-                            div { class: "job-progress",
-                                div { class: "job-progress-track",
-                                    div { class: "job-progress-fill", style: "width: {pct}%" }
-                                }
-                                span { class: "job-progress-label", "{job_progress_label_for(done, total, nf, not_run, not_run_cause)}" }
-                                // Multi-repo scans run ONE repo at a time, and the pass
-                                // denominator grows as each repo is reached — so the agent
-                                // activity below shows only the repo currently running, not all
-                                // of them. Make the full scope explicit so it doesn't look like
-                                // only one repo is being scanned.
-                                if n_repos > 1 {
-                                    div { class: "job-progress-scope",
-                                        span { class: "job-progress-scope-h", "{n_repos} repos in scope, scanned one at a time:" }
-                                        for repo in report.repos.iter() {
-                                            span { key: "{repo}", class: "job-progress-repo", "{repo}" }
-                                        }
-                                        span { class: "job-progress-scope-note", "The pass count climbs as each repo is reached; agent activity shows the repo running now." }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-                // While the audit runs the background Bombe machine activates via
-                // the global loading guard — just show the text label inline.
-                if auditing() {
-                    div { class: "audit-thinking",
-                        span { class: "audit-thinking-label", "Camerata is inspecting your code\u{2026}" }
-                        button {
-                            class: "btn-stop",
-                            onclick: move |_| {
-                                let jid = active_audit_job().unwrap_or_default();
-                                spawn(async move { cancel_audit_job(&jid).await; });
-                            },
-                            "\u{25a0} Stop inspection"
-                        }
-                    }
-                }
-                // A wait the provider asked for (#948): the scan is waiting out a rate limit or an
-                // overload, which is not a stall; say so and when it retries, in place of the
-                // stall warning. Otherwise the stall warning: shown when the job has been idle
-                // above the threshold. The server sends idle_ms; we show a warning if it's over 2
-                // minutes (120s).
-                if auditing() {
-                    if let Some(wait) = scan_provider_wait() {
-                        div { class: "scan-provider-wait",
-                            span { class: "scan-provider-wait-icon", "\u{23f3}" }
-                            span { class: "scan-provider-wait-text", "{provider_wait_line(&wait)}" }
-                        }
-                    } else if let Some(idle) = scan_idle_ms() {
-                        if idle > 120_000 {
-                            div { class: "run-stall-warning scan-stall-warning",
-                                div { class: "run-stall-warning-head",
-                                    span { class: "run-stall-icon", "\u{26a0}" }
-                                    span { class: "run-stall-title", "No progress for {format_idle(idle)}: the inspection may be stalled" }
-                                    button {
-                                        class: "btn-stop btn-stop-stall",
-                                        onclick: move |_| {
-                                            let jid = active_audit_job().unwrap_or_default();
-                                            spawn(async move { cancel_audit_job(&jid).await; });
-                                        },
-                                        "\u{25a0} Stop inspection"
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-                // Deterministic-scan PROGRESS — rendered ABOVE the AI agent-activity drawer.
-                // Shows the deterministic pass's per-tool start/run/done + findings count and
-                // an overall done/total. It's the PRIMARY progress view in deterministic-only
-                // mode (where the AI drawer below is empty).
-                if let Some(dp) = det_progress() {
-                    DeterministicProgress { progress: dp }
-                }
-                // Background-job FAILURE banner (silent-death fix): rendered UNCONDITIONALLY,
-                // not gated on `audited.is_some()` below — a failed or vanished job never
-                // produces a report, so this is the only place a failure would ever surface.
-                // The run's cost against the amount approved, live and after it ends; a pause
-                // before going over offers the one-click approval. Nothing without a spend limit.
-                CostCheckpointPanel {
-                    checkpoint: cost_checkpoint(),
-                    run_id: audit().as_ref().and_then(|a| a.run_id.clone()),
-                    step: approve_step(),
-                    busy: auditing(),
-                    on_ask: Some(EventHandler::new(move |()| { let next = approve_step.peek().ask(); approve_step.set(next); })),
-                    on_back: Some(EventHandler::new(move |()| { let next = approve_step.peek().back(); approve_step.set(next); })),
-                    on_stop: Some(EventHandler::new(move |()| { let next = approve_step.peek().stop(); approve_step.set(next); })),
-                    on_confirm: Some(on_approve_confirm),
-                }
-                ScanJobFailedBanner { message: job_failed_message(), rule_file: job_failed_rule_file() }
+                {running}
                 // Live feedback: open this to watch the AI's actual prompt + output for
                 // the audit (so you can trust it's really working, not hung). Shown ONLY for
                 // a current-session audit (running or done THIS mount). The transcript lives

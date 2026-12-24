@@ -198,8 +198,9 @@ going on:
 server has not stored is only kept there, and it is sent when a server answers again. While no
 server of this app is there, the screen sends nothing, and **Start over** clears nothing and says so.
 Drafts, decisions and the review name the data folder of the window. So do **Reset onboarding**,
-**Remove from list**, **Complete onboarding**, opening and importing a project, and the two
-deletions. A server on another folder refuses them, so they never land in another data folder.
+**Remove from list**, **Complete onboarding**, opening and importing a project, the two deletions and
+everything that starts paid work. A server on another folder refuses them, so they never land in
+another data folder and nothing paid starts there.
 When the refusal stays although only your own server runs, the file `folder-id` in the data folder
 was replaced: close the window and open it again. What the screen shows as not saved is lost then,
 so write it down first.
@@ -207,6 +208,7 @@ so write it down first.
 **When the saved draft cannot be read.** The server may be away for a moment just when a project or
 its results open. The screen then says that the saved draft could not be loaded, shows no results and
 saves nothing, so the draft stays as it was. It reads again every few seconds and goes on by itself.
+An inspection that runs meanwhile stays on the screen, with **Stop inspection**.
 
 **The command line names no data folder.** A command that works with a running server (`stories`,
 `uows`, `assign`, `start-run`, `rescan-changes` and the like) is served by whichever server answers

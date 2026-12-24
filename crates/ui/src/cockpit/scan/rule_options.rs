@@ -143,6 +143,7 @@ pub(in crate::cockpit) fn RuleOptionsHost(
     conventions: Vec<camerata_api_types::audit::RuleConvention>,
     children: Element,
 ) -> Element {
+    let app_folder = use_app_folder_copy();
     let toasts = use_context::<Signal<Vec<crate::toast::Toast>>>();
     let shell_refresh = try_use_context::<crate::cockpit::tree::ShellRefresh>();
     // The architect's per-repo alternative choices (ScanResults provides this via context),
@@ -354,7 +355,7 @@ pub(in crate::cockpit) fn RuleOptionsHost(
             overrides.iter().map(|o| o.rule_id.clone()).collect();
         rescanning.set(true);
         spawn(async move {
-            match rescan_alternatives(&pid, &overrides).await {
+            match rescan_alternatives(&app_folder(), &pid, &overrides).await {
                 Some(resp) if resp.ok => {
                     let current_report = audit.peek().clone();
                     if let Some(current) = current_report {
