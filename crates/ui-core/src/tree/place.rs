@@ -503,6 +503,21 @@ pub fn place_ruling(
     (plan, choice)
 }
 
+/// Say on a place's plans how many of their records `view` hides (#1789): on the plan of the answer
+/// picked now, and on the other answer's, which the prompt can switch to. `rows` are the rows of
+/// the place, the carrier and the ones it carries.
+pub fn note_place_hidden_by_view(
+    plan: &mut BatchPlan,
+    ruling: Option<&mut RulingChoice>,
+    rows: &[SiteRow],
+    view: &super::views::ViewState,
+) {
+    super::batch::note_hidden_by_view(plan, rows, view);
+    if let Some(other) = ruling.and_then(|r| r.other_plan.as_mut()) {
+        super::batch::note_hidden_by_view(other, rows, view);
+    }
+}
+
 fn rule_text(r: &PlanRule) -> String {
     format!("{} ({}, {})", r.rule_id, r.severity, r.kind)
 }

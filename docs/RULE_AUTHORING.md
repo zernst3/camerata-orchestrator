@@ -709,9 +709,17 @@ know the area of a rule without reading the library. Two tests watch over this: 
 of the rule, when a rule has no area (`crates/rules/tests/areas.rs`), and one takes a finding of every rule
 from the reviewer's answer to the package (`crates/server/tests/every_rule_path_e2e.rs`).
 
-**A new folder is a new language or framework, and that is a change in code on purpose:** one line in the
-selection table (`crates/server/src/onboard/propose.rs`) and one in the table of folders above. A test
-fails for each one that is forgotten.
+**What each kind of addition needs:**
+
+- **A new rule in a folder that exists:** the rule file and the lock. No code.
+- **A new rule folder** (a new language or framework): the rule files and the lock, one line in the
+  selection table (`crates/server/src/onboard/propose.rs`) and one in the table of folders
+  (`crates/rules/src/areas.rs`). A test fails for each line that is forgotten.
+- **A new area:** a change in code on purpose. Add it to the one list (`crates/api-types/src/areas.rs`:
+  its words, its node id and its place in the order), send the folders to it in the table above, and add
+  a finding of it to the click-through (`crates/ui/tests/clickthrough/nine_areas.rs`).
+- **A rule that only the engine has** (a check with no rule file, such as `DEP-AUDIT-1`): its area in the
+  short list of the engine's own rules (`crates/server/src/review_tree/mapping.rs`).
 
 **A name the model made up** has no rule file. It keeps its own group, "Model-named", and stands in the area
 of the problem category the model gave it, or of the words in the name. Only when neither says anything,

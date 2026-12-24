@@ -9,6 +9,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use camerata_api_types::decisions::{DecisionState, RulingScope, Scope};
+use camerata_api_types::review_view::SiteRow;
 use camerata_ui::review_io::{RecordingWrites, ReviewApi, Written};
 use camerata_ui::review_source::FixtureReviewSource;
 use camerata_ui_core::test_support::review_fixtures::dataset_base;
@@ -41,7 +42,11 @@ fn app() -> Element {
         reads: Rc::new(FixtureReviewSource::base()),
         writes,
     });
-    rsx! { TreeHost {} }
+    use_context_provider(crate::cockpit::export_gate::HeldRows::new);
+    rsx! {
+        crate::cockpit::export_gate::PackageHoldsAll {}
+        TreeHost {}
+    }
 }
 
 fn note(m: &Mutations) {
@@ -101,16 +106,103 @@ fn keyed_regions() -> Vec<ElementId> {
     })
 }
 
-#[tokio::test(flavor = "current_thread")]
-async fn a_false_positive_on_a_carrier_in_the_tree_asks_the_question_and_writes_only_its_rule() {
-    dioxus::html::set_event_converter(Box::new(dioxus::html::SerializedHtmlEventConverter));
-    let ds = dataset_base();
-    let carrier = ds
+/// The row of the base set that carries another rule at its place.
+fn open_carrier() -> SiteRow {
+    dataset_base()
         .rows
         .iter()
         .find(|r| !r.carries.is_empty() && !r.place_id.is_empty() && r.decision.is_none())
         .expect("the base set has a row that carries another rule")
-        .clone();
+        .clone()
+}
+
+/// Mount the lane with the cursor on the carrier, type `query` in the table's search and confirm
+/// the place with the key. Returns the page once the prompt's sentence is in it.
+async fn confirm_the_place_with_a_search(query: &str) -> String {
+    dioxus::html::set_event_converter(Box::new(dioxus::html::SerializedHtmlEventConverter));
+    let carrier = open_carrier();
+    WRITES.with(|w| *w.borrow_mut() = Some(Rc::new(RecordingWrites::default())));
+    DOOR.with(|d| {
+        *d.borrow_mut() = Some(Door::Site {
+            key: carrier.site_key.clone(),
+            rule_id: carrier.rule_id.clone(),
+            node_id: carrier.group_path[2].clone(),
+        })
+    });
+    LISTENERS.with(|l| l.borrow_mut().clear());
+    let mut vdom = VirtualDom::new(app);
+    note(&vdom.rebuild_to_vec());
+    pump(&mut vdom, 200).await;
+    if !query.is_empty() {
+        // The search is the only text box on the page before a prompt opens.
+        let boxes: Vec<ElementId> = LISTENERS.with(|l| {
+            let all = l.borrow();
+            let inputs = all.iter().filter(|(n, _)| n == "input");
+            inputs.map(|(_, id)| *id).collect()
+        });
+        for id in boxes {
+            let typed = SerializedFormData::new(query.to_string(), Vec::new());
+            send(&vdom, "input", id, Box::new(typed));
+        }
+        pump(&mut vdom, 60).await;
+    }
+    for region in keyed_regions().into_iter().rev() {
+        let focused = Box::new(SerializedFocusData::default());
+        send(&vdom, "focusin", region, focused);
+        pump(&mut vdom, 30).await;
+        send(&vdom, "keydown", region, key(Key::Character("c".into())));
+        pump(&mut vdom, 80).await;
+        let page = dioxus_ssr::render(&vdom);
+        if page.contains("batch-sentence") {
+            return page;
+        }
+    }
+    panic!("no place prompt: {}", dioxus_ssr::render(&vdom));
+}
+
+/// A decision on a place also writes on rules that a filter hides: the prompt says so, as the
+/// prompt of a group does (#1789). The number is the tree's own, worked out when the prompt opens.
+#[tokio::test(flavor = "current_thread")]
+async fn a_place_decided_under_a_filter_says_how_many_of_its_rules_the_view_hides() {
+    let carrier = open_carrier();
+    let hidden = carrier.carries.len();
+    let page = confirm_the_place_with_a_search(&carrier.rule_id).await;
+    assert!(
+        page.contains(&format!("The view hides {hidden} of them.")),
+        "{}",
+        &page[page.find("batch-sentence").unwrap()..]
+    );
+
+    let whole = "The package holds all findings, not only the ones shown.";
+    assert!(page.contains(whole), "beside the package button (#1789)");
+
+    let page = confirm_the_place_with_a_search("").await;
+    assert!(!page.contains("The view hides"), "nothing is hidden");
+    assert!(!page.contains(whole), "no filter is on");
+}
+
+/// A row of the place that the tree has not read yet is read before the prompt counts.
+#[tokio::test(flavor = "current_thread")]
+async fn the_rows_of_a_place_that_were_not_read_yet_are_read() {
+    let carrier = open_carrier();
+    let source = FixtureReviewSource::base();
+    let rows = super::place_rows(&source, Vec::new(), &carrier).await;
+    let read: Vec<String> = rows
+        .expect("the rows")
+        .into_iter()
+        .map(|r| r.site_key)
+        .collect();
+    let place = carrier.carries.iter().map(|c| c.site_key.clone());
+    let place: Vec<String> = std::iter::once(carrier.site_key.clone())
+        .chain(place)
+        .collect();
+    assert_eq!(read, place);
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_false_positive_on_a_carrier_in_the_tree_asks_the_question_and_writes_only_its_rule() {
+    dioxus::html::set_event_converter(Box::new(dioxus::html::SerializedHtmlEventConverter));
+    let carrier = open_carrier();
     let writes = Rc::new(RecordingWrites::default());
     WRITES.with(|w| *w.borrow_mut() = Some(writes.clone()));
     DOOR.with(|d| {

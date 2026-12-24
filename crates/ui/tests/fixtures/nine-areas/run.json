@@ -20,7 +20,7 @@
    "AI-APP-DELETED-CONTENT-LEAVES-INDEX-1",
    "UI-DOWNLOAD-NEEDED-CODE-1",
    "TESTING-DETERMINISTIC-1",
-   "ARCH-IAC-1"
+   "ARCH-TRUNK-SYNC-1"
   ]
  },
  "sites": [
@@ -282,13 +282,13 @@
   },
   {
    "id": "build-1",
-   "path": "deploy/notes.sh",
+   "path": "deploy/hotfix.sh",
    "line": 12,
-   "rule_id": "ARCH-IAC-1",
+   "rule_id": "ARCH-TRUNK-SYNC-1",
    "severity": "medium",
-   "title": "The production server was set up by hand",
-   "body": "Nobody can set the same server up again from the repository.",
-   "snippet": "echo 'then change the size in the console'",
+   "title": "A fix made on the release branch never reaches the main branch",
+   "body": "The script ends after the release, so the fault comes back with the next one.",
+   "snippet": "git push origin release/current && exit 0",
    "effort": "low",
    "confidence": "high",
    "stage1": {
@@ -298,13 +298,13 @@
   },
   {
    "id": "build-2",
-   "path": "deploy/notes_more.sh",
+   "path": "deploy/hotfix_more.sh",
    "line": 48,
-   "rule_id": "ARCH-IAC-1",
+   "rule_id": "ARCH-TRUNK-SYNC-1",
    "severity": "medium",
-   "title": "The production server was set up by hand (second place)",
-   "body": "Nobody can set the same server up again from the repository.",
-   "snippet": "echo 'then change the size in the console'",
+   "title": "A fix made on the release branch never reaches the main branch (second place)",
+   "body": "The script ends after the release, so the fault comes back with the next one.",
+   "snippet": "git push origin release/current && exit 0",
    "effort": "low",
    "confidence": "high",
    "stage1": {

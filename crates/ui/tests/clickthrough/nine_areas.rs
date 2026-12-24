@@ -11,7 +11,7 @@ use std::collections::BTreeMap;
 
 use super::framework_refs::zip_json;
 use super::review_queue_parity::{pick_order, wait_flat};
-use super::support::{js_str, Seed, Stack};
+use super::support::{get_json, js_str, Seed, Stack};
 use super::{export_zip, pdf_text, workbook_sheet_rows};
 
 /// Node id, words and rule of each area, in the order of the one list.
@@ -24,7 +24,7 @@ const AREAS: [(&str, &str, &str); 9] = [
     ("ai", "AI", "AI-APP-DELETED-CONTENT-LEAVES-INDEX-1"),
     ("interface", "Interface", "UI-DOWNLOAD-NEEDED-CODE-1"),
     ("tests", "Tests", "TESTING-DETERMINISTIC-1"),
-    ("build", "Build and delivery", "ARCH-IAC-1"),
+    ("build", "Build and delivery", "ARCH-TRUNK-SYNC-1"),
 ];
 
 /// How the button of an area above the table is found.
@@ -48,15 +48,29 @@ fn places(stack: &Stack) -> Vec<String> {
     serde_json::from_str(shown.as_str().expect("a list")).expect("valid JSON")
 }
 
+/// The places the server lists under `area`, as `path:line`.
+fn places_of(stack: &Stack, area: &str) -> Vec<String> {
+    let url = format!("{}/review/sites?node=cat:{area}&limit=500", stack.api);
+    let page = get_json(&url);
+    let rows = page["rows"].as_array().expect("rows").iter();
+    rows.map(|r| format!("{}:{}", r["path"].as_str().unwrap(), r["line"]))
+        .collect()
+}
+
 /// Pick `area`, confirm the first of its two findings and return its place and the other's.
 fn decide_one_in(stack: &Stack, area: &str) -> [String; 2] {
     says_open(stack, area, 2);
     stack.click(&button(area), "");
+    // The button turns active before the rows change, so the wait is for this area's own places.
+    let own = places_of(stack, area);
+    assert_eq!(own.len(), 2, "{area}: {own:?}");
     stack.wait_for(
         "the area picked and its two findings alone",
         &format!(
-            "T.count('.review-area.active') === 1 && T.count({}) === 1 && T.count('.site-row') === 2",
-            js_str(&format!("{}.active", button(area)))
+            "T.count('.review-area.active') === 1 && T.count({}) === 1 && T.count('.site-row') === 2 \
+             && {}.every(p => T.all('.site-row .col-loc').some(e => e.textContent.trim().endsWith(p)))",
+            js_str(&format!("{}.active", button(area))),
+            serde_json::to_string(&own).unwrap()
         ),
     );
     let [first, second]: [String; 2] = places(stack).try_into().expect("two findings");
@@ -123,11 +137,14 @@ fn a_finding_of_each_area_goes_from_the_area_filter_to_the_exported_package() {
         }
         decided.insert(rule, done);
     }
+    // While an area is picked, a line at the package button says that the package holds them all.
+    let whole = "T.has('.export-holds-all', 'The package holds all findings')";
+    stack.wait_for("the line at the package button", whole);
     // Clear filters brings every finding back.
     stack.click(".review-clear", "Clear filters");
     stack.wait_for(
         "every finding again",
-        "T.has('.review-shown', '18 of 18 rows shown')",
+        "T.has('.review-shown', '18 of 18 rows shown') && T.count('.export-holds-all') === 0",
     );
 
     let zip = export_zip(&stack);

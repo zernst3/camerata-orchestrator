@@ -169,7 +169,8 @@ pub struct AreaChoice {
     /// The area's node id, what [`ViewState::area`] holds.
     pub node: String,
     pub label: String,
-    /// The findings that still need a decision: the rows of the Unresolved tab.
+    /// The findings that still need a decision. A row the engine ruled out is not one of them,
+    /// though the Unresolved tab lists it.
     pub open: usize,
     pub sites: usize,
 }

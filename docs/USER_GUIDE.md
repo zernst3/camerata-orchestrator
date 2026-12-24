@@ -1832,10 +1832,14 @@ of whatever the cursor is on (a node or a place).
   On a Linux machine without the Inter font, the page uses DejaVu Sans scaled to Inter's size, so
   the columns, headers and line counts stay the same.
 - **One area at a time (#1789).** Under the tabs is a button for each area of the inspection, with the
-  number of its findings that still need a decision: the rows of the **Unresolved** tab. The number is
+  number of its findings that still need a decision. The **Unresolved** tab can show a few rows more: it
+  also lists the rows the engine ruled out, which need no decision. The number is
   for the whole inspection, also while rows are still being read, and goes down as you decide. Click
   **AI** and the table shows the findings under AI alone; **All areas** shows the others again. The area
-  works together with the tabs, the chips and the search: a row must pass all of them.
+  works together with the tabs, the chips and the search: a row must pass all of them. A decision on a
+  group or on a place also covers its findings that the filter hides, and the prompt says how many. The
+  package holds all findings whatever the filter shows: a line above **Export product** says so while a
+  filter is on.
 - **State tabs, chips and search.** Above the table, the tabs **All**, **Unresolved**,
   **Confirmed**, **Ignored**, **False positive**, **Tech debt**, **Merged** and **Held** show only
   the rows in that state (a row put back from the engine's thrown-out set is Unresolved until you

@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::tree::batch::decision_request;
+use crate::tree::views::ViewState;
 use camerata_api_types::decisions::{RulingScope, Scope};
 
 /// A carrier the gate holds for a decision of its own (Critical or unsure) is left out of every
@@ -42,13 +43,28 @@ fn only_this_rule_on_a_held_carrier_is_a_ruling_on_that_row_by_name() {
     }
 }
 
-/// The prompt of a place says how many of its records the tab, the picked area or the search hides
-/// (#1789), as the prompt of a group does.
+/// The prompt of a place says how many of its records the view hides (#1789), for the answer
+/// picked now and for the other one: each writes its own rules.
 #[test]
-fn a_place_says_how_many_of_its_records_the_view_hides() {
-    let (mut plan, _) = place_ruling(&carrier(), &DecisionState::FalsePositive, &BTreeSet::new());
+fn a_place_says_how_many_of_its_records_the_view_hides_for_either_answer() {
+    let mut head = carrier();
+    head.severity = "medium".to_string();
+    let mut carried = head.clone();
+    // Not the high one: a ruling on the whole place leaves that one open.
+    let ruled = head.carries.iter().find(|c| c.severity != "high").unwrap();
+    carried.site_key = ruled.site_key.clone();
+    carried.rule_id = ruled.rule_id.clone();
+    let place = [head.clone(), carried];
+    let view = ViewState {
+        query: head.rule_id.clone(),
+        ..ViewState::default()
+    };
+    let state = DecisionState::FalsePositive;
+    let (mut plan, mut ruling) = place_ruling(&head, &state, &BTreeSet::new());
+    note_place_hidden_by_view(&mut plan, ruling.as_mut(), &place, &view);
     assert!(!place_sentence(&plan).contains("The view hides"));
-    plan.hidden_by_view = 1;
+    let mut ruling = ruling.expect("the question is asked");
+    ruling.pick(&mut plan, true);
     let sentence = place_sentence(&plan);
     assert!(sentence.contains("The view hides 1 of them."), "{sentence}");
 }

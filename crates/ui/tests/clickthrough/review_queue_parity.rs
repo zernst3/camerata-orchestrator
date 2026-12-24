@@ -154,7 +154,7 @@ fn export_csv_saves_the_rows_shown_and_a_search_narrows_the_file() {
         lines
             .next()
             .unwrap_or_default()
-            .starts_with("repo,category,rule,group,"),
+            .starts_with("repo,area,rule,group,"),
         "{all}"
     );
     assert_eq!(lines.count(), rows_shown(&stack), "one line per row shown");
