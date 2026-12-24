@@ -1,0 +1,91 @@
+//! The one form every reader fills. It knows no library.
+
+use super::pattern::Pattern;
+use crate::client_server::fields::Fields;
+use crate::client_server::Place;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Side {
+    Sends,
+    Receives,
+}
+
+impl Side {
+    pub fn other(self) -> Self {
+        match self {
+            Side::Sends => Side::Receives,
+            Side::Receives => Side::Sends,
+        }
+    }
+}
+
+/// Which ends can meet at all. A direction is a road of its own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Road {
+    pub name: &'static str,
+    /// The road of the other direction. An end that sends on this road and one that receives on
+    /// that one stand on the same side.
+    pub back: Option<&'static str>,
+}
+
+/// Where the other end is.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum OtherEnd {
+    InTheCode,
+    /// The library sends or receives it itself (`connect`, `disconnect`).
+    TheLibrary,
+    /// Outside the code, with the reason.
+    Outside(&'static str),
+}
+
+/// One place that sends or receives.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct End {
+    pub side: Side,
+    pub road: Road,
+    /// The queue, room or address. A road without channels has [`Pattern::any`].
+    pub channel: Pattern,
+    pub name: Pattern,
+    /// The fields of each argument, `Fields::not_shown` where the code does not show them. A
+    /// sender lists what it sends. A receiver lists only what it reads and can't do without.
+    pub fields: Vec<Fields>,
+    pub other_end: OtherEnd,
+    /// Where a received message goes. Two receivers with the same handler are one piece of work.
+    pub handler: Option<String>,
+    /// Whether the code shows that this end is on this road. One that is not proven may be the
+    /// other end of another one, and is never a fault itself.
+    pub proven: bool,
+    pub repo: String,
+    pub place: Place,
+}
+
+/// Something that was not read, and what it may hide.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Gap {
+    pub repo: String,
+    pub place: Place,
+    pub why: String,
+    /// The side it may hide, or both.
+    pub side: Option<Side>,
+    /// The road it may hide, or all of them.
+    pub road: Option<&'static str>,
+    pub channel: Pattern,
+    pub name: Pattern,
+}
+
+impl Gap {
+    /// Whether an end that is the other end of `end` may stand here.
+    pub(super) fn may_hide_other_end_of(&self, end: &End) -> bool {
+        self.side.is_none_or(|side| side == end.side.other())
+            && self.road.is_none_or(|road| road == end.road.name)
+            && self.channel.overlaps(&end.channel)
+            && self.name.overlaps(&end.name)
+    }
+}
+
+/// What the readers found in all repositories together.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Lists {
+    pub ends: Vec<End>,
+    pub gaps: Vec<Gap>,
+}

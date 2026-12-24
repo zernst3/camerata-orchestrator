@@ -1,0 +1,403 @@
+//! Holds the two sides against each other. Sees the form and no library.
+
+use std::collections::{BTreeSet, HashMap};
+use std::fmt;
+
+use super::form::{End, Gap, Lists, OtherEnd, Side};
+use super::near;
+use super::pattern::{Fit, Pattern};
+use crate::client_server::Place;
+
+/// What became of one end. Each end has exactly one.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Outcome {
+    /// It has its other end.
+    Met,
+    /// It has none, and that is right.
+    Silent(Silence),
+    /// It is part of the difference at this position.
+    Differs(usize),
+    NotCompared(Reason),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Silence {
+    /// The library sends or receives it itself.
+    TheLibrary,
+    /// Another name with the same handler is sent: a rename that is under way.
+    SameHandler,
+}
+
+/// Why an end was not compared.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Reason {
+    /// Its own name or channel is put together at run time.
+    BuiltAtRunTime,
+    /// Another end that is put together at run time could fit.
+    MayBe { repo: String, place: Place },
+    /// Its other end may stand in something that was not read.
+    NotRead {
+        repo: String,
+        place: Place,
+        why: String,
+    },
+    /// The inspected code has no end at all on the other side.
+    NoOtherSide,
+    /// The other end is outside the code.
+    Outside(&'static str),
+    /// The code does not show that the end belongs to this library.
+    NotProven,
+}
+
+impl fmt::Display for Reason {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Reason::BuiltAtRunTime => f.write_str("the name is put together at run time"),
+            Reason::MayBe { place, .. } => write!(
+                f,
+                "a name that is put together at run time could fit ({}:{})",
+                place.file, place.line
+            ),
+            Reason::NotRead { place, why, .. } => {
+                write!(f, "{why} ({}:{})", place.file, place.line)
+            }
+            Reason::NoOtherSide => f.write_str("the inspected code has no other side at all"),
+            Reason::Outside(why) => f.write_str(why),
+            Reason::NotProven => {
+                f.write_str("the code does not show that this belongs to the library")
+            }
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Kind {
+    /// Sent, and nothing receives it.
+    NobodyReceives,
+    /// Received, and nothing sends it.
+    NobodySends,
+    /// Sent and received under two spellings of one name.
+    Spelling,
+    /// Sent and received on the same side of a connection.
+    SameSide,
+}
+
+/// One fault, however many places show it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Difference {
+    pub kind: Kind,
+    /// The ends that have no other end, by their position in the lists. All have one name. For
+    /// [`Kind::Spelling`] and [`Kind::SameSide`] these are the senders.
+    pub ends: Vec<usize>,
+    /// For [`Kind::Spelling`] and [`Kind::SameSide`], the receivers.
+    pub others: Vec<usize>,
+}
+
+/// A receiver reads a field that no sender sends. A number for the operator and no difference:
+/// the rule speaks only of names.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FieldNotSent {
+    pub receiver: usize,
+    pub argument: usize,
+    pub field: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Comparison {
+    /// One for each end, in the order of the lists.
+    pub outcomes: Vec<Outcome>,
+    pub differences: Vec<Difference>,
+    pub fields: Vec<FieldNotSent>,
+}
+
+/// More pairs of names than this are not searched for a spelling mistake. Each name is then a
+/// difference of its own.
+const MAX_PAIRS: usize = 250_000;
+
+pub fn compare(lists: &Lists) -> Comparison {
+    let index = Index::new(&lists.ends);
+    let mut found = Comparison::default();
+    let mut left: Vec<usize> = Vec::new();
+    for (at, end) in lists.ends.iter().enumerate() {
+        let outcome = index.alone(end, &lists.gaps);
+        if outcome.is_none() {
+            left.push(at);
+        }
+        // What is left gets its outcome below.
+        found
+            .outcomes
+            .push(outcome.unwrap_or(Outcome::NotCompared(Reason::NotProven)));
+    }
+    left.retain(|at| {
+        let is_kept = same_handler_is_met(lists, &found.outcomes, *at);
+        if is_kept {
+            found.outcomes[*at] = Outcome::Silent(Silence::SameHandler);
+        }
+        !is_kept
+    });
+    found.differences = differences(lists, &left, &found.outcomes);
+    for (at, difference) in found.differences.iter().enumerate() {
+        for end in difference.ends.iter().chain(&difference.others) {
+            found.outcomes[*end] = Outcome::Differs(at);
+        }
+    }
+    found.fields = fields_not_sent(lists, &index, &found.outcomes);
+    found
+}
+
+/// The ends by road, side and name.
+struct Index<'l> {
+    ends: &'l [End],
+    plain: HashMap<(&'static str, Side, &'l str), Vec<usize>>,
+    others: HashMap<(&'static str, Side), Vec<usize>>,
+    /// The ends whose own name is no plain text look at all of the other side.
+    all: HashMap<(&'static str, Side), Vec<usize>>,
+}
+
+impl<'l> Index<'l> {
+    fn new(ends: &'l [End]) -> Self {
+        let mut index = Index {
+            ends,
+            plain: HashMap::new(),
+            others: HashMap::new(),
+            all: HashMap::new(),
+        };
+        for (at, end) in ends.iter().enumerate() {
+            if end.other_end == OtherEnd::TheLibrary {
+                continue;
+            }
+            let road = (end.road.name, end.side);
+            index.all.entry(road).or_default().push(at);
+            match end.name.plain() {
+                Some(name) => index
+                    .plain
+                    .entry((road.0, road.1, name))
+                    .or_default()
+                    .push(at),
+                None => index.others.entry(road).or_default().push(at),
+            }
+        }
+        index
+    }
+
+    /// The ends on the other side of the road that may be the other end, with how sure it is.
+    fn other_ends(&self, end: &End) -> Vec<(usize, Fit)> {
+        let road = (end.road.name, end.side.other());
+        let near: Vec<usize> = match end.name.plain() {
+            Some(name) => {
+                let plain = self.plain.get(&(road.0, road.1, name));
+                let others = self.others.get(&road);
+                plain.into_iter().chain(others).flatten().copied().collect()
+            }
+            None => self.all.get(&road).cloned().unwrap_or_default(),
+        };
+        near.into_iter()
+            .map(|at| {
+                let other = &self.ends[at];
+                let fit = end
+                    .name
+                    .fits(&other.name)
+                    .min(end.channel.fits(&other.channel));
+                (at, fit)
+            })
+            .filter(|(_, fit)| *fit != Fit::No)
+            .collect()
+    }
+
+    /// What becomes of an end by itself, or `None` when it has no other end and should have one.
+    fn alone(&self, end: &End, gaps: &[Gap]) -> Option<Outcome> {
+        if end.other_end == OtherEnd::TheLibrary {
+            return Some(Outcome::Silent(Silence::TheLibrary));
+        }
+        let others = self.other_ends(end);
+        if others.iter().any(|(_, fit)| *fit == Fit::Yes) {
+            return Some(Outcome::Met);
+        }
+        let reason = if let OtherEnd::Outside(why) = end.other_end {
+            Reason::Outside(why)
+        } else if end.name.is_open() || (end.channel.is_open() && !others.is_empty()) {
+            Reason::BuiltAtRunTime
+        } else if let Some((other, _)) = others.first() {
+            let other = &self.ends[*other];
+            Reason::MayBe {
+                repo: other.repo.clone(),
+                place: other.place.clone(),
+            }
+        } else if !end.proven {
+            Reason::NotProven
+        } else if let Some(gap) = gaps.iter().find(|gap| gap.may_hide_other_end_of(end)) {
+            Reason::NotRead {
+                repo: gap.repo.clone(),
+                place: gap.place.clone(),
+                why: gap.why.clone(),
+            }
+        } else if !self.all.contains_key(&(end.road.name, end.side.other())) {
+            Reason::NoOtherSide
+        } else {
+            return None;
+        };
+        Some(Outcome::NotCompared(reason))
+    }
+}
+
+/// Whether the message is a second name for work that another name reaches.
+fn same_handler_is_met(lists: &Lists, outcomes: &[Outcome], at: usize) -> bool {
+    let end = &lists.ends[at];
+    end.side == Side::Receives
+        && end.handler.is_some()
+        && lists.ends.iter().zip(outcomes).any(|(other, outcome)| {
+            *outcome == Outcome::Met
+                && other.side == Side::Receives
+                && other.road == end.road
+                && other.repo == end.repo
+                && other.handler == end.handler
+        })
+}
+
+/// All ends of one name that have no other end.
+struct Group<'l> {
+    end: &'l End,
+    ends: Vec<usize>,
+    taken: bool,
+}
+
+/// `left` are the ends without another end. An end that is not proven may be what one of them was
+/// meant for.
+fn differences(lists: &Lists, left: &[usize], outcomes: &[Outcome]) -> Vec<Difference> {
+    if left.is_empty() {
+        return Vec::new();
+    }
+    let left: BTreeSet<usize> = left.iter().copied().collect();
+    let not_proven = |at: usize| {
+        !lists.ends[at].proven && outcomes[at] == Outcome::NotCompared(Reason::NotProven)
+    };
+    let mut groups: Vec<Group<'_>> = Vec::new();
+    let mut known: HashMap<(Side, &str, &Pattern, &Pattern, bool), usize> = HashMap::new();
+    for (at, end) in lists.ends.iter().enumerate() {
+        if !left.contains(&at) && !not_proven(at) {
+            continue;
+        }
+        let key = (end.side, end.road.name, &end.channel, &end.name, end.proven);
+        let group = *known.entry(key).or_insert_with(|| {
+            groups.push(Group {
+                end,
+                ends: Vec::new(),
+                taken: false,
+            });
+            groups.len() - 1
+        });
+        groups[group].ends.push(at);
+    }
+
+    let mut pairs = pairs(&groups);
+    // The same side first, then the closest spelling, then the order of the code.
+    pairs.sort();
+    let mut found = Vec::new();
+    for (distance, sender, receiver) in pairs {
+        if groups[sender].taken || groups[receiver].taken {
+            continue;
+        }
+        groups[sender].taken = true;
+        groups[receiver].taken = true;
+        found.push(Difference {
+            kind: match distance {
+                None => Kind::SameSide,
+                Some(_) => Kind::Spelling,
+            },
+            ends: groups[sender].ends.clone(),
+            others: groups[receiver].ends.clone(),
+        });
+    }
+    for group in groups.iter().filter(|g| !g.taken && g.end.proven) {
+        found.push(Difference {
+            kind: match group.end.side {
+                Side::Sends => Kind::NobodyReceives,
+                Side::Receives => Kind::NobodySends,
+            },
+            ends: group.ends.clone(),
+            others: Vec::new(),
+        });
+    }
+    found.sort_by_key(|d| d.ends.iter().chain(&d.others).min().copied());
+    found
+}
+
+/// A sender and a receiver that were meant for each other: with no distance when they stand on
+/// the same side of a connection, else with the number of letters that differ.
+fn pairs(groups: &[Group<'_>]) -> Vec<(Option<usize>, usize, usize)> {
+    let of = |side: Side| -> Vec<usize> {
+        (0..groups.len())
+            .filter(|g| groups[*g].end.side == side)
+            .collect()
+    };
+    let (senders, receivers) = (of(Side::Sends), of(Side::Receives));
+    if senders.len().saturating_mul(receivers.len()) > MAX_PAIRS {
+        return Vec::new();
+    }
+    let mut found = Vec::new();
+    for sender in &senders {
+        for receiver in &receivers {
+            let (one, other) = (groups[*sender].end, groups[*receiver].end);
+            if !one.proven && !other.proven {
+                continue;
+            }
+            if one.road.name == other.road.name {
+                let channel = distance(&one.channel, &other.channel);
+                let name = distance(&one.name, &other.name);
+                if let (Some(channel), Some(name)) = (channel, name) {
+                    found.push((Some(channel + name), *sender, *receiver));
+                }
+            } else if one.road.back == Some(other.road.name)
+                && one.name.fits(&other.name) == Fit::Yes
+                && one.channel.overlaps(&other.channel)
+            {
+                found.push((None, *sender, *receiver));
+            }
+        }
+    }
+    found
+}
+
+fn distance(one: &Pattern, other: &Pattern) -> Option<usize> {
+    if one.fits(other) == Fit::Yes {
+        return Some(0);
+    }
+    near::distance(&one.to_string(), &other.to_string())
+}
+
+/// The fields a receiver can't do without and that none of its senders sends.
+fn fields_not_sent(lists: &Lists, index: &Index<'_>, outcomes: &[Outcome]) -> Vec<FieldNotSent> {
+    let mut found = Vec::new();
+    for (at, end) in lists.ends.iter().enumerate() {
+        let reads_any = end.fields.iter().any(|f| !f.names.is_empty());
+        if end.side != Side::Receives || outcomes[at] != Outcome::Met || !reads_any {
+            continue;
+        }
+        let senders = index.other_ends(end);
+        if senders.iter().any(|(_, fit)| *fit != Fit::Yes)
+            || lists.gaps.iter().any(|gap| gap.may_hide_other_end_of(end))
+        {
+            continue;
+        }
+        for (argument, reads) in end.fields.iter().enumerate() {
+            let sent: Option<Vec<_>> = senders
+                .iter()
+                .map(|(sender, _)| lists.ends[*sender].fields.get(argument))
+                .map(|fields| fields.filter(|f| f.complete))
+                .collect();
+            let Some(sent) = sent else {
+                continue;
+            };
+            for field in &reads.names {
+                if !sent.iter().any(|fields| fields.names.contains(field)) {
+                    found.push(FieldNotSent {
+                        receiver: at,
+                        argument,
+                        field: field.clone(),
+                    });
+                }
+            }
+        }
+    }
+    found
+}

@@ -73,6 +73,8 @@ pub mod extract;
 /// `docs/design/2026-12-22_client-server-contract.md`.
 pub mod client_server;
 
+pub mod message_ends;
+
 /// Pass 4b-2 — the first CONFIG-GATED checker on the AST-extractor layer:
 /// `ImportBoundaryChecker` builds the intra-repo import graph ([`extract::resolver`]) once and
 /// answers `ARCH-NO-CROSS-BOUNDARY-IMPORTS-1` and the import facet of

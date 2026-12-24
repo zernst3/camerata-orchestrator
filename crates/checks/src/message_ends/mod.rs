@@ -1,0 +1,28 @@
+//! What is sent and what is received, side by side (#1808): queues, events, jobs, web sockets
+//! and live channels. Read from the code alone: no model, no network, no clock.
+//!
+//! The design is `docs/design/2026-12-23_compare-messages.md`. One small reader for each library
+//! ([`readers`]) fills the one form that knows no library ([`form`]), and [`compare`] sees only
+//! that form. Adding a library is one more reader and changes nothing else.
+//!
+//! # The rule when in doubt
+//!
+//! A wrong problem costs more than a missed one. A name that nothing receives is a difference only
+//! when nothing that wasn't read may hold its receiver ([`form::Gap`]) and when the code has the
+//! other side at all. Everything else is "not compared", with the reason.
+//!
+//! # For the operator only
+//!
+//! Nothing calls this yet. The differences are no findings: they need the second look first.
+
+pub mod compare;
+pub mod form;
+mod near;
+pub mod pattern;
+
+#[cfg(test)]
+mod tests;
+
+pub use compare::{compare, Comparison, Difference, Kind, Outcome, Reason, Silence};
+pub use form::{End, Gap, Lists, OtherEnd, Road, Side};
+pub use pattern::{Fit, Pattern, Piece};
