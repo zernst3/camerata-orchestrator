@@ -1,0 +1,85 @@
+//! `tool_trial APPS` says what the code finds alone and how many questions are left.
+//! `tool_trial APPS ask FOLDER` writes the questions with the files of each app.
+//! `tool_trial APPS answers FILE` compares again with the answers (`##### <kind> <id> <n>`).
+use camerata_checks::arch_checker::RepoView;
+use camerata_checks::extract::highlight_budget::HighlightBudget;
+use camerata_checks::tool_ends::ask::{answer::parse, apply::apply, questions};
+use camerata_checks::tool_ends::{compare::compare, tool_ends};
+use std::collections::BTreeMap;
+
+fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let text = std::fs::read_to_string(&args[0]).unwrap();
+    let mode = args.get(1).map(String::as_str);
+    let answers = match mode {
+        Some("answers") => std::fs::read_to_string(&args[2]).unwrap(),
+        _ => String::new(),
+    };
+    let answers: BTreeMap<&str, &str> = answers
+        .split("##### ")
+        .skip(1)
+        .map(|one| one.split_once('\n').unwrap_or((one, "")))
+        .collect();
+    let mut index = String::new();
+    let mut count = 0;
+    for app in format!("\n{text}").split("\n=== ").skip(1) {
+        let (title, body) = app.split_once('\n').unwrap();
+        let key = title.split(' ').take(2).collect::<Vec<_>>().join(" ");
+        let body = format!("\n{body}\n");
+        let files: Vec<(String, String)> = body
+            .split("\n--- ")
+            .skip(1)
+            .map(|f| f.split_once('\n').unwrap_or((f, "")))
+            .map(|(p, s)| (p.to_string(), s.to_string()))
+            .collect();
+        let ends = tool_ends(&RepoView {
+                spec: "acme/shop",
+                files: &files,
+                highlight_budget: HighlightBudget::unhurried(),
+            });
+        let first = compare(&ends);
+        let asked = questions(&ends, &first);
+        println!("=== {title}");
+        println!(
+            "    described {} agree {} questions {}",
+            ends.described.len(), first.agree, asked.len()
+        );
+        for line in first.lines() {
+            println!("    before: {line}");
+        }
+        for (i, question) in asked.iter().enumerate() {
+            println!("    question {i}: {} | tools {:?} finds {}", question.reason, question.tools, question.finds_tools);
+            if mode == Some("ask") {
+                let id = format!("q{}", (count * 37) % 101 + 100);
+                count += 1;
+                index.push_str(&format!("{id}\t{key} {i}\n"));
+                let one = std::path::Path::new(&args[2]).join(&id);
+                std::fs::create_dir_all(&one).unwrap();
+                std::fs::write(one.join("question.txt"), question.text(&ends)).unwrap();
+                for (path, source) in &files {
+                    let path = one.join("app").join(path);
+                    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+                    std::fs::write(path, source).unwrap();
+                }
+            }
+        }
+        if mode == Some("answers") {
+            let given: Vec<_> = asked
+                .iter()
+                .enumerate()
+                .map(|(i, q)| (q.clone(), parse(answers.get(format!("{key} {i}").as_str()).unwrap_or(&""))))
+                .collect();
+            let after = apply(&ends, &first, &files, &given);
+            println!("    after: agree {}", after.compared.agree);
+            for line in after.compared.lines() {
+                println!("    after: {line}");
+            }
+            for (tool, why) in &after.refused {
+                println!("    refused: {tool}: {why}");
+            }
+        }
+    }
+    if mode == Some("ask") {
+        std::fs::write(std::path::Path::new(&args[2]).join("index.txt"), index).unwrap();
+    }
+}

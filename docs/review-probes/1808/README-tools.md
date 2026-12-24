@@ -82,3 +82,22 @@ only where the new one is missing (H15, H27, H29, H30).
 A trial, not on the author's branch: with `hides_fields` true only for `What::Whole` and
 `What::Calls` in both `uses.rs`, the 144 tests stay green, O25 agrees, and no app of the four files
 gets a new difference.
+
+# Unseen round, at `862860e02`
+
+- `third-apps-unseen.txt`: 30 made-up apps (U01 to U30), 15 correct and 15 with one fault, pushed at
+  `5ed06e016` before the code of the trial was read. 28 of them need a question.
+- `third-answers-1.txt` to `third-answers-3.txt`: the answers of the three rounds. Each round had
+  fresh helpers that got only questions and files, in neutral folders without titles: 8 helpers with
+  4 questions each in round 1, 5 helpers with 6 or 7 in rounds 2 and 3.
+- `third-tool_trial.rs.txt`: put it at `crates/checks/examples/tool_trial.rs`. It takes the file of
+  apps, then `answers` and a file of answers, or `ask` and a folder to write the questions to.
+- `third-apps-step1.txt`: 21 new variants for the must-fixes of the second review (S01 to S21).
+- `third-results.txt`: what is said about both files.
+
+| Each round | Result |
+|---|---|
+| Questions | 32, at most 2 for an app |
+| Correct apps with a wrong certain difference | 0 of 15 |
+| Correct apps with lines left | 3 of 15: U13 (2), U17 (2), U23 (3) |
+| Faults: certain / for a person / only "can't tell" / hidden | 6 / 7 / 1 (U24) / 1 (U10) |

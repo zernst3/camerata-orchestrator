@@ -1,0 +1,337 @@
+=== GOOD S01 Object.assign into the properties
+--- src/agent.js
+import Anthropic from "@anthropic-ai/sdk";
+const client = new Anthropic();
+const tools = [
+  { name: "find_order", description: "Find an order", input_schema: { type: "object", properties: { code: { type: "string" } }, required: ["code"] } },
+];
+for (const t of tools) Object.assign(t.input_schema.properties, { reason: { type: "string" } });
+export async function turn(messages) {
+  const reply = await client.messages.create({ model: "m", max_tokens: 500, tools: tools, messages });
+  for (const block of reply.content) {
+    if (block.type === "tool_use" && block.name === "find_order") await findOrder(block.input.code, block.input.reason.trim());
+  }
+}
+=== GOOD S02 taken apart in the loop
+--- src/agent.js
+import Anthropic from "@anthropic-ai/sdk";
+const client = new Anthropic();
+const tools = [
+  { name: "find_order", description: "Find an order", input_schema: { type: "object", properties: { code: { type: "string" } }, required: ["code"] } },
+];
+for (const { input_schema } of tools) input_schema.properties.reason = { type: "string" };
+export async function turn(messages) {
+  const reply = await client.messages.create({ model: "m", max_tokens: 500, tools: tools, messages });
+  for (const block of reply.content) {
+    if (block.type === "tool_use" && block.name === "find_order") await findOrder(block.input.code, block.input.reason.trim());
+  }
+}
+=== GOOD S03 a clone gets the field
+--- src/agent.js
+import Anthropic from "@anthropic-ai/sdk";
+const client = new Anthropic();
+const tools = [
+  { name: "find_order", description: "Find an order", input_schema: { type: "object", properties: { code: { type: "string" } }, required: ["code"] } },
+];
+const ready = structuredClone(tools);
+ready[0].input_schema.properties.reason = { type: "string" };
+export async function turn(messages) {
+  const reply = await client.messages.create({ model: "m", max_tokens: 500, tools: ready, messages });
+  for (const block of reply.content) {
+    if (block.type === "tool_use" && block.name === "find_order") await findOrder(block.input.code, block.input.reason.trim());
+  }
+}
+=== GOOD S04 a function of another file adds it
+--- src/agent.js
+import Anthropic from "@anthropic-ai/sdk";
+import { withReason } from "./reason.js";
+const client = new Anthropic();
+const tools = [
+  { name: "find_order", description: "Find an order", input_schema: { type: "object", properties: { code: { type: "string" } }, required: ["code"] } },
+];
+
+export async function turn(messages) {
+  const reply = await client.messages.create({ model: "m", max_tokens: 500, tools: withReason(tools), messages });
+  for (const block of reply.content) {
+    if (block.type === "tool_use" && block.name === "find_order") await findOrder(block.input.code, block.input.reason.trim());
+  }
+}
+--- src/reason.js
+export function withReason(list) {
+  return list.map((t) => {
+    const schema = { ...t.input_schema, properties: { ...t.input_schema.properties } };
+    schema.properties["reason"] = { type: "string" };
+    return { ...t, input_schema: schema };
+  });
+}
+=== GOOD S05 reduce builds the list
+--- src/agent.js
+import Anthropic from "@anthropic-ai/sdk";
+const client = new Anthropic();
+const tools = [
+  { name: "find_order", description: "Find an order", input_schema: { type: "object", properties: { code: { type: "string" } }, required: ["code"] } },
+];
+const ready = tools.reduce((all, t) => all.concat({ ...t, input_schema: { ...t.input_schema, properties: { ...t.input_schema.properties, reason: { type: "string" } } } }), []);
+export async function turn(messages) {
+  const reply = await client.messages.create({ model: "m", max_tokens: 500, tools: ready, messages });
+  for (const block of reply.content) {
+    if (block.type === "tool_use" && block.name === "find_order") await findOrder(block.input.code, block.input.reason.trim());
+  }
+}
+=== GOOD S06 a comprehension copies with |
+--- agent.py
+import json
+from openai import OpenAI
+client = OpenAI()
+TOOLS = [
+    {"type": "function", "function": {"name": "book_table", "description": "Book", "parameters": {"type": "object", "properties": {"guests": {"type": "integer"}}, "required": ["guests"]}}},
+]
+def ready():
+    return [t | {"function": t["function"] | {"parameters": {"type": "object", "properties": {**t["function"]["parameters"]["properties"], "branch": {"type": "string"}}}}} for t in TOOLS]
+def turn(messages, user):
+    reply = client.chat.completions.create(model="m", messages=messages, tools=ready())
+    for call in reply.choices[0].message.tool_calls or []:
+        args = json.loads(call.function.arguments)
+
+        if call.function.name == "book_table":
+            book(args["guests"], args["branch"])
+=== GOOD S07 update on the properties
+--- agent.py
+import json
+from openai import OpenAI
+client = OpenAI()
+TOOLS = [
+    {"type": "function", "function": {"name": "book_table", "description": "Book", "parameters": {"type": "object", "properties": {"guests": {"type": "integer"}}, "required": ["guests"]}}},
+]
+for t in TOOLS:
+    t["function"]["parameters"]["properties"].update(branch={"type": "string"})
+def turn(messages, user):
+    reply = client.chat.completions.create(model="m", messages=messages, tools=TOOLS)
+    for call in reply.choices[0].message.tool_calls or []:
+        args = json.loads(call.function.arguments)
+
+        if call.function.name == "book_table":
+            book(args["guests"], args["branch"])
+=== GOOD S08 setdefault on the properties
+--- agent.py
+import json
+from openai import OpenAI
+client = OpenAI()
+TOOLS = [
+    {"type": "function", "function": {"name": "book_table", "description": "Book", "parameters": {"type": "object", "properties": {"guests": {"type": "integer"}}, "required": ["guests"]}}},
+]
+for t in TOOLS:
+    props = t["function"]["parameters"].setdefault("properties", {})
+    props["branch"] = {"type": "string"}
+def turn(messages, user):
+    reply = client.chat.completions.create(model="m", messages=messages, tools=TOOLS)
+    for call in reply.choices[0].message.tool_calls or []:
+        args = json.loads(call.function.arguments)
+
+        if call.function.name == "book_table":
+            book(args["guests"], args["branch"])
+=== GOOD S09 map with a function
+--- agent.py
+import json
+from openai import OpenAI
+client = OpenAI()
+TOOLS = [
+    {"type": "function", "function": {"name": "book_table", "description": "Book", "parameters": {"type": "object", "properties": {"guests": {"type": "integer"}}, "required": ["guests"]}}},
+]
+def more(t):
+    t["function"]["parameters"]["properties"]["branch"] = {"type": "string"}
+    return t
+def turn(messages, user):
+    reply = client.chat.completions.create(model="m", messages=messages, tools=list(map(more, TOOLS)))
+    for call in reply.choices[0].message.tool_calls or []:
+        args = json.loads(call.function.arguments)
+
+        if call.function.name == "book_table":
+            book(args["guests"], args["branch"])
+=== GOOD S10 an index in a range
+--- agent.py
+import json
+from openai import OpenAI
+client = OpenAI()
+TOOLS = [
+    {"type": "function", "function": {"name": "book_table", "description": "Book", "parameters": {"type": "object", "properties": {"guests": {"type": "integer"}}, "required": ["guests"]}}},
+]
+for i in range(len(TOOLS)):
+    TOOLS[i]["function"]["parameters"]["properties"]["branch"] = {"type": "string"}
+def turn(messages, user):
+    reply = client.chat.completions.create(model="m", messages=messages, tools=TOOLS)
+    for call in reply.choices[0].message.tool_calls or []:
+        args = json.loads(call.function.arguments)
+
+        if call.function.name == "book_table":
+            book(args["guests"], args["branch"])
+=== GOOD S11 || in place of ??
+--- src/agent.js
+import Anthropic from "@anthropic-ai/sdk";
+const client = new Anthropic();
+const tools = [
+  { name: "find_order", description: "Find an order", input_schema: { type: "object", properties: { code: { type: "string" } }, required: ["code"] } },
+];
+
+export async function turn(messages) {
+  const reply = await client.messages.create({ model: "m", max_tokens: 500, tools: tools, messages });
+  for (const block of reply.content) {
+    if (block.type === "tool_use" && block.name === "find_order") await findOrder(block.input.code || block.input.number);
+  }
+}
+=== GOOD S12 get or the old one
+--- agent.py
+import json
+from openai import OpenAI
+client = OpenAI()
+TOOLS = [
+    {"type": "function", "function": {"name": "book_table", "description": "Book", "parameters": {"type": "object", "properties": {"guests": {"type": "integer"}}, "required": ["guests"]}}},
+]
+
+def turn(messages, user):
+    reply = client.chat.completions.create(model="m", messages=messages, tools=TOOLS)
+    for call in reply.choices[0].message.tool_calls or []:
+        args = json.loads(call.function.arguments)
+
+        if call.function.name == "book_table":
+            book(args.get("guests") or args["people"])
+=== GOOD S13 the walrus
+--- agent.py
+import json
+from openai import OpenAI
+client = OpenAI()
+TOOLS = [
+    {"type": "function", "function": {"name": "book_table", "description": "Book", "parameters": {"type": "object", "properties": {"guests": {"type": "integer"}}, "required": ["guests"]}}},
+]
+
+def turn(messages, user):
+    reply = client.chat.completions.create(model="m", messages=messages, tools=TOOLS)
+    for call in reply.choices[0].message.tool_calls or []:
+        args = json.loads(call.function.arguments)
+
+        if call.function.name == "book_table":
+            book(g if (g := args.get("guests")) else args["people"])
+=== GOOD S14 an old name in an except with a tuple
+--- agent.py
+import json
+from openai import OpenAI
+client = OpenAI()
+TOOLS = [
+    {"type": "function", "function": {"name": "book_table", "description": "Book", "parameters": {"type": "object", "properties": {"guests": {"type": "integer"}}, "required": ["guests"]}}},
+]
+
+def turn(messages, user):
+    reply = client.chat.completions.create(model="m", messages=messages, tools=TOOLS)
+    for call in reply.choices[0].message.tool_calls or []:
+        args = json.loads(call.function.arguments)
+        try:
+            n = args["guests"]
+        except (KeyError, TypeError):
+            n = args["people"]
+        if call.function.name == "book_table":
+            book(n)
+=== GOOD S15 args = dict(args, branch=..)
+--- agent.py
+import json
+from openai import OpenAI
+client = OpenAI()
+TOOLS = [
+    {"type": "function", "function": {"name": "book_table", "description": "Book", "parameters": {"type": "object", "properties": {"guests": {"type": "integer"}}, "required": ["guests"]}}},
+]
+
+def turn(messages, user):
+    reply = client.chat.completions.create(model="m", messages=messages, tools=TOOLS)
+    for call in reply.choices[0].message.tool_calls or []:
+        args = json.loads(call.function.arguments)
+        args = dict(args, branch=user.branch)
+        if call.function.name == "book_table":
+            book(args["guests"], args["branch"])
+=== BAD S16 the fallback is read by two names nobody describes
+--- src/agent.js
+import Anthropic from "@anthropic-ai/sdk";
+const client = new Anthropic();
+const tools = [
+  { name: "find_order", description: "Find an order", input_schema: { type: "object", properties: { code: { type: "string" } }, required: ["code"] } },
+];
+
+export async function turn(messages) {
+  const reply = await client.messages.create({ model: "m", max_tokens: 500, tools: tools, messages });
+  for (const block of reply.content) {
+    if (block.type === "tool_use" && block.name === "find_order") await findOrder(block.input.number ?? block.input.nr);
+  }
+}
+=== BAD S17 a loop changes only the text of the description
+--- src/agent.js
+import Anthropic from "@anthropic-ai/sdk";
+const client = new Anthropic();
+const tools = [
+  { name: "find_order", description: "Find an order", input_schema: { type: "object", properties: { code: { type: "string" } }, required: ["code"] } },
+];
+for (const t of tools) t.description += " Be careful.";
+export async function turn(messages) {
+  const reply = await client.messages.create({ model: "m", max_tokens: 500, tools: tools, messages });
+  for (const block of reply.content) {
+    if (block.type === "tool_use" && block.name === "find_order") await findOrder(block.input.code, block.input.reason.trim());
+  }
+}
+=== BAD S18 the list is copied as it is
+--- src/agent.js
+import Anthropic from "@anthropic-ai/sdk";
+const client = new Anthropic();
+const tools = [
+  { name: "find_order", description: "Find an order", input_schema: { type: "object", properties: { code: { type: "string" } }, required: ["code"] } },
+];
+const ready = [...tools];
+export async function turn(messages) {
+  const reply = await client.messages.create({ model: "m", max_tokens: 500, tools: ready, messages });
+  for (const block of reply.content) {
+    if (block.type === "tool_use" && block.name === "find_order") await findOrder(block.input.code, block.input.reason.trim());
+  }
+}
+=== BAD S19 only prints the tools
+--- agent.py
+import json
+from openai import OpenAI
+client = OpenAI()
+TOOLS = [
+    {"type": "function", "function": {"name": "book_table", "description": "Book", "parameters": {"type": "object", "properties": {"guests": {"type": "integer"}}, "required": ["guests"]}}},
+]
+for t in TOOLS:
+    print(t["function"]["name"])
+def turn(messages, user):
+    reply = client.chat.completions.create(model="m", messages=messages, tools=TOOLS)
+    for call in reply.choices[0].message.tool_calls or []:
+        args = json.loads(call.function.arguments)
+
+        if call.function.name == "book_table":
+            book(args["guests"], args["branch"])
+=== BAD S20 |= adds another field
+--- agent.py
+import json
+from openai import OpenAI
+client = OpenAI()
+TOOLS = [
+    {"type": "function", "function": {"name": "book_table", "description": "Book", "parameters": {"type": "object", "properties": {"guests": {"type": "integer"}}, "required": ["guests"]}}},
+]
+
+def turn(messages, user):
+    reply = client.chat.completions.create(model="m", messages=messages, tools=TOOLS)
+    for call in reply.choices[0].message.tool_calls or []:
+        args = json.loads(call.function.arguments)
+        args |= {"user": user.id}
+        if call.function.name == "book_table":
+            book(args["guests"], args["branch"])
+=== BAD S21 a loop adds another field than the code reads
+--- src/agent.js
+import Anthropic from "@anthropic-ai/sdk";
+const client = new Anthropic();
+const tools = [
+  { name: "find_order", description: "Find an order", input_schema: { type: "object", properties: { code: { type: "string" } }, required: ["code"] } },
+];
+for (const t of tools) t.input_schema.properties.why = { type: "string" };
+export async function turn(messages) {
+  const reply = await client.messages.create({ model: "m", max_tokens: 500, tools: tools, messages });
+  for (const block of reply.content) {
+    if (block.type === "tool_use" && block.name === "find_order") await findOrder(block.input.code, block.input.reason.trim());
+  }
+}

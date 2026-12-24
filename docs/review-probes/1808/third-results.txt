@@ -1,0 +1,285 @@
+##### third-apps-unseen.txt, answers of round 1 (rounds 2 and 3 give the same lines)
+=== GOOD U01 streamed support chat, calls put together by index, kept in a table
+    described 2 agree 0 questions 2
+    before: Can't tell whether both ends of `track_parcel` (server/tools.js:2) say the same: the name goes on in a way that is not followed in server/chat.js:22.
+    before: Can't tell whether both ends of `open_ticket` (server/tools.js:10) say the same: the name goes on in a way that is not followed in server/chat.js:22.
+    before: Not read: the name of a tool is made while the app runs, in server/chat.js:30.
+    question 0: the name goes on in a way that is not followed | tools {"open_ticket", "track_parcel"} finds false
+    question 1: the name of a tool is made while the app runs | tools {} finds true
+    after: agree 2
+=== BAD U02 streamed shop chat, one handler takes the field by its old name
+    described 2 agree 0 questions 1
+    before: Can't tell whether both ends of `search_products` (src/catalog.js:2) say the same: the code asks for the name and never uses the arguments in src/run.js:5.
+    before: Can't tell whether both ends of `check_stock` (src/catalog.js:7) say the same: the code asks for the name and never uses the arguments in src/run.js:7.
+    question 0: the code asks for the name and never uses the arguments | tools {"check_stock", "search_products"} finds false
+    after: agree 1
+    after: `check_stock` needs `sku` in src/run.js:8. Its description in src/catalog.js:7 has no such field, but `product_id`, which the code does not read.
+=== GOOD U03 handlers put themselves into a Map with their zod schema
+    described 2 agree 0 questions 1
+    before: Can't tell whether both ends of `free_slots` (src/tools/definitions.ts:4) say the same: what runs is looked up by the name and is not shown in src/registry.ts:14.
+    before: Can't tell whether both ends of `book_slot` (src/tools/definitions.ts:9) say the same: what runs is looked up by the name and is not shown in src/registry.ts:14.
+    question 0: what runs is looked up by the name and is not shown | tools {"book_slot", "free_slots"} finds false
+    after: agree 2
+=== BAD U04 a function for the tool exists and is never registered
+    described 3 agree 0 questions 1
+    before: Can't tell whether both ends of `find_guest` (src/desk.ts:8) say the same: the arguments go to `handler`, which is not read, in src/desk.ts:20.
+    before: Can't tell whether both ends of `list_rooms` (src/desk.ts:9) say the same: the arguments go to `handler`, which is not read, in src/desk.ts:20.
+    before: Can't tell whether both ends of `move_guest` (src/desk.ts:10) say the same: the arguments go to `handler`, which is not read, in src/desk.ts:20.
+    question 0: the arguments go to `handler`, which is not read, | tools {"find_guest", "list_rooms", "move_guest"} finds false
+    after: agree 2
+    after: Likely a fault, for a person to check: `move_guest` (src/desk.ts:10): the reviewer found no code that runs it.
+=== GOOD U05 a decorator with a name fills the table, Flask
+    described 2 agree 0 questions 1
+    before: Can't tell whether both ends of `list_pantry` (assistant/schemas.py:2) say the same: what runs is looked up by the name and is not shown in assistant/registry.py:13.
+    before: Can't tell whether both ends of `add_item` (assistant/schemas.py:10) say the same: what runs is looked up by the name and is not shown in assistant/registry.py:13.
+    question 0: what runs is looked up by the name and is not shown | tools {"add_item", "list_pantry"} finds false
+    after: agree 2
+=== BAD U06 the file with one decorated handler is never imported
+    described 2 agree 0 questions 1
+    before: Can't tell whether both ends of `order_status` (bot/main.py:11) say the same: what runs is looked up by the name and is not shown in bot/main.py:34.
+    before: Can't tell whether both ends of `start_return` (bot/main.py:16) say the same: what runs is looked up by the name and is not shown in bot/main.py:34.
+    question 0: what runs is looked up by the name and is not shown | tools {"order_status", "start_return"} finds false
+    after: agree 1
+    after: Likely a fault, for a person to check: `start_return` (bot/main.py:16): the reviewer found no code that runs it.
+=== GOOD U07 methods found by the name of the tool
+    described 2 agree 0 questions 1
+    before: Can't tell whether both ends of `find_car` (agent.py:10) say the same: the code of a tool is loaded by its name in agent.py:44.
+    before: Can't tell whether both ends of `plan_service` (agent.py:15) say the same: the code of a tool is loaded by its name in agent.py:44.
+    question 0: the code of a tool is loaded by its name | tools {"find_car", "plan_service"} finds false
+    after: agree 2
+=== BAD U08 the method has a shorter name than the tool
+    described 2 agree 0 questions 2
+    before: Can't tell whether both ends of `find_pet` (vet/assistant.py:17) say the same: the code of a tool is loaded by its name in vet/assistant.py:44.
+    before: Can't tell whether both ends of `reschedule_visit` (vet/assistant.py:25) say the same: the code of a tool is loaded by its name in vet/assistant.py:44.
+    before: Not read: a list of tools that the code does not show, in vet/assistant.py:41.
+    question 0: the code of a tool is loaded by its name | tools {"find_pet", "reschedule_visit"} finds false
+    question 1: a list of tools that the code does not show | tools {} finds true
+    after: agree 1
+    after: Likely a fault, for a person to check: `reschedule_visit` (vet/assistant.py:25): the reviewer found no code that runs it.
+=== GOOD U09 every key is turned into camel case before the handler
+    described 2 agree 0 questions 2
+    before: Can't tell whether both ends of `create_invoice` (lib/tools.ts:2) say the same: no code we read runs a tool of its list.
+    before: Can't tell whether both ends of `list_unpaid` (lib/tools.ts:13) say the same: no code we read runs a tool of its list.
+    before: Not read: a list of tools that the code does not show, in app/api/assistant/route.ts:11.
+    before: Not read: a list of tools that the code does not show, in app/api/assistant/route.ts:20.
+    question 0: no code is seen that runs it | tools {"create_invoice", "list_unpaid"} finds false
+    question 1: a list of tools that the code does not show | tools {} finds true
+    after: agree 2
+=== BAD U10 keys are turned into camel case and one handler still reads the old form
+    described 2 agree 0 questions 1
+    before: Can't tell whether both ends of `find_member` (src/tools.ts:3) say the same: the arguments go to `Object.entries`, which is not read, in src/keys.ts:3.
+    before: Can't tell whether both ends of `pause_membership` (src/tools.ts:8) say the same: the arguments go to `Object.entries`, which is not read, in src/keys.ts:3.
+    question 0: the arguments go to `Object.entries`, which is not read, | tools {"find_member", "pause_membership"} finds false
+    after: agree 2
+=== GOOD U11 a small helper writes the descriptions
+    described 0 agree 0 questions 1
+    before: Not read: the name of a tool is made while the app runs, in library/tools.py:2.
+    before: Not read: a list of tools that the code does not show, in library/chat.py:20.
+    question 0: a list of tools that the code does not show; the name of a tool is made while the app runs | tools {} finds true
+    after: agree 2
+=== BAD U12 a helper writes the descriptions and one lost a field the code needs
+    described 0 agree 0 questions 1
+    before: Not read: the name of a tool is made while the app runs, in trips/tools.py:2.
+    before: Not read: a list of tools that the code does not show, in trips/agent.py:20.
+    question 0: a list of tools that the code does not show; the name of a tool is made while the app runs | tools {} finds true
+    after: agree 1
+    after: Likely a fault, for a person to check: `reserve_seat` (trips/tools.py:15): the reviewer found that `passenger` is needed in trips/agent.py:14, and the description has no such field.
+=== GOOD U13 calls travel over an event bus
+    described 2 agree 0 questions 1
+    before: Can't tell whether both ends of `set_light` (src/assistant.js:8) say the same: the name goes to `bus.emit`, which is not read, in src/assistant.js:26.
+    before: Can't tell whether both ends of `read_sensor` (src/assistant.js:13) say the same: the name goes to `bus.emit`, which is not read, in src/assistant.js:26.
+    question 0: the name goes to `bus.emit`, which is not read, | tools {"read_sensor", "set_light"} finds false
+    after: agree 0
+    after: Can't tell whether both ends of `set_light` (src/assistant.js:8) say the same: the name goes to `bus.emit`, which is not read, in src/assistant.js:26.
+    after: Can't tell whether both ends of `read_sensor` (src/assistant.js:13) say the same: the name goes to `bus.emit`, which is not read, in src/assistant.js:26.
+    refused: set_light: the called line does not belong to the picked one
+    refused: read_sensor: the called line does not belong to the picked one
+=== BAD U14 calls travel over an event bus and one listener takes another field
+    described 2 agree 0 questions 1
+    before: Can't tell whether both ends of `play_song` (src/index.js:8) say the same: the name goes to `events.emit`, which is not read, in src/index.js:26.
+    before: Can't tell whether both ends of `set_volume` (src/index.js:16) say the same: the name goes to `events.emit`, which is not read, in src/index.js:26.
+    question 0: the name goes to `events.emit`, which is not read, | tools {"play_song", "set_volume"} finds false
+    after: agree 1
+    after: `set_volume` needs `percent` in src/music.js:11. Its description in src/index.js:16 has no such field, but `level`, which the code does not read.
+=== GOOD U15 descriptions and checks come from the same pydantic models
+    described 0 agree 0 questions 1
+    before: Not read: the name of a tool is made while the app runs, in api/llm.py:11.
+    before: Not read: a list of tools that the code does not show, in api/llm.py:20.
+    question 0: a list of tools that the code does not show; the name of a tool is made while the app runs | tools {} finds true
+    after: agree 2
+=== BAD U16 the model that checks the arguments wants another field than the description has
+    described 0 agree 0 questions 1
+    before: Not read: a list of tools that the code does not show, in api/agent.py:26.
+    question 0: a list of tools that the code does not show | tools {} finds true
+    after: agree 1
+    after: `reserve_table` needs `day` in api/agent.py:20. Its description in api/tools.json:3 has no such field, but `date`, which the code does not read.
+=== GOOD U17 one file for each tool, loaded by its name
+    described 2 agree 0 questions 1
+    before: Can't tell whether both ends of `get_menu` (src/definitions.ts:2) say the same: the name goes to `import`, which is not read, in src/chat.ts:9.
+    before: Can't tell whether both ends of `place_order` (src/definitions.ts:7) say the same: the name goes to `import`, which is not read, in src/chat.ts:9.
+    question 0: the name goes to `import`, which is not read, | tools {"get_menu", "place_order"} finds false
+    after: agree 0
+    after: Can't tell whether both ends of `get_menu` (src/definitions.ts:2) say the same: the name goes to `import`, which is not read, in src/chat.ts:9.
+    after: Can't tell whether both ends of `place_order` (src/definitions.ts:7) say the same: the name goes to `import`, which is not read, in src/chat.ts:9.
+    refused: get_menu: the picked line does not lead from the name to code
+    refused: place_order: the picked line does not lead from the name to code
+=== BAD U18 loaded by name, and one file has another name than its tool
+    described 2 agree 0 questions 1
+    before: Can't tell whether both ends of `weather_today` (src/tools.js:2) say the same: the name goes to `import`, which is not read, in src/bot.js:8.
+    before: Can't tell whether both ends of `suggest_walk` (src/tools.js:6) say the same: the name goes to `import`, which is not read, in src/bot.js:8.
+    question 0: the name goes to `import`, which is not read, | tools {"suggest_walk", "weather_today"} finds false
+    after: agree 0
+    after: Likely a fault, for a person to check: `suggest_walk` (src/tools.js:6): the reviewer found no code that runs it.
+    after: Can't tell whether both ends of `weather_today` (src/tools.js:2) say the same: the name goes to `import`, which is not read, in src/bot.js:8.
+    refused: weather_today: the picked line does not lead from the name to code
+=== GOOD U19 the web process hands each call to a worker
+    described 2 agree 0 questions 1
+    before: Can't tell whether both ends of `monthly_report` (tools.py:2) say the same: the name goes to `queue.enqueue`, which is not read, in web.py:22.
+    before: Can't tell whether both ends of `mail_report` (tools.py:14) say the same: the name goes to `queue.enqueue`, which is not read, in web.py:22.
+    question 0: the name goes to `queue.enqueue`, which is not read, | tools {"mail_report", "monthly_report"} finds false
+    after: agree 2
+=== BAD U20 a worker runs the calls, one tool is in the rights and not in its table
+    described 3 agree 0 questions 1
+    before: Can't tell whether both ends of `list_tasks` (app/tools.py:5) say the same: the name goes to `run_call.delay`, which is not read, in app/chat.py:16.
+    before: Can't tell whether both ends of `create_task` (app/tools.py:10) say the same: the name goes to `run_call.delay`, which is not read, in app/chat.py:16.
+    before: Can't tell whether both ends of `archive_task` (app/tools.py:19) say the same: the name goes to `run_call.delay`, which is not read, in app/chat.py:16.
+    question 0: the name goes to `run_call.delay`, which is not read, | tools {"archive_task", "create_task", "list_tasks"} finds false
+    after: agree 2
+    after: Likely a fault, for a person to check: `archive_task` (app/tools.py:19): the reviewer found no code that runs it.
+=== GOOD U21 a person confirms some calls before they run
+    described 2 agree 1 questions 1
+    before: Can't tell whether both ends of `transfer_money` (src/tools.js:3) say the same: the arguments go to `db.one`, which is not read, in src/server.js:19.
+    question 0: the arguments go to `db.one`, which is not read, | tools {"transfer_money"} finds false
+    after: agree 2
+=== BAD U22 a person confirms some calls, and one of them is never run after that
+    described 3 agree 1 questions 1
+    before: Can't tell whether both ends of `send_refund` (src/tools.js:3) say the same: the arguments go to `db.query`, which is not read, in src/pending.js:4.
+    before: Can't tell whether both ends of `close_account` (src/tools.js:4) say the same: the arguments go to `db.query`, which is not read, in src/pending.js:4.
+    question 0: the arguments go to `db.query`, which is not read, | tools {"close_account", "send_refund"} finds false
+    after: agree 2
+    after: Likely a fault, for a person to check: `close_account` (src/tools.js:4): the reviewer found no code that runs it.
+=== GOOD U23 each tool is an object with its description and its code
+    described 2 agree 0 questions 2
+    before: Can't tell whether both ends of `next_word` (src/tools/vocabulary.ts:5) say the same: the name is compared with one the code does not show in src/tools/index.ts:9.
+    before: Can't tell whether both ends of `rate_word` (src/tools/vocabulary.ts:16) say the same: the name is compared with one the code does not show in src/tools/index.ts:9.
+    before: Not read: a list of tools that the code does not show, in src/tutor.ts:8.
+    question 0: the name is compared with one the code does not show | tools {"next_word", "rate_word"} finds false
+    question 1: a list of tools that the code does not show | tools {} finds true
+    after: agree 0
+    after: Can't tell whether both ends of `next_word` (src/tools/vocabulary.ts:5) say the same: the name is compared with one the code does not show in src/tools/index.ts:9.
+    after: Can't tell whether both ends of `rate_word` (src/tools/vocabulary.ts:16) say the same: the name is compared with one the code does not show in src/tools/index.ts:9.
+    after: Not read: a list of tools that the code does not show, in src/tutor.ts:8.
+    refused: next_word: the picked line does not lead from the name to code
+    refused: rate_word: the picked line does not lead from the name to code
+    refused: next_word: the picked line does not lead from the name to code
+    refused: rate_word: the picked line does not lead from the name to code
+=== BAD U24 each tool is an object, and one reads another field than it describes
+    described 2 agree 0 questions 1
+    before: Can't tell whether both ends of `put_in_cart` (src/tools/cart.ts:5) say the same: what runs is looked up by the name and is not shown in src/shop.ts:17.
+    before: Can't tell whether both ends of `show_cart` (src/tools/cart.ts:16) say the same: what runs is looked up by the name and is not shown in src/shop.ts:17.
+    question 0: what runs is looked up by the name and is not shown | tools {"put_in_cart", "show_cart"} finds false
+    after: agree 0
+    after: Can't tell whether both ends of `put_in_cart` (src/tools/cart.ts:5) say the same: what runs is looked up by the name and is not shown in src/shop.ts:17.
+    after: Can't tell whether both ends of `show_cart` (src/tools/cart.ts:16) say the same: what runs is looked up by the name and is not shown in src/shop.ts:17.
+    refused: put_in_cart: the picked line does not lead from the name to code
+    refused: show_cart: the picked line does not lead from the name to code
+=== GOOD U25 plain branches in a console assistant
+    described 2 agree 2 questions 0
+    after: agree 2
+=== BAD U26 a function names its parameter differently than the description
+    described 3 agree 2 questions 0
+    before: `add_reminder` needs `when` in reminders/functions.py:4. Its description in reminders/bot.py:18 has no such field, but `time`, which the code does not read.
+    after: agree 2
+    after: `add_reminder` needs `when` in reminders/functions.py:4. Its description in reminders/bot.py:18 has no such field, but `time`, which the code does not read.
+=== GOOD U27 descriptions in a JSON file, handlers of two files put together
+    described 0 agree 0 questions 1
+    before: Not read: a list of tools that the code does not show, in src/assistant.js:10.
+    before: Not read: a list of tools that the code does not show, in src/assistant.js:19.
+    question 0: a list of tools that the code does not show | tools {} finds true
+    after: agree 2
+=== BAD U28 descriptions in a JSON file, and one handler wants another field
+    described 0 agree 0 questions 1
+    before: Not read: a list of tools that the code does not show, in src/chat.js:8.
+    question 0: a list of tools that the code does not show | tools {} finds true
+    after: agree 1
+    after: `nearest_station` needs `postcode` in src/handlers/stations.js:4. Its description in config/tools.json:3 has no such field, but `zip`, which the code does not read.
+=== GOOD U29 each description gets a reason, and a wrapper takes it out again
+    described 2 agree 0 questions 1
+    before: Can't tell whether both ends of `lock_door` (src/tools.ts:4) say the same: keys of the arguments are read that the code does not show in src/run.ts:10.
+    before: Can't tell whether both ends of `door_log` (src/tools.ts:5) say the same: keys of the arguments are read that the code does not show in src/run.ts:10.
+    question 0: keys of the arguments are read that the code does not show | tools {"door_log", "lock_door"} finds false
+    after: agree 2
+=== BAD U30 each description gets one more field, and the wrapper reads another one
+    described 2 agree 0 questions 1
+    before: Can't tell whether both ends of `water_plants` (app/tools.py:2) say the same: the description is changed after it was written in app/tools.py:22.
+    before: Can't tell whether both ends of `bed_status` (app/tools.py:10) say the same: the description is changed after it was written in app/tools.py:22.
+    question 0: the description is changed after it was written | tools {"bed_status", "water_plants"} finds false
+    after: agree 0
+    after: `water_plants` needs `reason` in app/run.py:13. Its description in app/tools.py:2 has no such field, but `explanation`, which the code does not read.
+    after: `bed_status` needs `reason` in app/run.py:13. Its description in app/tools.py:10 has no such field, but `explanation`, which the code does not read.
+##### third-apps-step1.txt, 39d323584
+=== GOOD S01 Object.assign into the properties
+    described 1 lists 1 dispatches 1 agree 0
+    open Can't tell whether both ends of `find_order` (src/agent.js:4) say the same: the description is changed after it was written in src/agent.js:6, and the code reads `reason` in src/agent.js:10.
+=== GOOD S02 taken apart in the loop
+    described 1 lists 1 dispatches 1 agree 0
+    open Can't tell whether both ends of `find_order` (src/agent.js:4) say the same: the description is changed after it was written in src/agent.js:6, and the code reads `reason` in src/agent.js:10.
+=== GOOD S03 a clone gets the field
+    described 1 lists 1 dispatches 1 agree 0
+    open Can't tell whether both ends of `find_order` (src/agent.js:4) say the same: the description is changed after it was written in src/agent.js:7, and the code reads `reason` in src/agent.js:11.
+=== GOOD S04 a function of another file adds it
+    described 1 lists 1 dispatches 1 agree 0
+    open Can't tell whether both ends of `find_order` (src/agent.js:5) say the same: the description is changed after it was written in src/reason.js:4, and the code reads `reason` in src/agent.js:11.
+=== GOOD S05 reduce builds the list
+    described 1 lists 1 dispatches 1 agree 0
+    open Can't tell whether both ends of `find_order` (src/agent.js:4) say the same: the description goes to `all.concat`, which is not read, in src/agent.js:6, and the code reads `reason` in src/agent.js:10.
+=== GOOD S06 a comprehension copies with |
+    described 1 lists 1 dispatches 1 agree 0
+    open Can't tell whether both ends of `book_table` (agent.py:5) say the same: the description is changed after it was written in agent.py:8, and the code reads `branch` in agent.py:15.
+    notread Not read: a list of tools that the code does not show, in agent.py:10.
+=== GOOD S07 update on the properties
+    described 1 lists 1 dispatches 1 agree 0
+    open Can't tell whether both ends of `book_table` (agent.py:5) say the same: the description is changed after it was written in agent.py:8, and the code reads `branch` in agent.py:15.
+=== GOOD S08 setdefault on the properties
+    described 1 lists 1 dispatches 1 agree 0
+    open Can't tell whether both ends of `book_table` (agent.py:5) say the same: the description is changed after it was written in agent.py:8, and the code reads `branch` in agent.py:16.
+=== GOOD S09 map with a function
+    described 1 lists 1 dispatches 1 agree 0
+    open Can't tell whether both ends of `book_table` (agent.py:5) say the same: the description is changed after it was written in agent.py:8, and the code reads `branch` in agent.py:16.
+=== GOOD S10 an index in a range
+    described 1 lists 1 dispatches 1 agree 0
+    open Can't tell whether both ends of `book_table` (agent.py:5) say the same: the description is changed after it was written in agent.py:8, and the code reads `branch` in agent.py:15.
+=== GOOD S11 || in place of ??
+    described 1 lists 1 dispatches 1 agree 1
+    [note] find_order src/agent.js:10 the code reads `number`, which the description does not have, and can do without it
+=== GOOD S12 get or the old one
+    described 1 lists 1 dispatches 1 agree 1
+    [note] book_table agent.py:14 the code reads `people`, which the description does not have, and can do without it
+=== GOOD S13 the walrus
+    described 1 lists 1 dispatches 1 agree 1
+    [note] book_table agent.py:14 the code reads `people`, which the description does not have, and can do without it
+=== GOOD S14 an old name in an except with a tuple
+    described 1 lists 1 dispatches 1 agree 0
+    open Can't tell whether both ends of `book_table` (agent.py:5) say the same: the code asks for the name and never uses the arguments in agent.py:16.
+=== GOOD S15 args = dict(args, branch=..)
+    described 1 lists 1 dispatches 1 agree 0
+    open Can't tell whether both ends of `book_table` (agent.py:5) say the same: the arguments go on in a way that is not followed in agent.py:11.
+=== BAD S16 the fallback is read by two names nobody describes
+    described 1 lists 1 dispatches 1 agree 0
+    DIFF `find_order` needs `nr` in src/agent.js:10. Its description in src/agent.js:4 has no such field, but `code`, which the code does not read.
+    [note] find_order src/agent.js:10 the code reads `number`, which the description does not have, and can do without it
+=== BAD S17 a loop changes only the text of the description
+    described 1 lists 1 dispatches 1 agree 0
+    DIFF `find_order` needs `reason` in src/agent.js:10. Its description in src/agent.js:4 has no such field.
+=== BAD S18 the list is copied as it is
+    described 1 lists 2 dispatches 1 agree 0
+    DIFF `find_order` needs `reason` in src/agent.js:10. Its description in src/agent.js:4 has no such field.
+=== BAD S19 only prints the tools
+    described 1 lists 1 dispatches 1 agree 0
+    DIFF `book_table` needs `branch` in agent.py:15. Its description in agent.py:5 has no such field.
+=== BAD S20 |= adds another field
+    described 1 lists 1 dispatches 1 agree 0
+    DIFF `book_table` needs `branch` in agent.py:14. Its description in agent.py:5 has no such field.
+=== BAD S21 a loop adds another field than the code reads
+    described 1 lists 1 dispatches 1 agree 0
+    open Can't tell whether both ends of `find_order` (src/agent.js:4) say the same: the description is changed after it was written in src/agent.js:6, and the code reads `reason` in src/agent.js:10.
