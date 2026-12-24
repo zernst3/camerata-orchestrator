@@ -1,8 +1,9 @@
 //! The apps a schedule may call, from the servers that [`crate::client_server`] reads. What it
-//! reads is used as it is; this turns it into the form and adds what a schedule needs besides.
+//! reads is used as it is; this turns it into the form and adds what a schedule needs besides. For
+//! a folder without such a server, [`super::frameworks`] looks at the places of the files.
 
 use super::form::{App, Does, Ending, Ends, Open, Route, Rule, Target, Why};
-use super::{in_front, next_settings, pages, unread_servers};
+use super::{frameworks, in_front, next_settings, pages, unread_servers};
 use crate::arch_checker::RepoView;
 use crate::client_server::server::pattern::Pattern;
 use crate::client_server::server::{Framework, OpenReason, Service};
@@ -17,11 +18,34 @@ pub(super) fn read(repo: &RepoView<'_>, ends: &Ends) -> Vec<App> {
     };
     let side = server_routes(repo);
     let folders: Vec<&str> = side.services.iter().map(|s| s.folder.as_str()).collect();
-    side.services
+    let mut found: Vec<App> = side
+        .services
         .iter()
         .filter(|s| called(&s.folder))
         .map(|service| app(repo.files, service, &folders, ends))
-        .collect()
+        .collect();
+    let mut others: Vec<&str> = ends
+        .calls
+        .iter()
+        .filter_map(|c| match &c.target {
+            Target::App(folder) if !folders.contains(&folder.as_str()) => Some(folder.as_str()),
+            _ => None,
+        })
+        .collect();
+    others.sort_unstable();
+    others.dedup();
+    for folder in others {
+        let Some(mut app) = frameworks::read(repo.files, folder, &folders) else {
+            continue;
+        };
+        let host = |f: &String| f == folder;
+        let rules = ends.host_rules.iter().filter(|(f, _)| host(f));
+        app.rules = rules.map(|(_, rule)| rule.clone()).collect();
+        let of_host = ends.host_endings.iter().find(|(f, _)| host(f));
+        app.ending = both(app.ending, of_host.map(|(_, ending)| ending));
+        found.push(app);
+    }
+    found
 }
 
 fn app(files: &[(String, String)], service: &Service, folders: &[&str], ends: &Ends) -> App {
@@ -61,7 +85,7 @@ fn app(files: &[(String, String)], service: &Service, folders: &[&str], ends: &E
             place: None,
         });
     }
-    opens.extend(unread_servers::read(files, &service.folder, folders));
+    opens.extend(unread_servers::read(files, &service.folder, folders, None));
     opens.extend(pages::opens(files, &service.folder, is_next));
     let mut rules: Vec<Rule> = service
         .rewrites
@@ -114,7 +138,7 @@ fn both(app: Ending, host: Option<&Ending>) -> Ending {
     match (app, host) {
         (app, None) => app,
         // The host redirects before the app is asked.
-        (Ending::Either | Ending::NotShown, Some(host)) => host.clone(),
+        (Ending::Either | Ending::NotShown | Ending::WithSlashNotShown, Some(host)) => host.clone(),
         (Ending::WithSlash(at), Some(Ending::WithSlash(_))) => Ending::WithSlash(at),
         (Ending::WithoutSlash(at), Some(Ending::WithoutSlash(of_host))) => {
             Ending::WithoutSlash(at.or_else(|| of_host.clone()))

@@ -111,7 +111,7 @@ export function proxy(request) {
   return NextResponse.next();
 }";
 const OPEN: [&str; 1] =
-    ["not compared: /api/cron/carts: code in front of the routes may answer the address first"];
+    ["agrees: /api/cron/carts: code in front of the routes may answer the address first"];
 
 fn with_matcher(matcher: &str) -> Vec<String> {
     let code = format!("{LOGIN}\nexport const config = {{ matcher: {matcher} }};");
@@ -119,7 +119,7 @@ fn with_matcher(matcher: &str) -> Vec<String> {
 }
 
 #[test]
-fn code_in_front_that_may_send_the_schedule_to_the_login_leaves_it_open() {
+fn code_in_front_that_may_send_the_schedule_to_the_login_is_said_beside_the_agreement() {
     for path in ["proxy.ts", "src/proxy.ts", "middleware.js"] {
         assert_eq!(
             next("/api/cron/carts", &[(CART, GET), (path, LOGIN)]),

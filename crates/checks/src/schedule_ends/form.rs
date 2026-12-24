@@ -4,6 +4,7 @@ use crate::client_server::address::decoded;
 use crate::client_server::server::pattern::{Part, Pattern};
 use crate::client_server::server::{BasePath, Methods};
 use crate::client_server::Place;
+use crate::ends_notes::{grouped, Note};
 
 /// A written address: its path alone. The query and the fragment may hold a key, so they are
 /// dropped while reading.
@@ -109,6 +110,8 @@ pub enum Ending {
     Either,
     WithSlash(Option<Place>),
     WithoutSlash(Option<Place>),
+    /// An address without a slash is answered; what one with a slash does is not shown.
+    WithSlashNotShown,
     NotShown,
 }
 
@@ -198,6 +201,8 @@ pub enum Why {
     RedirectMayBeFollowed,
     MayAnswerFirst,
     CalledTwice,
+    FrameworkNotRead,
+    MadeInBuild,
 }
 
 impl Why {
@@ -227,6 +232,10 @@ impl Why {
                 "the address is redirected, and nothing shows whether the schedule follows that"
             }
             Why::CalledTwice => "another schedule calls the same address at the same time",
+            Why::FrameworkNotRead => "the framework is set up in a way that is not read",
+            Why::MadeInBuild => {
+                "the answer may be made when the app is built, so a schedule starts nothing"
+            }
             Why::MayAnswerFirst => "code in front of the routes may answer the address first",
         }
     }
@@ -285,7 +294,27 @@ pub struct Comparison {
     pub agree: usize,
     pub differences: Vec<Difference>,
     pub not_compared: Vec<NotCompared>,
+    /// What a person should know about calls that agree: code in front that may refuse them.
+    pub beside: Vec<NotCompared>,
     pub not_read: Vec<NotRead>,
+}
+
+impl Comparison {
+    /// What could not be said, one line for each cause.
+    pub fn notes(&self) -> Vec<Note> {
+        let calls = self.not_compared.iter().chain(&self.beside);
+        let calls = calls.map(|n| {
+            (
+                n.why.words(),
+                n.because_of.as_ref().unwrap_or(&n.at).clone(),
+            )
+        });
+        let files = self
+            .not_read
+            .iter()
+            .map(|n| (n.why.words(), n.place.clone()));
+        grouped(calls.chain(files))
+    }
 }
 
 /// Whether `pattern` takes the written `segments`.

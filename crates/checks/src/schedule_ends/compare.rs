@@ -11,6 +11,8 @@ use crate::client_server::Place;
 /// What comes out for one call.
 enum Outcome {
     Agree,
+    /// It agrees, and a person should know what stands in front of the route.
+    AgreeBehind(Place),
     Differ(Kind, Option<Place>),
     Not(Why, Option<Place>),
 }
@@ -28,14 +30,25 @@ pub fn compare(ends: &Ends, files_whole: bool) -> Comparison {
             Outcome::Differ(Kind::Redirected(_), at) if call.follows_redirects != Some(false) => {
                 Outcome::Not(Why::RedirectMayBeFollowed, at)
             }
-            Outcome::Agree => match twin(call, &ends.calls[..i]) {
-                Some(other) => Outcome::Not(Why::CalledTwice, Some(other.place.clone())),
-                None => Outcome::Agree,
-            },
+            agrees @ (Outcome::Agree | Outcome::AgreeBehind(_)) => {
+                match twin(call, &ends.calls[..i]) {
+                    Some(other) => Outcome::Not(Why::CalledTwice, Some(other.place.clone())),
+                    None => agrees,
+                }
+            }
             outcome => outcome,
         };
         match outcome {
             Outcome::Agree => found.agree += 1,
+            Outcome::AgreeBehind(front) => {
+                found.agree += 1;
+                found.beside.push(NotCompared {
+                    address: call.address.as_ref().map(Address::shown),
+                    why: Why::MayAnswerFirst,
+                    at: call.place.clone(),
+                    because_of: Some(front),
+                });
+            }
             Outcome::Differ(kind, other) => found.differences.push(Difference {
                 kind,
                 address: call
@@ -189,6 +202,9 @@ fn ending(app: &App, address: &Address) -> Option<Outcome> {
     match &app.ending {
         Ending::WithSlash(at) if !address.trailing_slash => again(Again::SlashMissing, at),
         Ending::WithoutSlash(at) if address.trailing_slash => again(Again::SlashTooMany, at),
+        Ending::WithSlashNotShown if address.trailing_slash => {
+            Some(Outcome::Not(Why::EndingNotShown, None))
+        }
         Ending::NotShown => Some(Outcome::Not(Why::EndingNotShown, None)),
         _ => None,
     }
@@ -203,7 +219,7 @@ fn in_front(app: &App, segments: &[String]) -> Option<Outcome> {
                 && !gate.except.iter().any(|e| path.starts_with(e.as_str()))
         })
     })?;
-    Some(Outcome::Not(Why::MayAnswerFirst, Some(front.place.clone())))
+    Some(Outcome::AgreeBehind(front.place.clone()))
 }
 
 enum Taken {

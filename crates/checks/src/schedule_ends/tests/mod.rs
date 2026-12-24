@@ -5,6 +5,7 @@ mod doubt;
 pub(crate) mod proof_apps;
 mod review;
 mod second_review;
+mod third_review;
 
 use super::form::{Again, Comparison, Kind};
 use super::in_repo;
@@ -71,7 +72,11 @@ pub(crate) fn lines(found: &Comparison) -> Vec<String> {
         let address = n.address.as_deref().unwrap_or("(not shown)");
         format!("not compared: {address}: {}", n.why.words())
     });
-    differences.chain(open).collect()
+    let beside = found.beside.iter().map(|n| {
+        let address = n.address.as_deref().unwrap_or("(not shown)");
+        format!("agrees: {address}: {}", n.why.words())
+    });
+    differences.chain(open).chain(beside).collect()
 }
 
 /// A Next.js app with `entry` as its one entry of the newer key.

@@ -5,7 +5,7 @@ use super::{compared, lines, next, GET, NEXT, SILENT};
 
 const CART: &str = "app/api/cron/carts/route.ts";
 const OPEN: [&str; 1] =
-    ["not compared: /api/cron/carts: code in front of the routes may answer the address first"];
+    ["agrees: /api/cron/carts: code in front of the routes may answer the address first"];
 
 #[test]
 fn an_answer_counts_by_where_it_comes_from_and_not_by_its_name() {

@@ -10,13 +10,15 @@
 //! | [`vercel`] | `vercel.json`: the schedules under both keys, and the rules that send an address elsewhere |
 //! | [`routes`] | the servers of [`crate::client_server::server_routes`] |
 //! | [`next_settings`], [`pages`] | what Next.js adds: redirects, the slash at the end, pages |
+//! | [`frameworks`] | SvelteKit, Nuxt, Astro and the functions of Vercel, by the places of their files |
 //! | [`in_front`] | `middleware.ts` and `proxy.ts`, which may answer before a route does |
 //! | [`unread_servers`] | servers in the same app that are seen and not read |
 //!
 //! # The rule when in doubt
 //!
 //! What the files do not show is "not compared" with its reason ([`form::Why`]) and never a fault.
-//! Every call is counted once: calls = agree + differences + not compared.
+//! Every call is counted once: calls = agree + differences + not compared. What a person should know
+//! beside an agreement stands in `beside`.
 //!
 //! # The switch
 //!
@@ -25,6 +27,7 @@
 
 pub mod compare;
 pub mod form;
+mod frameworks;
 mod in_front;
 mod next_settings;
 mod pages;
