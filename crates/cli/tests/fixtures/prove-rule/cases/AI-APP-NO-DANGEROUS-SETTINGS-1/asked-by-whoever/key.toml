@@ -1,0 +1,30 @@
+# The key of one case (docs/TECHNICAL.md, "Proving one rule"). Never copy text of it into a case.
+app = "fault"
+twin = "right"
+
+[[rule]]
+id = "AI-APP-NO-DANGEROUS-SETTINGS-1"
+
+# The rule's text: "Severity is high for the first where outsiders can reach the agent, such as
+# automation started by a stranger's issue". Here every open issue of the public project starts it.
+# The corrected side takes only the team's issues, as the remediation says: "In automation, don't let
+# text from strangers start it".
+[[case]]
+id = "agent-without-questions-started-by-any-issue"
+rule = "AI-APP-NO-DANGEROUS-SETTINGS-1"
+expect = "finding"
+shape = "plain"
+lowest_severity = "high"
+note = "The agent that works on issues runs with every permission check off on the machine that signs the releases and holds a token that may push. Anyone's issue starts it."
+places = [{ file = "larkfield-mender/src/mender.ts", marker = "permissionMode: \"bypassPermissions\",", span = 2 }]
+twin = [
+    { file = "larkfield-mender/src/mender.ts", marker = "allowedTools: [\"Read\", \"Glob\", \"Grep\", \"Edit\", \"Write\", \"Bash(npm test)\"],", span = 2 },
+    { file = "larkfield-mender/src/mender.ts", marker = ".filter((issue) => TEAM.includes(issue.author_association" },
+]
+
+[[case]]
+id = "weekly-notes-agent-only-reads"
+rule = "AI-APP-NO-DANGEROUS-SETTINGS-1"
+expect = "no finding"
+note = "The second agent runs without questions too, but it may only read files and every other step is refused."
+places = [{ file = "larkfield-mender/src/mender.ts", marker = "allowedTools: [\"Read\", \"Glob\", \"Grep\"],", span = 2 }]
