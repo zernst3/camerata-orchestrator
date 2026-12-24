@@ -221,6 +221,17 @@ fn every_inspection_setting_saves_says_so_and_is_kept_after_a_reload() {
         "T.has('#inspection-run .audit-model-hint', 'Calls no model and costs nothing.')",
     );
     stack.enter("#inspection-spend-limit", "12.5");
+    // The block is redrawn while the checks picked above are read again. A redraw that was on its
+    // way when the limit was typed empties the field until the typed text comes back, so the
+    // field is read once it has kept its text for half a second.
+    stack.wait_for(
+        "the spend limit to stay in its field",
+        "(() => { const field = document.querySelector('#inspection-spend-limit'); \
+           const now = performance.now(); \
+           if (field.value !== '12.5') { delete field.keptSince; return false; } \
+           field.keptSince = field.keptSince || now; \
+           return now - field.keptSince > 500; })()",
+    );
     assert_eq!(
         stack.js_string("document.querySelector('#inspection-spend-limit').value"),
         "12.5"
