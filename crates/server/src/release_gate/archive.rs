@@ -368,11 +368,14 @@ pub fn xlsx_sheet_grid(xlsx: &[u8], sheet_name: &str) -> Result<Vec<Vec<String>>
 }
 
 /// The fixed sentences a table may carry in rows above its header (#488, #490): the framework
-/// references disclaimer and the limits note of #487, exactly as written. Any other text there is
+/// references disclaimer and the limits note of #487 and what no inspection covers (Not checked),
+/// exactly as written. Any other text there is
 /// read as the header, so an edited note shows up as a sheet with no header.
-pub const SHEET_NOTES: [&str; 2] = [
+pub const SHEET_NOTES: [&str; 4] = [
     camerata_rules::FRAMEWORK_REFERENCES_DISCLAIMER,
     camerata_rules::FRAMEWORK_LIMITS_NOTE,
+    crate::report_export::OUTSIDE_THE_INSPECTION[0],
+    crate::report_export::OUTSIDE_THE_INSPECTION[1],
 ];
 
 /// Whether `row` is one of [`SHEET_NOTES`] alone in its first cell.

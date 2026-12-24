@@ -398,7 +398,20 @@ fn every_table_has_its_header_on_the_first_row_an_autofilter_a_frozen_top_row_an
             continue;
         }
         let xml = sheet_xml(&xlsx, &name);
-        let header_row = if name == v::ALL_SOURCE_ROWS { 3 } else { 1 };
+        let grid = xlsx_sheet_grid(&xlsx, &name).unwrap();
+        // The fixed sentences above a table (what no inspection covers, on Not checked) push its
+        // header down; the grid leaves them out.
+        let sentences = crate::release_gate::xlsx_sheet_grid_with_notes(&xlsx, &name)
+            .unwrap()
+            .len()
+            - grid.len();
+        assert_eq!(
+            sentences,
+            if name == v::NOT_CHECKED { 2 } else { 0 },
+            "{name:?}"
+        );
+        let in_grid = if name == v::ALL_SOURCE_ROWS { 3 } else { 1 };
+        let header_row = sentences + in_grid;
         assert!(xml.contains("<autoFilter"), "{name:?} has no autofilter");
         assert!(
             xml.contains("state=\"frozen\"")
@@ -406,8 +419,7 @@ fn every_table_has_its_header_on_the_first_row_an_autofilter_a_frozen_top_row_an
                 && xml.contains("xSplit=\""),
             "{name:?} does not freeze the header row and the first column"
         );
-        let grid = xlsx_sheet_grid(&xlsx, &name).unwrap();
-        let first = &grid[header_row - 1];
+        let first = &grid[in_grid - 1];
         assert!(
             first.iter().any(|h| h == v::H_BACK_TO_START),
             "{name:?}: the header row {first:?} has no way back"
