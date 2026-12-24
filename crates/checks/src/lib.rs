@@ -73,6 +73,9 @@ pub mod extract;
 /// `docs/design/2026-12-22_client-server-contract.md`.
 pub mod client_server;
 
+/// Messages that are sent (queues, events, web sockets, live channels) against the code that
+/// receives them, and the other way round (#1808). Nothing calls it yet. Design:
+/// `docs/design/2026-12-23_compare-messages.md`.
 pub mod message_ends;
 
 /// Pass 4b-2 — the first CONFIG-GATED checker on the AST-extractor layer:

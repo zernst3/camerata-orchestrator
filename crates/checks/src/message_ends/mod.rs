@@ -15,10 +15,12 @@
 //!
 //! Nothing calls this yet. The differences are no findings: they need the second look first.
 
+mod code;
 pub mod compare;
 pub mod form;
 mod near;
 pub mod pattern;
+pub mod readers;
 
 #[cfg(test)]
 mod tests;
@@ -26,3 +28,4 @@ mod tests;
 pub use compare::{compare, Comparison, Difference, Kind, Outcome, Reason, Silence};
 pub use form::{End, Gap, Lists, OtherEnd, Road, Side};
 pub use pattern::{Fit, Pattern, Piece};
+pub use readers::{read, Source};

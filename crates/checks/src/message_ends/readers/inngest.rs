@@ -1,0 +1,388 @@
+//! Inngest: `inngest.send({ name })` and `step.sendEvent(id, { name })` with the events that start,
+//! resume or cancel a function. Version 3 names what starts a function in the second argument of
+//! `createFunction`, version 4 in the first one under `triggers`.
+
+use std::collections::{BTreeSet, HashSet};
+
+use super::{Library, Trace};
+use crate::client_server::app::flow::{Act, Start};
+use crate::client_server::syntax::{At, Value};
+use crate::message_ends::code::{both, By, Code, Item, Maker, Written};
+use crate::message_ends::form::{Lists, OtherEnd, Road, Side};
+use crate::message_ends::pattern::{Pattern, Piece};
+
+const EVENTS: Road = Road {
+    name: "Inngest events",
+    back: None,
+};
+/// What Inngest sends itself begins like this.
+const OWN: &str = "inngest/";
+const BY_HAND: &str = "the function runs on a schedule, and somebody may send the event by hand";
+const DIRECTLY: &str = "another function starts it directly";
+const WEBHOOK: &str = "nothing in the code sends an event that begins like this one: a webhook \
+                       that is set up at Inngest may send it";
+
+pub(super) const LIBRARY: Library = Library {
+    read,
+    settle,
+    traces: &[
+        Trace {
+            words: &["inngest"],
+            side: None,
+            road: EVENTS,
+            also_in_code: false,
+        },
+        // The addresses that take events without the library.
+        Trace {
+            words: &["inn.gs/e/"],
+            side: Some(Side::Sends),
+            road: EVENTS,
+            also_in_code: true,
+        },
+    ],
+};
+
+fn is_inngest(package: &str) -> bool {
+    package == "inngest" || package.starts_with("inngest/") || package.starts_with("@inngest/")
+}
+
+fn read(code: &Code<'_, '_>, lists: &mut Lists) {
+    if !code.uses_package(is_inngest) && !code.has_hidden_imports() {
+        return;
+    }
+    let mut found = Found::default();
+    for made in code.calls() {
+        let is_client = matches!(code.maker(made), Maker::Package(package, path)
+            if is_inngest(&package) && path == ["Inngest"])
+            && code.program.kind(made) == "new_expression";
+        if is_client {
+            client(code, made, &mut found, lists);
+        }
+    }
+    let functions = found.functions.clone();
+    for call in &functions {
+        steps(code, *call, &mut found);
+    }
+    // The same words on something the code doesn't show to be the client or a step.
+    for call in code.calls().filter(|c| !found.proven.contains(c)) {
+        let Some((object, method)) = code.method(call) else {
+            continue;
+        };
+        if matches!(
+            method,
+            "send" | "createFunction" | "sendEvent" | "waitForEvent"
+        ) && code.maker(object).is_open()
+            && has_the_shape(code, call, method)
+        {
+            found.not_proven.push((call, method.to_string()));
+        }
+    }
+
+    let started = started_directly(code);
+    let proven = found.calls.iter().map(|c| (c, true));
+    for ((call, method), proven) in proven.chain(found.not_proven.iter().map(|c| (c, false))) {
+        let from = lists.ends.len();
+        match method.as_str() {
+            "send" => sent(code, *call, 0, lists),
+            // Version 2 had no name for the step.
+            "sendEvent" => sent(code, *call, code.arguments(*call).len().min(2) - 1, lists),
+            "waitForEvent" => waited_for(code, *call, lists),
+            _ => starts(code, *call, started.contains(call), lists),
+        }
+        for end in &mut lists.ends[from..] {
+            end.proven &= proven;
+        }
+    }
+}
+
+#[derive(Default)]
+struct Found {
+    /// Calls on the client or on a step.
+    calls: Vec<(At, String)>,
+    not_proven: Vec<(At, String)>,
+    proven: HashSet<At>,
+    functions: Vec<At>,
+}
+
+impl Found {
+    fn add(&mut self, call: At, method: &str) {
+        if self.proven.insert(call) {
+            self.calls.push((call, method.to_string()));
+        }
+    }
+}
+
+fn client(code: &Code<'_, '_>, made: At, found: &mut Found, lists: &mut Lists) {
+    for (path, act) in code.uses(Start::Made(made)) {
+        match (path.as_slice(), act) {
+            (["send"], Act::Called(call)) if !code.arguments(call).is_empty() => {
+                found.add(call, "send");
+            }
+            (["createFunction"], Act::Called(call)) => {
+                found.add(call, "createFunction");
+                found.functions.push(call);
+            }
+            ([], Act::Leaves(Some(call))) => {
+                if let Maker::Package(package, _) = code.maker(call) {
+                    if !is_inngest(&package) {
+                        let why = "the client is handed to a package that is not read";
+                        lists.gaps.push(code.gap(None, EVENTS, call, why));
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+/// What a function sends and waits for in its steps.
+fn steps(code: &Code<'_, '_>, function: At, found: &mut Found) {
+    let handler = code.arguments(function).last().copied();
+    let Some(handler) = handler.and_then(|h| code.function(h)) else {
+        return;
+    };
+    for (path, act) in code.uses(Start::Param(handler, 0)) {
+        if let (["step", method @ ("sendEvent" | "waitForEvent")], Act::Called(call)) =
+            (path.as_slice(), act)
+        {
+            if !code.arguments(call).is_empty() {
+                found.add(call, method);
+            }
+        }
+    }
+}
+
+fn has_the_shape(code: &Code<'_, '_>, call: At, method: &str) -> bool {
+    let has = |argument: usize, key: &'static str| {
+        let Some(at) = code.argument(call, argument) else {
+            return false;
+        };
+        let holds = |item: &Item| match item {
+            Item::Object(object, _) => {
+                let member = code.program.member_of(Value::Code(*object), key);
+                !matches!(member, Value::Absent)
+            }
+            _ => false,
+        };
+        code.sent(at).iter().any(holds)
+    };
+    match method {
+        "send" => has(0, "name") && has(0, "data"),
+        "createFunction" => has(0, "id"),
+        "sendEvent" => has(1, "name"),
+        _ => has(1, "event"),
+    }
+}
+
+/// The functions that `step.invoke(id, { function: ship })` starts.
+fn started_directly(code: &Code<'_, '_>) -> HashSet<At> {
+    let calls = code.calls();
+    calls
+        .filter(|call| matches!(code.method(*call), Some((_, "invoke"))))
+        .filter_map(|call| match code.program.value(code.argument(call, 1)?) {
+            Value::Code(options) => {
+                let function = code.program.member_of(Value::Code(options), "function");
+                match function {
+                    Value::Code(at) => Some(at),
+                    _ => None,
+                }
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+fn sent(code: &Code<'_, '_>, call: At, argument: usize, lists: &mut Lists) {
+    let items = match code.argument(call, argument) {
+        Some(at) => code.sent(at),
+        None => vec![Item::NotShown],
+    };
+    for item in items {
+        let (names, at) = match item {
+            Item::Object(object, by) => {
+                let names = code.names_of_member(object, "name");
+                (given_by(names.unwrap_or_else(not_shown), by), object)
+            }
+            Item::Code(made, by) => (given_by(created(code, made), by), call),
+            Item::NotShown => (not_shown(), call),
+        };
+        for name in names {
+            let end = code.end(Side::Sends, EVENTS, &Pattern::any(), &name, at);
+            lists.ends.push(end);
+        }
+    }
+}
+
+/// The names in something that a helper function gives.
+fn given_by(mut names: Vec<Written>, by: Option<By>) -> Vec<Written> {
+    for name in &mut names {
+        name.by = both(name.by, by);
+    }
+    names
+}
+
+fn not_shown() -> Vec<Written> {
+    vec![Written::open()]
+}
+
+/// `orderPaid.create({ ... })` of version 4.
+fn created(code: &Code<'_, '_>, made: At) -> Vec<Written> {
+    match code.method(made) {
+        Some((of, "create")) => event_type(code, &code.program.value(of)).unwrap_or_else(not_shown),
+        _ => not_shown(),
+    }
+}
+
+/// The name in `eventType("shop/order.paid", { schema })`.
+fn event_type<'s>(code: &Code<'_, 's>, value: &Value<'s>) -> Option<Vec<Written>> {
+    let Value::Code(made) = value else {
+        return None;
+    };
+    match code.maker(*made) {
+        Maker::Package(package, path) if is_inngest(&package) && path == ["eventType"] => {
+            code.argument(*made, 0).map(|name| code.names(name))
+        }
+        _ => None,
+    }
+}
+
+/// The names of an event that is given as text or as an event type.
+fn event<'s>(code: &Code<'_, 's>, value: &Value<'s>) -> Vec<Written> {
+    event_type(code, value).unwrap_or_else(|| code.names_of(value))
+}
+
+fn received(code: &Code<'_, '_>, names: Vec<Written>, at: At, lists: &mut Lists) -> usize {
+    let from = lists.ends.len();
+    for mut name in names {
+        // `shop/*` takes every event that begins like it.
+        if let Some(start) = name.pattern.plain().and_then(|n| n.strip_suffix('*')) {
+            name.pattern = Pattern::new([Piece::Text(start.to_string()), Piece::Any]);
+        }
+        let mut end = code.end(Side::Receives, EVENTS, &Pattern::any(), &name, at);
+        if name.pattern.start().starts_with(OWN) {
+            end.other_end = OtherEnd::TheLibrary;
+        }
+        lists.ends.push(end);
+    }
+    from
+}
+
+fn waited_for(code: &Code<'_, '_>, call: At, lists: &mut Lists) {
+    let options = code.argument(call, 1).map(|at| code.program.value(at));
+    let names = match options {
+        Some(Value::Code(object)) => {
+            event(code, &code.program.member_of(Value::Code(object), "event"))
+        }
+        _ => not_shown(),
+    };
+    received(code, names, call, lists);
+}
+
+/// What starts and what cancels a function.
+fn starts(code: &Code<'_, '_>, call: At, is_started_directly: bool, lists: &mut Lists) {
+    let arguments = code.arguments(call);
+    let options = arguments.first().map(|at| code.program.value(*at));
+    let options = options.unwrap_or(Value::Unknown);
+    let member = |key: &'static str| code.program.member_of(options.clone(), key);
+
+    if arguments.len() > 1 {
+        events_of(code, &member("cancelOn"), call, lists);
+    }
+    let from = lists.ends.len();
+    let has_schedule = match arguments.as_slice() {
+        [_, triggers, _, ..] => events_of(code, &code.program.value(*triggers), call, lists),
+        _ => events_of(code, &member("triggers"), call, lists),
+    };
+    let handler = code.place(call);
+    let handler = format!("{}:{}", handler.file, handler.line);
+    for end in &mut lists.ends[from..] {
+        end.handler = Some(handler.clone());
+        if end.other_end == OtherEnd::InTheCode {
+            if has_schedule {
+                end.other_end = OtherEnd::Outside(BY_HAND);
+            } else if is_started_directly {
+                end.other_end = OtherEnd::Outside(DIRECTLY);
+            }
+        }
+    }
+}
+
+/// The events of one trigger or a list of them. Says whether there is a schedule among them.
+fn events_of<'s>(code: &Code<'_, 's>, value: &Value<'s>, call: At, lists: &mut Lists) -> bool {
+    let at = match value {
+        Value::Absent => return false,
+        Value::Code(at) => *at,
+        _ => {
+            received(code, not_shown(), call, lists);
+            return false;
+        }
+    };
+    let mut has_schedule = false;
+    for item in code.sent(at) {
+        match item {
+            Item::Object(object, by) => {
+                let member = |key: &'static str| code.program.member_of(Value::Code(object), key);
+                match member("event") {
+                    Value::Absent => {
+                        has_schedule |= !matches!(member("cron"), Value::Absent);
+                    }
+                    value => {
+                        let names = given_by(event(code, &value), by);
+                        received(code, names, object, lists);
+                    }
+                }
+            }
+            Item::Code(made, by) => match code.maker(made) {
+                Maker::Package(package, path) if is_inngest(&package) => match path.as_slice() {
+                    ["cron"] => has_schedule = true,
+                    // It has no event: only another function starts it.
+                    ["invoke"] => {}
+                    _ => {
+                        let names = given_by(event(code, &Value::Code(made)), by);
+                        received(code, names, made, lists);
+                    }
+                },
+                _ => {
+                    received(code, not_shown(), call, lists);
+                }
+            },
+            Item::NotShown => {
+                received(code, not_shown(), call, lists);
+            }
+        }
+    }
+    has_schedule
+}
+
+/// `shop/` of `shop/order.paid`.
+fn first_word(name: &Pattern) -> Option<&str> {
+    let start = name.start();
+    start.find('/').map(|end| &start[..=end])
+}
+
+/// A webhook that is set up at Inngest sends events of its own kind (`stripe/charge.succeeded`),
+/// and the code shows nothing of it. An app gives its own events its own first word.
+fn settle(lists: &mut Lists) {
+    let of_road = |side: Side| {
+        move |end: &&crate::message_ends::form::End| end.road == EVENTS && end.side == side
+    };
+    let sent: BTreeSet<Option<String>> = lists
+        .ends
+        .iter()
+        .filter(of_road(Side::Sends))
+        .map(|end| first_word(&end.name).map(str::to_string))
+        .collect();
+    if sent.is_empty() {
+        return;
+    }
+    for end in &mut lists.ends {
+        let is_receiver = end.road == EVENTS && end.side == Side::Receives;
+        if is_receiver && end.other_end == OtherEnd::InTheCode {
+            if let Some(word) = first_word(&end.name) {
+                if !sent.contains(&Some(word.to_string())) {
+                    end.other_end = OtherEnd::Outside(WEBHOOK);
+                }
+            }
+        }
+    }
+}

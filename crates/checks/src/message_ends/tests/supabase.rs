@@ -1,0 +1,304 @@
+//! Supabase Realtime: broadcast on a channel.
+
+use super::repo;
+
+const CLIENT: (&str, &str) = (
+    "lib/supabase.ts",
+    "import { createClient } from \"@supabase/supabase-js\";\n\
+     export const supabase = createClient(process.env.URL!, process.env.KEY!);\n",
+);
+
+/// The kitchen screen of a made-up restaurant.
+fn screen(channel: &str, event: &str) -> String {
+    format!(
+        "import {{ useEffect }} from \"react\";\n\
+         import {{ supabase }} from \"../lib/supabase\";\n\
+         export function Kitchen({{ show }}) {{\n\
+         \x20 useEffect(() => {{\n\
+         \x20   const channel = supabase\n\
+         \x20     .channel(\"{channel}\")\n\
+         \x20     .on(\"broadcast\", {{ event: \"{event}\" }}, ({{ payload }}) => show(payload.id))\n\
+         \x20     .subscribe();\n\
+         \x20   return () => {{ supabase.removeChannel(channel); }};\n\
+         \x20 }}, []);\n\
+         }}\n"
+    )
+}
+
+const SENDER: &str = "import { supabase } from \"../lib/supabase\";\n\
+     export async function ready(id: string) {\n\
+     \x20 const channel = supabase.channel(\"kitchen\");\n\
+     \x20 await channel.send({ type: \"broadcast\", event: \"meal_ready\", payload: { id } });\n\
+     }\n";
+
+#[test]
+fn a_renamed_event_is_found_and_the_twin_is_silent() {
+    let files = |event: &str| screen("kitchen", event);
+    let wrong = files("meal_redy");
+    let seen = repo(&[
+        CLIENT,
+        ("app/ready.ts", SENDER),
+        ("app/Kitchen.tsx", &wrong),
+    ]);
+    assert_eq!(
+        seen.differences(),
+        ["Spelling: app/ready.ts:4 Sends kitchen#meal_ready / \
+          app/Kitchen.tsx:7 Receives kitchen#meal_redy"]
+    );
+    let right = files("meal_ready");
+    repo(&[
+        CLIENT,
+        ("app/ready.ts", SENDER),
+        ("app/Kitchen.tsx", &right),
+    ])
+    .is_right();
+}
+
+#[test]
+fn an_event_that_nobody_listens_to_is_found_beside_one_that_has_a_listener() {
+    let more = format!(
+        "{SENDER}export const gone = () =>\n\
+         \x20 supabase.channel(\"kitchen\").send({{ type: \"broadcast\", event: \"sold_out\", payload: {{}} }});\n"
+    );
+    let screen = screen("kitchen", "meal_ready");
+    let seen = repo(&[
+        CLIENT,
+        ("app/ready.ts", &more),
+        ("app/Kitchen.tsx", &screen),
+    ]);
+    assert_eq!(
+        seen.differences(),
+        ["NobodyReceives: app/ready.ts:7 Sends kitchen#sold_out"]
+    );
+}
+
+#[test]
+fn a_channel_with_another_name_is_found() {
+    let screen = screen("kitchens", "meal_ready");
+    let seen = repo(&[
+        CLIENT,
+        ("app/ready.ts", SENDER),
+        ("app/Kitchen.tsx", &screen),
+    ]);
+    assert_eq!(
+        seen.differences(),
+        ["Spelling: app/ready.ts:4 Sends kitchen#meal_ready / \
+          app/Kitchen.tsx:7 Receives kitchens#meal_ready"]
+    );
+}
+
+/// Every way to write it correctly.
+#[test]
+fn correct_code_is_silent_however_it_is_written() {
+    let cases: &[(&str, &[(&str, &str)])] = &[
+        (
+            "names from constants",
+            &[
+                ("app/names.ts", "export const EVENTS = { ready: \"meal_ready\" } as const;\nexport const ROOM = \"kitchen\";\n"),
+                ("app/a.ts", "import { EVENTS, ROOM } from \"./names\";\nimport { supabase } from \"../lib/supabase\";\nsupabase.channel(ROOM).send({ type: \"broadcast\", event: EVENTS.ready, payload: {} });\n"),
+                ("app/b.ts", "import * as names from \"./names\";\nimport { supabase } from \"../lib/supabase\";\nsupabase.channel(\"kitchen\").on(\"broadcast\", { event: names.EVENTS.ready }, show).subscribe();\n"),
+            ],
+        ),
+        (
+            "a listener for every event",
+            &[
+                ("app/a.ts", SENDER),
+                ("app/b.ts", "import { supabase } from \"../lib/supabase\";\nsupabase.channel(\"kitchen\").on(\"broadcast\", { event: \"*\" }, show).subscribe();\n"),
+            ],
+        ),
+        (
+            "the case of an event doesn't matter to the library",
+            &[
+                ("app/a.ts", SENDER),
+                ("app/b.ts", "import { supabase } from \"../lib/supabase\";\nsupabase.channel(\"kitchen\").on(\"broadcast\", { event: \"MEAL_READY\" }, show).subscribe();\n"),
+            ],
+        ),
+        (
+            "a channel for each room, and httpSend",
+            &[
+                ("app/a.ts", "import { supabase } from \"../lib/supabase\";\nexport const tell = (roomId) => supabase.channel(`room:${roomId}`).httpSend(\"typing\", {});\ntell(current());\n"),
+                ("app/b.ts", "import { supabase } from \"../lib/supabase\";\nexport function listen(id) {\n  supabase.channel(`room:${id}`).on(\"broadcast\", { event: \"typing\" }, show).subscribe();\n}\nlisten(params.id);\n"),
+            ],
+        ),
+        (
+            "a channel kept in a ref, beside another one",
+            &[
+                ("app/Chat.tsx", "import { useEffect, useRef } from \"react\";\nimport { supabase } from \"../lib/supabase\";\nexport function Chat() {\n  const channelRef = useRef(null);\n  useEffect(() => {\n    const channel = supabase.channel(\"chat\");\n    channelRef.current = channel;\n    channel.on(\"broadcast\", { event: \"typing\" }, show).subscribe();\n  }, []);\n  const type = () => channelRef.current?.send({ type: \"broadcast\", event: \"typing\", payload: {} });\n  return <input onChange={type} />;\n}\n"),
+                ("app/Map.tsx", "import { useEffect, useRef } from \"react\";\nimport { supabase } from \"../lib/supabase\";\nexport function Map() {\n  const channelRef = useRef(null);\n  useEffect(() => {\n    channelRef.current = supabase.channel(\"map\").on(\"broadcast\", { event: \"cursor\" }, show).subscribe();\n  }, []);\n  const move = () => channelRef.current?.send({ type: \"broadcast\", event: \"cursor\", payload: {} });\n  return <div onMouseMove={move} />;\n}\n"),
+            ],
+        ),
+        (
+            "a helper that takes the name",
+            &[
+                ("lib/tell.ts", "import { supabase } from \"./supabase\";\nexport async function tell(room: string, event: string, payload: unknown) {\n  await supabase.channel(room).send({ type: \"broadcast\", event, payload });\n}\n"),
+                ("lib/listen.ts", "import { useEffect } from \"react\";\nimport { supabase } from \"./supabase\";\nexport function useBroadcast(room, event, handler) {\n  useEffect(() => {\n    const channel = supabase.channel(room).on(\"broadcast\", { event }, handler).subscribe();\n    return () => supabase.removeChannel(channel);\n  }, [room]);\n}\n"),
+                ("app/a.ts", "import { tell } from \"../lib/tell\";\ntell(\"kitchen\", \"meal_ready\", {});\n"),
+                ("app/b.tsx", "import { useBroadcast } from \"../lib/listen\";\nexport function Kitchen() {\n  useBroadcast(\"kitchen\", \"meal_ready\", (m) => show(m));\n  return null;\n}\n"),
+            ],
+        ),
+        (
+            "a client that a function of the repository makes",
+            &[
+                ("lib/server.ts", "import { createServerClient } from \"@supabase/ssr\";\nexport async function createClient() {\n  return createServerClient(url, key, {});\n}\n"),
+                ("app/a.ts", "import { createClient } from \"../lib/server\";\nexport async function POST() {\n  const supabase = await createClient();\n  await supabase.channel(\"kitchen\").send({ type: \"broadcast\", event: \"meal_ready\", payload: {} });\n}\n"),
+                ("app/b.ts", "import { supabase } from \"../lib/supabase\";\nsupabase.channel(\"kitchen\").on(\"broadcast\", { event: \"meal_ready\" }, show).subscribe();\n"),
+            ],
+        ),
+    ];
+    for (what, files) in cases {
+        println!("{what}");
+        let mut all = vec![CLIENT];
+        all.extend_from_slice(files);
+        repo(&all).is_right();
+    }
+}
+
+#[test]
+fn a_helper_shows_the_fault_at_the_place_that_writes_the_name() {
+    let seen = repo(&[
+        CLIENT,
+        ("lib/tell.ts", "import { supabase } from \"./supabase\";\nexport async function tell(event: string, payload: unknown) {\n  await supabase.channel(\"kitchen\").send({ type: \"broadcast\", event, payload });\n}\n"),
+        ("app/a.ts", "import { tell } from \"../lib/tell\";\ntell(\"meal_ready\", {});\ntell(\"sold_out\", {});\n"),
+        ("app/b.ts", "import { supabase } from \"../lib/supabase\";\nsupabase.channel(\"kitchen\").on(\"broadcast\", { event: \"meal_ready\" }, show).subscribe();\n"),
+    ]);
+    assert_eq!(
+        seen.differences(),
+        ["NobodyReceives: app/a.ts:3 Sends kitchen#sold_out"]
+    );
+}
+
+#[test]
+fn changes_of_the_database_are_not_compared() {
+    let seen = repo(&[
+        CLIENT,
+        ("app/a.ts", "import { supabase } from \"../lib/supabase\";\nsupabase.channel(\"any\").on(\"postgres_changes\", { event: \"INSERT\", schema: \"public\", table: \"orders\" }, show).subscribe();\n"),
+    ]);
+    seen.is_not_compared("app/a.ts:2 Receives", "the database sends them");
+}
+
+#[test]
+fn presence_and_the_events_of_other_libraries_are_no_ends() {
+    let seen = repo(&[
+        CLIENT,
+        ("app/a.ts", "import { supabase } from \"../lib/supabase\";\nimport Pusher from \"pusher-js\";\nsupabase.channel(\"room\").on(\"presence\", { event: \"sync\" }, show).subscribe();\nconst other = new Pusher(\"key\");\nother.channel(\"room\").on(\"broadcast\", { event: \"x\" }, show);\nemail.send({ to: \"a\", event: \"y\" });\n"),
+    ]);
+    assert_eq!(seen.ends(""), Vec::<String>::new());
+}
+
+#[test]
+fn what_is_not_read_hides_the_other_end() {
+    let listener = screen("kitchen", "meal_ready");
+    let lonely = screen("kitchen", "sold_out");
+    let base = [
+        CLIENT,
+        ("app/ready.ts", SENDER),
+        ("app/Kitchen.tsx", &listener[..]),
+    ];
+    let with = |extra: &[(&str, &str)]| {
+        let mut all = base.to_vec();
+        all.extend_from_slice(extra);
+        repo(&all)
+    };
+    // The database may send it.
+    with(&[
+        ("app/Sold.tsx", &lonely),
+        ("supabase/migrations/1_sold.sql", "create function sold() returns trigger as $$\nbegin\n  perform realtime.send(to_jsonb(new), 'sold_out', 'kitchen', true);\n  return new;\nend $$ language plpgsql;\n"),
+    ])
+    .is_not_compared("app/Sold.tsx:7 Receives", "supabase/migrations/1_sold.sql:3");
+    // A component that isn't read may listen to it.
+    let gone = "import { supabase } from \"../lib/supabase\";\nsupabase.channel(\"kitchen\").send({ type: \"broadcast\", event: \"sold_out\", payload: {} });\n";
+    with(&[
+        ("app/gone.ts", gone),
+        ("app/Sold.vue", "<script setup>\nsupabase.channel('kitchen').on('broadcast', { event: 'sold_out' }, show)\n</script>\n"),
+    ])
+    .is_not_compared("app/gone.ts:2 Sends", "app/Sold.vue:2");
+    // One that says nothing of it hides nothing.
+    let seen = with(&[
+        ("app/gone.ts", gone),
+        ("app/Other.vue", "<template>Hello</template>\n"),
+    ]);
+    assert_eq!(
+        seen.differences(),
+        ["NobodyReceives: app/gone.ts:2 Sends kitchen#sold_out"]
+    );
+}
+
+#[test]
+fn names_that_are_built_at_run_time_are_not_compared() {
+    let listener = screen("kitchen", "meal_ready");
+    let seen = repo(&[
+        CLIENT,
+        ("app/a.ts", "import { supabase } from \"../lib/supabase\";\nconst channel = supabase.channel(\"kitchen\");\nexport function tell(kind) {\n  channel.send({ type: \"broadcast\", event: `meal_${kind}`, payload: {} });\n}\n"),
+        ("app/Kitchen.tsx", &listener),
+    ]);
+    seen.is_not_compared("app/a.ts:4 Sends kitchen#meal_{}", "at run time");
+    seen.is_not_compared("app/Kitchen.tsx:7 Receives", "app/a.ts:4");
+}
+
+#[test]
+fn a_test_that_sends_is_no_sender() {
+    let listener = screen("kitchen", "sold_out");
+    let both = screen("kitchen", "meal_ready");
+    let seen = repo(&[
+        CLIENT,
+        ("app/ready.ts", SENDER),
+        ("app/Kitchen.tsx", &both),
+        ("app/Sold.tsx", &listener),
+        ("app/sold.test.ts", "import { supabase } from \"../lib/supabase\";\nsupabase.channel(\"kitchen\").send({ type: \"broadcast\", event: \"sold_out\", payload: {} });\n"),
+    ]);
+    assert_eq!(
+        seen.differences(),
+        ["NobodySends: app/Sold.tsx:7 Receives kitchen#sold_out"]
+    );
+}
+
+#[test]
+fn a_file_that_was_not_given_hides_everything() {
+    let files = [(
+        "a.ts".to_string(),
+        "import { supabase } from \"@supabase/supabase-js\";\nsupabase.channel(\"k\").send({ type: \"broadcast\", event: \"x\", payload: {} });\nsupabase.channel(\"k\").on(\"broadcast\", { event: \"other\" }, show);\n".to_string(),
+    )];
+    let not_given = [("big.ts".to_string(), "the file is too large".to_string())];
+    let source = |not_given| super::Source {
+        spec: "acme/shop",
+        files: &files,
+        not_given,
+    };
+    let found = super::super::compare(&super::read(&[source(&[])]));
+    assert_eq!(found.differences.len(), 2);
+    let found = super::super::compare(&super::read(&[source(&not_given)]));
+    assert_eq!(found.differences.len(), 0);
+}
+
+#[test]
+fn a_sender_in_another_language_hides_what_nothing_else_sends() {
+    let app = "import { createClient } from \"@supabase/supabase-js\";\nconst db = createClient(a, b);\nconst c = db.channel(\"kitchen\");\nc.on(\"broadcast\", { event: \"meal_ready\" }, go).on(\"broadcast\", { event: \"late\" }, go);\nc.send({ type: \"broadcast\", event: \"meal_ready\", payload: 1 });\n";
+    assert_eq!(
+        repo(&[("app/a.ts", app)]).differences(),
+        ["NobodySends: app/a.ts:4 Receives kitchen#late"]
+    );
+    let dart = "final c = supabase.channel('kitchen');\nc.sendBroadcastMessage(event: 'late', payload: {});\n";
+    repo(&[("app/a.ts", app), ("mobile/lib/a.dart", dart)])
+        .is_not_compared("app/a.ts:4 Receives kitchen#late", "mobile/lib/a.dart");
+}
+
+#[test]
+fn a_function_at_the_edge_loads_the_library_from_an_address() {
+    let app = "import { createClient } from \"@supabase/supabase-js\";\ncreateClient(a, b).channel(\"kitchen\").on(\"broadcast\", { event: \"meal_ready\" }, go);\n";
+    for from in [
+        "https://esm.sh/@supabase/supabase-js@2",
+        "npm:@supabase/supabase-js@2",
+        "jsr:@supabase/supabase-js@2",
+        "https://deno.land/x/supabase@1.0.0/mod.ts",
+    ] {
+        let edge = |name: &str| {
+            format!("import {{ createClient }} from \"{from}\";\nconst c = createClient(a, b).channel(\"kitchen\");\nawait c.send({{ type: \"broadcast\", event: \"{name}\", payload: 1 }});\n")
+        };
+        let with = |name: &str| {
+            let edge = edge(name);
+            repo(&[("app/b.ts", app), ("supabase/functions/x/index.ts", &edge)])
+        };
+        with("meal_ready").is_right();
+        assert_eq!(with("meal_raedy").differences().len(), 1, "{from}");
+    }
+}

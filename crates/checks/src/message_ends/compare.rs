@@ -163,11 +163,12 @@ impl<'l> Index<'l> {
             all: HashMap::new(),
         };
         for (at, end) in ends.iter().enumerate() {
-            if end.other_end == OtherEnd::TheLibrary {
-                continue;
-            }
             let road = (end.road.name, end.side);
-            index.all.entry(road).or_default().push(at);
+            // An app may use a name of the library too (`ping`), so it can still be met. It shows
+            // nothing of the other side.
+            if end.other_end != OtherEnd::TheLibrary {
+                index.all.entry(road).or_default().push(at);
+            }
             match end.name.plain() {
                 Some(name) => index
                     .plain
