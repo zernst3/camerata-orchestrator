@@ -1,0 +1,297 @@
+Small apps aimed at what changed after the third review, for settings (J) and schedules (K). All made up, last look of issue 1808.
+
+=== GOOD J01 a zod schema with values to go on with
+--- package.json
+{"name":"a"}
+--- .env.example
+DATABASE_URL=
+--- src/env.ts
+import { z } from "zod";
+export const env = z.object({ DATABASE_URL: z.string(), PORT: z.coerce.number().default(3000), SENTRY_DSN: z.string().optional() }).parse(process.env);
+=== GOOD J02 the compose file gives the app its settings
+--- package.json
+{"name":"a"}
+--- compose.yaml
+services:
+  web:
+    build: .
+    environment:
+      - DATABASE_URL=postgres://db/a
+      - CACHE_HOST=cache
+--- src/a.ts
+export const c = connect(process.env.DATABASE_URL!, process.env.CACHE_HOST!);
+=== GOOD J03 the SDK reads one setting itself, the code can take another
+--- package.json
+{"name":"a","dependencies":{"@aws-sdk/client-s3":"3"}}
+--- .env.example
+AWS_REGION=
+AWS_ACCESS_KEY_ID=
+AWS_SECRET_ACCESS_KEY=
+--- src/a.ts
+import { S3Client } from "@aws-sdk/client-s3";
+export const s3 = new S3Client(process.env.AWS_S3_REGION ? { region: process.env.AWS_S3_REGION } : {});
+=== GOOD J04 settings of Upstash that its package reads
+--- package.json
+{"name":"a","dependencies":{"@upstash/redis":"1"}}
+--- .env.example
+UPSTASH_REDIS_REST_URL=
+UPSTASH_REDIS_REST_TOKEN=
+QSTASH_TOKEN=
+--- src/a.ts
+import { Redis } from "@upstash/redis";
+export const redis = Redis.fromEnv();
+export const token = process.env.QSTASH_TOKEN!;
+=== GOOD J05 Vite and Vercel give the names
+--- package.json
+{"name":"a"}
+--- .env.example
+VITE_API_URL=
+--- src/a.ts
+export const base = import.meta.env.BASE_URL + import.meta.env.VITE_API_URL + (import.meta.env.DEV ? "?dev" : "");
+--- vite.config.ts
+export default { base: process.env.VERCEL_ENV === "preview" ? "/p/" : "/" };
+=== GOOD J06 a similar name that is a setting of its own
+--- package.json
+{"name":"a"}
+--- .env.example
+SMTP_USER=
+SMTP_PASS=
+MAIL_API_KEY=
+--- src/a.ts
+export const t = make(process.env.SMTP_USER!, process.env.SMTP_PASS!);
+export const k = process.env.MAIL_API_KEY!;
+export const from = process.env.SMTP_USER_NAME ?? "Shop";
+=== GOOD J07 a Go program reads settings in small letters
+--- package.json
+{"name":"a"}
+--- .env.example
+CACHE_URI=
+WEB_URL=
+--- worker/main.rs
+struct Config { cache_uri: String }
+--- src/a.ts
+export const u = process.env.WEB_URL!;
+export const c = process.env.CACHE_URL ?? "redis://localhost";
+=== BAD J30 only the database gets the password, not the app
+--- package.json
+{"name":"a"}
+--- docker-compose.yml
+services:
+  app:
+    build: .
+    environment:
+      DB_HOST: db
+  db:
+    image: postgres:16
+    environment:
+      POSTGRES_PASSWORD: secret
+--- src/a.ts
+export const c = connect(process.env.DB_HOST!, process.env.POSTGRES_PASSWORD!);
+=== BAD J31 the setting is given to another program of the compose file
+--- package.json
+{"name":"a"}
+--- worker/package.json
+{"name":"worker"}
+--- docker-compose.yml
+services:
+  web:
+    build: .
+    environment:
+      PORT: 3000
+  worker:
+    build: ./worker
+    environment:
+      QUEUE_URL: redis://q
+--- src/a.ts
+export const q = open(process.env.QUEUE_URL!);
+--- worker/a.ts
+export const q = open(process.env.QUEUE_URL!);
+=== BAD J32 only the stage that builds has the setting
+--- package.json
+{"name":"a"}
+--- Dockerfile
+FROM node:22 AS build
+ENV API_URL=https://api.example.com
+RUN npm run build
+FROM node:22-slim
+COPY --from=build /app /app
+CMD ["node", "a.js"]
+--- src/a.ts
+export const u = process.env.API_URL!;
+=== BAD J33 a switch with another name in the example
+--- package.json
+{"name":"a"}
+--- .env.example
+DATABASE_URL=
+BILLING=true
+FEATURE_CHAT=true
+--- src/a.ts
+export const d = process.env.DATABASE_URL!;
+export const billing = process.env.BILLING_ENABLED === "true";
+export const chat = process.env.FEATURE_CHAT_ENABLED === "true";
+=== BAD J34 the compose file hands on a setting that nobody names
+--- package.json
+{"name":"a"}
+--- docker-compose.yml
+services:
+  app:
+    build: .
+    environment:
+      API_KEY: ${API_KEY}
+--- src/a.ts
+export const k = process.env.API_KEY!;
+=== GOOD K01 SvelteKit with a sign-in in the hooks and folders in brackets
+--- package.json
+{"name":"a","devDependencies":{"@sveltejs/kit":"2","@sveltejs/adapter-vercel":"5"}}
+--- vercel.json
+{"crons":[{"path":"/api/cron/clean","schedule":"0 0 * * *"},{"path":"/jobs/7","schedule":"0 1 * * *"}]}
+--- src/hooks.server.ts
+export const handle = async ({ event, resolve }) => resolve(event);
+--- src/routes/(internal)/api/cron/clean/+server.ts
+export const GET = async () => new Response("ok");
+--- src/routes/jobs/[id]/+server.ts
+export async function GET({ params }) { return new Response(params.id); }
+=== GOOD K02 Nuxt with files that take every method
+--- package.json
+{"name":"a","dependencies":{"nuxt":"3"}}
+--- vercel.json
+{"crons":[{"path":"/api/cron/sync","schedule":"0 0 * * *"},{"path":"/health","schedule":"0 1 * * *"}]}
+--- nuxt.config.ts
+export default defineNuxtConfig({ compatibilityDate: "2025-01-01" });
+--- server/api/cron/sync.ts
+export default defineEventHandler(() => sync());
+--- server/routes/health.get.ts
+export default defineEventHandler(() => "ok");
+=== GOOD K03 Astro where only this address is live
+--- package.json
+{"name":"a","dependencies":{"astro":"5","@astrojs/vercel":"8"}}
+--- vercel.json
+{"crons":[{"path":"/api/news","schedule":"0 0 * * *"}]}
+--- astro.config.mjs
+export default { adapter: vercel() };
+--- src/pages/api/news.ts
+export const prerender = false;
+export const GET = async () => new Response("ok");
+=== GOOD K04 a page built with Vite and functions beside it
+--- package.json
+{"name":"a","scripts":{"build":"vite build"},"dependencies":{"react":"18"}}
+--- vercel.json
+{"rewrites":[{"source":"/((?!api/).*)","destination":"/index.html"}],"crons":[{"path":"/api/cron/clean","schedule":"0 0 * * *"}]}
+--- api/cron/clean.ts
+import { db } from "../_lib/db";
+export default async function handler(req, res) { await db.clean(); res.status(200).end(); }
+--- api/_lib/db.ts
+export const db = { clean: async () => {} };
+=== GOOD K05 functions with the newer form of the handler
+--- package.json
+{"name":"a"}
+--- vercel.json
+{"crons":[{"path":"/api/clean","schedule":"0 0 * * *"},{"path":"/api/old","schedule":"0 1 * * *"}]}
+--- api/clean.ts
+export function GET(request: Request) { return new Response("ok"); }
+--- api/old/index.js
+module.exports = (req, res) => res.end("ok");
+=== GOOD K06 SvelteKit whose pages are made in the build, but not this address
+--- package.json
+{"name":"a","devDependencies":{"@sveltejs/kit":"2"}}
+--- vercel.json
+{"crons":[{"path":"/api/clean","schedule":"0 0 * * *"}]}
+--- src/routes/+layout.ts
+export const prerender = true;
+--- src/routes/api/clean/+server.ts
+export const prerender = false;
+export const GET = async () => new Response("ok");
+=== GOOD K07 Nuxt 4 with its new folders
+--- package.json
+{"name":"a","dependencies":{"nuxt":"4"}}
+--- vercel.json
+{"crons":[{"path":"/api/clean","schedule":"0 0 * * *"},{"path":"/","schedule":"0 1 * * *"}]}
+--- nuxt.config.ts
+export default defineNuxtConfig({});
+--- app/pages/index.vue
+<template><p>Hi</p></template>
+--- server/api/clean.get.ts
+export default defineEventHandler(() => "ok");
+=== UNSURE K08 a SvelteKit page that also has a server file without GET
+--- package.json
+{"name":"a","devDependencies":{"@sveltejs/kit":"2"}}
+--- vercel.json
+{"crons":[{"path":"/warm","schedule":"0 0 * * *"}]}
+--- src/routes/warm/+page.svelte
+<p>Hi</p>
+--- src/routes/warm/+server.ts
+export const POST = async () => new Response("ok");
+=== GOOD K09 functions in Python and TypeScript
+--- package.json
+{"name":"a"}
+--- vercel.json
+{"crons":[{"path":"/api/py","schedule":"0 0 * * *"},{"path":"/api/ts","schedule":"0 1 * * *"}]}
+--- api/py.py
+from http.server import BaseHTTPRequestHandler
+class handler(BaseHTTPRequestHandler):
+    def do_GET(self):
+        self.send_response(200)
+--- api/ts.ts
+export default (req, res) => res.end("ok");
+=== BAD K30 SvelteKit: only POST
+--- package.json
+{"name":"a","devDependencies":{"@sveltejs/kit":"2"}}
+--- vercel.json
+{"crons":[{"path":"/api/clean","schedule":"0 0 * * *"}]}
+--- src/routes/api/clean/+server.ts
+export const POST = async () => new Response("ok");
+=== BAD K31 Nuxt: the file is for POST
+--- package.json
+{"name":"a","dependencies":{"nuxt":"3"}}
+--- vercel.json
+{"crons":[{"path":"/api/clean","schedule":"0 0 * * *"}]}
+--- server/api/clean.post.ts
+export default defineEventHandler(() => "ok");
+=== BAD K32 Astro: the address is made in the build
+--- package.json
+{"name":"a","dependencies":{"astro":"5"}}
+--- vercel.json
+{"crons":[{"path":"/api/news","schedule":"0 0 * * *"}]}
+--- astro.config.mjs
+export default {};
+--- src/pages/api/news.ts
+export const GET = async () => { await load(); return new Response("ok"); };
+=== BAD K33 functions: the file was renamed
+--- package.json
+{"name":"a"}
+--- vercel.json
+{"crons":[{"path":"/api/clean","schedule":"0 0 * * *"}]}
+--- api/clean-up.ts
+export default (req, res) => res.end("ok");
+=== BAD K34 functions: the handler refuses everything but POST
+--- package.json
+{"name":"a"}
+--- vercel.json
+{"crons":[{"path":"/api/clean","schedule":"0 0 * * *"}]}
+--- api/clean.ts
+export default function handler(req, res) { if (req.method !== "POST") return res.status(405).end(); res.end("ok"); }
+=== BAD K35 Nuxt: the handler asks for POST itself
+--- package.json
+{"name":"a","dependencies":{"nuxt":"3"}}
+--- vercel.json
+{"crons":[{"path":"/api/clean","schedule":"0 0 * * *"}]}
+--- server/api/clean.ts
+export default defineEventHandler((event) => { assertMethod(event, "POST"); return "ok"; });
+=== BAD K36 SvelteKit: all addresses end with a slash
+--- package.json
+{"name":"a","devDependencies":{"@sveltejs/kit":"2"}}
+--- vercel.json
+{"crons":[{"path":"/api/clean","schedule":"0 0 * * *"}]}
+--- src/routes/+layout.ts
+export const trailingSlash = "always";
+--- src/routes/api/clean/+server.ts
+export const GET = async () => new Response("ok");
+=== BAD K37 Astro: a letter is missing
+--- package.json
+{"name":"a","dependencies":{"astro":"5"}}
+--- vercel.json
+{"crons":[{"path":"/api/new","schedule":"0 0 * * *"}]}
+--- astro.config.mjs
+export default { output: "server" };
+--- src/pages/api/news.ts
+export const GET = async () => new Response("ok");

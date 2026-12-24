@@ -1,0 +1,98 @@
+Python: a local name and a constant of the file have the same name. All made up.
+
+=== GOOD H30 a parameter hides a constant of the file
+--- main.py
+import socketio
+sio = socketio.AsyncServer()
+event = "clock"
+
+async def tell(event, data):
+    await sio.emit(event, data)
+
+async def bell():
+    await tell("bell", 1)
+--- web.ts
+import { io } from "socket.io-client";
+const s = io();
+s.on("bell", a);
+=== GOOD H31 a variable in a function hides a constant of the file
+--- main.py
+import socketio
+sio = socketio.AsyncServer()
+name = "Shop"
+
+async def changed(order):
+    name = "order:paid" if order.paid else "order:open"
+    await sio.emit(name, order.id)
+--- web.ts
+import { io } from "socket.io-client";
+const s = io();
+s.on("order:paid", a);
+s.on("order:open", a);
+=== GOOD H32 a loop in a function hides a name at the end of the file
+--- main.py
+import socketio
+sio = socketio.AsyncServer()
+
+async def reset():
+    for name in ["lamp", "door"]:
+        await sio.emit(name, 0)
+
+if __name__ == "__main__":
+    name = "home"
+    run(name)
+--- web.ts
+import { io } from "socket.io-client";
+const s = io();
+s.on("lamp", a);
+s.on("door", a);
+=== GOOD H33 a parameter of a helper has the name of an imported constant
+--- names.py
+TOPIC = "news"
+--- main.py
+import socketio
+from names import TOPIC
+sio = socketio.AsyncServer()
+
+async def tell(TOPIC):
+    await sio.emit(TOPIC, 1)
+
+async def go():
+    await tell("sport")
+--- web.ts
+import { io } from "socket.io-client";
+const s = io();
+s.on("sport", a);
+=== BAD H34 a constant of the file has the name of a parameter, and nobody hears the message
+--- main.py
+import socketio
+sio = socketio.AsyncServer()
+event = "clock"
+
+async def tick():
+    await sio.emit(event, 1)
+
+async def tell(event):
+    await sio.emit(event, 1)
+
+async def go():
+    await tell("bell")
+--- web.ts
+import { io } from "socket.io-client";
+const s = io();
+s.on("bell", a);
+=== BAD H35 the constant is never sent, only a parameter of the same name is
+--- main.py
+import socketio
+sio = socketio.AsyncServer()
+event = "clock"
+
+async def tell(event):
+    await sio.emit(event, 1)
+
+async def go(kind):
+    await tell(kind.label)
+--- web.ts
+import { io } from "socket.io-client";
+const s = io();
+s.on("clock", a);

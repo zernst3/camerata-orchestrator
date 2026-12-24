@@ -1,0 +1,25 @@
+import sys  # the folder that holds the two checkouts, msg and set, with a slash at its end
+S=sys.argv[1]
+def sub(r,f,old,new):
+    p=S+r+'/crates/checks/src/'+f; s=open(p).read(); assert s.count(old)==1,(f,old,s.count(old)); open(p,'w').write(s.replace(old,new))
+M='(std::env::var("MUT").as_deref() == Ok("%d"))'
+m=lambda n:M%n
+R='message_ends/readers/'
+sub('msg','message_ends/mentions/silent.rs','    if !is_sql {','    if !is_sql || %s {'%m(1))
+sub('msg','message_ends/mentions/files.rs','} else if !is_key && depth == 2 && is_scripts {','} else if !is_key && (%s || depth == 2 && is_scripts) {'%m(2))
+sub('msg',R+'nest.rs','end.proven &= is_registered(&names);','end.proven &= %s || is_registered(&names);'%m(3))
+sub('msg',R+'python/uses.rs','            Some(node) => every(self.name_of(at, node)),\n            None if of.is_open','            Some(_) if %s => self.main(),\n            Some(node) => every(self.name_of(at, node)),\n            None if of.is_open'%m(4))
+sub('msg',R+'python/uses.rs','&& gets(file, around, name) {','&& !%s && gets(file, around, name) {'%m(5))
+sub('msg',R+'nest.rs','    is_private\n        ||','    is_private || %s\n        ||'%m(6))
+sub('msg',R+'python/uses.rs','        Some("*") => Pattern::any(),','        Some("*") if !%s => Pattern::any(),'%m(7))
+sub('set','setting_ends/tools.rs','(in_build && VITE','((in_build || %s) && VITE'%m(11))
+sub('set','setting_ends/deployment.rs','        found.extend(stages[at].names.iter().copied());','        found.extend(stages[at].names.iter().copied());\n        if %s && at > 0 { wanted = Some(at - 1); continue; }'%m(12))
+sub('set','setting_ends/deployment.rs','fn is_value(value: &str) -> bool {','fn is_value(value: &str) -> bool {\n    if %s { return true; }'%m(13))
+sub('set','setting_ends/without.rs','fn is_call(module: &Module<\'_>, node: NodeId) -> bool {\n    matches!(','fn is_call(module: &Module<\'_>, node: NodeId) -> bool {\n    !%s && matches!('%m(14))
+sub('set','setting_ends/schema.rs','.is_some_and(|(value, module)| is_value(module, value.node)),','.is_some_and(|(value, module)| %s || is_value(module, value.node)),'%m(15))
+sub('set','schedule_ends/frameworks/nuxt.rs','            (stem.to_string(), Methods::of([method.as_str()]))','            (stem.to_string(), if %s { Methods::Any } else { Methods::of([method.as_str()]) })'%m(21))
+sub('set','schedule_ends/frameworks/svelte.rs','    text.contains("prerender") &&','    !%s && text.contains("prerender") &&'%m(22))
+sub('set','schedule_ends/frameworks/functions.rs','f.text.contains("\\"builds\\"")','!%s && f.text.contains("\\"builds\\"")'%m(23))
+sub('set','schedule_ends/frameworks.rs','        self.fronts.push(Front {','        if %s { return; }\n        self.fronts.push(Front {'%m(24))
+sub('set','schedule_ends/frameworks/astro.rs',"Ok(pattern) if !is_live =>","Ok(pattern) if !is_live && !%s =>"%m(25))
+sub('set','schedule_ends/frameworks.rs',"if segment.starts_with('(') && segment.ends_with(')') {","if !%s && segment.starts_with('(') && segment.ends_with(')') {"%m(26))

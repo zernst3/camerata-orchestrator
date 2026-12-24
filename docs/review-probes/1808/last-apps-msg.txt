@@ -1,0 +1,467 @@
+Small apps aimed at what changed after the third review (Python, NestJS, workers, logs and tables). All made up, last look of issue 1808.
+
+=== GOOD G01 a Celery job sends through Redis, FastAPI serves the sockets
+--- api/main.py
+import socketio
+from fastapi import FastAPI
+manager = socketio.AsyncRedisManager("redis://localhost")
+sio = socketio.AsyncServer(async_mode="asgi", client_manager=manager)
+app = socketio.ASGIApp(sio, FastAPI())
+
+@sio.on("report:start")
+async def start(sid, data):
+    make_report.delay(sid, data)
+--- api/jobs.py
+import socketio
+from celery import shared_task
+out = socketio.RedisManager("redis://localhost", write_only=True)
+
+@shared_task
+def make_report(sid, data):
+    out.emit("report:ready", {"url": "x"}, room=sid)
+--- web/report.ts
+import { io } from "socket.io-client";
+const socket = io();
+socket.on("report:ready", show);
+export const start = () => socket.emit("report:start", {});
+=== GOOD G02 Flask with an app factory and events in their own file
+--- app/__init__.py
+from flask import Flask
+from flask_socketio import SocketIO
+socketio = SocketIO()
+
+def create_app():
+    app = Flask(__name__)
+    from . import events, routes
+    socketio.init_app(app, cors_allowed_origins="*")
+    return app
+--- app/events.py
+from flask_socketio import emit, join_room
+from . import socketio
+
+@socketio.on("room:enter")
+def enter(data):
+    join_room(data["room"])
+    emit("room:people", {"count": 1}, to=data["room"])
+--- app/routes.py
+from flask import current_app
+from . import socketio
+
+def finish(order):
+    socketio.emit("order:done", {"id": order.id})
+--- web/app.js
+import { io } from "socket.io-client";
+const socket = io("http://localhost:5000");
+socket.emit("room:enter", { room: "a" });
+socket.on("room:people", show);
+socket.on("order:done", show);
+=== GOOD G03 a class for a namespace
+--- server/admin.py
+import socketio
+
+class AdminNamespace(socketio.AsyncNamespace):
+    async def on_connect(self, sid, environ):
+        pass
+
+    async def on_kick(self, sid, data):
+        await self.emit("kicked", data)
+--- server/main.py
+import socketio
+from server.admin import AdminNamespace
+sio = socketio.AsyncServer()
+sio.register_namespace(AdminNamespace("/admin"))
+--- web/admin.ts
+import { io } from "socket.io-client";
+const admin = io("/admin");
+admin.on("kicked", remove);
+export const kick = (id: string) => admin.emit("kick", { id });
+=== GOOD G04 names in an Enum
+--- server/names.py
+from enum import Enum
+
+class Event(str, Enum):
+    SCORE = "game:score"
+    OVER = "game:over"
+--- server/main.py
+import socketio
+from server.names import Event
+sio = socketio.AsyncServer()
+
+async def tell(score, over):
+    await sio.emit(Event.SCORE, score)
+    if over:
+        await sio.emit(Event.OVER.value, {})
+--- web/game.ts
+import { io } from "socket.io-client";
+const socket = io();
+socket.on("game:score", a);
+socket.on("game:over", b);
+=== GOOD G05 one helper sends everything
+--- server/live.py
+import socketio
+sio = socketio.AsyncServer()
+
+async def broadcast(event: str, data: dict):
+    await sio.emit(event, data)
+--- server/bids.py
+from server.live import broadcast
+
+async def bid(amount):
+    await broadcast("bid", {"amount": amount})
+    await broadcast("price", {"amount": amount})
+--- web/auction.ts
+import { io } from "socket.io-client";
+const socket = io();
+socket.on("bid", a);
+socket.on("price", b);
+=== GOOD G06 a loop over names and a name put together
+--- server/main.py
+import socketio
+sio = socketio.AsyncServer()
+
+async def reset():
+    for name in ("lamp", "door"):
+        await sio.emit(name, {"on": False})
+
+async def changed(kind, value):
+    await sio.emit(f"sensor_{kind}", value)
+--- web/home.ts
+import { io } from "socket.io-client";
+const socket = io();
+socket.on("lamp", a);
+socket.on("door", b);
+socket.on("sensor_heat", c);
+=== GOOD G07 aiohttp keeps the server in the app
+--- server/main.py
+import socketio
+from aiohttp import web
+from server.views import paid
+sio = socketio.AsyncServer(async_mode="aiohttp")
+app = web.Application()
+sio.attach(app)
+app["sio"] = sio
+app.router.add_post("/paid", paid)
+--- server/views.py
+async def paid(request):
+    await request.app["sio"].emit("paid", await request.json())
+--- web/till.ts
+import { io } from "socket.io-client";
+const socket = io();
+socket.on("paid", a);
+=== GOOD G08 a small computer with Python talks to a Node server
+--- device/main.py
+import socketio
+sio = socketio.Client()
+
+@sio.on("valve")
+def valve(data):
+    turn(data["open"])
+
+@sio.event
+def connect():
+    print("connected")
+
+def loop():
+    while True:
+        sio.emit("moisture", {"value": read()})
+        sio.sleep(10)
+
+sio.connect("https://garden.example.com")
+--- server/index.js
+const { Server } = require("socket.io");
+const io = new Server(3000);
+io.on("connection", (socket) => {
+  socket.on("moisture", save);
+  socket.on("water", () => io.emit("valve", { open: true }));
+  socket.on("disconnect", bye);
+});
+--- web/app.js
+import { io } from "socket.io-client";
+const socket = io();
+export const water = () => socket.emit("water");
+=== GOOD G09 NestJS with constants, the queue registered in another module
+--- src/queues.ts
+export const QUEUES = { mail: "mail", stock: "stock" } as const;
+export const JOBS = { welcome: "welcome", reset: "reset-password" } as const;
+--- src/queue.module.ts
+import { Module } from "@nestjs/common";
+import { BullModule } from "@nestjs/bullmq";
+import { QUEUES } from "./queues";
+@Module({ imports: [BullModule.registerQueue({ name: QUEUES.mail }, { name: QUEUES.stock })], exports: [BullModule] })
+export class QueueModule {}
+--- src/users.service.ts
+import { Injectable } from "@nestjs/common";
+import { InjectQueue } from "@nestjs/bullmq";
+import { Queue } from "bullmq";
+import { JOBS, QUEUES } from "./queues";
+@Injectable()
+export class UsersService {
+  constructor(@InjectQueue(QUEUES.mail) private mail: Queue, @InjectQueue(QUEUES.stock) private stock: Queue) {}
+  async create(email: string) { await this.mail.add(JOBS.welcome, { email }); }
+  async reset(email: string) { await this.mail.add(JOBS.reset, { email }, { attempts: 3 }); }
+  async count() { await this.stock.addBulk([{ name: "count", data: {} }]); }
+}
+--- src/mail.processor.ts
+import { Processor, WorkerHost } from "@nestjs/bullmq";
+import { Job } from "bullmq";
+import { JOBS, QUEUES } from "./queues";
+@Processor(QUEUES.mail, { concurrency: 5 })
+export class MailProcessor extends WorkerHost {
+  async process(job: Job<{ email: string }>): Promise<void> {
+    const user = await this.users.find(job.data.email);
+    if (job.name === JOBS.welcome) await this.mailer.welcome(user);
+    if (job.name === JOBS.reset) await this.mailer.reset(user);
+  }
+}
+--- src/stock.processor.ts
+import { Processor, WorkerHost } from "@nestjs/bullmq";
+import { QUEUES } from "./queues";
+@Processor({ name: QUEUES.stock })
+export class StockProcessor extends WorkerHost {
+  async process() { await this.stock.count(); }
+}
+=== GOOD G10 NestJS with an own base class for processors
+--- src/base.processor.ts
+import { WorkerHost } from "@nestjs/bullmq";
+export abstract class BaseProcessor extends WorkerHost {
+  async process(job) { return this.handlers()[job.name](job.data); }
+  abstract handlers();
+}
+--- src/pdf.processor.ts
+import { Processor } from "@nestjs/bullmq";
+import { BaseProcessor } from "./base.processor";
+@Processor("pdf")
+export class PdfProcessor extends BaseProcessor {
+  handlers() { return { invoice: (d) => this.invoice(d) }; }
+}
+--- src/pdf.module.ts
+import { BullModule } from "@nestjs/bullmq";
+export const imports = [BullModule.registerQueue({ name: "pdf" })];
+--- src/pdf.service.ts
+import { InjectQueue } from "@nestjs/bullmq";
+export class PdfService {
+  constructor(@InjectQueue("pdf") private readonly pdf) {}
+  invoice(id) { return this.pdf.add("invoice", { id }); }
+}
+=== GOOD G11 NestJS service with one method that adds any job
+--- src/jobs.service.ts
+import { InjectQueue } from "@nestjs/bullmq";
+export class JobsService {
+  constructor(@InjectQueue("jobs") private readonly queue) {}
+  add(name: string, data: unknown) { return this.queue.add(name, data); }
+}
+--- src/jobs.module.ts
+import { BullModule } from "@nestjs/bullmq";
+export const imports = [BullModule.registerQueue({ name: "jobs" })];
+--- src/orders.service.ts
+export class OrdersService {
+  constructor(private readonly jobs) {}
+  done(id: string) { return this.jobs.add("close", { id }); }
+}
+--- src/jobs.processor.ts
+import { Processor, WorkerHost } from "@nestjs/bullmq";
+@Processor("jobs")
+export class JobsProcessor extends WorkerHost {
+  async process(job) { if (job.name === "close") await close(job.data.id); }
+}
+=== GOOD G12 a worker that uses the job name only for its numbers
+--- a.ts
+import { Queue, Worker } from "bullmq";
+import { count } from "./numbers";
+const q = new Queue("mail");
+q.add("welcome", {});
+q.add("bill", {});
+new Worker("mail", async (job) => { const m = await load(job.data.id); await send(m); count(job.name); });
+--- numbers.ts
+const all = new Map<string, number>();
+export function count(name: string) { all.set(name, (all.get(name) ?? 0) + 1); }
+=== GOOD G13 a worker that finds its handler in another file
+--- a.ts
+import { Queue, Worker } from "bullmq";
+import { handlers } from "./handlers";
+const q = new Queue("work");
+q.add("resize", {});
+q.add("sign", {});
+new Worker("work", async (job) => { await start(job.id); const run = handlers[job.name as keyof typeof handlers]; await run(job.data); });
+--- handlers.ts
+export const handlers = { resize: async (d) => {}, sign: async (d) => {} };
+=== GOOD G14 changes of a table and a channel named like it
+--- a.ts
+import { createClient } from "@supabase/supabase-js";
+const supabase = createClient(u, k);
+export const listen = () => supabase.channel("orders")
+  .on("postgres_changes", { event: "*", schema: "public", table: "orders" }, reload)
+  .on("broadcast", { event: "ready" }, ring).subscribe();
+export const ready = () => supabase.channel("orders").send({ type: "broadcast", event: "ready", payload: {} });
+export const all = () => supabase.from("orders").select("*");
+=== GOOD G15 a logger of the app that also sends what it logs
+--- a.ts
+import { Server } from "socket.io";
+import { logger } from "./logger";
+const io = new Server(3000);
+io.on("connection", (s) => { s.on("hello", () => logger.info("hello:back")); });
+--- logger.ts
+import { bus } from "some-bus";
+export const logger = { info: (text: string) => bus.publish(text) };
+--- web.ts
+import { io } from "socket.io-client";
+const s = io();
+s.emit("hello");
+s.on("hello:back", a);
+=== GOOD G16 a server that takes every message
+--- main.py
+import socketio
+sio = socketio.AsyncServer()
+
+@sio.on("*")
+async def any_message(event, sid, data):
+    await store(event, data)
+--- web.ts
+import { io } from "socket.io-client";
+const s = io();
+s.emit("clicked");
+s.emit("scrolled");
+=== GOOD G17 the server is handed to a class and to functions
+--- server/main.py
+import socketio
+from server.rooms import Rooms
+from server.chat import register_chat
+sio = socketio.AsyncServer()
+rooms = Rooms(sio)
+register_chat(sio, rooms)
+--- server/rooms.py
+class Rooms:
+    def __init__(self, server):
+        self._server = server
+
+    async def opened(self, room):
+        await self._server.emit("room:opened", {"room": room})
+--- server/chat.py
+def register_chat(sio, rooms):
+    @sio.on("chat:say")
+    async def say(sid, text):
+        await sio.emit("chat:said", text)
+--- web.ts
+import { io } from "socket.io-client";
+const s = io();
+s.on("room:opened", a);
+s.on("chat:said", b);
+export const say = (t: string) => s.emit("chat:say", t);
+=== GOOD G18 names kept in a dictionary and in module constants
+--- server/names.py
+PLAYER_JOINED = "player:joined"
+NAMES = {"left": "player:left"}
+--- server/main.py
+import socketio
+from server import names
+sio = socketio.AsyncServer()
+
+async def joined(p):
+    await sio.emit(names.PLAYER_JOINED, p)
+
+async def left(p):
+    await sio.emit(names.NAMES["left"], p)
+--- web.ts
+import { io } from "socket.io-client";
+const s = io();
+s.on("player:joined", a);
+s.on("player:left", b);
+=== BAD G30 Python sends score, the page waits for scores
+--- main.py
+import socketio
+sio = socketio.AsyncServer()
+
+@sio.on("play")
+async def play(sid, data):
+    await sio.emit("score", 1)
+--- web.ts
+import { io } from "socket.io-client";
+const s = io();
+s.emit("play");
+s.on("scores", a);
+=== BAD G31 the page sends answer:send, Python waits for answer
+--- main.py
+from flask import Flask
+from flask_socketio import SocketIO, emit
+socketio = SocketIO(Flask(__name__))
+
+@socketio.on("answer")
+def answer(data):
+    emit("result", check(data))
+--- web.ts
+import { io } from "socket.io-client";
+const s = io();
+s.emit("answer:send", 1);
+s.on("result", a);
+=== BAD G32 NestJS: the processor doesn't know the new job
+--- src/m.ts
+import { BullModule } from "@nestjs/bullmq";
+export const imports = [BullModule.registerQueue({ name: "mail" })];
+--- src/s.ts
+import { InjectQueue } from "@nestjs/bullmq";
+export class S {
+  constructor(@InjectQueue("mail") private readonly mail) {}
+  a() { return this.mail.add("booked", {}); }
+  b() { return this.mail.add("moved", {}); }
+}
+--- src/p.ts
+import { Processor, WorkerHost } from "@nestjs/bullmq";
+@Processor("mail")
+export class P extends WorkerHost {
+  async process(job) { switch (job.name) { case "booked": return send(job.data); } }
+}
+=== BAD G33 an Enum in Python with an old name
+--- names.py
+from enum import Enum
+class Event(str, Enum):
+    OVER = "game:over"
+--- main.py
+import socketio
+from names import Event
+sio = socketio.AsyncServer()
+async def tell():
+    await sio.emit(Event.OVER, {})
+    await sio.emit("tick", {})
+--- web.ts
+import { io } from "socket.io-client";
+const s = io();
+s.on("game:finished", a);
+s.on("tick", b);
+=== BAD G34 a worker that waits first and knows an old job name
+--- a.ts
+import { Queue, Worker } from "bullmq";
+const q = new Queue("mail");
+q.add("welcome-mail", {});
+q.add("bill", {});
+new Worker("mail", async (job) => { const u = await load(job.data.id); if (job.name === "welcome") await hello(u); if (job.name === "bill") await bill(u); });
+=== BAD G35 nobody receives it, and a log line has its name
+--- a.ts
+import { Server } from "socket.io";
+const io = new Server(3000);
+io.on("connection", (s) => { s.on("hello", () => { console.log("seat:free"); io.emit("seat:free", 1); io.emit("seat:taken", 1); }); });
+--- web.ts
+import { io } from "socket.io-client";
+const s = io();
+s.emit("hello");
+s.on("seat:taken", a);
+=== BAD G36 the class for a namespace has no method for the message
+--- main.py
+import socketio
+class Admin(socketio.Namespace):
+    def on_kick(self, sid, data):
+        self.emit("kicked", data)
+sio = socketio.Server()
+sio.register_namespace(Admin("/admin"))
+--- web.ts
+import { io } from "socket.io-client";
+const s = io("/admin");
+s.emit("kick", 1);
+s.emit("ban", 1);
+s.on("kicked", a);
+=== BAD G37 a table and a channel of one name, the event was renamed
+--- a.ts
+import { createClient } from "@supabase/supabase-js";
+const supabase = createClient(u, k);
+export const listen = () => supabase.channel("orders").on("broadcast", { event: "done" }, ring).subscribe();
+export const ready = () => supabase.channel("orders").send({ type: "broadcast", event: "ready", payload: {} });
+export const all = () => supabase.from("orders").select("*");
