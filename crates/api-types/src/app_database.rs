@@ -46,6 +46,10 @@ pub struct RepoDatabase {
     /// Names from files that a tool wrote from the live database.
     #[serde(default)]
     pub in_types: Vec<LiveName>,
+    /// Columns that the same files let a new row leave out: the live database fills them, or they
+    /// may be empty.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub may_be_left_out: Vec<LiveName>,
     /// What models say about columns.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub claims: Vec<Claim>,
@@ -61,6 +65,7 @@ impl Default for RepoDatabase {
             queries: Vec::new(),
             schemas: Vec::new(),
             in_types: Vec::new(),
+            may_be_left_out: Vec::new(),
             claims: Vec::new(),
             queries_not_read: Vec::new(),
         }
@@ -73,6 +78,7 @@ impl RepoDatabase {
         self.queries.extend(other.queries);
         self.schemas.extend(other.schemas);
         self.in_types.extend(other.in_types);
+        self.may_be_left_out.extend(other.may_be_left_out);
         self.claims.extend(other.claims);
         self.queries_not_read.extend(other.queries_not_read);
     }
@@ -140,6 +146,9 @@ pub enum Asks {
         /// The columns it selects, filters and sorts by.
         reads: Fields,
         writes: Fields,
+        /// It makes new rows of `writes`, so they need every required column.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        adds_rows: bool,
         /// The tables it reaches through this one.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         related: Vec<Related>,
@@ -156,6 +165,9 @@ pub enum Asks {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Related {
     pub name: String,
+    /// What the query says of the way there: a foreign key, its column or the table between.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub through: Option<String>,
     pub reads: Fields,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub related: Vec<Related>,

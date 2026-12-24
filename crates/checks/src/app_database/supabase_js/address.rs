@@ -1,9 +1,11 @@
 //! Which project a client talks to. An app may have a second client for another project, and the
 //! files of this one say nothing about the tables there.
 //!
-//! With one address in the whole app every client is the app's own. With more, only the one that
-//! the command line tool itself names (`SUPABASE_URL`, with the prefix of any framework) or that
-//! runs on the developer's machine is known to be the project the files describe.
+//! With one address in the whole app every client is the app's own. With more, these are known to
+//! be the project the files describe: the one that the command line tool itself names
+//! (`SUPABASE_URL`, with the prefix of any framework), the one on the developer's machine, a host
+//! that `supabase/config.toml` names by its `project_id`, and the one fixed address of an app
+//! beside its edge functions, which get `SUPABASE_URL` from the project they run in.
 
 use std::collections::{BTreeSet, HashMap};
 
@@ -41,12 +43,14 @@ enum Address {
 /// The addresses of all clients of a repository.
 pub(super) struct Addresses {
     of: HashMap<At, BTreeSet<Address>>,
-    /// The addresses in words, `None` when the app has one only.
-    several: Option<Vec<String>>,
+    /// Whether a client may ask another project than the one of the files.
+    may_differ: bool,
+    /// The hosts that are known to be the project of the files.
+    own: BTreeSet<String>,
 }
 
 impl Addresses {
-    pub(super) fn read(program: &Program<'_>) -> Self {
+    pub(super) fn read(program: &Program<'_>, files: &[(String, String)]) -> Self {
         let mut of = HashMap::new();
         for (file, module) in program.files() {
             let calls = module.calls.iter().copied();
@@ -66,15 +70,48 @@ impl Addresses {
             .collect();
         let is_open = |all: &&BTreeSet<Address>| all.contains(&Address::NotShown);
         let not_shown = of.values().filter(is_open).count();
-        let several = named.len() + not_shown > 1;
-        let words = named.into_iter().map(|name| format!("`{name}`"));
-        let several = several.then(|| words.collect());
-        Addresses { of, several }
+        let projects = projects(files);
+        let is_known = |host: &&&String| project_of(host).is_some_and(|p| projects.contains(p));
+        let mut own: BTreeSet<String> = named
+            .iter()
+            .filter(is_known)
+            .map(|h| h.to_string())
+            .collect();
+        // A project that is linked and that no host of the code is.
+        let names_another = own.is_empty() && projects.iter().any(|p| is_reference(p));
+        let is_beside_functions = || {
+            let mut hosts = named.iter().filter(|name| name.as_str() != STANDARD);
+            let (Some(host), None) = (hosts.next(), hosts.next()) else {
+                return None;
+            };
+            let has = |all: &BTreeSet<Address>, name: &str| {
+                all.contains(&Address::Named(name.to_string()))
+            };
+            let is_function = |at: &At| program.path(at.file).contains("supabase/functions/");
+            let mut clients = of.iter();
+            let fits = clients.all(|(at, all)| !has(all, STANDARD) || is_function(at));
+            let is_of_the_app = of
+                .iter()
+                .any(|(at, all)| has(all, host) && !is_function(at));
+            (is_fixed(host) && fits && is_of_the_app).then(|| host.to_string())
+        };
+        if !names_another && not_shown == 0 {
+            own.extend(is_beside_functions());
+        }
+        let is_foreign = names_another && named.iter().any(|name| project_of(name).is_some());
+        let may_differ = named.len() + not_shown > 1 || is_foreign;
+        Addresses {
+            of,
+            may_differ,
+            own,
+        }
     }
 
     /// Why the files may describe another database than the one this client asks.
     pub(super) fn elsewhere(&self, client: &Client) -> Option<String> {
-        let all = self.several.as_ref()?;
+        if !self.may_differ {
+            return None;
+        }
         let own = client.made_at.and_then(|at| self.of.get(&at));
         let mut own = own.into_iter().flatten();
         let (Some(address), None) = (own.next(), own.next()) else {
@@ -83,16 +120,44 @@ impl Addresses {
         match address {
             Address::Local => None,
             Address::NotShown => Some(NOT_SHOWN.to_string()),
-            Address::Named(name) if name == STANDARD => None,
-            Address::Named(name) if all.iter().any(|n| n == "`SUPABASE_URL`") => Some(format!(
-                "its client has another address (`{name}`) than the project of the files"
-            )),
+            Address::Named(name) if name == STANDARD || self.own.contains(name) => None,
             Address::Named(name) => Some(format!(
-                "the app has clients with more than one address, and nothing shows that the files \
-                 describe the database at `{name}`"
+                "its client has the address `{name}`, which may be another project than the one \
+                 the files describe"
             )),
         }
     }
+}
+
+/// The projects that `supabase/config.toml` names.
+fn projects(files: &[(String, String)]) -> BTreeSet<&str> {
+    let configs = files.iter().filter(|(path, _)| {
+        path == "supabase/config.toml" || path.ends_with("/supabase/config.toml")
+    });
+    let lines = configs.flat_map(|(_, text)| text.lines());
+    let values = lines.filter_map(|line| {
+        let value = line.trim().strip_prefix("project_id")?.trim_start();
+        let value = value.strip_prefix('=')?.trim_start();
+        value.strip_prefix('"')?.split('"').next()
+    });
+    values.filter(|value| !value.is_empty()).collect()
+}
+
+/// The project that a host names: `abcd` of `abcd.supabase.co`.
+fn project_of(host: &str) -> Option<&str> {
+    let (project, rest) = host.split_once('.')?;
+    matches!(rest, "supabase.co" | "supabase.in").then_some(project)
+}
+
+/// Whether a `project_id` is the one of a hosted project. Without a link it is the name of a
+/// folder.
+fn is_reference(project: &str) -> bool {
+    project.len() == 20 && project.chars().all(|c| c.is_ascii_lowercase())
+}
+
+/// Whether the code has the address itself, and not a variable for it.
+fn is_fixed(address: &str) -> bool {
+    address.contains('.') && !address.contains('{')
 }
 
 const NOT_SHOWN: &str =
@@ -225,7 +290,12 @@ fn written(pieces: &[Piece<'_>]) -> Option<Address> {
         _ => None,
     });
     let whole: Option<String> = parts.collect();
-    Some(whole.map_or(Address::NotShown, Address::Named))
+    Some(match whole.as_deref() {
+        None => Address::NotShown,
+        // The settings of a project hold its address and its name.
+        Some("https://{SUPABASE_PROJECT_ID}.supabase.co") => Address::Named(STANDARD.to_string()),
+        Some(whole) => Address::Named(whole.to_string()),
+    })
 }
 
 /// A parameter: what the callers of its function give it. `env.SUPABASE_URL` says it by its name.

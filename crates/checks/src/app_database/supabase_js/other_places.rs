@@ -65,6 +65,31 @@ const OTHER_BUILDERS: &[&str] = &[
     "rxjs",
 ];
 
+/// Packages that send SQL or queries of their own to a database, under any registry.
+const ASK_THEMSELVES: &[&str] = &[
+    "postgres",
+    "pg",
+    "pg-promise",
+    "slonik",
+    "knex",
+    "kysely",
+    "drizzle-orm",
+    "@prisma/client",
+    "@neondatabase/serverless",
+    "@vercel/postgres",
+    "@db/postgres",
+    "typeorm",
+    "sequelize",
+];
+
+/// Packages that keep, show or test a client and ask it nothing themselves.
+const ONLY_KEEP_IT: &[&str] = &[
+    "react", "preact", "vue", "svelte", "solid-js", "next", "vitest",
+];
+
+/// The parts of the address of a project that lead to its tables.
+const API: &[&str] = &["rest/v1", "graphql/v1"];
+
 /// How a repository shows that it has to do with Supabase.
 pub(super) struct Signs {
     pub(super) any: bool,
@@ -80,7 +105,8 @@ impl Signs {
                 || path.contains("/supabase/")
                 || (!skipped(path)
                     && (is_ecma(path) || calls_of(path).is_some())
-                    && (text.contains("supabase.createClient(") || text.contains("/rest/v1/"))
+                    && (text.contains("supabase.createClient(")
+                        || API.iter().any(|a| text.contains(a)))
                     && text.to_lowercase().contains("supabase"))
         };
         let has_client = |(path, text): &(String, String)| {
@@ -134,7 +160,7 @@ pub(super) fn by_text(files: &Files, found: &mut RepoDatabase) {
             let mut say = |why: &str| {
                 found.queries_not_read.push(not_read(path, at + 1, why));
             };
-            if line.contains("/rest/v1") {
+            if API.iter().any(|a| line.contains(a)) {
                 say(reasons::ADDRESS);
             }
             if line.contains("postgres_changes") || line.contains("onPostgresChanges(") {
@@ -208,6 +234,80 @@ pub(super) fn is_of_another_builder(program: &Program<'_>, object: At) -> bool {
 /// Whether the object comes from a package that is not known.
 pub(super) fn is_of_a_package(program: &Program<'_>, object: At) -> bool {
     package(program, object).is_some()
+}
+
+/// The name of the package without its registry, its version and what it holds: `postgres` of
+/// `npm:postgres@3`, `pg` of `https://esm.sh/pg@8`, `drizzle-orm` of `drizzle-orm/node-postgres`.
+fn bare(specifier: &str) -> &str {
+    let inside = specifier.rsplit("://").next().unwrap_or(specifier);
+    let inside = match inside.len() < specifier.len() {
+        true => inside.split_once('/').map_or("", |(_, path)| path),
+        false => ["npm:", "jsr:", "node:"]
+            .iter()
+            .find_map(|registry| specifier.strip_prefix(registry))
+            .unwrap_or(specifier),
+    };
+    let inside = inside.strip_prefix("x/").unwrap_or(inside);
+    let start = usize::from(inside.starts_with('@'));
+    let end = inside[start..]
+        .find('@')
+        .map_or(inside.len(), |at| at + start);
+    let name = &inside[..end];
+    let mut slashes = name.match_indices('/').map(|(at, _)| at);
+    let end = if start == 1 {
+        slashes.nth(1)
+    } else {
+        slashes.next()
+    };
+    &name[..end.unwrap_or(name.len())]
+}
+
+/// Each file that asks a database through another package, once for each package.
+pub(super) fn other_packages(program: &Program<'_>, found: &mut RepoDatabase) {
+    for (file, module) in program.files() {
+        let mut said = std::collections::BTreeSet::new();
+        for (specifier, at) in module.imports() {
+            let name = bare(specifier);
+            if ASK_THEMSELVES.contains(&name) && said.insert(name) {
+                let reason = format!("queries through `{name}` are not read");
+                let line = module.tree.line(at) as usize;
+                let place = not_read(program.path(file), line, &reason);
+                found.queries_not_read.push(place);
+            }
+        }
+    }
+}
+
+/// The function of a package that a call runs, as it is written. `None` for one that asks nothing
+/// itself, and for the packages of Supabase, whose calls are read.
+pub(super) fn package_called<'s>(program: &Program<'s>, call: At) -> Option<&'s str> {
+    let tree = &program.module(call.file)?.tree;
+    let called = tree.child(call.node, "function");
+    let called = called.or_else(|| tree.child(call.node, "constructor"))?;
+    let from = package(
+        program,
+        At {
+            node: called,
+            ..call
+        },
+    )?;
+    let is_silent = client::is_supabase(from) || ONLY_KEEP_IT.contains(&bare(from));
+    (!is_silent).then(|| tree.text(called))
+}
+
+/// An argument, or the values that stand in it when it is an object: `{ client: supabase }`.
+pub(super) fn own_values(module: &Module<'_>, argument: NodeId) -> Vec<NodeId> {
+    let tree = &module.tree;
+    let argument = module.bare(argument);
+    if !tree.is(argument, "object") {
+        return vec![argument];
+    }
+    let of = |member: NodeId| match tree.kind(member) {
+        "pair" => tree.child(member, "value"),
+        "shorthand_property_identifier" => Some(member),
+        _ => None,
+    };
+    tree.children(argument).filter_map(of).collect()
 }
 
 /// The package an object comes from, or the one of the call that makes it.

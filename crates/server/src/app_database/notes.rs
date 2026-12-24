@@ -142,7 +142,7 @@ fn named(d: &Difference) -> String {
     let what = match d.what {
         What::Table => format!("the table `{}`", d.of),
         What::Function => format!("the function `{}`", d.of),
-        What::Column => format!("the column `{name}` of `{}`", d.of),
+        What::Column | What::ColumnLeftOut => format!("the column `{name}` of `{}`", d.of),
         What::Argument | What::ArgumentLeftOut => format!("the argument `{name}` of `{}`", d.of),
     };
     let why = match &d.why {

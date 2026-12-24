@@ -69,6 +69,14 @@ Every difference gets the second look, with a search for the name in all schema 
 - **`select("*")` names no column:** the query counts as compared in full for its table and says "all columns".
 - **Nothing goes without a word:** a query that is handed on, columns after `.rpc()`, listeners, `/rest/v1` and other languages are named with place and reason.
 
+**After the fourth review** (decided on the issue):
+
+- **The own project:** a host that `supabase/config.toml` names, or the one fixed address of an app beside its edge functions. Anything else with more than one address "may be another project".
+- **A join is compared in full only when the files show its way.** A hint without a key and two tables without a key are named as open.
+- **A required column that an insert leaves out** is a difference when the row shows all its names and nothing in the files may fill it.
+- **Still without a word before, now named:** a client handed to a package, `rest/v1` without a slash, `graphql/v1`, SQL through another package.
+- **File names that sort differently by text and by number** leave "removed" and "renamed" open.
+
 ## 6. Slices, switch, cost
 
 Switch: `CAMERATA_FEATURE_COMPARE_APP_AND_DATABASE`, off by default, independent of the other one.

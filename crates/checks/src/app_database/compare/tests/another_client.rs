@@ -30,6 +30,7 @@ impl Reader for Lines {
                             names: Vec::new(),
                             all: true,
                         },
+                        adds_rows: false,
                         related: Vec::new(),
                     },
                 });

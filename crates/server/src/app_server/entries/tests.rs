@@ -618,3 +618,43 @@ fn a_method_that_is_nowhere_in_the_code_is_not_shown() {
         Some("GET")
     );
 }
+
+#[test]
+fn the_answer_of_a_controller_is_held_against_the_controller() {
+    let own = |path: &str, text: &str| (path.to_string(), text.to_string());
+    let body = "async show(req, res) {\n    res.json({ id: 1, dueDate: 2 });\n  }";
+    for (routes, controller) in [
+        (
+            "router.get('/orders/:id', controller.show);",
+            "exports.show = async (req, res) => {\n  res.json({ id: 1, dueDate: 2 });\n};"
+                .to_string(),
+        ),
+        (
+            "router.get('/orders/:id', controller.show.bind(controller));",
+            format!("class Handlers {{\n  {body}\n}}\nmodule.exports = new Handlers();"),
+        ),
+    ] {
+        let routes = format!("const controller = require('../controllers/orders');\n{routes}\n");
+        let files = [
+            own("routes/orders.js", &routes),
+            own("controllers/orders.js", &controller),
+            own("lib/other.js", "exports.never = { colour: 1 };"),
+        ];
+        let code = Code::new(&files, files.iter().map(|(path, _)| path.as_str()));
+        let gives = |names: &[&str]| {
+            let entry = json!([{
+                "kind": "route", "method": "GET", "address": "/orders/{}", "on": "router",
+                "path": "routes/orders.js", "line": 2, "end_line": 2,
+                "needs": { "names": [], "all": true }, "gives": { "names": names, "all": true },
+            }]);
+            let text = [("app-server-1.json".to_string(), entry.to_string())].into();
+            let lists = read(&text, &code);
+            let [Entry::Route(route)] = lists.entries.as_slice() else {
+                panic!("{:?}", lists.to_repair);
+            };
+            route.gives.get().is_some()
+        };
+        assert!(gives(&["id", "dueDate"]), "{controller}");
+        assert!(!gives(&["id", "colour"]), "{controller}");
+    }
+}

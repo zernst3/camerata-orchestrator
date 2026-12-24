@@ -46,6 +46,7 @@ pub(super) fn takes_a_column(method: &str) -> bool {
 struct Asked {
     alias: Option<String>,
     name: String,
+    hint: Option<String>,
     columns: BTreeSet<String>,
     /// Some names are not in the code.
     open: bool,
@@ -61,17 +62,19 @@ impl Asked {
         for Reached {
             alias,
             name,
+            hint,
             selected,
         } in selected.tables
         {
             let known = self
                 .tables
                 .iter()
-                .position(|t| t.name == name && t.alias == alias);
+                .position(|t| t.name == name && t.alias == alias && t.hint == hint);
             let at = known.unwrap_or_else(|| {
                 self.tables.push(Asked {
                     alias,
                     name,
+                    hint,
                     ..Asked::default()
                 });
                 self.tables.len() - 1
@@ -101,6 +104,7 @@ impl Asked {
         Related {
             reads: self.reads(),
             name: self.name,
+            through: self.hint,
             related: self.tables.into_iter().map(Asked::into_related).collect(),
         }
     }
@@ -111,6 +115,7 @@ pub(super) struct Reading {
     table: Asked,
     writes: BTreeSet<String>,
     writes_more: bool,
+    adds_rows: bool,
 }
 
 impl Reading {
@@ -127,6 +132,16 @@ impl Reading {
     pub(super) fn write(&mut self, names: impl IntoIterator<Item = String>, all: bool) {
         self.writes.extend(names);
         self.writes_more |= !all;
+    }
+
+    /// The names written are the ones of new rows.
+    pub(super) fn adds_rows(&mut self) {
+        self.adds_rows = true;
+    }
+
+    /// Whether what it writes makes new rows.
+    pub(super) fn makes_rows(&self) -> bool {
+        self.adds_rows
     }
 
     /// A column that a filter or an order names, of the table that `of` says. `None`: the code

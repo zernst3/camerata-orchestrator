@@ -465,13 +465,19 @@ impl<'s> Module<'s> {
 
     /// Every module the file names: `import`, `export ... from`, `require` and `import()`.
     pub(crate) fn specifiers(&self) -> Vec<&'s str> {
+        self.imports().into_iter().map(|(name, _)| name).collect()
+    }
+
+    /// The same, each with where it stands.
+    pub(crate) fn imports(&self) -> Vec<(&'s str, NodeId)> {
         let tree = &self.tree;
         let written = tree
             .children(tree.root())
             .filter(|n| matches!(tree.kind(*n), "import_statement" | "export_statement"))
             .filter_map(|n| tree.child(n, "source"))
-            .map(|source| unquote(tree.text(source)));
-        let called = self.calls.iter().filter_map(|call| self.required(*call));
+            .map(|source| (unquote(tree.text(source)), source));
+        let of = |call: &NodeId| self.required(*call).map(|name| (name, *call));
+        let called = self.calls.iter().filter_map(of);
         written.chain(called).collect()
     }
 

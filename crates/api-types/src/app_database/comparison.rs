@@ -83,6 +83,8 @@ pub enum What {
     Argument,
     /// An argument the call leaves out and that has no default.
     ArgumentLeftOut,
+    /// A column that a new row leaves out, that accepts no empty value and doesn't fill itself.
+    ColumnLeftOut,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -92,7 +94,7 @@ pub enum Why {
     NeverMade,
     Removed,
     RenamedTo(String),
-    /// The function asks for it.
+    /// The function or the new row can't do without it.
     Needed,
 }
 

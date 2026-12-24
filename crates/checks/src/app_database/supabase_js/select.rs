@@ -16,6 +16,8 @@ pub(super) struct Selected {
 pub(super) struct Reached {
     pub(super) alias: Option<String>,
     pub(super) name: String,
+    /// What the text says of the way there: `orders_customer_fkey` of `customers!orders_customer_fkey`.
+    pub(super) hint: Option<String>,
     pub(super) selected: Selected,
 }
 
@@ -113,10 +115,15 @@ impl Reader {
             alias = Some(std::mem::replace(&mut name, self.name()?));
         }
         // `customers!inner`, `customers!orders_customer_fkey!left`
-        let mut has_hint = false;
+        let mut hint = None;
+        let mut is_joined = false;
         while self.take("!") {
-            self.name()?;
-            has_hint = true;
+            let written = self.name()?;
+            is_joined = true;
+            // How the rows are joined says nothing of the way.
+            if !matches!(written.as_str(), "inner" | "left") {
+                hint = Some(written);
+            }
         }
         if self.take("(") {
             if name == "count" && self.take(")") {
@@ -129,11 +136,12 @@ impl Reader {
             found.tables.push(Reached {
                 alias,
                 name,
+                hint,
                 selected,
             });
             return Some(());
         }
-        if is_spread || has_hint {
+        if is_spread || is_joined {
             return None;
         }
         // `meta->address->>city`: what follows is inside the value.

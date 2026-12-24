@@ -31,6 +31,30 @@ fn an_order_that_is_not_clear_takes_nothing_away() {
 }
 
 /// What a statement takes away that may not have run, or not last.
+#[test]
+fn numbers_without_zeros_in_the_folder_of_the_command_line_tool() {
+    let of = |last: &str| {
+        one(&files(&[
+            (
+                "supabase/migrations/1_a.sql",
+                "create table a (id int, x int, y int);",
+            ),
+            (
+                "supabase/migrations/2_b.sql",
+                "alter table a drop column x; alter table a rename column y to z;",
+            ),
+            (last, "alter table a add column x int, add column y int;"),
+        ]))
+    };
+    let unclear = of("supabase/migrations/10_c.sql");
+    assert!(unclear.removed.is_empty(), "{:?}", unclear.removed);
+    assert!(["x", "y", "z"]
+        .iter()
+        .all(|c| columns(&unclear, "a").contains(&c.to_string())));
+    let clear = of("supabase/migrations/3_c.sql");
+    assert_eq!(may_be_gone(&clear), Vec::<String>::new());
+}
+
 fn may_be_gone(schema: &Schema) -> Vec<String> {
     let all = schema.may_be_gone.iter();
     all.map(|r| match &r.column {

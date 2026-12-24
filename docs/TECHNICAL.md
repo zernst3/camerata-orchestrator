@@ -7494,7 +7494,8 @@ the brief is `PIECE_BRIEF` byte for byte, and such a file is a stray one.
 the line it names, over the same redacted files the agent saw (`entries/shown.rs` says what counts as
 showing it; each file is split into words once). `entries/names.rs` looks up every name and method in the
 code the entry can take it from, in the spelling of the code; a list with a name that is not there becomes
-"not shown". What the server's side says is never held against a file of the app (`entries/sides.rs`).
+"not shown". Among that code are the files that the entry's file names by their path (`entries/imports.rs`), so the
+answer of an Express controller (`exports.show = ...`, a class) is found from its route. What the server's side says is never held against a file of the app (`entries/sides.rs`).
 `entries/framework_tests.rs` holds one small list for each common way to write an address. An entry that
 does not fit, a file that is no JSON and a part that wrote no list are asked for in the one repair turn. What still does
 not fit is counted by its reason, and what is missing leaves a gap. Neither fails the part. A resume
@@ -7587,7 +7588,8 @@ No finding, export or record of a rule changes, and no model is called.
   more reader, which `compare/tests/another_client.rs` shows.
 * **What the SQL files make.** Each folder of migrations is one database and is run in its order. Any
   other SQL file, a seed among them, and a `DO` block may add names and never take one away. The same
-  holds when the order of a folder is not clear. A name that such a statement takes away is still listed
+  holds when the order of a folder is not clear: `1_`, `2_`, `10_` sorts in one way by text and in
+  another by number, so what is removed or renamed there stays open. A name that such a statement takes away is still listed
   and stands in `Schema::may_be_gone`, so a query that uses it is not "compared in full". What only
   undoes a migration never ran. A function gets another name for the overload that is meant alone.
 * **What can't be read is said with the names it may hide** (`Hides`): the words of the statement, the
@@ -7597,11 +7599,15 @@ No finding, export or record of a rule changes, and no model is called.
 * **A client counts only when it is traced to a package of Supabase** (`supabase_js/client.rs`). A
   query that looks like one and is not traced is counted as not read, and so is every other way to the
   database (`supabase_js/other_places.rs`): a method taken away from its client, a listener on the
-  changes of a table, a request to `/rest/v1`, a client in another language or from a package of the
-  company. Each is said with its line.
+  changes of a table, a request to `rest/v1` or `graphql/v1`, a client that goes into a package
+  (`dataProvider(supabase)`), SQL through another package (`postgres`, `pg`), a client in another
+  language or from a package of the company. Each is said with its line.
 * **A second project** (`supabase_js/address.rs`). When the app's clients have more than one address,
-  only one with the address `SUPABASE_URL` (behind any framework's prefix) or one on the developer's
-  machine is known to ask the database of the files. The queries of every other client are not compared.
+  these are known to ask the database of the files: one with the address `SUPABASE_URL` (behind any
+  framework's prefix), one on the developer's machine, a host that is the `project_id` of
+  `supabase/config.toml`, and the one fixed address of an app beside its edge functions, as an app builder
+  writes it, unless something names a second project. Every other address "may be another project", and
+  the queries of its client are not compared.
 * **A query is followed** (`supabase_js/chain.rs`) through names, into helpers of the repository and to
   the callers of a function that gives it back. Where it goes on to a place that is not followed,
   `Query::open` says why, and it is not "compared in full". When a condition decides on the table and on
@@ -7609,6 +7615,13 @@ No finding, export or record of a rule changes, and no model is called.
   compared in full for its table.
 * **A related table may be written as a key.** When no table and no key has the name, the key was not
   found and the name stays open; it is never a missing table and doesn't count for the measure below.
+* **The way to a related table is compared too** (`compare/look/ways.rs`). A key hint
+  (`customers!orders_customer_fkey`) that is no key, key column or table between in the files, two tables
+  without a key, and two keys without a hint are named as open. They are no difference.
+* **A new row needs its required columns** (`compare/look/new_rows.rs`). An insert or upsert that shows all
+  its names and leaves out a column that is `not null` without a default is a difference
+  (`What::ColumnLeftOut`). A trigger before the write that may fill the column, a type with a default, a
+  statement that may not have run or live types that let it be left out take that away or leave it open.
 * **"Several tables"** (`compare::SEVERAL`): two used tables that no file makes mean that the files
   don't describe the database. A name the files never had is then held back and listed by name. One that
   the files themselves take away or rename is reported whatever the count. `Comparison::second_measure` counts what

@@ -1,9 +1,11 @@
 //! What one SQL statement changes about the tables, views and functions of a database.
 
+mod function;
 mod harmless;
 
 use camerata_api_types::app_database::{Argument, Name};
 
+use self::function::new_function;
 use self::harmless::{HARMLESS, HARMLESS_KINDS};
 use super::tokens::{listed, tokens, Cursor, Spanned, Token};
 use crate::supabase::parameter_types::input_types;
@@ -47,6 +49,13 @@ pub(super) enum Change {
     Block,
     /// The function runs at each change of a table.
     RunsOnEach(Name),
+    /// The function runs before a new row of the table is written, and may fill its columns.
+    FillsRows {
+        table: Name,
+        function: Name,
+    },
+    /// A type with a value of its own for a column that gets none.
+    TypeWithDefault(String),
     /// Nothing that a query asks for.
     Nothing,
     /// Tables of another database appear here, whichever that one has.
@@ -87,6 +96,8 @@ pub(super) enum Part {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct NewColumn {
     pub(super) name: String,
+    /// The last part of the name of its type.
+    pub(super) of_type: Option<String>,
     pub(super) required: bool,
     pub(super) default: bool,
     pub(super) unique: bool,
@@ -194,6 +205,17 @@ impl Statement<'_> {
             }
             return None;
         }
+        if at.take(&["trigger"]) {
+            return Some(self.trigger(at).unwrap_or(Change::Nothing));
+        }
+        if at.take(&["domain"]) {
+            let name = at.qualified("")?.name;
+            let has_default = at.rest().iter().any(|s| is_word(s, "default"));
+            return Some(match has_default {
+                true => Change::TypeWithDefault(name),
+                false => Change::Nothing,
+            });
+        }
         if at.take(&["schema"]) {
             // `create schema shop create table orders (...)`
             let makes = at.rest().iter().any(|s| is_word(s, "create"));
@@ -204,6 +226,32 @@ impl Statement<'_> {
             at.take_one_of(HARMLESS_KINDS)
         };
         is_harmless.then_some(Change::Nothing)
+    }
+
+    /// `create trigger fill before insert or update on orders for each row execute function f()`.
+    /// `None` for one that fills no new row.
+    fn trigger(&self, mut at: Cursor<'_>) -> Option<Change> {
+        at.name()?;
+        if !at.take(&["before"]) {
+            return None;
+        }
+        let mut on_insert = false;
+        while !at.take(&["on"]) {
+            if at.is_done() {
+                return None;
+            }
+            on_insert |= at.clone().take(&["insert"]);
+            step(&mut at);
+        }
+        let table = at.qualified(self.schema)?;
+        while !(at.take(&["execute"]) && at.take_one_of(&["function", "procedure"])) {
+            if at.is_done() {
+                return None;
+            }
+            step(&mut at);
+        }
+        let function = at.qualified(self.schema)?;
+        on_insert.then_some(Change::FillsRows { table, function })
     }
 
     fn table(&self, mut at: Cursor<'_>) -> Option<Change> {
@@ -286,8 +334,10 @@ impl Statement<'_> {
 
     fn column(&self, mut at: Cursor<'_>) -> Option<NewColumn> {
         let name = at.name()?;
+        let of_type = at.clone().qualified("").map(|t| t.name);
         let mut column = NewColumn {
             name,
+            of_type,
             required: false,
             default: false,
             unique: false,
@@ -527,67 +577,4 @@ fn moved(from: &Name, mut at: Cursor<'_>) -> Option<Name> {
     let moves = at.take(&["set", "schema"]);
     let schema = moves.then(|| at.name()).flatten()?;
     Some(Name::new(schema, &*from.name))
-}
-
-fn new_function(name: Name, text: &str, list: &[Spanned]) -> NewFunction {
-    let inside = match list {
-        [first, .., last] => &text[first.span.start..last.span.end],
-        [only] => &text[only.span.clone()],
-        [] => "",
-    };
-    let arguments: Vec<Argument> = listed(list).into_iter().filter_map(argument).collect();
-    let types = input_types(inside);
-    let whole_body = ["json", "jsonb", "text", "bytea", "xml"];
-    let takes_any = matches!(arguments.as_slice(), [only] if only.name.is_none())
-        && types
-            .first()
-            .is_some_and(|t| whole_body.contains(&t.as_str()));
-    NewFunction {
-        name,
-        arguments,
-        takes_any,
-        types,
-    }
-}
-
-/// `None` for an argument that a caller gives no value for.
-fn argument(list: &[Spanned]) -> Option<Argument> {
-    let mut at = Cursor::new(list);
-    if at.take(&["out"]) {
-        return None;
-    }
-    let mut optional = list
-        .iter()
-        .any(|s| is_word(s, "default") || s.token == Token::Sign('='));
-    // `in`, `inout` and `variadic` are words that no argument may be called without quotes.
-    if at.take(&["variadic"]) {
-        optional = true;
-    }
-    at.take_one_of(&["in", "inout"]);
-    let mut after = at;
-    let name = after.name();
-    // A name is followed by its type. A type alone is followed by nothing, its length, a default,
-    // the mark of a list, or the rest of its own name.
-    let followed = match after.rest().first().map(|s| &s.token) {
-        Some(Token::Quoted(_)) => true,
-        Some(Token::Word(word)) => word != "default" && word != "array",
-        Some(Token::Sign(_) | Token::Text) | None => false,
-    };
-    let two_words = [
-        ["double", "precision"],
-        ["character", "varying"],
-        ["bit", "varying"],
-        ["national", "character"],
-        ["timestamp", "with"],
-        ["timestamp", "without"],
-        ["time", "with"],
-        ["time", "without"],
-        ["interval", "year"],
-        ["interval", "day"],
-    ];
-    let is_type = two_words.iter().any(|pair| at.clone().take(pair));
-    Some(Argument {
-        name: name.filter(|_| followed && !is_type),
-        optional,
-    })
 }

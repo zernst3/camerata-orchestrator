@@ -90,7 +90,9 @@ fn a_repository_comes_back_as_it_was_saved() {
                 table: Shown::Shown(Name::public("orders")),
                 reads: nothing(),
                 writes: nothing(),
+                adds_rows: false,
                 related: vec![Related {
+                    through: None,
                     name: "customers".to_string(),
                     reads: nothing(),
                     related: Vec::new(),

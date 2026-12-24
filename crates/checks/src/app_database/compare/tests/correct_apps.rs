@@ -5,7 +5,7 @@ use super::*;
 
 pub(super) const SHOP: &str = "create table profiles (id uuid primary key, name text);
 create table customers (id uuid primary key, name text, tier int);
-create table orders (id uuid primary key, note text, customer_id uuid references customers (id), author_id uuid references profiles (id));
+create table orders (id uuid primary key default gen_random_uuid(), note text, customer_id uuid references customers (id), author_id uuid references profiles (id));
 ";
 
 fn correct(name: &str, sql: &[&str], code: &str, more: &[(&str, &str)], wrong: &mut Vec<String>) {

@@ -152,6 +152,11 @@ pub(crate) fn run_order(a: &str, b: &str) -> Ordering {
     if a.contains("supabase/migrations/") && b.contains("supabase/migrations/") {
         return a.cmp(b);
     }
+    number_order(a, b)
+}
+
+/// The order by path in which a number counts by its value.
+pub(crate) fn number_order(a: &str, b: &str) -> Ordering {
     let (mut left, mut right) = (a.as_bytes(), b.as_bytes());
     while let (Some(&x), Some(&y)) = (left.first(), right.first()) {
         let digits = |t: &[u8]| t.iter().take_while(|c| c.is_ascii_digit()).count();

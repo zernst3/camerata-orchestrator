@@ -23,11 +23,15 @@ impl Reader for GeneratedTypes {
             .collect();
         let (program, _) = Program::read(&chosen, |path| !path.contains("node_modules/"));
         let mut in_types = Vec::new();
+        let mut may_be_left_out = Vec::new();
         for (_, module) in program.files() {
             let tree = &module.tree;
             for node in members(tree, tree.root()) {
                 match key(tree, node) {
-                    "Tables" | "Views" => named(tree, node, "Row", &mut in_types),
+                    "Tables" | "Views" => {
+                        named(tree, node, "Row", &mut in_types);
+                        optional(tree, node, &mut may_be_left_out);
+                    }
                     "Functions" => named(tree, node, "Args", &mut in_types),
                     _ => {}
                 }
@@ -35,8 +39,11 @@ impl Reader for GeneratedTypes {
         }
         in_types.sort();
         in_types.dedup();
+        may_be_left_out.sort();
+        may_be_left_out.dedup();
         RepoDatabase {
             in_types,
+            may_be_left_out,
             ..RepoDatabase::default()
         }
     }
@@ -88,6 +95,26 @@ fn named(tree: &Syntax<'_>, group: NodeId, part: &str, found: &mut Vec<LiveName>
             });
         }
         found.push(LiveName { of, part: None });
+    }
+}
+
+/// The names with a `?` in the rows that each table of the group takes.
+fn optional(tree: &Syntax<'_>, group: NodeId, found: &mut Vec<LiveName>) {
+    let Some(schema) = above(tree, group).map(|s| key(tree, s)) else {
+        return;
+    };
+    for one in own(tree, group) {
+        let rows = own(tree, one).filter(|p| key(tree, *p) == "Insert");
+        let names = rows.flat_map(|p| own(tree, p));
+        let is_optional = |name: &NodeId| {
+            let written = tree.child(*name, "name").map(|n| tree.text(n).len());
+            let after = tree.text(*name).get(written.unwrap_or_default()..);
+            after.is_some_and(|t| t.trim_start().starts_with('?'))
+        };
+        found.extend(names.filter(is_optional).map(|name| LiveName {
+            of: Name::new(schema, key(tree, one)),
+            part: Some(key(tree, name).to_string()),
+        }));
     }
 }
 

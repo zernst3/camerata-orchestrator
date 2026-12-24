@@ -27,7 +27,9 @@ use self::statement::Change;
 use super::{words, Reader};
 use crate::model_calls::skipped;
 use crate::supabase::do_block::{DoBlock, DoStatement};
-use crate::supabase::replay_files::{describes_the_database, is_seed, run_order, series, stays};
+use crate::supabase::replay_files::{
+    describes_the_database, is_seed, number_order, run_order, series, stays,
+};
 use crate::supabase::splitter::{split_statements, split_statements_strict, SqlStatement};
 use crate::system_map::{history, tools};
 
@@ -81,8 +83,15 @@ fn schema(database: String, mut own: Vec<&File>, loose: &[&File]) -> Schema {
             .cmp(&is_end(b))
             .then_with(|| run_order(&a.0, &b.0))
     });
-    // Two orders that differ leave open what ran last.
-    let sure = if own == by_text { Sure::Yes } else { Sure::No };
+    // Two orders that differ leave open what ran last: a tool may sort `10_` before `2_`.
+    let mut by_number = own.clone();
+    by_number.sort_by(|a, b| {
+        is_end(a)
+            .cmp(&is_end(b))
+            .then_with(|| number_order(&a.0, &b.0))
+    });
+    let is_clear = own == by_text && own == by_number;
+    let sure = if is_clear { Sure::Yes } else { Sure::No };
     let mut state = State::default();
     state.order_is_clear = sure == Sure::Yes;
     if let Some(first) = own.first().filter(|f| f.0.contains("supabase/")) {
@@ -212,6 +221,8 @@ impl One<'_> {
             }
             Change::Extension(name) => extension(state, &name, place.clone()),
             Change::SearchPath(name) => *schema = name,
+            Change::FillsRows { table, function } => state.fills_rows(table, function),
+            Change::TypeWithDefault(name) => state.type_with_default(name),
             Change::Runs(names) => self.runs(state, &names),
             Change::RunsOnEach(name) => self.runs(state, &[name]),
             Change::Block => self.block(state, schema),

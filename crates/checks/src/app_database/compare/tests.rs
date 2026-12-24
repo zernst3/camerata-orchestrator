@@ -5,7 +5,10 @@ use crate::app_database::{read, readers, Reader};
 
 mod another_client;
 mod correct_apps;
+mod joins;
+mod new_rows;
 mod nothing_silent;
+mod own_project;
 mod rows;
 
 const CLIENT: &str = "import { createClient } from '@supabase/supabase-js';
@@ -42,7 +45,7 @@ fn said(one: &Difference) -> String {
         What::Column => "column",
         What::Function => "function",
         What::Argument => "argument",
-        What::ArgumentLeftOut => "left out",
+        What::ArgumentLeftOut | What::ColumnLeftOut => "left out",
     };
     let why = match &one.why {
         Why::NeverMade => "never made".to_string(),

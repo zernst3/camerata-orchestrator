@@ -70,7 +70,13 @@ fn the_twin_is_silent() {
         (found.queries, found.compared, found.not_compared.len()),
         (68, 65, 3)
     );
-    assert_eq!(repo.queries_not_read, []);
+    // The sales report sends SQL through a pool of its own, and that is said.
+    let not_read = repo.queries_not_read.iter();
+    let said = not_read.map(|n| (&*n.place.path, &*n.reason));
+    assert_eq!(
+        said.collect::<Vec<_>>(),
+        [("lib/db.ts", "queries through `pg` are not read")]
+    );
     assert_eq!(found.tables.made_by_none, []);
 }
 

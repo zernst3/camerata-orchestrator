@@ -207,10 +207,14 @@ impl<'a> Pass<'a> {
                 table: Shown::Shown(table),
                 reads,
                 writes,
+                adds_rows,
                 related,
             } => {
                 let seen = self.table(database, table);
                 self.columns(&seen, table, [reads, writes]);
+                if *adds_rows && writes.all {
+                    self.new_rows(database, table, &writes.names);
+                }
                 self.related(database, &seen, table, related);
             }
             Asks::Function {
@@ -274,6 +278,32 @@ impl<'a> Pass<'a> {
         }
     }
 
+    /// A new row that leaves out a column it needs is refused.
+    fn new_rows(&mut self, database: Option<&str>, table: &Name, given: &[String]) {
+        let given: BTreeSet<String> = given.iter().cloned().collect();
+        for needed in self.look.needed(database, table, &given) {
+            // It is given under an old or a wrong name, and that is said already.
+            let is_meant = |name: &&String| {
+                let old = self.look.renamed_to(database, table, name);
+                old.as_deref() == Some(needed.name)
+                    || look::in_another_spelling(needed.name, [name.as_str()]).is_some()
+            };
+            if given.iter().any(|name| is_meant(&name)) {
+                continue;
+            }
+            if let Some(why) = needed.open {
+                self.leave_open(Some(format!("{table}.{}", needed.name)), &why);
+                continue;
+            }
+            let gone = look::Gone {
+                why: Why::Needed,
+                at: Some(needed.at),
+                other_spelling: None,
+            };
+            self.missing(What::ColumnLeftOut, table, Some(needed.name), gone);
+        }
+    }
+
     /// The tables a query reaches through `table`.
     fn related(
         &mut self,
@@ -290,7 +320,15 @@ impl<'a> Pass<'a> {
                     continue;
                 }
             };
+            let is_key = to.name != one.name;
+            let way = self
+                .look
+                .no_way(database, (table, &to), one.through.as_deref(), is_key);
+            let is_there = |s: &Seen<'_>| matches!(s, Seen::Found { .. });
             let found = self.table(database, &to);
+            if let Some(why) = way.filter(|_| is_there(seen) && is_there(&found)) {
+                self.leave_open(Some(format!("{table}.{}", one.name)), &why);
+            }
             self.columns(
                 &found,
                 &to,
@@ -378,7 +416,7 @@ impl<'a> Pass<'a> {
             return;
         };
         let in_types = self.look.in_types(self.repo, of, name);
-        if in_types == Some(true) && what != What::ArgumentLeftOut {
+        if in_types == Some(true) && !matches!(what, What::ArgumentLeftOut | What::ColumnLeftOut) {
             self.whole = false;
             self.in_types_only.insert(InTypesOnly {
                 repo: self.repo.to_string(),

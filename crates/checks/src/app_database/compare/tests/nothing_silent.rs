@@ -63,6 +63,45 @@ fn every_query_is_compared_or_said() {
         &[],
         1,
     );
+    say(
+        "the address without a slash before it",
+        "fetch(new URL('rest/v1/nowhere', base));",
+        &[],
+        1,
+    );
+    say(
+        "GraphQL over the same database",
+        "fetch(`${base}/graphql/v1`, { body: '{ nowhereCollection { edges } }' });",
+        &[],
+        1,
+    );
+    say(
+        "a client that goes into a package",
+        "import { dataProvider } from '@refinedev/supabase'; export const p = dataProvider(supabase);",
+        &[],
+        1,
+    );
+    say(
+        "a client in the options of a package",
+        "import { Store } from '@langchain/community/stores'; new Store(model, { client: supabase, tableName: 'nowhere' });",
+        &[],
+        1,
+    );
+    say(
+        "SQL through another package",
+        "import postgres from 'postgres'; const sql = postgres(url); await sql`select colour from orders`;",
+        &[],
+        1,
+    );
+    say(
+        "SQL in an edge function",
+        "",
+        &[(
+            "supabase/functions/a/index.ts",
+            "import { Pool } from 'https://deno.land/x/postgres@v0.17.0/mod.ts';\nnew Pool(url, 1);",
+        )],
+        1,
+    );
     say("a Python file with the client of Supabase", "",
         &[("api/main.py", "from supabase import create_client\nsupabase = create_client(url, key)\nsupabase.table('nowhere').select('colour').execute()\n")], 1);
     say("a client from a script of the page", "",
@@ -202,4 +241,14 @@ fn odd_input_never_crashes() {
     ] {
         let _ = read(&[(path.to_string(), text)], &readers());
     }
+}
+
+#[test]
+fn a_package_that_only_keeps_the_client_is_not_said() {
+    let code = "import { createContext, useState } from 'react';
+        export const Context = createContext(supabase); useState({ supabase });
+        supabase.from('orders').select('id');";
+    let (repo, done) = read_with(code, &[]);
+    assert!(repo.queries_not_read.is_empty(), "{repo:?}");
+    assert_eq!((done.queries, done.compared), (1, 1));
 }

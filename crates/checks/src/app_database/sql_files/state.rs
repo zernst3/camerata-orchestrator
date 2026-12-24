@@ -1,11 +1,12 @@
 //! The tables, views and functions of one database while its files are read in order.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use camerata_api_types::app_database::{
     Column, ForeignKey, Function, Hides, Name, NotRead, Place, Removed, Schema, Table, View,
 };
 
+use super::super::words;
 use super::statement::{NewColumn, NewFunction, NewKey, Part};
 
 /// A function, with the types that tell it from the others of its name and what it does.
@@ -39,6 +40,9 @@ pub(super) struct State {
     /// What a statement takes away that nothing shows to have run last.
     may_be_gone: Vec<Removed>,
     not_read: Vec<NotRead>,
+    /// Tables, each with a function that runs before a new row of it is written.
+    fills_rows: Vec<(Name, Name)>,
+    types_with_default: BTreeSet<String>,
     /// Whether the files run in the order they are read.
     pub(super) order_is_clear: bool,
 }
@@ -47,7 +51,8 @@ pub(super) struct State {
 pub(super) type LineOf<'a> = dyn FnMut(&str) -> Place + 'a;
 
 impl State {
-    pub(super) fn into_schema(self, database: String) -> Schema {
+    pub(super) fn into_schema(mut self, database: String) -> Schema {
+        self.fill_rows();
         Schema {
             database,
             tables: self.tables.into_values().collect(),
@@ -56,6 +61,40 @@ impl State {
             removed: self.removed,
             may_be_gone: self.may_be_gone,
             not_read: self.not_read,
+        }
+    }
+
+    pub(super) fn fills_rows(&mut self, table: Name, function: Name) {
+        self.fills_rows.push((table, function));
+    }
+
+    pub(super) fn type_with_default(&mut self, name: String) {
+        self.types_with_default.insert(name);
+    }
+
+    /// A column that a function before the write may fill needs no value from the app.
+    fn fill_rows(&mut self) {
+        for (table, function) in &self.fills_rows {
+            let Some(table) = self.tables.get_mut(table) else {
+                continue;
+            };
+            let made = self
+                .functions
+                .iter()
+                .filter(|m| m.function.name == *function);
+            let texts: Vec<String> = made.map(|m| m.text.to_lowercase()).collect();
+            // A function that no file makes, or one that writes the row as a whole.
+            let any = texts.is_empty()
+                || texts.iter().any(|t| {
+                    let bare: String = t.split_whitespace().collect();
+                    ["new:=", "new=", "_record(", "hstore", "intonew;"]
+                        .iter()
+                        .any(|w| bare.contains(w))
+                });
+            for column in &mut table.columns {
+                let name = column.name.to_lowercase();
+                column.default |= any || texts.iter().any(|t| words(t).contains(&name));
+            }
         }
     }
 
@@ -128,10 +167,17 @@ impl State {
                     self.rename_column(name, &from, to, place, sure, line_of);
                 }
                 Part::Default { column, there } => {
-                    self.on_column(name, &column, |c| c.default = there);
+                    // What may not have run makes no column a needed one.
+                    let is_sure = sure == Sure::Yes;
+                    self.on_column(name, &column, |c| {
+                        c.default = there || (c.default && !is_sure)
+                    });
                 }
                 Part::Required { column, there } => {
-                    self.on_column(name, &column, |c| c.required = there);
+                    let is_sure = sure == Sure::Yes;
+                    self.on_column(name, &column, |c| {
+                        c.required = there && (c.required || is_sure)
+                    });
                 }
                 Part::Unique(columns) => {
                     if let [only] = columns.as_slice() {
@@ -190,13 +236,19 @@ impl State {
         }
         let at = line_of(&new.name);
         self.is_back(table, Some(&new.name), &at);
+        let of_type = new.of_type.as_ref();
+        let default = new.default || of_type.is_some_and(|t| self.types_with_default.contains(t));
         let columns = &mut self.table(table, place).columns;
-        if columns.iter().all(|c| c.name != new.name) {
+        if let Some(known) = columns.iter_mut().find(|c| c.name == new.name) {
+            // Either of the two may be the one that ran.
+            known.required &= new.required;
+            known.default |= default;
+        } else {
             columns.push(Column {
                 name: new.name,
                 place: at,
                 required: new.required,
-                default: new.default,
+                default,
                 unique: new.unique,
             });
         }
@@ -412,6 +464,9 @@ impl State {
             self.table(to, place);
             return;
         }
+        let filled = self.fills_rows.iter().filter(|(table, _)| table == from);
+        let filled: Vec<(Name, Name)> = filled.map(|(_, f)| (to.clone(), f.clone())).collect();
+        self.fills_rows.extend(filled);
         if sure == Sure::Yes {
             self.tables.remove(from);
             self.views.remove(from);

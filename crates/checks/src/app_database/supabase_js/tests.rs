@@ -35,6 +35,7 @@ fn said(query: &Query) -> String {
             reads,
             writes,
             related,
+            ..
         } => {
             let mut parts = vec![shown(table)];
             for (what, fields) in [("reads", reads), ("writes", writes)] {

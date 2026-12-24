@@ -1,5 +1,8 @@
 //! Looking a name up in the schemas of all repositories.
 
+mod new_rows;
+mod ways;
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use camerata_api_types::app_database::{
@@ -16,6 +19,7 @@ pub(super) struct Look<'a> {
     schemas: Vec<Of<'a>>,
     /// The names in the generated types of each repository that has such types.
     types: BTreeMap<&'a str, BTreeSet<&'a LiveName>>,
+    may_be_left_out: BTreeSet<&'a LiveName>,
 }
 
 /// Where a name stood, and why it is not there.
@@ -89,6 +93,7 @@ impl<'a> Look<'a> {
         Look {
             schemas: repos.iter().flat_map(of).collect(),
             types: types.collect(),
+            may_be_left_out: repos.values().flat_map(|r| &r.may_be_left_out).collect(),
         }
     }
 
@@ -134,6 +139,19 @@ impl<'a> Look<'a> {
             at: Some((repo, &removed.place)),
             other_spelling: None,
         })
+    }
+
+    /// The name that a column of the table has now.
+    pub(super) fn renamed_to(
+        &self,
+        database: Option<&str>,
+        of: &Name,
+        column: &str,
+    ) -> Option<String> {
+        match self.removed(database, of, Some(column))?.why {
+            Why::RenamedTo(to) => Some(to),
+            _ => None,
+        }
     }
 
     /// Whether any file makes something in this schema of the database.

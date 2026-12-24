@@ -106,7 +106,7 @@ fn trace<'s>(program: &Program<'s>, at: At, left: usize) -> Option<Client> {
             let maker = here(tree.child(node, "constructor")?);
             is_maker(&program.value(maker)).then(|| made_with(program, module, here(node)))
         }
-        "identifier" => named(program, here(node), left),
+        "identifier" | "shorthand_property_identifier" => named(program, here(node), left),
         "member_expression" => member(program, here(node), left),
         "ternary_expression" => either(&["consequence", "alternative"]),
         "binary_expression" => either(&["left", "right"]),

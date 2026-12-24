@@ -63,12 +63,13 @@ impl Reader for SupabaseJs {
         let (program, unread) = Program::read(files, |path| !skipped(path));
         let signs = Signs::read(&program, files);
         if signs.any {
+            other_places::other_packages(&program, &mut found);
             for (path, reason) in unread {
                 found.queries_not_read.push(whole_file(&path, reason));
             }
             other_places::by_text(files, &mut found);
         }
-        let addresses = Addresses::read(&program);
+        let addresses = Addresses::read(&program, files);
         for (file, module) in program.files() {
             let asks = Asking {
                 program: &program,
@@ -116,6 +117,7 @@ impl<'s> Asking<'_, 's> {
     }
 
     fn read(&self, found: &mut RepoDatabase) {
+        self.given_away(found);
         for method in ["from", "rpc"] {
             for member in self.module.members_called(method) {
                 self.member(method, *member, found);
@@ -126,6 +128,22 @@ impl<'s> Asking<'_, 's> {
                         .queries_not_read
                         .push(self.not_read(at.node, reasons::TAKEN_OUT));
                 }
+            }
+        }
+    }
+
+    /// A client that goes into a package: what that asks the database for is in no file here.
+    fn given_away(&self, found: &mut RepoDatabase) {
+        for call in &self.module.calls {
+            let Some(to) = other_places::package_called(self.program, self.here(*call)) else {
+                continue;
+            };
+            let arguments = self.module.arguments(*call).into_iter();
+            let mut parts = arguments.flat_map(|a| other_places::own_values(self.module, a));
+            if parts.any(|part| self.client(part).is_some()) {
+                let reason =
+                    format!("its client goes into `{to}`, and what that asks for is not read");
+                found.queries_not_read.push(self.not_read(*call, &reason));
             }
         }
     }
@@ -179,6 +197,7 @@ impl<'s> Asking<'_, 's> {
                     table,
                     reads: nothing.clone(),
                     writes: nothing,
+                    adds_rows: false,
                     related: Vec::new(),
                 }
             } else {
@@ -325,12 +344,14 @@ impl<'s> Asking<'_, 's> {
             reading = Reading::default();
         }
         let all_columns = reading.asks_for_every();
+        let adds_rows = reading.makes_rows();
         let (reads, writes, related) = reading.into_parts();
         Read {
             asks: Asks::Table {
                 table,
                 reads,
                 writes,
+                adds_rows,
                 related,
             },
             all_columns,
@@ -348,6 +369,9 @@ impl<'s> Asking<'_, 's> {
                 let row = rows::names(self.program, at);
                 varies = row.varies;
                 reading.write(row.names, row.all);
+                if link.method != "update" {
+                    reading.adds_rows();
+                }
                 let options = link.arguments.get(1).copied();
                 match options.map(|at| self.option(at, "onConflict")) {
                     None | Some(Found::No) => {}

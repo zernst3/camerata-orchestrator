@@ -14,7 +14,7 @@ use regex::Regex;
 use super::super::address::{self, normal};
 use super::super::fit::says_nothing;
 use super::names::parts_of;
-use super::words_of;
+use super::{imports, words_of};
 
 /// How many names may stand between a call and its address (`url`, then `ORDERS`).
 const HOPS: usize = 3;
@@ -35,6 +35,7 @@ struct Facts<'a> {
     in_path: HashSet<&'a str>,
     names: OnceCell<Names<'a>>,
     spelled: OnceCell<Arc<HashSet<String>>>,
+    imports: OnceCell<Vec<&'a str>>,
 }
 
 /// The words each name of a file is set to.
@@ -56,6 +57,7 @@ impl<'a> File<'a> {
             in_path: words_of(self.path).collect(),
             names: OnceCell::new(),
             spelled: OnceCell::new(),
+            imports: OnceCell::new(),
         })
     }
 
@@ -80,6 +82,14 @@ impl<'a> File<'a> {
 
     pub fn path_words(&self) -> &HashSet<&'a str> {
         &self.facts().in_path
+    }
+
+    /// The files it names by their path, as it writes them.
+    pub fn imports(&self) -> &[&'a str] {
+        let facts = self.facts();
+        facts
+            .imports
+            .get_or_init(|| imports::named(self.path, self.text))
     }
 
     fn names(&self) -> &Names<'a> {
