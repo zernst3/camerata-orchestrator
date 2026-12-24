@@ -97,6 +97,14 @@ pub(super) async fn fetch_active_project() -> Option<ProjectView> {
     read_active_project().await.flatten()
 }
 
+/// The id of the open project, blank when none is open or the server does not say.
+pub(super) async fn open_project_id() -> String {
+    fetch_active_project()
+        .await
+        .map(|p| p.id)
+        .unwrap_or_default()
+}
+
 /// The open project, `Some(None)` when none is open and `None` when the server did not say.
 pub(super) async fn read_active_project() -> Option<Option<ProjectView>> {
     bff_get_json("/api/projects/active").await

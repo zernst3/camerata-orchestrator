@@ -77,6 +77,13 @@ pub const RULED_OUT_SHEET: &str = "Ruled out";
 /// The code of the server's refusal of an onboarding draft whose project it does not have open.
 pub const DRAFT_OF_ANOTHER_PROJECT: &str = "draft_of_another_project";
 
+/// The header with the id of a data folder: the server's own on every answer, and on a request the
+/// one it is for.
+pub const DATA_FOLDER_HEADER: &str = "x-camerata-data-folder";
+
+/// The code of the server's refusal of a request that is for another data folder.
+pub const OTHER_DATA_FOLDER: &str = "other_data_folder";
+
 pub mod audit;
 pub mod claude_cli;
 pub mod cost_checkpoint;

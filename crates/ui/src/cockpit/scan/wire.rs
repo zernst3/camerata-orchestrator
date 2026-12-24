@@ -778,6 +778,7 @@ pub(in crate::cockpit) async fn fetch_rulings(
 /// one rule. `Err` carries the server's reason for a refusal, or why it could not be
 /// reached.
 pub(in crate::cockpit) async fn post_ruling(
+    folder: &AppFolder,
     project_id: &str,
     repo: &str,
     rule_id: &str,
@@ -787,15 +788,10 @@ pub(in crate::cockpit) async fn post_ruling(
     use camerata_api_types::decisions::{PostStandardReq, StandardChoice};
     let base = crate::bff_base();
     let client = reqwest::Client::new();
-    let resp = match action {
-        RulingAction::Withdraw(id) => {
-            client
-                .post(format!(
-                    "{base}/api/projects/{project_id}/standards/{id}/revoke"
-                ))
-                .send()
-                .await
-        }
+    let request = match action {
+        RulingAction::Withdraw(id) => client.post(format!(
+            "{base}/api/projects/{project_id}/standards/{id}/revoke"
+        )),
         other => {
             let choice = match other {
                 RulingAction::Accept(option_id) => StandardChoice::Accept {
@@ -811,11 +807,11 @@ pub(in crate::cockpit) async fn post_ruling(
                     choice,
                     reason: String::new(),
                 })
-                .send()
-                .await
         }
-    }
-    .map_err(|e| format!("The ruling could not be saved: {e}"))?;
+    };
+    let resp = sent(folder, request)
+        .await
+        .map_err(|e| format!("The ruling could not be saved: {e}"))?;
     if resp.status().is_success() {
         Ok(())
     } else {
@@ -966,8 +962,29 @@ pub(in crate::cockpit) async fn load_onboarding_draft(
 /// Why nothing is sent while [`Line::holds`](crate::server_line::Line::holds).
 const NOT_KNOWN: &str = "the app has no server yet that it knows to be its own";
 
+/// Send `request`, which changes or reads what belongs to `folder`. Nothing goes to a server that is
+/// not known to be this app's: it may be one of another build on the same address, or one the app
+/// has just started. `Err` says why no server took it.
+async fn sent(
+    folder: &AppFolder,
+    request: reqwest::RequestBuilder,
+) -> Result<reqwest::Response, String> {
+    if crate::server_line::LINE.holds() {
+        return Err(format!("{NOT_KNOWN}."));
+    }
+    let answer = async {
+        folder.learn(&crate::bff_base()).await?;
+        folder.named(request).send().await
+    };
+    answer.await.map_err(|e| {
+        crate::server_line::LINE.lost_a_request();
+        format!("the server could not be reached ({e}).")
+    })
+}
+
 /// The decision store over HTTP: the one place the UI talks to the decision routes.
 pub(super) struct HttpDecisions {
+    pub(super) folder: AppFolder,
     pub(super) project_id: String,
 }
 
@@ -980,20 +997,12 @@ impl HttpDecisions {
             .unwrap_or_default()
     }
 
-    /// Send `request`. Nothing goes to a server that is not known to be this app's: it may be one of
-    /// another build on the same address, or one the app has just started.
     async fn sent(
+        &self,
         request: reqwest::RequestBuilder,
     ) -> Result<reqwest::Response, camerata_ui_core::decision_sync::OpError> {
-        use camerata_ui_core::decision_sync::OpError;
-        if crate::server_line::LINE.holds() {
-            return Err(OpError::Unreachable(NOT_KNOWN.to_string()));
-        }
-        let answer = request.send().await;
-        answer.map_err(|e| {
-            crate::server_line::LINE.lost_a_request();
-            OpError::Unreachable(e.to_string())
-        })
+        let answer = sent(&self.folder, request).await;
+        answer.map_err(camerata_ui_core::decision_sync::OpError::Unreachable)
     }
 
     fn url(&self, tail: &str) -> String {
@@ -1025,6 +1034,10 @@ pub(super) async fn refusal_of(
     {
         return OpError::Changed;
     }
+    // Not this app's server: the decision waits for its own.
+    if let Some(e) = body.as_ref().filter(|e| e.code == OTHER_DATA_FOLDER) {
+        return OpError::Unreachable(e.message.clone());
+    }
     if status == reqwest::StatusCode::CONFLICT && body.as_ref().is_some_and(|e| e.code == "no_rows")
     {
         return OpError::NoRows(body.map(|e| e.message).unwrap_or_default());
@@ -1040,7 +1053,7 @@ pub(super) async fn refusal_of(
 
 impl camerata_ui_core::decision_sync::DecisionTransport for HttpDecisions {
     async fn fetch(&self) -> Option<camerata_api_types::decisions::DecisionsResp> {
-        let resp = Self::sent(Self::client().get(self.url(""))).await.ok()?;
+        let resp = self.sent(Self::client().get(self.url(""))).await.ok()?;
         if !resp.status().is_success() {
             return None;
         }
@@ -1051,7 +1064,9 @@ impl camerata_ui_core::decision_sync::DecisionTransport for HttpDecisions {
         &self,
         req: &camerata_api_types::decisions::MigrateDraftReq,
     ) -> Result<(), camerata_ui_core::decision_sync::OpError> {
-        let resp = Self::sent(Self::client().post(self.url("")).json(req)).await?;
+        let resp = self
+            .sent(Self::client().post(self.url("")).json(req))
+            .await?;
         if resp.status().is_success() {
             Ok(())
         } else {
@@ -1065,7 +1080,9 @@ impl camerata_ui_core::decision_sync::DecisionTransport for HttpDecisions {
     ) -> Result<camerata_ui_core::decision_sync::Stored, camerata_ui_core::decision_sync::OpError>
     {
         use camerata_ui_core::decision_sync::OpError;
-        let resp = Self::sent(Self::client().post(self.url("")).json(req)).await?;
+        let resp = self
+            .sent(Self::client().post(self.url("")).json(req))
+            .await?;
         if !resp.status().is_success() {
             return Err(refusal_of(resp).await);
         }
@@ -1085,7 +1102,7 @@ impl camerata_ui_core::decision_sync::DecisionTransport for HttpDecisions {
         decision_id: &str,
     ) -> Result<(), camerata_ui_core::decision_sync::OpError> {
         let revoke = self.url(&format!("/{decision_id}/revoke"));
-        let resp = Self::sent(Self::client().post(revoke)).await?;
+        let resp = self.sent(Self::client().post(revoke)).await?;
         if resp.status().is_success() {
             Ok(())
         } else {
@@ -1165,24 +1182,18 @@ impl camerata_ui_core::decision_sync::DecisionTransport for NoProject {
 /// the limit, #1579), else the status, else why the server could not be reached. The screen
 /// shows it; a failed save is never dropped silently.
 ///
-/// It names the project it belongs to: a server that has another one open does not take it.
+/// It names the data folder and the project it belongs to: a server that runs on another folder or
+/// has another project open does not take it.
 pub(in crate::cockpit) async fn save_onboarding_draft(
+    folder: &AppFolder,
     project_id: &str,
     draft: &OnboardingDraft,
 ) -> Result<(), DraftNotSaved> {
-    if crate::server_line::LINE.holds() {
-        return Err(DraftNotSaved::Waits(format!("{NOT_KNOWN}.")));
-    }
-    let resp = reqwest::Client::new()
+    let request = reqwest::Client::new()
         .post(format!("{}/api/onboard/draft", crate::bff_base()))
         .query(&[("project_id", project_id)])
-        .json(draft)
-        .send()
-        .await
-        .map_err(|e| {
-            crate::server_line::LINE.lost_a_request();
-            DraftNotSaved::Waits(format!("the server could not be reached ({e})."))
-        })?;
+        .json(draft);
+    let resp = sent(folder, request).await.map_err(DraftNotSaved::Waits)?;
     let status = resp.status();
     let answer = resp.json::<serde_json::Value>().await.ok();
     let message = answer
@@ -1200,7 +1211,10 @@ pub(in crate::cockpit) async fn save_onboarding_draft(
     }
     let why = message.unwrap_or_else(|| format!("the server answered {status}."));
     let code = answer.as_ref().and_then(|a| a["code"].as_str());
-    if code == Some(camerata_api_types::DRAFT_OF_ANOTHER_PROJECT) {
+    if matches!(
+        code,
+        Some(camerata_api_types::DRAFT_OF_ANOTHER_PROJECT | OTHER_DATA_FOLDER)
+    ) {
         return Err(DraftNotSaved::Waits(why));
     }
     Err(DraftNotSaved::Refused(why))
@@ -1224,6 +1238,7 @@ pub(in crate::cockpit) enum DraftNotSaved {
 /// auto-saved.
 pub(in crate::cockpit) async fn save_onboarding_draft_ordered(
     queue: &DraftSaves,
+    folder: &AppFolder,
     project_id: impl AsyncFn() -> String,
     draft: OnboardingDraft,
     mut after_each: impl FnMut(Result<(), String>),
@@ -1231,7 +1246,7 @@ pub(in crate::cockpit) async fn save_onboarding_draft_ordered(
     let first = queue.borrow_mut().submit(draft);
     let Some(mut next) = first else { return };
     loop {
-        let outcome = save_onboarding_draft(&project_id().await, &next).await;
+        let outcome = save_onboarding_draft(folder, &project_id().await, &next).await;
         let again = matches!(outcome, Err(DraftNotSaved::Waits(_)));
         after_each(outcome.map_err(|why| match why {
             DraftNotSaved::Waits(why) | DraftNotSaved::Refused(why) => why,
@@ -1279,15 +1294,26 @@ pub(in crate::cockpit) const WAITS_FOR_THE_DRAFT: &str =
      Keep this window open.";
 
 /// Drop the saved draft (a fresh scan starts a new session; clearing avoids re-seeding the
-/// previous run's audit/dispositions onto it).
-pub(in crate::cockpit) async fn clear_onboarding_draft() {
-    if crate::server_line::LINE.holds() {
-        return;
-    }
-    let _ = reqwest::Client::new()
+/// previous run's audit/dispositions onto it). `Err` is the sentence for the screen: the server is
+/// gone, or is not the one that has this draft, and nothing was cleared.
+pub(in crate::cockpit) async fn clear_onboarding_draft(
+    folder: &AppFolder,
+    project_id: &str,
+) -> Result<(), String> {
+    let request = reqwest::Client::new()
         .post(format!("{}/api/onboard/draft/clear", crate::bff_base()))
-        .send()
-        .await;
+        .query(&[("project_id", project_id)]);
+    let refused = match sent(folder, request).await {
+        Ok(resp) if resp.status().is_success() => return Ok(()),
+        Ok(resp) => {
+            let status = resp.status();
+            let answer: serde_json::Value = resp.json().await.unwrap_or_default();
+            let why = answer["message"].as_str().map(str::to_string);
+            why.unwrap_or_else(|| format!("the server answered {status}."))
+        }
+        Err(why) => why,
+    };
+    Err(format!("The saved draft was not cleared: {refused}"))
 }
 
 /// Finish onboarding for the active project: marks its repos onboarded and clears the

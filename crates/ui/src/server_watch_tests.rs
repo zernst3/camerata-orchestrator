@@ -7,9 +7,11 @@ use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 
 use camerata_test_env::{EnvGuard, NO_KEYCHAIN_ENV, OFFLINE_ENV, TEST_SPAWN_ENV};
+use camerata_ui::app_folder::AppFolder;
 use serial_test::serial;
 
 use super::*;
+use crate::cockpit::scan::draft_save_error_tests::{clear_the_draft, save_until_taken};
 use crate::server_line::LINE;
 use crate::server_process::ExpectedServer;
 
@@ -154,6 +156,29 @@ impl Place {
         .to_vec()
     }
 
+    /// The same address with another folder.
+    fn elsewhere(&self, folder: &std::path::Path) -> Self {
+        Self {
+            dir: folder.canonicalize().unwrap(),
+            addr: self.addr.clone(),
+        }
+    }
+
+    /// Start its server by hand and wait until it answers.
+    async fn start(&self) -> ByHand {
+        let cfg = self.launch();
+        let mut command = Command::new(&cfg.bin);
+        command.args(&cfg.args).envs(cfg.extra_env.clone());
+        command.env(crate::server_process::SERVER_ADDR_ENV, &cfg.addr);
+        let server = ByHand(command.spawn().unwrap());
+        let since = Instant::now();
+        while !self.answers().await {
+            assert!(since.elapsed() < Duration::from_secs(30), "never up");
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        server
+    }
+
     fn launch(&self) -> ServerLaunchConfig {
         let folder = |name: &str| Some(format!("{}/{name}/camerata", self.dir.display()));
         // `server_program` put one there when the test is about what the app stops.
@@ -194,6 +219,14 @@ struct ByHand(Child);
 impl ByHand {
     fn is_there(&mut self) -> bool {
         self.0.try_wait().unwrap().is_none()
+    }
+}
+
+impl ByHand {
+    /// End it as a person does.
+    fn stop(&mut self) {
+        signal("-TERM", self.0.id());
+        self.0.wait().unwrap();
     }
 }
 
@@ -776,6 +809,52 @@ async fn open_a_project(base: &str) -> String {
     id
 }
 
+/// The same with nothing held: nobody has noticed yet that the server is another one. Both folders
+/// have a `proj-1`, open in both, with a draft. Each keeps its own.
+#[tokio::test(flavor = "multi_thread")]
+#[serial(process_env)]
+async fn a_draft_of_one_folder_never_lands_in_the_same_project_of_another() {
+    let scene = Scene::new();
+    let base = scene.place.launch().base_url();
+    let _bff = EnvGuard::set("CAMERATA_BFF_URL", &base);
+    let draft = format!("{base}/api/onboard/draft");
+    let folder = tempfile::tempdir().unwrap();
+    let other = scene.place.elsewhere(folder.path());
+
+    let mut theirs = other.start().await;
+    assert_eq!(open_a_project(&base).await, "proj-1");
+    let body = serde_json::json!({ "viewed_repo": "theirs" });
+    ask(format!("{draft}?project_id=proj-1"), Some(body)).await;
+    theirs.stop();
+
+    let mut ours = scene.place.start().await;
+    assert_eq!(open_a_project(&base).await, "proj-1");
+    let window = AppFolder::default();
+    window.learn(&base).await.unwrap();
+    let first = save_until_taken(&window, "proj-1", "ours").await;
+    assert_eq!(first, [Ok(())]);
+    ours.stop();
+
+    let mut theirs = other.start().await;
+    assert!(!LINE.holds());
+    let saves = save_until_taken(&window, "proj-1", "ours again");
+    let (heard, mut ours) = tokio::join!(saves, async {
+        a_while().await;
+        let cleared = clear_the_draft(&window, "proj-1").await;
+        assert!(cleared.unwrap_err().contains("another data folder"));
+        assert_eq!(ask(draft.clone(), None).await["viewed_repo"], "theirs");
+        theirs.stop();
+        scene.place.start().await
+    });
+    assert!(heard.len() > 1, "{heard:?}");
+    assert_eq!(heard.last(), Some(&Ok(())), "{heard:?}");
+    assert_eq!(ask(draft.clone(), None).await["viewed_repo"], "ours again");
+    let cleared = clear_the_draft(&window, "proj-1").await;
+    assert_eq!(cleared, Ok(()), "the folder kept its id over a restart");
+    assert!(ask(draft, None).await.is_null());
+    ours.stop();
+}
+
 /// The server was stopped while a draft waits, and a server of the same build on another data folder
 /// comes up on the address. It keeps its own draft, and this one goes to the app's own server.
 #[tokio::test(flavor = "multi_thread")]
@@ -786,31 +865,12 @@ async fn a_waiting_draft_does_not_replace_the_draft_of_another_folder() {
     let _bff = EnvGuard::set("CAMERATA_BFF_URL", &base);
     let draft = format!("{base}/api/onboard/draft");
     let folder = tempfile::tempdir().unwrap();
-    let other = Place {
-        dir: folder.path().canonicalize().unwrap(),
-        addr: scene.place.addr.clone(),
-    };
-    let start_other = || {
-        let cfg = other.launch();
-        let mut command = Command::new(&cfg.bin);
-        command.args(&cfg.args).envs(cfg.extra_env.clone());
-        command.env(crate::server_process::SERVER_ADDR_ENV, &cfg.addr);
-        ByHand(command.spawn().unwrap())
-    };
-    let other_is_up = || async {
-        let since = Instant::now();
-        while !other.answers().await {
-            assert!(since.elapsed() < Duration::from_secs(30), "never up");
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
-    };
-    let mut first = start_other();
-    other_is_up().await;
+    let other = scene.place.elsewhere(folder.path());
+    let mut first = other.start().await;
     let theirs = open_a_project(&base).await;
     let body = serde_json::json!({ "viewed_repo": "theirs" });
     ask(format!("{draft}?project_id={theirs}"), Some(body)).await;
-    signal("-TERM", first.0.id());
-    first.0.wait().unwrap();
+    first.stop();
 
     // Far fewer looks than tries to save, as in the app.
     let look = Duration::from_secs(2);
@@ -824,17 +884,16 @@ async fn a_waiting_draft_does_not_replace_the_draft_of_another_folder() {
     signal("-TERM", scene.place.running()[0]);
     scene.until("the line", || LINE.text() == STOPPED).await;
 
-    let saves = crate::cockpit::scan::draft_save_error_tests::save_until_taken(&ours, "ours");
+    let window = AppFolder::default();
+    let saves = save_until_taken(&window, &ours, "ours");
     let (heard, ()) = tokio::join!(saves, async {
-        let mut second = start_other();
-        other_is_up().await;
+        let mut second = other.start().await;
         scene
             .until("the line", || LINE.text() == OTHER_SERVER)
             .await;
         a_while().await;
         assert_eq!(ask(draft.clone(), None).await["viewed_repo"], "theirs");
-        signal("-TERM", second.0.id());
-        second.0.wait().unwrap();
+        second.stop();
         scene.until("the line", || LINE.text() == STOPPED).await;
         LINE.start.notify_one();
     });

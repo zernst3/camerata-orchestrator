@@ -196,7 +196,9 @@ going on:
 
 **When the server stops while the app is open.** Keep the window open: what you decided and the
 server has not stored is only kept there, and it is sent when a server answers again. While no
-server of this app is there, the screen sends nothing, so nothing lands in another data folder.
+server of this app is there, the screen sends nothing, and **Start over** clears nothing and says so.
+What it sends names its data folder, and a server on another folder refuses it, so nothing lands in
+another data folder.
 **Complete onboarding** and **Accept alternatives** wait for the saved draft and say so after ten
 seconds. The line at the bottom of the window says what happens:
 

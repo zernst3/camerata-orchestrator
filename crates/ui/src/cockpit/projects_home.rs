@@ -346,7 +346,8 @@ pub(super) fn ProjectsHome() -> Element {
     // True when the just-opened project has an in-progress onboarding draft: show the
     // "continue or start over" prompt before entering (the project is already active on
     // the server, so the draft endpoints are scoped to it).
-    let mut resume_prompt = use_signal(|| false);
+    let mut resume_prompt = use_signal(|| Option::<String>::None);
+    let folder = use_app_folder();
     // Distinguish "still fetching" (outer None) from "resolved, no projects"
     // (Some(empty)). Without this the home flashes "No projects yet" for ~2.5s
     // on launch while the resource is pending.
@@ -416,10 +417,11 @@ pub(super) fn ProjectsHome() -> Element {
         }
 
         // Resume-onboarding prompt — shown when an opened project has an in-progress draft.
-        if resume_prompt() {
+        if let Some(project) = resume_prompt() {
             {
                 // A variable, not a literal, so the attribute is set at run time (tests find it).
                 let continue_mark = "continue-onboarding";
+                let start_over_mark = "start-over";
                 rsx! {
             div { class: "rule-modal-overlay",
                 div { class: "rule-modal", onclick: move |e| e.stop_propagation(),
@@ -434,11 +436,16 @@ pub(super) fn ProjectsHome() -> Element {
                         button {
                             // Secondary button sized to match the primary beside it (danger tint).
                             class: "btn-secondary danger",
+                            "data-test": start_over_mark,
                             onclick: move |_| {
+                                let (folder, project) = (folder.clone(), project.clone());
                                 spawn(async move {
                                     // Discard the saved draft, then enter for a fresh onboarding.
-                                    clear_onboarding_draft().await;
-                                    resume_prompt.set(false);
+                                    if let Err(why) = clear_onboarding_draft(&folder, &project).await {
+                                        crate::toast::push_toast(toasts, crate::toast::ToastKind::Error, why);
+                                        return;
+                                    }
+                                    resume_prompt.set(None);
                                     screen.set(CockpitScreen::InProject);
                                 });
                             },
@@ -449,7 +456,7 @@ pub(super) fn ProjectsHome() -> Element {
                             "data-test": continue_mark,
                             onclick: move |_| {
                                 // Keep the draft; OnboardView restores it when opened.
-                                resume_prompt.set(false);
+                                resume_prompt.set(None);
                                 screen.set(CockpitScreen::InProject);
                             },
                             "Continue where you left off"
@@ -586,7 +593,7 @@ pub(super) fn ProjectsHome() -> Element {
                                                             // project), ask before entering instead of silently
                                                             // resuming. Otherwise go straight in.
                                                             match load_onboarding_draft().await {
-                                                                Ok(Some(_)) => resume_prompt.set(true),
+                                                                Ok(Some(_)) => resume_prompt.set(Some(id)),
                                                                 Ok(None) => screen.set(CockpitScreen::InProject),
                                                                 Err(message) => {
                                                                     // A draft that cannot be read is said out

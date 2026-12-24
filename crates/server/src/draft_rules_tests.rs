@@ -152,6 +152,28 @@ async fn a_draft_of_another_project_is_refused_and_replaces_nothing() {
     assert_eq!(rig.state.draft.load(&rig.project), Some(ours));
 }
 
+/// **Start over** on a screen whose project is no longer the open one drops nothing.
+#[tokio::test]
+async fn only_the_named_project_is_started_over() {
+    let rig = rig(&["me/api"]);
+    let ours = json!({ "viewed_repo": "ours" });
+    rig.save_draft(ours.clone()).await;
+    for id in ["nobody-has-this-one", ""] {
+        let uri = format!("/api/onboard/draft/clear?project_id={id}");
+        let (status, answer) = rig.post(&uri, json!({})).await;
+        assert_eq!(status, StatusCode::CONFLICT, "{id}: {answer}");
+        assert_eq!(answer["code"], camerata_api_types::DRAFT_OF_ANOTHER_PROJECT);
+        assert_eq!(rig.state.draft.load(&rig.project), Some(ours.clone()));
+    }
+    let named = format!("/api/onboard/draft/clear?project_id={}", rig.project);
+    for uri in [named.as_str(), "/api/onboard/draft/clear"] {
+        rig.save_draft(ours.clone()).await;
+        let (_, answer) = rig.post(uri, json!({})).await;
+        assert_eq!(answer["ok"], true, "{uri}: {answer}");
+        assert_eq!(rig.state.draft.load(&rig.project), None, "{uri}");
+    }
+}
+
 #[tokio::test]
 async fn complete_keeps_a_saved_rule_the_draft_does_not_know() {
     let rig = rig(&["me/api"]);

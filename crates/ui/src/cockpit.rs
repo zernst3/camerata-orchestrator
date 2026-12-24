@@ -37,6 +37,8 @@ use camerata_api_types::project::ProjectBackend;
 use camerata_api_types::project::StallThresholds as StallThresholdsView;
 use camerata_api_types::project::StepModels as StepModelsView;
 use camerata_api_types::project::{ReviewOnError, ReviewTier, MAX_L3_FIX_ROUNDS};
+use camerata_api_types::OTHER_DATA_FOLDER;
+use camerata_ui::app_folder::AppFolder;
 use camerata_ui_core::backend::ProjectBackendExt;
 
 // Run/event display helpers now live in the framework-agnostic core (RUST-HEADLESS-CORE-1);

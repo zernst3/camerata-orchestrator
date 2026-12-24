@@ -241,16 +241,21 @@ pub(in crate::cockpit) fn OnboardView(connection: Option<ProviderView>) -> Eleme
     // Propose rules, from the button and from Retry: one path. A press that follows a failure is a
     // Retry, so the saved draft (which holds the rules chosen before the failure) is kept; a failure
     // leaves the scan on screen and the draft as they were.
+    let folder = use_app_folder();
     let start_propose = EventHandler::new(move |repos: Vec<String>| {
+        let folder = folder.clone();
         let retry = propose_failure.peek().is_some();
         let mut state = propose_state;
         state.failure.set(None);
         state.partial.set(None);
         scanning.set(true);
         spawn(async move {
+            let project = open_project_id().await;
             let result = super::propose::propose_rules(&repos).await;
             if result.is_ok() && !retry {
-                clear_onboarding_draft().await;
+                if let Err(why) = clear_onboarding_draft(&folder, &project).await {
+                    crate::toast::push_toast(toasts, crate::toast::ToastKind::Error, why);
+                }
             }
             state.show(result, &repos);
             scanning.set(false);

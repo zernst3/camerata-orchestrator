@@ -246,3 +246,85 @@ async fn opening_a_project_whose_draft_cannot_be_read_says_so_and_does_not_prete
         "the operator is told: {messages:?}"
     );
 }
+
+/// **Start over** in the prompt enters the project only when its draft was cleared.
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn start_over_stays_on_the_prompt_until_the_draft_is_cleared() {
+    let server = server_with_draft(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+        "scan": scan_with(&serde_json::json!([])),
+    })))
+    .await;
+    let clear = |status: u16, body: serde_json::Value| {
+        Mock::given(method("POST"))
+            .and(path("/api/onboard/draft/clear"))
+            .and(wiremock::matchers::query_param("project_id", "p-1"))
+            .respond_with(ResponseTemplate::new(status).set_body_json(body))
+    };
+    let refusal = serde_json::json!({ "ok": false, "message": "Another data folder." });
+    let refused = clear(409, refusal).mount_as_scoped(&server).await;
+    let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
+    dioxus::html::set_event_converter(Box::new(dioxus::html::SerializedHtmlEventConverter));
+    let mut vdom = VirtualDom::new(gate);
+    let mut w = Wired::default();
+    open_the_project(&mut vdom, &mut w).await;
+
+    w.click(&vdom, "start-over");
+    pump(&mut vdom, &mut w, 600).await;
+    assert_eq!(
+        toast_messages(),
+        ["The saved draft was not cleared: Another data folder."]
+    );
+    assert!(dioxus_ssr::render(&vdom).contains("Onboarding in progress"));
+
+    drop(refused);
+    clear(200, serde_json::json!({ "ok": true }))
+        .expect(1)
+        .mount(&server)
+        .await;
+    w.click(&vdom, "start-over");
+    pump(&mut vdom, &mut w, 600).await;
+    assert!(!dioxus_ssr::render(&vdom).contains("Onboarding in progress"));
+}
+
+fn window() -> Element {
+    use_context_provider(|| Signal::new(Vec::<crate::toast::Toast>::new()));
+    use_context_provider(|| Signal::new(0_usize) as crate::loading::LoadingCount);
+    rsx! { CockpitShell {} }
+}
+
+/// The window learns its data folder from the server it opens on and keeps it: what it asks for
+/// after another server came up on the address still names the first one's folder.
+#[tokio::test(flavor = "current_thread")]
+#[serial_test::serial(process_env)]
+async fn the_window_keeps_the_data_folder_it_opened_on() {
+    let header = camerata_api_types::DATA_FOLDER_HEADER;
+    let server_of = async |id: &str| {
+        let draft = serde_json::json!({ "scan": scan_with(&serde_json::json!([])) });
+        let server = server_with_draft(ResponseTemplate::new(200).set_body_json(draft)).await;
+        Mock::given(path("/api/health"))
+            .respond_with(ResponseTemplate::new(200).insert_header(header, id))
+            .mount(&server)
+            .await;
+        server
+    };
+    let (ours, theirs) = (server_of("ours").await, server_of("theirs").await);
+    dioxus::html::set_event_converter(Box::new(dioxus::html::SerializedHtmlEventConverter));
+    let mut vdom = VirtualDom::new(window);
+    let mut w = Wired::default();
+    let first = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", ours.uri());
+    w.take(&vdom.rebuild_to_vec());
+    pump(&mut vdom, &mut w, 600).await;
+    drop(first);
+    let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", theirs.uri());
+    w.click(&vdom, "open-project");
+    pump(&mut vdom, &mut w, 600).await;
+    w.click(&vdom, "start-over");
+    pump(&mut vdom, &mut w, 600).await;
+    let asked = theirs.received_requests().await.unwrap();
+    let clear = asked
+        .iter()
+        .find(|r| r.url.path() == "/api/onboard/draft/clear");
+    let named = clear.expect("the request").headers.get(header);
+    assert_eq!(named.expect("a folder"), "ours");
+}

@@ -1260,7 +1260,7 @@ async fn save_onboarding_draft_posts_the_draft_body() {
     .unwrap();
 
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-    super::save_onboarding_draft("p1", &draft)
+    super::save_onboarding_draft(&camerata_ui::app_folder::AppFolder::default(), "p1", &draft)
         .await
         .expect("a 200 with ok: true is a saved draft");
     // .expect(1) on the mock verifies (on server drop) the POST was issued once.
@@ -1288,7 +1288,9 @@ async fn save_onboarding_draft_returns_the_servers_refusal() {
     .unwrap();
 
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-    let refused = super::save_onboarding_draft("p1", &draft).await;
+    let refused =
+        super::save_onboarding_draft(&camerata_ui::app_folder::AppFolder::default(), "p1", &draft)
+            .await;
     assert_eq!(
         refused,
         Err(super::DraftNotSaved::Refused(
@@ -1307,13 +1309,16 @@ async fn clear_onboarding_draft_posts_clear() {
     let server = MockServer::start().await;
     Mock::given(method("POST"))
         .and(path("/api/onboard/draft/clear"))
+        .and(wiremock::matchers::query_param("project_id", "p1"))
         .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({ "ok": true })))
         .expect(1)
         .mount(&server)
         .await;
 
     let _env = camerata_test_env::EnvGuard::set("CAMERATA_BFF_URL", server.uri());
-    super::clear_onboarding_draft().await;
+    let cleared =
+        super::clear_onboarding_draft(&camerata_ui::app_folder::AppFolder::default(), "p1").await;
+    assert_eq!(cleared, Ok(()));
 }
 
 #[tokio::test]

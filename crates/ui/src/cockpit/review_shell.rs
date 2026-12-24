@@ -200,11 +200,13 @@ fn ShellOnInspection(
     opened: Signal<Option<String>>,
     children: Element,
 ) -> Element {
+    let folder = super::scan::use_app_folder();
     let api = use_context_provider(|| {
         ReviewApi::http_for(
             &crate::bff_base(),
             project_id.clone(),
             inspection.as_deref(),
+            folder,
         )
     });
     use_context_provider(|| camerata_ui::review_io::ReviewProject(project_id.clone()));

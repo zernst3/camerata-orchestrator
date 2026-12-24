@@ -183,13 +183,22 @@ When you run `cargo run -p camerata-ui`:
    launch it stays, and `BuildGuard` shows the mismatch screen. `Line::holds` is set
    from the look that finds the server gone, or the first request that does not reach it, until a
    look finds a server of the app's build and folders. While it is set the decision queue and the
-   draft save send nothing. The look is every two seconds, so `POST /api/onboard/draft?project_id=`
-   also names the draft's project, and the server answers 409 `draft_of_another_project` and writes
-   nothing when that is not the open one. The app's own server that is silent is left alone, and the
+   draft save send nothing, and **Start over** clears nothing and says so.
+   **Each write names its data folder.** The look is every two seconds, and project ids count from
+   `proj-1` in every folder, so neither the hold nor the project's id keeps a draft out of another
+   folder. `data_folder_id` keeps a random id in the folder (`folder-id`; a folder without one gets
+   it when the server starts) and puts it on every answer as `x-camerata-data-folder`, never the
+   path. The window learns it once, from the server it opens on (`AppFolder`), and sends it with
+   every draft save, every clearing of the draft and every write of a decision, a ruling or the
+   review. The server answers 409 `other_data_folder` to any request that names another folder,
+   before its handler runs. A request that names none is served, so scripts and the command line are
+   as before. A copy of a data folder has the same id as the original. `POST /api/onboard/draft` and
+   `/api/onboard/draft/clear` also name the project (`?project_id=`), and the server answers 409
+   `draft_of_another_project` and changes nothing when that is not the open one. The app's own server that is silent is left alone, and the
    line says so. Another silent and idle one is stopped only when `server.lock` names its process, an
    app as its starter and this app's build and folders; otherwise the line asks the person to quit
    it. At launch any silent and idle Camerata server is stopped, as above.
-   A draft no server took, or that was refused with that code, is sent again every three seconds, unless a newer one waits
+   A draft no server took, or that was refused with one of those codes, is sent again every three seconds, unless a newer one waits
    (`save_onboarding_draft_ordered`), and a scan's status is asked for until a server answers
    (`poll_job`).
    **Identity before reuse (#566).** `/api/health` reports `commit`, `dirty`,

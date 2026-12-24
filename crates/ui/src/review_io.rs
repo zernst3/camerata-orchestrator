@@ -17,6 +17,7 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
+use crate::app_folder::AppFolder;
 use camerata_api_types::decisions::{
     Decision, DecisionError, DecisionRecorded, DecisionState, NeededMeReq, NewDecisionReq,
     RevokeResp,
@@ -135,14 +136,21 @@ pub struct ReviewApi {
 impl ReviewApi {
     /// The real thing: one [`HttpReviewSource`] for both sides.
     pub fn http(base: &str, project_id: String) -> Self {
-        Self::http_for(base, project_id, None)
+        Self::http_for(base, project_id, None, AppFolder::default())
     }
 
     /// The same, opened on the inspection `inspection` (#790); `None` is the latest. Every read
     /// and every write carries the id, so the server serves that inspection and refuses a write
-    /// to an earlier one.
-    pub fn http_for(base: &str, project_id: String, inspection: Option<&str>) -> Self {
-        let http = Rc::new(HttpReviewSource::new(base, project_id).for_inspection(inspection));
+    /// to an earlier one. Every write names `folder`, the data folder of the window.
+    pub fn http_for(
+        base: &str,
+        project_id: String,
+        inspection: Option<&str>,
+        folder: AppFolder,
+    ) -> Self {
+        let mut http = HttpReviewSource::new(base, project_id).for_inspection(inspection);
+        http.folder = folder;
+        let http = Rc::new(http);
         Self {
             reads: http.clone(),
             writes: http,
@@ -168,6 +176,7 @@ pub struct HttpReviewSource {
     run_id: String,
     /// The inspection opened by its id (#790); `None` is the latest.
     inspection: Option<String>,
+    folder: AppFolder,
     client: reqwest::Client,
 }
 
@@ -180,6 +189,7 @@ impl HttpReviewSource {
             project_id,
             run_id: String::new(),
             inspection: None,
+            folder: AppFolder::default(),
             client: reqwest::Client::new(),
         }
     }
@@ -239,12 +249,16 @@ impl HttpReviewSource {
         path: &str,
         body: &B,
     ) -> Result<T, ReviewSourceError> {
-        let resp = self
+        let request = self
             .client
             .post(self.url(path))
             .query(&self.inspection_query())
-            .json(body)
-            .send()
+            .json(body);
+        let answer = async {
+            self.folder.learn(&self.base).await?;
+            self.folder.named(request).send().await
+        };
+        let resp = answer
             .await
             .map_err(|e| unreachable_error(&self.base, &e))?;
         read_json(resp).await

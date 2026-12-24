@@ -197,6 +197,7 @@ pub(in crate::cockpit) fn RuleOptionsHost(
     });
 
     let pid_for_pick = project_id.clone();
+    let folder = use_app_folder();
     let on_pick = use_callback(move |(rule_id, picked): (String, String)| {
         let Some(entry) = entries
             .peek()
@@ -207,10 +208,10 @@ pub(in crate::cockpit) fn RuleOptionsHost(
             return;
         };
         if let Some(c) = entry.record {
-            let pid = pid_for_pick.clone();
+            let (folder, pid) = (folder.clone(), pid_for_pick.clone());
             spawn(async move {
                 let action = super::queue_table::RulingAction::Accept(picked);
-                match super::wire::post_ruling(&pid, &c.repo, &c.rule_id, &action).await {
+                match super::wire::post_ruling(&folder, &pid, &c.repo, &c.rule_id, &action).await {
                     Ok(_) => {
                         if let Some(mut r) = shell_refresh {
                             r.0 += 1;

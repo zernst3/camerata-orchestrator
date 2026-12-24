@@ -74,6 +74,19 @@ pub fn CockpitShell() -> Element {
             own
         }
     };
+    // The data folder of this window, learned at the start from the server it opens on. It stays the
+    // same while projects are opened and closed.
+    let folder = use_context_provider(AppFolder::default);
+    use_future(move || {
+        let folder = folder.clone();
+        async move {
+            while crate::server_line::LINE.holds()
+                || folder.learn(&crate::bff_base()).await.is_err()
+            {
+                tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+            }
+        }
+    });
     // The inspection walkthrough's state (shared by the switch, the offer, the Help menu and the
     // palette), and its popup host. The host draws nothing while the walkthrough is off.
     crate::features::provide();

@@ -600,6 +600,7 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
     // The project's queue of decisions on their way to the store ([`DecisionDesk`]). It outlives
     // this screen. The draft carries only what the store does not hold yet.
     let desk = use_signal(|| Option::<DecisionDesk>::None);
+    let folder = use_app_folder();
     use_context_provider(|| DeskOnScreen(desk));
     // `None` while the store is still being read: the Queue waits for it.
     let decision_availability =
@@ -646,8 +647,10 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
         let (scan, shown) = (scan.clone(), report.clone());
         let review_restore = review.clone();
         let desks = try_use_context::<DecisionDesks>();
+        let folder = folder.clone();
         let mut desk = desk;
         use_future(move || {
+            let folder = folder.clone();
             let report_repos = report_repos.clone();
             let (scan, shown) = (scan.clone(), shown.clone());
             let review_restore = review_restore.clone();
@@ -724,7 +727,7 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
                 // The decisions live on the server. Read them (migrating an old draft's once),
                 // show them with the draft's not-yet-stored changes over them, and set the
                 // banner if the store cannot be read.
-                let opened = DecisionDesk::open(desks, desk_screen).await;
+                let opened = DecisionDesk::open(desks, &folder, desk_screen).await;
                 desk.set(Some(opened.clone()));
                 opened.read(&draft_queue).await;
                 draft_loaded.set(true);
@@ -835,6 +838,7 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
                     let project_id = async || desk.project_id().await;
                     save_onboarding_draft_ordered(
                         &queue,
+                        &desk.folder,
                         project_id,
                         draft,
                         |outcome| match outcome {
@@ -1059,14 +1063,14 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
                 // The reviewer's ruling on the standard: accept an option, leave it to the
                 // client or withdraw. Saved on the server; the review is read again after.
                 on_ruling: {
-                    let project_id = project_id.clone();
+                    let (folder, project_id) = (folder.clone(), project_id.clone());
                     Some(Callback::new(move |action: super::queue_table::RulingAction| {
                         let Some(req) = hub_open.peek().clone() else {
                             return;
                         };
-                        let project_id = project_id.clone();
+                        let (folder, project_id) = (folder.clone(), project_id.clone());
                         spawn(async move {
-                            match rule_on(&project_id, &req.repo, &req.rule_id, &action, review_refresh).await {
+                            match rule_on(&folder, &project_id, &req.repo, &req.rule_id, &action, review_refresh).await {
                                 Ok(()) => {
                                     hub_open.set(None);
                                 }
@@ -1470,12 +1474,25 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
                 div { class: "onboard-actionbar-spacer" }
                 button {
                     class: "btn-secondary danger",
+                    "data-control": CTRL_START_OVER,
                     onclick: move |_| {
                         if restart_arm() {
+                            let folder = folder.clone();
+                            let desk = desk.peek().clone();
                             spawn(async move {
-                                clear_onboarding_draft().await;
+                                let project = match desk {
+                                    Some(desk) => desk.project_id().await,
+                                    None => open_project_id().await,
+                                };
                                 restart_arm.set(false);
-                                onboard_scan.set(None);
+                                match clear_onboarding_draft(&folder, &project).await {
+                                    Ok(()) => onboard_scan.set(None),
+                                    Err(why) => crate::toast::push_toast(
+                                        toasts,
+                                        crate::toast::ToastKind::Error,
+                                        why,
+                                    ),
+                                }
                             });
                         } else {
                             restart_arm.set(true);
@@ -2339,11 +2356,11 @@ pub(in crate::cockpit) fn ScanResults(report: ScanReportView) -> Element {
                         conventions: convention_records.clone(),
                         rulings_unread,
                         on_ruling: {
-                            let project_id = project_id.clone();
+                            let (folder, project_id) = (folder.clone(), project_id.clone());
                             Callback::new(move |(repo, rule, action): (String, String, super::queue_table::RulingAction)| {
-                                let project_id = project_id.clone();
+                                let (folder, project_id) = (folder.clone(), project_id.clone());
                                 spawn(async move {
-                                    if let Err(msg) = rule_on(&project_id, &repo, &rule, &action, review_refresh).await {
+                                    if let Err(msg) = rule_on(&folder, &project_id, &repo, &rule, &action, review_refresh).await {
                                         crate::toast::push_toast(toasts, crate::toast::ToastKind::Error, msg);
                                     }
                                 });
@@ -2698,13 +2715,14 @@ pub(super) fn QueueIntro() -> Element {
 /// rulings again (the Queue, the tree, the export line and the controls follow it). `Err` is the
 /// server's reason, for a toast.
 async fn rule_on(
+    folder: &AppFolder,
     project_id: &str,
     repo: &str,
     rule_id: &str,
     action: &super::queue_table::RulingAction,
     mut refresh: Signal<u32>,
 ) -> Result<(), String> {
-    super::wire::post_ruling(project_id, repo, rule_id, action).await?;
+    super::wire::post_ruling(folder, project_id, repo, rule_id, action).await?;
     refresh += 1;
     Ok(())
 }
