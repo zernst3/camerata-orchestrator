@@ -160,6 +160,8 @@ When you run `cargo run -p camerata-ui`:
    `<data folder>/server.lock` before it reads or sweeps anything and holds it until the process
    ends (`camerata_api_types::server_lock`). A second server on the folder exits with code 75 and
    has touched nothing. The operating system releases the lock, also after a SIGKILL.
+   The server takes no arguments: with one it exits with code 2 and a line that names it, before it
+   reads or locks anything.
    **An address that is not free.** `make_room` looks before it starts a server. Who listens is
    asked with `lsof` (`port_holder`): only a listener on the very address counts, never a process
    that is connected to it. Another program is named on the screen (`server_line`) and never
