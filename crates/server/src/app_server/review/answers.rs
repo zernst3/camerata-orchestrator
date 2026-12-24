@@ -20,10 +20,54 @@ pub struct Answer {
     #[serde(default)]
     pub severity: Option<String>,
     #[serde(default)]
-    pub covered_by: Option<u32>,
+    pub covered_by: Option<CoveredBy>,
     /// Whether something in between changes how the names are written, when the question asks.
     #[serde(default)]
     pub spelling: Option<SpellingRead>,
+}
+
+/// The reported problem that the reviewer says is this difference, in fields that code can check.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(from = "Covered")]
+pub struct CoveredBy {
+    pub problem: u32,
+    /// The kind of fault the problem reports, as a difference is called.
+    pub kind: String,
+    /// The names it is about, or the call for an address or a method.
+    pub names: Vec<String>,
+}
+
+/// As it is written. A bare number says too little for one row to stand for both: the two rows
+/// only name each other.
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum Covered {
+    Number(u32),
+    Fields {
+        problem: u32,
+        #[serde(default)]
+        kind: String,
+        #[serde(default)]
+        names: Vec<String>,
+    },
+}
+
+impl From<Covered> for CoveredBy {
+    fn from(written: Covered) -> Self {
+        let (problem, kind, names) = match written {
+            Covered::Number(problem) => (problem, String::new(), Vec::new()),
+            Covered::Fields {
+                problem,
+                kind,
+                names,
+            } => (problem, kind, names),
+        };
+        CoveredBy {
+            problem,
+            kind,
+            names,
+        }
+    }
 }
 
 /// What the reviewer found out about names that differ only in their spelling.

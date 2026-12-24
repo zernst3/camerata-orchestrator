@@ -50,7 +50,7 @@ pub fn settle(
     match (shows(now, first, difference, &call), answer.answer) {
         (Shows::Same(same), Verdict::Differ) => Ended::Confirmed(Box::new(Confirmed {
             severity: severity(answer, &same),
-            covered_by: answer.covered_by,
+            covered_by: answer.covered_by.clone(),
             read_at: read_at(&same, answer, lists),
             difference: *same,
         })),

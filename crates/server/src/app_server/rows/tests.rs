@@ -1,3 +1,5 @@
+mod covered;
+
 use std::sync::Arc;
 
 use camerata_api_types::app_server::{AppServer, Saved};
@@ -233,7 +235,7 @@ async fn a_row_that_already_reports_it_gets_the_other_place_and_no_second_row() 
         ..Finding::default()
     };
     let mut answers = right_answers();
-    answers[2]["covered_by"] = json!(1);
+    answers[2]["covered_by"] = problem_1_is(3);
     let known = row("The server asks for `customer` and the app never sends it.");
     let after = run(reviewer(&answers), vec![known], |_, _| {}).await;
     assert_eq!(after.findings.len(), 4);
@@ -241,14 +243,9 @@ async fn a_row_that_already_reports_it_gets_the_other_place_and_no_second_row() 
     assert_eq!((to.repo.as_str(), to.line), (WEB, 6));
     assert!(!after.findings[1..].iter().any(|f| f.line == 6));
 
-    // A problem about something else takes nothing away, whatever the reviewer says.
-    let other = row("The server does not check who is asking.");
-    let after = run(reviewer(&answers), vec![other], |_, _| {}).await;
-    assert_eq!(after.findings.len(), 5);
-    assert_eq!(after.findings[0].compared_with, None);
-    // Nor does a number it was not offered.
+    // A number it was not offered takes nothing away.
     answers[2].as_object_mut().unwrap().remove("covered_by");
-    answers[0]["covered_by"] = json!(1);
+    answers[0]["covered_by"] = problem_1_is(1);
     let known = row("The server cannot remind a customer.");
     let after = run(reviewer(&answers), vec![known], |_, _| {}).await;
     assert_eq!(after.findings.len(), 5);
@@ -288,7 +285,7 @@ async fn a_row_at_the_line_that_reads_the_name_is_offered_too() {
         ..Finding::default()
     };
     let mut answers = right_answers();
-    answers[3]["covered_by"] = json!(1);
+    answers[3]["covered_by"] = problem_1_is(4);
     let after = run(reviewer(&answers), vec![known], |_, _| {}).await;
     assert_eq!(after.findings.len(), 4, "it is not reported twice");
     let to = after.findings[0].compared_with.as_ref().unwrap();
@@ -382,236 +379,22 @@ fn absorbed(after: &After) -> Vec<(String, String, u64)> {
         .collect()
 }
 
-/// The report after the reviewer said that `row` covers its answer number `n`.
-async fn covered(n: usize, row: Finding) -> After {
+/// What the reviewer writes when problem 1 is the difference of its answer number `n`.
+fn problem_1_is(n: usize) -> Value {
+    let (kind, name) = [
+        ("missing_address", "POST /invoices/{}/remind"),
+        ("wrong_method", "PUT /invoices/{}"),
+        ("not_sent", "customer"),
+        ("not_given", "due_on"),
+    ][n - 1];
+    json!({ "problem": 1, "kind": kind, "names": [name] })
+}
+
+/// The report after the reviewer said this of `row` in its answer number `n`.
+async fn said_of(n: usize, said: Value, row: Finding) -> After {
     let mut answers = right_answers();
-    answers[n - 1]["covered_by"] = json!(1);
+    answers[n - 1]["covered_by"] = said;
     run(reviewer(&answers), vec![row], |_, _| {}).await
-}
-
-#[tokio::test]
-async fn a_row_about_something_else_never_takes_a_difference() {
-    // The number is the question: 1 a missing address, 2 a wrong method, 3 and 4 names.
-    for (n, row) in [
-        // The same name at another address.
-        (
-            4,
-            known(
-                API,
-                "customers.js",
-                2,
-                "high",
-                "GET /customers/{id} does not send `due_on`.",
-            ),
-        ),
-        // Written at the place of the difference, about another address.
-        (
-            4,
-            known(
-                API,
-                "server.js",
-                2,
-                "high",
-                "GET /customers/{id} does not send `due_on`.",
-            ),
-        ),
-        // The same address and name with another method.
-        (
-            3,
-            known(
-                API,
-                "server.js",
-                1,
-                "high",
-                "GET /invoices needs `customer`.",
-            ),
-        ),
-        // Names at the address whose method is wrong.
-        (
-            2,
-            known(
-                WEB,
-                "src/api.ts",
-                5,
-                "high",
-                "The call to /invoices/{id} leaves out `customer`.",
-            ),
-        ),
-        (
-            2,
-            known(
-                WEB,
-                "src/api.ts",
-                5,
-                "high",
-                "The app calls PUT /invoices/{id} without `customer`.",
-            ),
-        ),
-        // An address that only ends like the missing one.
-        (
-            1,
-            known(
-                WEB,
-                "src/api.ts",
-                4,
-                "high",
-                "POST /customers/{id}/remind is not there.",
-            ),
-        ),
-        // The right address and names, and another fault.
-        (
-            1,
-            known(
-                WEB,
-                "src/api.ts",
-                4,
-                "high",
-                "The page says nothing when POST /invoices/{id}/remind fails.",
-            ),
-        ),
-        (
-            1,
-            known(
-                WEB,
-                "src/api.ts",
-                4,
-                "high",
-                "POST /invoices/{id}/remind is called twice on a double click.",
-            ),
-        ),
-        (
-            1,
-            known(
-                WEB,
-                "src/api.ts",
-                4,
-                "high",
-                "The app reads `sent_at` from the answer of POST /invoices/{id}/remind.",
-            ),
-        ),
-        (
-            2,
-            known(
-                WEB,
-                "src/api.ts",
-                5,
-                "high",
-                "PUT and PATCH /invoices/{id} may be called by anybody.",
-            ),
-        ),
-        (
-            3,
-            known(
-                API,
-                "server.js",
-                5,
-                "high",
-                "`customer` is not checked for its length.",
-            ),
-        ),
-        (
-            3,
-            known(
-                API,
-                "server.js",
-                5,
-                "high",
-                "POST /invoices needs a check that `customer` belongs to the caller.",
-            ),
-        ),
-        (
-            4,
-            known(
-                WEB,
-                "src/view.ts",
-                2,
-                "high",
-                "The page shows `due_on` of GET /invoices/{id} in the wrong time zone.",
-            ),
-        ),
-    ] {
-        let said = row.detail.clone();
-        let after = covered(n, row).await;
-        assert_eq!(after.findings.len(), 5, "{said}");
-        assert_eq!(after.findings[0].compared_with, None, "{said}");
-        assert_eq!(absorbed(&after), [], "{said}");
-    }
-}
-
-#[tokio::test]
-async fn a_row_about_the_same_difference_takes_it_and_the_comparison_says_so() {
-    for (n, what, row) in [
-        (
-            1,
-            "missing_address",
-            known(
-                WEB,
-                "src/api.ts",
-                4,
-                "low",
-                "The app calls POST /invoices/:id/remind and the server has no such address.",
-            ),
-        ),
-        (
-            2,
-            "wrong_method",
-            known(
-                WEB,
-                "src/api.ts",
-                5,
-                "low",
-                "The app sends PUT and the server answers only GET and PATCH there.",
-            ),
-        ),
-        (
-            3,
-            "not_sent",
-            known(
-                API,
-                "server.js",
-                5,
-                "low",
-                "The server asks for `customer` and the app never sends it.",
-            ),
-        ),
-        (
-            4,
-            "not_given",
-            known(
-                WEB,
-                "src/view.ts",
-                2,
-                "critical",
-                "The page reads `due_on` of GET /api/invoices/${id}, and the server sends another \
-                 name.",
-            ),
-        ),
-    ] {
-        let place = (row.path.clone(), row.line as u64);
-        let before = row.severity.clone();
-        let after = covered(n, row).await;
-        assert_eq!(after.findings.len(), 4, "{what}: it is not reported twice");
-        assert!(after.findings[0].compared_with.is_some(), "{what}");
-        // The more serious of the two counts.
-        let severity = if before == "low" {
-            "medium"
-        } else {
-            "critical"
-        };
-        assert_eq!(after.findings[0].severity, severity, "{what}");
-        assert_eq!(
-            absorbed(&after),
-            [(what.to_string(), place.0, place.1)],
-            "the operator can see where it went"
-        );
-        // Confirmed is what has a row of its own and what another row reports.
-        let done = after.done();
-        let of_their_own = after.findings.len() - 1;
-        assert_eq!(
-            done.differences.len(),
-            of_their_own + absorbed(&after).len()
-        );
-    }
 }
 
 #[tokio::test]
@@ -634,7 +417,7 @@ async fn one_row_takes_one_difference() {
         &[],
     );
     let mut answers = right_answers();
-    answers[2]["covered_by"] = json!(1);
+    answers[2]["covered_by"] = problem_1_is(3);
     answers.insert(3, answers[2].clone());
     for (n, answer) in (1u32..).zip(&mut answers) {
         answer["n"] = json!(n);

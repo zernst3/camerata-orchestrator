@@ -1,4 +1,5 @@
-//! The lines that may change how a name is written.
+//! The lines that may change how a name is written. They help to find such a place. That a line has
+//! no sign says nothing: what has to be read does not rest on them ([`super::Spelling`]).
 
 use std::sync::LazyLock;
 
@@ -27,7 +28,7 @@ static SIGN: LazyLock<Regex> = LazyLock::new(|| {
         r"(camel|snake|pascal|kebab)[-_ ]?case",
         r"to[-_]?(camel|snake|pascal|kebab)",
         r"case[-_]?(converter|transform)",
-        r"naming[-_]?(strategy|policy|convention)",
+        r"naming[-_]?(strateg|polic|convention)",
         r"property[-_]?naming",
         r"(map|rename|normali[sz]e|transform|convert)[-_]?keys",
         r"keys?[-_]?transform",
@@ -47,8 +48,8 @@ static SIGN: LazyLock<Regex> = LazyLock::new(|| {
     ])
 });
 
-/// What code does with names in general. Alone it says little, so it counts only on the way that a
-/// request or an answer takes.
+/// What code does with names in general. Alone it says little, so it counts only in the files that a
+/// request goes through.
 static HANDLES_NAMES: LazyLock<Regex> = LazyLock::new(|| {
     pattern(&[
         r"fromEntries",
@@ -93,8 +94,8 @@ pub(super) fn certain(path: &str, text: &str) -> Vec<usize> {
     found.map(|at| at + 1).collect()
 }
 
-/// The lines of a file on the way that work with names in any manner.
-pub(super) fn on_the_way(text: &str) -> Vec<usize> {
+/// The lines of a file that work with names in any manner.
+pub(super) fn with_names(text: &str) -> Vec<usize> {
     let lines = (1usize..).zip(text.lines());
     lines
         .filter(|(_, line)| !is_comment(line) && HANDLES_NAMES.is_match(line))
@@ -103,7 +104,7 @@ pub(super) fn on_the_way(text: &str) -> Vec<usize> {
 }
 
 /// Tests, texts for people and lists of installed packages.
-fn holds_no_running_code(path: &str) -> bool {
+pub(super) fn holds_no_running_code(path: &str) -> bool {
     let name = path.rsplit('/').next().unwrap_or(path);
     let is_lock = name.contains("-lock.") || name.ends_with(".lock") || name == "go.sum";
     let is_text = [".md", ".mdx", ".txt", ".rst", ".adoc"]

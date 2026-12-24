@@ -5,9 +5,9 @@ use std::ops::RangeInclusive;
 
 use camerata_api_types::app_server::{Comparison, Difference, Entry, Place, Saved, What};
 
-use super::spelling::Spelling;
+use super::spelling::{in_words, Spelling};
 use super::{Lists, RepoCode};
-use crate::app_server::rows::about::is_about;
+use crate::app_server::rows::about::may_be;
 use crate::app_server::servers::servers;
 
 /// Where the reviewer finds the questions.
@@ -28,7 +28,7 @@ pub struct Reported {
     pub path: String,
     pub line: usize,
     pub title: String,
-    /// Everything it says, to see whether it names what differs.
+    /// Everything it says, to see which addresses it names.
     pub text: String,
 }
 
@@ -151,26 +151,9 @@ impl Sheet {
             });
             self.code(server, &to.place)
         });
-        let same_place = |r: &&Reported| {
-            let within = |repo: &str, place: &Place| {
-                r.repo == repo
-                    && r.path == place.path
-                    && (place.line..=place.end_line).contains(&r.line)
-            };
-            within(&difference.repo, &difference.place)
-                || difference
-                    .compared_with
-                    .as_ref()
-                    .is_some_and(|to| within(&difference.server, &to.place))
-        };
-        // A name is often read or put together in another file than the call.
-        let same_thing = |r: &&Reported| {
-            [&difference.repo, &difference.server].contains(&&r.repo)
-                && is_about(r, difference, lists.repos)
-        };
         let offered: Vec<&Reported> = known
             .iter()
-            .filter(|r| same_place(r) || same_thing(r))
+            .filter(|r| may_be(r, difference, lists.repos))
             .collect();
         if !offered.is_empty() {
             self.line("");
@@ -179,8 +162,11 @@ impl Sheet {
                 self.line(&format!("- problem {}: {}", r.n, r.title));
             }
         }
-        let spelling =
-            (!difference.other_spelling.is_empty()).then(|| self.spelling(difference, app, server));
+        let spelling = (!difference.other_spelling.is_empty()).then(|| {
+            let spelling = Spelling::of(difference, app, server, &call, there.as_ref());
+            self.spelling(difference, &spelling);
+            spelling
+        });
         self.questions.push(Question {
             n,
             difference: at,
@@ -195,25 +181,28 @@ impl Sheet {
 
     /// Say that only the spelling differs, and ask for the places that show whether something in
     /// between changes it.
-    fn spelling(&mut self, d: &Difference, app: &RepoCode, server: &RepoCode) -> Spelling {
-        let spelling = Spelling::of(app, server);
+    fn spelling(&mut self, d: &Difference, spelling: &Spelling) {
         let pairs: Vec<String> = (d.names.iter().zip(&d.other_spelling))
             .map(|(one, other)| format!("`{one}` and `{other}`"))
             .collect();
         self.line("");
         self.line(&format!(
-            "These names differ only in their spelling: {}. A setting, an alias, a serializer or \
-             a helper around the requests may change one into the other. Find out whether one \
-             does, and write `spelling` for this question.",
+            "These names differ only in their spelling: {}. A setting, an alias, a mapper, a \
+             serializer or a helper around the requests may change one into the other. Find out \
+             whether one does, and write `spelling` for this question.",
             pairs.join(", ")
         ));
-        if !spelling.signs.is_empty() {
-            self.line("Read these lines first, because they may do it:");
-            for (path, line) in &spelling.signs {
-                self.line(&format!("- {path}, line {line}"));
-            }
+        // When it stays open whatever is read, nothing has to be read for it.
+        if spelling.never.is_some() {
+            return;
         }
-        spelling
+        self.line(
+            "Read all of these lines first: the lines with the other spelling, the file that \
+             starts the server with what it mounts, and the code the request goes through.",
+        );
+        for place in &spelling.places {
+            self.line(&format!("- {}", in_words(place)));
+        }
     }
 
     /// Show the lines of a place, and what stands around them.

@@ -7,6 +7,7 @@ use camerata_api_types::app_server::{
     AlreadyReported, ComparedWith, Difference, Place, ReportRow, What,
 };
 
+use super::review::answers::CoveredBy;
 use super::review::sheet::Reported;
 use super::review::{Confirmed, Lists};
 use super::stage::RULE;
@@ -15,6 +16,15 @@ use crate::ai_audit::agent_finder::run::compare::rows_of;
 use crate::onboard::Finding;
 
 pub mod about;
+
+/// Differences that are one problem.
+struct OneProblem {
+    first: Confirmed,
+    /// Where else it shows.
+    places: Vec<Place>,
+    /// The numbers of the reported rows that may be about the same.
+    close: BTreeSet<u32>,
+}
 
 /// What adding the rows gave.
 #[derive(Debug, Default)]
@@ -49,8 +59,8 @@ fn as_reported(n: u32, row: &Finding) -> Reported {
     }
 }
 
-/// Turn the confirmed differences into rows. One that a row of `findings` already reports is
-/// written on that row instead; `offered` are the numbers the reviewer was shown for it.
+/// Turn the confirmed differences into rows. One that a row of `findings` already reports, by the
+/// fields the reviewer gives, is written on that row instead; `offered` are the numbers the reviewer was shown for it.
 pub fn add(
     confirmed: Vec<(Confirmed, Vec<u32>)>,
     findings: &mut [Finding],
@@ -60,12 +70,13 @@ pub fn add(
     // The rows that already stand for a difference. Another one on top would be shown nowhere.
     let mut taken: BTreeSet<u32> = BTreeSet::new();
     // One address that is missing for three calls is one problem with three places.
-    let mut problems: Vec<(Confirmed, Vec<Place>)> = Vec::new();
+    let mut problems: Vec<OneProblem> = Vec::new();
     for (one, offered) in confirmed {
-        let n = one.covered_by.filter(|n| offered.contains(n));
-        if let Some(n) = n.filter(|n| !taken.contains(n)) {
-            if let Some(row) = already_reported(n, &one, findings, lists) {
-                taken.insert(n);
+        let said = one.covered_by.as_ref();
+        let said = said.filter(|said| offered.contains(&said.problem));
+        if let Some(said) = said.filter(|said| !taken.contains(&said.problem)) {
+            if let Some(row) = already_reported(said, &one, findings, lists) {
+                taken.insert(said.problem);
                 added.already_reported.push(AlreadyReported {
                     difference: one.difference,
                     row,
@@ -73,9 +84,22 @@ pub fn add(
                 continue;
             }
         }
-        let known = problems.iter_mut().find(|(p, _)| is_one_problem(p, &one));
+        // What nobody says for certain is said to the reader: the two rows name each other.
+        let at_its_place = |n: &&u32| {
+            row_of(**n, findings).is_some_and(|row| {
+                about::is_at_its_place(&as_reported(**n, row), &one.difference, lists.repos)
+            })
+        };
+        let mut close: BTreeSet<u32> = offered.iter().filter(at_its_place).copied().collect();
+        close.extend(said.map(|said| said.problem));
+        let known = problems.iter_mut().find(|p| is_one_problem(&p.first, &one));
         match known {
-            Some((first, places)) => {
+            Some(OneProblem {
+                first,
+                places,
+                close: all,
+            }) => {
+                all.append(&mut close);
                 if rank(&one.severity) > rank(&first.severity) {
                     first.severity = one.severity;
                 }
@@ -97,11 +121,20 @@ pub fn add(
                     row,
                 });
             }
-            None => problems.push((one, Vec::new())),
+            None => problems.push(OneProblem {
+                first: one,
+                places: Vec::new(),
+                close,
+            }),
         }
     }
     let adopted: HashSet<String> = [RULE.to_string()].into();
-    for (n, (one, places)) in (1u32..).zip(problems) {
+    for (n, problem) in (1u32..).zip(problems) {
+        let OneProblem {
+            first: one,
+            places,
+            close,
+        } = problem;
         let repo = one.difference.repo.clone();
         let files = lists.code_of(&repo);
         let snippet = |place: &Place| {
@@ -111,11 +144,14 @@ pub fn add(
         };
         let at = one.read_at.as_ref().unwrap_or(&one.difference.place);
         let (line, code) = snippet(at);
-        let problem = problem(n, &one, at, line, code);
+        let problem = as_problem(n, &one, at, line, code);
         let fix = problem.fix.clone();
         for mut row in rows_of(&repo, &[problem], &adopted) {
             row.compared_with = other_place(&one.difference);
             row.fix_specific = Some(fix.clone());
+            for n in &close {
+                name_each_other(&mut row, *n, findings);
+            }
             let rows = added.rows.entry(repo.clone()).or_default();
             rows.push(row.clone());
             for place in &places {
@@ -131,19 +167,44 @@ pub fn add(
     added
 }
 
-/// Write the difference on row `n`, which the reviewer says is the same problem. That holds only
-/// for a row that is about it, so a wrong answer never takes a problem away. The more serious of
-/// the two severities counts.
+fn row_of(n: u32, findings: &[Finding]) -> Option<&Finding> {
+    findings.get((n as usize).checked_sub(1)?)
+}
+
+/// Say in both rows that the other one may be about the same.
+fn name_each_other(new: &mut Finding, n: u32, findings: &mut [Finding]) {
+    let at = (n as usize).checked_sub(1);
+    let Some(there) = at.and_then(|at| findings.get_mut(at)) else {
+        return;
+    };
+    let see = |row: &Finding| {
+        format!(
+            " See also \"{}\" in {} (`{}`, line {}): the two may be about the same.",
+            super::review::own_words(&crate::ai_audit::finding_headline(row)),
+            row.repo,
+            row.path,
+            row.line
+        )
+    };
+    let (to_new, to_there) = (see(new), see(there));
+    new.detail.push_str(&to_there);
+    there.detail.push_str(&to_new);
+}
+
+/// Write the difference on the row that the reviewer says is the same problem. That holds only
+/// when every field it gives fits, so a wrong answer never takes a problem away. The more serious
+/// of the two severities counts.
 fn already_reported(
-    n: u32,
+    said: &CoveredBy,
     one: &Confirmed,
     findings: &mut [Finding],
     lists: &Lists<'_>,
 ) -> Option<ReportRow> {
+    let n = said.problem;
     let row = findings.get_mut((n as usize).checked_sub(1)?)?;
     let d = &one.difference;
     let as_it_was = as_reported(n, row);
-    if !about::is_about(&as_it_was, d, lists.repos) {
+    if !about::is_the_same(said, &as_it_was, one, lists) {
         return None;
     }
     if rank(&one.severity) > rank(&row.severity) {
@@ -215,7 +276,7 @@ fn title(what: What) -> &'static str {
     }
 }
 
-fn problem(n: u32, one: &Confirmed, stands: &Place, line: usize, code: String) -> Problem {
+fn as_problem(n: u32, one: &Confirmed, stands: &Place, line: usize, code: String) -> Problem {
     let d = &one.difference;
     let call = match &d.method {
         Some(method) => format!("`{method} {}`", d.address),

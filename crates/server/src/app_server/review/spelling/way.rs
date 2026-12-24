@@ -1,13 +1,13 @@
-//! The way a call takes through the code of its app: the function it goes through and the files
-//! that these files import.
+//! The way a request takes through code: from some lines to the definitions of what they name, and
+//! from there on, across the files that import each other.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::ops::RangeInclusive;
 use std::sync::LazyLock;
 
 use regex::Regex;
 
-use super::signs::is_comment;
+use super::signs::{holds_no_running_code, is_comment};
 use crate::app_server::review::RepoCode;
 
 #[allow(clippy::expect_used)]
@@ -17,49 +17,236 @@ fn constant(pattern: &str) -> Regex {
 }
 
 static QUOTED: LazyLock<Regex> = LazyLock::new(|| constant(r#"'[^']*'|"[^"]*""#));
+/// A class named in a setting: `'app.middleware.Shape'`.
+static NAMED_IN_TEXT: LazyLock<Regex> =
+    LazyLock::new(|| constant(r#"['"]([A-Za-z_][\w.]*)\.([A-Za-z_]\w*)['"]"#));
 
 static SCRIPT_IMPORT: LazyLock<Regex> = LazyLock::new(|| {
     constant(r#"(?:\bfrom|\bimport|\brequire\s*\(|\bimport\s*\()\s*['"]([^'"]+)['"]"#)
 });
+/// `import './setup'`: the file is run and gives no name.
+static RUN_ONLY: LazyLock<Regex> =
+    LazyLock::new(|| constant(r#"^\s*(?:import|require\s*\()\s*['"]([^'"]+)['"]"#));
 static PYTHON_IMPORT: LazyLock<Regex> = LazyLock::new(|| {
     constant(r"^\s*(?:from\s+([.\w]+)\s+import\s+([\w\s,()]+)|import\s+([.\w]+))")
 });
 
-/// How many definitions deep a call is followed.
-const DEPTH: usize = 4;
-/// More places than this are no way any more.
-const MOST_PLACES: usize = 120;
+/// `const x`, `class X`, `func (s *S) X`.
+static DECLARED: LazyLock<Regex> = LazyLock::new(|| {
+    constant(
+        r"\b(?:function\*?|const|let|var|val|def|class|func|fn|fun|interface|struct|record|object|enum)\s+(?:\([^)]*\)\s*)?([A-Za-z_$][\w$]*)",
+    )
+});
+static TAKEN_APART: LazyLock<Regex> =
+    LazyLock::new(|| constant(r"\b(?:const|let|var)\s*\{([^}]*)\}"));
+static ASSIGNED: LazyLock<Regex> =
+    LazyLock::new(|| constant(r"^\s*(?:this\.|self\.|(?:module\.)?exports\.)?([\w$]+)\s*=[^=>]"));
+/// A method, with the braces or the modifiers that tell it from a call.
+static METHOD: LazyLock<Regex> = LazyLock::new(|| {
+    constant(
+        r"^\s*(?:(?:public|private|async|static)\s+)*([\w$]+)\s*(?:<[^(]*>)?\([^;]*\{\s*$|^\s*(?:(?:public|private|protected|internal|static|override|async|final|virtual|suspend)\s+)+[\w<>\[\],.? ]*?\b([\w$]+)\s*\(|^\s*([\w$]+)\s*:\s*(?:async\b|function\b|\(|\w+\s*=>)",
+    )
+});
+/// What sets a client or a server up from outside of its definition.
+static SET_UP: LazyLock<Regex> = LazyLock::new(|| {
+    constant(
+        r"(?:^|[^\w$.])([\w$]+)\.(?:interceptors|defaults|use|register|include_router|add_middleware|middleware|useGlobal\w*)\b",
+    )
+});
+
+/// How many places a way may have. Behind more of them nobody can say what the request meets.
+pub(super) const MOST_PLACES: usize = 120;
 
 /// Lines of a file, by its path in the room.
 pub(super) type Lines = (String, RangeInclusive<usize>);
 
-/// The lines a request goes through from `start`: its own, the definitions of what they name, what
-/// those name, and the lines that set one of them up (`http.interceptors`, `app.use`).
-pub(super) fn way(side: &RepoCode, start: &Lines) -> Vec<Lines> {
-    let mut found = vec![start.clone()];
-    let mut seen: BTreeSet<(String, String)> = BTreeSet::new();
-    let mut from = 0;
-    for _ in 0..DEPTH {
-        let until = found.len();
-        for at in from..until {
-            let (path, lines) = found[at].clone();
-            let text = file(side, &path).unwrap_or_default();
-            let near = files_from(side, &path, 2);
-            for word in words_in(text, &lines) {
-                if !seen.insert((path.clone(), word.clone())) {
-                    continue;
-                }
-                for next in definitions(side, &path, text, &near, &word) {
-                    if found.len() == MOST_PLACES {
-                        return found;
-                    }
-                    if !found.contains(&next) {
-                        found.push(next);
-                    }
+/// A place in the code: the number of the file and of the line, both from 0.
+type At = (usize, usize);
+
+/// Where everything in the code of a repository is defined, read once.
+#[derive(Default)]
+pub struct Index {
+    defined: HashMap<String, Vec<(At, Reach)>>,
+    set_up: HashMap<String, Vec<At>>,
+    /// What a file hands out as a whole.
+    handed_out: BTreeMap<usize, Vec<usize>>,
+}
+
+/// Who can see a definition.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Reach {
+    /// Only its own file.
+    Inside,
+    Everybody,
+}
+
+impl Index {
+    pub fn of(files: &[(String, String)]) -> Self {
+        let mut index = Index::default();
+        for (n, (path, text)) in files.iter().enumerate() {
+            if holds_no_running_code(path) {
+                continue;
+            }
+            for (at, line) in text.lines().enumerate() {
+                if !is_comment(line) {
+                    index.read(line, (n, at));
                 }
             }
         }
-        from = until;
+        index
+    }
+
+    fn read(&mut self, line: &str, at: At) {
+        let own = match line.starts_with(char::is_whitespace) {
+            true => Reach::Inside,
+            false => Reach::Everybody,
+        };
+        let mut found: Vec<(&str, Reach)> = Vec::new();
+        for one in DECLARED.captures_iter(line).filter_map(|c| c.get(1)) {
+            found.push((one.as_str(), own));
+        }
+        for all in TAKEN_APART.captures_iter(line).filter_map(|c| c.get(1)) {
+            let names = all.as_str().split(|c: char| !is_of_a_word(c));
+            found.extend(names.filter(|w| !w.is_empty()).map(|w| (w, own)));
+        }
+        if let Some(one) = ASSIGNED.captures(line).and_then(|c| c.get(1)) {
+            found.push((one.as_str(), own));
+        }
+        if let Some(c) = METHOD.captures(line) {
+            let name = c
+                .get(1)
+                .or(c.get(2))
+                .or(c.get(3))
+                .map_or("", |m| m.as_str());
+            // One letter is a parameter more often than a method.
+            let is_word = matches!(name, "if" | "for" | "while" | "switch" | "catch" | "return");
+            if name.len() > 2 && !is_word {
+                found.push((name, Reach::Everybody));
+            }
+        }
+        for (name, reach) in found {
+            let there = self.defined.entry(name.to_string()).or_default();
+            match there.last_mut() {
+                Some(last) if last.0 == at && reach == Reach::Everybody => last.1 = reach,
+                Some(last) if last.0 == at => {}
+                _ => there.push((at, reach)),
+            }
+        }
+        for one in SET_UP.captures_iter(line).filter_map(|c| c.get(1)) {
+            let there = self.set_up.entry(one.as_str().to_string()).or_default();
+            if there.last() != Some(&at) {
+                there.push(at);
+            }
+        }
+        let start = line.trim_start();
+        if start.starts_with("export default") || start.starts_with("module.exports") {
+            self.handed_out.entry(at.0).or_default().push(at.1);
+        }
+    }
+}
+
+/// The places a request goes through.
+#[derive(Debug, Default)]
+pub(super) struct Way {
+    pub places: Vec<Lines>,
+    /// There are more than [`MOST_PLACES`].
+    pub is_cut: bool,
+}
+
+impl Way {
+    fn add(&mut self, new: impl IntoIterator<Item = Lines>) {
+        for one in new {
+            if self.places.contains(&one) {
+                continue;
+            }
+            if self.places.len() == MOST_PLACES {
+                self.is_cut = true;
+                return;
+            }
+            self.places.push(one);
+        }
+    }
+}
+
+/// The way from `start`: its lines, the definitions of what they name, what those name, and the
+/// lines that set one of them up (`http.interceptors`, `app.use`).
+pub(super) fn way(side: &RepoCode, start: &Lines) -> Way {
+    let mut found = Way::default();
+    found.add([start.clone()]);
+    found.add(headers(side, start));
+    follow(side, found)
+}
+
+/// The lines these stand under, with the marks in front of them: the class of a method, which may
+/// stand on another one or be put into something.
+fn headers(side: &RepoCode, (path, lines): &Lines) -> Vec<Lines> {
+    let mut files = side.files.iter();
+    let Some(n) = files.position(|(own, _)| side.in_room(own) == *path) else {
+        return Vec::new();
+    };
+    let text: Vec<&str> = side.files[n].1.lines().collect();
+    let indent = |line: &str| line.len() - line.trim_start().len();
+    let Some(first) = lines.start().checked_sub(1).filter(|at| *at < text.len()) else {
+        return Vec::new();
+    };
+    let mut own = indent(text[first]);
+    let mut found = Vec::new();
+    for at in (0..first).rev() {
+        if own == 0 {
+            break;
+        }
+        if !text[at].trim().is_empty() && indent(text[at]) < own {
+            own = indent(text[at]);
+            let (path, whole) = block(side, (n, at));
+            found.push((path, *whole.start()..=at + 1));
+        }
+    }
+    found
+}
+
+/// The way from a file that starts the server: all of it and everything it mounts, also what it
+/// names only in a text or runs without a name.
+pub(super) fn way_of_start(side: &RepoCode, path: &str) -> Way {
+    let text = file(side, path).unwrap_or_default();
+    let mut found = Way::default();
+    found.add([(path.to_string(), 1..=text.lines().count().max(1))]);
+    for one in imported(side, path, text) {
+        found.add(handed_out(side, &one));
+    }
+    for line in text.lines() {
+        if RUN_ONLY.is_match(line) && !line.contains(" from ") {
+            for own in imported(side, path, line) {
+                let lines = file(side, &own).map_or(1, |t| t.lines().count().max(1));
+                found.add([(own, 1..=lines)]);
+            }
+        }
+        for named in NAMED_IN_TEXT.captures_iter(line) {
+            let module = format!("/{}.", named[1].replace('.', "/"));
+            let there = side.index().defined.get(&named[2]).into_iter().flatten();
+            let there =
+                there.filter(|((n, _), _)| format!("/{}", side.files[*n].0).contains(&module));
+            found.add(there.map(|(at, _)| block(side, *at)));
+        }
+    }
+    follow(side, found)
+}
+
+fn follow(side: &RepoCode, mut found: Way) -> Way {
+    let mut seen: BTreeSet<(String, String)> = BTreeSet::new();
+    let mut near: HashMap<String, BTreeSet<String>> = HashMap::new();
+    let mut at = 0;
+    while at < found.places.len() && !found.is_cut {
+        let (path, lines) = found.places[at].clone();
+        at += 1;
+        let text = file(side, &path).unwrap_or_default();
+        let near = near
+            .entry(path.clone())
+            .or_insert_with(|| seen_from(side, &path));
+        for word in words_in(text, &lines) {
+            if seen.insert((path.clone(), word.clone())) {
+                found.add(definitions(side, &path, text, near, &word));
+            }
+        }
     }
     found
 }
@@ -92,75 +279,64 @@ fn definitions(
     near: &BTreeSet<String>,
     word: &str,
 ) -> Vec<Lines> {
-    let escaped = regex::escape(word);
-    let end = r"(?:[^\w$]|$)";
-    let mut any = vec![
-        format!(r"\b(?:function\*?|const|let|var|def|class|func|fn)\s+{escaped}{end}"),
-        format!(r"^\s*(?:this\.|self\.)?{escaped}\s*=[^=>]"),
-    ];
-    // One letter is a parameter more often than a method.
-    if word.len() > 2 && !matches!(word, "if" | "for" | "while" | "switch" | "catch") {
-        any.push(format!(
-            r"^\s*(?:(?:public|private|async|static)\s+)*{escaped}\s*(?:<[^(]*>)?\([^;]*\{{\s*$"
-        ));
-        any.push(format!(
-            r"^\s*{escaped}\s*:\s*(?:async\b|function\b|\(|\w+\s*=>)"
-        ));
-    }
-    let Ok(defines) = Regex::new(&any.join("|")) else {
-        return Vec::new();
-    };
-    let sets_up = Regex::new(&format!(
-        r"(?:^|[^\w$.]){escaped}\.(?:interceptors|defaults|use|add_middleware)\b"
-    ));
+    let index = side.index();
     let mut found = Vec::new();
-    for (own, code) in &side.files {
-        let own = side.in_room(own);
-        let lines: Vec<&str> = code.lines().collect();
-        let is_near = near.contains(&own);
-        let mut push = |at: usize| found.push((own.clone(), at + 1..=end_of_block(&lines, at)));
-        for (at, line) in lines.iter().enumerate() {
-            let is_one = is_near && defines.is_match(line);
-            if is_one
-                || sets_up
-                    .as_ref()
-                    .is_ok_and(|s| code.contains(word) && s.is_match(line))
-            {
-                push(at);
-            }
+    for (at, reach) in index.defined.get(word).into_iter().flatten() {
+        let own = side.in_room(&side.files[at.0].0);
+        if own == path || (*reach == Reach::Everybody && near.contains(&own)) {
+            found.push(block(side, *at));
         }
     }
+    let set_up = index.set_up.get(word).into_iter().flatten();
+    found.extend(set_up.map(|at| block(side, *at)));
     // `import api from './client'` gives a name of its own to what the file hands out.
     for own in given_by(side, path, text, word) {
-        let lines: Vec<&str> = file(side, &own).unwrap_or_default().lines().collect();
-        for (at, line) in lines.iter().enumerate() {
-            let line = line.trim_start();
-            if line.starts_with("export default") || line.starts_with("module.exports") {
-                found.push((own.clone(), at + 1..=end_of_block(&lines, at)));
-            }
-        }
+        found.extend(handed_out(side, &own));
     }
     found
 }
 
-/// The last line of what begins in line `at`, counted from 1: it reaches as far as the lines stand
-/// further in, or only close it.
-fn end_of_block(lines: &[&str], at: usize) -> usize {
+/// What a file hands out as a whole.
+fn handed_out(side: &RepoCode, path: &str) -> Vec<Lines> {
+    let mut files = side.files.iter();
+    let n = files.position(|(own, _)| side.in_room(own) == path);
+    let lines = n.and_then(|n| Some((n, side.index().handed_out.get(&n)?)));
+    lines.map_or_else(Vec::new, |(n, lines)| {
+        lines.iter().map(|at| block(side, (n, *at))).collect()
+    })
+}
+
+/// The lines of what is defined at a place: as far as they stand further in, or only close it, and
+/// the marks in front (`@Module({ .. })`, `[JsonObject]`).
+fn block(side: &RepoCode, (n, at): At) -> Lines {
+    let (path, text) = &side.files[n];
+    let lines: Vec<&str> = text.lines().collect();
     let indent = |line: &str| line.len() - line.trim_start().len();
     let own = indent(lines[at]);
+    let closes = |line: &str| {
+        indent(line) == own && line.trim_start().starts_with(['}', ')', ']', '>', '{'])
+    };
     let mut end = at;
     for (n, line) in lines.iter().enumerate().skip(at + 1) {
-        let code = line.trim_start();
-        if code.is_empty() {
+        if line.trim().is_empty() {
             continue;
         }
-        let only_closes = indent(line) == own && code.starts_with(['}', ')', ']', '>']);
-        if indent(line) <= own && !only_closes {
+        if indent(line) <= own && !closes(line) {
             break;
         }
         end = n;
     }
-    end + 1
+    let mut from = at;
+    for n in (0..at).rev() {
+        let line = lines[n];
+        let is_mark = indent(line) == own && line.trim_start().starts_with(['@', '[', '#']);
+        if is_mark {
+            from = n;
+        } else if line.trim().is_empty() || (indent(line) <= own && !closes(line)) {
+            break;
+        }
+    }
+    (side.in_room(path), from + 1..=end + 1)
 }
 
 /// The files that `path` takes `word` from as a whole (`import word from`, `word = require`).
@@ -172,6 +348,33 @@ fn given_by(side: &RepoCode, path: &str, text: &str, word: &str) -> Vec<String> 
         .filter(|l| is_import(l))
         .collect();
     imported(side, path, &lines.join("\n"))
+}
+
+/// The files whose definitions a file can use: what it imports, and in a language whose imports
+/// are not read every file of the same kind.
+fn seen_from(side: &RepoCode, path: &str) -> BTreeSet<String> {
+    let kind = |path: &str| {
+        path.rsplit_once('.')
+            .map_or(String::new(), |(_, k)| k.to_string())
+    };
+    let own = kind(path);
+    if reads_imports(path) {
+        return files_from(side, path, 2);
+    }
+    let files = side.files.iter().map(|(p, _)| p);
+    files
+        .filter(|p| kind(p) == own)
+        .map(|p| side.in_room(p))
+        .collect()
+}
+
+/// Whether the imports of such a file are followed.
+pub(super) fn reads_imports(path: &str) -> bool {
+    let kind = path.rsplit_once('.').map_or("", |(_, kind)| kind);
+    [
+        "js", "jsx", "mjs", "cjs", "ts", "tsx", "mts", "cts", "vue", "svelte", "py",
+    ]
+    .contains(&kind)
 }
 
 /// A file and what it imports, `depth` imports on.
@@ -306,6 +509,7 @@ mod tests {
                 .map(|(p, t)| (p.to_string(), t.to_string()))
                 .collect(),
             folder: "1-web".to_string(),
+            index: Default::default(),
         }
     }
 
@@ -377,6 +581,7 @@ export const other = 1;
         let on = |path: &str, line: usize| {
             let path = format!("1-web/{path}");
             found
+                .places
                 .iter()
                 .any(|(p, lines)| *p == path && lines.contains(&line))
         };
@@ -414,7 +619,9 @@ export const other = 1;
         ]);
         let found = way(&web, &("1-web/src/a.ts".to_string(), 2..=2));
         assert!(
-            found.contains(&("1-web/src/client.ts".to_string(), 1..=1)),
+            found
+                .places
+                .contains(&("1-web/src/client.ts".to_string(), 1..=1)),
             "{found:?}"
         );
     }
@@ -427,7 +634,9 @@ export const other = 1;
         ]);
         let found = way(&api, &("1-web/app/main.py".to_string(), 6..=8));
         assert!(
-            found.contains(&("1-web/app/base.py".to_string(), 1..=2)),
+            found
+                .places
+                .contains(&("1-web/app/base.py".to_string(), 1..=2)),
             "{found:?}"
         );
     }

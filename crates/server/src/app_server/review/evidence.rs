@@ -119,14 +119,11 @@ pub fn check<'a>(
         let read =
             |path: &str, line: usize| first_not_read(path, &(line..=line), runs, sheet).is_none();
         spelling
-            .is_ruled_out(
-                answer.spelling.as_ref(),
-                &question.call,
-                question.server.as_ref(),
-                lists.code,
-                read,
-            )
-            .map_err(|to_reviewer| lacks(to_reviewer, reasons::SPELLING))?;
+            .is_ruled_out(answer.spelling.as_ref(), lists.code, read)
+            .map_err(|open| Lacks {
+                to_reviewer: open.to_reviewer,
+                reason: open.reason,
+            })?;
     }
     if question.what == What::MissingAddress && answer.answer == Verdict::Differ {
         searched(answer, lists, room, runs)?;

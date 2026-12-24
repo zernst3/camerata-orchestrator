@@ -18,7 +18,7 @@ mod settle;
 pub mod sheet;
 pub mod spelling;
 
-use answers::Answers;
+use answers::{Answers, CoveredBy};
 use sheet::Sheet;
 
 use super::fit::Parts;
@@ -47,8 +47,8 @@ pub mod reasons {
         "the code does not show whether the host the call names is the inspected server";
     pub const COULD_NOT_TELL: &str = "the reviewer could not tell from the code";
     pub const SPELLING: &str =
-        "the two sides only spell a name differently, and no place in the code was shown that \
-         rules out that something in between changes the spelling";
+        "the two sides only spell a name differently, and the reviewer says that they agree without \
+         showing what changes the spelling";
 }
 
 /// Words of a model for the operator: on one line, without signs a terminal acts on, and with a
@@ -70,6 +70,8 @@ pub struct RepoCode {
     pub files: Vec<(String, String)>,
     /// The folder it stands in while the reviewer reads.
     pub folder: String,
+    /// Where its code defines what, read when a question needs it.
+    pub index: std::sync::OnceLock<spelling::Index>,
 }
 
 impl RepoCode {
@@ -94,9 +96,15 @@ impl RepoCode {
                     folder: format!("{}-{}", at + 1, name.to_ascii_lowercase()),
                     repo,
                     files,
+                    index: std::sync::OnceLock::new(),
                 }
             })
             .collect()
+    }
+
+    /// Where its code defines what.
+    fn index(&self) -> &spelling::Index {
+        self.index.get_or_init(|| spelling::Index::of(&self.files))
     }
 
     /// The path of one of its files in the reviewer's room.
@@ -154,8 +162,8 @@ pub struct Confirmed {
     pub difference: Difference,
     /// `critical`, `high`, `medium` or `low`.
     pub severity: String,
-    /// The number of the reported problem that the reviewer says is this one.
-    pub covered_by: Option<u32>,
+    /// The reported problem that the reviewer says is this one.
+    pub covered_by: Option<CoveredBy>,
     /// Where the app reads the name the server does not send, when that is known: the call often
     /// stands in another file, and the reader has to look here.
     pub read_at: Option<Place>,

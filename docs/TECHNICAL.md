@@ -7529,11 +7529,15 @@ read and, for a missing address, one search over each server for a word that tel
 The trace keeps the limit of a search (`ToolEvent::Grep::within`) for that. What an answer lacks is
 asked for in one repair turn; when that turn fails, what was settled before it stays settled.
 Names that only differ in their spelling (`Difference::other_spelling`) need more
-(`review/spelling.rs`): a line read on each side where a conversion would stand, and every line read
-that looks like one. A converter may have any name, so `spelling/way.rs` follows the call and the
-address of the server through the definitions they use, and `spelling/signs.rs` picks the lines there
-that work with names in any manner. The line of the app has to stand on that way. More than
-`MOST_SIGNS` such lines leave the difference open; tests and texts do not count. A row about spelling is
+(`review/spelling.rs`). No list of patterns knows every converter, so such a difference is certain only
+after the reviewer read all of this and says that nothing converts: every line in either repository that
+holds the spelling of the other side, the file that starts the server with what it mounts
+(`spelling/start.rs`), and the definitions that the call and the address go through
+(`spelling/way.rs`). `spelling/signs.rs` only adds places to read, never proof that there is no
+converter. What was not read, a start that was not found and names that differ only in case on a server
+that changes or ignores it by itself (ASP.NET Core, Go) leave the difference open. So does every limit
+that is reached, and the reason names it with its number (`MOST_SIGNS`, `MOST_SPELLED`, `MOST_LINES`,
+`way::MOST_PLACES`, `start::MOST_STARTS`). A row about spelling is
 at most `medium` and says that a conversion somewhere else would settle it. `review/settle.rs` puts what the reviewer read in place of the entry,
 holds it against the code (`entries::reread`) and runs the same pairing again: a difference is
 confirmed only when that shows it and the reviewer says so. Everything else is "not compared" with its
@@ -7543,10 +7547,11 @@ and a call that fails is a failed part of the run.
 **The rows.** `rows.rs` writes the confirmed differences under `ARCH-APP-SERVER-AGREE-1`, with text by
 code that names both places and takes no side. One missing address that several calls use is one problem
 with several places. `Finding::compared_with` holds the server's place. Every output shows it and none
-counts it. A row that already reports the difference gets `compared_with` in place of a second row,
-when the reviewer says so and `rows/about.rs` finds the same address and method in it and one sentence
-that says this very fault (`rows/about/kind.rs`: "no such address", "answers only", "leaves out", "not
-in the answer"). In doubt there are two rows. What went to another row is in `second_look.already_reported`.
+counts it. A row that already reports the difference gets `compared_with` in place of a second row, and
+only when the reviewer says so in fields of its own: the row, the kind of fault and the names
+(`review/answers.rs`, `CoveredBy`). Code then checks that kind, names and place fit the difference
+(`rows/about.rs`). No sentence of a row decides it. Without all of that both rows stay, and each names
+the other one. What went to another row is in `second_look.already_reported`.
 
 **What stays open.** `stage::note_in_scan` runs last. A call not compared and a gap are written on
 the record of the rule (`RuleLedgerEntry::app_server_open`), so it reads as not reviewed there and
