@@ -11,6 +11,7 @@ pub(super) const OTHER: &str = "ARCH-EXAMPLE-2";
 
 fn lines(file: &str, first: usize, last: usize) -> Lines {
     Lines {
+        app: "acme-x".into(),
         file: file.into(),
         first,
         last,
@@ -84,6 +85,7 @@ pub(super) fn key() -> ResolvedKey {
                 area: Some(Area::Payments),
             },
         ],
+        with: None,
         sealed: false,
     }
 }
@@ -96,6 +98,7 @@ pub(super) fn row(repo: &str, path: &str, line: usize, rule: &str, severity: &st
         rules: vec![rule.into()],
         severity: severity.into(),
         kind: "defect".into(),
+        reason: String::new(),
         also: vec![],
         cited: vec![],
     }
