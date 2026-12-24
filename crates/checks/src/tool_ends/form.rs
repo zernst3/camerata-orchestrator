@@ -122,6 +122,21 @@ pub struct ToolEnds {
 }
 
 impl ToolEnds {
+    /// Add what another reader found in the same repository.
+    pub(crate) fn add(&mut self, other: ToolEnds) {
+        let before = self.described.len();
+        self.described.extend(other.described);
+        self.lists.extend(other.lists.into_iter().map(|mut list| {
+            for tool in &mut list.tools {
+                *tool += before;
+            }
+            list
+        }));
+        self.dispatches.extend(other.dispatches);
+        self.mentions.extend(other.mentions);
+        self.unread.extend(other.unread);
+    }
+
     /// The code that picks by name and does something with the arguments, so it runs tools.
     pub(crate) fn confirmed(&self) -> impl Iterator<Item = &Dispatch> {
         self.dispatches.iter().filter(|d| d.uses_arguments)

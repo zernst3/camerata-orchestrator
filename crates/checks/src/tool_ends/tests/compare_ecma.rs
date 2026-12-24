@@ -51,7 +51,7 @@ const BOTH: &str = r#"
   }
 "#;
 
-fn compared(files: &[(&str, &str)]) -> Compared {
+pub(super) fn compared(files: &[(&str, &str)]) -> Compared {
     compare(&ends(files))
 }
 
@@ -61,7 +61,7 @@ fn with(run: &str) -> Compared {
 }
 
 /// Each difference in one line, with both places.
-fn lines(found: &Compared) -> Vec<String> {
+pub(super) fn lines(found: &Compared) -> Vec<String> {
     found
         .differences
         .iter()
@@ -94,7 +94,7 @@ fn lines(found: &Compared) -> Vec<String> {
 
 /// No difference, nothing left open, and `agree` tools the same at both ends.
 #[track_caller]
-fn silent(found: &Compared, agree: usize) {
+pub(super) fn silent(found: &Compared, agree: usize) {
     assert!(found.differences.is_empty(), "{:#?}", found.differences);
     assert!(found.not_compared.is_empty(), "{:#?}", found.not_compared);
     assert_eq!(found.agree, agree, "{found:#?}");
@@ -102,7 +102,7 @@ fn silent(found: &Compared, agree: usize) {
 
 /// No difference, and the reason for each tool that was not compared.
 #[track_caller]
-fn open(found: &Compared) -> Vec<String> {
+pub(super) fn open(found: &Compared) -> Vec<String> {
     assert!(found.differences.is_empty(), "{:#?}", found.differences);
     found
         .not_compared
@@ -472,4 +472,93 @@ fn the_operator_reads_each_result_in_one_line() {
 #[test]
 fn a_repository_without_tools_compares_nothing() {
     assert_eq!(compared(&[("a.ts", "export {}")]), Compared::default());
+}
+
+#[test]
+fn a_choice_or_an_earlier_call_of_a_tool_is_no_second_description() {
+    let wrong = BOTH.replace("orders.load(args.orderId)", "orders.load(args.id.trim())");
+    let looped = looped(&wrong).replace(
+        "messages, tools }",
+        r#"messages: [{ role: "assistant", tool_calls: [{ id: "1", type: "function", function: { name: "get_order", arguments: "{}" } }] }], tools, tool_choice: { type: "function", function: { name: "get_order" } } }"#,
+    );
+    let found = compared(&[("src/tools.ts", TOOLS), ("src/loop.ts", &looped)]);
+    assert_eq!(
+        lines(&found),
+        ["get_order needs id [orderId] src/tools.ts:3 src/loop.ts:18"]
+    );
+}
+
+#[test]
+fn a_field_the_code_writes_into_the_arguments_is_silent() {
+    for add in [
+        "args.userId = session.userId;",
+        "args[\"userId\"] = session.userId;",
+        "Object.assign(args, { userId: session.userId });",
+        "sign(args, session);",
+    ] {
+        let run = BOTH
+            .replace("switch (name)", &format!("{add}\n  switch (name)"))
+            .replace(
+                "orders.load(args.orderId)",
+                "orders.load(args.orderId, args.userId.trim())",
+            );
+        let looped = format!(
+            "{}\nfunction sign(data, session) {{ data.userId = session.userId; }}\n",
+            looped(&run)
+        );
+        silent(
+            &compared(&[("src/tools.ts", TOOLS), ("src/loop.ts", &looped)]),
+            2,
+        );
+    }
+}
+
+#[test]
+fn a_case_for_two_names_that_asks_again_shows_no_fields() {
+    let run = r#"
+  switch (name) {
+    case "get_order":
+    case "refund_order":
+      if (name === "refund_order") return payments.refund(args.orderId, args.amount.toFixed(2));
+      return orders.load(args.orderId.trim(), args.note);
+  }
+"#;
+    silent(&with(run), 2);
+}
+
+#[test]
+fn an_agent_that_is_a_class_is_read_and_two_agents_keep_their_own_tools() {
+    let agent = |class: &str, tool: &str, field: &str, read: &str| {
+        format!(
+            r#"
+export class {class} {{
+  tools = [
+    {{ name: "{tool}", input_schema: {{ type: "object", properties: {{ {field}: {{}} }}, required: ["{field}"] }} }},
+    {{ name: "{tool}_later", input_schema: {{ type: "object", properties: {{}} }} }},
+  ];
+  constructor(client, user) {{ this.client = client; this.user = user; }}
+  async run(name, input) {{
+    switch (name) {{
+      case "{tool}": return this.first(input);
+      case "{tool}_later": return JSON.stringify(input);
+    }}
+  }}
+  async first(input) {{ return this.user.load(input.{read}.trim()); }}
+  async answer(messages) {{
+    const response = await this.client.messages.create({{ messages, tools: this.tools }});
+    const calls = response.content.filter((b) => b.type === "tool_use");
+    return Promise.all(calls.map((b) => this.run(b.name, b.input)));
+  }}
+}}
+"#
+        )
+    };
+    let one = agent("Orders", "get_order", "orderId", "orderId");
+    let two = agent("Stock", "get_item", "itemId", "itemId");
+    silent(&compared(&[("src/one.ts", &one), ("src/two.ts", &two)]), 4);
+    let wrong = agent("Stock", "get_item", "itemId", "sku");
+    assert_eq!(
+        lines(&compared(&[("src/one.ts", &one), ("src/two.ts", &wrong)])),
+        ["get_item needs sku [itemId] src/two.ts:4 src/two.ts:14"]
+    );
 }

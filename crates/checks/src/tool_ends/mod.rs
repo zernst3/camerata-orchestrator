@@ -16,6 +16,7 @@ pub mod compare;
 mod ecma;
 pub mod form;
 mod mentions;
+mod python;
 
 #[cfg(test)]
 mod tests;
@@ -27,6 +28,8 @@ use crate::arch_checker::RepoView;
 /// the product's own and are left out.
 pub fn tool_ends(repo: &RepoView<'_>) -> ToolEnds {
     let mut ends = ecma::read(repo.files);
-    mentions::find(repo.files, ecma::reads, &mut ends);
+    ends.add(python::read(repo.files));
+    let is_read = |path: &str| ecma::reads(path) || python::reads(path);
+    mentions::find(repo.files, is_read, &mut ends);
     ends
 }

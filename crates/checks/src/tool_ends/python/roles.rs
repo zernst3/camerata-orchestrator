@@ -1,0 +1,658 @@
+//! Which expressions are a tool call of a model, its name and its arguments.
+//!
+//! A tool call is known by how the SDKs give it: an item whose `type` the code compares with
+//! `tool_use` or `function_call`, one out of `tool_calls`, or one of the SDKs' types. From there
+//! the name and the arguments are followed through names and the parameters of the repository's
+//! own functions. An expression that is not reached from such a place has no role.
+
+use std::cell::{Cell, RefCell};
+use std::collections::{BTreeSet, HashMap};
+
+use super::dicts::{bare, dict, entry, first_argument, members, outside};
+use crate::client_server::syntax::tree::{NodeId, Syntax};
+use crate::client_server::syntax::At;
+use crate::extract::python_program::{Bound, PythonProgram, Star, Value};
+
+/// Expressions followed into one another for one question.
+const MAX_DEPTH: usize = 40;
+/// Functions followed for the keys they add to a dict they are given.
+const MAX_ADDING: usize = 3;
+
+/// The `type` of an item that is a tool call.
+const CALL_TYPES: &[&str] = &["tool_use", "function_call"];
+
+/// The types the SDKs give a tool call.
+const CALL_TYPE_NAMES: &[&str] = &[
+    "ToolUseBlock",
+    "BetaToolUseBlock",
+    "ToolUseBlockParam",
+    "ChatCompletionMessageToolCall",
+    "ChatCompletionMessageFunctionToolCall",
+    "ChatCompletionMessageToolCallUnion",
+    "ParsedFunctionToolCall",
+    "ResponseFunctionToolCall",
+    "ParsedResponseFunctionToolCall",
+];
+
+/// Stands among the keys the code adds itself for ones it does not show.
+pub(super) const ANY: &str = "*";
+
+/// What an expression is in a tool call.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum Role {
+    /// Several tool calls.
+    Calls,
+    /// One tool call, or its `function` part.
+    Call,
+    Name,
+    /// The arguments as the text the model wrote.
+    Raw,
+    /// The arguments, with the keys the code has added or replaced itself.
+    Args(BTreeSet<String>),
+    /// The arguments as an object of this class of the repository.
+    Checked(At),
+    /// One field of the arguments.
+    Field(String),
+}
+
+impl Role {
+    fn args() -> Self {
+        Role::Args(BTreeSet::new())
+    }
+
+    /// The tool call or its arguments as a whole.
+    pub(super) fn is_whole(&self) -> bool {
+        matches!(
+            self,
+            Role::Call | Role::Raw | Role::Args(_) | Role::Checked(_)
+        )
+    }
+}
+
+pub(super) struct Roles<'p, 's> {
+    program: &'p PythonProgram<'s>,
+    known: RefCell<HashMap<At, Option<Role>>>,
+    /// What a parameter gets from code that calls the function through a table.
+    handed: RefCell<HashMap<(At, usize), Role>>,
+    depth: Cell<usize>,
+}
+
+impl<'p, 's> Roles<'p, 's> {
+    pub(super) fn new(program: &'p PythonProgram<'s>) -> Self {
+        Roles {
+            program,
+            known: RefCell::default(),
+            handed: RefCell::default(),
+            depth: Cell::new(0),
+        }
+    }
+
+    /// Say that `call` runs `function`, which the code does not show in the usual way. True when
+    /// that is new.
+    pub(super) fn hand(&self, call: At, function: At) -> bool {
+        let mut is_new = false;
+        for (index, role) in self.given(call, function) {
+            let key = (function, index);
+            if self.handed.borrow().get(&key) != Some(&role) {
+                self.handed.borrow_mut().insert(key, role);
+                is_new = true;
+            }
+        }
+        if is_new {
+            // What was worked out without it may be wrong now.
+            self.known.borrow_mut().clear();
+        }
+        is_new
+    }
+
+    /// The roles a call gives to the parameters of the function it runs.
+    fn given(&self, call: At, function: At) -> Vec<(usize, Role)> {
+        let given = self.program.given(call, function);
+        let mut roles: Vec<(usize, Role)> = given
+            .iter()
+            .filter_map(|(index, at)| Some((*index, self.of(*at)?)))
+            .collect();
+        // `f(user=user, **args)` puts what no other parameter takes into `**more`.
+        let parameters = self.program.parameters(function);
+        let rest = parameters.iter().position(|p| p.star == Star::Two);
+        if let (Some(rest), Some(Role::Args(mut added))) = (rest, self.spread_into(call)) {
+            let taken = parameters.iter().filter(|p| p.star == Star::None);
+            added.extend(taken.map(|p| p.name.to_string()));
+            roles.push((rest, Role::Args(added)));
+        }
+        roles
+    }
+
+    /// The arguments that a call takes apart: `f(user=user, **args)`, with the keys that are
+    /// given beside them.
+    pub(super) fn spread_into(&self, call: At) -> Option<Role> {
+        let arguments = self.program.arguments(call);
+        let mut added = arguments
+            .iter()
+            .filter(|a| a.star == Star::Two)
+            .find_map(|a| {
+                let at = At {
+                    node: a.value,
+                    ..call
+                };
+                match self.of(at)? {
+                    Role::Args(added) => Some(added),
+                    _ => None,
+                }
+            })?;
+        added.extend(arguments.iter().filter_map(|a| a.name).map(str::to_string));
+        Some(Role::Args(added))
+    }
+
+    /// What the expression at `at` is.
+    pub(super) fn of(&self, at: At) -> Option<Role> {
+        let at = bare(self.program, at);
+        if let Some(known) = self.known.borrow().get(&at) {
+            return known.clone();
+        }
+        if self.depth.get() >= MAX_DEPTH {
+            return None;
+        }
+        // A value made from itself has no role by going round once more.
+        self.known.borrow_mut().insert(at, None);
+        self.depth.set(self.depth.get() + 1);
+        let tree = self.program.tree(at.file);
+        let found = tree.and_then(|tree| self.look(tree, at));
+        self.depth.set(self.depth.get() - 1);
+        self.known.borrow_mut().insert(at, found.clone());
+        found
+    }
+
+    fn look(&self, tree: &Syntax<'s>, at: At) -> Option<Role> {
+        let here = |node| At { node, ..at };
+        let child = |field| tree.child(at.node, field).map(here);
+        match tree.kind(at.node) {
+            "identifier" => self.name(tree, at),
+            "attribute" => {
+                // `args.items` in `args.items()` is no field.
+                let is_method =
+                    tree.is(tree.parent(at.node), "call") && tree.field(at.node) == "function";
+                let key = tree.text(tree.child(at.node, "attribute")?);
+                (!is_method).then(|| self.part(at, child("object")?, key))?
+            }
+            "subscript" => {
+                let (on, index) = (child("value")?, child("subscript")?);
+                if let Some(key) = self.program.text(index) {
+                    return self.part(at, on, &key);
+                }
+                let role = self.of(on)?;
+                (role == Role::Calls).then(|| match self.program.kind(index) {
+                    "slice" => Role::Calls,
+                    _ => Role::Call,
+                })
+            }
+            "boolean_operator" => self.of(child("left")?).or_else(|| self.of(child("right")?)),
+            "conditional_expression" => {
+                let mut parts = tree.children(at.node);
+                let then = parts.next()?;
+                self.of(here(then)).or_else(|| self.of(here(parts.nth(1)?)))
+            }
+            "binary_operator" => {
+                let operator = tree.child(at.node, "operator")?;
+                match (tree.text(operator), self.of(child("left")?)?) {
+                    ("|", Role::Args(mut added)) => {
+                        added.extend(self.keys(child("right")?));
+                        Some(Role::Args(added))
+                    }
+                    ("+", Role::Calls) => Some(Role::Calls),
+                    _ => None,
+                }
+            }
+            "list_comprehension" | "generator_expression" => {
+                (self.of(child("body")?)? == Role::Call).then_some(Role::Calls)
+            }
+            "call" => self.called(tree, at),
+            "dictionary" => self.merged(at),
+            _ => None,
+        }
+    }
+
+    /// The part `key` of what `on` is, as `on.key` or `on["key"]`.
+    fn part(&self, at: At, on: At, key: &str) -> Option<Role> {
+        if key == "tool_calls" {
+            return Some(Role::Calls);
+        }
+        if let Some(role) = self.of(on) {
+            return part(&role, key);
+        }
+        // `call.function.name` beside `call.function.arguments`, wherever the call comes from.
+        let inner = self.program.source(on);
+        if matches!(key, "name" | "arguments") && inner.ends_with(".function") {
+            let around = self.program.function_of(at).unwrap_or(At {
+                node: self.program.tree(at.file)?.root(),
+                ..at
+            });
+            let reads = format!("{inner}.arguments");
+            if self.program.source(around).contains(&reads) {
+                return part(&Role::Call, key);
+            }
+        }
+        match self.program.value(at) {
+            Value::Code(value) if value != at => self.of(value),
+            _ => None,
+        }
+    }
+
+    /// `{**args, "user_id": user.id}`: the arguments, with keys the code sets.
+    fn merged(&self, at: At) -> Option<Role> {
+        let tree = self.program.tree(at.file)?;
+        let mut spreads = tree
+            .children(at.node)
+            .filter(|n| tree.is(*n, "dictionary_splat"))
+            .filter_map(|n| tree.children(n).next())
+            .map(|node| At { node, ..at });
+        let mut added = spreads.find_map(|from| match self.of(from)? {
+            Role::Args(added) => Some(added),
+            Role::Checked(_) => Some(BTreeSet::new()),
+            _ => None,
+        })?;
+        added.extend(self.keys(at));
+        Some(Role::Args(added))
+    }
+
+    /// The keys a dict has beside those of the arguments, [`ANY`] for ones not shown.
+    fn keys(&self, at: At) -> BTreeSet<String> {
+        let Some(at) = dict(self.program, at) else {
+            return BTreeSet::from([ANY.to_string()]);
+        };
+        let found = members(self.program, at);
+        let mut keys: BTreeSet<String> = found.list.into_iter().map(|(key, _)| key).collect();
+        let tree = self.program.tree(at.file);
+        let hidden = tree.is_none_or(|tree| {
+            tree.children(at.node).any(|n| match tree.kind(n) {
+                "pair" => tree
+                    .child(n, "key")
+                    .is_none_or(|node| self.program.text(At { node, ..at }).is_none()),
+                "dictionary_splat" => tree.children(n).next().is_none_or(|node| {
+                    let from = At { node, ..at };
+                    self.of(from).is_none()
+                        && dict(self.program, from)
+                            .is_none_or(|from| !members(self.program, from).whole)
+                }),
+                _ => false,
+            })
+        });
+        if hidden {
+            keys.insert(ANY.to_string());
+        }
+        keys
+    }
+
+    fn called(&self, tree: &Syntax<'s>, at: At) -> Option<Role> {
+        let here = |node| At { node, ..at };
+        let callee = here(tree.child(at.node, "function")?);
+        let arguments = self.program.arguments(at);
+        let argument = |i: usize| arguments.get(i).map(|a| here(a.value));
+        let first = argument(0);
+        if tree.is(callee.node, "attribute") {
+            let on = here(tree.child(callee.node, "object")?);
+            let method = tree.text(tree.child(callee.node, "attribute")?);
+            if let Some(role) = self.method(at, on, method, first) {
+                return Some(role);
+            }
+        }
+        if let Some(name) = outside(self.program, at) {
+            return match name.as_str() {
+                "builtins.getattr" => self.part(at, first?, &self.program.text(argument(1)?)?),
+                "builtins.next" => (self.of(first?)? == Role::Calls).then_some(Role::Call),
+                "builtins.list" | "builtins.tuple" | "builtins.iter" | "builtins.reversed"
+                | "copy.copy" | "copy.deepcopy" => self.of(first?),
+                "builtins.filter" => {
+                    let picks = self.compares_type(first?, None);
+                    (picks || self.of(argument(1)?) == Some(Role::Calls)).then_some(Role::Calls)
+                }
+                "typing.cast" => self.of(argument(1)?),
+                "builtins.dict" => {
+                    if arguments.first()?.name.is_some() {
+                        return self.spread_into(at);
+                    }
+                    let Role::Args(mut added) = self.of(first?)? else {
+                        return None;
+                    };
+                    for more in &arguments[1..] {
+                        match more.name {
+                            Some(name) => added.extend([name.to_string()]),
+                            None => added.extend(self.keys(here(more.value))),
+                        }
+                    }
+                    Some(Role::Args(added))
+                }
+                name if name.ends_with(".loads") => match self.of(first?)? {
+                    Role::Raw => Some(Role::args()),
+                    other => Some(other),
+                },
+                _ => None,
+            };
+        }
+        // `Model(**args)`.
+        if let Value::Code(class) = self.program.value(callee) {
+            if self.program.kind(class) == "class_definition" {
+                let is_filled = self.spread_into(at).is_some();
+                return (is_filled && self.program.callee(at).is_none())
+                    .then_some(Role::Checked(class));
+            }
+        }
+        // `parse_arguments(call)`.
+        let function = self.program.callee(at)?;
+        let returns = self.program.returns(function);
+        returns.into_iter().find_map(|r| self.of(r))
+    }
+
+    fn method(&self, at: At, on: At, method: &str, first: Option<At>) -> Option<Role> {
+        match method {
+            "get" | "pop" => {
+                let key = self.program.text(first?)?;
+                self.part(at, on, &key)
+            }
+            "copy" | "model_dump" | "to_dict" | "dict" => match self.of(on)? {
+                Role::Checked(_) => Some(Role::args()),
+                role => Some(role),
+            },
+            "model_validate" | "model_validate_json" | "parse_obj" | "parse_raw" => {
+                let checks = self.of(first?)?.is_whole();
+                match self.program.value(on) {
+                    Value::Code(class)
+                        if checks && self.program.kind(class) == "class_definition" =>
+                    {
+                        Some(Role::Checked(class))
+                    }
+                    _ => None,
+                }
+            }
+            _ => None,
+        }
+    }
+
+    /// Whether the code in `region` asks whether `name`, or anything when no name is given, is a
+    /// tool call.
+    fn compares_type(&self, region: At, name: Option<&str>) -> bool {
+        let Some(tree) = self.program.tree(region.file) else {
+            return false;
+        };
+        let here = |node| At { node, ..region };
+        let is_it = |n: Option<NodeId>| n.is_some_and(|n| name.is_none_or(|w| tree.text(n) == w));
+        let says_type = |n| self.program.text(here(n)).as_deref() == Some("type");
+        let is_type = |n: NodeId| {
+            let n = bare(self.program, here(n)).node;
+            match tree.kind(n) {
+                "attribute" => {
+                    is_it(tree.child(n, "object"))
+                        && tree
+                            .child(n, "attribute")
+                            .is_some_and(|k| tree.text(k) == "type")
+                }
+                "subscript" => {
+                    is_it(tree.child(n, "value"))
+                        && tree.child(n, "subscript").is_some_and(says_type)
+                }
+                // `block.get("type")`, `getattr(block, "type", None)`.
+                "call" => {
+                    let arguments = self.program.arguments(here(n));
+                    let on = tree
+                        .child(n, "function")
+                        .and_then(|f| tree.child(f, "object"));
+                    let on = on.or(arguments.first().map(|a| a.value));
+                    is_it(on) && arguments.iter().take(2).any(|a| says_type(a.value))
+                }
+                _ => false,
+            }
+        };
+        let is_call = |n: NodeId| {
+            tree.subtree(n).any(|n| {
+                tree.is(n, "string") && CALL_TYPES.contains(&tree.text(n).trim_matches(['"', '\'']))
+            })
+        };
+        tree.subtree(region.node).any(|n| match tree.kind(n) {
+            "comparison_operator" => {
+                let sides: Vec<NodeId> = operands(tree, n);
+                matches!(sides.as_slice(), [a, b]
+                    if (is_type(*a) && is_call(*b)) || (is_call(*a) && is_type(*b)))
+            }
+            "match_statement" => {
+                tree.child(n, "subject").is_some_and(is_type)
+                    && tree
+                        .subtree(n)
+                        .filter(|n| tree.is(*n, "case_pattern"))
+                        .any(is_call)
+            }
+            "call" => {
+                let arguments = self.program.arguments(here(n));
+                tree.child(n, "function").map(|f| tree.text(f)) == Some("isinstance")
+                    && is_it(arguments.first().map(|a| a.value))
+                    && arguments.get(1).is_some_and(|a| {
+                        tree.text(a.value)
+                            .split(|c: char| !c.is_alphanumeric())
+                            .any(|word| CALL_TYPE_NAMES.contains(&word))
+                    })
+            }
+            _ => false,
+        })
+    }
+
+    fn name(&self, tree: &Syntax<'s>, at: At) -> Option<Role> {
+        let name = self.program.name_at(at)?;
+        let here = |node| At { node, ..at };
+        let mut found: Option<Role> = None;
+        let bounds = self.program.bound(at.file, name);
+        for bound in bounds {
+            let role = match bound {
+                Bound::Value(node) => self.of(here(*node)),
+                Bound::Other(node) => self.target(tree, here(*node)),
+                Bound::Param { function, index } => self.param(here(*function), *index, name.1),
+                Bound::Import { .. } => match self.program.value(at) {
+                    Value::Code(value) => self.of(value),
+                    _ => None,
+                },
+                Bound::Definition(_) => None,
+            };
+            found = join(found, role);
+        }
+        // `result = args["id"]` in one branch says nothing about `result` in the next.
+        if matches!(found, Some(Role::Field(_))) && bounds.len() > 1 {
+            return None;
+        }
+        if let Some(Role::Args(added)) = &mut found {
+            self.written(at, name, MAX_ADDING, added);
+        }
+        found
+    }
+
+    /// The keys that code sets in the dict `name` holds: `args["user_id"] = ..`, `args.update(..)`,
+    /// and what a function does to it that gets it.
+    fn written(&self, at: At, name: (NodeId, &'s str), left: usize, added: &mut BTreeSet<String>) {
+        let (Some(tree), Some(left)) = (self.program.tree(at.file), left.checked_sub(1)) else {
+            return;
+        };
+        let here = |node| At { node, ..at };
+        for place in self.program.places(at.file, name) {
+            let up = tree.parent(place);
+            let around = tree.parent(up);
+            match (tree.kind(up), tree.field(place)) {
+                ("subscript", "value")
+                    if tree.field(up) == "left" && tree.is(around, "assignment") =>
+                {
+                    let key = entry(self.program, here(around)).map(|(_, key, _)| key);
+                    added.insert(key.unwrap_or_else(|| ANY.to_string()));
+                }
+                ("attribute", "object") if tree.is(around, "call") => {
+                    let method = tree.child(up, "attribute").map(|m| tree.text(m));
+                    let arguments = self.program.arguments(here(around));
+                    match method {
+                        Some("setdefault") => {
+                            let key = arguments.first().map(|a| here(a.value));
+                            let key = key.and_then(|k| self.program.text(k));
+                            added.insert(key.unwrap_or_else(|| ANY.to_string()));
+                        }
+                        Some("update") => {
+                            for argument in arguments {
+                                match argument.name {
+                                    Some(name) => added.extend([name.to_string()]),
+                                    None => added.extend(self.keys(here(argument.value))),
+                                }
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+                ("argument_list" | "keyword_argument", _) => {
+                    let is_named = tree.is(up, "keyword_argument");
+                    let call = here(if is_named {
+                        tree.parent(around)
+                    } else {
+                        around
+                    });
+                    let Some(function) = self.program.callee(call) else {
+                        continue;
+                    };
+                    let parameters = self.program.parameters(function);
+                    let given = self.program.given(call, function);
+                    let index = given.iter().find(|(_, g)| g.node == place).map(|(i, _)| *i);
+                    if let Some(parameter) = index.and_then(|i| parameters.get(i)) {
+                        self.written(function, (function.node, parameter.name), left, added);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    /// A name that gets its value from a loop, a pattern or an unpacked list.
+    fn target(&self, tree: &Syntax<'s>, at: At) -> Option<Role> {
+        let here = |node| At { node, ..at };
+        let name = tree.text(at.node);
+        let mut node = at.node;
+        loop {
+            let up = tree.parent(node);
+            match tree.kind(up) {
+                "for_statement" | "for_in_clause" => {
+                    let mut from = here(tree.child(up, "right")?);
+                    if node != at.node {
+                        // `for i, call in enumerate(calls)`.
+                        let last = tree.children(node).last();
+                        let counts = outside(self.program, from)? == "builtins.enumerate";
+                        if last != Some(at.node) || !counts {
+                            return None;
+                        }
+                        from = first_argument(self.program, from)?;
+                    }
+                    let region = match tree.kind(up) {
+                        "for_statement" => up,
+                        _ => tree.parent(up),
+                    };
+                    let is_call = self.of(from) == Some(Role::Calls)
+                        || self.compares_type(here(region), Some(name));
+                    return is_call.then_some(Role::Call);
+                }
+                "assignment" => {
+                    // `name, args = call.name, call.input`.
+                    let index = tree.children(node).position(|n| n == at.node)?;
+                    let right = tree.child(up, "right")?;
+                    return matches!(tree.kind(right), "expression_list" | "tuple")
+                        .then(|| tree.children(right).nth(index))?
+                        .and_then(|n| self.of(here(n)));
+                }
+                "as_pattern_target" => {
+                    let pattern = tree.parent(up);
+                    return self.of(here(tree.children(pattern).next()?));
+                }
+                "keyword_pattern" | "dict_pattern" => {
+                    return self.taken(tree, here(up), node);
+                }
+                "case_pattern"
+                | "dotted_name"
+                | "pattern_list"
+                | "tuple_pattern"
+                | "parenthesized_expression"
+                | "tuple" => node = up,
+                _ => return None,
+            }
+        }
+    }
+
+    /// `case ToolUseBlock(name=name, input=args)` and
+    /// `case {"type": "tool_use", "name": name, "input": args}`.
+    fn taken(&self, tree: &Syntax<'s>, pattern: At, value: NodeId) -> Option<Role> {
+        if tree.is(pattern.node, "keyword_pattern") {
+            let key = tree.text(tree.children(pattern.node).next()?);
+            let class = tree.parent(tree.parent(pattern.node));
+            return is_call_pattern(tree, class).then(|| part(&Role::Call, key))?;
+        }
+        let parts: Vec<NodeId> = tree.children(pattern.node).collect();
+        let says = |n: &NodeId| tree.text(*n).trim_matches(['"', '\'']);
+        let is_call = parts
+            .windows(2)
+            .any(|pair| says(&pair[0]) == "type" && CALL_TYPES.contains(&says(&pair[1])));
+        let index = parts.iter().position(|n| *n == value)?;
+        let key = says(parts.get(index.checked_sub(1)?)?);
+        is_call.then(|| part(&Role::Call, key))?
+    }
+
+    fn param(&self, function: At, index: usize, name: &str) -> Option<Role> {
+        if let Some(role) = self.handed.borrow().get(&(function, index)).cloned() {
+            return Some(role);
+        }
+        let mut found: Option<Role> = None;
+        for call in self.program.callers(function) {
+            let given = self.given(*call, function);
+            let role = given.into_iter().find(|(i, _)| *i == index);
+            found = join(found, role.map(|(_, role)| role));
+        }
+        if found.is_some() {
+            return found;
+        }
+        let parameters = self.program.parameters(function);
+        let annotation = parameters.get(index)?.annotation;
+        let has_type = annotation.is_some_and(|node| {
+            let written = self.program.source(At { node, ..function });
+            let last = written.trim_matches(['"', '\'']).rsplit('.').next();
+            last.is_some_and(|last| CALL_TYPE_NAMES.contains(&last))
+        });
+        (has_type || self.compares_type(function, Some(name))).then_some(Role::Call)
+    }
+}
+
+/// What a name is that gets both: the keys the code adds on any way count as added.
+fn join(one: Option<Role>, other: Option<Role>) -> Option<Role> {
+    match (one, other) {
+        (Some(Role::Args(mut all)), Some(Role::Args(more))) => {
+            all.extend(more);
+            Some(Role::Args(all))
+        }
+        (one, other) => one.or(other),
+    }
+}
+
+/// The two sides of a comparison.
+pub(super) fn operands(tree: &Syntax<'_>, comparison: NodeId) -> Vec<NodeId> {
+    let sides = tree.children(comparison);
+    sides.filter(|n| tree.field(*n) != "operators").collect()
+}
+
+/// Whether `case Class(..)` takes a tool call of one of the SDKs.
+pub(super) fn is_call_pattern(tree: &Syntax<'_>, class: NodeId) -> bool {
+    tree.is(class, "class_pattern")
+        && tree
+            .child_of_kind(class, "dotted_name")
+            .and_then(|n| tree.text(n).rsplit('.').next())
+            .is_some_and(|name| CALL_TYPE_NAMES.contains(&name))
+}
+
+/// The part `key` of a tool call or of its arguments.
+fn part(role: &Role, key: &str) -> Option<Role> {
+    match (role, key) {
+        (Role::Call, "name") => Some(Role::Name),
+        (Role::Call, "input" | "parsed_arguments") => Some(Role::args()),
+        (Role::Call, "arguments") => Some(Role::Raw),
+        (Role::Call, "function") => Some(Role::Call),
+        (Role::Args(added), key) => {
+            (!added.contains(key) && !added.contains(ANY)).then(|| Role::Field(key.to_string()))
+        }
+        (Role::Checked(_), key) => Some(Role::Field(key.to_string())),
+        _ => None,
+    }
+}

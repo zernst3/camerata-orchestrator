@@ -1,7 +1,7 @@
 //! The code that picks what to run by the name of a tool call: branches, a `switch`, a table of
 //! functions, and code that runs whatever the name says.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 
 use super::objects::{code_of, constant, function, may_be_function, members, object};
 use super::reads::{self, is_log, Reads};
@@ -103,11 +103,20 @@ fn build<'s>(program: &Program<'s>, roles: &Roles<'_, 's>, found: Vec<Found>) ->
             uses_arguments: false,
             place: Place::of(program, picks[0].place),
         };
+        let shared = shared(&picks);
         for one in picks {
             let (name, branch) = match one.pick {
                 Pick::Any(reason) => {
                     dispatch.any_name.get_or_insert(reason);
                     continue;
+                }
+                // Code for several names that asks for the name once more reads other fields for
+                // each.
+                Pick::Tool(name, Branch::Code(nodes))
+                    if nodes.first().is_some_and(|n| shared.contains(n))
+                        && nodes.iter().any(|n| asks_for_name(program, roles, *n)) =>
+                {
+                    (name, Branch::NotShown)
                 }
                 Pick::Tool(name, branch) => (name, branch),
             };
@@ -148,6 +157,28 @@ fn build<'s>(program: &Program<'s>, roles: &Roles<'_, 's>, found: Vec<Found>) ->
     }
     dispatches.sort_by(|a, b| a.place.cmp(&b.place));
     dispatches
+}
+
+/// The code that more than one name runs, by its first node.
+fn shared(picks: &[Found]) -> HashSet<At> {
+    let mut seen = HashSet::new();
+    let starts = picks.iter().filter_map(|p| match &p.pick {
+        Pick::Tool(_, Branch::Code(nodes)) => nodes.first().copied(),
+        _ => None,
+    });
+    starts.filter(|start| !seen.insert(*start)).collect()
+}
+
+fn asks_for_name<'s>(program: &Program<'s>, roles: &Roles<'_, 's>, at: At) -> bool {
+    program.module(at.file).is_some_and(|module| {
+        let tree = &module.tree;
+        tree.subtree(at.node)
+            .filter(|n| matches!(tree.kind(*n), "identifier" | "member_expression"))
+            .any(|node| {
+                let file = at.file;
+                roles.of(At { file, node }) == Some(Role::Name)
+            })
+    })
 }
 
 fn makes_a_page(program: &Program<'_>, at: At) -> bool {

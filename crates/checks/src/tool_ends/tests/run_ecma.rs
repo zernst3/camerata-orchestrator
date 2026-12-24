@@ -399,3 +399,15 @@ if (block.name === "a") result = load(a.id, a.limit, a.sort, a.note, a.tag);
     ));
     assert_eq!(found, ["a(id!, limit?, note!, sort?, tag?)"]);
 }
+
+#[test]
+fn a_name_that_gets_another_field_in_each_branch_is_no_field_of_all() {
+    let found = run_in(&anthropic(
+        r#"
+let result;
+if (block.name === "a") result = block.input.b;
+else if (block.name === "c") { result = block.input.d; audit(result.e); }
+"#,
+    ));
+    assert_eq!(found, ["a(b~)", "c(d~)"]);
+}

@@ -87,7 +87,12 @@ fn mention(ends: &ToolEnds, path: &str, source: &str, name: &str) -> Option<u32>
     };
     source
         .match_indices(name)
-        .filter(|(at, _)| is_text_or_key(source, *at, *at + name.len()))
+        .filter(|(at, _)| {
+            let end = *at + name.len();
+            // In Python `"a" | "b"` is a pattern that runs something.
+            is_text_or_key(source, *at, end)
+                && (path.ends_with(".py") || !is_type(source, *at, end))
+        })
         .map(|(at, _)| {
             let before = source[..at].bytes().filter(|b| *b == b'\n').count();
             u32::try_from(before + 1).unwrap_or(u32::MAX)
@@ -104,22 +109,21 @@ fn is_text_or_key(source: &str, start: usize, end: usize) -> bool {
     }
     let is_quoted = matches!((before, after), (Some(b), Some(a)) if b == a && "\"'".contains(b));
     if is_quoted {
-        // `"get_order" | "refund_order"` is a type, not a value.
-        let ahead = source[end + 1..].trim_start();
-        let behind = source[..start - 1].trim_end();
-        let one_bar = |text: &str, two: bool| text == "|" && !two;
-        let is_type = one_bar(ahead.get(..1).unwrap_or_default(), ahead.starts_with("||"))
-            || one_bar(
-                behind
-                    .char_indices()
-                    .next_back()
-                    .map_or("", |(i, _)| &behind[i..]),
-                behind.ends_with("||"),
-            );
-        return !is_type;
+        return true;
     }
     let ahead = source[end..].trim_start();
     let behind = source[..start].trim_end().chars().next_back();
     let opens = matches!(behind, Some('{' | ',' | '('));
     opens && (ahead.starts_with(':') || (ahead.starts_with('=') && !ahead.starts_with("==")))
+}
+
+/// Whether a quoted name stands in a type: `"get_order" | "refund_order"`, which is no value.
+fn is_type(source: &str, start: usize, end: usize) -> bool {
+    if start == 0 || !source[..start].ends_with(['"', '\'']) {
+        return false;
+    }
+    let ahead = source[end + 1..].trim_start();
+    let behind = source[..start - 1].trim_end();
+    (ahead.starts_with('|') && !ahead.starts_with("||"))
+        || (behind.ends_with('|') && !behind.ends_with("||"))
 }

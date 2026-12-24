@@ -1,0 +1,199 @@
+//! The fields a schema names: a JSON schema written as a dict, or a model of pydantic.
+
+use std::collections::{HashSet, VecDeque};
+
+use super::dicts::{dict, first_argument, members};
+use crate::client_server::syntax::At;
+use crate::extract::python_program::{PythonProgram, Value};
+use crate::tool_ends::form::DescribedFields;
+
+/// Keys of a JSON schema that say nothing about which fields there are.
+const PLAIN_KEYS: &[&str] = &[
+    "type",
+    "properties",
+    "required",
+    "additionalProperties",
+    "description",
+    "title",
+    "examples",
+    "default",
+    "$schema",
+    "$id",
+    "$defs",
+    "definitions",
+    "strict",
+];
+
+/// The fields of what a tool's description holds as its schema.
+pub(super) fn fields(program: &PythonProgram<'_>, at: At) -> DescribedFields {
+    if let Some(schema) = dict(program, at) {
+        return json(program, schema);
+    }
+    match program.value(at) {
+        Value::Code(code) if program.kind(code) == "class_definition" => of_model(program, code),
+        Value::Code(code) => match converted(program, code) {
+            Some(class) => of_model(program, class),
+            None => DescribedFields::not_shown(),
+        },
+        _ => DescribedFields::not_shown(),
+    }
+}
+
+/// Whether an expression is a schema of the fields of an object, not any other value a key of the
+/// same name may hold.
+pub(super) fn is_schema(program: &PythonProgram<'_>, at: At) -> bool {
+    if let Some(schema) = dict(program, at) {
+        let members = members(program, schema);
+        return members.get("properties").is_some()
+            || members
+                .get("type")
+                .is_some_and(|t| program.text(t).as_deref() == Some("object"));
+    }
+    match program.value(at) {
+        Value::Code(code) => matches!(program.kind(code), "call" | "subscript" | "attribute"),
+        Value::Module(_) => false,
+        Value::Param { .. } | Value::Outside(_) | Value::Unknown => true,
+    }
+}
+
+fn json(program: &PythonProgram<'_>, schema: At) -> DescribedFields {
+    let parts = members(program, schema);
+    let is_plain = |(key, _): &(String, At)| PLAIN_KEYS.contains(&key.as_str());
+    let mut fields = DescribedFields {
+        whole: parts.whole && parts.list.iter().all(is_plain),
+        ..DescribedFields::none()
+    };
+    if let Some(properties) = parts.get("properties") {
+        match dict(program, properties) {
+            Some(properties) => {
+                let named = members(program, properties);
+                fields.whole &= named.whole;
+                fields
+                    .needed
+                    .extend(named.list.into_iter().map(|(key, _)| (key, false)));
+            }
+            None => fields.whole = false,
+        }
+    }
+    if let Some(more) = parts.get("additionalProperties") {
+        fields.whole &= program.source(more) == "False";
+    }
+    if let Some(Value::Code(list)) = parts.get("required").map(|r| program.value(r)) {
+        let names = program
+            .tree(list.file)
+            .filter(|tree| tree.is(list.node, "list"))
+            .into_iter()
+            .flat_map(|tree| tree.children(list.node))
+            .filter_map(|node| program.text(At { node, ..list }));
+        fields.needed.extend(names.map(|name| (name, true)));
+    }
+    fields
+}
+
+/// The class in `Model.model_json_schema()`, or `Model.schema()` of pydantic 1.
+fn converted(program: &PythonProgram<'_>, call: At) -> Option<At> {
+    let method = program.child(call, "function")?;
+    let name = program.source(program.child(method, "attribute")?);
+    match program.value(program.child(method, "object")?) {
+        Value::Code(class)
+            if matches!(name, "model_json_schema" | "schema")
+                && program.kind(class) == "class_definition" =>
+        {
+            Some(class)
+        }
+        _ => None,
+    }
+}
+
+/// The fields of a class whose fields are written `name: type`: a model of pydantic, a
+/// `TypedDict` or a dataclass, with the ones of the classes it is made from.
+pub(super) fn of_model(program: &PythonProgram<'_>, class: At) -> DescribedFields {
+    let mut fields = DescribedFields::none();
+    let mut open = VecDeque::from([class]);
+    let mut seen = HashSet::from([class]);
+    while let Some(class) = open.pop_front() {
+        let Some(tree) = program.tree(class.file) else {
+            fields.whole = false;
+            continue;
+        };
+        let here = |node| At { node, ..class };
+        let body = tree.child(class.node, "body");
+        let lines = body.into_iter().flat_map(|body| tree.children(body));
+        let written = lines
+            .filter(|n| tree.is(*n, "expression_statement"))
+            .filter_map(|n| tree.children(n).next())
+            .filter(|n| tree.is(*n, "assignment"));
+        for line in written {
+            let name = tree.child(line, "left").map_or("", |n| tree.text(n));
+            let given = tree.child(line, "right").map(here);
+            let Some(kind) = tree.child(line, "type").map(|t| tree.text(t)) else {
+                // `model_config = ConfigDict(extra="allow")` changes what the fields mean.
+                fields.whole &= name != "model_config"
+                    || !["allow", "alias"]
+                        .iter()
+                        .any(|w| tree.text(line).contains(w));
+                continue;
+            };
+            if kind.contains("ClassVar") || name.starts_with('_') {
+                continue;
+            }
+            if tree.text(line).contains("alias") {
+                // The model is told another name.
+                fields.whole = false;
+                continue;
+            }
+            // The class itself comes before the ones it is made from.
+            let needed = given.is_none_or(|given| !has_default(program, given));
+            fields.needed.entry(name.to_string()).or_insert(needed);
+        }
+        let bases = tree.child(class.node, "superclasses");
+        for base in bases.into_iter().flat_map(|bases| tree.children(bases)) {
+            if tree.is(base, "keyword_argument") {
+                continue;
+            }
+            match program.value(here(base)) {
+                Value::Code(base) if program.kind(base) == "class_definition" => {
+                    if seen.insert(base) {
+                        open.push_back(base);
+                    }
+                }
+                Value::Outside(name) => {
+                    fields.whole &= matches!(
+                        name.rsplit('.').next(),
+                        Some("BaseModel" | "TypedDict" | "object" | "ABC")
+                    );
+                }
+                _ => fields.whole = false,
+            }
+        }
+    }
+    fields
+}
+
+/// Whether what a field is set to gives it a value: not for `...` and for a `Field(..)` without a
+/// default.
+fn has_default(program: &PythonProgram<'_>, given: At) -> bool {
+    if program.kind(given) == "ellipsis" {
+        return false;
+    }
+    let is_field = program.child(given, "function").is_some_and(|f| {
+        matches!(
+            program.source(f).rsplit('.').next(),
+            Some("Field" | "field")
+        )
+    });
+    if !is_field {
+        return true;
+    }
+    if let Some(first) = first_argument(program, given) {
+        return program.kind(first) != "ellipsis";
+    }
+    let arguments = program.arguments(given);
+    arguments.iter().any(|a| {
+        matches!(a.name, Some("default" | "default_factory"))
+            && program.kind(At {
+                node: a.value,
+                ..given
+            }) != "ellipsis"
+    })
+}

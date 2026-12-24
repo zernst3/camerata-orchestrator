@@ -8,16 +8,19 @@
 use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::HashMap;
 
-use super::objects::members;
+use super::objects::{members, object};
 use crate::client_server::syntax::module::{is_function, Binding, Module, Param};
 use crate::client_server::syntax::tree::NodeId;
-use crate::client_server::syntax::{plain_key, At, Program, Value};
+use crate::client_server::syntax::{plain_key, At, FileId, Program, Value};
 use crate::client_server::text::{given, Given, ParamRef};
 
 /// Expressions followed into one another for one question.
 const MAX_DEPTH: usize = 40;
 /// Enclosing nodes looked at for the place an expression stands in.
 const MAX_UP: usize = 200;
+
+/// Functions followed for the keys they add to an object they are given.
+const MAX_ADDING: usize = 3;
 
 /// The `type` of an item that is a tool call.
 const CALL_TYPES: &[&str] = &["tool_use", "function_call"];
@@ -330,14 +333,87 @@ impl<'p, 's> Roles<'p, 's> {
             _ => None,
         };
         // `let args; try { args = JSON.parse(...) } catch { ... }`.
-        declared.or_else(|| {
-            module.places_of(key).iter().find_map(|place| {
-                let parent = tree.parent(*place);
-                let is_given = tree.is(parent, "assignment_expression")
-                    && tree.child(parent, "left") == Some(*place);
-                self.of(here(tree.child(parent, "right").filter(|_| is_given)?))
+        let given: Vec<NodeId> = module
+            .places_of(key)
+            .iter()
+            .map(|place| (*place, tree.parent(*place)))
+            .filter(|(place, parent)| {
+                tree.is(*parent, "assignment_expression")
+                    && tree.child(*parent, "left") == Some(*place)
             })
-        })
+            .filter_map(|(_, parent)| tree.child(parent, "right"))
+            .collect();
+        let is_declared = declared.is_some();
+        let mut found = declared.or_else(|| given.iter().find_map(|node| self.of(here(*node))));
+        // `result = args.id` in one branch says nothing about `result` in the next.
+        if matches!(found, Some(Role::Field(_))) && given.len() + usize::from(is_declared) > 1 {
+            return None;
+        }
+        if let Some(Role::Args(added)) = &mut found {
+            self.written(at.file, key, MAX_ADDING, added);
+            added.sort_unstable();
+            added.dedup();
+        }
+        found
+    }
+
+    /// The keys that code sets in the object `name` holds: `args.userId = ...`,
+    /// `Object.assign(args, { userId })`, and what a function does to it that gets it.
+    fn written(
+        &self,
+        file: FileId,
+        name: (NodeId, &'s str),
+        left: usize,
+        added: &mut Vec<&'s str>,
+    ) {
+        let (Some(module), Some(left)) = (self.program.module(file), left.checked_sub(1)) else {
+            return;
+        };
+        let tree = &module.tree;
+        let here = |node| At { file, node };
+        for place in module.places_of(name) {
+            let up = tree.parent(*place);
+            let around = tree.parent(up);
+            match tree.kind(up) {
+                "member_expression" | "subscript_expression"
+                    if tree.field(up) == "left" && tree.is(around, "assignment_expression") =>
+                {
+                    let key = tree
+                        .child(up, "property")
+                        .or_else(|| tree.child(up, "index").filter(|i| tree.is(*i, "string")));
+                    added.extend(key.map(|key| plain_key(tree.text(key))));
+                }
+                "arguments" => {
+                    let call = here(around);
+                    let arguments = module.arguments(around);
+                    let callee = tree.child(around, "function").map(|c| tree.text(c));
+                    if callee == Some("Object.assign") {
+                        for more in arguments.iter().skip(1) {
+                            if let Some(object) = object(self.program, here(*more)) {
+                                let keys = members(self.program, object).list;
+                                added.extend(keys.into_iter().map(|(key, _)| key));
+                            }
+                        }
+                        continue;
+                    }
+                    let index = arguments.iter().position(|a| a == place);
+                    let (Some(function), Some(index)) = (self.program.callee(call), index) else {
+                        continue;
+                    };
+                    let inner = self.program.module(function.file);
+                    let list = inner.and_then(|m| m.tree.child(function.node, "parameters"));
+                    if let (Some(inner), Some(list)) = (inner, list) {
+                        let written = inner.tree.children(list).nth(index);
+                        let pattern = written.map(|w| inner.tree.child(w, "pattern").unwrap_or(w));
+                        if let Some(name) = pattern.filter(|p| inner.tree.is(*p, "identifier")) {
+                            let name = (function.node, inner.tree.text(name));
+                            self.written(function.file, name, left, added);
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
     }
 
     /// `for (const call of calls)`, also with a pattern in place of the name.

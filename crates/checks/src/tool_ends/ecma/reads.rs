@@ -218,10 +218,6 @@ fn leaves(program: &Program<'_>, roles: &Roles<'_, '_>, at: At) -> bool {
     let mut node = at.node;
     for _ in 0..MAX_UP {
         let up = tree.parent(node);
-        let here = At {
-            file: at.file,
-            node: up,
-        };
         match tree.kind(up) {
             "parenthesized_expression"
             | "as_expression"
@@ -257,13 +253,11 @@ fn leaves(program: &Program<'_>, roles: &Roles<'_, '_>, at: At) -> bool {
                     && !callee.is_some_and(|c| is_log(tree.text(c)));
             }
             "if_statement" | "expression_statement" => return false,
-            _ => {
-                // The place a name is declared is no use of it.
-                return !matches!(
-                    tree.kind(here.node),
-                    "for_in_statement" | "switch_statement"
-                );
-            }
+            // The place a name is declared is no use of it.
+            "formal_parameters" | "required_parameter" | "optional_parameter" => return false,
+            "arrow_function" => return tree.field(node) != "parameter",
+            "for_in_statement" | "switch_statement" => return false,
+            _ => return true,
         }
     }
     true

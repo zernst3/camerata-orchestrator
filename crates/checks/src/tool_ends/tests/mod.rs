@@ -2,8 +2,11 @@
 //! must not be, and every one that is not read must say so.
 
 mod compare_ecma;
+mod compare_python;
 mod described_ecma;
+mod described_python;
 mod run_ecma;
+mod run_python;
 
 use crate::arch_checker::RepoView;
 use crate::client_server::Place;
@@ -109,6 +112,16 @@ pub(super) fn described_in(source: &str) -> Vec<String> {
 /// What one file `a.ts` runs.
 pub(super) fn run_in(source: &str) -> Vec<String> {
     runs(&ends(&[("a.ts", source)]))
+}
+
+/// The described tools of one file `a.py`.
+pub(super) fn described_in_python(source: &str) -> Vec<String> {
+    described(&ends(&[("a.py", source)]))
+}
+
+/// What one file `a.py` runs.
+pub(super) fn run_in_python(source: &str) -> Vec<String> {
+    runs(&ends(&[("a.py", source)]))
 }
 
 #[test]
