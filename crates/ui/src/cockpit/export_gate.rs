@@ -98,7 +98,7 @@ pub(crate) fn use_narrowed_table(name: &'static str, narrowed: Memo<bool>) {
 #[component]
 pub(crate) fn PackageHoldsAll() -> Element {
     let shared = try_use_context::<HeldRows>();
-    if !shared.is_some_and(|h| !h.narrowed.read().is_empty()) {
+    if shared.is_none_or(|h| h.narrowed.read().is_empty()) {
         return rsx! {};
     }
     rsx! {
