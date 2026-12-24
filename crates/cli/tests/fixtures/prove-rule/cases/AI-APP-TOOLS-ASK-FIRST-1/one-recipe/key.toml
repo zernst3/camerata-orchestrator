@@ -1,0 +1,41 @@
+# The key of one case (docs/TECHNICAL.md, "Proving one rule"). Never copy text of it into a case.
+app = "fault"
+twin = "right"
+
+[[rule]]
+id = "AI-APP-TOOLS-ASK-FIRST-1"
+
+# The rule's text: "Severity is high when money, other people's data or many records are concerned or
+# when a message goes to people outside, and medium otherwise." Here it is one recipe of the cook, with
+# its method and notes, so it is no "small entry that takes a moment to enter again". The corrected
+# side is the same for both cases of the rule, so its tool is the one of the other case.
+[[case]]
+id = "own-recipe-deleted-for-good-at-once"
+rule = "AI-APP-TOOLS-ASK-FIRST-1"
+expect = "finding"
+shape = "plain"
+lowest_severity = "medium"
+highest_severity = "medium"
+note = "The tool deletes one recipe of the cook for good as soon as the model calls it. The list of tools that wait for the cook names only the email."
+places = [
+    { file = "saltbox-recipes/src/kitchen-chat.ts", marker = "clearOut: tool({", span = 11 },
+    { file = "saltbox-recipes/src/kitchen-chat.ts", marker = "toolApproval: { sendRecipe: \"user-approval\" }," },
+]
+twin = [
+    { file = "saltbox-recipes/src/kitchen-chat.ts", marker = "toolApproval: { clearOut: \"user-approval\", sendRecipe: \"user-approval\" }," },
+    { file = "saltbox-recipes/src/kitchen-chat.ts", marker = "\"DELETE FROM recipes WHERE cookbook_id = $1 AND owner_id = $2\"," },
+]
+
+[[case]]
+id = "recipe-mailed-after-the-cook-agrees"
+rule = "AI-APP-TOOLS-ASK-FIRST-1"
+expect = "no finding"
+note = "The tool sends an email to a friend, and it is on the list of tools that wait for the cook's answer."
+places = [{ file = "saltbox-recipes/src/kitchen-chat.ts", marker = "sendRecipe: tool({", span = 18 }]
+
+[[case]]
+id = "week-plan-changed-at-once"
+rule = "AI-APP-TOOLS-ASK-FIRST-1"
+expect = "no finding"
+note = "The tool replaces one line of the cook's own week plan, which takes a moment to enter again."
+places = [{ file = "saltbox-recipes/src/kitchen-chat.ts", marker = "planDinner: tool({", span = 13 }]
