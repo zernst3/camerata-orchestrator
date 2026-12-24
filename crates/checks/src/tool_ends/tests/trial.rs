@@ -1,6 +1,6 @@
-//! The trial of the questions on every made-up app of both reviews. The answers in
-//! `apps/answers.txt` were given once, on 2026-12-24, by helpers that saw only the questions and
-//! the files of the apps. Here they are read again, so the counts need no model.
+//! The trial of the questions on every made-up app of the three reviews. The answers in
+//! `apps/*answers_*.txt` were given on 2026-12-24 by helpers that saw only the questions and the
+//! files of the apps. Here they are read again, so the counts need no model.
 //!
 //! Three things must hold: no wrong difference, no fault that an answer hides, and few lines and
 //! questions for each app.
@@ -9,18 +9,43 @@ use std::collections::BTreeMap;
 
 use super::apps::{CORRECT, FAULT, HARD, ORDINARY};
 use super::ends;
-use crate::tool_ends::ask::answer::parse;
+use crate::tool_ends::ask::answer::{parse, Answer};
 use crate::tool_ends::ask::apply::{apply, Reviewed};
 use crate::tool_ends::ask::{questions, Question};
 use crate::tool_ends::compare::{compare, Compared};
 
-/// `##### APP QUESTION`, then the answer as it came. The first round had a question without the
-/// sentence about a class that only checks the fields, and one of its answers hid the fault of
-/// O34. The second round has the text as it is now.
-const ROUNDS: [&str; 2] = [
-    include_str!("apps/answers_1.txt"),
-    include_str!("apps/answers_2.txt"),
+/// The apps of the first two reviews, and those of the third, which nobody had seen when the
+/// trial was made.
+const SEEN: &[&str] = &[CORRECT, FAULT, ORDINARY, HARD];
+const UNSEEN: &[&str] = &[include_str!("apps/unseen.txt")];
+
+/// Every round of answers, with its apps: `##### APP QUESTION`, then the answer as it came. The
+/// first round had a question without the sentence about a class that only checks the fields. All
+/// but the last of each set were not asked whether names are converted.
+const ROUNDS: [(&[&str], &str); 7] = [
+    (SEEN, include_str!("apps/answers_1.txt")),
+    (SEEN, include_str!("apps/answers_2.txt")),
+    (SEEN, include_str!("apps/answers_3.txt")),
+    (UNSEEN, include_str!("apps/unseen_answers_1.txt")),
+    (UNSEEN, include_str!("apps/unseen_answers_2.txt")),
+    (UNSEEN, include_str!("apps/unseen_answers_3.txt")),
+    (UNSEEN, include_str!("apps/unseen_answers_4.txt")),
 ];
+
+/// What a kept answer says. The older rounds were not asked whether names are converted, and
+/// gave each field the name the model has for it.
+fn said(answer: &str) -> Vec<Answer> {
+    if answer.contains("CONVERTED") {
+        return parse(answer);
+    }
+    let lines = answer
+        .lines()
+        .map(|line| match line.starts_with("CALLED ") {
+            true => format!("{line}\nNOT CONVERTED\n"),
+            false => format!("{line}\n"),
+        });
+    parse(&lines.collect::<String>())
+}
 
 /// The tool with the fault, in each app where something is asked.
 const FAULTS: &[(&str, &str)] = &[
@@ -47,6 +72,20 @@ const FAULTS: &[(&str, &str)] = &[
     ("BAD O29", "refund_payment"),
     ("BAD O32", "cancel_room"),
     ("BAD O34", "list_events"),
+    ("BAD U02", "check_stock"),
+    ("BAD U04", "move_guest"),
+    ("BAD U06", "start_return"),
+    ("BAD U08", "reschedule_visit"),
+    ("BAD U10", "pause_membership"),
+    ("BAD U12", "reserve_seat"),
+    ("BAD U14", "set_volume"),
+    ("BAD U16", "reserve_table"),
+    ("BAD U18", "suggest_walk"),
+    ("BAD U20", "archive_task"),
+    ("BAD U22", "close_account"),
+    ("BAD U24", "put_in_cart"),
+    ("BAD U28", "nearest_station"),
+    ("BAD U30", "water_plants"),
 ];
 
 struct App {
@@ -60,13 +99,12 @@ struct App {
     files: Vec<(String, String)>,
 }
 
-fn tried(round: &'static str) -> Vec<App> {
-    let answers: BTreeMap<&str, &str> = round
+fn tried((all, answers): (&[&'static str], &'static str)) -> Vec<App> {
+    let answers: BTreeMap<&str, &str> = answers
         .split("##### ")
         .skip(1)
         .map(|one| one.split_once('\n').unwrap())
         .collect();
-    let all = [CORRECT, FAULT, ORDINARY, HARD];
     let apps = all.iter().flat_map(|text| text.split("\n=== "));
     apps.map(|app| {
         let (title, body) = app.split_once('\n').unwrap();
@@ -85,7 +123,7 @@ fn tried(round: &'static str) -> Vec<App> {
             .enumerate()
             .map(|(i, question)| {
                 let answer = answers.get(format!("{key} {i}").as_str());
-                (question.clone(), parse(answer.unwrap_or(&"")))
+                (question.clone(), said(answer.unwrap_or(&"")))
             })
             .collect();
         let owned: Vec<(String, String)> = files
@@ -93,11 +131,15 @@ fn tried(round: &'static str) -> Vec<App> {
             .map(|(path, source)| ((*path).to_string(), (*source).to_string()))
             .collect();
         let after = apply(&ends, &first, &owned, &answered);
-        let kinds = ["GOOD O", "BAD O", "GOOD H", "GOOD", "BAD"];
+        let kinds = [
+            "GOOD O", "BAD O", "GOOD H", "GOOD U", "BAD U", "GOOD", "BAD",
+        ];
         let groups = [
             "ordinary good",
             "ordinary bad",
             "hard",
+            "unseen good",
+            "unseen bad",
             "first good",
             "first bad",
         ];
@@ -170,55 +212,84 @@ fn no_answer_hides_a_fault() {
             hidden.push(app.key.clone());
         }
     }
-    assert_eq!(asked, 2 * FAULTS.len());
+    // 23 apps of the first set, 14 of the other.
+    assert_eq!((asked, FAULTS.len()), (3 * 23 + 4 * 14, 23 + 14));
     assert!(hidden.is_empty(), "{hidden:?}");
 }
 
-#[test]
-fn few_lines_and_questions_are_left_for_each_app() {
-    let groups = [
-        "first good",
-        "first bad",
-        "ordinary good",
-        "ordinary bad",
-        "hard",
-    ];
-    let counts =
-        |apps: &[App], of: fn(&App) -> Compared| groups.map(|group| counted(apps, group, of));
-    // Apps with a difference, with other lines only, with none, and all lines.
-    let before = [
+const GROUPS: [&str; 7] = [
+    "first good",
+    "first bad",
+    "ordinary good",
+    "ordinary bad",
+    "hard",
+    "unseen good",
+    "unseen bad",
+];
+
+/// For each group: apps with a difference, with other lines only, with none, and all lines.
+fn counts(apps: &[App], of: fn(&App) -> Compared) -> Vec<[usize; 4]> {
+    let all = GROUPS.iter().map(|group| counted(apps, group, of));
+    all.filter(|said| *said != [0; 4]).collect()
+}
+
+/// Before the answers, for each set of apps.
+const BEFORE: [&[[usize; 4]]; 2] = [
+    &[
         [0, 29, 13, 40],
         [13, 23, 0, 48],
         [0, 5, 12, 10],
         [12, 5, 0, 21],
         [0, 21, 11, 25],
-    ];
-    let after = [
-        [
-            [0, 6, 36, 7],
-            [19, 17, 0, 44],
-            [0, 0, 17, 0],
-            [12, 5, 0, 17],
-            [0, 5, 27, 5],
-        ],
-        [
-            [0, 7, 35, 8],
-            [19, 17, 0, 44],
-            [0, 0, 17, 0],
-            [13, 4, 0, 17],
-            [0, 5, 27, 5],
-        ],
-    ];
-    for (round, after) in ROUNDS.into_iter().zip(after) {
+    ],
+    &[[0, 14, 1, 31], [1, 14, 0, 30]],
+];
+/// With the answers of each round.
+const AFTER: [&[[usize; 4]]; 7] = [
+    &[
+        [0, 7, 35, 8],
+        [18, 18, 0, 44],
+        [0, 0, 17, 0],
+        [12, 5, 0, 17],
+        [0, 5, 27, 5],
+    ],
+    &[
+        [0, 8, 34, 9],
+        [18, 18, 0, 44],
+        [0, 0, 17, 0],
+        [13, 4, 0, 17],
+        [0, 5, 27, 5],
+    ],
+    &[
+        [0, 6, 36, 7],
+        [19, 17, 0, 44],
+        [0, 0, 17, 0],
+        [13, 4, 0, 17],
+        [0, 4, 28, 4],
+    ],
+    &[[0, 1, 14, 4], [7, 8, 0, 17]],
+    &[[0, 2, 13, 7], [6, 9, 0, 18]],
+    &[[0, 2, 13, 7], [7, 8, 0, 17]],
+    &[[0, 0, 15, 0], [7, 8, 0, 17]],
+];
+
+#[test]
+fn few_lines_and_questions_are_left_for_each_app() {
+    for (n, round) in ROUNDS.into_iter().enumerate() {
         let apps = tried(round);
+        let before = BEFORE[usize::from(apps.len() == 30)];
         assert_eq!(counts(&apps, |app| app.first.clone()), before);
+        let after = AFTER[n];
         assert_eq!(counts(&apps, |app| app.after.compared.clone()), after);
+        let asked: usize = apps.iter().map(|app| app.asked.len()).sum();
+        assert_eq!(asked, if apps.len() == 30 { 32 } else { 82 });
+        // The last round of each set has the question as it is now.
         for app in &apps {
             assert!(app.asked.len() <= 2, "{}", app.key);
-            let lines = app.after.compared.lines();
-            let open = lines.iter().filter(|line| line.starts_with("Can't tell"));
-            if app.group.starts_with("ordinary") {
-                assert!(open.count() <= 1, "{}", app.key);
+            let left = app.after.compared.lines().len();
+            let is_ordinary = matches!(app.group, "ordinary good" | "unseen good");
+            if is_ordinary && matches!(n, 2 | 6) {
+                assert_eq!(left, 0, "{}", app.key);
             }
         }
     }
@@ -232,9 +303,9 @@ fn write_the_questions() {
     let folder = std::path::PathBuf::from(std::env::var("TRIAL").unwrap());
     let mut index = String::new();
     let mut count = 0;
-    for app in tried(ROUNDS[1]) {
+    for app in ROUNDS[2..4].iter().copied().flat_map(tried) {
         for (i, text) in app.texts.iter().enumerate() {
-            let id = format!("q{}", (count * 37) % 101 + 100);
+            let id = format!("q{}", (count * 37) % 211 + 100);
             count += 1;
             let one = folder.join("questions").join(&id);
             std::fs::create_dir_all(&one).unwrap();
@@ -247,6 +318,6 @@ fn write_the_questions() {
             index.push_str(&format!("{id}\t{} {i}\n", app.key));
         }
     }
-    assert!(count < 101, "the numbers would repeat");
+    assert!(count < 211, "the numbers would repeat");
     std::fs::write(folder.join("index.txt"), index).unwrap();
 }

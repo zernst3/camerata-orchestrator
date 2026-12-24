@@ -2,11 +2,11 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::answer::{Answer, Field, Line, Runs};
+use super::answer::{Answer, Conversion, Field, Line, Runs};
 use super::lines::Files;
 use super::Question;
 use crate::client_server::Place;
-use crate::tool_ends::compare::{compare, Compared, Difference, Kind, NotCompared};
+use crate::tool_ends::compare::{compare, words, Compared, Difference, Kind, NotCompared};
 use crate::tool_ends::form::{
     Described, DescribedFields, Dispatch, Need, Read, Run, RunBy, ToolEnds,
 };
@@ -19,10 +19,21 @@ enum Checked {
     Code {
         called: Line,
         run: Run,
+        names: Names,
     },
-    Nothing,
+    /// What the block says is for a person to look at.
+    Person(String),
     /// The block does not count, with the reason.
     No(String),
+}
+
+/// How the names of the fields a tool reads come to its code.
+#[derive(Default)]
+struct Names {
+    /// Some are converted, and whether to other words than before.
+    converted: Option<bool>,
+    /// Those that are read as the model gives them.
+    kept: Vec<String>,
 }
 
 /// The result with the answers of a reviewer, and why a block did not count.
@@ -44,27 +55,36 @@ pub fn apply(
     let mut ends = ends.clone();
     let mut refused = Vec::new();
     let mut settled: BTreeSet<String> = BTreeSet::new();
-    let mut nothing: BTreeSet<String> = BTreeSet::new();
+    // The tools for a person, with the reason.
+    let mut person: BTreeMap<String, String> = BTreeMap::new();
+    // Whether names are converted for any tool of the app, and to other words.
+    let mut converted: Option<bool> = None;
+    let mut kept: Vec<(String, Vec<String>)> = Vec::new();
     let open: BTreeSet<&str> = first.not_compared.iter().map(|n| n.tool.as_str()).collect();
     for (question, answers) in asked {
         let mut is_whole = !answers.is_empty();
         for answer in answers {
             let is_known = ends.described.iter().any(|d| d.name == answer.tool);
-            let is_done = settled.contains(&answer.tool) || nothing.contains(&answer.tool);
+            let is_done = settled.contains(&answer.tool) || person.contains_key(&answer.tool);
             let is_open = open.contains(answer.tool.as_str());
             // What the readers understood, or another answer settled, stays.
             if is_done || (is_known && !is_open) || (!is_known && !question.finds_tools) {
                 continue;
             }
+            if is_respelled(&files, answer) {
+                converted = converted.or(Some(false));
+            }
             match check(&files, &ends, question, answer, open.len() == 1) {
-                Checked::Code { called, run } => {
+                Checked::Code { called, run, names } => {
+                    converted = converted.max(names.converted);
+                    kept.push((answer.tool.clone(), names.kept));
                     tell(&mut ends, question, answer, &run.name);
                     put(&mut ends, called, run);
                     settled.insert(answer.tool.clone());
                 }
-                Checked::Nothing => {
+                Checked::Person(reason) => {
                     tell(&mut ends, question, answer, &answer.tool);
-                    nothing.insert(answer.tool.clone());
+                    person.insert(answer.tool.clone(), reason);
                 }
                 Checked::No(reason) => {
                     is_whole = false;
@@ -73,28 +93,52 @@ pub fn apply(
             }
         }
         for tool in &question.tools {
-            is_whole &= settled.contains(tool) || nothing.contains(tool);
+            is_whole &= settled.contains(tool) || person.contains_key(tool);
         }
         if question.finds_tools && is_whole {
             ends.unread.clear();
         }
     }
+    // Names are converted for some fields, and others are read as the model gives them. One of
+    // the two is likely forgotten.
+    if let Some(to_other_words) = converted {
+        for (tool, names) in kept {
+            let is_changed = |name: &&String| to_other_words || words(name).len() > 1;
+            if let Some(name) = names.iter().find(is_changed) {
+                settled.remove(&tool);
+                let reason = format!(
+                    "the app converts names of fields, and by the reviewer the code reads `{name}` as the model gives it"
+                );
+                person.insert(tool, reason);
+            }
+        }
+    }
     let mut compared = compare(&ends);
-    person(&ends, first, &nothing, &settled, &mut compared);
+    leave(&ends, first, &person, &settled, &mut compared);
     Reviewed { compared, refused }
 }
 
-/// Nothing is certain about a tool that no code is found for: it goes to a person.
-fn person(
+/// Whether an answer names a field in another spelling than its line has: something converts it,
+/// and the answer does not say what.
+fn is_respelled(files: &Files<'_>, answer: &Answer) -> bool {
+    let Runs::Code { reads, .. } = &answer.runs else {
+        return false;
+    };
+    let mut others = reads.iter().filter(|field| !files.has(field));
+    others.any(|field| files.has_words(field))
+}
+
+/// Nothing is certain about a tool that goes to a person.
+fn leave(
     ends: &ToolEnds,
     first: &Compared,
-    nothing: &BTreeSet<String>,
+    person: &BTreeMap<String, String>,
     settled: &BTreeSet<String>,
     compared: &mut Compared,
 ) {
     let was_said = |d: &Difference| first.differences.contains(d) || first.held.contains(d);
     let is_new = |d: &Difference| {
-        nothing.contains(&d.tool) || (matches!(d.kind, Kind::NothingRuns { .. }) && !was_said(d))
+        person.contains_key(&d.tool) || (matches!(d.kind, Kind::NothingRuns { .. }) && !was_said(d))
     };
     compared.differences.retain(|d| !is_new(d));
     compared.held.retain(|d| !is_new(d));
@@ -123,12 +167,21 @@ fn person(
             stuck: None,
         });
     }
-    compared.not_compared.retain(|n| !nothing.contains(&n.tool));
-    for tool in ends.described.iter().filter(|d| nothing.contains(&d.name)) {
+    compared
+        .not_compared
+        .retain(|n| !person.contains_key(&n.tool));
+    let mut said: BTreeSet<&str> = BTreeSet::new();
+    for tool in &ends.described {
+        let Some(reason) = person.get(&tool.name) else {
+            continue;
+        };
+        if !said.insert(&tool.name) {
+            continue;
+        }
         compared.not_compared.push(NotCompared {
             tool: tool.name.clone(),
             place: tool.place.clone(),
-            reason: NOTHING_RUNS.to_string(),
+            reason: reason.clone(),
             is_likely: true,
             stuck: None,
         });
@@ -136,7 +189,7 @@ fn person(
     // A tool that was open and has no answer stays open, whatever the others changed.
     for open in &first.not_compared {
         let is_kept = compared.not_compared.iter().any(|n| n.tool == open.tool);
-        if !is_kept && !settled.contains(&open.tool) && !nothing.contains(&open.tool) {
+        if !is_kept && !settled.contains(&open.tool) && !person.contains_key(&open.tool) {
             compared.not_compared.push(open.clone());
         }
     }
@@ -180,11 +233,12 @@ fn check(
         }
     }
     match &answer.runs {
-        Runs::Nothing => Checked::Nothing,
+        Runs::Nothing => Checked::Person(NOTHING_RUNS.to_string()),
         Runs::NotSaid(reason) => Checked::No(reason.clone()),
         Runs::Code {
             picked,
             called,
+            converted,
             reads,
         } => {
             let sent_as = answer.sent_as.as_ref().map(|(name, _)| name.as_str());
@@ -192,15 +246,17 @@ fn check(
             if let Err(reason) = files.run(&names, only_one, picked, called) {
                 return Checked::No(reason);
             }
+            let is_described = |file: &str, line: u32| {
+                let mut places = ends.described.iter().map(|d| &d.place);
+                places.any(|p| p.file == file && (p.line..=p.end_line).contains(&line))
+            };
             // A field that stands only in the description is not read there.
             let is_told_there = |field: &&Field| {
-                let mut places = ends.described.iter().map(|d| &d.place);
-                places.any(|p| {
-                    p.file == field.at.file && (p.line..=p.end_line).contains(&field.at.line)
-                }) && !ends
-                    .described
-                    .iter()
-                    .any(|d| matches!(d.by, RunBy::Itself(_)))
+                is_described(&field.at.file, field.at.line)
+                    && !ends
+                        .described
+                        .iter()
+                        .any(|d| matches!(d.by, RunBy::Itself(_)))
             };
             let wrong = reads
                 .iter()
@@ -211,10 +267,23 @@ fn check(
                     field.name
                 ));
             }
+            for conversion in converted {
+                if let Err(reason) = files.converts(conversion, called, reads, is_described) {
+                    return Checked::No(reason);
+                }
+            }
+            let changed = |name: &str| converted.iter().find(|c| c.from == name && c.to != name);
+            if let Some((field, c)) = reads.iter().find_map(|f| Some((f, changed(&f.name)?))) {
+                return Checked::Person(format!(
+                    "the reviewer found that the code reads `{}` in {}:{}, and gets it as `{}` from {}:{}",
+                    field.name, field.at.file, field.at.line, c.to, c.at.file, c.at.line
+                ));
+            }
             let name = sent_as.unwrap_or(&answer.tool).to_string();
             Checked::Code {
                 called: called.clone(),
-                run: run(name, called, reads),
+                names: names_of(ends, &name, answer, converted, reads),
+                run: run(name, called, converted, reads),
             }
         }
     }
@@ -227,15 +296,40 @@ fn not_there(field: &Field) -> String {
     )
 }
 
-fn run(name: String, called: &Line, reads: &[Field]) -> Run {
+fn names_of(
+    ends: &ToolEnds,
+    tool: &str,
+    answer: &Answer,
+    converted: &[Conversion],
+    reads: &[Field],
+) -> Names {
+    let is_told = |name: &str| {
+        let mut own = ends.described.iter().filter(|d| d.name == tool);
+        answer.told.iter().any(|told| told.name == name)
+            || own.any(|d| d.fields.needed.contains_key(name))
+    };
+    let kept = reads.iter().map(|field| &field.name);
+    let changed = converted.iter().filter(|c| c.from != c.to);
+    Names {
+        converted: changed.map(|c| words(&c.from) != words(&c.to)).max(),
+        kept: kept
+            .filter(|name| !converted.iter().any(|c| c.to == **name) && is_told(name))
+            .cloned()
+            .collect(),
+    }
+}
+
+/// What the code reads, by the names the model gives.
+fn run(name: String, called: &Line, converted: &[Conversion], reads: &[Field]) -> Run {
     let mut found: BTreeMap<String, Read> = BTreeMap::new();
     for field in reads {
         let need = match field.needed {
             true => Need::Needed,
             false => Need::Copes,
         };
+        let given = converted.iter().find(|c| c.to == field.name);
         found
-            .entry(field.name.clone())
+            .entry(given.map_or(&field.name, |c| &c.from).clone())
             .or_insert_with(|| Read::new(need, place(&field.at)));
     }
     Run {

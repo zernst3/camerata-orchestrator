@@ -188,3 +188,40 @@ With these checks both rounds give no wrong certain difference and hide no fault
 - **Cost:** a question has about 480 tokens, the files of these small apps about 210, an answer about 45 (all estimated at 4 characters for a token). Measured with the helpers, one more question cost about 1,900 tokens. Real apps have larger files, and which files to send is still open.
 
 **Still open before it is wired in:** a round on apps nobody has seen, real apps, and which files go with a question. The call to the model belongs in the agent layer behind `AgentDriver`.
+
+## 10. After the unseen round
+
+The reviewer's 30 unseen apps showed one hidden fault (U10) and three ways from a name to its code that were refused although the answers were right.
+
+**Names that change on the way**
+
+- The question asks for one `CONVERTED` line for each field that gets another name, or for `NOT CONVERTED`. A field that is read is named exactly as it stands in the code.
+- The line of a conversion counts only when it calls something whose result goes to the tool's code. `JSON.parse` changes no name. A new name in other words has to stand beside the old one somewhere in the app.
+- A read of the old name goes to a person. So does a read of the old name in one tool when names are converted for another, whatever the answer says.
+- Another spelling counts only with a conversion that was named and checked.
+
+**Three more ways from the name to the code**, each with a faulty app as its test:
+
+- the name in a description inside the object that holds the code, when that is the only name in it,
+- the file that has the tool's name, when `import(name)` loads exactly that file,
+- an event bus, when `on` and `emit` stand on the same object and the whole topic is the same, the prefix included.
+
+**The counts.** All kept answers were replayed, and all 114 questions were asked once more because their text had changed: 13 helpers, 8 or 9 questions each, about 1.04 million tokens. The older rounds were not asked about conversions, so their apps with converted names stay open.
+
+| Made-up apps | Questions | Lines before | Lines after, new question | Lines after, older rounds |
+|---|---|---|---|---|
+| First review, 42 correct | 30 | 40 | 7 | 8 / 9 |
+| First review, 36 with a fault | 19 | 48 | 44 | 44 / 44 |
+| Ordinary, 17 correct | 5 | 10 | 0 | 0 / 0 |
+| Ordinary, 17 with a fault | 6 | 21 | 17 | 17 / 17 |
+| Hard, 32 correct | 22 | 25 | 4 | 5 / 5 |
+| Third review, 15 correct | 17 | 31 | 0 | 4 / 7 / 7 |
+| Third review, 15 with a fault | 15 | 30 | 17 | 17 / 18 / 17 |
+
+No round has a wrong certain difference or a hidden fault. These apps have all been seen now, so the second unseen set decides.
+
+**Known limits**
+
+- One correct app gets a line for a person that is no fault: GOOD 35 renames a field in the line that reads it.
+- When every handler reads the old name and the answer says `NOT CONVERTED`, nothing in the code contradicts it.
+- The check of a conversion shows that its result goes to the code, not that it came from the model's arguments.

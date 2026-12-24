@@ -34,7 +34,7 @@ export async function turn(messages) {
 }
 "#;
 
-const FIND: &str = "TOOL find\nPICKED AT src/agent.js:12\nCALLED AT src/agent.js:23\nREADS code needed AT src/agent.js:12\n";
+const FIND: &str = "TOOL find\nPICKED AT src/agent.js:12\nCALLED AT src/agent.js:23\nNOT CONVERTED\nREADS code needed AT src/agent.js:12\n";
 
 fn answered(text: &str) -> (Vec<Question>, Reviewed) {
     let files = [("src/agent.js".to_string(), APP.to_string())];
@@ -65,7 +65,7 @@ fn one_cause_is_one_question_with_every_tool_it_leaves_open() {
 
 #[test]
 fn an_answer_is_compared_like_what_the_readers_found() {
-    let refund = "TOOL refund\nPICKED AT src/agent.js:13\nCALLED AT src/agent.js:23\nREADS id needed AT src/agent.js:16\n";
+    let refund = "TOOL refund\nPICKED AT src/agent.js:13\nCALLED AT src/agent.js:23\nNOT CONVERTED\nREADS id needed AT src/agent.js:16\n";
     let (_, found) = answered(&format!("{FIND}\n{refund}"));
     assert_eq!(found.refused, []);
     assert_eq!(found.compared.agree, 1);
@@ -101,7 +101,7 @@ fn an_answer_whose_lines_do_not_hold_leaves_the_tool_open() {
         (13, 23, 7),
         (13, 99, 16),
     ] {
-        let refund = format!("TOOL refund\nPICKED AT src/agent.js:{picked}\nCALLED AT src/agent.js:{called}\nREADS code needed AT src/agent.js:{read}\n");
+        let refund = format!("TOOL refund\nPICKED AT src/agent.js:{picked}\nCALLED AT src/agent.js:{called}\nNOT CONVERTED\nREADS code needed AT src/agent.js:{read}\n");
         let refund = refund.replace(
             "READS code",
             if read == 7 { "READS code" } else { "READS id" },
@@ -122,7 +122,7 @@ fn a_tool_without_an_answer_stays_open() {
         "",
         "TOOL refund\nCAN'T TELL the package is not here\n",
         "TOOL refund\nPICKED AT src/agent.js:13\n",
-        "TOOL refund\nPICKED AT src/agent.js:13\nCALLED AT src/agent.js:23\nREADS id AT nowhere\n",
+        "TOOL refund\nPICKED AT src/agent.js:13\nCALLED AT src/agent.js:23\nNOT CONVERTED\nREADS id AT nowhere\n",
         "TOOL other\nNOTHING RUNS IT\n",
     ] {
         let (_, found) = answered(&format!("{FIND}\n{rest}"));
@@ -158,7 +158,7 @@ def turn(messages):
     let first = compare(&ends);
     let asked = questions(&ends, &first);
     let refused = |called: u32| {
-        let text = format!("TOOL refund\nPICKED AT agent.py:17\nCALLED AT agent.py:{called}\nREADS code needed AT agent.py:18\n");
+        let text = format!("TOOL refund\nPICKED AT agent.py:17\nCALLED AT agent.py:{called}\nNOT CONVERTED\nREADS code needed AT agent.py:18\n");
         let answers: Vec<_> = asked.iter().map(|q| (q.clone(), parse(&text))).collect();
         apply(&ends, &first, &files, &answers).refused.len()
     };
@@ -187,7 +187,7 @@ AGENT = create_agent(tools=[find_order])
     };
     let told =
         "TOOL find_order\nSENT AS find_order AT agent.py:4\nTOLD code required AT agent.py:4\n";
-    let run = "PICKED AT agent.py:4\nCALLED AT agent.py:5\nREADS code needed AT agent.py:5\n";
+    let run = "PICKED AT agent.py:4\nCALLED AT agent.py:5\nNOT CONVERTED\nREADS code needed AT agent.py:5\n";
     let found = after(&format!("{told}{run}"));
     assert_eq!((found.agree, found.lines().len()), (1, 0), "{found:#?}");
     let found = after(&format!("{told}NOTHING RUNS IT\n"));
@@ -220,7 +220,7 @@ def turn(messages):
 "#
         )
     };
-    let answer = "PICKED AT agent.py:15\nCALLED AT agent.py:16\nREADS code needed AT agent.py:16\n";
+    let answer = "PICKED AT agent.py:15\nCALLED AT agent.py:16\nNOT CONVERTED\nREADS code needed AT agent.py:16\n";
     let after = |more: &str| {
         let app = app(more);
         let files = [("agent.py".to_string(), app.clone())];
@@ -241,7 +241,7 @@ def turn(messages):
 }
 
 /// What is left of `files` when every question gets the same answer.
-fn left(files: &[(&str, &str)], answer: &str) -> Vec<String> {
+pub(super) fn left(files: &[(&str, &str)], answer: &str) -> Vec<String> {
     let ends = ends(files);
     let first = compare(&ends);
     let asked = questions(&ends, &first);
@@ -273,7 +273,7 @@ def answer(messages):
     return [run(b.name, b.input) for b in reply.content if b.type == "tool_use"]
 "#;
     let answer = |line| {
-        format!("TOOL list_events\nPICKED AT agent.py:11\nCALLED AT agent.py:12\nREADS {line}\n")
+        format!("TOOL list_events\nPICKED AT agent.py:11\nCALLED AT agent.py:12\nNOT CONVERTED\nREADS {line}\n")
     };
     let files = [("agent.py", python)];
     let kept = left(&files, &answer("day needed AT agent.py:6"));
@@ -304,7 +304,7 @@ export async function answer(messages) {
 }
 "#;
     let files = [("agent.ts", ecma)];
-    let answer = "TOOL list_events\nPICKED AT agent.ts:16\nCALLED AT agent.ts:16\nREADS day needed AT agent.ts:7\n";
+    let answer = "TOOL list_events\nPICKED AT agent.ts:16\nCALLED AT agent.ts:16\nNOT CONVERTED\nREADS day needed AT agent.ts:7\n";
     let kept = left(&files, answer);
     assert!(kept[0].starts_with("Can't tell"), "{kept:?}");
 }
@@ -323,7 +323,7 @@ export async function answer(input) {
   for (const item of reply.output) if (item.type === "function_call") await byName[item.name].run(JSON.parse(item.arguments));
 }
 "#;
-    let answer = "TOOL get_order\nSENT AS get_order AT agent.js:6\nTOLD id required AT agent.js:6\nPICKED AT agent.js:7\nCALLED AT agent.js:10\nREADS code needed AT agent.js:4\n";
+    let answer = "TOOL get_order\nSENT AS get_order AT agent.js:6\nTOLD id required AT agent.js:6\nPICKED AT agent.js:7\nCALLED AT agent.js:10\nNOT CONVERTED\nREADS code needed AT agent.js:4\n";
     let found = left(&[("agent.js", source)], answer);
     assert!(
         found[0].starts_with("`get_order` needs `code`"),
@@ -350,7 +350,7 @@ export async function answer(messages) {
 }
 "#;
     let files = [("agent.js", source)];
-    let picked = "TOOL search\nPICKED AT agent.js:9\nCALLED AT agent.js:9\n";
+    let picked = "TOOL search\nPICKED AT agent.js:9\nCALLED AT agent.js:9\nNOT CONVERTED\n";
     // The app may fill `limit` in itself: no line shows that it does not.
     let answer =
         format!("{picked}READS text needed AT agent.js:9\nREADS limit needed AT agent.js:9");

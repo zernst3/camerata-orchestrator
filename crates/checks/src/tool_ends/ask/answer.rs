@@ -16,13 +16,25 @@ pub struct Field {
     pub at: Line,
 }
 
+/// A field that gets another name on its way from the model to the code.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Conversion {
+    /// As the model gives it.
+    pub from: String,
+    /// As the code gets it.
+    pub to: String,
+    pub at: Line,
+}
+
 /// Who runs a tool.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Runs {
-    /// `picked` and `called` are the two lines that show it.
+    /// `picked` and `called` are the two lines that show it. The names of `reads` are those that
+    /// stand in the code.
     Code {
         picked: Line,
         called: Line,
+        converted: Vec<Conversion>,
         reads: Vec<Field>,
     },
     Nothing,
@@ -57,7 +69,8 @@ pub fn parse(text: &str) -> Vec<Answer> {
 
 fn block(tool: String, lines: &[&str]) -> Answer {
     let mut sent_as = None;
-    let (mut told, mut reads) = (Vec::new(), Vec::new());
+    let (mut told, mut reads, mut converted) = (Vec::new(), Vec::new(), Vec::new());
+    let mut says_converted = false;
     let (mut picked, mut called, mut other) = (None, None, None);
     let mut broken = None;
     for line in lines {
@@ -68,6 +81,12 @@ fn block(tool: String, lines: &[&str]) -> Answer {
             field(rest).map(|field| told.push(field)).is_some()
         } else if let Some(rest) = line.strip_prefix("READS ") {
             field(rest).map(|field| reads.push(field)).is_some()
+        } else if let Some(rest) = line.strip_prefix("CONVERTED ") {
+            says_converted = true;
+            conversion(rest).map(|c| converted.push(c)).is_some()
+        } else if line.starts_with("NOT CONVERTED") {
+            says_converted = true;
+            true
         } else if let Some(rest) = line.strip_prefix("PICKED ") {
             picked = place(rest).map(|(_, at)| at);
             picked.is_some()
@@ -91,9 +110,13 @@ fn block(tool: String, lines: &[&str]) -> Answer {
     let runs = match (broken, other, picked, called) {
         (Some(broken), ..) => Runs::NotSaid(broken),
         (_, Some(other), None, None) => other,
+        (_, None, Some(_), Some(_)) if !says_converted => {
+            Runs::NotSaid("whether names are converted is not said".to_string())
+        }
         (_, None, Some(picked), Some(called)) => Runs::Code {
             picked,
             called,
+            converted,
             reads,
         },
         _ => Runs::NotSaid("the two lines are not both given".to_string()),
@@ -118,6 +141,18 @@ fn place(text: &str) -> Option<(&str, Line)> {
         line: line.parse().ok()?,
     };
     Some((words.trim(), line))
+}
+
+/// `AT <file>:<line> FROM <name> TO <name>`.
+fn conversion(text: &str) -> Option<Conversion> {
+    let (at, names) = text.split_once(" FROM ")?;
+    let (from, to) = names.split_once(" TO ")?;
+    let (_, at) = place(at)?;
+    Some(Conversion {
+        from: plain(from),
+        to: plain(to),
+        at,
+    })
 }
 
 fn field(text: &str) -> Option<Field> {

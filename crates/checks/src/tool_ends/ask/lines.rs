@@ -2,6 +2,9 @@
 
 use std::collections::HashMap;
 
+mod converted;
+mod joins;
+
 use super::answer::{Field, Line};
 use crate::client_server::syntax::tree::{NodeId, Syntax};
 use crate::extract::{ecma_walk, python};
@@ -54,10 +57,19 @@ impl<'s> Files<'s> {
         self.sources.get(at.file.as_str())?.lines().nth(index)
     }
 
-    /// Whether the name of a field stands on its line, in this spelling or another.
+    /// Whether the name of a field stands on its line.
     pub(super) fn has(&self, field: &Field) -> bool {
         self.text(&field.at)
             .is_some_and(|text| has_name(text, &field.name))
+    }
+
+    /// Whether the line of a field has its words in any spelling.
+    pub(super) fn has_words(&self, field: &Field) -> bool {
+        let is_part = |c: char| c.is_alphanumeric() || matches!(c, '_' | '-' | '$');
+        self.text(&field.at).is_some_and(|text| {
+            let mut parts = text.split(|c: char| !is_part(c));
+            parts.any(|part| words(part) == words(&field.name))
+        })
     }
 
     /// Whether the code may take the field on its line. A line that only says which fields are
@@ -67,12 +79,11 @@ impl<'s> Files<'s> {
         let Some(tree) = self.trees.get(field.at.file.as_str()) else {
             return self.has(field);
         };
-        let wanted = words(&field.name);
         let is_name = |node: &NodeId| {
             tree.line(*node) == field.at.line
                 && (tree.kind(*node).contains("identifier")
                     || matches!(tree.kind(*node), "string_fragment" | "string_content"))
-                && words(tree.text(*node)).concat() == wanted.concat()
+                && tree.text(*node) == field.name
         };
         let mut names = tree.subtree(tree.root()).filter(is_name).peekable();
         self.has(field) && (names.peek().is_none() || names.any(|node| !is_only_named(tree, node)))
@@ -91,6 +102,9 @@ impl<'s> Files<'s> {
         picked: &Line,
         called: &Line,
     ) -> Result<(), String> {
+        if self.is_loaded(names, picked, called) || self.is_heard(names, picked, called) {
+            return Ok(());
+        }
         let mut picks = self.picks(names, picked);
         if picks.is_empty() && only_one {
             picks.extend(self.rest(picked));
@@ -194,10 +208,10 @@ impl<'s> Files<'s> {
                 .any(|start| text.starts_with(start));
             let is_looked_up = match tree.kind(callee) {
                 // A plain name may hold what was looked up, unless it is a function of this name.
-                "identifier" => !self.is_function(text),
+                "identifier" => !tree.is(call, "new_expression") && !self.is_function(text),
                 // `tool.run(..)`, and not `client.messages.create(..)`.
                 "member_expression" | "attribute" => RUNS.contains(&last(text)),
-                _ => true,
+                _ => !tree.is(call, "new_expression"),
             };
             (is_here && !is_message).then(|| (text.to_string(), is_looked_up))
         };
@@ -275,14 +289,7 @@ fn pick(tree: &Syntax<'_>, node: NodeId) -> Option<Pick> {
                     return holds_code(tree, value)
                         .then(|| lines(up, Some(tree.text(value).to_string()), true));
                 }
-                // `{ name: "x", run: code }`.
-                let object = tree.parent(up);
-                let mut others = tree.children(object).filter(|n| *n != up);
-                let has_code = others.any(|n| match tree.child(n, "value") {
-                    Some(value) => is_function(tree, value),
-                    None => is_function(tree, n),
-                });
-                return has_code.then(|| lines(object, None, true));
+                return holder(tree, up).map(|object| lines(object, None, true));
             }
             "shorthand_property_identifier" => return None,
             "object" if tree.is(inner, "shorthand_property_identifier") => {
@@ -314,6 +321,11 @@ fn pick(tree: &Syntax<'_>, node: NodeId) -> Option<Pick> {
             "decorator" => return Some(lines(tree.parent(up), None, true)),
             // `register("x", code)`, `["x", code]`.
             "arguments" | "argument_list" | "array" | "tuple" => {
+                // A topic counts only with the call that sends it: see `is_heard`.
+                let callee = tree.child(tree.parent(up), "function");
+                if callee.is_some_and(|callee| tree.text(callee).ends_with(".on")) {
+                    return None;
+                }
                 let mut others = tree.children(up).filter(|n| *n != inner);
                 if let Some(code) = others.find(|n| is_function(tree, *n) || is_name(tree, *n)) {
                     let is_first = tree.children(up).next() == Some(inner);
@@ -327,6 +339,33 @@ fn pick(tree: &Syntax<'_>, node: NodeId) -> Option<Pick> {
         }
         inner = up;
     }
+}
+
+/// The object that holds the code of a tool: `{ name: "x", run: code }`, or
+/// `{ definition: { name: "x" }, run: code }` when that is the only name in it.
+fn holder(tree: &Syntax<'_>, name: NodeId) -> Option<NodeId> {
+    let mut member = name;
+    for _ in 0..3 {
+        let object = tree.parent(member);
+        let mut others = tree.children(object).filter(|n| *n != member);
+        let is_code = |n: NodeId| match tree.child(n, "value") {
+            Some(value) => is_function(tree, value),
+            None => is_function(tree, n),
+        };
+        if others.any(is_code) {
+            let mut others = tree.children(object).filter(|n| *n != member);
+            let has_name = |n: NodeId| {
+                let mut keys = tree.subtree(n).filter(|k| is_key(tree, *k));
+                !is_code(n) && keys.any(|k| tree.text(k).trim_matches(['"', '\'']) == "name")
+            };
+            return (member == name || !others.any(has_name)).then_some(object);
+        }
+        member = tree.parent(object);
+        if !tree.is(member, "pair") {
+            return None;
+        }
+    }
+    None
 }
 
 /// Whether the name at `node` is that of a field in a class or a schema, or the key of a value.
@@ -408,9 +447,11 @@ fn belongs_to(text: &str, name: &str) -> bool {
     inside(&name, &text) || inside(&text, &name)
 }
 
-/// Whether `name` stands in a line as a word of its own, in any spelling.
+/// Whether `name` stands in a line as a word of its own.
 fn has_name(line: &str, name: &str) -> bool {
-    let wanted = words(name).concat();
-    let mut parts = line.split(|c: char| !c.is_alphanumeric() && !matches!(c, '_' | '-' | '$'));
-    !wanted.is_empty() && parts.any(|part| words(part).concat() == wanted)
+    let is_part = |c: char| c.is_alphanumeric() || matches!(c, '_' | '$');
+    !name.is_empty()
+        && line.match_indices(name).any(|(at, _)| {
+            !line[..at].ends_with(is_part) && !line[at + name.len()..].starts_with(is_part)
+        })
 }
